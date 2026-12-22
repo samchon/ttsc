@@ -4,6 +4,7 @@ import path from "node:path";
 import vm from "node:vm";
 
 import { SourceImports } from "../../../../../packages/ttsc/src/compiler/internal/input/SourceImports";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -34,6 +35,7 @@ export function test_source_imports_are_read_whatever_comments_follow_the_word()
   };
 
   // 1. What each text names.
+  const ledger = new TestFailureLedger();
   const local = path.join(root, "local");
   for (const [text, bindings, effects, references] of [
     ['import a from "./local";', [local], [], []],
@@ -55,10 +57,8 @@ export function test_source_imports_are_read_whatever_comments_follow_the_word()
     ['x; /// <reference types="name" />', [], [], []],
     ["/** @jsxImportSource name */", [], [], ["name/jsx-runtime"]],
   ] as const)
-    assert.deepEqual(
-      read(text),
-      { bindings, effects, references },
-      JSON.stringify(text),
+    ledger.row(JSON.stringify(text), () =>
+      assert.deepEqual(read(text), { bindings, effects, references }),
     );
 
   // 2. Runs that no name ends.
@@ -69,13 +69,15 @@ export function test_source_imports_are_read_whatever_comments_follow_the_word()
     ["empty lines", "\n".repeat(1_000_000)],
   ] as const)
     for (const word of ["// taken from ", "import(", "require "])
-      assert.deepEqual(
-        vm.runInNewContext(
-          "read()",
-          { read: () => read(`${word}${run}x`) },
-          { timeout: 30_000 },
+      ledger.row(`${word}${name}`, () =>
+        assert.deepEqual(
+          vm.runInNewContext(
+            "read()",
+            { read: () => read(`${word}${run}x`) },
+            { timeout: 30_000 },
+          ),
+          { bindings: [], effects: [], references: [] },
         ),
-        { bindings: [], effects: [], references: [] },
-        `${word}${name}`,
       );
+  ledger.throwIfFailed("Imports were read wrongly");
 }

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { runSingleFileEmit } from "../../../../../packages/ttsc/src/compiler/internal/runSingleFileEmit";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
 
@@ -73,6 +74,7 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
   };
 
   // 1. Every spelling of both files.
+  const ledger = new TestFailureLedger();
   for (const [name, options] of [
     ["a relative path", {}],
     ["an absolute path", { file: at("src/a/index.ts") }],
@@ -80,13 +82,18 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
     ["another working directory", { cwd: at("src"), file: "a/index.ts" }],
     ["a named config", { tsconfig: "tsconfig.json" }],
     ["a forwarded root", { passthrough: ["--rootDir", "src"] }],
-  ] as [string, Partial<Parameters<typeof runSingleFileEmit>[0]>][]) {
-    const text = emit({ file: "src/a/index.ts", ...options });
-    assert.match(text, /export const first = 1;/, name);
-    assert.doesNotMatch(text, /const second/, name);
-    assert.equal(compiler.commands.length, 1, `${name}: one compile`);
-    released(name);
-  }
+  ] as [string, Partial<Parameters<typeof runSingleFileEmit>[0]>][])
+    ledger.row(name, () => {
+      try {
+        const text = emit({ file: "src/a/index.ts", ...options });
+        assert.match(text, /export const first = 1;/);
+        assert.doesNotMatch(text, /const second/);
+        assert.equal(compiler.commands.length, 1, "one compile");
+        released(name);
+      } finally {
+        compiler.taken();
+      }
+    });
   assert.match(emit({ file: "src/b/index.ts" }), /export const second = 2;/);
   released("the other file");
   for (const files of programs)
@@ -104,13 +111,18 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
   assert.equal(fs.existsSync(at("src/a/index.js")), false);
 
   // 3. A file without an output, and a project without one.
-  for (const file of ["outside.ts", "src/types.d.ts"]) {
-    assert.throws(
-      () => emit({ file, out: "refused.js" }),
-      /tsconfig\.json emitted no JavaScript owned by .*(outside|types\.d)\.ts/,
-    );
-    released(file);
-  }
+  for (const file of ["outside.ts", "src/types.d.ts"])
+    ledger.row(`nothing is emitted for ${file}`, () => {
+      try {
+        assert.throws(
+          () => emit({ file, out: "refused.js" }),
+          /tsconfig\.json emitted no JavaScript owned by .*(outside|types\.d)\.ts/,
+        );
+        released(file);
+      } finally {
+        compiler.taken();
+      }
+    });
   assert.throws(() => emit({ file: "src/absent.ts", out: "refused.js" }));
   compiler.taken();
   const known = programs.length;
@@ -146,4 +158,5 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
 
   fs.writeFileSync(at("tsconfig.json"), config);
   assert.match(emit({ file: "src/a/index.ts" }), /export const first = 1;/);
+  ledger.throwIfFailed("A file was answered with the wrong output");
 }

@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 import { spawnSyncResilient } from "../../../../../packages/ttsc/src/internal/spawnSyncResilient";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { answerCommands } from "../../internal/answerCommands";
 
@@ -154,6 +155,7 @@ export function test_low_descriptor_broker_passes_every_result_through(): void {
   assert.equal(fs.readFileSync(stdout, "utf8"), "printed diagnosed");
 
   // 2. How a target ends.
+  const ledger = new TestFailureLedger();
   const missing = Object.assign(new Error("spawnSync /tool ENOENT"), {
     code: "ENOENT",
     errno: -2,
@@ -180,24 +182,23 @@ export function test_low_descriptor_broker_passes_every_result_through(): void {
         throw invalid;
       },
     ],
-  ] as [string, ITargetResult, (() => never)?][]) {
-    const { brokers, result } = launch(through(target ?? (() => expected)));
-    assert.equal(brokers.length, 1, name);
-    assert.deepEqual(
-      { pid: result.pid, signal: result.signal, status: result.status },
-      { pid: expected.pid, signal: expected.signal, status: expected.status },
-      name,
-    );
-    assert.equal(result.error?.message, expected.error?.message, name);
-    // Every field Node gives an error, its name included.
-    assert.deepEqual(
-      { ...result.error },
-      expected.error === undefined
-        ? {}
-        : Object.assign({ name: expected.error.name }, expected.error),
-      name,
-    );
-  }
+  ] as [string, ITargetResult, (() => never)?][])
+    ledger.row(`a target ends in ${name}`, () => {
+      const { brokers, result } = launch(through(target ?? (() => expected)));
+      assert.equal(brokers.length, 1);
+      assert.deepEqual(
+        { pid: result.pid, signal: result.signal, status: result.status },
+        { pid: expected.pid, signal: expected.signal, status: expected.status },
+      );
+      assert.equal(result.error?.message, expected.error?.message);
+      // Every field Node gives an error, its name included.
+      assert.deepEqual(
+        { ...result.error },
+        expected.error === undefined
+          ? {}
+          : Object.assign({ name: expected.error.name }, expected.error),
+      );
+    });
 
   // 3. A broker that failed is no answer of the target.
   const refused = Object.assign(new Error("spawnSync node EAGAIN"), {
@@ -232,12 +233,13 @@ export function test_low_descriptor_broker_passes_every_result_through(): void {
     string,
     (command: answerCommands.ICommand) => answerCommands.IReply,
     RegExp,
-  ][]) {
-    const { result } = launch(answer);
-    assert.match(result.error!.message, message, name);
-    assert.equal((result.error as NodeJS.ErrnoException).code, "EIO", name);
-    assert.deepEqual([result.status, result.signal], [null, null], name);
-  }
+  ][])
+    ledger.row(`the broker ends in ${name}`, () => {
+      const { result } = launch(answer);
+      assert.match(result.error!.message, message);
+      assert.equal((result.error as NodeJS.ErrnoException).code, "EIO");
+      assert.deepEqual([result.status, result.signal], [null, null]);
+    });
 
   // 4. When there is a retry.
   const never = (): answerCommands.IReply => assert.fail("no broker");
@@ -247,8 +249,12 @@ export function test_low_descriptor_broker_passes_every_result_through(): void {
     ["output through pipes", null, "darwin", exhausted],
     ["another error", files, "linux", missing],
   ] as const)
-    assert.equal(launch(never, {}, output, platform, error).result.error, error, name);
+    ledger.row(`no retry for ${name}`, () => {
+      const { result } = launch(never, {}, output, platform, error);
+      assert.equal(result.error, error);
+    });
   const wordless = new Error("posix_spawn: EBADF");
   const retried = launch(through(succeeded), {}, files, "linux", wordless);
   assert.deepEqual([retried.brokers.length, retried.result.status], [1, 0]);
+  ledger.throwIfFailed("The broker changed what a launch reports");
 }

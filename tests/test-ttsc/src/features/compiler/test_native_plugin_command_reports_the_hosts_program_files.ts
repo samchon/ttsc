@@ -6,6 +6,7 @@ import path from "node:path";
 import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
 import { BuildTiming } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildTiming";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { withoutSystemTemp } from "../../../../utils/src/withoutSystemTemp";
 import { answerCommands } from "../../internal/answerCommands";
@@ -158,23 +159,24 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
   assert.deepEqual(result.programFiles, [source]);
 
   // Only a build or a check of the project has a Program to report.
+  const ledger = new TestFailureLedger();
   for (const [label, args, expected] of [
     ["ttsc.check", ["check"], { report: true, token: true }],
     ["ttsc.check", ["fix"], { report: true, token: true }],
     ["ttsc.check", ["version"], { report: true, token: false }],
     ["ttsc.format", ["format"], { report: false, token: false }],
-  ] as const) {
-    const asked = run(() => ({}), { args, label }).command.env;
-    assert.deepEqual(
-      {
-        config: asked.TTSC_PROGRAM_FILES_CONFIG !== undefined,
-        report: asked.TTSC_PROGRAM_FILES !== undefined,
-        token: asked.TTSC_DIAGNOSTICS_COMPLETION_TOKEN !== undefined,
-      },
-      { config: expected.report, ...expected },
-      `${label} ${args[0]}`,
-    );
-  }
+  ] as const)
+    ledger.row(`${label} ${args[0]}`, () => {
+      const asked = run(() => ({}), { args, label }).command.env;
+      assert.deepEqual(
+        {
+          config: asked.TTSC_PROGRAM_FILES_CONFIG !== undefined,
+          report: asked.TTSC_PROGRAM_FILES !== undefined,
+          token: asked.TTSC_DIAGNOSTICS_COMPLETION_TOKEN !== undefined,
+        },
+        { config: expected.report, ...expected },
+      );
+    });
   const unasked = run(() => ({}), { report: false });
   assert.equal(unasked.command.env.TTSC_PROGRAM_FILES, undefined);
   assert.equal(unasked.command.env.TTSC_PROGRAM_FILES_CONFIG, undefined);
@@ -196,11 +198,12 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
     ],
     ["an empty report", [], undefined],
     ["no report", undefined, undefined],
-  ] as const) {
-    const { result } = run(() => (files === undefined ? {} : { files }));
-    assert.equal(result.status, 0, name);
-    assert.deepEqual(result.programFiles, expected, name);
-  }
+  ] as const)
+    ledger.row(name, () => {
+      const { result } = run(() => (files === undefined ? {} : { files }));
+      assert.equal(result.status, 0);
+      assert.deepEqual(result.programFiles, expected);
+    });
 
   // 3. How the host ended.
   const failed = run(() => ({
@@ -281,14 +284,15 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
     string,
     (command: answerCommands.ICommand) => string,
     true | undefined,
-  ][]) {
-    const { result } = run((command) => ({
-      status: 2,
-      stderr: `before\n${command.env.TTSC_DIAGNOSTICS_COMPLETION_TOKEN} ${payload(command)}\nafter\n`,
-    }));
-    assert.equal(result.typeScriptDiagnosticsReported, reported, name);
-    assert.equal(result.stderr, "beforeafter\n", name);
-  }
+  ][])
+    ledger.row(`a receipt of ${name}`, () => {
+      const { result } = run((command) => ({
+        status: 2,
+        stderr: `before\n${command.env.TTSC_DIAGNOSTICS_COMPLETION_TOKEN} ${payload(command)}\nafter\n`,
+      }));
+      assert.equal(result.typeScriptDiagnosticsReported, reported);
+      assert.equal(result.stderr, "beforeafter\n");
+    });
 
   // 4. No system directory qualifies.
   const inside = withoutSystemTemp(() => run(() => ({ files: [source] })));
@@ -297,4 +301,5 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
     path.join(root, "node_modules", ".cache", "ttsc", "temp"),
   );
   assert.deepEqual(inside.result.programFiles, [source]);
+  ledger.throwIfFailed("Host commands were asked or read wrongly");
 }

@@ -7,6 +7,7 @@ import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
 import { SourcePluginAdmission } from "../../../../../packages/ttsc/src/plugin/internal/source/SourcePluginAdmission";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 
@@ -128,6 +129,7 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
   assert.deepEqual(again.value.GoFiles, ["main.go"]);
 
   // 2. Each input is one row: unchanged it needs no Go, moved it does.
+  const ledger = new TestFailureLedger();
   const append = (file: string) => () => {
     fs.appendFileSync(file, "\n// edited\n");
     AuthoredGoTool.settle();
@@ -142,13 +144,14 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
       () => own(declared, tool, { overlays: [compiler] }),
       append(path.join(compiler, "revision.go")),
     ],
-  ] as const) {
-    select();
-    assert.equal(select().listed, false, `${input} has not moved`);
-    change();
-    assert.equal(select().listed, true, input);
-    assert.equal(select().listed, false, `${input} is recorded again`);
-  }
+  ] as const)
+    ledger.row(input, () => {
+      select();
+      assert.equal(select().listed, false, "it has not moved");
+      change();
+      assert.equal(select().listed, true, "it moved");
+      assert.equal(select().listed, false, "it is recorded again");
+    });
   // Without a load's readings, the identity and its proof each find the
   // installed overlays and the declared source themselves, and must agree.
   assert.equal(own(declared, tool, {}).listed, true);
@@ -261,34 +264,39 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
     string,
     (readings?: NativeSourcePackages.SelectionReadings) => { listed: boolean },
     boolean,
-  ][]) {
-    const bytes = fs.readFileSync(file, "utf8");
-    const comment = file === settings ? "#" : "//";
-    const start = (text: string) => {
-      fs.writeFileSync(file, text);
-      AuthoredGoTool.settle();
-    };
-    // Every row starts from bytes no earlier row has recorded.
-    const fresh = `${bytes}\n${comment} fresh ${input}\n`;
-    const moved = `${bytes}\n${comment} moved ${input}\n`;
-    start(fresh);
-    const readings = { overlays: [overlay], sources: digests() };
-    if (early) start(moved);
-    else
-      go.reply = ({ args }) => {
-        if (args[0] === "list") {
-          go.reply = () => undefined;
-          start(moved);
-        }
-        return undefined;
+  ][])
+    ledger.row(`${input} moves and returns`, () => {
+      const bytes = fs.readFileSync(file, "utf8");
+      const comment = file === settings ? "#" : "//";
+      const start = (text: string) => {
+        fs.writeFileSync(file, text);
+        AuthoredGoTool.settle();
       };
-    assert.equal(select(readings).listed, true, input);
-    start(fresh);
-    const plain = { overlays: [overlay] };
-    assert.equal(select(plain).listed, true, `${input} moved in between`);
-    assert.equal(select(plain).listed, false, `${input} stood still`);
-    start(bytes);
-  }
+      // Every row starts from bytes no earlier row has recorded.
+      const fresh = `${bytes}\n${comment} fresh ${input}\n`;
+      const moved = `${bytes}\n${comment} moved ${input}\n`;
+      try {
+        start(fresh);
+        const readings = { overlays: [overlay], sources: digests() };
+        if (early) start(moved);
+        else
+          go.reply = ({ args }) => {
+            if (args[0] === "list") {
+              go.reply = () => undefined;
+              start(moved);
+            }
+            return undefined;
+          };
+        assert.equal(select(readings).listed, true);
+        start(fresh);
+        const plain = { overlays: [overlay] };
+        assert.equal(select(plain).listed, true, "it moved in between");
+        assert.equal(select(plain).listed, false, "it stood still");
+      } finally {
+        go.reply = () => undefined;
+        start(bytes);
+      }
+    });
 
   // 6. A record of another shape is asked again, not believed.
   own();
@@ -302,19 +310,23 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
     [{ Name: 7 }],
     ["main"],
     { length: 1 },
-  ]) {
-    assert.equal(own().listed, false);
-    let damaged = 0;
-    for (const name of fs.readdirSync(answers)) {
-      const file = path.join(answers, name);
-      const entry = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (entry.kind !== "go-package-selection") continue;
-      fs.writeFileSync(file, JSON.stringify({ ...entry, value }));
-      ++damaged;
-    }
-    assert.ok(damaged > 0);
-    const asked = own();
-    assert.equal(asked.listed, true, JSON.stringify(value));
-    assert.deepEqual(asked.value.GoFiles, ["main.go", "tagged.go"]);
-  }
+  ])
+    ledger.row(`the record ${JSON.stringify(value)}`, () => {
+      // A record an earlier row left damaged is asked again here.
+      own();
+      assert.equal(own().listed, false);
+      let damaged = 0;
+      for (const name of fs.readdirSync(answers)) {
+        const file = path.join(answers, name);
+        const entry = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (entry.kind !== "go-package-selection") continue;
+        fs.writeFileSync(file, JSON.stringify({ ...entry, value }));
+        ++damaged;
+      }
+      assert.ok(damaged > 0);
+      const asked = own();
+      assert.equal(asked.listed, true);
+      assert.deepEqual(asked.value.GoFiles, ["main.go", "tagged.go"]);
+    });
+  ledger.throwIfFailed("A selection was believed or asked again wrongly");
 }

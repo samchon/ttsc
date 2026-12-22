@@ -9,6 +9,7 @@ import { validatePluginContributors } from "../../../../../packages/ttsc/src/plu
 import { validatePluginSource } from "../../../../../packages/ttsc/src/plugin/internal/load/validatePluginSource";
 import { SourcePluginAdmission } from "../../../../../packages/ttsc/src/plugin/internal/source/SourcePluginAdmission";
 import type { ITtscPlugin } from "../../../../../packages/ttsc/src/structures/ITtscPlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -31,31 +32,34 @@ import { TestProject } from "../../../../utils/src/TestProject";
  */
 export function test_descriptor_validation_preserves_source_and_contributor_rejections(): void {
   const plugin = (value: unknown): ITtscPlugin => value as ITtscPlugin;
-  for (const source of [undefined, "", null, 42]) {
-    assert.throws(
-      () => validatePluginSource(plugin({ name: "empty", source })),
-      { message: "ttsc: plugin must declare source" },
+  const ledger = new TestFailureLedger();
+  for (const source of [undefined, "", null, 42])
+    ledger.row(`the source ${JSON.stringify(source)}`, () =>
+      assert.throws(
+        () => validatePluginSource(plugin({ name: "empty", source })),
+        { message: "ttsc: plugin must declare source" },
+      ),
     );
-  }
   validatePluginSource(plugin({ name: "valid", source: "literal-source" }));
   rejectJsTransformFunctions("./plugins/valid.cjs", {});
-  for (const candidate of [
-    { transformOutput: undefined },
-    { transformSource: () => "" },
-    Object.create({ transformOutput: true }),
-  ]) {
-    assert.throws(
-      () =>
-        rejectJsTransformFunctions(
-          "./plugins/invalid-js-transform.cjs",
-          candidate,
-        ),
-      {
-        message:
-          'ttsc: plugin "./plugins/invalid-js-transform.cjs" declares unsupported JS transform functions; declare a native backend instead',
-      },
+  for (const [name, candidate] of [
+    ["a declared key without a value", { transformOutput: undefined }],
+    ["a function", { transformSource: () => "" }],
+    ["an inherited key", Object.create({ transformOutput: true })],
+  ] as [string, object][])
+    ledger.row(`a JavaScript transform, ${name}`, () =>
+      assert.throws(
+        () =>
+          rejectJsTransformFunctions(
+            "./plugins/invalid-js-transform.cjs",
+            candidate,
+          ),
+        {
+          message:
+            'ttsc: plugin "./plugins/invalid-js-transform.cjs" declares unsupported JS transform functions; declare a native backend instead',
+        },
+      ),
     );
-  }
   const root = TestProject.tmpdir("descriptor-validation-");
   TestProject.copyDirectory(
     path.join(
@@ -134,24 +138,25 @@ export function test_descriptor_validation_preserves_source_and_contributor_reje
     message: `ttsc: plugin "host" contributors[0].source must contain at least one non-test ".go" file: ${testOnly}`,
   });
 
-  for (const value of [
-    123,
-    null,
-    undefined,
-    "descriptor",
-    false,
-    [],
-    () => ({}),
-  ]) {
-    assert.throws(
-      () =>
-        PluginDescriptorAdmission.descriptor(value, "./plugins/invalid.cjs"),
-      {
-        message:
-          'ttsc: plugin "./plugins/invalid.cjs" does not export a valid ttsc plugin',
-      },
+  for (const [name, value] of [
+    ["a number", 123],
+    ["null", null],
+    ["undefined", undefined],
+    ["a string", "descriptor"],
+    ["false", false],
+    ["an array", []],
+    ["a function", () => ({})],
+  ] as [string, unknown][])
+    ledger.row(`an export that is ${name}`, () =>
+      assert.throws(
+        () =>
+          PluginDescriptorAdmission.descriptor(value, "./plugins/invalid.cjs"),
+        {
+          message:
+            'ttsc: plugin "./plugins/invalid.cjs" does not export a valid ttsc plugin',
+        },
+      ),
     );
-  }
   const admitted = { name: "ordinary", source: sourceA };
   assert.equal(
     PluginDescriptorAdmission.descriptor(admitted, "./plugins/valid.cjs"),
@@ -161,17 +166,18 @@ export function test_descriptor_validation_preserves_source_and_contributor_reje
     [undefined, "transform"],
     ["transform", "transform"],
     ["check", "check"],
-  ] as const) {
-    assert.equal(
-      PluginDescriptorAdmission.stage(
-        PluginDescriptorAdmission.descriptor(
-          { name: "ordinary", stage },
-          "./plugins/valid.cjs",
+  ] as const)
+    ledger.row(`the stage ${stage}`, () =>
+      assert.equal(
+        PluginDescriptorAdmission.stage(
+          PluginDescriptorAdmission.descriptor(
+            { name: "ordinary", stage },
+            "./plugins/valid.cjs",
+          ),
         ),
+        expected,
       ),
-      expected,
     );
-  }
   assert.throws(
     () =>
       PluginDescriptorAdmission.stage(
@@ -209,18 +215,19 @@ export function test_descriptor_validation_preserves_source_and_contributor_reje
     "utf8",
   );
   fs.mkdirSync(path.join(packageRoots[1]!, "go.mod"));
-  for (const directory of packageRoots.slice(0, 2)) {
-    assert.throws(
-      () =>
-        SourcePluginAdmission.requireContributorPackage("host", {
-          name: "rogue",
-          source: directory,
-        }),
-      {
-        message: `ttsc: plugin "host" contributor "rogue" must ship Go source as a package, not a module (go.mod found at ${directory}/go.mod). Remove go.mod so the contributor compiles inside the host module's dependency graph.`,
-      },
+  for (const directory of packageRoots.slice(0, 2))
+    ledger.row(path.basename(directory), () =>
+      assert.throws(
+        () =>
+          SourcePluginAdmission.requireContributorPackage("host", {
+            name: "rogue",
+            source: directory,
+          }),
+        {
+          message: `ttsc: plugin "host" contributor "rogue" must ship Go source as a package, not a module (go.mod found at ${directory}/go.mod). Remove go.mod so the contributor compiles inside the host module's dependency graph.`,
+        },
+      ),
     );
-  }
   SourcePluginAdmission.requireContributorPackage("host", {
     name: "ordinary",
     source: packageRoots[2]!,
@@ -238,13 +245,14 @@ export function test_descriptor_validation_preserves_source_and_contributor_reje
   const includedCache = path.join(sourceA, "cache");
   const cacheError = (cache: string, source: string): string =>
     `ttsc: the cache ${cache} lies inside the plugin source ${source}, which the plugin's binary is keyed on, so every build would change the source it was keyed on. Place the cache outside the plugin's sources; the default one, in node_modules, already is.`;
-  for (const cache of [sourceA, includedCache]) {
-    assert.throws(
-      () =>
-        SourcePluginAdmission.requireCachesOutsideSources([cache], [sourceA]),
-      { message: cacheError(cache, sourceA) },
+  for (const cache of [sourceA, includedCache])
+    ledger.row(`the cache ${path.relative(root, cache)}`, () =>
+      assert.throws(
+        () =>
+          SourcePluginAdmission.requireCachesOutsideSources([cache], [sourceA]),
+        { message: cacheError(cache, sourceA) },
+      ),
     );
-  }
   const admittedCaches = [
     path.join(sourceA, "node_modules", ".cache"),
     path.join(sourceA, ".git", "cache"),
@@ -276,7 +284,9 @@ export function test_descriptor_validation_preserves_source_and_contributor_reje
     ["github.com/microsoft/TypeScript", false],
     ["example.com/ordinary", false],
   ] as const)
-    assert.equal(SourcePluginAdmission.isManagedModule(modulePath), expected);
+    ledger.row(`the module ${modulePath}`, () =>
+      assert.equal(SourcePluginAdmission.isManagedModule(modulePath), expected),
+    );
   const overlays = new Set(["example.com/overlay"]);
   const ordinaryReplacements = [{ modulePath: "example.com/ordinary" }];
   SourcePluginAdmission.requireSourceReplacements(
@@ -290,28 +300,30 @@ export function test_descriptor_validation_preserves_source_and_contributor_reje
     "github.com/microsoft/TypeScript/tsc",
     "github.com/microsoft/TypeScript/tsc/shim/checker",
     "example.com/overlay",
-  ]) {
-    const replacements = [
-      ...ordinaryReplacements,
-      { modulePath: forbidden },
-      { modulePath: "github.com/microsoft/typescript-go" },
-    ];
-    assert.throws(
-      () =>
-        SourcePluginAdmission.requireSourceReplacements(
-          replacements,
-          overlays,
-          "host",
-        ),
-      {
-        message: `ttsc: plugin "host" go.mod replaces ttsc-managed module "${forbidden}". Remove this replace directive; ttsc supplies its own compiler and shim modules while building source plugins.`,
-      },
-    );
-    assert.deepEqual(replacements, [
-      { modulePath: "example.com/ordinary" },
-      { modulePath: forbidden },
-      { modulePath: "github.com/microsoft/typescript-go" },
-    ]);
-  }
+  ])
+    ledger.row(`a replacement of ${forbidden}`, () => {
+      const replacements = [
+        ...ordinaryReplacements,
+        { modulePath: forbidden },
+        { modulePath: "github.com/microsoft/typescript-go" },
+      ];
+      assert.throws(
+        () =>
+          SourcePluginAdmission.requireSourceReplacements(
+            replacements,
+            overlays,
+            "host",
+          ),
+        {
+          message: `ttsc: plugin "host" go.mod replaces ttsc-managed module "${forbidden}". Remove this replace directive; ttsc supplies its own compiler and shim modules while building source plugins.`,
+        },
+      );
+      assert.deepEqual(replacements, [
+        { modulePath: "example.com/ordinary" },
+        { modulePath: forbidden },
+        { modulePath: "github.com/microsoft/typescript-go" },
+      ]);
+    });
   assert.deepEqual([...overlays], ["example.com/overlay"]);
+  ledger.throwIfFailed("Descriptors were admitted or refused wrongly");
 }

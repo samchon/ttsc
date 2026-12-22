@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { packageManifestProjection } from "../../../../../packages/ttsc/src/internal/compilerInput";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -46,6 +47,7 @@ export function test_package_manifest_projection_keeps_only_the_members_the_comp
   assert.ok(original !== undefined);
 
   // Members the compiler never reads.
+  const ledger = new TestFailureLedger();
   for (const [label, text] of [
     [
       "scripts edited",
@@ -66,7 +68,7 @@ export function test_package_manifest_projection_keeps_only_the_members_the_comp
     ],
     ["byte-order mark", "﻿" + JSON.stringify(base, null, 2)],
   ] as const)
-    assert.equal(project(text), original, label);
+    ledger.row(label, () => assert.equal(project(text), original));
 
   assert.match(original, /^7\.1:/);
 
@@ -81,20 +83,19 @@ export function test_package_manifest_projection_keeps_only_the_members_the_comp
     ),
   ) as { nested: string[]; read: string[] };
   assert.ok(fields.includes("exports") && nested.length !== 0);
+  const edit = (field: string): string | undefined =>
+    project(JSON.stringify({ ...base, [field]: { changed: field } }, null, 2));
   for (const field of nested)
-    assert.equal(
-      project(JSON.stringify({ ...base, [field]: { changed: field } }, null, 2)),
-      original,
-      field,
+    ledger.row(`the nested member ${field}`, () =>
+      assert.equal(edit(field), original),
     );
   const seen = new Set([original]);
-  for (const field of fields) {
-    const edited = project(
-      JSON.stringify({ ...base, [field]: { changed: field } }, null, 2),
-    );
-    assert.ok(edited !== undefined && !seen.has(edited), field);
-    seen.add(edited);
-  }
+  for (const field of fields)
+    ledger.row(`the member ${field}`, () => {
+      const edited = edit(field);
+      assert.ok(edited !== undefined && !seen.has(edited));
+      seen.add(edited);
+    });
   const spelled = JSON.stringify(base, null, 2).slice(0, -2);
   for (const [label, text] of [
     ["duplicate read member", `${spelled},\n  "type": "module"\n}`],
@@ -107,10 +108,11 @@ export function test_package_manifest_projection_keeps_only_the_members_the_comp
         '{ ".":',
       ),
     ],
-  ] as const) {
-    const edited = project(text);
-    assert.ok(edited !== undefined && edited !== original, label);
-  }
+  ] as const)
+    ledger.row(label, () => {
+      const edited = project(text);
+      assert.ok(edited !== undefined && edited !== original);
+    });
 
   // Text the compiler might decode differently has no projection.
   for (const [label, bytes] of [
@@ -125,5 +127,6 @@ export function test_package_manifest_projection_keeps_only_the_members_the_comp
       Buffer.from(`{"x": ${"[".repeat(1001)}${"]".repeat(1001)}}`),
     ],
   ] as const)
-    assert.equal(project(bytes), undefined, label);
+    ledger.row(label, () => assert.equal(project(bytes), undefined));
+  ledger.throwIfFailed("The projection follows the wrong members");
 }
