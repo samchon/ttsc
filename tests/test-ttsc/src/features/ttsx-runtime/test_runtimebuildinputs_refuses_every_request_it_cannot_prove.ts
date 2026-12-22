@@ -10,6 +10,7 @@ import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/s
 import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
+import { answerCommands } from "../../internal/answerCommands";
 
 /**
  * Verifies that a runtime build is stored and served only when its request, its
@@ -22,6 +23,8 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  * 2. Take the name of a request, then move each thing the name was read from.
  * 3. Judge results that lack or falsify one part of their report.
  * 4. Give a parked build back the observations it carried, and no others.
+ * 5. Read the trace of a run after it, or before the next one where no clock
+ *    can order the inputs.
  *
  * @evidence contracts/testing.md#behavioral-verification The production factory, its names and its admission run over a real project; no answer of theirs is replaced.
  * @evidence contracts/testing.md#independent-expectations Each row states its verdict as a literal beside the one thing it changes, and the unchanged request and result are accepted first.
@@ -398,6 +401,75 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
     "a result keeps what its producer reported",
   );
   assert.deepEqual(compiler.taken(), [], "no compiler starts");
+
+  // 5. The trace of the emitting run, read after it. A clock reference taken
+  // before the compile must show that no input moved since.
+  compiler.settle();
+  const clocked = create()!;
+  const marker = at(
+    `cache/runtime-builds/pretrace-${crypto
+      .createHash("sha256")
+      .update(nameOf(clocked)!)
+      .digest("hex")}`,
+  );
+  const library = path.join(path.dirname(compiler.binary), "lib.d.ts");
+  const listing = [library, source, ""].join("\n");
+  const report = compiler.run(clocked.beforeBuild)!;
+  type State = { trace?: string; references: [string, string][] };
+  report(listing, 1);
+  assert.equal((clocked.parked() as State).trace, undefined, "a failed run");
+  report(listing, 0);
+  // A parked state lies in a file until another process reads it.
+  const state = JSON.parse(JSON.stringify(clocked.parked())) as State;
+  const replayed = (result: TtscBuildResult): string | undefined =>
+    checked.replay(result, at("private/first"));
+  assert.equal(replayed(passed), "", "a result without observations");
+  const proven = create()!.recordParked(passed, state);
+  assert.equal(proven.compilerObservations?.[source]?.readFile?.ok, true);
+  assert.equal(replayed(proven), undefined, "nothing moved");
+
+  const moved = state.references.map(([device]) => [device, "0"]);
+  assert.equal(
+    clocked.recordParked(passed, { ...state, references: moved }),
+    passed,
+    "an input moved after the reference",
+  );
+  assert.equal(fs.existsSync(marker), false, "the next run can prove it");
+  assert.equal(
+    clocked.recordParked(passed, { ...state, references: [] }),
+    passed,
+    "no clock tells the time of this device",
+  );
+  assert.equal(fs.existsSync(marker), true, "nor will it in the next run");
+
+  // So the next build asks for the trace before its compile.
+  assert.equal(compiler.run(clocked.beforeBuild), undefined);
+  assert.deepEqual(
+    compiler.taken().map(({ args }) => args.slice(-6)),
+    [
+      [
+        "--listFilesOnly",
+        "true",
+        "--listEmittedFiles",
+        "false",
+        "--traceResolution",
+        "true",
+      ],
+    ],
+  );
+  const asked = clocked.record(passed);
+  assert.equal(asked.compilerObservations?.[source]?.readFile?.ok, true);
+  assert.equal(replayed(asked), undefined);
+  for (const reply of [
+    { status: 1, stdout: listing },
+    { signal: "SIGKILL" as const, stdout: listing },
+    { error: new Error("not started"), stdout: listing },
+  ]) {
+    answerCommands(() => reply, clocked.beforeBuild);
+    assert.equal(clocked.record(passed), passed, "no answer, no observations");
+  }
+  fs.writeFileSync(source, "export const value = 2;\n");
+  assert.equal(replayed(asked), source, "the source moved");
 
   fs.rmSync(compiler.binary);
   assert.equal(nameOf(checked), undefined, "the compiler is gone");
