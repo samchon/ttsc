@@ -76,11 +76,13 @@ func TestConsistentTypeExportsReadsTheExportedSymbols(t *testing.T) {
     "values.ts":   {"export class C {} export type V = 1;", nil},
     "silent.ts":   {"import { C } from './values'; interface M {} const M = 1; enum E {} export { C, M, E }; export * from './values'; export { C as F } from './values';", nil},
     "written.ts":  {"import type { T } from './types'; import { C } from './values'; export type { T }; export { type T as U, C }; export type * from './types'; export {};", nil},
+    "nothing.ts":  {"export * from './empty';", nil},
     "missing.ts":  {"export { X } from './nowhere'; export * from './nowhere'; export { Y } from './types';", nil},
   }
   files := map[string]string{
-    "tsconfig.json": `{"compilerOptions":{"module":"commonjs","strict":true,"target":"ES2022","types":[]},"files":["types.ts","local.ts","imported.ts","again.ts","values.ts","silent.ts","written.ts","missing.ts"]}`,
+    "tsconfig.json": `{"compilerOptions":{"module":"commonjs","strict":true,"target":"ES2022","types":[]},"files":["types.ts","empty.ts","nothing.ts","local.ts","imported.ts","again.ts","values.ts","silent.ts","written.ts","missing.ts"]}`,
     "types.ts":      "export interface T {}\n",
+    "empty.ts":      "export {};\n",
   }
   for name, row := range rows {
     files[name] = row.source

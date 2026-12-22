@@ -179,7 +179,7 @@ func preferReadonlyRecordTarget(ctx *Context, target *shimast.Node, written map[
 // field. Only `this.field = …` directly in the constructor of its own class
 // may stand beside readonly, and no `delete` may.
 func preferReadonlyWriteAt(target, field *shimast.Node) preferReadonlyWrite {
-  if stripParens(target.Expression()).Kind != shimast.KindThisKeyword || hasModifier(field, shimast.KindStaticKeyword) {
+  if stripParens(target.Expression()).Kind != shimast.KindThisKeyword {
     return preferReadonlyWrittenLater
   }
   for node := target.Parent; node != nil; node = node.Parent {
