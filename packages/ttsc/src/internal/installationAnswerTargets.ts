@@ -9,9 +9,9 @@ import { systemTempOutsideProject } from "./systemTempOutsideProject";
  *
  * Everything else in that directory belongs to a running process or is
  * collected by its owner's name, so a clean leaves it alone. These hold answers
- * that any later run computes again. They lie there because `@ttsc/lint` and
- * `@ttsc/evidence` select the place from the project they read, whatever the
- * cache directory is.
+ * that any later run computes again. They lie there because `@ttsc/lint`,
+ * `@ttsc/evidence` and `ttscgraph` select the place from the project they read,
+ * whatever the cache directory is.
  *
  * @param projectRoot Root of the project to clean.
  * @evidence contracts/common.md#principled-implementation The targets are the directories whose files nobody owns; a writer that loses one creates it again and a reader computes its answer.
@@ -33,10 +33,12 @@ export function installationAnswerTargets(projectRoot: string): string[] {
 
 /**
  * The answers `@ttsc/evidence` read from Prisma and Swagger documents, the
- * settled texts of `ttsc format` and the evaluated lint configs.
+ * settled texts of `ttsc format`, the graphs of `ttscgraph serve` and the
+ * evaluated lint configs.
  */
 const ANSWER_DIRNAMES = [
   "ttsc-evidence-answers",
   "ttsc-formats",
+  "ttsc-graphs",
   "ttsc-lint-config-cache",
 ];

@@ -153,6 +153,16 @@ type serveGraphIdentity struct {
 }
 
 func (s *graphSession) snapshotShardsWithTiming(compact bool) (*serveGraphSnapshot, string, bool, time.Duration, time.Duration, error) {
+  if s.restored != nil {
+    // Whatever moved since the proof belongs to the next request.
+    started := time.Now()
+    snapshot, err := s.restored.publish(s.graphStore, compact)
+    if err != nil {
+      return nil, "", false, 0, time.Since(started), err
+    }
+    s.restored = nil
+    return snapshot, serveModeInitial, true, 0, time.Since(started), nil
+  }
   s.invalidateIgnored()
   prepared, mode, changed, semanticDuration, preparationDuration, err := s.prepareShardSnapshot()
   if err != nil || prepared == nil {
@@ -198,6 +208,7 @@ func (s *graphSession) prepareShardSnapshot() (*preparedShardProjection, string,
     }
     s.graphStore = store
     s.pending = nil
+    s.published = change
     return snapshot, store, nil
   }}, change.mode, true, duration, time.Since(exportStarted), nil
 }

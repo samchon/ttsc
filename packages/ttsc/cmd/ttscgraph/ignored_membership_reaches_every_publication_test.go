@@ -413,5 +413,17 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
     if membership.moved(nil) {
       t.Error("an unmoved link was judged differently")
     }
+    // The next folder gets the same answer, but the source has another path
+    // (samchon/ttsc#2750).
+    writeGraphFile(t, filepath.Join(shared+"-next", "deep", "index.ts"), source)
+    if err := os.Remove(folder); err != nil {
+      t.Fatal(err)
+    }
+    if err := os.Symlink(shared+"-next", folder); err != nil {
+      t.Fatal(err)
+    }
+    if !membership.moved(nil) {
+      t.Error("a source kept its old path because Git answers the same for the new one")
+    }
   })
 }

@@ -18,6 +18,10 @@ type ignoredMembership struct {
   // files holds each source asked about and whether Git ignores it.
   files map[string]bool
 
+  // answered holds the sources of the last projection, which are a part of
+  // files when that projection was partial.
+  answered []string
+
   // rules is the state each deciding file had before Git was asked.
   rules map[string]ignoreRule
 
@@ -61,17 +65,49 @@ func newIgnoredMembership() ignoredMembership {
 // projection replaces what is known; a partial one adds its own sources.
 func (m *ignoredMembership) answer(built *graph.Graph, full bool) map[string]bool {
   if full || m.files == nil {
-    m.files = map[string]bool{}
-    m.rules = map[string]ignoreRule{}
-    m.folders = map[string]string{}
-    m.configurations = map[string]graph.GitConfiguration{}
+    m.forget()
   }
   sources := graph.PhysicalSources(built)
+  m.answered = sources
   ignored := m.judge(sources)
   for _, source := range sources {
     m.files[source] = ignored[source]
   }
   return ignored
+}
+
+// forget drops what is known, so that the next question starts anew.
+func (m *ignoredMembership) forget() {
+  m.files = map[string]bool{}
+  m.rules = map[string]ignoreRule{}
+  m.folders = map[string]string{}
+  m.configurations = map[string]graph.GitConfiguration{}
+}
+
+// confirm takes over what another process recorded of its sources, and reports
+// whether each folder still leads where it did and Git still answers the same.
+func (m *ignoredMembership) confirm(files map[string]bool, folders map[string]string) bool {
+  m.forget()
+  m.files = files
+  if !m.agrees(m.judge(slices.Sorted(maps.Keys(files)))) {
+    return false
+  }
+  for folder, link := range m.folders {
+    if folders[folder] != link {
+      return false
+    }
+  }
+  return true
+}
+
+// agrees reports whether an answer for every known source is the known one.
+func (m *ignoredMembership) agrees(ignored map[string]bool) bool {
+  for source, known := range m.files {
+    if ignored[source] != known {
+      return false
+    }
+  }
+  return true
 }
 
 // judge records what decides the sources, then asks Git about them.
@@ -134,13 +170,19 @@ func (m *ignoredMembership) observe(paths []string, content bool) int {
   return len(unknown)
 }
 
-// moved reports whether the current rules judge a known source differently.
+// moved reports whether the published graph may say of a known source what no
+// longer holds: whether the current rules judge it differently, or a folder on
+// the way to it leads elsewhere. The graph names a source by its physical path,
+// so such a folder moves the name whatever Git answers (samchon/ttsc#2750).
+//
 // Git is asked only when a deciding file is no longer the object it was or was
-// written too recently for its metadata to prove that, or when a folder leads
-// elsewhere.
+// written too recently for its metadata to prove that.
 func (m *ignoredMembership) moved(disk *diskWitness) bool {
   if len(m.files) == 0 {
     return false
+  }
+  if !maps.Equal(m.folders, readLinksOf(slices.Collect(maps.Keys(m.folders)))) {
+    return true
   }
   moved := map[string]bool{}
   for path, metadata := range readDiskMetadataOf(slices.Collect(maps.Keys(m.rules))) {
@@ -148,7 +190,7 @@ func (m *ignoredMembership) moved(disk *diskWitness) bool {
       moved[path] = true
     }
   }
-  if len(moved) == 0 && maps.Equal(m.folders, readLinksOf(slices.Collect(maps.Keys(m.folders)))) {
+  if len(moved) == 0 {
     return false
   }
 
@@ -169,11 +211,8 @@ func (m *ignoredMembership) moved(disk *diskWitness) bool {
     }
     next.observe(configuration.Excludes, true)
   }
-  ignored := next.judge(slices.Sorted(maps.Keys(m.files)))
-  for source, known := range m.files {
-    if ignored[source] != known {
-      return true
-    }
+  if !m.agrees(next.judge(slices.Sorted(maps.Keys(m.files)))) {
+    return true
   }
   *m = next
   return false

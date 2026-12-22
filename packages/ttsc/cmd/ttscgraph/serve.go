@@ -218,7 +218,10 @@ type graphSession struct {
   // writes the same bytes and must therefore avoid decoding and projection.
   artifactsDigest [sha256.Size]byte
 
+  // compiler is nil in a session that gave a stored answer, until something
+  // changes. configs then names the projects whose folders a request lists.
   compiler     *driver.Session
+  configs      []*shimtsoptions.ParsedCommandLine
   loadOptions  driver.LoadProgramOptions
   configHashes map[string][sha256.Size]byte
   auxStates    map[string]diskState
@@ -262,6 +265,12 @@ type graphSession struct {
   // mapping is what was known of the content mappers' inputs before the
   // compiler work whose state is captured next.
   mapping mappingBasis
+
+  // restored is the stored answer the first request gets.
+  restored *storedAnswer
+
+  // published is the change behind the last published generation.
+  published *graphChange
 }
 
 func newGraphSession(cwd, tsconfig string) (*graphSession, error) {
@@ -276,21 +285,55 @@ func newGraphSessionWithArtifacts(
   artifacts []graph.Artifact,
   options driver.LoadProgramOptions,
 ) (*graphSession, error) {
-  // Every generation asks for the findings of the whole Program, so an edit
-  // must check only the files it affects.
-  options.IncrementalDiagnostics = true
-  session := &graphSession{
-    cwd:         cwd,
-    tsconfig:    tsconfig,
-    artifacts:   artifacts,
-    loadOptions: options,
-    ignored:     newIgnoredMembership(),
-    producer:    serveProducer(),
-  }
+  session := unloadedGraphSession(cwd, tsconfig, options)
+  session.artifacts = artifacts
   if err := session.reload(); err != nil {
     return nil, err
   }
   return session, nil
+}
+
+// unloadedGraphSession is a session without a Program.
+func unloadedGraphSession(cwd, tsconfig string, options driver.LoadProgramOptions) *graphSession {
+  // Every generation asks for the findings of the whole Program, so an edit
+  // must check only the files it affects.
+  options.IncrementalDiagnostics = true
+  return &graphSession{
+    cwd:         cwd,
+    tsconfig:    tsconfig,
+    loadOptions: options,
+    ignored:     newIgnoredMembership(),
+    producer:    serveProducer(),
+  }
+}
+
+// openGraphSession starts from the stored answer if the disk still proves it,
+// and loads the project otherwise. named is the artifact set of the request; a
+// restored session has adopted it.
+func openGraphSession(
+  cwd, tsconfig string,
+  artifacts []graph.Artifact,
+  named *string,
+  host serveHost,
+  options driver.LoadProgramOptions,
+  answers *storedAnswers,
+) (*graphSession, error) {
+  if session := answers.restore(named); session != nil {
+    return session, nil
+  }
+  session, err := newGraphSessionWithArtifacts(cwd, tsconfig, artifacts, options)
+  if err != nil {
+    return nil, err
+  }
+  session.takeHost(host)
+  return session, nil
+}
+
+// takeHost makes the session ask host for what lies outside its process.
+func (s *graphSession) takeHost(host serveHost) {
+  s.ignored.git = host.git
+  s.ignored.environment = host.environment
+  s.producer = host.producer
 }
 
 // adoptArtifacts makes what the request states the set this session applies,
@@ -467,7 +510,8 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
 
   // Compare with the parser's captured answers: a later response baseline
   // could otherwise label an older Program with newer argument bytes.
-  if !s.compiler.Program().CompilerArgumentsAreCurrent() {
+  // A stored answer has no arguments.
+  if s.compiler != nil && !s.compiler.Program().CompilerArgumentsAreCurrent() {
     if err := s.reload(); err != nil {
       return nil, err
     }
@@ -481,11 +525,13 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     return &graphChange{mode: serveModeReload, full: true}, nil
   }
 
-  roots, err := projectRootFiles(s.compiler.Program(), true)
-  if err != nil {
-    return nil, err
+  configs := s.configs
+  if s.compiler != nil {
+    if configs, err = parsedConfigs(s.compiler.Program()); err != nil {
+      return nil, err
+    }
   }
-  if !slices.Equal(s.rootFiles, roots) {
+  if !slices.Equal(s.rootFiles, projectRootFilesFromConfigs(configs, true)) {
     if err := s.reload(); err != nil {
       return nil, err
     }
@@ -503,13 +549,14 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     }
     return &graphChange{mode: serveModeReload, full: true}, nil
   }
-  if len(changed) == 0 {
-    if s.pending != nil {
-      return s.pending, nil
-    }
+  if len(changed) == 0 && s.pending == nil {
     return nil, nil
   }
-  if s.compiler.Program().HasLinkedProgramPlugins() {
+  if len(changed) == 0 && s.compiler != nil {
+    return s.pending, nil
+  }
+  // What a stored answer saved the start is owed to the first change.
+  if s.compiler == nil || s.compiler.Program().HasLinkedProgramPlugins() {
     if err := s.reload(); err != nil {
       return nil, err
     }
@@ -665,6 +712,7 @@ func (s *graphSession) reload() error {
     return err
   }
   s.unrecorded = false
+  s.configs = nil
   if previous != nil {
     _ = previous.Close()
   }
@@ -850,14 +898,6 @@ func configFiles(configs []*shimtsoptions.ParsedCommandLine) []string {
   return compactSortedStrings(files)
 }
 
-func projectRootFiles(program *driver.Program, reload bool) ([]string, error) {
-  configs, err := parsedConfigs(program)
-  if err != nil {
-    return nil, err
-  }
-  return projectRootFilesFromConfigs(configs, reload), nil
-}
-
 func projectRootFilesFromConfigs(configs []*shimtsoptions.ParsedCommandLine, reload bool) []string {
   roots := []string{}
   for _, parsed := range configs {
@@ -883,8 +923,18 @@ func parsedConfigs(program *driver.Program) ([]*shimtsoptions.ParsedCommandLine,
       resolved[shimtspath.ResolvePath(string(parsed.ConfigName()))] = parsed
     }
   }
+  return referencedConfigs(program.FS, program.ParsedConfig, resolved)
+}
+
+// referencedConfigs lists root and every config its references lead to. One
+// that resolved lacks is parsed from fs.
+func referencedConfigs(
+  fs shimvfs.FS,
+  root *shimtsoptions.ParsedCommandLine,
+  resolved map[string]*shimtsoptions.ParsedCommandLine,
+) ([]*shimtsoptions.ParsedCommandLine, error) {
   configs := []*shimtsoptions.ParsedCommandLine{}
-  pending := []*shimtsoptions.ParsedCommandLine{program.ParsedConfig}
+  pending := []*shimtsoptions.ParsedCommandLine{root}
   seen := make(map[string]struct{})
   for len(pending) > 0 {
     parsed := pending[0]
@@ -899,7 +949,6 @@ func parsedConfigs(program *driver.Program) ([]*shimtsoptions.ParsedCommandLine,
       reference := shimtspath.ResolvePath(string(referencePath))
       child := resolved[reference]
       if child == nil {
-        fs := program.FS
         cwd := filepath.Dir(reference)
         var diags []driver.Diagnostic
         var err error
@@ -1391,6 +1440,7 @@ func runServe(args []string, input io.Reader, host serveHost) int {
 func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig string, artifacts []graph.Artifact, host serveHost, options driver.LoadProgramOptions, memory *residentmemory.Releaser) int {
   scanner := bufio.NewScanner(input)
   scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+  answers := openStoredAnswers(cwd, tsconfig, artifacts, host, options)
   var session *graphSession
   defer func() {
     if session != nil {
@@ -1442,7 +1492,11 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
     var loadDuration time.Duration
     if session == nil {
       loadStarted := time.Now()
-      created, err := newGraphSessionWithArtifacts(cwd, tsconfig, artifacts, options)
+      if request.GraphSnapshotVersion == 0 {
+        // Only shards are stored, and a client speaks one protocol.
+        answers = nil
+      }
+      created, err := openGraphSession(cwd, tsconfig, artifacts, request.Artifacts, host, options, answers)
       loadDuration = time.Since(loadStarted)
       if err != nil {
         if err := encodeServeResponseWithTrace(
@@ -1458,9 +1512,6 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
         }
         continue
       }
-      created.ignored.git = host.git
-      created.ignored.environment = host.environment
-      created.producer = host.producer
       session = created
     }
     if session.requestProtocolSelected && session.requestProtocol != request.GraphSnapshotVersion {
@@ -1475,7 +1526,12 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
     }
     session.requestProtocol = request.GraphSnapshotVersion
     session.requestProtocolSelected = true
-    if replaced, err := session.adoptArtifacts(request.Artifacts); err != nil {
+    named := request.Artifacts
+    if session.restored != nil {
+      // The stored answer was proven for the set this request names.
+      named = nil
+    }
+    if replaced, err := session.adoptArtifacts(named); err != nil {
       if err := encodeServeResponseWithTrace(output, errorResponse(
         request.ID,
         fmt.Sprintf("ttscgraph: could not read the published artifacts: %v", err),
@@ -1527,6 +1583,9 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
     ); err != nil {
       fmt.Fprintf(stderr, "ttscgraph: write serve response: %v\n", err)
       return 1
+    }
+    if snapshot != nil {
+      answers.record(session, snapshot)
     }
   }
   if err := scanner.Err(); err != nil {

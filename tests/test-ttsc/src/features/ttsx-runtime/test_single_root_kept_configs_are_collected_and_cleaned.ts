@@ -106,6 +106,7 @@ export function test_single_root_kept_configs_are_collected_and_cleaned(): void 
       for (const name of [
         "ttsc-evidence-answers",
         "ttsc-formats",
+        "ttsc-graphs",
         "ttsc-lint-config-cache",
       ])
         fs.mkdirSync(path.join(temporary, name));

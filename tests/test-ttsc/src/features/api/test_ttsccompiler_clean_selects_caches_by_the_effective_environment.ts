@@ -38,6 +38,7 @@ export function test_ttsccompiler_clean_selects_caches_by_the_effective_environm
     ".ttsc",
     `${defaults}/temp/ttsc-evidence-answers`,
     `${defaults}/temp/ttsc-formats`,
+    `${defaults}/temp/ttsc-graphs`,
     `${defaults}/temp/ttsc-lint-config-cache`,
   ];
   const seeded = [

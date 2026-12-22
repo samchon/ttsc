@@ -68,6 +68,8 @@ Start the agent from your project root so the server finds your `tsconfig.json`,
 
 The server never writes into your `CLAUDE.md`, `AGENTS.md`, or any other agent config, so installing it changes nothing in your repository.
 
+It keeps the last graph in `node_modules/.cache/ttsc`. A server that starts on an unchanged project compares the configuration, every source and every module lookup with that graph, and sends it without type-checking again. `npx ttsc clean` removes it.
+
 Closing stdin withdraws pending graph work and joins its owned preparation. If shutdown fails, the MCP server exits with status 1 and reports the nested cleanup causes on stderr.
 
 ## [Comparison](/docs/graph/compare)

@@ -1,0 +1,315 @@
+package main
+
+import (
+  "bytes"
+  "encoding/json"
+  "fmt"
+  "io"
+  "os"
+  "path/filepath"
+  "slices"
+  "strings"
+  "sync/atomic"
+  "testing"
+  "time"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
+)
+
+// TestServeRestoresAProvenAnswer verifies that a server of an unchanged project
+// sends the answer of the one before without loading a Program, and that every
+// input that moved makes it load.
+//
+// Each start used to load, check and extract the whole project again
+// (samchon/ttsc#2740).
+//
+//  1. Serve a project, and serve it again: the second session has no Program and
+//     the output has the same bytes.
+//  2. Move one input after the other. Nothing is restored until a server has
+//     answered for the new state.
+//  3. Damage the file, and give a server compiler arguments.
+//  4. Edit a source behind a restored answer: one shard follows on its base.
+//  5. Edit a source of a loaded session many times. The next server restores the
+//     last state, and the file stays in proportion to the answer. A step that
+//     another server wrote too is passed over.
+//  6. Let two servers write under different manifests. The step of one does not
+//     follow from the answer of the other.
+//
+// @evidence contracts/testing.md#behavioral-verification The real request loop loads, answers and stores over a project on disk, and the real restore reads it back. Whether a Program was loaded is read from the session.
+// @evidence contracts/testing.md#independent-expectations A build of the same state by a server that stores nothing gives the bytes a restored answer must have. The rows name inputs that change a graph or its proof, so none may restore.
+// @evidence contracts/testing.md#distinguishing-cases A source, a root, a linked folder, a config, a module candidate, the ignore rules, the executable and the artifact set move alone. A damaged shard, a cut file, both forms of naming a generation, and whole and partial steps are separate.
+// @evidence contracts/testing.md#execution-ownership Go unit test: compiler sessions run in this process over a temporary project, and the test answers for Git, so no process starts.
+func TestServeRestoresAProvenAnswer(t *testing.T) {
+  root := graphSessionFixture(t)
+  source := filepath.Join(root, "src", "index.ts")
+  config := filepath.Join(root, "tsconfig.json")
+  writeGraphFile(t, source, "import { late } from \"late\";\nexport const value = late;\n")
+  for _, directory := range []string{".git", "node_modules"} {
+    if err := os.Mkdir(filepath.Join(root, directory), 0o755); err != nil {
+      t.Fatal(err)
+    }
+  }
+
+  var ignoring atomic.Bool
+  host := sourceServeHost()
+  host.executable = "first build"
+  host.git = func(arguments []string, input string) ([]byte, error) {
+    if ignoring.Load() && slices.Contains(arguments, "check-ignore") {
+      return []byte(input), nil
+    }
+    return nil, nil
+  }
+  var named *string
+  request := func(id int, compact bool) string {
+    line, err := json.Marshal(serveRequest{ID: id, GraphSnapshotVersion: graphSnapshotProtocolVersion, Compact: compact, Artifacts: named})
+    if err != nil {
+      t.Fatal(err)
+    }
+    return string(line) + "\n"
+  }
+  serve := func(host serveHost, options driver.LoadProgramOptions, input io.Reader) []byte {
+    t.Helper()
+    var output bytes.Buffer
+    memory := residentmemory.New(func() {}, time.Hour)
+    if code := serveSnapshotRequests(input, &output, root, "tsconfig.json", nil, host, options, memory); code != 0 {
+      t.Fatalf("the server exited with %d", code)
+    }
+    return output.Bytes()
+  }
+  first := func(host serveHost) []byte {
+    t.Helper()
+    return serve(host, driver.LoadProgramOptions{}, strings.NewReader(request(1, true)))
+  }
+  // loads tells whether a server that starts now loads a Program.
+  loads := func(host serveHost) bool {
+    t.Helper()
+    session, err := openGraphSession(root, "tsconfig.json", nil, named, host, driver.LoadProgramOptions{},
+      openStoredAnswers(root, "tsconfig.json", nil, host, driver.LoadProgramOptions{}))
+    if err != nil {
+      t.Fatal(err)
+    }
+    defer session.Close()
+    return session.compiler != nil
+  }
+  restores := func(stage string) {
+    t.Helper()
+    if loads(host) {
+      t.Errorf("%s: an unchanged project was loaded", stage)
+    }
+    unstored := host
+    unstored.executable = ""
+    for _, compact := range []bool{true, false} {
+      line := request(1, compact)
+      restored := serve(host, driver.LoadProgramOptions{}, strings.NewReader(line))
+      if built := serve(unstored, driver.LoadProgramOptions{}, strings.NewReader(line)); !bytes.Equal(restored, built) {
+        t.Errorf("%s: the restored answer differs from a built one (compact %v)\n%.2000s\n%.2000s", stage, compact, restored, built)
+      }
+    }
+  }
+  // edits performs each edit once the answers before it are given.
+  edits := func(count int, edit func(int)) io.Reader {
+    inputs := []io.Reader{strings.NewReader(request(1, true))}
+    for index := range count {
+      inputs = append(inputs, readerFunc(func([]byte) (int, error) {
+        edit(index)
+        return 0, io.EOF
+      }), strings.NewReader(request(index+2, true)))
+    }
+    return io.MultiReader(inputs...)
+  }
+  answers := func(output []byte) []serveResponse {
+    t.Helper()
+    responses := []serveResponse{}
+    for decoder := json.NewDecoder(bytes.NewReader(output)); decoder.More(); {
+      var response serveResponse
+      if err := decoder.Decode(&response); err != nil {
+        t.Fatal(err)
+      }
+      responses = append(responses, response)
+    }
+    return responses
+  }
+
+  // 1. The unchanged project.
+  first(host)
+  restores("unchanged")
+  if !loads(serveHost{git: noGit, producer: host.producer}) {
+    t.Error("a host without an executable restored an answer")
+  }
+
+  // 2. Each input alone.
+  withdrawn, linked := "", filepath.Join(root, "src", "linked")
+  for _, row := range []struct {
+    name string
+    move func()
+  }{
+    {"a source", func() { writeGraphFile(t, source, "import { late } from \"late\";\nexport const moved = late;\n") }},
+    {"a root", func() {
+      for _, folder := range []string{"one", "two"} {
+        writeGraphFile(t, filepath.Join(root, folder, "added.ts"), "export const added = 1;\n")
+      }
+      createAuxiliaryDirectoryLink(t, filepath.Join(root, "one"), linked)
+    }},
+    {"a linked folder", func() {
+      if err := os.Remove(linked); err != nil {
+        t.Fatal(err)
+      }
+      createAuxiliaryDirectoryLink(t, filepath.Join(root, "two"), linked)
+    }},
+    {"a config", func() {
+      writeGraphFile(t, config, `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2022","module":"commonjs"},"include":["src"]}`)
+    }},
+    {"a module candidate", func() {
+      writeGraphFile(t, filepath.Join(root, "node_modules", "late", "index.d.ts"), "export declare const late: 1;\n")
+    }},
+    {"the ignore rules", func() { ignoring.Store(true) }},
+    {"the executable", func() { host.executable = "second build" }},
+    {"the artifact set", func() { named = &withdrawn }},
+  } {
+    row.move()
+    if !loads(host) {
+      t.Errorf("%s moved and the old answer was restored", row.name)
+    }
+    first(host)
+    if loads(host) {
+      t.Errorf("%s moved and the new answer was not stored", row.name)
+    }
+  }
+  restores("every input moved")
+
+  // 3. What proves nothing.
+  files, err := filepath.Glob(filepath.Join(root, "node_modules", ".cache", "ttsc", "temp", storedAnswersDirectory, "*"))
+  if err != nil || len(files) != 1 {
+    t.Fatalf("one project has the files %v (%v)", files, err)
+  }
+  stored := files[0]
+  whole, err := os.ReadFile(stored)
+  if err != nil {
+    t.Fatal(err)
+  }
+  flipped := bytes.Clone(whole)
+  flipped[len(flipped)-2] ^= 1
+  for name, content := range map[string][]byte{"flipped": flipped, "cut": whole[:len(whole)/2], "empty": {}} {
+    writeGraphFile(t, stored, string(content))
+    if !loads(host) {
+      t.Errorf("a %s file was restored", name)
+    }
+  }
+  if openStoredAnswers(root, "tsconfig.json", nil, host, driver.LoadProgramOptions{TsgoArgs: []string{}}) != nil {
+    t.Error("an answer under compiler arguments has a file")
+  }
+  inherited := host
+  inherited.environment = func(name string) string {
+    if name == driver.TsgoArgsEnv {
+      return "[]"
+    }
+    return ""
+  }
+  if openStoredAnswers(root, "tsconfig.json", nil, inherited, driver.LoadProgramOptions{}) != nil {
+    t.Error("an answer under inherited compiler arguments has a file")
+  }
+
+  // 4. The first change behind a restored answer. A file nobody used for a month
+  //    and what a killed writer left go with the next whole one.
+  for name, age := range map[string]time.Duration{
+    "abandoned":                     storedAnswersAge,
+    storedAnswersStaging + "killed": storedAnswersStagingAge,
+    "young":                         storedAnswersStagingAge,
+  } {
+    file := filepath.Join(filepath.Dir(stored), name)
+    writeGraphFile(t, file, "")
+    used := time.Now().Add(-age)
+    if err := os.Chtimes(file, used, used); err != nil {
+      t.Fatal(err)
+    }
+  }
+  first(host)
+  left, err := os.ReadDir(filepath.Dir(stored))
+  if err != nil {
+    t.Fatal(err)
+  }
+  if len(left) != 2 {
+    t.Errorf("the directory keeps %v, want the project's file and the young one", left)
+  }
+  behind := answers(serve(host, driver.LoadProgramOptions{}, edits(2, func(index int) {
+    if index == 1 {
+      writeGraphFile(t, source, "import { late } from \"late\";\nexport const behind = late;\n")
+    }
+  })))
+  if len(behind) != 3 || behind[0].Mode != serveModeInitial || behind[1].Mode != serveModeUnchanged || behind[2].Mode != serveModeReload {
+    t.Fatalf("a restored session answered %+v", behind)
+  }
+  if next := behind[2].Snapshot; next.BaseGeneration != behind[0].Snapshot.Generation || next.Sequence != 2 || len(next.Upserts) != 1 {
+    t.Errorf("the first change sent %d shards as %d on %s", len(next.Upserts), next.Sequence, next.BaseGeneration)
+  }
+  restores("an edit behind a restored answer")
+
+  // 5. Steps of a loaded session. The shard of the source outweighs the rest.
+  if err := os.Remove(stored); err != nil {
+    t.Fatal(err)
+  }
+  text := func(edit int) string {
+    var body strings.Builder
+    for index := range 400 {
+      fmt.Fprintf(&body, "export const member%d_%d = %d;\n", edit, index, index)
+    }
+    return body.String()
+  }
+  writeGraphFile(t, source, text(0))
+  const count = 9
+  sizes := []int64{}
+  loaded := answers(serve(host, driver.LoadProgramOptions{}, edits(count, func(index int) {
+    info, err := os.Stat(stored)
+    if err != nil {
+      t.Fatal(err)
+    }
+    sizes = append(sizes, info.Size())
+    if index == 1 {
+      // Another server answers the first edit too.
+      content, err := os.ReadFile(stored)
+      if err != nil {
+        t.Fatal(err)
+      }
+      writeGraphFile(t, stored, string(content)+string(content[sizes[0]:]))
+    }
+    writeGraphFile(t, source, text(index+1))
+  })))
+  for index, response := range loaded[1:] {
+    if response.Mode != serveModeIncremental {
+      t.Fatalf("edit %d answered %s: %s", index, response.Mode, response.Error)
+    }
+  }
+  if len(sizes) != count || sizes[1] <= sizes[0] || sizes[1]-sizes[0] >= sizes[0] {
+    t.Errorf("one edit moved the size of the file from %d to %d", sizes[0], sizes[1])
+  }
+  if largest := slices.Max(sizes); largest > 5*sizes[0]/2 {
+    t.Errorf("the file grew from %d to %d bytes", sizes[0], largest)
+  }
+  restores("the edits of a loaded session")
+
+  // 6. A second server gives the same generation under another manifest, and the
+  //    first one goes on behind it.
+  if err := os.Remove(stored); err != nil {
+    t.Fatal(err)
+  }
+  manifest := filepath.Join(root, "package.json")
+  writeGraphFile(t, manifest, `{"name":"one"}`)
+  shared := answers(serve(host, driver.LoadProgramOptions{}, edits(1, func(int) {
+    writeGraphFile(t, manifest, `{"name":"two"}`)
+    first(host)
+    writeGraphFile(t, manifest, `{"name":"one"}`)
+    writeGraphFile(t, source, text(count+1))
+  })))
+  if len(shared) != 2 || shared[1].Mode != serveModeIncremental {
+    t.Fatalf("the first server answered %+v", shared)
+  }
+  writeGraphFile(t, manifest, `{"name":"two"}`)
+  if !loads(host) {
+    t.Error("an edit under one manifest was restored under the other")
+  }
+}
+
+type readerFunc func(data []byte) (int, error)
+
+func (read readerFunc) Read(data []byte) (int, error) { return read(data) }

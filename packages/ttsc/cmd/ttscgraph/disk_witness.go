@@ -2,10 +2,13 @@ package main
 
 import (
   "crypto/sha256"
+  "maps"
   "os"
   "path/filepath"
   "runtime"
+  "slices"
   "sync"
+  "sync/atomic"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
 )
@@ -214,6 +217,24 @@ func (w *diskWitness) content(path string, before diskMetadata) ([]byte, [sha256
     return nil, [sha256.Size]byte{}, err
   }
   return content, hash, nil
+}
+
+// holds reports whether every file still has the content hash another process
+// recorded for it. Each one is read.
+func (w *diskWitness) holds(recorded map[string][sha256.Size]byte) bool {
+  paths := slices.Collect(maps.Keys(recorded))
+  w.observe(paths)
+  var moved atomic.Bool
+  forEachConcurrently(len(paths), func(index int) {
+    if moved.Load() {
+      return
+    }
+    path := paths[index]
+    if _, hash, err := w.content(path, w.stat(path)); err != nil || hash != recorded[path] {
+      moved.Store(true)
+    }
+  })
+  return !moved.Load()
 }
 
 // retain drops the rows of paths the session no longer depends on.
