@@ -23,7 +23,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases Physical-drive identities cannot override ordinary same-lexical-drive temp, lexical-drive identities win for cross-volume temp or same-volume project-root temp, and a preexisting user temp rescues absent authority; the no-candidate case rejects, while the separate allocator test owns nearest-cache choices.
  * @evidence contracts/testing.md#execution-ownership This selected Windows utility test calls the maintained descriptor factory and its typed-config evaluator only. It builds no native plugin or consumer project and skips when a second writable volume is unavailable; the suite runner discovers its named export.
  */
-export function test_lint_typed_config_keeps_lexical_volume_through_project_junction(): void | false {
+export function test_lint_typed_config_keeps_lexical_volume_through_project_junction():
+  | void
+  | false {
   if (process.platform !== "win32") return false;
 
   const projectParent = fs.realpathSync.native(

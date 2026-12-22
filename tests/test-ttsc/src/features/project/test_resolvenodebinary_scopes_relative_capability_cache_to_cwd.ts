@@ -8,9 +8,9 @@ import { resolveNodeBinary } from "../../../../../packages/ttsc/src/internal/res
 /**
  * Retains runtime selection across cwd and executable-state transitions.
  *
- * The same relative spelling selects an actual copy of Node in one cwd and falls
- * back in another. Invalid bytes then replace the absolute candidate. A missing
- * relative candidate becomes usable only after that copy is moved in.
+ * The same relative spelling selects an actual copy of Node in one cwd and
+ * falls back in another. Invalid bytes then replace the absolute candidate. A
+ * missing relative candidate becomes usable only after that copy is moved in.
  *
  * @evidence contracts/testing.md#behavioral-verification Directly calls resolveNodeBinary six times through its actual native capability probe: relative selection and other-cwd fallback, absolute selection and replacement rejection, then missing and late-created relative selection. Observes the physical path of each selected copy and exact process.execPath fallbacks.
  * @evidence contracts/testing.md#independent-expectations Authored candidate paths supply the expected selection independently of the resolver, and the copy lies at another path than the live Node, so a fallback cannot pass for a selection. Literal invalid bytes cannot report registerHooks capability.

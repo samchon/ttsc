@@ -179,14 +179,7 @@ probe(
 const runtimeDirectory = path.dirname(process.execPath);
 const bare = path.basename(process.execPath);
 const selectedPath = `${runtimeDirectory}${path.delimiter}${SidecarEnvironment.read(process.env, "PATH") ?? ""}`;
-probe(
-  "bare command",
-  bare,
-  { ...clean, PATH: selectedPath },
-  successful,
-  0,
-  1,
-);
+probe("bare command", bare, { ...clean, PATH: selectedPath }, successful, 0, 1);
 probe(
   "relative command",
   `.${path.sep}${bare}`,
