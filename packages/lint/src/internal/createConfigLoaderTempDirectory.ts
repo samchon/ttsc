@@ -31,7 +31,7 @@ import { findNearestNodeModules } from "./findNearestNodeModules";
  * (`OwnedTempDirectory`).
  *
  * @evidence contracts/common.md#principled-implementation Native realpath and the returned canonical child must share the config's lexical volume; a rejected empty child is removed by its physical path. A system temp overlapping a physical project or config ancestor yields to an authoritative identity store, and descriptor-load children retain conservative ancestor handling. Descriptor identities need physical child and config-ancestor checks, and alternate user temp candidates must already exist outside the config tree. System and ambient candidates inside marked project ancestry are refused like the shared selector refuses them.
- * @evidence contracts/common.md#clear-and-simple-design This function owns placement, while the existing canonical creator and nearest-cache selector retain their respective creation and discovery responsibilities.
+ * @evidence contracts/common.md#clear-and-simple-design This function owns placement, while the owned temporary directory and nearest-cache selector retain their respective creation and discovery responsibilities.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Selection uses the descriptor's actual cache root and native filesystem identity, and every accepted fallback satisfies the compiler's lexical-volume requirement without returning a mutable junction spelling.
  * @evidence contracts/common.md#meaningful-documentation The comment explains the preexisting cache preference, TEMP junction and ancestor handling, and explicit failure when no usable same-volume directory exists.
  */
@@ -43,10 +43,12 @@ export function createConfigLoaderTempDirectory(
   environment: NodeJS.ProcessEnv = process.env,
   volume: createConfigLoaderTempDirectory.IVolume = NATIVE,
 ): string {
-  const prefix = "ttsc-lint-cfg-";
+  const create = (parent: string): string =>
+    volume.createUnique(
+      volume.path.join(volume.realpath(parent), "ttsc-lint-cfg-"),
+    );
   const configVolume = volume.path.parse(configPath).root;
-  if (configVolume === "")
-    return createCanonicalTempDirectory(prefix, systemTemp, volume);
+  if (configVolume === "") return create(systemTemp);
 
   const configDir = volume.path.dirname(configPath);
   const physicalConfigDir = volume.realpath(configDir);
@@ -80,7 +82,7 @@ export function createConfigLoaderTempDirectory(
   const createOnConfigVolume = (parent: string): string | undefined => {
     let directory: string;
     try {
-      directory = createCanonicalTempDirectory(prefix, parent, volume);
+      directory = create(parent);
     } catch (error) {
       if (unavailable(error)) return undefined;
       throw error;
@@ -258,35 +260,6 @@ function loaderTempBase(
   }
 }
 
-/** Create evaluator storage beneath a frozen physical parent. */
-function createCanonicalTempDirectory(
-  prefix: string,
-  parent: string,
-  volume: createConfigLoaderTempDirectory.IVolume,
-): string {
-  const physicalParent = volume.realpath(parent);
-  if (!volume.isDirectory(physicalParent)) {
-    throw new Error(
-      `@ttsc/lint: temporary directory parent is not a directory: ${physicalParent}`,
-    );
-  }
-  const directory = volume.createUnique(
-    volume.path.join(physicalParent, prefix),
-  );
-  if (!volume.isDirectory(directory)) {
-    throw new Error(
-      `@ttsc/lint: temporary directory postflight is not a directory: ${directory}`,
-    );
-  }
-  const physicalDirectory = volume.realpath(directory);
-  if (volume.path.dirname(physicalDirectory) !== physicalParent) {
-    throw new Error(
-      `@ttsc/lint: temporary directory escaped its physical parent: ${physicalDirectory}`,
-    );
-  }
-  return physicalDirectory;
-}
-
 /**
  * The volumes the allocator chooses between.
  *
@@ -308,7 +281,11 @@ export namespace createConfigLoaderTempDirectory {
     leadsToDirectory: (location: string) => boolean;
     /** Create one directory. Throws `EEXIST` for an existing entry. */
     create: (location: string, mode: number) => void;
-    /** Create a directory under a name of its own and return its path. */
+    /**
+     * Create a directory under a name of its own and return its physical path.
+     * The prefix names a physical parent. Throws the system's code where that is
+     * no directory.
+     */
     createUnique: (prefix: string) => string;
     /** Remove an empty directory. */
     remove: (location: string) => void;
