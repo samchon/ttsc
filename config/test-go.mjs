@@ -7,9 +7,12 @@ import { fileURLToPath } from "node:url";
 // Keep independent Go populations observable when native tests fail. Go owns
 // package discovery, per-package timeouts and the final test verdicts.
 const root = fileURLToPath(new URL("../", import.meta.url));
-const firstParty = ["banner", "evidence", "lint", "paths", "strip", "ttsc", "wasm"].map(
-  (name) => `./packages/${name}/...`,
-);
+const firstParty = [
+  ...["banner", "evidence", "lint", "paths", "strip", "ttsc", "wasm"].map(
+    (name) => `./packages/${name}/...`,
+  ),
+  "./website/compiler/...",
+];
 // A unit test finds no program by name, so none runs Go, Node or a built host.
 // Go splits -exec itself, without a shell. Forward slashes and quoted words
 // preserve Windows drive paths and spaces there.
@@ -62,7 +65,7 @@ function refuseOwnPrograms() {
     [
       "grep", "-nE",
       String.raw`os\.(StartProcess|Executable)\(|os\.Args\[0\]|runtime\.GOROOT\(|(syscall|unix|windows)\.(ForkExec|Exec|StartProcess|CreateProcess)\(`,
-      "--", "packages/*_test.go", "packages/*/test/internal/*.go",
+      "--", "packages/*_test.go", "packages/*/test/internal/*.go", "website/compiler/*_test.go",
     ],
     { cwd: root, encoding: "utf8" },
   );

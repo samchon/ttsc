@@ -47,7 +47,7 @@ jobs:
       # One cheap analyzer compiles every package with its tests and links none.
       - name: Compile the Go packages and their tests
         if: ${{ !cancelled() }}
-        run: go vet -buildtag ./packages/banner/... ./packages/evidence/... ./packages/lint/... ./packages/paths/... ./packages/strip/... ./packages/ttsc/... ./packages/wasm/...
+        run: go vet -buildtag ./packages/banner/... ./packages/evidence/... ./packages/lint/... ./packages/paths/... ./packages/strip/... ./packages/ttsc/... ./packages/wasm/... ./website/compiler/...
 
   test:
     name: test (${{ matrix.platform }})
