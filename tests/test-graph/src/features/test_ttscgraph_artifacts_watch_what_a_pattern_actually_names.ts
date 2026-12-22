@@ -82,13 +82,16 @@ export function test_ttscgraph_artifacts_watch_what_a_pattern_actually_names(): 
       pattern: "docs/**/*É.md",
       why: "only ASCII text has one lower case",
     },
-    ...["docs/**/*.{md,mdx}", "docs/**/*.m[dt]", "docs/**/", "docs/**\\a.md"].map(
-      (pattern) => ({
-        expected: { path: path.join(CWD, "docs"), recursive: true },
-        pattern,
-        why: "a pattern without a fixed end counts every file",
-      }),
-    ),
+    ...[
+      "docs/**/*.{md,mdx}",
+      "docs/**/*.m[dt]",
+      "docs/**/",
+      "docs/**\\a.md",
+    ].map((pattern) => ({
+      expected: { path: path.join(CWD, "docs"), recursive: true },
+      pattern,
+      why: "a pattern without a fixed end counts every file",
+    })),
     {
       expected: { path: path.join(CWD, "docs", "api"), recursive: true },
       pattern: "docs/api/**",
