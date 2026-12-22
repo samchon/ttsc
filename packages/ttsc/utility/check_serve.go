@@ -9,6 +9,7 @@ import (
   "maps"
   "os"
   "path/filepath"
+  "slices"
   "strings"
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
@@ -27,6 +28,9 @@ type checkServeRequest struct {
   // Complete certifies that Changed names every change since the previous
   // request, so a linked check may keep what it learned about other files.
   Complete bool `json:"complete,omitempty"`
+  // ProgramFilesHeld says that the client still holds the last file list this
+  // host sent, so an equal one need not be sent again (samchon/ttsc#2771).
+  ProgramFilesHeld bool `json:"programFilesHeld,omitempty"`
 }
 
 // checkServeTelemetry reports how the resident Program served the cycle.
@@ -55,6 +59,10 @@ type checkServeResponse struct {
   // ProgramFiles names the checked Program's files, default libraries under
   // their `bundled:///libs/` names, so the launcher needs no listing (#1865).
   ProgramFiles []string `json:"programFiles,omitempty"`
+
+  // ProgramFilesUnchanged replaces ProgramFiles when the client holds the list
+  // and the Program's files are the same in the same order.
+  ProgramFilesUnchanged bool `json:"programFilesUnchanged,omitempty"`
 
   // TypeScriptDiagnosticsReported acknowledges that Stderr holds the loaded
   // Program's complete diagnostic batch (#1869). Absent when loading failed.
@@ -104,6 +112,8 @@ type checkServeState struct {
   retired *driver.Session
   loads   int
   updates int
+  // listed is the last file list an answer carried.
+  listed []string
 }
 
 // RunCheckServe is the linked utility host's resident analysis check for
@@ -226,7 +236,13 @@ func (s *checkServeState) handle(line string) (response checkServeResponse) {
     return response
   }
   reused := s.apply(req)
-  return s.check(reused)
+  response = s.check(reused)
+  if req.ProgramFilesHeld && len(s.listed) != 0 && slices.Equal(response.ProgramFiles, s.listed) {
+    response.ProgramFiles, response.ProgramFilesUnchanged = nil, true
+  } else if response.ProgramFiles != nil {
+    s.listed = response.ProgramFiles
+  }
+  return response
 }
 
 // apply moves the resident Program to the request's filesystem state, or drops
