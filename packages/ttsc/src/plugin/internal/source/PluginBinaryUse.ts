@@ -12,7 +12,8 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * Process-owned read reservations, one per returned binary cache key, and when
  * each last renewed its record.
  */
-const reservations = new Map<string, { token: string; renewedAt: number }>();
+type Reservations = Map<string, { token: string; renewedAt: number }>;
+const reservations: Reservations = new Map();
 
 /** How old a record in use may grow before {@link PluginBinaryUse.holds}. */
 const RENEWAL_MS = 24 * 60 * 60 * 1000;
@@ -42,8 +43,13 @@ const RENEWAL_MS = 24 * 60 * 60 * 1000;
 export namespace PluginBinaryUse {
   /**
    * Register this process under the key lease before its binary is returned.
-   * One record serves repeated acquisitions of this same key until exit.
+   * One record serves repeated acquisitions of this same key until exit. A
+   * record that another module instance of this process published is renewed,
+   * since it may be a month old while this binary is handed out now.
    *
+   * @param cacheDir Cache entry whose binary is returned.
+   * @param held Reservations of this module instance.
+   * @param now Current time in milliseconds.
    * @evidence contracts/common.md#principled-implementation Caller-held key ownership serializes reader publication with GC; records named after the whole process identity share one current-process reader across module instances and keep the readers of two containers with one host name apart.
    * @evidence contracts/common.md#clear-and-simple-design One reservation per physical key avoids per-call reader generations; process facts reuse the shared owner parser and liveness policy.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Publication failures throw rather than returning an unprotected path; no exit callback pretends the process has ended while later callbacks may still consume its binary.
@@ -53,8 +59,12 @@ export namespace PluginBinaryUse {
    * @evidence contracts/performance.md#reuse-equivalent-work A live process reuses one reader token for the same key, while other processes publish their own independent tokens.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One token and map entry remain per distinct physical key until process death; there is no constant key-count bound. Later admission or GC collects the tokens of ended readers, while live or unknown ownership is retained without an age bound; no native handle or exit hook remains installed.
    */
-  export function retain(cacheDir: string): void {
-    if (holds(cacheDir)) return;
+  export function retain(
+    cacheDir: string,
+    held: Reservations = reservations,
+    now: number = Date.now(),
+  ): void {
+    if (holds(cacheDir, held, now)) return;
     const identity = createFilesystemPathIdentityContext().resolve(cacheDir);
     const root = path.join(identity.path, ".binary-users");
     fs.mkdirSync(root, { recursive: true });
@@ -93,7 +103,8 @@ export namespace PluginBinaryUse {
           `ttsc: invalid plugin binary reader ownership: ${token}`,
         );
       }
-      reservations.set(identity.key, { token, renewedAt: 0 });
+      renew(token, now);
+      held.set(identity.key, { token, renewedAt: now });
       return;
     }
     fs.mkdirSync(token);
@@ -109,7 +120,7 @@ export namespace PluginBinaryUse {
       } catch {}
       throw error;
     }
-    reservations.set(identity.key, { token, renewedAt: Date.now() });
+    held.set(identity.key, { token, renewedAt: now });
   }
 
   /**
@@ -118,6 +129,9 @@ export namespace PluginBinaryUse {
    * premise; existence alone does not revalidate its kind, record or
    * incarnation. Asking is a use, so it renews a record older than a day.
    *
+   * @param cacheDir Cache entry whose binary is about to be used.
+   * @param held Reservations of this module instance.
+   * @param now Current time in milliseconds.
    * @evidence contracts/common.md#principled-implementation Only a pathname previously recorded by retain authorizes local reuse, and an absent pathname requires acquisition again. This existence query assumes cache ownership prevents external token replacement; it does not reread ownership or pin an incarnation.
    * @evidence contracts/common.md#clear-and-simple-design One process map and native existence observation answer the previously-owned-token question without interpreting other consumers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A recent use timestamp or matching binary filename cannot supply a missing reader reservation.
@@ -128,29 +142,34 @@ export namespace PluginBinaryUse {
    *
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources retain owns the token and map lifetime; this query acquires no handle.
    */
-  export function holds(cacheDir: string): boolean {
+  export function holds(
+    cacheDir: string,
+    held: Reservations = reservations,
+    now: number = Date.now(),
+  ): boolean {
     const key = createFilesystemPathIdentityContext().resolve(cacheDir).key;
-    const reservation = reservations.get(key);
+    const reservation = held.get(key);
     if (reservation === undefined || !fs.existsSync(reservation.token))
       return false;
-    const now = Date.now();
     if (now - reservation.renewedAt > RENEWAL_MS) {
       reservation.renewedAt = now;
-      try {
-        const time = new Date(now);
-        fs.lutimesSync(
-          path.join(
-            reservation.token,
-            PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE,
-          ),
-          time,
-          time,
-        );
-      } catch {
-        // Only readers of other process tables ever judge the record's age.
-      }
+      renew(reservation.token, now);
     }
     return true;
+  }
+
+  /** Date a reader's record to its latest use. */
+  function renew(token: string, now: number): void {
+    try {
+      const time = new Date(now);
+      fs.lutimesSync(
+        path.join(token, PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE),
+        time,
+        time,
+      );
+    } catch {
+      // Only readers of other process tables ever judge the record's age.
+    }
   }
 
   /**
