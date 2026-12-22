@@ -91,6 +91,8 @@ export default memo(() => <div />);
 
 Detect high-confidence missing identifiers in React Hook dependency arrays (`useEffect`, `useLayoutEffect`, `useInsertionEffect`, `useMemo`, `useCallback`).
 
+Only names the component declares count, also when a nested callback reads them. Refs, state setters, primitive constants and functions that read nothing changing need no entry.
+
 Example:
 
 ```tsx
@@ -482,6 +484,8 @@ function Component() {
 ### `react/rules-of-hooks`
 
 Enforce the Rules of Hooks: only call Hooks at the top level of a component or custom Hook, never inside conditionals, loops, or nested functions.
+
+The right side of `&&`, `||` and `??` and the code after a possible `return` are conditional too. The condition of an `if` always runs, so a Hook may stand there.
 
 Example:
 

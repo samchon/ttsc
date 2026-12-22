@@ -88,49 +88,6 @@ func collectTanstackImports(ctx *Context) tanstackImports {
   return imports
 }
 
-func collectImportNames(ctx *Context) map[string]bool {
-  names := map[string]bool{}
-  forEachFileNode(ctx, shimast.KindImportDeclaration, func(node *shimast.Node) {
-    decl := node.AsImportDeclaration()
-    if decl == nil || decl.ImportClause == nil {
-      return
-    }
-    clause := decl.ImportClause.AsImportClause()
-    if clause == nil {
-      return
-    }
-    if name := identifierText(clause.Name()); name != "" {
-      names[name] = true
-    }
-    if clause.NamedBindings == nil {
-      return
-    }
-    switch clause.NamedBindings.Kind {
-    case shimast.KindNamedImports:
-      named := clause.NamedBindings.AsNamedImports()
-      if named == nil || named.Elements == nil {
-        return
-      }
-      for _, specNode := range named.Elements.Nodes {
-        spec := specNode.AsImportSpecifier()
-        if spec != nil {
-          if name := identifierText(spec.Name()); name != "" {
-            names[name] = true
-          }
-        }
-      }
-    case shimast.KindNamespaceImport:
-      ns := clause.NamedBindings.AsNamespaceImport()
-      if ns != nil {
-        if name := identifierText(ns.Name()); name != "" {
-          names[name] = true
-        }
-      }
-    }
-  })
-  return names
-}
-
 func isTanstackQueryModule(module string) bool {
   return module == "@tanstack/react-query" ||
     module == "@tanstack/query-core" ||
@@ -708,7 +665,6 @@ func runPreferQueryOptions(ctx *Context, root *shimast.Node) {
 
 func runExhaustiveDeps(ctx *Context, root *shimast.Node) {
   imports := collectTanstackImports(ctx)
-  importNames := collectImportNames(ctx)
   forEachFileNode(ctx, shimast.KindObjectLiteralExpression, func(node *shimast.Node) {
     object := node.AsObjectLiteralExpression()
     if object == nil || !isTanstackOptionsArgument(node, imports) {
@@ -723,80 +679,17 @@ func runExhaustiveDeps(ctx *Context, root *shimast.Node) {
       return
     }
     keyDeps := map[string]bool{}
-    collectQueryKeyDeps(queryKey, keyDeps)
-    freeDeps := collectQueryFnFreeDeps(queryFn, importNames)
-    for dep, depNode := range freeDeps {
-      if keyDeps[dep] {
-        continue
+    walkDescendants(queryKey, func(child *shimast.Node) {
+      if isValueReference(child) {
+        keyDeps[identifierText(child)] = true
       }
-      ctx.Report(depNode, fmt.Sprintf("TanStack Query queryKey is missing dependency `%s` used by queryFn.", dep))
-    }
-  })
-}
-
-func collectQueryKeyDeps(node *shimast.Node, deps map[string]bool) {
-  walkDescendants(node, func(child *shimast.Node) {
-    if name := identifierText(child); name != "" {
-      deps[name] = true
-    }
-  })
-}
-
-func collectQueryFnFreeDeps(fn *shimast.Node, imports map[string]bool) map[string]*shimast.Node {
-  locals := map[string]bool{}
-  for _, paramNode := range fn.Parameters() {
-    if paramNode.Kind != shimast.KindParameter {
-      continue
-    }
-    param := paramNode.AsParameterDeclaration()
-    if param != nil {
-      collectBindingIdentifierNames(param.Name(), locals, true)
-    }
-  }
-  walkDescendants(fn.Body(), func(child *shimast.Node) {
-    if child == nil || child == fn {
-      return
-    }
-    if child.Kind == shimast.KindVariableDeclaration {
-      decl := child.AsVariableDeclaration()
-      collectBindingIdentifierNames(decl.Name(), locals, true)
-    }
-    if child.Kind == shimast.KindFunctionDeclaration {
-      decl := child.AsFunctionDeclaration()
-      if name := identifierText(decl.Name()); name != "" {
-        locals[name] = true
+    })
+    for _, read := range capturedReads(ctx, queryFn) {
+      if dep := identifierText(read.reference); !keyDeps[dep] {
+        ctx.Report(read.reference, fmt.Sprintf("TanStack Query queryKey is missing dependency `%s` used by queryFn.", dep))
       }
     }
   })
-
-  deps := map[string]*shimast.Node{}
-  walkDescendants(fn.Body(), func(child *shimast.Node) {
-    name := identifierText(child)
-    if name == "" || locals[name] || imports[name] || isKnownStableIdentifier(name) {
-      return
-    }
-    if isPropertyAccessName(child) {
-      return
-    }
-    deps[name] = child
-  })
-  return deps
-}
-
-func isPropertyAccessName(node *shimast.Node) bool {
-  if node == nil || node.Parent == nil || node.Parent.Kind != shimast.KindPropertyAccessExpression {
-    return false
-  }
-  access := node.Parent.AsPropertyAccessExpression()
-  return access != nil && access.Name() == node
-}
-
-func isKnownStableIdentifier(name string) bool {
-  switch name {
-  case "undefined", "null", "true", "false", "Promise", "JSON", "Math", "Date", "console", "window", "document":
-    return true
-  }
-  return false
 }
 
 func init() {

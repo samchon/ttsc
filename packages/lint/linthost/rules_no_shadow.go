@@ -27,14 +27,7 @@ func (noShadow) Check(ctx *Context, node *shimast.Node) {
   if node == nil {
     return
   }
-  collector := &shadowCollector{}
-  collector.scope = &shadowScope{names: map[string]*shadowBinding{}, hoists: true}
-  collector.visitChild = func(child *shimast.Node) bool {
-    collector.walk(child)
-    return false
-  }
-  node.ForEachChild(collector.visitChild)
-
+  collector := lexicalScopesOf(ctx, node)
   sort.SliceStable(collector.bindings, func(left, right int) bool {
     return collector.bindings[left].name.Pos() < collector.bindings[right].name.Pos()
   })
@@ -89,12 +82,111 @@ type shadowCollector struct {
   scope      *shadowScope
   bindings   []*shadowBinding
   visitChild func(*shimast.Node) bool
+  // opened holds the innermost scope each node opens.
+  opened map[*shimast.Node]*shadowScope
 }
 
-// within runs visit in a new scope below the current one.
-func (collector *shadowCollector) within(hoists bool, visit func()) {
+type lexicalScopesKey struct{}
+
+// lexicalScopesOf returns the scopes of the file that holds node. The rules that
+// ask for them during one walk of a file share one collection.
+func lexicalScopesOf(ctx *Context, node *shimast.Node) *shadowCollector {
+  if cached, ok := ctx.fileValue(lexicalScopesKey{}); ok {
+    return cached.(*shadowCollector)
+  }
+  for node.Parent != nil {
+    node = node.Parent
+  }
+  collector := &shadowCollector{opened: map[*shimast.Node]*shadowScope{}}
+  collector.visitChild = func(child *shimast.Node) bool {
+    collector.walk(child)
+    return false
+  }
+  collector.within(node, true, func() { node.ForEachChild(collector.visitChild) })
+  ctx.setFileValue(lexicalScopesKey{}, collector)
+  return collector
+}
+
+// bindingOf returns the declaration the identifier reads, or nil when no code
+// of the file declares it.
+func (collector *shadowCollector) bindingOf(identifier *shimast.Node) *shadowBinding {
+  name := identifierText(identifier)
+  for node := identifier.Parent; node != nil; node = node.Parent {
+    scope := collector.opened[node]
+    if scope == nil {
+      continue
+    }
+    for ; scope != nil; scope = scope.parent {
+      if binding := scope.names[name]; binding != nil {
+        return binding
+      }
+    }
+    return nil
+  }
+  return nil
+}
+
+// capturedRead is the first read in a function of a binding that a function
+// around it declares.
+type capturedRead struct {
+  reference *shimast.Node
+  binding   *shadowBinding
+}
+
+// capturedReads returns what fn, with the functions inside it, takes from the
+// functions around it, in source order. Globals, imports and other bindings of
+// the module are not captured: no call gives them a new value.
+func capturedReads(ctx *Context, fn *shimast.Node) []capturedRead {
+  scopes := lexicalScopesOf(ctx, fn)
+  seen := map[*shadowBinding]bool{}
+  var reads []capturedRead
+  walkDescendants(fn, func(node *shimast.Node) {
+    if !isValueReference(node) {
+      return
+    }
+    binding := scopes.bindingOf(node)
+    if binding == nil || seen[binding] {
+      return
+    }
+    seen[binding] = true
+    if !nodeHolds(fn, binding.declaration) && nearestFunction(binding.declaration) != nil {
+      reads = append(reads, capturedRead{reference: node, binding: binding})
+    }
+  })
+  return reads
+}
+
+// nodeHolds reports whether inner is node or lies inside it.
+func nodeHolds(node, inner *shimast.Node) bool {
+  return node.Pos() <= inner.Pos() && inner.End() <= node.End()
+}
+
+// isValueReference reports whether node is an identifier that stands for the
+// value of a binding, as opposed to a member, key, label, type or declared name.
+func isValueReference(node *shimast.Node) bool {
+  if node == nil || node.Kind != shimast.KindIdentifier || node.Parent == nil {
+    return false
+  }
+  switch parent := node.Parent; parent.Kind {
+  case shimast.KindShorthandPropertyAssignment:
+    return true
+  case shimast.KindPropertyAccessExpression:
+    return parent.Expression() == node
+  case shimast.KindTypeQuery, shimast.KindMetaProperty, shimast.KindFunctionExpression, shimast.KindClassExpression:
+    return false
+  case shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement, shimast.KindJsxClosingElement:
+    // A lowercase tag names an element of the host, not a binding.
+    name := identifierText(node)
+    return name != "" && (name[0] < 'a' || name[0] > 'z')
+  }
+  return shimast.IsExpressionNode(node)
+}
+
+// within runs visit in a new scope that node opens below the current one.
+func (collector *shadowCollector) within(node *shimast.Node, hoists bool, visit func()) {
   outer := collector.scope
   collector.scope = &shadowScope{parent: outer, names: map[string]*shadowBinding{}, hoists: hoists}
+  collector.opened[node] = collector.scope
   visit()
   collector.scope = outer
 }
@@ -140,7 +232,7 @@ func (collector *shadowCollector) walk(node *shimast.Node) {
       return
     }
     inside := func() {
-      collector.within(true, func() {
+      collector.within(node, true, func() {
         for _, parameter := range node.Parameters() {
           for _, name := range bindingIdentifierNodes(parameter.Name()) {
             collector.declare(collector.scope, name, parameter)
@@ -150,7 +242,7 @@ func (collector *shadowCollector) walk(node *shimast.Node) {
       })
     }
     if node.Kind == shimast.KindFunctionExpression && node.Name() != nil {
-      collector.within(false, func() {
+      collector.within(node, false, func() {
         collector.declare(collector.scope, node.Name(), node)
         inside()
       })
@@ -166,7 +258,7 @@ func (collector *shadowCollector) walk(node *shimast.Node) {
     collector.declare(collector.scope, node.Name(), node)
   case shimast.KindClassExpression:
     if node.Name() != nil {
-      collector.within(false, func() {
+      collector.within(node, false, func() {
         collector.declare(collector.scope, node.Name(), node)
         children()
       })
@@ -185,23 +277,23 @@ func (collector *shadowCollector) walk(node *shimast.Node) {
       return
     }
   case shimast.KindModuleBlock, shimast.KindClassStaticBlockDeclaration:
-    collector.within(true, children)
+    collector.within(node, true, children)
     return
   case shimast.KindBlock:
     // The body of a function or a static block is the scope opened for it.
     if parent := node.Parent; parent == nil ||
       (!isFunctionLikeKind(parent) && parent.Kind != shimast.KindClassStaticBlockDeclaration) {
-      collector.within(false, children)
+      collector.within(node, false, children)
       return
     }
   case shimast.KindCaseBlock,
     shimast.KindForStatement,
     shimast.KindForInStatement,
     shimast.KindForOfStatement:
-    collector.within(false, children)
+    collector.within(node, false, children)
     return
   case shimast.KindCatchClause:
-    collector.within(false, func() {
+    collector.within(node, false, func() {
       if declaration := node.AsCatchClause().VariableDeclaration; declaration != nil {
         for _, name := range bindingIdentifierNodes(declaration.Name()) {
           collector.declare(collector.scope, name, declaration)

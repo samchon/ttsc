@@ -27,7 +27,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 ### `tanstack-query/exhaustive-deps`
 
-Require TanStack Query `queryKey` arrays to include every variable read by the `queryFn` body, mirroring React Hooks dependency tracking.
+Require TanStack Query `queryKey` arrays to include every variable read by the `queryFn` body, mirroring React Hooks dependency tracking. Globals, imports and other names of the module need no entry.
 
 Example:
 
