@@ -2848,29 +2848,33 @@ export namespace BuildExecution {
   }
 
   /**
-   * Select the compiler of the project at `projectRoot`, as it is installed.
-   * Throws the resolver's error when there is none.
+   * Select the compiler of the project at `projectRoot`, as it is installed, or
+   * the one the caller already found there (`resolvedCompiler`). Throws the
+   * resolver's error when there is none.
    *
    * @evidence contracts/common.md#principled-implementation A first selection and a watch's later one follow the same options and environment, so their answers are comparable.
    * @evidence contracts/common.md#clear-and-simple-design One place gives the resolver its directory and complete environment.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing compiler stays an error; no former one is returned.
    * @evidence contracts/common.md#meaningful-documentation The summary states the directory and the failure.
    * @evidence contracts/portability.md#os-neutral-implementation The resolver owns native paths, executable names and environment spelling.
-   * @evidence contracts/performance.md#efficient-algorithms One resolution.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The watch session decides when a former answer stands.
+   * @evidence contracts/performance.md#efficient-algorithms One resolution, or none for a supplied compiler.
+   * @evidence contracts/performance.md#reuse-equivalent-work A supplied compiler answers for every build of its run; the watch session decides when a former answer stands.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is kept.
    */
   export function selectCompiler(
     options: RunBuildOptions,
     projectRoot: string,
   ): ReturnType<typeof resolveTsgo> {
-    return resolveTsgo({
-      ...options,
-      cwd: projectRoot,
-      // Public options carry overrides; resolver env is a complete snapshot.
-      // Keep the original overrides for per-invocation channel ownership.
-      env: compilerEnv(options.env),
-    });
+    return (
+      options.resolvedCompiler ??
+      resolveTsgo({
+        ...options,
+        cwd: projectRoot,
+        // Public options carry overrides; resolver env is a complete snapshot.
+        // Keep the original overrides for per-invocation channel ownership.
+        env: compilerEnv(options.env),
+      })
+    );
   }
 
   /**

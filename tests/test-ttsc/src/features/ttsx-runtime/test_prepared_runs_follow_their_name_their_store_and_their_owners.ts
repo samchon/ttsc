@@ -17,15 +17,16 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  *
  * 1. Ask for runs whose names are no plain directory name.
  * 2. Prepare with the store, and with each way to go without it. Prepare an
- *    entry outside its project, one of a project without output, one without
- *    output of its own, and a watch. Collect the default cache alone.
+ *    entry outside its project, also while the compiler's manifest goes, one of
+ *    a project without output, one without output of its own, and a watch.
+ *    Collect the default cache alone.
  * 3. Fail a build while another process owns its run, then fail it alone.
  * 4. Let the compiler write outputs without reporting them.
  * 5. Turn a run in system temp into a project before its compile.
  *
  * @evidence contracts/testing.md#behavioral-verification The production preparation names, claims, compiles and cleans up over real files; only the compiler's answers are authored.
  * @evidence contracts/testing.md#independent-expectations The refused names, the directories and the kept file are written out here.
- * @evidence contracts/testing.md#distinguishing-cases Seven names, a stored and three unstored runs, a build freed by a living host, an empty project beside an empty entry, a default cache beside a chosen one, a failure of the program and one of the compiler, a failure with and without another owner, unreported outputs, and a marked run in system temp.
+ * @evidence contracts/testing.md#distinguishing-cases Seven names, a stored and three unstored runs, a build freed by a living host, a compiler whose manifest goes during the check, an empty project beside an empty entry, a default cache beside a chosen one, a failure of the program and one of the compiler, a failure with and without another owner, unreported outputs, and a marked run in system temp.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary project and removes the system cache of that project in finally. The parent of this process stands for another owner, and no process starts.
  */
 export function test_prepared_runs_follow_their_name_their_store_and_their_owners(): void {
@@ -115,6 +116,29 @@ export function test_prepared_runs_follow_their_name_their_store_and_their_owner
   assert.equal(compiles().length, 0, "the project's build was free");
   end(host);
   end(next);
+
+  // The compiler that checks the project also compiles the entry and serves the
+  // program, although an installation takes its manifest away meanwhile
+  // (samchon/ttsc#2835).
+  write("src/main.ts", "export const main = 4;\n");
+  write("scripts/tool.ts", "export const tool = 2;\n");
+  const manifest = at("node_modules/typescript/package.json");
+  let announced: string | undefined;
+  compiler.interfere = (reply) => {
+    fs.renameSync(manifest, `${manifest}.old`);
+    return reply;
+  };
+  const upgraded = prepare(
+    "upgraded",
+    { onRuntimeDirectory: (run) => void (announced = run.compiler) },
+    "scripts/tool.ts",
+  );
+  fs.renameSync(`${manifest}.old`, manifest);
+  assert.equal(path.basename(upgraded.entryFile), "tool.js");
+  assert.equal(upgraded.compiler, compiler.binary);
+  assert.equal(announced, compiler.binary);
+  assert.equal(compiles().length, 2, "one compiler built both");
+  end(upgraded);
 
   // A project of declarations emits nothing, so the entry compiles alone. A
   // declaration as the entry has nothing to run. The project keeps the config of

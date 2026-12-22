@@ -10,6 +10,7 @@ import { projectConsumerRoots } from "../../compiler/internal/project/projectCon
 import { readProjectConfig } from "../../compiler/internal/project/readProjectConfig";
 import { resolveOwningProjectConfig } from "../../compiler/internal/project/resolveOwningProjectConfig";
 import { readEffectiveCompilerOptions } from "../../compiler/internal/readEffectiveCompilerOptions";
+import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
 import { OwnedSynchronousProcess } from "../../internal/OwnedSynchronousProcess";
 import { RuntimeTrash } from "../../internal/RuntimeTrash";
@@ -100,6 +101,8 @@ export function prepareExecution(
      * the caller can prepare the work `onCompile` starts.
      */
     onRuntimeDirectory?: (run: {
+      /** The compiler every build of this run uses. */
+      compiler: string;
       /** The entry in the physical spelling the runtime loads it by. */
       entry: string;
       /** The run's own directory. */
@@ -120,6 +123,9 @@ export function prepareExecution(
     }) => void;
   } = {},
 ): {
+  /** The compiler that built the run, which its program's own builds use too. */
+  compiler: string;
+
   /** Claimed runtime generation whose cleanup ownership transfers to the caller. */
   cleanupDir: string;
 
@@ -199,7 +205,16 @@ export function prepareExecution(
     options,
   );
   try {
+    // Looked up once, so the builds, the prebuild workers and the program of
+    // this run share one compiler even while an installation replaces it.
+    const compiler = resolveTsgo({
+      binary: options.binary,
+      cwd: context.root,
+      env: SidecarEnvironment.merge(process.env, options.env),
+    });
+    context.compiler = compiler;
     options.onRuntimeDirectory?.({
+      compiler: compiler.binary,
       entry,
       processDir: context.processDir,
       cacheDir: context.cacheDir,
@@ -215,6 +230,7 @@ export function prepareExecution(
       throw new Error(`ttsx: emitted entry not found for ${entryFile}`);
     }
     return {
+      compiler: compiler.binary,
       cleanupDir: context.processDir,
       emitDir: context.emitDir,
       entryFile: emittedEntry,
@@ -349,7 +365,11 @@ function entryProjectRequest(
     checked: true,
     emitDir: path.join(context.virtualRoot, ENTRY_PROJECT_EMIT_DIR),
     key: context.runtimeCacheKey,
-    options: { ...options, cacheDir: context.pluginCacheDir },
+    options: {
+      ...options,
+      cacheDir: context.pluginCacheDir,
+      resolvedCompiler: context.compiler,
+    },
     projectRoot: context.root,
     role: "entry" as const,
     source: entry,
@@ -587,6 +607,7 @@ function createProjectContext(
     // map, so no override is needed.
     forceRuntimeSourceMap: emitProfile.forceRuntimeSourceMap,
     built: false,
+    compiler: undefined as ReturnType<typeof resolveTsgo> | undefined,
     publications: [] as RuntimeBuildCache.Publication[],
     bundledOutputs: undefined as true | undefined,
     outputs: [] as readonly string[],
@@ -766,6 +787,7 @@ function buildProject(
     pluginConfigDir: options.pluginConfigDir,
     plugins: options.plugins,
     quiet: true,
+    resolvedCompiler: context.compiler,
     resolvedProject: context.project,
     singleThreaded: options.singleThreaded,
     tsconfig: context.tsconfig,

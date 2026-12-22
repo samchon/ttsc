@@ -57,6 +57,8 @@ export function test_explicit_runtime_cache_rejects_lossy_physical_path(): void 
     assert.throws(
       () =>
         prepareExecution(source, {
+          // Any file selects a compiler here, since nothing compiles.
+          binary: process.execPath,
           cwd: root,
           cacheDir: lookalike,
           onRuntimeDirectory: (run) => {

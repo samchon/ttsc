@@ -5,7 +5,6 @@ import { RuntimeBuildCache } from "../../compiler/internal/build/RuntimeBuildCac
 import { RuntimeEmitBundle } from "../../compiler/internal/build/RuntimeEmitBundle";
 import { packagedCompiledPath } from "../../compiler/internal/packagedCompiledPath";
 import { packagedLauncherPath } from "../../compiler/internal/packagedLauncherPath";
-import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../internal/E2ETrace";
 import { RuntimeTrash } from "../../internal/RuntimeTrash";
@@ -162,7 +161,7 @@ async function run(
       system,
       environment: (manifest) =>
         runtimeEnvironment(parsed, {
-          projectRoot: run.projectRoot,
+          compiler: run.compiler,
           manifest,
           runDir: run.processDir,
           cacheDir: run.cacheDir,
@@ -259,7 +258,7 @@ async function run(
 function runtimeEnvironment(
   parsed: Exclude<ReturnType<typeof parseTtsxCLI>, "help" | "version">,
   run: {
-    projectRoot: string;
+    compiler: string;
     manifest: string;
     runDir: string;
     cacheDir: string;
@@ -282,10 +281,7 @@ function runtimeEnvironment(
     ),
     // The compiler this run resolved, which already honours an inherited
     // `TTSC_TSGO_BINARY` when no `--binary` was given.
-    TTSC_TSGO_BINARY: resolveTsgo.binary({
-      binary: parsed.binary,
-      cwd: run.projectRoot,
-    }),
+    TTSC_TSGO_BINARY: run.compiler,
     TTSX_RUNTIME_MANIFEST: run.manifest,
     TTSX_RUNTIME_CACHE_DIR: run.cacheDir,
     TTSX_RUNTIME_RUN_DIR: run.runDir,
@@ -506,7 +502,7 @@ async function runPreparedEntry(
       ...parsed.passthrough,
     ];
     const runtimeEnv = runtimeEnvironment(parsed, {
-      projectRoot: execution.projectRoot,
+      compiler: execution.compiler,
       manifest: manifestPath,
       runDir: execution.cleanupDir,
       cacheDir: execution.runtimeCacheDir,

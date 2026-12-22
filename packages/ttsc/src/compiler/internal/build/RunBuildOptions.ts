@@ -5,6 +5,7 @@ import type {
   TtscPluginSourceInputsHandler,
   TtscProjectInputsHandler,
 } from "../../../structures/internal/TtscSingleFileEmitOptions";
+import type { resolveTsgo } from "../resolveTsgo";
 import type { BuildEdges } from "./BuildEdges";
 import type { BuildExecution } from "./BuildExecution";
 import type { RuntimeBuildCache } from "./RuntimeBuildCache";
@@ -354,6 +355,13 @@ export type RunBuildOptions = TtscBuildOptions & {
 
   /** Retain an already selected project's lexical identity across API lanes. */
   resolvedProject?: ITtscParsedProjectConfig;
+
+  /**
+   * The compiler the caller already found for this project under the same
+   * `binary` and environment. A run whose builds and program must share one
+   * compiler looks it up once and passes it here (samchon/ttsc#2835).
+   */
+  resolvedCompiler?: ReturnType<typeof resolveTsgo>;
 
   /**
    * Open the run-private directory holding persisted check-phase incremental

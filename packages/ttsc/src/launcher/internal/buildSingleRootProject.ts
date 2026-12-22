@@ -117,7 +117,12 @@ export function buildSingleRootProject(props: {
   role: "entry" | "root";
 
   /** Build options forwarded to `runBuild`. */
-  options?: TtscCommonOptions & { cacheDir?: string };
+  options?: TtscCommonOptions & {
+    cacheDir?: string;
+
+    /** The compiler the run already found for the owning project. */
+    resolvedCompiler?: ReturnType<typeof resolveTsgo>;
+  };
 
   /**
    * The runtime build store that keeps a single-root build, with the run that
@@ -224,11 +229,13 @@ export function buildSingleRootProject(props: {
   if (placement === undefined) {
     try {
       fs.mkdirSync(privateDirectory, { recursive: true });
-      const tsgo = resolveTsgo({
-        cwd: readOriginal().root,
-        binary: options.binary,
-        env: SidecarEnvironment.merge(process.env, options.env),
-      });
+      const tsgo =
+        options.resolvedCompiler ??
+        resolveTsgo({
+          cwd: readOriginal().root,
+          binary: options.binary,
+          env: SidecarEnvironment.merge(process.env, options.env),
+        });
       virtualConfig =
         tsgo.packageJson !== "" &&
         !PassthroughFlags.forwardsTerminalTsgoFlag(options) &&
@@ -458,6 +465,7 @@ function compile(
     pluginConfigDir: options.pluginConfigDir ?? configDir,
     plugins: options.plugins,
     quiet: true,
+    resolvedCompiler: options.resolvedCompiler,
     resolvedProject: project,
     singleThreaded: options.singleThreaded,
     skipDiagnosticsCheck: !props.checked,
