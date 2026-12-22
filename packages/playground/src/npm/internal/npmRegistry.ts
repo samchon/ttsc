@@ -746,7 +746,10 @@ function parseIntegrity(integrity: string): IIntegrityCandidate[] {
 function decodeBase64(value: string): Uint8Array {
   try {
     const decoded = atob(value);
-    return Uint8Array.from(decoded, (character) => character.charCodeAt(0));
+    const bytes = new Uint8Array(decoded.length);
+    for (let index = 0; index < bytes.length; ++index)
+      bytes[index] = decoded.charCodeAt(index);
+    return bytes;
   } catch {
     throw new Error("tarball integrity contains malformed base64.");
   }
