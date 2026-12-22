@@ -27,7 +27,13 @@ import { scheduleWatchBuild } from "./scheduleWatchBuild";
  * inputs are first registered join that build, and changes heard during a build
  * start exactly one more after it. A failed or throwing build keeps the watch
  * alive. Closing waits for the running build, the resident hosts and the
- * watchers, and reports the latest completed build's status.
+ * watchers, and reports the latest completed build's status. A second Ctrl+C or
+ * Ctrl+Break ends a closing watch at once; no other signal cuts it short, since
+ * a closed terminal may send its own more than once.
+ *
+ * Output nobody can receive any more, as after its terminal closed, ends the
+ * watch as a signal does. Output that fails for another reason, as on a full
+ * disk, ends it as a failure.
  *
  * @param options The parsed command line.
  * @param checkOnly Whether no build of this watch may write output.
@@ -43,7 +49,7 @@ import { scheduleWatchBuild } from "./scheduleWatchBuild";
  * @evidence contracts/portability.md#os-neutral-implementation Signals and the parent channel come from the process edge, and messages name paths through the physical path resolver.
  * @evidence contracts/performance.md#efficient-algorithms A cycle costs its build and the reconciliation of its report; changes are merged as sets, so their number does not multiply builds.
  * @evidence contracts/performance.md#reuse-equivalent-work One session keeps the resident hosts across cycles, the delegated projects share its processes, and a build's Program answers the watch's membership instead of a listing.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Closing releases the timer, the signal and channel listeners, the watchers, the sessions and at last the process pool, whichever of them fails.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Closing releases the timer, the channel listeners, the watchers, the sessions and the process pool, whichever of them fails, and at last the signals. One listener per output stream stays until the process ends, since a write can fail after all of it.
  */
 export function runWatch(
   options: Options,
@@ -331,7 +337,8 @@ export function runWatch(
     settlement.changed();
     if (timer) clearTimeout(timer);
     timer = null;
-    for (const release of signalReleases.splice(0)) release();
+    // Whoever interrupts again does not want to wait for the shutdown.
+    for (const signal of ["SIGINT", "SIGBREAK"] as const) releaseSignal(signal);
     host.off("message", onMessage);
     host.off("disconnect", onDisconnect);
     const topologyClosing = topology?.close() ?? Promise.resolve();
@@ -440,15 +447,29 @@ export function runWatch(
           host.exitCode = toExitCode(lastStatus === 0 ? 2 : lastStatus);
         }
       }
+      for (const signal of [...signalReleases.keys()]) releaseSignal(signal);
       E2ETrace.watchShutdown("finish-end", {
         stopId: id,
         exitCode: host.exitCode,
       });
     }
   };
-  const signalReleases: (() => void)[] = [];
+  const signalReleases = new Map<NodeJS.Signals, () => void>();
+  const releaseSignal = (signal: NodeJS.Signals): void => {
+    signalReleases.get(signal)?.();
+    signalReleases.delete(signal);
+  };
   const onSignal = () => {
-    void finish();
+    // The shutdown that runs already is the answer to every later one.
+    if (!closed) void finish();
+  };
+  const onOutputError = (error: Error): void => {
+    if (!isReaderGone(error)) {
+      lastStatus = lastStatus === 0 ? 2 : lastStatus;
+      // The other stream may still take it.
+      if (!closed) host.stderr.write(`${formatError(error)}\n`);
+    }
+    if (!closed) void finish();
   };
   const onDisconnect = () => {
     void finish();
@@ -581,13 +602,17 @@ export function runWatch(
     started = true;
     startRun();
   };
+  // A write fails after it returned, and an unheard failure ends the process
+  // before anything is released.
+  host.stdout.on("error", onOutputError);
+  host.stderr.on("error", onOutputError);
   try {
     // Held, so a synchronous wait for another process, such as a plugin
     // build lock, sets them aside and a signal then ends the watch at once.
     // Closing its terminal or console window sends SIGHUP on every platform,
     // and Ctrl+Break sends SIGBREAK on Windows; elsewhere nothing sends that.
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const)
-      signalReleases.push(edges.hold(signal, onSignal));
+      signalReleases.set(signal, edges.hold(signal, onSignal));
     if (host.connected) {
       host.on("message", onMessage);
       host.on("disconnect", onDisconnect);
@@ -636,6 +661,22 @@ function debugWatchInputs(host: WatchEdges["host"], message: string): void {
   host.stdout.write(`[ttsc:debug] ${message}\n`);
 }
 
+/**
+ * Whether a write failed because its terminal, console or pipe is gone: EIO and
+ * ENXIO for a terminal, EBADF for a Windows console, the others for a pipe.
+ */
+function isReaderGone(error: NodeJS.ErrnoException): boolean {
+  return [
+    "EBADF",
+    "ECONNRESET",
+    "EIO",
+    "ENOTCONN",
+    "ENXIO",
+    "EOF",
+    "EPIPE",
+  ].includes(error.code ?? "");
+}
+
 function formatError(error: unknown): string {
   if (error instanceof Error) {
     return error.message;
@@ -656,8 +697,8 @@ type WatchEdges = {
     "connected" | "disconnect" | "env" | "off" | "on" | "send"
   > & {
     exitCode?: NodeJS.Process["exitCode"];
-    stderr: { write(text: string): unknown };
-    stdout: { write(text: string): unknown };
+    stderr: OutputStream;
+    stdout: OutputStream;
   };
 
   /** Own the builds of a project watch. */
@@ -674,6 +715,12 @@ type WatchEdges = {
   workspace: (
     ...request: ConstructorParameters<typeof WorkspaceProjectWatch>
   ) => WorkspaceProjectWatch;
+};
+
+/** What the watch prints to, and what tells that a write failed. */
+type OutputStream = {
+  on(event: "error", listener: (error: Error) => void): unknown;
+  write(text: string): unknown;
 };
 
 const NATIVE_EDGES: WatchEdges = {

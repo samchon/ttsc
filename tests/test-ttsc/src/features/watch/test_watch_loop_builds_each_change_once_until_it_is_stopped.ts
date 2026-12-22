@@ -52,9 +52,10 @@ type Build = (
  *    complete. One that ends again at once is opened with the next build.
  * 8. Every way to stop closes each owner once, waits for the running build, prints
  *    no marker for it, hears no more events, and reports the status of the last
- *    completed build.
+ *    completed build. Until then only another interrupt could end the process.
  * 9. A dead topology, a failing delegated watch and a failing close end the watch
- *    as a failure, with the cause.
+ *    as a failure, with the cause. So does output that cannot be written, while
+ *    output whose reader is gone ends it as a signal does.
  * 10. A single-file watch and a check-only watch pass on what they were asked, and
  *     an import either kind of build left unresolved is followed.
  *
@@ -67,7 +68,7 @@ export async function test_watch_loop_builds_each_change_once_until_it_is_stoppe
   // A source written within the file-time slack of a build's start may have
   // moved after the build read it, and rightly requests another build. The
   // projects therefore age together before the first of them is watched.
-  projects.push(...Array.from({ length: 30 }, prepare));
+  projects.push(...Array.from({ length: 36 }, prepare));
   for (const root of projects) await waitPastFileTimeSlack(root);
   await verifyBuilds();
   await verifyFirstBuild();
@@ -371,8 +372,19 @@ async function verifyEnds(): Promise<void> {
       void busy.ended.then(() => (over = true));
       await new Promise<void>((resolve) => setImmediate(resolve));
       assert.equal(over, false, `${name} waits for the running build`);
+      // Another interrupt ends the process; a terminal that closes may send its
+      // signal twice, which must not.
+      assert.deepEqual(busy.held(), ["SIGTERM", "SIGHUP"], name);
+      for (const signal of busy.held()) busy.signal(signal);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(over, false, `${name} is not cut by another signal`);
       release();
       await busy.ended;
+      assert.deepEqual(busy.held(), [], "signals are released at last");
+      assert.equal(
+        busy.sent.filter(({ type }) => type === "ttsc.watch.stopped").length,
+        name === "stop" ? 1 : 0,
+      );
       assert.deepEqual(
         [busy.host.exitCode, busy.output, busy.errors, busy.builds.length],
         [0, [], [], 1],
@@ -420,6 +432,29 @@ async function verifyFailures(): Promise<void> {
     assert.deepEqual(watch.closed, ["session"], name);
     assert.deepEqual(watch.held(), [], name);
   }
+
+  // Output fails after its write returned, on the stream itself.
+  for (const [code, status, told] of [
+    ["EIO", 3, ""],
+    ["EPIPE", 3, ""],
+    ["ENOSPC", 2, "write ENOSPC\n"],
+  ] as const)
+    for (const stream of ["stdout", "stderr"] as const) {
+      const watch = open();
+      watch.next(() => ({ status: code === "ENOSPC" ? 0 : 3 }));
+      await watch.settle();
+      const failure = Object.assign(new Error(`write ${code}`), { code });
+      const refuse = (): boolean => watch.host[stream].emit("error", failure);
+      refuse();
+      refuse();
+      await watch.ended;
+      const name = `${code} on ${stream}`;
+      assert.equal(watch.host.exitCode, status, name);
+      assert.equal(watch.errors.join(""), told, name);
+      assert.deepEqual(watch.closed, ["session"], name);
+      refuse();
+      assert.equal(watch.errors.join(""), told, `${name}, after the end`);
+    }
 }
 
 /** 10. */
@@ -508,11 +543,13 @@ function open(argv: string[] = [], checkOnly = false) {
       replies.emit(String(message.id), message);
       return true;
     },
-    stderr: { write: (text: string) => errors.push(text) },
-    stdout: {
+    stderr: Object.assign(new EventEmitter(), {
+      write: (text: string) => errors.push(text),
+    }),
+    stdout: Object.assign(new EventEmitter(), {
       write: (text: string) =>
         output.push(text.replace(/(rebuilding) at .*/, "$1")),
-    },
+    }),
   });
   const signals = new Map<string, () => void>();
 
