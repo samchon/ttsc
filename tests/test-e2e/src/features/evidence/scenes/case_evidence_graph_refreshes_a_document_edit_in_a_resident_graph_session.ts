@@ -50,10 +50,11 @@ const AFTER = "Coupon layering across issuers";
  *    anchor the citation names in place.
  * 4. Take another graph from the same session and require the node to carry the
  *    new heading.
- * 5. Restore the heading while the source does not parse, which withholds the
- *    section, then correct the source alone and require the section again.
+ * 5. Restore the heading while the source declares no type, which leaves the
+ *    claim without a host and withholds the section, then restore the source
+ *    alone and require the section again.
  *
- * @evidence contracts/testing.md#behavioral-verification Reads a real resident graph node at a fixed coupon-stacking anchor, changes only its heading and requires the same node to carry the new name. A syntax error then withholds the node, and correcting the source alone returns it.
+ * @evidence contracts/testing.md#behavioral-verification Reads a real resident graph node at a fixed coupon-stacking anchor, changes only its heading and requires the same node to carry the new name. A source without a type then withholds the node, and restoring the source alone returns it.
  * @evidence contracts/testing.md#independent-expectations The authored BEFORE/AFTER headings and fixed ADDRESS independently distinguish stale projection from refreshed document content.
  * @evidence contracts/testing.md#distinguishing-cases Initial and renamed nodes share the anchor. Reading the source before and after verifies the document edit reaches Graph without changing the citation bytes.
  * @evidence contracts/testing.md#execution-ownership test_e2e_evidence_boundary under evidence.consumer (via runCandidateBoundaries) invokes this scene. It loads the real Graph package with its own native session.
@@ -130,21 +131,21 @@ export async function case_evidence_graph_refreshes_a_document_edit_in_a_residen
       );
     assert.deepEqual(fs.readFileSync(sourcePath), source);
 
-    // The sidecar publishes nothing while a source does not parse, and that
-    // answer succeeds. The correction moves no document, so only the source
-    // change can tell the session to ask again.
+    // The rule publishes nothing for a claim that no declaration activates, and
+    // that answer succeeds. Restoring the source moves no document, so only the
+    // source change can tell the session to ask again.
     fs.writeFileSync(
       path.join(project.directory, "docs", "subject.md"),
       files["docs/subject.md"]!,
       "utf8",
     );
-    fs.appendFileSync(sourcePath, "\nexport const = ;\n");
+    fs.writeFileSync(sourcePath, "export const sale = 1;\n");
     assert.equal((await session.graph()).node(ADDRESS), undefined);
     fs.writeFileSync(sourcePath, source);
-    const corrected = (await session.graph()).node(ADDRESS);
+    const restored = (await session.graph()).node(ADDRESS);
     assert.ok(
-      corrected?.name.includes(BEFORE),
-      `${ADDRESS}: the section stayed out of the graph after the source was corrected`,
+      restored?.name.includes(BEFORE),
+      `${ADDRESS}: the section stayed out of the graph after the source was restored`,
     );
   } catch (error) {
     failures.push(error);
