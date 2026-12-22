@@ -313,14 +313,16 @@ async function recover(size: number): Promise<void> {
     let release: () => void = () => {};
     hold = new Promise((resolve) => (release = resolve));
     gap();
-    await waitFor(() => stats !== 0, "the scan starts", bounded());
+    await waitFor(() => stats !== 0, "the scan starts", { turns: 300 });
     gap();
     // The check phase decides what this turn delivered, apart from the next.
     await new Promise<void>((resolve) => setImmediate(resolve));
     gap();
     fs.writeFileSync(files[7]!, "export const value7 = 77;\n");
     deliverWatchEvent(recorder.watchers, files[7]!, "change");
-    await waitFor(() => changes.length !== 0, "the named edit", bounded());
+    await waitFor(() => changes.length !== 0, "the named edit", {
+      turns: 300,
+    });
     assert.deepEqual(
       changes,
       [{ kind: "compiler", path: files[7] }],
@@ -335,10 +337,4 @@ async function recover(size: number): Promise<void> {
     topology.close();
   }
   assert.ok(recorder.watchers.every((watcher) => !watcher.active));
-}
-
-/** Fail an observation the topology never answers instead of waiting forever. */
-function bounded(): { check: () => void } {
-  const limit = Date.now() + 30_000;
-  return { check: () => assert.ok(Date.now() < limit, "never observed") };
 }

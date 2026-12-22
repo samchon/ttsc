@@ -176,11 +176,13 @@ export async function test_watch_topology_asks_the_resident_host_before_listing_
     answer = "unknown";
     fs.writeFileSync(at("listed.ts"), "export {};\n");
     deliverWatchEvent(recorder.watchers, at("listed.ts"), "rename");
-    await waitFor(() => background !== 0, "the listing starts", bounded());
+    await waitFor(() => background !== 0, "the listing starts", {
+      turns: 300,
+    });
     assert.deepEqual([listings, background], [0, 1]);
     fs.writeFileSync(main, "export const a = 2;\n");
     deliverWatchEvent(recorder.watchers, main, "change");
-    await waitFor(() => changes.length !== 0, "the edit", bounded());
+    await waitFor(() => changes.length !== 0, "the edit", { turns: 300 });
     assert.deepEqual(
       changes,
       [{ kind: "compiler", path: main }],
@@ -294,10 +296,4 @@ async function verifyReferences(): Promise<void> {
   } finally {
     topology.close();
   }
-}
-
-/** Fail an observation the topology never answers instead of waiting forever. */
-function bounded(): { check: () => void } {
-  const limit = Date.now() + 30_000;
-  return { check: () => assert.ok(Date.now() < limit, "never observed") };
 }

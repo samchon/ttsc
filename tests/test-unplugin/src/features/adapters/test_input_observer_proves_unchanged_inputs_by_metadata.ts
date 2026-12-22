@@ -8,6 +8,7 @@ import { wallClockMovedBack } from "../../../../../packages/unplugin/src/core/ob
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { observerWaves } from "../../internal/observerWaves";
 import { createTickPinnedFilesystem } from "../../internal/transform-project-cache/createTickPinnedFilesystem";
 
 /**
@@ -118,7 +119,7 @@ export async function test_input_observer_proves_unchanged_inputs_by_metadata():
     mints = 0;
     rolledBack = true;
     separable.notify("change", path.join("src", "main.ts"));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await observerWaves();
     assert.ok(mints > 0, "whichever check asks first");
     assert.deepEqual(separable.reloads, []);
 
@@ -158,7 +159,7 @@ export async function test_input_observer_proves_unchanged_inputs_by_metadata():
     fs.unlinkSync(linked);
     link(versions[1]!);
     retargeted.notify("rename", path.join("node_modules", "linked"));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await observerWaves();
     assert.deepEqual(retargeted.reloads, [owner]);
   } finally {
     await retargeted.observer.dispose();

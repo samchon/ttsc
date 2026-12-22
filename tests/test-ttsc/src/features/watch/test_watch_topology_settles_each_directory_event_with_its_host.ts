@@ -210,7 +210,9 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
       const question = held((): WatchMembershipAnswer => "same");
       respond = question.answer;
       deliver(write(at("asked.ts"), message));
-      await waitFor(() => questions.length !== 0, "the question", bounded());
+      await waitFor(() => questions.length !== 0, "the question", {
+        turns: 300,
+      });
       fs.rmSync(main);
       deliver(main);
       // The check phase decides the event; its question waits for the first.
@@ -235,7 +237,7 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
       const listing = held(() => members);
       list = listing.answer;
       deliver(write(at(name)));
-      await waitFor(() => listings !== 0, "the listing", bounded());
+      await waitFor(() => listings !== 0, "the listing", { turns: 300 });
       members = [...members, at(name)];
       report(Date.now() + readSince);
       listing.release();
@@ -283,10 +285,4 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
   } finally {
     topology.close();
   }
-}
-
-/** Fail an observation the topology never answers instead of waiting forever. */
-function bounded(): { check: () => void } {
-  const limit = Date.now() + 30_000;
-  return { check: () => assert.ok(Date.now() < limit, "never observed") };
 }

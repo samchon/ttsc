@@ -14,6 +14,7 @@ import type { TtscProjectMutationTracker } from "../../../../../packages/unplugi
 import { brokeredTrackerSink } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/brokeredTrackerSink";
 import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
  * Verifies a project on another device than the temporary directory gets a
@@ -185,14 +186,13 @@ export async function test_clock_reference_covers_a_project_on_another_device():
       { file: path.join(modules, ".cache", "ttsc", "held.json") },
     ]);
     assert.ok(notify);
-    const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
-    await settled();
+    await observerWaves();
     reads = 0;
     notify("change", path.relative(root, probe));
-    await settled();
+    await observerWaves();
     assert.equal(reads, 0, "the probe's event rechecks nothing");
     notify("change", path.join("node_modules", "unrelated.txt"));
-    await settled();
+    await observerWaves();
     assert.ok(reads > 0, "another event does");
   } finally {
     await observer.dispose();

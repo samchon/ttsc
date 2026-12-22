@@ -9,6 +9,7 @@ import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/sr
 import { createViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/createViteServeInputWatch";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
  * Verifies a root file appearing is heard as a membership change when the event
@@ -93,7 +94,7 @@ export async function test_vite_compiler_watch_places_a_physical_membership_even
   });
   try {
     watch.replace(importer, [membership]);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await observerWaves();
     assert.deepEqual(invalidated, [], "an unchanged project is quiet");
 
     fs.writeFileSync(
@@ -128,7 +129,7 @@ export async function test_vite_compiler_watch_places_a_physical_membership_even
       "not a program input\n",
     );
     emit?.("rename", path.join(physical, "src", "notes.txt"));
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await observerWaves();
     assert.deepEqual(
       invalidated,
       [],

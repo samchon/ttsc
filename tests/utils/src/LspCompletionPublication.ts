@@ -19,7 +19,8 @@ import path from "node:path";
 export namespace LspCompletionPublication {
   /**
    * Wait for generation one's terminal producer result, rejecting actual native
-   * failure, trace corruption or child close without that observation.
+   * failure, trace corruption or child close without that observation. A pending
+   * wait reads the trace again every `rescan` milliseconds.
    *
    * @evidence contracts/common.md#principled-implementation Registering the watcher before replaying complete newline-delimited records covers publication both before and after admission. Only schema-one matching producer/cwd/generation events end the wait; publication errors and actual close stay distinct from absence.
    * @evidence contracts/common.md#clear-and-simple-design One scan and one terminal settle operation share watcher and timer cleanup. The timer only requests a scan.
@@ -35,6 +36,7 @@ export namespace LspCompletionPublication {
     cwd: string,
     producer: string,
     closed: Promise<unknown>,
+    rescan = 1_000,
   ): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       let settled = false;
@@ -95,7 +97,7 @@ export namespace LspCompletionPublication {
         scan();
         // Directory notifications can miss the final append (#2196). Only
         // a complete producer record can establish readiness on a rescan.
-        if (!settled) fallback = setInterval(scan, 1000);
+        if (!settled) fallback = setInterval(scan, rescan);
       } catch (error) {
         settle(error);
       }

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { setTimeout } from "node:timers/promises";
 
 import { RuntimeDependencyPrebuild } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeDependencyPrebuild";
+import { waitFor } from "../../../../utils/src/internal/waitFor";
 
 /**
  * Verifies a run starts its dependency prebuild once, at its first compile, and
@@ -94,13 +94,16 @@ export async function test_dependency_prebuild_starts_at_the_first_compile_of_a_
 
     const requested = prepare("requested");
     requested.prebuild.listen();
-    const deadline = Date.now() + 10_000;
-    while (requested.starts === 0) {
-      assert.ok(Date.now() < deadline, "the launcher answers a request");
-      // The platform can report nothing in the first moments of a watch.
-      RuntimeDependencyPrebuild.request(requested.runDir, first);
-      await setTimeout(5);
-    }
+    await waitFor(
+      () => {
+        if (requested.starts !== 0) return true;
+        // The platform can report nothing in the first moments of a watch.
+        RuntimeDependencyPrebuild.request(requested.runDir, first);
+        return false;
+      },
+      "the launcher answers a request",
+      { turns: 300 },
+    );
     assert.equal(requested.starts, 1, "the sibling's worker starts once");
   } finally {
     await Promise.all(prepared.map((prebuild) => prebuild()));

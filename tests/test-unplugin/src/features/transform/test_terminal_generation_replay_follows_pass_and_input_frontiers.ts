@@ -29,6 +29,7 @@ import { matchesUniversalHostInputs } from "../../../../../packages/unplugin/src
 import { walkSnapshotComplete } from "../../../../../packages/unplugin/src/core/transform/validation/walkSnapshotComplete";
 import type { TtscWatchInput } from "../../../../../packages/unplugin/src/core/transform/watch/TtscWatchInput";
 import { notifyRejectedGenerationInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyRejectedGenerationInputs";
+import { observerWaves } from "../../internal/observerWaves";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -274,7 +275,7 @@ export async function test_terminal_generation_replay_follows_pass_and_input_fro
       assert.deepEqual(reports, [], "recovery is initially quiet");
       fs.appendFileSync(goSource, "// repaired source\n");
       for (const listener of listeners.values()) listener("change", goSource);
-      await new Promise<void>((resolve) => setTimeout(resolve, 30));
+      await observerWaves();
       assert.deepEqual(reports, [fixture.file]);
     } finally {
       await observer.dispose();

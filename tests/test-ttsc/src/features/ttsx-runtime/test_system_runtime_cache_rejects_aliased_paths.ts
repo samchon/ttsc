@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 
 import { RuntimeTrash } from "../../../../../packages/ttsc/src/internal/RuntimeTrash";
 import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessOwnedDirectory";
@@ -14,6 +13,7 @@ import {
 } from "../../../../../packages/ttsc/src/launcher/internal/runtime/systemRuntimeCachePath";
 import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/launcher/internal/runtime/systemRuntimeRunCanChange";
 import { withRuntimeDirectoryLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/withRuntimeDirectoryLock";
+import { waitFor } from "../../../../utils/src/internal/waitFor";
 
 /**
  * Verifies the runtime fallback refuses aliases before creating a run or lock.
@@ -221,9 +221,9 @@ export async function test_system_runtime_cache_rejects_aliased_paths(): Promise
       return canChange(directory);
     });
     try {
-      const deadline = Date.now() + 5000;
-      while (!markedRootChecked && Date.now() < deadline) await delay(10);
-      assert.equal(markedRootChecked, true);
+      await waitFor(() => markedRootChecked, "the drain asks for the root", {
+        turns: 300,
+      });
       assert.equal(fs.readFileSync(trashProject, "utf8"), "{}\n");
     } finally {
       stopMarkedDrain();
@@ -243,14 +243,11 @@ export async function test_system_runtime_cache_rejects_aliased_paths(): Promise
       return canChange(directory);
     });
     try {
-      const deadline = Date.now() + 5000;
-      while (
-        (!markedChildChecked || fs.existsSync(ordinaryRetired)) &&
-        Date.now() < deadline
-      )
-        await delay(10);
-      assert.equal(markedChildChecked, true);
-      assert.equal(fs.existsSync(ordinaryRetired), false);
+      await waitFor(
+        () => markedChildChecked && !fs.existsSync(ordinaryRetired),
+        "the drain asks for the child and deletes the retired run",
+        { turns: 300 },
+      );
       assert.equal(fs.readFileSync(childMarker, "utf8"), "go 1.24.0\n");
       assert.equal(
         fs.readFileSync(childPayload, "utf8"),

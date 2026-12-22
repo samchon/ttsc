@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { RuntimeTrash } from "../../../../../packages/ttsc/src/internal/RuntimeTrash";
+import { waitFor } from "../../../../utils/src/internal/waitFor";
 
 /**
  * Verifies a run directory is retired by one rename and its files are deleted
@@ -36,10 +37,8 @@ export async function test_runtimetrash_retires_by_rename_and_drains_until_stopp
     return run;
   };
   const trash = path.join(runs, RuntimeTrash.DIRNAME);
-  const drained = async (): Promise<void> => {
-    for (let attempt = 0; attempt < 600 && fs.existsSync(trash); ++attempt)
-      await new Promise((resolve) => setTimeout(resolve, 50));
-  };
+  const drained = (what: string): Promise<void> =>
+    waitFor(() => !fs.existsSync(trash), what, { turns: 300 });
   try {
     const run = populate("run-1");
     assert.equal(RuntimeTrash.retire(run, runs), true);
@@ -52,8 +51,7 @@ export async function test_runtimetrash_retires_by_rename_and_drains_until_stopp
     );
 
     RuntimeTrash.drain(runs);
-    await drained();
-    assert.equal(fs.existsSync(trash), false, "the drain deletes everything");
+    await drained("the drain deletes everything");
 
     assert.equal(RuntimeTrash.retire(populate("run-2"), runs), true);
     const stop = RuntimeTrash.drain(runs);
@@ -61,12 +59,7 @@ export async function test_runtimetrash_retires_by_rename_and_drains_until_stopp
     // Removals already started settle; nothing else is deleted afterwards.
     await new Promise((resolve) => setTimeout(resolve, 100));
     RuntimeTrash.drain(runs);
-    await drained();
-    assert.equal(
-      fs.existsSync(trash),
-      false,
-      "a later drain finishes the work",
-    );
+    await drained("a later drain finishes the work");
   } finally {
     fs.rmSync(runs, { recursive: true, force: true });
   }

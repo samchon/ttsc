@@ -9,6 +9,7 @@ import { writeProjectRecordFile } from "../../../../../packages/unplugin/src/cor
 import { captureCompilerArguments } from "../../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
 import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
 
 /**
  * A new delivery can answer a changed condition while a large wave yields. The
@@ -98,13 +99,9 @@ export async function test_watch_bridge_drops_a_wave_report_answered_during_a_yi
           resolve();
         }, 0),
       );
-      const end = performance.now() + 3_000;
-      while (!bridge.owes(padding) && performance.now() < end)
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      assert.equal(
-        bridge.owes(padding),
-        true,
-        "the final changed condition completed the wave",
+      await waitFor(
+        () => bridge.owes(padding),
+        "the final changed condition completes the wave",
       );
       assert.equal(bridge.owes(record), mode !== "answered", mode);
       if (mode === "answered")

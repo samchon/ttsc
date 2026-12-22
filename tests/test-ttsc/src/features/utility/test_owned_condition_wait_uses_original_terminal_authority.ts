@@ -12,10 +12,11 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  * 1. Keep an observation pending, then publish its independently owned condition.
  * 2. Contrast delivered-before-close with an unmet condition at terminal failure.
  * 3. Preserve actual predicate/check errors and cancel before or during work.
+ * 4. Limit the unmet inspections, and meet the condition at the last one or not.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual common waitFor operation with owned publication, error and AbortController boundaries; no elapsed interval supplies a result.
  * @evidence contracts/testing.md#independent-expectations Literal publication state and original thrown objects supply success/failure expectations. Error causes retain the exact original values, while cancelling observation cannot settle the separately owned predicate work.
- * @evidence contracts/testing.md#distinguishing-cases Pending-to-published and publication-before-later-close contrast with unmet publication at producer failure. Synchronous/asynchronous predicate errors, undefined throw, pre-abort and in-flight abort preserve separate failure/cancellation paths; concrete predicates own publication qualification.
+ * @evidence contracts/testing.md#distinguishing-cases Pending-to-published and publication-before-later-close contrast with unmet publication at producer failure. Synchronous/asynchronous predicate errors, undefined throw, pre-abort and in-flight abort preserve separate failure/cancellation paths, and a condition met at the last allowed inspection contrasts with one still unmet; concrete predicates own publication qualification.
  * @evidence contracts/testing.md#execution-ownership This portable unit imports the actual common test operation and controls only its own callbacks, promises and AbortController. It launches no process, host, compiler, installer or native producer.
  */
 export async function test_owned_condition_wait_uses_original_terminal_authority(): Promise<void> {
@@ -138,6 +139,20 @@ export async function test_owned_condition_wait_uses_original_terminal_authority
     (error: Error) =>
       Object.hasOwn(error, "cause") && error.cause === undefined,
   );
+
+  // A limit counts unmet inspections, and the last one may still succeed.
+  for (const met of [3, 4]) {
+    let inspections = 0;
+    const limited = waitFor(() => ++inspections === met, "limited", {
+      turns: 3,
+    });
+    if (met === 3) await limited;
+    else
+      await assert.rejects(limited, (error: Error) =>
+        /unmet in 3 inspections/.test(String(error.cause)),
+      );
+    assert.equal(inspections, 3);
+  }
 
   const aborted = new AbortController();
   const before = new Error("cancel before admission");

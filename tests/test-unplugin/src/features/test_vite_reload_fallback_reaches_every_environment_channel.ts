@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { reloadImporters } from "../../../../packages/unplugin/src/core/vite/reloadImporters";
+import { waitFor } from "../internal/adapter-vite-serve/waitFor";
 
 /**
  * Verifies the Vite reload fallback reaches every environment's own channel,
@@ -23,7 +24,7 @@ import { reloadImporters } from "../../../../packages/unplugin/src/core/vite/rel
  * @evidence contracts/testing.md#behavioral-verification reloadImporters sends one full reload to each distinct environment channel after one reloadModule rejection and retains the Vite-5 ws fallback.
  * @evidence contracts/testing.md#independent-expectations Literal client/edge/worker traces require all three receivers exactly once even when ws/hot alias client; the ws-only trace specifies the legacy fallback.
  * @evidence contracts/testing.md#distinguishing-cases Successful client/worker reloads coexist with failing edge, shared transport identity prevents duplicate send, and disabled-HMR legacy graph uses ws rather than hot.
- * @evidence contracts/testing.md#execution-ownership Calls reloadImporters with captured graph/channel doubles; this entry owns the asynchronous fallback and waitFor deadline, with no real Vite server.
+ * @evidence contracts/testing.md#execution-ownership Calls reloadImporters with captured graph/channel doubles; this entry owns the asynchronous fallback and waits for its sends, with no real Vite server.
  */
 export async function test_vite_reload_fallback_reaches_every_environment_channel(): Promise<void> {
   const importer = "/project/src/main.ts";
@@ -63,7 +64,7 @@ export async function test_vite_reload_fallback_reaches_every_environment_channe
     },
     new Set([importer]),
   );
-  await waitFor(() => sends.length >= 3);
+  await waitFor(() => sends.length >= 3, "the fallback runs");
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(sends.sort(), [
     "client:full-reload",
@@ -82,12 +83,4 @@ export async function test_vite_reload_fallback_reaches_every_environment_channe
     new Set([importer]),
   );
   assert.deepEqual(sends, ["ws:full-reload"]);
-}
-
-async function waitFor(condition: () => boolean): Promise<void> {
-  const deadline = Date.now() + 5_000;
-  while (!condition()) {
-    if (Date.now() > deadline) assert.fail("the fallback never ran");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
 }

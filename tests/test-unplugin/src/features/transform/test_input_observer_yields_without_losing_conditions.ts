@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
 import { observerWaves } from "../../internal/observerWaves";
 
 /**
@@ -29,10 +30,6 @@ export async function test_input_observer_yields_without_losing_conditions(): Pr
   const reports: string[][] = [];
   let emit!: (event: string, file: string | null) => void;
   let yielded = false;
-  let finished!: () => void;
-  const done = new Promise<void>((resolve) => {
-    finished = resolve;
-  });
   const firstOwner = path.join(root, "first-owner");
   const lastOwner = path.join(root, "last-owner");
   const aliasOwner = path.join(root, "alias-owner");
@@ -51,7 +48,6 @@ export async function test_input_observer_yields_without_losing_conditions(): Pr
         "a host turn precedes the late condition's report",
       );
       reports.push([...reload]);
-      if (reports.length === 2) finished();
     },
     {
       caseSensitive: () => true,
@@ -62,7 +58,6 @@ export async function test_input_observer_yields_without_losing_conditions(): Pr
       },
     },
   );
-  let deadline: NodeJS.Timeout | undefined;
   try {
     observer.open(root, false);
     observer.replace(
@@ -95,19 +90,10 @@ export async function test_input_observer_yields_without_losing_conditions(): Pr
         resolve();
       }, 0),
     );
-    await Promise.race([
-      done,
-      new Promise<never>((_resolve, reject) => {
-        deadline = setTimeout(
-          () => reject(new Error("observer waves did not settle")),
-          3_000,
-        );
-      }),
-    ]);
+    await waitFor(() => reports.length === 2, "both waves report");
     await turn;
     assert.deepEqual(reports, [[lastOwner, aliasOwner], [firstOwner]]);
   } finally {
-    clearTimeout(deadline);
     await observer.dispose();
   }
 

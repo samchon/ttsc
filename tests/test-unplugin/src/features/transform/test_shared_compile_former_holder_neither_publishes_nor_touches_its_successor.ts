@@ -6,6 +6,7 @@ import type { TtscSharedCompilePublication } from "../../../../../packages/unplu
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
 import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
 
 /**
  * Verifies a holder whose lock was taken over neither publishes over its
@@ -104,11 +105,7 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
     const settled: string[] = [];
     const first = acquire().then((claim) => (settled.push("first"), claim));
     const second = acquire().then((claim) => (settled.push("second"), claim));
-    const deadline = Date.now() + 5_000;
-    while (settled.length === 0) {
-      assert.ok(Date.now() < deadline, "one reclaimer takes the lock");
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    await waitFor(() => settled.length !== 0, "one reclaimer takes the lock");
     // Longer than the first two waits of a claim, so the other has asked again.
     await new Promise((resolve) => setTimeout(resolve, 80));
     assert.equal(settled.length, 1, "the other reclaimer waits for the holder");
@@ -147,9 +144,8 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
       if (aged) age();
       let claimed = false;
       const claim = acquire().then((value) => ((claimed = true), value));
-      const until = Date.now() + (taken ? 5_000 : 80);
-      while (!claimed && Date.now() < until)
-        await new Promise((resolve) => setTimeout(resolve, 5));
+      if (taken) await waitFor(() => claimed, `a lock of ${label} is taken`);
+      else await new Promise((resolve) => setTimeout(resolve, 80));
       assert.equal(claimed, taken, `a lock of ${label}`);
       if (!taken) fs.rmSync(lock, { force: true, recursive: true });
       const holder = await claim;

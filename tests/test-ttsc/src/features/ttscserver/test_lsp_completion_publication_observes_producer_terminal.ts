@@ -134,6 +134,7 @@ export async function test_lsp_completion_publication_observes_producer_terminal
         cwd,
         producer,
         closed,
+        10,
       );
       fs.appendFileSync(writer, "\n");
       await pending;
