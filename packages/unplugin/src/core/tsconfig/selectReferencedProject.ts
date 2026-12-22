@@ -4,6 +4,7 @@ import { insideExcludedProjectDirectory } from "../transform/project/insideExclu
 import type { ITtscProjectMembershipPolicy } from "./ITtscProjectMembershipPolicy";
 import { isFile } from "./isFile";
 import { matchesProjectRootFile } from "./matchesProjectRootFile";
+import { policyUsesCaseSensitiveFileNames } from "./policyUsesCaseSensitiveFileNames";
 import { readProjectSelectionEntry } from "./readProjectSelectionEntry";
 
 /**
@@ -127,7 +128,11 @@ function containsRootFile(
     specs.files.length !== 0 &&
     matchesProjectRootFile(
       file,
-      { ...policy, rootFileSpecs: { ...specs, include: [] } },
+      {
+        ...policy,
+        rootFileSpecs: { ...specs, include: [] },
+        useCaseSensitiveFileNames: policyUsesCaseSensitiveFileNames(policy),
+      },
       false,
     )
   );

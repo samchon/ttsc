@@ -13,14 +13,20 @@ import type { ITtscProjectMembershipPolicy } from "./ITtscProjectMembershipPolic
  * mappings. Capture replaces it with an available report and refuses a walk
  * primed under a different answer before retrying.
  *
- * @param policy The membership policy.
+ * One policy keeps one prediction, so every file matched against it follows the
+ * same rule. Matching asks with every module, and each prediction searches for
+ * the cache folder again.
+ *
+ * @param policy The membership policy, which its producers never change.
+ * @param predict What approximates the answer, which a caller can observe.
  * @evidence contracts/common.md#principled-implementation
  *   A supplied policy wins; an absent answer delegates to the shared native
  *   cache-root approximation. The wrapper does not certify that proxy as the
  *   executable's actual comparison rule.
  *
  * @evidence contracts/common.md#clear-and-simple-design
- *   One resolver owns reported-versus-predicted precedence for root matching.
+ *   One resolver owns reported-versus-predicted precedence for root matching,
+ *   and the prediction's lifetime, so no caller keeps an answer of its own.
  *
  * @evidence contracts/portability.md#os-neutral-implementation
  *   A supplied compiler flag governs matching, independently of native path
@@ -34,26 +40,36 @@ import type { ITtscProjectMembershipPolicy } from "./ITtscProjectMembershipPolic
  *
  * @evidence contracts/common.md#meaningful-documentation
  *   Native prose distinguishes supplied and approximate answers, unknown-root
- *   fallback and report-driven retry, with the policy argument documented.
+ *   fallback, report-driven retry and the prediction's lifetime, with both
+ *   arguments documented.
  * @evidence contracts/performance.md#efficient-algorithms
- *   A supplied boolean returns immediately. The fallback retains native cache
- *   placement costs: default discovery may visit ancestors and manifest/layout
- *   entries before root setup and lookup, even for an already cached probe.
- *   This wrapper adds no input scan or secondary collection.
+ *   A supplied boolean returns immediately. The first prediction of a policy
+ *   pays the native cache placement: default discovery may visit ancestors and
+ *   manifest/layout entries before root setup and lookup. A later question is
+ *   one map lookup.
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   Supplied policy data needs no probe. Fallback sharing belongs to the shared
- *   predictor's physical-root cache; placement/setup still repeat before its
- *   lookup and historical answers do not independently prove current capability.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
- *   Acquires no handle, timer or retained state of its own.
+ *   Supplied policy data needs no probe. A prediction is shared by the
+ *   questions of one immutable policy object; producers replace the policy when
+ *   its configuration changes, and a compiler's report arrives in a policy of
+ *   its own, so neither meets an older prediction.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources
+ *   One boolean per live policy, held weakly. No handle or timer is acquired.
  */
 export function policyUsesCaseSensitiveFileNames(
   policy: ITtscProjectMembershipPolicy,
+  predict: typeof compilerUsesCaseSensitiveFileNames = compilerUsesCaseSensitiveFileNames,
 ): boolean {
-  return (
-    policy.useCaseSensitiveFileNames ??
-    compilerUsesCaseSensitiveFileNames({
+  if (policy.useCaseSensitiveFileNames !== undefined)
+    return policy.useCaseSensitiveFileNames;
+  let predicted = PREDICTED.get(policy);
+  if (predicted === undefined) {
+    predicted = predict({
       projectRoot: policy.rootFileSpecs?.root?.path ?? process.cwd(),
-    })
-  );
+    });
+    PREDICTED.set(policy, predicted);
+  }
+  return predicted;
 }
+
+/** The prediction each policy without a compiler's answer is matched by. */
+const PREDICTED = new WeakMap<ITtscProjectMembershipPolicy, boolean>();
