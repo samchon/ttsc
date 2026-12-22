@@ -80,7 +80,7 @@ export type RunBuildOptions = TtscBuildOptions & {
   bundleRuntimeOutputs?: boolean;
 
   /**
-   * Skip the independent direct-compiler type-check gate and the added
+   * Skip the type-check gate of a direct-compiler emit, which is the added
    * `--noEmitOnError` guard. Configured plugin checks and native hosts still
    * apply their own diagnostic policy. It does not erase returned status or
    * make failed plugin checks successful. The ttsx dependency lane may judge
@@ -92,10 +92,10 @@ export type RunBuildOptions = TtscBuildOptions & {
 
   /**
    * A complete check of this Program already passed in this build: a check
-   * host's acknowledged TypeScript report or the independent no-emit pass. The
-   * emitting compiler then runs with `--noCheck`, as does one whose caller
-   * skips the diagnostics check, so it emits without checking every file a
-   * second time. Syntax and emit diagnostics are still reported.
+   * host's acknowledged TypeScript report. The emitting compiler then runs with
+   * `--noCheck`, as does one whose caller skips the diagnostics check, so it
+   * emits without checking every file a second time. Syntax and emit
+   * diagnostics are still reported.
    */
   programChecked?: boolean;
 
@@ -282,13 +282,6 @@ export type RunBuildOptions = TtscBuildOptions & {
 
   /** Include owner Go sources in the watch's plugin reload population. */
   onWorkspaceSources?: TtscPluginSourceInputsHandler;
-
-  /**
-   * Session-private upstream `.tsbuildinfo` path for the pre-emit type-check
-   * pass of an emitting watch cycle whose check plugins do not report
-   * TypeScript diagnostics.
-   */
-  watchCheckBuildInfoFile?: string;
 
   /**
    * Receives selected native-plugin source roots after the project resolves.

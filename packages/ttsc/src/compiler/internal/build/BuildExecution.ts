@@ -765,7 +765,7 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#meaningful-documentation Native prose identifies the shared one-shot and watch callers and the precondition that checks already passed.
    * @evidence contracts/portability.md#os-neutral-implementation Delegates native process spawning and path resolution to `buildWithNativeCompilerPlugins`, `runSnapshotCompilerBuild` and `runTsgoBuild`.
    * @evidence contracts/performance.md#efficient-algorithms Dispatches directly to the selected emit producer without re-running check plugins; watch cycles can reuse upstream incremental build info on direct `tsgo` emits.
-   * @evidence contracts/performance.md#reuse-equivalent-work Reuses the already-passed check output and resolved execution context without a second check pass when check plugins reported TypeScript diagnostics; a passed complete check, acknowledged by a check host or run as the independent no-emit pass, lets the emitting compiler skip its own semantic check.
+   * @evidence contracts/performance.md#reuse-equivalent-work Reuses the already-passed check output and resolved execution context without a second check pass when check plugins reported TypeScript diagnostics; a passed complete check, acknowledged by a check host, lets the emitting compiler skip its own semantic check, and without one the emitting run is the check.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Result buffers transfer to the caller; no resident handle is acquired here.
    */
   export function* runPreparedEmitSteps(
@@ -828,39 +828,18 @@ export namespace BuildExecution {
         execution.projectRoot,
       );
     }
-    let programChecked = reported;
-    if (
-      execution.nativePlugins.length > 0 &&
-      buildOptions.skipDiagnosticsCheck !== true &&
-      !checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins) &&
-      !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions)
-    ) {
-      const tsgoChecked =
-        buildOptions.watchCheckBuildInfoFile !== undefined
-          ? runWatchTypeCheck(
-              execution,
-              buildOptions,
-              buildOptions.watchCheckBuildInfoFile,
-            )
-          : runTsgo(execution, ["--noEmit"], buildOptions);
-      if (tsgoChecked.status !== 0) {
-        return appendBuildOutput(checked, tsgoChecked);
-      }
-      programChecked = true;
-    }
-    const emitOptions = programChecked
-      ? { ...buildOptions, programChecked: true }
-      : buildOptions;
-    const args = TsgoArguments.createTsgoBuildArgs(execution, emitOptions, {
+    const args = TsgoArguments.createTsgoBuildArgs(execution, reportedOptions, {
       listEmittedFiles:
         buildOptions.forceListEmittedFiles === true ||
         (execution.nativePlugins.length === 0 && buildOptions.quiet === false),
+      // No check plugin answers for TypeScript's errors, so the emitting run
+      // finds them itself and writes nothing then (samchon/ttsc#2487).
       noEmitOnError:
-        execution.nativePlugins.length === 0 &&
+        !checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins) &&
         buildOptions.skipDiagnosticsCheck !== true &&
         !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions),
     });
-    const emitted = runTsgoBuild(execution, emitOptions, args);
+    const emitted = runTsgoBuild(execution, reportedOptions, args);
     // A source joined that the transform plan did not know. If it belongs to
     // another package, that package's transforms write its output again. After
     // a failure, the next cycle plans over the reported files.

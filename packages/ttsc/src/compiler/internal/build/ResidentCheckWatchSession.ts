@@ -449,18 +449,6 @@ export class ResidentCheckWatchSession {
               "emit.tsbuildinfo",
             )
           : undefined;
-      const checkBuildInfo =
-        compilers.length === 0 &&
-        execution.nativePlugins.length > 0 &&
-        !BuildExecution.checkPluginsReportTypeScriptDiagnostics(
-          execution.nativePlugins,
-        )
-          ? this.buildInfo.file(
-              execution.projectRoot,
-              additionalProjectRoots,
-              "check.tsbuildinfo",
-            )
-          : undefined;
       let asked = false;
       const emitted = await WatchInputPublication.runAsync(
         BuildExecution.runPreparedEmitSteps(
@@ -469,7 +457,6 @@ export class ResidentCheckWatchSession {
             watchWriteIfChanged: true,
             watchBuildInfoFile: emitBuildInfo,
             onWorkspaceEmit: () => this.buildInfo.discard("emit.tsbuildinfo"),
-            watchCheckBuildInfoFile: checkBuildInfo,
             residentBuild: (selected, context) => {
               asked = true;
               return this.runResidentBuild(

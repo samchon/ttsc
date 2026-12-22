@@ -172,7 +172,7 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
       [audit],
       emit,
       {},
-      ["audit check", "tsc check", "tsc emit unchecked"],
+      ["audit check", "tsc emit guarded"],
       0,
     ],
     [
@@ -255,8 +255,8 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
       "the compiler finds what the check does not report",
       [audit],
       emit,
-      { "tsc check": broken },
-      ["audit check", "tsc check"],
+      { "tsc emit guarded": broken },
+      ["audit check", "tsc emit guarded"],
       2,
     ],
     [

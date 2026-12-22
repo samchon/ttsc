@@ -36,8 +36,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 6. Emit through a resident build: it hears the changes of a cycle whose check
  *    failed, the one-shot build follows only a broken transport, and other
  *    arguments end the former host.
- * 7. Emit beside a check that reports no TypeScript errors: the compiler checks
- *    once and emits without checking again.
+ * 7. Emit beside a check that reports no TypeScript errors: one compiler run
+ *    checks and emits in every cycle, and writes nothing on an error (#2487).
  * 8. Check inside the host of a transform: one process answers both through a
  *    warning, an error and its repair, no compiler runs beside it, and another
  *    selected binary starts only after the former host ended.
@@ -230,6 +230,7 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     [
       args[args.indexOf("--noEmit") + 1] === "false" ? "emit" : "check",
       ...(args.includes("--noCheck") ? ["unchecked"] : []),
+      ...(args.includes("--noEmitOnError") ? ["guarded"] : []),
       ...args
         .filter((arg) => arg.endsWith(".tsbuildinfo"))
         .map((arg) => path.basename(arg)),
@@ -439,7 +440,7 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     await emitting.session.close();
   }
 
-  // 7. One check and one emit, each with its own state.
+  // 7. One compiler run checks and emits.
   const plain = open([audit]);
   try {
     await plain.cycle({}, { emit: true });
@@ -447,8 +448,12 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
       "load",
       "audit starts check-serve",
       "audit {}",
-      "tsc runs check check.tsbuildinfo",
-      "tsc runs emit unchecked emit.tsbuildinfo",
+      "tsc runs emit guarded emit.tsbuildinfo",
+    ]);
+    await plain.cycle({ changed: [a] }, { emit: true });
+    assert.deepEqual(log, [
+      'audit {"changed":["a.ts"]}',
+      "tsc runs emit guarded emit.tsbuildinfo",
     ]);
   } finally {
     await plain.session.close();
