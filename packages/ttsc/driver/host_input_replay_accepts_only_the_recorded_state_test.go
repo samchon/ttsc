@@ -15,8 +15,8 @@ import (
 // A replay that accepts an unproven or changed input serves output a new load
 // would not produce, so everything but the exact recorded state must load.
 //
-//  1. Accept a file with its recorded digest and physical path, and a missing
-//     file recorded as missing.
+//  1. Accept a file with its recorded digest and physical path, a directory
+//     recorded as one, and a missing file recorded as missing.
 //  2. Refuse each state that differs from its record in one fact.
 //
 // @evidence contracts/testing.md#behavioral-verification Asks the replay about real files and asserts keep or load for each recorded state.
@@ -38,7 +38,8 @@ func TestHostInputReplayAcceptsOnlyTheRecordedState(t *testing.T) {
     value := hex.EncodeToString(sum[:])
     return &value
   }
-  elsewhere := filepath.Join(filepath.Dir(physical), "other.txt")
+  physicalRoot, directory := filepath.Dir(physical), observedDirectoryDigest
+  elsewhere := filepath.Join(physicalRoot, "other.txt")
   type record = map[string]*string
   for _, input := range []struct {
     name      string
@@ -54,6 +55,11 @@ func TestHostInputReplayAcceptsOnlyTheRecordedState(t *testing.T) {
     {"appeared", file, record{file: nil}, record{file: nil}, false},
     {"disappeared", missing, record{missing: digest("input")}, record{missing: &elsewhere}, false},
     {"unreadable, recorded as missing", root, record{root: nil}, record{root: nil}, false},
+    {"still a directory", root, record{root: &directory}, record{root: &physicalRoot}, true},
+    {"a directory moved", root, record{root: &directory}, record{root: &elsewhere}, false},
+    {"a directory became a file", file, record{file: &directory}, record{file: &physical}, false},
+    {"a file became a directory", root, record{root: digest("input")}, record{root: &physicalRoot}, false},
+    {"a directory disappeared", missing, record{missing: &directory}, record{missing: &elsewhere}, false},
     {"no recorded physical path", file, record{file: digest("input")}, record{}, false},
     {"recorded without a physical path", file, record{file: digest("input")}, record{file: nil}, false},
     {"physically moved", file, record{file: digest("input")}, record{file: &elsewhere}, false},

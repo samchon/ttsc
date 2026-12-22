@@ -21,6 +21,7 @@ func init() {
   driver.RegisterPlugin(buildServeProjectionProbe{})
   driver.RegisterPlugin(buildServeMutationProbe{})
   driver.RegisterPlugin(buildServeChainProbe{})
+  driver.RegisterPlugin(buildServePreambleProbe{})
 }
 
 // checkServeCheckingFailure makes the checking probe fail its next answers.

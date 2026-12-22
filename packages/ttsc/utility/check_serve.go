@@ -73,16 +73,17 @@ type checkServeResponse struct {
   HostInputHashes map[string]*string `json:"hostInputHashes,omitempty"`
 }
 
-// reportHostInputs adds what prog's plugins read. A later report of one file
-// stands for an earlier one.
+// reportHostInputs adds what prog's plugins read. An earlier report of one file
+// stands: the launcher compares it with the disk, so a file that moved between
+// two reads of one cycle asks for another cycle (samchon/ttsc#2474).
 func (r *checkServeResponse) reportHostInputs(prog *driver.Program) {
   r.HostInputs = append(r.HostInputs, prog.PluginHostInputs()...)
   hashes := prog.PluginHostInputHashes()
-  if r.HostInputHashes == nil {
-    r.HostInputHashes = hashes
+  if hashes == nil {
     return
   }
-  maps.Copy(r.HostInputHashes, hashes)
+  maps.Copy(hashes, r.HostInputHashes)
+  r.HostInputHashes = hashes
 }
 
 // checkServeState owns at most one resident Program. check-serve never keeps one
@@ -229,7 +230,9 @@ func (s *checkServeState) handle(line string) (response checkServeResponse) {
 // apply moves the resident Program to the request's filesystem state, or drops
 // it when only a fresh load can: an invalidation, a change that
 // driver.Session.Accepts refuses and that is not an external input outside the
-// Program, or a change that cannot be read.
+// Program, a change that cannot be read, or a change of something the source
+// preamble was made from. Those inputs are compared with the disk only when the
+// request leaves a change unnamed or names one that may be such an input.
 // The fresh load still takes every file the dropped Program parsed that reads
 // the same.
 func (s *checkServeState) apply(req checkServeRequest) bool {
@@ -255,6 +258,7 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
   // filesystem decodes the text as a load does (samchon/ttsc#2221).
   disk := driver.DefaultFS()
   edits := make([]driver.SessionEdit, 0, len(req.Changed))
+  suspect := !req.Complete
   for _, location := range req.Changed {
     resolved, err := filepath.Abs(location)
     if err != nil {
@@ -263,8 +267,10 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
     }
     resolved = filepath.Clean(resolved)
     if _, declared := external[resolved]; declared && !s.session.Contains(resolved) {
+      suspect = true
       continue
     }
+    suspect = suspect || s.session.Program().PreambleReads(resolved)
     if !s.session.Accepts(resolved) {
       s.retire()
       return false
@@ -275,6 +281,11 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
       return false
     }
     edits = append(edits, driver.SessionEdit{Path: resolved, Content: content})
+  }
+  // An update in place keeps the preamble the Program was loaded with.
+  if suspect && !s.session.Program().PreambleIsCurrent() {
+    s.retire()
+    return false
   }
   // A load here is the session reconstructing the Program, not a reuse.
   updates, loads := s.session.ApplyAll(edits)
