@@ -32,38 +32,42 @@ export function resolveBinary(
   opts: {
     /** Complete selection environment; omission reads the current process. */
     env?: NodeJS.ProcessEnv;
+
+    /** Whether the package-local build output exists. */
+    exists?: (file: string) => boolean;
+
+    /** Find the file of an installed package, throwing when it is absent. */
+    installed?: (specifier: string) => string;
+
+    platform?: NodeJS.Platform;
   } = {},
 ): string | null {
-  const env = opts.env ?? process.env;
-  const explicit = SidecarEnvironment.read(env, "TTSC_BINARY");
+  const platform = opts.platform ?? process.platform;
+  const explicit = SidecarEnvironment.read(
+    opts.env ?? process.env,
+    "TTSC_BINARY",
+    platform,
+  );
   if (explicit && path.isAbsolute(explicit)) {
     return explicit;
   }
 
+  const suffix = platform === "win32" ? ".exe" : "";
   try {
-    return require.resolve(
-      `@ttsc/${process.platform}-${process.arch}/bin/${process.platform === "win32" ? "ttsc.exe" : "ttsc"}`,
+    return (opts.installed ?? require.resolve)(
+      `@ttsc/${platform}-${process.arch}/bin/ttsc${suffix}`,
     );
   } catch {
     /* fall through */
   }
 
-  const local = defaultLocalBinaryPath();
-  if (local) return local;
-
-  return null;
-}
-
-/** Return the package-local Go build output, or null when it does not exist. */
-function defaultLocalBinaryPath(): string | null {
-  const root = packageRootDir();
-  const candidate = path.resolve(
-    root,
+  const local = path.resolve(
+    packageRootDir(),
     "..",
     "native",
-    process.platform === "win32" ? "ttsc-native.exe" : "ttsc-native",
+    `ttsc-native${suffix}`,
   );
-  return fs.existsSync(candidate) ? candidate : null;
+  return (opts.exists ?? fs.existsSync)(local) ? local : null;
 }
 
 /**
