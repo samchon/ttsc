@@ -51,15 +51,13 @@ func TestUtilityBuildVerboseNamesEnvironmentInputs(t *testing.T) {
     t.Cleanup(resetLinkedPluginRegistry)
     driver.RegisterPlugin(plugin)
     observations := filepath.Join(t.TempDir(), "observations.json")
-    code, out, errOut := captureUtilityOutput(t, func() int {
-      return utility.RunBuild([]string{
-        "--cwd", root,
-        "--emit",
-        "--verbose",
-        "--emit-observations-json", observations,
-        "--plugins-json", `[{"name":"env","stage":"transform","config":{}}]`,
-      })
-    })
+    code, out, errOut := runUtility(utility.RunBuildWithIO,
+      "--cwd", root,
+      "--emit",
+      "--verbose",
+      "--emit-observations-json", observations,
+      "--plugins-json", `[{"name":"env","stage":"transform","config":{}}]`,
+    )
     if code != 0 || errOut != "" {
       t.Fatalf("RunBuild mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)
     }

@@ -23,7 +23,8 @@ func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("broken pi
 //
 //  1. Give every host a request without a final newline, blank lines, a broken
 //     input, a broken output and a request it cannot decode.
-//  2. Give the hosts the arguments they refuse.
+//  2. Give the hosts the arguments they refuse, and serve a project it cannot
+//     start with.
 //  3. Compare the status, the number of answer lines and the reported reason.
 //
 // @evidence contracts/testing.md#behavioral-verification Each host runs its own request loop over authored streams, its error stream included.
@@ -32,9 +33,10 @@ func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("broken pi
 // @evidence contracts/testing.md#execution-ownership In-package Go unit. Only the serve rows compile one small temporary source; the other rows load nothing.
 func TestResidentHostsEndWithTheirStreams(t *testing.T) {
   root := writeCheckServeProject(t, "export const value = 1;\n")
+  wrong := writeCheckServeProject(t, "export const value: number = 'text';\n")
   type host func(in io.Reader, out, errOut io.Writer, args []string) int
-  serve := func(in io.Reader, out, errOut io.Writer, _ []string) int {
-    return serveSources(in, out, errOut, []string{"--cwd", root})
+  serve := func(in io.Reader, out, errOut io.Writer, args []string) int {
+    return serveSources(in, out, errOut, append([]string{"--cwd", root}, args...))
   }
   check := func(in io.Reader, out, errOut io.Writer, args []string) int {
     return serveChecks("check-serve", in, out, errOut, append([]string{"--cwd", root}, args...))
@@ -58,6 +60,7 @@ func TestResidentHostsEndWithTheirStreams(t *testing.T) {
     {name: "serve: malformed requests", run: serve, in: strings.NewReader("{\n\n  \n{"), answers: 2},
     {name: "serve: broken input", run: serve, in: lost("{\n"), status: 2, answers: 1, reason: "serve: read error: lost client"},
     {name: "serve: broken output", run: serve, in: strings.NewReader("{\n"), noOutput: true, status: 2, reason: "serve: write error: broken pipe"},
+    {name: "serve: a project that does not compile", run: serve, in: strings.NewReader("{\n"), args: []string{"--cwd", wrong}, status: 2, reason: "TS2322"},
     {name: "check-serve: malformed requests", run: check, in: strings.NewReader("{\n\n  \n{"), answers: 2},
     {name: "check-serve: no request", run: check, in: strings.NewReader("\n")},
     {name: "check-serve: broken input", run: check, in: lost("{\n"), status: 2, answers: 1, reason: "check-serve: read error: lost client"},

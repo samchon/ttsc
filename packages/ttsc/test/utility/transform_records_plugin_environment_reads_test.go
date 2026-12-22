@@ -84,12 +84,7 @@ func TestUtilityTransformRecordsPluginEnvironmentReads(t *testing.T) {
       driver.RegisterPlugin(plugin)
       entries[index] = `{"name":"env","stage":"transform","config":{}}`
     }
-    code, out, errOut := captureUtilityOutput(t, func() int {
-      return utility.RunTransform([]string{
-        "--cwd", root,
-        "--plugins-json", "[" + strings.Join(entries, ",") + "]",
-      })
-    })
+    code, out, errOut := runUtility(utility.RunTransformWithIO, "--cwd", root, "--plugins-json", "["+strings.Join(entries, ",")+"]")
     if code != 0 || errOut != "" {
       t.Fatalf("RunTransform mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)
     }

@@ -1,6 +1,7 @@
 package ttsc_test
 
 import (
+  "bytes"
   "io"
   "os"
   "path/filepath"
@@ -108,60 +109,10 @@ func writeProjectFile(t *testing.T, root, name, contents string) {
   }
 }
 
-// captureUtilityOutput redirects process stdout/stderr around utility package
-// entrypoints. The utility host intentionally writes to os.Stdout/os.Stderr
-// because it is a command-sidecar API; the test captures those real streams.
-func captureUtilityOutput(t *testing.T, fn func() int) (int, string, string) {
-  t.Helper()
-  prevOut, prevErr := os.Stdout, os.Stderr
-  outReader, outWriter, err := os.Pipe()
-  if err != nil {
-    t.Fatal(err)
-  }
-  errReader, errWriter, err := os.Pipe()
-  if err != nil {
-    _ = outReader.Close()
-    _ = outWriter.Close()
-    t.Fatal(err)
-  }
-  defer func() {
-    os.Stdout, os.Stderr = prevOut, prevErr
-    _ = outWriter.Close()
-    _ = errWriter.Close()
-    _ = outReader.Close()
-    _ = errReader.Close()
-  }()
-  type capture struct {
-    bytes []byte
-    err   error
-  }
-  read := func(reader *os.File) <-chan capture {
-    completed := make(chan capture, 1)
-    go func() {
-      bytes, err := io.ReadAll(reader)
-      completed <- capture{bytes, err}
-    }()
-    return completed
-  }
-  outResult, errResult := read(outReader), read(errReader)
-  os.Stdout = outWriter
-  os.Stderr = errWriter
-  code := fn()
-  if err := outWriter.Close(); err != nil {
-    t.Fatal(err)
-  }
-  if err := errWriter.Close(); err != nil {
-    t.Fatal(err)
-  }
-  os.Stdout = prevOut
-  os.Stderr = prevErr
-  out := <-outResult
-  if out.err != nil {
-    t.Fatal(out.err)
-  }
-  errOut := <-errResult
-  if errOut.err != nil {
-    t.Fatal(errOut.err)
-  }
-  return code, string(out.bytes), string(errOut.bytes)
+// runUtility runs a utility command with args and returns its status and what it
+// wrote to its two streams.
+func runUtility(run func(args []string, stdout, stderr io.Writer) int, args ...string) (int, string, string) {
+  var out, errOut bytes.Buffer
+  code := run(args, &out, &errOut)
+  return code, out.String(), errOut.String()
 }

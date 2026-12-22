@@ -42,9 +42,7 @@ func (*utilityApplyError) Error() string { return "utility apply boom" }
 // @evidence contracts/testing.md#execution-ownership TestUtilityCommandFailuresCoverHostEdges is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityCommandFailuresCoverHostEdges(t *testing.T) {
   root := t.TempDir()
-  code, _, errOut := captureUtilityOutput(t, func() int {
-    return utility.RunTransform([]string{"--cwd", root, "--tsconfig", "missing.json"})
-  })
+  code, _, errOut := runUtility(utility.RunTransformWithIO, "--cwd", root, "--tsconfig", "missing.json")
   if code != 2 || !strings.Contains(errOut, "tsconfig not found") {
     t.Fatalf("missing config mismatch: code=%d stderr=%q", code, errOut)
   }
@@ -56,9 +54,7 @@ func TestUtilityCommandFailuresCoverHostEdges(t *testing.T) {
 `)
   writeProjectFile(t, root, "index.ts", `export const value = 1;
 `)
-  code, _, errOut = captureUtilityOutput(t, func() int {
-    return utility.RunCheck([]string{"--cwd", root})
-  })
+  code, _, errOut = runUtility(utility.RunCheckWithIO, "--cwd", root)
   if code != 2 || !strings.Contains(errOut, "not-a-module-kind") {
     t.Fatalf("invalid config mismatch: code=%d stderr=%q", code, errOut)
   }
@@ -71,32 +67,17 @@ func TestUtilityCommandFailuresCoverHostEdges(t *testing.T) {
   resetLinkedPluginRegistry()
   t.Cleanup(resetLinkedPluginRegistry)
   driver.RegisterPlugin(utilityApplyErrorPlugin{})
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"error","stage":"transform","config":{}}]`)
-  code, _, errOut = captureUtilityOutput(t, func() int {
-    return utility.RunCheck([]string{
-      "--cwd", root,
-      "--plugins-json", `[{"name":"error","stage":"transform","config":{}}]`,
-    })
-  })
+  const plugins = `[{"name":"error","stage":"transform","config":{}}]`
+  t.Setenv(driver.LinkedPluginsEnv, plugins)
+  code, _, errOut = runUtility(utility.RunCheckWithIO, "--cwd", root, "--plugins-json", plugins)
   if code != 2 || !strings.Contains(errOut, "utility apply boom") {
     t.Fatalf("apply error mismatch: code=%d stderr=%q", code, errOut)
   }
-  code, _, errOut = captureUtilityOutput(t, func() int {
-    return utility.RunTransform([]string{
-      "--cwd", root,
-      "--plugins-json", `[{"name":"error","stage":"transform","config":{}}]`,
-    })
-  })
+  code, _, errOut = runUtility(utility.RunTransformWithIO, "--cwd", root, "--plugins-json", plugins)
   if code != 2 || !strings.Contains(errOut, "utility apply boom") {
     t.Fatalf("transform apply error mismatch: code=%d stderr=%q", code, errOut)
   }
-  code, _, errOut = captureUtilityOutput(t, func() int {
-    return utility.RunBuild([]string{
-      "--cwd", root,
-      "--emit",
-      "--plugins-json", `[{"name":"error","stage":"transform","config":{}}]`,
-    })
-  })
+  code, _, errOut = runUtility(utility.RunBuildWithIO, "--cwd", root, "--emit", "--plugins-json", plugins)
   if code != 3 || !strings.Contains(errOut, "emit failed") || !strings.Contains(errOut, "utility apply boom") {
     t.Fatalf("apply emit error mismatch: code=%d stderr=%q", code, errOut)
   }
@@ -104,13 +85,7 @@ func TestUtilityCommandFailuresCoverHostEdges(t *testing.T) {
   t.Setenv(driver.LinkedPluginsEnv, "")
 
   writeProjectFile(t, root, "blocked", "not a directory")
-  code, _, errOut = captureUtilityOutput(t, func() int {
-    return utility.RunBuild([]string{
-      "--cwd", root,
-      "--emit",
-      "--outDir", "blocked",
-    })
-  })
+  code, _, errOut = runUtility(utility.RunBuildWithIO, "--cwd", root, "--emit", "--outDir", "blocked")
   // The write fails because outDir is a regular file. Assert on the exit code
   // and the platform-agnostic TS5033 "Could not write file" diagnostic prefix,
   // not the OS errno, which differs by platform (POSIX ENOTDIR "not a
@@ -140,9 +115,7 @@ func TestUtilityCommandFailuresCoverHostEdges(t *testing.T) {
       t.Fatal(err)
     }
     _, getwdErr := os.Getwd()
-    code, _, errOut = captureUtilityOutput(t, func() int {
-      return utility.RunCheck(nil)
-    })
+    code, _, errOut = runUtility(utility.RunCheckWithIO)
     expected := "cwd"
     if getwdErr == nil {
       expected = "tsconfig not found"
@@ -151,9 +124,7 @@ func TestUtilityCommandFailuresCoverHostEdges(t *testing.T) {
       t.Fatalf("deleted cwd mismatch: code=%d stderr=%q", code, errOut)
     }
     _, absErr := filepath.Abs(filepath.Base(root))
-    code, _, errOut = captureUtilityOutput(t, func() int {
-      return utility.RunCheck([]string{"--cwd", filepath.Base(root)})
-    })
+    code, _, errOut = runUtility(utility.RunCheckWithIO, "--cwd", filepath.Base(root))
     expected = "cwd"
     if absErr == nil {
       expected = "tsconfig not found"
@@ -175,9 +146,7 @@ func TestUtilityCommandFailuresCoverHostEdges(t *testing.T) {
   if err := os.Chdir(relativeParent); err != nil {
     t.Fatal(err)
   }
-  code, _, errOut = captureUtilityOutput(t, func() int {
-    return utility.RunCheck([]string{"--cwd", "project"})
-  })
+  code, _, errOut = runUtility(utility.RunCheckWithIO, "--cwd", "project")
   if code != 0 || errOut != "" {
     t.Fatalf("relative cwd success mismatch: code=%d stderr=%q", code, errOut)
   }
