@@ -229,7 +229,6 @@ type graphSession struct {
   roots                   []graph.RootFile
   initialized             bool
   disk                    *diskWitness
-  auxInputs               []auxiliaryInput
   graphStore              *serveGraphStore
   requestProtocol         int
   requestProtocolSelected bool
@@ -533,10 +532,12 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
       s.disk.texts[path] = diskText{source: source, hash: edit.hash, state: edit.hash}
     }
   }
-  if !structure {
-    s.auxInputs = nil
+  if structure {
+    err = s.captureEdits(paths)
+  } else {
+    err = s.captureState()
   }
-  if err := s.captureState(); err != nil {
+  if err != nil {
     // The compiler already accepted the edit. Preserve a full retry marker so
     // a transient hashing/input failure cannot make the next request compare
     // public shape against the uncommitted compiler generation and publish an
@@ -576,8 +577,16 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
   return &graphChange{mode: mode, files: paths, publicFiles: publicFiles, full: full}, nil
 }
 
+// reload replaces the compiler session with one built from the disk. The files
+// the previous Program parsed serve the next one wherever they still read the
+// same text, so a new root file costs its own parse and not the project's
+// (samchon/ttsc#2218).
 func (s *graphSession) reload() error {
-  next, diags, err := driver.NewSession(s.cwd, s.tsconfig, s.loadOptions)
+  options := s.loadOptions
+  if s.compiler != nil {
+    options.LendFrom = s.compiler.Program()
+  }
+  next, diags, err := driver.NewSession(s.cwd, s.tsconfig, options)
   if err != nil {
     return err
   }
@@ -589,12 +598,9 @@ func (s *graphSession) reload() error {
   }
   previous := s.compiler
   s.compiler = next
-  previousInputs := s.auxInputs
-  s.auxInputs = nil
   if err := s.captureState(); err != nil {
     _ = next.Close()
     s.compiler = previous
-    s.auxInputs = previousInputs
     return err
   }
   if previous != nil {
@@ -603,6 +609,10 @@ func (s *graphSession) reload() error {
   return nil
 }
 
+// captureState records what the next request compares the disk with, after the
+// compiler loaded its Program. An input the disk no longer holds as the
+// compiler read it is recorded as changed (loadedInputs), so the next request
+// reloads instead of confirming a graph of the older input.
 func (s *graphSession) captureState() error {
   program := s.compiler.Program()
   if s.disk == nil {
@@ -613,20 +623,19 @@ func (s *graphSession) captureState() error {
   if err != nil {
     return err
   }
+  loaded := newLoadedInputs(program)
   configHashes, err := hashFiles(s.disk, configFiles(configs))
   if err != nil {
     return err
+  }
+  for path, hash := range configHashes {
+    configHashes[path] = loaded.hash(path, hash)
   }
   sourceHashes, diskDigests, err := hashProgramSources(s.disk, program)
   if err != nil {
     return err
   }
-  // A program that kept its structure kept its resolutions, so an edit does not
-  // replay them all.
-  if s.auxInputs == nil {
-    s.auxInputs = auxiliaryInputs(program, s.cwd)
-  }
-  inputs := slices.Clone(s.auxInputs)
+  inputs := auxiliaryInputs(program, s.cwd)
   mapperInputs, err := program.ContentMapperDependencies()
   if err != nil {
     return fmt.Errorf("ttscgraph: content mapper dependencies: %w", err)
@@ -639,6 +648,7 @@ func (s *graphSession) captureState() error {
   }
   s.configHashes = configHashes
   s.auxStates = captureDiskStates(s.disk, compactAuxiliaryInputs(inputs))
+  loaded.supersede(s.auxStates)
   s.sourceHashes = sourceHashes
   s.disk.retain(func(path string) bool {
     _, config := configHashes[path]
@@ -650,6 +660,42 @@ func (s *graphSession) captureState() error {
   s.rootFiles = projectRootFilesFromConfigs(configs, false)
   s.configDigests = fileDigests(configHashes)
   s.roots = rootFileEntries(s.rootFiles)
+  return nil
+}
+
+// captureEdits records the edited sources of a Program that kept its
+// structure. Its configs and resolutions are the ones of its load, so the
+// states captured then still describe it. Capturing them again would record a
+// change made since this request compared them as seen, and would replay every
+// resolution for a one-file edit.
+func (s *graphSession) captureEdits(paths []string) error {
+  program := s.compiler.Program()
+  sources := make([]*shimast.SourceFile, 0, len(paths))
+  for _, path := range paths {
+    sources = append(sources, program.SourceFile(path))
+  }
+  s.disk.begin()
+  hashes, digests, err := hashSources(s.disk, program, sources)
+  if err != nil {
+    return err
+  }
+  // Mapping an edited file again can declare another dependency.
+  dependencies, err := program.ContentMapperDependencies()
+  if err != nil {
+    return fmt.Errorf("ttscgraph: content mapper dependencies: %w", err)
+  }
+  inputs := []auxiliaryInput{}
+  for _, path := range dependencies {
+    if state, tracked := s.auxStates[path]; !tracked || state.IdentityOnly && !state.Superseded {
+      inputs = append(inputs, auxiliaryInput{path: path, directoryEntries: state.DirectoryEntries})
+    }
+  }
+  maps.Copy(s.auxStates, captureDiskStates(s.disk, compactAuxiliaryInputs(inputs)))
+  for _, path := range paths {
+    delete(s.diskDigests, path)
+  }
+  maps.Copy(s.sourceHashes, hashes)
+  maps.Copy(s.diskDigests, digests)
   return nil
 }
 
@@ -836,18 +882,23 @@ func invalidProjectError(diags []driver.Diagnostic) error {
 // A source whose metadata still stands for the bytes compared before, and whose
 // resident object is the one compared, keeps that comparison.
 func hashProgramSources(disk *diskWitness, program *driver.Program) (map[string][sha256.Size]byte, map[string]string, error) {
+  return hashSources(disk, program, program.TSProgram.SourceFiles())
+}
+
+// hashSources is hashProgramSources for the given sources of program.
+func hashSources(disk *diskWitness, program *driver.Program, sources []*shimast.SourceFile) (map[string][sha256.Size]byte, map[string]string, error) {
   hashes := make(map[string][sha256.Size]byte)
   digests := make(map[string]string)
   if disk != nil {
     paths := []string{}
-    for _, source := range program.TSProgram.SourceFiles() {
+    for _, source := range sources {
       if source != nil && filepath.IsAbs(string(source.FileName())) {
         paths = append(paths, string(source.FileName()))
       }
     }
     disk.observe(paths)
   }
-  for _, source := range program.TSProgram.SourceFiles() {
+  for _, source := range sources {
     // Virtual sources (tsgo's `bundled:///` libs) have no on-disk identity;
     // real project files always carry an absolute path.
     if source == nil || !filepath.IsAbs(string(source.FileName())) {
@@ -863,13 +914,11 @@ func hashProgramSources(disk *diskWitness, program *driver.Program) (map[string]
       }
     }
     switch metadata.status {
-    case diskMissing:
+    case diskMissing, diskDirectory:
       // The file vanished while the compiler session was loading. Hash the
       // resident text so the next snapshot revisits the path, observes the
       // deletion, and reloads instead of serving the vanished file forever.
       hashes[string(source.FileName())] = sha256.Sum256([]byte(source.Text()))
-      continue
-    case diskDirectory:
       continue
     case diskFile:
       // Parallel disk.observe already observed an existing regular file.
@@ -882,6 +931,7 @@ func hashProgramSources(disk *diskWitness, program *driver.Program) (map[string]
         continue
       }
       if info.IsDir() {
+        hashes[string(source.FileName())] = sha256.Sum256([]byte(source.Text()))
         continue
       }
     }
@@ -977,6 +1027,11 @@ func changedSources(disk *diskWitness, previous map[string][sha256.Size]byte) (m
     if hash, ok := disk.proven(path, metadata); ok && hash == oldHash {
       continue
     }
+    // A directory in a source's place leaves no source there either, though
+    // reading it is not the error of a missing file.
+    if metadata.status == diskDirectory {
+      return nil, true, nil
+    }
     content, hash, err := disk.content(path, metadata)
     if err != nil {
       if errors.Is(err, os.ErrNotExist) {
@@ -1002,6 +1057,10 @@ type diskState struct {
   Exists           bool
   Realpath         string
   IdentityOnly     bool
+
+  // Superseded marks a state the compiler did not load. No state read from
+  // the disk carries it, so the next request finds a change and reloads.
+  Superseded bool
 }
 
 // auxiliaryInput distinguishes resolver inputs whose contents select the
