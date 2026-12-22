@@ -4,6 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { isClosingLineComment } from "./isClosingLineComment";
+import { skipComments } from "./skipComments";
 
 /**
  * Rewrite a recognized trailing source-map line comment to inline metadata,
@@ -109,14 +110,33 @@ const inlineCache = new Map<
  * last comment whether tsgo emitted it with a newline, none, or a CRLF line
  * ending.
  */
-const SOURCE_MAPPING_URL = /\/\/[#@] sourceMappingURL=([^\r\n]*)[ \t\r\n]*$/;
+const SOURCE_MAPPING_URL =
+  /\/\/[#@] sourceMappingURL=([^\r\n]*)(?![^\r\n])[ \t\r\n]*$/;
 
 /**
  * The same comment with nothing but other comments behind it, such as the
  * footer a bundler appends. The rewrite drops them with the old directive.
  */
-const COMMENTED_SOURCE_MAPPING_URL =
-  /\/\/[#@] sourceMappingURL=([^\r\n]*)(?:\s|\/\/(?![#@] sourceMappingURL=)[^\r\n]*|\/\*(?:[^*]|\*(?!\/))*\*\/)*$/;
+function commentedSourceMapComment(source: string): RegExpExecArray | null {
+  for (let before = source.length; before >= 0; ) {
+    const start = Math.max(
+      source.lastIndexOf("//# sourceMappingURL=", before),
+      source.lastIndexOf("//@ sourceMappingURL=", before),
+    );
+    if (start < 0) return null;
+    const directive = /\/\/[#@] sourceMappingURL=([^\r\n]*)/y;
+    directive.lastIndex = start;
+    const match = directive.exec(source)!;
+    // Inside a block comment it is no directive, and one before it can be.
+    if (!match[1]!.includes("*/")) {
+      const end = skipComments(source, directive.lastIndex);
+      if (end === source.length) return match;
+      if (!source.startsWith("*/", end)) return null;
+    }
+    before = source.lastIndexOf("/*", start) - 1;
+  }
+  return null;
+}
 
 /**
  * Locate a real trailing line comment without treating string/regex text as
@@ -124,8 +144,7 @@ const COMMENTED_SOURCE_MAPPING_URL =
  */
 function trailingSourceMapComment(source: string): RegExpExecArray | null {
   const candidate =
-    SOURCE_MAPPING_URL.exec(source) ??
-    COMMENTED_SOURCE_MAPPING_URL.exec(source);
+    SOURCE_MAPPING_URL.exec(source) ?? commentedSourceMapComment(source);
   if (candidate === null) return null;
   if (isClosingLineComment(source, candidate.index)) return candidate;
   let recognized = false;

@@ -3,6 +3,7 @@ import NativeModule, { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { isClosingLineComment } from "../isClosingLineComment";
+import { skipComments } from "../skipComments";
 
 /**
  * Give a hook-served CommonJS module its own source-aware require function.
@@ -149,7 +150,7 @@ export namespace CommonJsRuntimeSource {
     return (
       OBSERVING_REQUIRE.test(source) ||
       /\beval\s*\(/.test(source) ||
-      (OBSERVING_ARGUMENTS.test(source) && !STRICT_START.test(source))
+      (OBSERVING_ARGUMENTS.test(source) && !startsStrict(source))
     );
   }
 
@@ -294,7 +295,7 @@ function closingDirective(
  * footer of a bundler, needs the parse.
  */
 function promptFacts(source: string): IModuleFacts | undefined {
-  if (/\bfunction\b\s*\*?\s*(?:require\b|\/[/*])/.test(source))
+  if (/\bfunction\b\s*(?:\*\s*)?(?:require\b|\/[/*])/.test(source))
     return undefined;
   let strict = false;
   try {
@@ -322,12 +323,12 @@ function promptFacts(source: string): IModuleFacts | undefined {
     return undefined;
   }
   const directive =
-    /\/\/([#@][ \t]*sourceMappingURL[ \t]*=[^\r\n]*)[ \t\r\n]*$/.exec(source);
+    /\/\/([#@][ \t]*sourceMappingURL[ \t]*=[^\r\n]*)(?![^\r\n])[ \t\r\n]*$/.exec(
+      source,
+    );
   if (
     directive === null
-      ? COMMENTED_DIRECTIVE.test(
-          source.slice(source.lastIndexOf("sourceMappingURL")),
-        )
+      ? endsInComments(source)
       : !isClosingLineComment(source, directive.index)
   )
     return undefined;
@@ -347,9 +348,33 @@ function promptFacts(source: string): IModuleFacts | undefined {
   };
 }
 
-/** The last map comment, from its name on, with nothing but comments behind. */
-const COMMENTED_DIRECTIVE =
-  /^sourceMappingURL\s*=\s*[^\s*]+[ \t]*(?:\*\/)?(?:\s|\/\/[^\r\n]*|\/\*(?:[^*]|\*(?!\/))*\*\/)*$/;
+/**
+ * Whether the last text shaped like a source-map comment can have nothing but
+ * comments behind it, or lies in a comment behind the real one.
+ */
+function endsInComments(source: string): boolean {
+  const directive = /sourceMappingURL\s*=\s*[^\s*]+[ \t]*(?:\*\/)?/y;
+  directive.lastIndex = Math.max(source.lastIndexOf("sourceMappingURL"), 0);
+  if (!directive.test(source)) return false;
+  const end = skipComments(source, directive.lastIndex);
+  return end === source.length || source.startsWith("*/", end);
+}
+
+/** Whether the first token, behind comments, is the directive `use strict`. */
+function startsStrict(source: string): boolean {
+  const start = skipComments(
+    source,
+    source.startsWith("#!") ? source.search(/[\r\n\u2028\u2029]|$/) : 0,
+  );
+  if (!/^(?:"use strict"|'use strict')$/.test(source.slice(start, start + 12)))
+    return false;
+  const next = skipComments(source, start + 12);
+  return (
+    source[next] === ";" ||
+    (/[\r\n\u2028\u2029]/.test(source.slice(start + 12, next)) &&
+      /^(?!in\b|instanceof\b)[A-Za-z_$]/.test(source.slice(next, next + 11)))
+  );
+}
 
 /**
  * An appearance of `require` that can ask the owned function for what Node's
@@ -364,10 +389,6 @@ const OBSERVING_REQUIRE =
 /** An appearance of `arguments` that is not its length or another literal index. */
 const OBSERVING_ARGUMENTS =
   /\barguments\b(?!\s*(?:\.\s*length\b|\[\s*(?:0|[2-9]|[1-9]\d+)\s*\]))/;
-
-/** A module whose first token, behind comments, is `use strict`. */
-const STRICT_START =
-  /^(?:#![^\r\n]*)?(?:\s|\/\/[^\r\n]*|\/\*(?:[^*]|\*(?!\/))*\*\/)*(?:"use strict"|'use strict')\s*(?:;|[\r\n]\s*(?!in\b|instanceof\b)[A-Za-z_$])/;
 
 type Resolver = (
   native: NodeJS.RequireResolve,
