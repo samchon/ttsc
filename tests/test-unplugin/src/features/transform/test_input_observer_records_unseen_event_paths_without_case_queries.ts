@@ -6,6 +6,7 @@ import path from "node:path";
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
 import { captureWatchInputBaseline } from "../../../../../packages/unplugin/src/core/transform/watch/captureWatchInputBaseline";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
  * Verifies event intake records uncertain names without native case queries.
@@ -78,7 +79,7 @@ export async function test_input_observer_records_unseen_event_paths_without_cas
         assert.equal(queries, before, "intake must not query case policy");
       };
       const settled = async (): Promise<string[][]> => {
-        await new Promise((resolve) => setTimeout(resolve, 30));
+        await observerWaves();
         return reports.splice(0);
       };
       try {

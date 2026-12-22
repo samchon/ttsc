@@ -9,6 +9,7 @@ import { walkProjectInputs } from "../../../../../packages/unplugin/src/core/tra
 import type { TtscWatchInput } from "../../../../../packages/unplugin/src/core/transform/watch/TtscWatchInput";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
  * Verifies the input observer tells its owner which owners' inputs changed, and
@@ -98,7 +99,7 @@ export async function test_input_observer_reports_each_owner_by_what_changed(): 
   );
   /** Let the observer's flush run, then take what it reported. */
   const settled = async () => {
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await observerWaves();
     return reports.splice(0);
   };
   try {

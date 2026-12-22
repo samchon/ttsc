@@ -6,6 +6,7 @@ import { captureWatchInputBaseline } from "../../../../../packages/unplugin/src/
 import type { ViteDevServerLike } from "../../../../../packages/unplugin/src/core/vite/ViteDevServerLike";
 import { createViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/createViteServeInputWatch";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
  * Verifies watcherless servers acquire no compiler notification resources and
@@ -94,7 +95,7 @@ export async function test_vite_compiler_watch_releases_watcherless_servers(): P
     },
   });
   const settled = async (): Promise<string[]> => {
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await observerWaves();
     return invalidated.splice(0);
   };
   try {

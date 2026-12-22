@@ -17,6 +17,7 @@ import { captureRecoveryTreeDigest } from "../../../../../packages/unplugin/src/
 import { notifyFailedGenerationInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyFailedGenerationInputs";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
  * Verifies that failed compiler source watches detect nested edits and the
@@ -123,7 +124,7 @@ export async function test_failed_compiler_source_tree_wakes_the_observer(): Pro
     );
   };
   const settled = async () => {
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await observerWaves();
     return reports.splice(0);
   };
   try {

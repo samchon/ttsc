@@ -6,6 +6,7 @@ import { PluginBuildEnvironmentWitness } from "ttsc/plugin-source";
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
 import { watchInputEvidenceMatchesDisk } from "../../../../../packages/unplugin/src/core/transform/watch/watchInputEvidenceMatchesDisk";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
  * Verifies that Go workspace metadata retains mode, directory membership and
@@ -85,7 +86,7 @@ export async function test_workspace_metadata_wakes_the_observer(): Promise<void
     const added = path.join(sdk, "new.go");
     fs.writeFileSync(added, "package sdk");
     for (const listener of watchers.values()) listener("rename", added);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await observerWaves();
     assert.deepEqual(loads, [module]);
 
     if (process.platform !== "win32") {
@@ -113,7 +114,7 @@ export async function test_workspace_metadata_wakes_the_observer(): Promise<void
       fs.symlinkSync(sdk, alias, "dir");
       assert.ok(poll);
       poll();
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      await observerWaves();
       assert.deepEqual(loads, [module]);
 
       loads.length = 0;
@@ -140,7 +141,7 @@ export async function test_workspace_metadata_wakes_the_observer(): Promise<void
         fs.writeFileSync(raw, "changed raw bytes");
         assert.ok(poll);
         poll();
-        await new Promise((resolve) => setTimeout(resolve, 30));
+        await observerWaves();
         assert.deepEqual(loads, [module]);
       } finally {
         fs.unlinkSync(raw);

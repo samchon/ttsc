@@ -9,6 +9,7 @@ import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/
 import { pluginSourceState } from "../../../../../packages/unplugin/src/core/transform/inputs/pluginSourceState";
 import type { TtscWatchInput } from "../../../../../packages/unplugin/src/core/transform/watch/TtscWatchInput";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { observerWaves } from "../../internal/observerWaves";
 import { supplyBuildEnvironments } from "../../internal/supplyBuildEnvironments";
 
 /**
@@ -87,7 +88,7 @@ export async function test_input_observer_reloads_the_owners_of_an_edited_plugin
   );
   /** Let the observer's flush run, then take what it reported. */
   const settled = async () => {
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await observerWaves();
     return reports.splice(0);
   };
   try {

@@ -6,6 +6,7 @@ import { pluginSourceProofStorage } from "../../../../../packages/ttsc/src/plugi
 import { hostToolDirectory } from "../../../../../packages/unplugin/src/core/bridge/hostToolDirectory";
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
  * Verifies the input observer passes over the writes ttsc itself makes for a
@@ -53,7 +54,7 @@ export async function test_input_observer_passes_over_ttsc_own_writes(): Promise
     for (const listener of emits) listener(eventType, file);
   };
   const settled = async (): Promise<string[][]> => {
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await observerWaves();
     return reports.splice(0);
   };
   try {
