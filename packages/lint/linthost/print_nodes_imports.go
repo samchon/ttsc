@@ -130,36 +130,29 @@ func printImportDeclaration(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
   }
   ni := nb.AsNamedImports()
-  if ni == nil || ni.Elements == nil {
+  // An empty clause (`import {} from "x"`) has nothing to break.
+  if ni == nil || ni.Elements == nil || len(ni.Elements.Nodes) == 0 {
     return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
   }
 
-  // Bracketed clause prefix: `import `, `import type `, or — when a default
-  // binding precedes the named clause — `import Default, `. A default never
-  // combines with `type` (TS forbids `import type D, { … }`), so the two
-  // prefix forms are exclusive.
+  // The minted prefix has no slot for a comment between the clause's first
+  // token and its `{` (`import type /* c */ { … }`, `import D /* c */, { … }`).
+  // Neither the scan of the declaration's children, which the clause masks, nor
+  // the one that starts at the `{` sees it.
+  if gapHasComment(ctx.Source, shimscanner.SkipTrivia(ctx.Source, clause.Pos()), shimscanner.SkipTrivia(ctx.Source, nb.Pos())) {
+    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+  }
+  // The checker, not the parser, rejects a keyword beside a default binding or
+  // `defer` beside names, so each part is kept wherever it stands.
   prefix := "import "
-  if clause.IsTypeOnly() {
-    // A comment in the `type`->`{` gap (`import type /* c */ { … }`) would be
-    // dropped by the minted prefix. The `type` keyword is a clause modifier
-    // flag, not a child node, so the top-level scan masks it (it sits inside the
-    // ImportClause span) and the `nb`-scoped guard starts at `{`. Bail to
-    // verbatim, like the default-binding gap below.
-    if gapHasComment(ctx.Source, shimscanner.SkipTrivia(ctx.Source, clause.Pos()), shimscanner.SkipTrivia(ctx.Source, nb.Pos())) {
-      return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-    }
-    prefix = "import type "
+  switch clauseData.PhaseModifier {
+  case shimast.KindTypeKeyword:
+    prefix += "type "
+  case shimast.KindDeferKeyword:
+    prefix += "defer "
   }
   if name := clause.Name(); name != nil {
-    // A comment in the default-binding-to-brace gap (`import D /* c */, { … }`)
-    // would be dropped by the minted `, ` prefix. That gap is not a direct child
-    // of the import node, so the top-level scan masks it and the `nb`-scoped
-    // guard above starts at `{` — same class as printReturnStatement's leading
-    // gap. Bail to verbatim.
-    if gapHasComment(ctx.Source, name.End(), shimscanner.SkipTrivia(ctx.Source, nb.Pos())) {
-      return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-    }
-    prefix = "import " + identifierText(name) + ", "
+    prefix += identifierText(name) + ", "
   }
 
   items := make([]Doc, 0, len(ni.Elements.Nodes))

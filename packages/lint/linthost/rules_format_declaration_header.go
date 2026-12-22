@@ -50,10 +50,11 @@ import (
 type formatDeclarationHeader struct{ optionsRule }
 
 type formatDeclarationHeaderOptions struct {
-  PrintWidth *int    `json:"printWidth"`
-  TabWidth   *int    `json:"tabWidth"`
-  UseTabs    *bool   `json:"useTabs"`
-  EndOfLine  *string `json:"endOfLine"`
+  PrintWidth    *int    `json:"printWidth"`
+  TabWidth      *int    `json:"tabWidth"`
+  UseTabs       *bool   `json:"useTabs"`
+  EndOfLine     *string `json:"endOfLine"`
+  TrailingComma string  `json:"trailingComma"`
 }
 
 func (formatDeclarationHeader) Name() string   { return "format/declaration-header" }
@@ -203,6 +204,8 @@ type declarationHeaderLayout struct {
   // so a reflowed CRLF header stays consistently CRLF instead of gaining
   // lone LFs.
   eol string
+  // typeParamComma puts a comma behind the last type parameter of a broken list.
+  typeParamComma bool
 }
 
 func (l declarationHeaderLayout) indent(base string, depth int) string {
@@ -213,7 +216,10 @@ var formatDeclarationHeaderOptionsCache = newJSONOptionsCache[formatDeclarationH
 
 func loadDeclarationHeaderLayout(ctx *Context) declarationHeaderLayout {
   opts, _ := formatDeclarationHeaderOptionsCache.getForContext(ctx)
-  l := declarationHeaderLayout{printWidth: 80, tabWidth: 2, oneLevel: "  ", eol: "\n"}
+  l := declarationHeaderLayout{
+    printWidth: 80, tabWidth: 2, oneLevel: "  ", eol: "\n",
+    typeParamComma: opts.TrailingComma != "none",
+  }
   if opts.PrintWidth != nil && *opts.PrintWidth > 0 {
     l.printWidth = *opts.PrintWidth
   }
@@ -607,9 +613,11 @@ func typeParamExplodeHeader(
   b.WriteString("<")
   b.WriteString(layout.eol)
   paramIndent := layout.indent(base, 1)
-  for _, p := range typeParams.Nodes {
+  for i, p := range typeParams.Nodes {
     b.WriteString(renderExplodedTypeParam(src, p, layout, paramIndent))
-    b.WriteString(",")
+    if layout.typeParamComma || i < len(typeParams.Nodes)-1 {
+      b.WriteString(",")
+    }
     b.WriteString(layout.eol)
   }
   b.WriteString(base)

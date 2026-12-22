@@ -295,7 +295,8 @@ func normalizeTrailingComma(ctx *Context, list *shimast.NodeList, closeBracketPo
     return
   }
   last := list.Nodes[len(list.Nodes)-1]
-  if last == nil {
+  // The comma behind a hole (`[a, ,]`) makes the hole, so it is no trailing one.
+  if last == nil || last.Kind == shimast.KindOmittedExpression {
     return
   }
   src := ctx.File.Text()

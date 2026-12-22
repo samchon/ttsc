@@ -464,10 +464,12 @@ func findMemberSeparator(src string, node *shimast.Node, isClassField bool) int 
 //   - A newline-separated next member in a broken list drops the separator
 //     unless its lead token would re-associate with the prior member: the
 //     full expression-ASI hazard set for class fields (`[ ( ` + - * / ,`),
-//     or just a call/construct/generic signature (`(` / `<`) for type
-//     members (a leading `[` is an index signature there, not a
-//     continuation). Prettier defends the same shapes, printing
-//     `a: number;` ahead of a call signature even under semi:false.
+//     and a name that is an operator), or just a call/construct/generic
+//     signature (`(` / `<`) for type members (a leading `[` is an index
+//     signature there, not a continuation). Prettier defends the same
+//     shapes, printing `a: number;` ahead of a call signature even under
+//     semi:false. A bare `get`, `set` or `static` keeps it as well; see
+//     memberNameReadsAsModifier.
 func memberSemicolonRedundant(src string, node *shimast.Node, after int, isClassField bool) bool {
   i, sawNewline := scanPastTrivia(src, after)
   if i >= len(src) {
@@ -480,12 +482,16 @@ func memberSemicolonRedundant(src string, node *shimast.Node, after int, isClass
   if !sawNewline {
     return false
   }
-  if !memberListBreaks(src, node.Parent) {
+  if !memberListBreaks(src, node.Parent) || memberNameReadsAsModifier(src, node, after-1, isClassField) {
     return false
   }
   if isClassField {
     switch c {
     case '[', '(', '`', '+', '-', '*', '/', ',':
+      return false
+    }
+    // An initializer goes on with a member that is named like an operator.
+    if braceContinuationKeywordAt(src, i, "in") || braceContinuationKeywordAt(src, i, "instanceof") {
       return false
     }
   } else {
@@ -495,6 +501,24 @@ func memberSemicolonRedundant(src string, node *shimast.Node, after int, isClass
     }
   }
   return true
+}
+
+// memberNameReadsAsModifier reports whether a member is nothing but a name that
+// becomes a modifier of the next member once the separator at sepPos is gone.
+// The parser reads `get`, `set` and `static` that way even across a line break;
+// every other modifier needs its member on the same line. A quoted name counts
+// in a type, where format/quote-props can drop the quotes.
+func memberNameReadsAsModifier(src string, node *shimast.Node, sepPos int, isClassField bool) bool {
+  name := node.Name()
+  if name == nil || name.Kind != shimast.KindIdentifier && (isClassField || name.Kind != shimast.KindStringLiteral) {
+    return false
+  }
+  switch name.Text() {
+  case "get", "set", "static":
+    next, _ := scanPastTrivia(src, name.End())
+    return next == sepPos
+  }
+  return false
 }
 
 // reportMemberSeparatorNormalization rewrites the `,` at `pos` to the `;`
