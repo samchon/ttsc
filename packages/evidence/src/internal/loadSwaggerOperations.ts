@@ -125,7 +125,10 @@ export const loadSwaggerOperations = async (
           );
           digest = read.digest;
           const input: unknown = parse(read.text);
-          const normalized = normalizeSwaggerDocument(input, componentAt);
+          const normalized = normalizeSwaggerDocument(
+            withPathItems(input),
+            componentAt,
+          );
           return {
             source,
             operations: operationsOf(normalized),
@@ -262,6 +265,49 @@ const readRemoteSource = async (
 const decodeUtf8 = (content: Uint8Array): string =>
   UTF8_DECODER.decode(content);
 
+/**
+ * Replaces every path item that is a reference with the path item it names.
+ *
+ * The version converter keeps such a path item as written, and it holds no
+ * method. Its operations would be missing without a word, and a missing
+ * operation owes no coverage. A chain is followed to its end, and what the
+ * referring item writes itself wins. A reference this document cannot answer
+ * refuses the document, because the loader reads no other one.
+ */
+const withPathItems = (input: any): any => {
+  const paths: unknown = input?.paths;
+  if (paths === null || typeof paths !== "object") return input;
+  const refers = (key: string, item: any): boolean =>
+    typeof item?.$ref === "string" && !key.startsWith("x-");
+  const entries: Array<[string, any]> = Object.entries(paths);
+  if (!entries.some(([key, item]) => refers(key, item))) return input;
+  return {
+    ...input,
+    paths: Object.fromEntries(
+      entries.map(([key, written]) => {
+        let item: any = written;
+        const followed = new Set<string>();
+        while (refers(key, item)) {
+          const { $ref: reference, ...own } = item;
+          const target = valueAt(input, reference);
+          if (
+            target === undefined ||
+            target.value === null ||
+            typeof target.value !== "object" ||
+            followed.has(target.pointer)
+          )
+            throw new Error(
+              `OpenAPI path '${key}' refers to '${reference}', which names no path item of this document`,
+            );
+          followed.add(target.pointer);
+          item = { ...target.value, ...own };
+        }
+        return [key, item];
+      }),
+    ),
+  };
+};
+
 const operationsOf = (
   normalized: ReturnType<typeof normalizeSwaggerDocument>,
 ): ISwaggerOperation[] => {
@@ -335,10 +381,7 @@ const operationOf = (
     throw new Error(
       `OpenAPI path '${operationPath}' must start with '/' to form an operation target`,
     );
-  if (
-    /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u.test(method) === false ||
-    method.includes(":")
-  )
+  if (/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u.test(method) === false)
     throw new Error(
       `OpenAPI method '${method}' cannot form a '<METHOD>:<path>' target`,
     );
@@ -452,8 +495,9 @@ const redactSwaggerUrls = (message: string, source: string): string => {
  * whole content lives behind a reference.
  *
  * Any pointer under `#/components/` is followed, not only one into `schemas`,
- * because a request body, a response, a parameter, and a header are all
- * declarable there and each is part of the operation a reviewer read. A pointer
+ * because a request body, a response, a parameter, a header, a callback and a
+ * link are all declarable there and each is part of the operation a reviewer
+ * read. The converter inlines some of them and copies the others. A pointer
  * anywhere else is left as written: `#/paths/...` would fold one operation's
  * content into another's and reintroduce the cross-expiry this replaces.
  *
@@ -509,9 +553,11 @@ const resolveReferences = (
     });
     return { value: out, hitCycle };
   }
+  // The converter writes the attributes a reference does not have as undefined.
+  // Such a key says nothing, so it must not override the target's own.
   const entries: Array<[string, unknown]> = Object.entries(
     value as Record<string, unknown>,
-  );
+  ).filter(([, element]) => element !== undefined);
   const reference: unknown = (value as Record<string, unknown>)["$ref"];
   const preserved =
     typeof reference === "string"
@@ -623,8 +669,19 @@ const literalValue = (
 
 const COMPONENT_REFERENCE_PREFIX = "/components/";
 
+/** Reads one local URI fragment that names a component, or nothing. */
+const componentAt = (
+  components: Record<string, unknown>,
+  reference: string,
+): { pointer: string; value: unknown } | undefined => {
+  const found = valueAt({ components }, reference);
+  return found?.pointer.startsWith(COMPONENT_REFERENCE_PREFIX)
+    ? found
+    : undefined;
+};
+
 /**
- * Reads one local component URI fragment, or nothing.
+ * Reads one local URI fragment of a document, or nothing.
  *
  * RFC 6901 URI decoding precedes tokenization: %2F separates pointer tokens,
  * while ~1 names a slash inside one token. Malformed URI or tilde escapes name
@@ -638,8 +695,8 @@ const COMPONENT_REFERENCE_PREFIX = "/components/";
  * of percent-escape spelling. Walking costs the fragment length plus its token
  * count and retains only this lookup's tokens and result.
  */
-const componentAt = (
-  components: Record<string, unknown>,
+const valueAt = (
+  document: Record<string, unknown>,
   reference: string,
 ): { pointer: string; value: unknown } | undefined => {
   if (!reference.startsWith("#")) return undefined;
@@ -649,11 +706,9 @@ const componentAt = (
   } catch {
     return undefined;
   }
-  if (!pointer.startsWith(COMPONENT_REFERENCE_PREFIX)) return undefined;
-  const tokens: string[] = pointer
-    .slice(COMPONENT_REFERENCE_PREFIX.length)
-    .split("/");
-  let current: unknown = components;
+  if (!pointer.startsWith("/")) return undefined;
+  const tokens: string[] = pointer.slice(1).split("/");
+  let current: unknown = document;
   for (const token of tokens) {
     if (/~(?:[^01]|$)/u.test(token)) return undefined;
     const segment: string = token.replaceAll("~1", "/").replaceAll("~0", "~");

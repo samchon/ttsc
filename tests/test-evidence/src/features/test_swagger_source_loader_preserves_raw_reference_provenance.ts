@@ -25,7 +25,7 @@ import { TestProject } from "../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual loadSwaggerOperations source over raw documents, using the real YAML parser and version upgrader, plus one marked 3.2 shared-anchor comparison. Exact operation digests distinguish original targets from final-token decoys; selected edits change the literal expected contract while decoy and unrelated edits leave it intact. Tuple relocation, allOf object merging, recursive guard identity and reference-shaped data are observable through those operation digests. The existing normalized-fragment test retains its pointer matrix with the default-server/no-authentication digest envelope.
  * @evidence contracts/testing.md#independent-expectations RFC 6901 establishes original local pointer selection and invalid escapes. Expected SHA-256 hashes use independently written canonical operation JSON with the OpenAPI default server and no-authentication envelope, not loader output or its serializer. Literal merged object properties and finite recursive boundaries state the selected contracts. Foreign/non-component allOf controls assert only that unrelated local edits cannot affect them: the standard upgrader's unresolved-allOf representation is not claimed to preserve a literal reference. This entry does not certify unsupported raw dialects or webhook operation materialization.
- * @evidence contracts/testing.md#distinguishing-cases Both raw versions cover plain/encoded prefixes and keys, plain/encoded nested targets, escaped names, missing/malformed/foreign/non-component references, a raw tuple item, plain/encoded self and mutual cycles, allOf selected objects and unresolved controls. Author-written alias keys and alias-looking data contrast with private allocation; example/default/const/enum/extension objects containing $ref remain data. A YAML anchor shares one reference object between a schema and example data: only the schema occurrence resolves. Request/response content, path/operation/component parameters, response/component headers and body/response components carry schema references; 3.2 itemSchema and each dialect's additional operations retain their real holders. Unrelated component and webhook additions must not move selected or sibling digests.
+ * @evidence contracts/testing.md#distinguishing-cases Both raw versions cover plain/encoded prefixes and keys, plain/encoded nested targets, escaped names, missing/malformed/foreign/non-component references, a raw tuple item, plain/encoded self and mutual cycles, allOf selected objects and unresolved controls. Author-written alias keys and alias-looking data contrast with private allocation; example/default/const/enum/extension objects containing $ref remain data. A YAML anchor shares one reference object between a schema and example data: only the schema occurrence resolves. Inline and component callbacks, a callback's component path item and a component link, all of which the converter copies, resolve while the example data in them stays data. Request/response content, path/operation/component parameters, response/component headers and body/response components carry schema references; 3.2 itemSchema and each dialect's additional operations retain their real holders. Unrelated component and webhook additions must not move selected or sibling digests.
  * @evidence contracts/testing.md#execution-ownership The matching named src/features export uses maintained source directly in the unit runner's Node process, with no installed consumer, native build or product child. Each row/version/edit has its own load and failure label. Failed admission blocks only that load's dependent assertions; independent inputs continue. Unresolved-allOf comparisons blocked by a missing baseline are not coverage. Cleanup removes only this invocation's tracked temporary root and collects removal and absence failures separately. The function claim's existing src/features glob will select the added entry; runtime execution and exact scanner census must be verified separately when execution is authorized.
  */
 export async function test_swagger_source_loader_preserves_raw_reference_provenance(): Promise<void> {
@@ -514,6 +514,92 @@ export async function test_swagger_source_loader_preserves_raw_reference_provena
       name: "additional-operation",
       input: () => ({ custom: true, operation: post(ref(encoded)) }),
       expected: (selected) => postText(scalarText(selected)),
+    },
+  );
+  // The converter copies callbacks and links, so their references reach the
+  // digest as they were written. The tuple item is where a pointer the
+  // conversion moved shows whether the callback was visited before it.
+  const tuple = (selected: string, decoy: string) => ({
+    Tuple: { type: "array", items: [scalar(selected), scalar(decoy)] },
+  });
+  const hook = (media: Record<string, unknown>) => ({
+    post: {
+      requestBody: {
+        content: {
+          "application/json": {
+            schema: ref("#/components/schemas/Tuple/items/0"),
+            ...media,
+          },
+        },
+      },
+      responses: ok,
+    },
+  });
+  const hookText = (selected: string, before = ""): string =>
+    '{"callbacks":{"done":{"{$url}":{"post":{"requestBody":{"content":{"application/json":{' +
+    before +
+    '"schema":' +
+    scalarText(selected) +
+    '}}},"responses":{"200":{"description":"OK"}}}}}},"responses":{"200":{"description":"OK"}}}';
+  const calling = (done: unknown) => ({ callbacks: { done }, responses: ok });
+  rows.push(
+    {
+      name: "operation-callback",
+      input: (selected, decoy) => ({
+        schemas: tuple(selected, decoy),
+        operation: calling({ "{$url}": hook({ example: ref(decoyRef) }) }),
+      }),
+      expected: (selected) =>
+        hookText(selected, '"example":' + literalRefText(decoyRef) + ","),
+    },
+    {
+      name: "component-callback",
+      input: (selected, decoy) => ({
+        schemas: tuple(selected, decoy),
+        components: {
+          callbacks: {
+            Done: {
+              "{$url}": hook({
+                examples: { e: ref("#/components/examples/E") },
+              }),
+            },
+          },
+          examples: { E: { value: ref(decoyRef) } },
+        },
+        operation: calling(ref("#/components/callbacks/Done")),
+      }),
+      expected: (selected) =>
+        hookText(
+          selected,
+          '"examples":{"e":{"value":' + literalRefText(decoyRef) + "}},",
+        ),
+    },
+    {
+      name: "callback-component-path-item",
+      input: (selected, decoy) => ({
+        schemas: tuple(selected, decoy),
+        components: { pathItems: { Hook: hook({}) } },
+        operation: calling({ "{$url}": ref("#/components/pathItems/Hook") }),
+      }),
+      expected: (selected) => hookText(selected),
+    },
+    {
+      name: "component-link",
+      input: (selected) => ({
+        components: { links: { Next: { operationId: selected } } },
+        operation: {
+          responses: {
+            "200": {
+              description: "OK",
+              links: { next: ref("#/components/links/Next") },
+            },
+          },
+        },
+      }),
+      expected: (selected) =>
+        '{"responses":{"200":{"description":"OK","links":{"next":{"operationId":' +
+        JSON.stringify(selected) +
+        "}}}}}",
     },
   );
   const root = TestProject.tmpdir("swagger-raw-provenance-");

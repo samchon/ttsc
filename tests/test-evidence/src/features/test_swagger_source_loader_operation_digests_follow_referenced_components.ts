@@ -18,13 +18,15 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 2. Edit a referenced schema, an unrelated operation, key order and a recursive
  *    schema one at a time and compare each operation's digest with the
  *    baseline.
- * 3. Load a path without a leading slash and a duplicated operation beside a
- *    healthy document and require attributed problems with the healthy one
- *    kept.
+ * 3. Load two components of one cycle alone and together in both orders, and a
+ *    reference with and without a sibling beside the inline spelling.
+ * 4. Load a path without a leading slash, a duplicated operation, two methods
+ *    that are no token and a literal that contains itself beside a healthy
+ *    document, and require attributed problems with the healthy one kept.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the authored loadSwaggerOperations source API on real files. A digest that covered only the written operation would not move when its referenced DTO changes, and a digest that covered the whole document would move for the unrelated sibling; both fail an assertion below.
  * @evidence contracts/testing.md#independent-expectations Operation identities, ordering and which operation must or must not move follow from the authored documents and the contract that an operation owns what it references. Digests are compared relationally and no hash value is computed from the implementation.
- * @evidence contracts/testing.md#distinguishing-cases The referenced-schema edit is the positive arm for POST and the negative arm for GET; the description edit is the converse. Reordered keys must leave both unchanged, a self-referencing schema must load and still distinguish an edit beneath it, and the path and duplicate-method documents are the malformed boundaries.
+ * @evidence contracts/testing.md#distinguishing-cases The referenced-schema edit is the positive arm for POST and the negative arm for GET; the description edit is the converse. Reordered keys must leave both unchanged, a self-referencing schema must load and still distinguish an edit beneath it. Two components of one cycle keep the digest they have alone, whichever is resolved first. An overriding description holds for its own use between two plain uses, which carry the target's title and description. The method, literal, path and duplicate-method documents are the malformed boundaries.
  * @evidence contracts/testing.md#execution-ownership The matching src/features export is discovered by test-evidence's runner and central function claim. It imports the maintained loader source and reads temporary files in the same Node process, installing no consumer and starting no compiler, Go host or product process. Each load records its own failure and leaves independent variants and malformed-source cases executable; comparisons blocked by a failed load are not treated as coverage.
  */
 export async function test_swagger_source_loader_operation_digests_follow_referenced_components(): Promise<void> {
@@ -173,6 +175,91 @@ export async function test_swagger_source_loader_operation_digests_follow_refere
         ),
       );
 
+    // What a cycle cut short must not answer for the component elsewhere, so
+    // an operation has one digest alone, before and after its counterpart.
+    const cycle = {
+      A: {
+        type: "object",
+        properties: { b: { $ref: "#/components/schemas/B" } },
+      },
+      B: {
+        type: "object",
+        properties: { a: { $ref: "#/components/schemas/A" } },
+      },
+    };
+    const routes = {
+      "/a": { post: post("#/components/schemas/A") },
+      "/b": { post: post("#/components/schemas/B") },
+    };
+    const routed = (name: string, paths: unknown, schemas: unknown = cycle) =>
+      load(name, { ...document({}), paths, components: { schemas } });
+    const alone = {
+      ...(await routed("cycle-a.json", { "/a": routes["/a"] })),
+      ...(await routed("cycle-b.json", { "/b": routes["/b"] })),
+    };
+    check(() => assert.equal(Object.keys(alone).length, 2));
+    for (const [name, paths] of [
+      ["cycle-ab.json", { "/a": routes["/a"], "/b": routes["/b"] }],
+      ["cycle-ba.json", { "/b": routes["/b"], "/a": routes["/a"] }],
+    ] as const) {
+      const both = await routed(name, paths);
+      check(() => assert.deepEqual(both, alone, name));
+    }
+
+    // A sibling overrides its target for this one use, and an attribute the
+    // reference does not write stays the target's.
+    const body = (schema: unknown) => ({
+      post: {
+        requestBody: { content: { "application/json": { schema } } },
+        responses: ok,
+      },
+    });
+    const target = { type: "string", title: "Title", description: "Target" };
+    const reference = { $ref: "#/components/schemas/Target" };
+    const referring = await routed(
+      "siblings.json",
+      {
+        "/first": body(reference),
+        "/override": body({ ...reference, description: "Own" }),
+        "/second": body(reference),
+      },
+      { Target: target },
+    );
+    const inline = await routed("siblings-inline.json", {
+      "/first": body(target),
+      "/override": body({ ...target, description: "Own" }),
+      "/second": body(target),
+    });
+    check(() => {
+      assert.ok(inline);
+      assert.notEqual(inline["POST /override"], inline["POST /first"]);
+      assert.deepEqual(referring, inline);
+    });
+
+    for (const [name, method] of [
+      ["method-space.json", "GET ALL"],
+      ["method-colon.json", "GET:ALL"],
+    ] as const)
+      fs.writeFileSync(
+        path.join(root, name),
+        JSON.stringify({
+          ...document({}),
+          paths: { "/a": { additionalOperations: { [method]: {} } } },
+        }),
+      );
+    fs.writeFileSync(
+      path.join(root, "literal-cycle.yaml"),
+      `openapi: 3.1.0
+info: { title: Literal cycle, version: '1' }
+paths:
+  /a:
+    get:
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { example: &a { self: *a } } }
+`,
+    );
     fs.writeFileSync(
       path.join(root, "no-slash.json"),
       JSON.stringify({
@@ -194,7 +281,14 @@ export async function test_swagger_source_loader_operation_digests_follow_refere
     );
     const mixed = await loadSwaggerOperations({
       root,
-      sources: ["baseline.json", "no-slash.json", "duplicate.json"],
+      sources: [
+        "baseline.json",
+        "no-slash.json",
+        "duplicate.json",
+        "method-space.json",
+        "method-colon.json",
+        "literal-cycle.yaml",
+      ],
     });
     check(() =>
       assert.deepEqual(
@@ -216,6 +310,21 @@ export async function test_swagger_source_loader_operation_digests_follow_refere
         "OpenAPI operation 'GET /members' is declared more than once",
       ),
     );
+    for (const [source, message] of [
+      [
+        "method-space.json",
+        "OpenAPI method 'GET ALL' cannot form a '<METHOD>:<path>' target",
+      ],
+      [
+        "method-colon.json",
+        "OpenAPI method 'GET:ALL' cannot form a '<METHOD>:<path>' target",
+      ],
+      [
+        "literal-cycle.yaml",
+        "a Swagger literal value contains an object cycle",
+      ],
+    ] as const)
+      check(() => assert.equal(problem(source), message));
   } catch (error) {
     failures.push(error);
   } finally {
