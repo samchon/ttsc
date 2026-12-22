@@ -11,7 +11,6 @@ import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompi
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { CompilerArgumentsInspection } from "../CompilerArgumentsInspection";
 import { readJsoncFile } from "../project/readJsoncFile";
-import { resolveTsgo } from "../resolveTsgo";
 import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
 import { spawnNative } from "../spawnNative";
 import type { BuildExecution } from "./BuildExecution";
@@ -185,22 +184,8 @@ export namespace RuntimeBuildInputs {
     });
     const env = SidecarEnvironment.merge(process.env, options.env);
     // A custom executable can be a wrapper with undisclosed external inputs.
-    // Inherited hints to the installed compiler still have package authority.
-    if (execution.tsgo.packageJson === "") {
-      try {
-        const packaged = resolveTsgo({
-          cwd: execution.projectRoot,
-          env: SidecarEnvironment.merge(env, { TTSC_TSGO_BINARY: undefined }),
-        });
-        if (
-          fs.realpathSync.native(packaged.binary) !==
-          fs.realpathSync.native(execution.tsgo.binary)
-        )
-          return refuse("custom-compiler-without-package-authority");
-      } catch {
-        return refuse("compiler-package-authority-unavailable");
-      }
-    }
+    if (execution.tsgo.packageJson === "")
+      return refuse("custom-compiler-without-package-authority");
     const identities =
       execution.identities ??
       PluginContentIdentities.open({
@@ -264,18 +249,27 @@ export namespace RuntimeBuildInputs {
     // variable with os.Getenv, so a project using one is keyed by the complete
     // environment, as every project was. Hosts that declare them, and projects
     // without plugins, are keyed by what their processes read
-    // (samchon/ttsc#1852).
+    // (samchon/ttsc#1852). `TTSC_TSGO_BINARY` can only name the installed
+    // compiler here, which the identity holds by content, and every host gets
+    // the resolved path in it. A run started by a ttsx program inherits it and
+    // a direct run does not (samchon/ttsc#2201).
+    const keyed = SidecarEnvironment.merge(env, {
+      TTSC_TSGO_BINARY: undefined,
+    });
     const environment = (): unknown =>
       execution.nativePlugins.every(
         (plugin) => plugin.capabilities?.environmentInputs === true,
       )
-        ? runtimeBuildEnvironment(env)
+        ? runtimeBuildEnvironment(keyed)
         : crypto
             .createHash("sha256")
             .update(
               JSON.stringify(
-                Object.entries(env)
-                  .filter(([key]) => !/^TTSX_RUNTIME_/i.test(key))
+                Object.entries(keyed)
+                  .filter(
+                    ([key, value]) =>
+                      value !== undefined && !/^TTSX_RUNTIME_/i.test(key),
+                  )
                   .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
               ),
             )

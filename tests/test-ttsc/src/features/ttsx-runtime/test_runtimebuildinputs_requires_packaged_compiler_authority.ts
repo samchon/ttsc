@@ -53,14 +53,14 @@ export function test_runtimebuildinputs_requires_packaged_compiler_authority(): 
   assert.notEqual(
     RuntimeBuildInputs.create(options, {
       ...selected,
-      tsgo: resolveTsgo({ binary: selected.tsgo.binary }),
+      tsgo: resolveTsgo({ binary: selected.tsgo.binary, cwd: root }),
     }),
     undefined,
   );
   assert.equal(
     RuntimeBuildInputs.create(options, {
       ...selected,
-      tsgo: resolveTsgo({ binary: process.execPath }),
+      tsgo: resolveTsgo({ binary: process.execPath, cwd: root }),
     }),
     undefined,
   );

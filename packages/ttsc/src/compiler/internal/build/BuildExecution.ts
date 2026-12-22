@@ -569,11 +569,7 @@ export namespace BuildExecution {
       buildOptions.emit === true &&
       buildOptions.forceEmitProvenance === true &&
       SidecarEnvironment.read(buildOptions.env, PRIVATE_CONFIG_OVERLAY_ENV) &&
-      isProjectCompiler(
-        execution.projectRoot,
-        execution.tsgo,
-        buildOptions.env,
-      ) &&
+      execution.tsgo.packageJson !== "" &&
       !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions)
     ) {
       // The CLI only sees the physical wrapper. The selected compiler target
@@ -820,7 +816,7 @@ export namespace BuildExecution {
             ),
           ) &&
           !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions))) &&
-      isProjectCompiler(execution.projectRoot, execution.tsgo, buildOptions.env)
+      execution.tsgo.packageJson !== ""
     ) {
       return appendBuildOutput(
         checked,
@@ -1560,39 +1556,6 @@ export namespace BuildExecution {
       options,
       effective?.("listFiles") === true ? "displayed" : "hidden",
     );
-  }
-
-  /**
-   * Identify a compiler whose configuration can run in the project's native
-   * host. An explicit override qualifies when it names the installed binary.
-   *
-   * @evidence contracts/common.md#principled-implementation Package selection proves native host authority. Overrides compare physical paths against project resolution with the override cleared.
-   * @evidence contracts/common.md#clear-and-simple-design Private config placement and host execution use the same compiler test.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unresolved override stays external without guessing its capabilities from a filename or version.
-   * @evidence contracts/common.md#meaningful-documentation Defines when an override can use the installed compiler's host.
-   * @evidence contracts/portability.md#os-neutral-implementation Native realpath compares underlying binary spellings and the environment merger handles native name identity.
-   * @evidence contracts/performance.md#efficient-algorithms Ordinary package selections return immediately. Overrides pay project package lookup and two physical path reads.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work An override or installed package can move between calls.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate owns no retained state or open handle.
-   */
-  export function isProjectCompiler(
-    projectRoot: string,
-    tsgo: ReturnType<typeof resolveTsgo>,
-    environment: NodeJS.ProcessEnv | undefined,
-  ): boolean {
-    if (tsgo.version !== "custom") return true;
-    try {
-      const env = SidecarEnvironment.merge(process.env, environment, {
-        TTSC_TSGO_BINARY: undefined,
-      });
-      const installed = resolveTsgo({ cwd: projectRoot, env });
-      return (
-        fs.realpathSync.native(installed.binary) ===
-        fs.realpathSync.native(tsgo.binary)
-      );
-    } catch {
-      return false;
-    }
   }
 
   /** Emit through the selected upstream target's native VFS after native checks. */

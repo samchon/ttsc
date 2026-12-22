@@ -1335,7 +1335,7 @@ function emitOrphanSource(
   } = runtimeBuildPath();
   let tsgo: string;
   try {
-    tsgo = resolveTsgo({ cwd: path.dirname(filename) }).binary;
+    tsgo = resolveTsgo.binary({ cwd: path.dirname(filename) });
   } catch {
     return null;
   }
@@ -1483,7 +1483,7 @@ function readCommonJsExportMetadata(
   }
   let tsgo: string;
   try {
-    tsgo = resolveTsgo({ cwd: path.dirname(real) }).binary;
+    tsgo = resolveTsgo.binary({ cwd: path.dirname(real) });
   } catch {
     return remember(null);
   }
@@ -2502,7 +2502,7 @@ function dependencyCachePaths(
   let compilerProof: string | undefined;
   try {
     compilerProof = runtimeExecutableIdentity(
-      resolveTsgo({ cwd: path.dirname(tsconfig) }).binary,
+      resolveTsgo.binary({ cwd: path.dirname(tsconfig) }),
       runtimeRecordStore(),
     );
   } catch {
@@ -2591,7 +2591,7 @@ function dependencyCompilerCache(
 function assertCompilerStillCurrent(tsconfig: string, proof?: string): void {
   if (proof === undefined) return;
   const { resolveTsgo, runtimeExecutableIdentity } = runtimeBuildPath();
-  const binary = resolveTsgo({ cwd: path.dirname(tsconfig) }).binary;
+  const binary = resolveTsgo.binary({ cwd: path.dirname(tsconfig) });
   const current = runtimeExecutableIdentity(binary, runtimeRecordStore());
   if (current !== proof) {
     E2ETrace.capabilityResolution("runtime-compiler-publication-refused", {

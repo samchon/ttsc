@@ -263,10 +263,10 @@ function runtimeEnvironment(
     ),
     // The compiler this run resolved, which already honours an inherited
     // `TTSC_TSGO_BINARY` when no `--binary` was given.
-    TTSC_TSGO_BINARY: resolveTsgo({
+    TTSC_TSGO_BINARY: resolveTsgo.binary({
       binary: parsed.binary,
       cwd: run.projectRoot,
-    }).binary,
+    }),
     TTSX_RUNTIME_MANIFEST: run.manifest,
     TTSX_RUNTIME_CACHE_DIR: run.cacheDir,
     TTSX_RUNTIME_RUN_DIR: run.runDir,

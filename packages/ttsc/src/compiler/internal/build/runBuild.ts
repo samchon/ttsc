@@ -7,6 +7,7 @@ import type { RunBuildOptions } from "./RunBuildOptions";
 import { RuntimeBuildCache } from "./RuntimeBuildCache";
 import { RuntimeBuildInputs } from "./RuntimeBuildInputs";
 import { WatchInputPublication } from "./WatchInputPublication";
+import { runtimeCompileEnvironment } from "./runtimeCompileEnvironment";
 
 /**
  * Run `ttsc` against a tsconfig. Returns once the binary exits so the CLI can
@@ -59,10 +60,17 @@ export namespace runBuild {
    * Produce one timed build, yielding watch handoffs before native work.
    * Composing owners must complete the sequence and deliver callback rejection
    * back into it so the existing setup and cleanup policies apply.
+   *
+   * A runtime build, which asks for emit provenance, compiles outside the ttsx
+   * program that started it ({@link runtimeCompileEnvironment}).
    */
   export function* steps(
-    options: RunBuildOptions,
+    request: RunBuildOptions,
   ): WatchInputPublication.Sequence<TtscBuildResult> {
+    const options: RunBuildOptions =
+      request.forceEmitProvenance === true
+        ? { ...request, env: runtimeCompileEnvironment(request.env) }
+        : request;
     const timing = BuildTiming.createBuildTiming(options);
     const projectFree = BuildExecution.runProjectFreeTerminalFlag(options);
     if (projectFree !== null)

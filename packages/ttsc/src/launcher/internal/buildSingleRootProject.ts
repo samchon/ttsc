@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { BuildExecution } from "../../compiler/internal/build/BuildExecution";
 import { CompilerDiagnostics } from "../../compiler/internal/build/CompilerDiagnostics";
 import { PassthroughFlags } from "../../compiler/internal/build/PassthroughFlags";
 import type { RuntimeBuildCache } from "../../compiler/internal/build/RuntimeBuildCache";
@@ -229,11 +228,7 @@ export function buildSingleRootProject(props: {
         env: SidecarEnvironment.merge(process.env, options.env),
       });
       virtualConfig =
-        BuildExecution.isProjectCompiler(
-          readOriginal().root,
-          tsgo,
-          options.env,
-        ) &&
+        tsgo.packageJson !== "" &&
         !PassthroughFlags.forwardsTerminalTsgoFlag(options) &&
         !hasProjectPluginEntries(
           readOriginal(),
