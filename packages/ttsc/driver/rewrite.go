@@ -412,17 +412,14 @@ func defaultWriteFile(fileName, text string) error {
 // parseRewriteOutput uses the same unmodified upstream parser as native
 // compilation. A single tree supplies executable call ranges, emitted import
 // declarations and the directive/header boundary; inert literal and comment
-// text never becomes an executable call candidate.
+// text never becomes an executable call candidate. The parser reads JSX in every
+// JavaScript file, so a .jsx output needs no kind of its own.
 func parseRewriteOutput(outputName, text string) *ast.SourceFile {
   parseName := filepath.ToSlash(outputName)
   if !filepath.IsAbs(outputName) {
     parseName = "/" + strings.TrimPrefix(parseName, "/")
   }
-  kind := shimcore.ScriptKindJS
-  if strings.EqualFold(filepath.Ext(outputName), ".jsx") {
-    kind = shimcore.ScriptKindJSX
-  }
-  return shimparser.ParseSourceFile(ast.SourceFileParseOptions{FileName: shimtspath.RootedFilePathFromAbsolute(parseName)}, text, kind)
+  return shimparser.ParseSourceFile(ast.SourceFileParseOptions{FileName: shimtspath.RootedFilePathFromAbsolute(parseName)}, text, shimcore.ScriptKindJS)
 }
 
 // rewriteHeaderStart preserves the byte-order mark and interpreter directive.
