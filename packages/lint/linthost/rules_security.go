@@ -859,9 +859,11 @@ func isSecurityStaticExpression(node *shimast.Node, bindings securityBindings, s
   case shimast.KindCallExpression:
     return isSecurityStaticCall(node.AsCallExpression(), bindings, seen)
   case shimast.KindPropertyAccessExpression:
-    return isMatchingPropertyAccess(node, "import", "meta", "url")
-  case shimast.KindMetaProperty:
-    return nodeText(nil, node) == "import.meta"
+    object, property, _ := propertyAccessParts(node)
+    object = stripParens(object)
+    return object != nil && object.Kind == shimast.KindMetaProperty &&
+      object.AsMetaProperty().KeywordToken == shimast.KindImportKeyword &&
+      (property == "url" || property == "dirname" || property == "filename")
   }
   return false
 }
@@ -1061,11 +1063,43 @@ func looksUnsafeRegex(pattern string) bool {
   if pattern == "" {
     return false
   }
+  pattern = regexOperatorsOf(pattern)
   return strings.Contains(pattern, "+)+") ||
     strings.Contains(pattern, "*)+") ||
     strings.Contains(pattern, "+}+") ||
     strings.Contains(pattern, "*)*") ||
     strings.Contains(pattern, "(.*)+")
+}
+
+// regexOperatorsOf writes an `a` for each escape and each character class of
+// pattern, so every `+`, `*` and parenthesis left is an operator. It drops the
+// `?` that only makes a quantifier lazy.
+func regexOperatorsOf(pattern string) string {
+  var out strings.Builder
+  quantified := false
+  for index := 0; index < len(pattern); index++ {
+    char := pattern[index]
+    switch char {
+    case '\\':
+      index++
+      char = 'a'
+    case '[':
+      for index++; index < len(pattern) && pattern[index] != ']'; index++ {
+        if pattern[index] == '\\' {
+          index++
+        }
+      }
+      char = 'a'
+    case '?':
+      if quantified {
+        quantified = false
+        continue
+      }
+    }
+    quantified = char == '+' || char == '*'
+    out.WriteByte(char)
+  }
+  return out.String()
 }
 
 func init() {

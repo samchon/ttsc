@@ -1,0 +1,210 @@
+package linthost
+
+import (
+  "encoding/json"
+  "fmt"
+  "path"
+  "reflect"
+  "strings"
+  "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
+
+// TestTypedRulesReadTheDeclarationBehindAName verifies each type-aware rule
+// reports the shape it exists for and nothing on the shape beside it.
+//
+// The checker answers what a name declares, and a rule that stops at the name
+// itself misses an import, an overload or a destructured property. Every row is
+// a file of one Program, so the whole table costs one load of the libraries.
+//
+//  1. Build one Program from the texts of all rows and of two shared modules.
+//  2. Run each rule on the file of its row alone, with the checker of the Program.
+//  3. Compare the reported lines, and the texts and messages where a row names them.
+//
+// @evidence contracts/testing.md#behavioral-verification The engine runs each registered rule on a file of a real Program and returns its findings.
+// @evidence contracts/testing.md#independent-expectations The authored types decide every row; no expectation is read from the rule.
+// @evidence contracts/testing.md#distinguishing-cases Each reported shape stands beside a silent one that differs in one type, one tag or one position.
+// @evidence contracts/testing.md#execution-ownership One Program over texts in memory serves all rows; no command, compiler process or project folder takes part.
+func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
+  runBesideOthers(t)
+
+  const greeter = "class G { n = 1; greet() { return this.n; } free(this: void) {} static make() {} }\ndeclare const g: G; declare const xs: number[];\n"
+  const promise = "declare function p(): Promise<number>;\n"
+  rows := []struct {
+    rule, source string
+    lines        []int
+    texts        []string
+    message      string
+    tsx          bool
+  }{
+    {rule: "no-base-to-string", source: "declare const obj: { id: number };\nconst out = String(obj);", lines: []int{2}},
+    {rule: "no-base-to-string", source: "declare const value: string;\nconst out = String(value);"},
+
+    {rule: "no-deprecated", source: "/** @deprecated Use newFn instead. */\ndeclare function oldFn(): number;\nconst a = oldFn();", lines: []int{3}, texts: []string{"oldFn"}, message: "`oldFn` is deprecated. Use newFn instead."},
+    {rule: "no-deprecated", source: "declare function newFn(): number;\nconst a = newFn();"},
+    {rule: "no-deprecated", source: "import { oldFn } from './lib';\nconst a = oldFn();", lines: []int{2}, texts: []string{"oldFn"}, message: "`oldFn` is deprecated. Use newFn instead."},
+    {rule: "no-deprecated", source: "import * as lib from './lib';\nlib.oldFn(); lib.newFn();", lines: []int{2}, texts: []string{"oldFn"}},
+    {rule: "no-deprecated", source: "import { movedFn, passedFn } from './again';\nmovedFn();\npassedFn();", lines: []int{2, 3}, texts: []string{"movedFn", "passedFn"}},
+    {rule: "no-deprecated", source: "import { newFn, oldFn as o } from './lib';\nnewFn();\nexport { o };"},
+    {rule: "no-deprecated", source: "import { box } from './lib';\nconst { oldField, freshField } = box;\nconst { oldField: renamed } = box;\nbox.oldField + box.freshField;", lines: []int{2, 3, 4}, texts: []string{"oldField", "oldField", "oldField"}},
+    {rule: "no-deprecated", source: "/** @deprecated */\nconst old = 1;\nconst o = { old };", lines: []int{3}, texts: []string{"old"}, message: "`old` is deprecated."},
+    {rule: "no-deprecated", source: "function f(a: string): void;\n/** @deprecated Pass a string. */\nfunction f(a: number): void;\nfunction f(a: unknown): void {}\nf('a');\nf(1);", lines: []int{6}, texts: []string{"f"}, message: "`f` is deprecated. Pass a string."},
+    {rule: "no-deprecated", source: "class C {\n  /** @deprecated */\n  constructor(a: number);\n  constructor(a: string);\n  constructor(a: unknown) {}\n}\nnew C(1);\nnew C('a');", lines: []int{7}, texts: []string{"C"}},
+    {rule: "no-deprecated", source: "/** @deprecated */\nclass Old { size = 1; grow() { return this.size; } }\ndeclare const o: { inner: Old };\no.inner.size;", lines: []int{3}, texts: []string{"Old"}},
+    {rule: "no-deprecated", source: "/** @deprecated */\nfunction old(p: number) { const q = p; return q; }"},
+    {rule: "no-deprecated", source: "/** @deprecated */\nconst { a, b: [c] } = { a: 1, b: [2] };\na;\nc;", lines: []int{3, 4}, texts: []string{"a", "c"}},
+    {rule: "no-deprecated", source: "/** @deprecated Use {@link next} instead. */\nfunction old() {}\nfunction next() {}\nold();", lines: []int{4}, message: "`old` is deprecated. Use next instead."},
+    {rule: "no-deprecated", source: "/** @deprecated */\nfunction Old(p: {}) { return null; }\nconst x = <Old></Old>;\nconst y = <Old />;", lines: []int{3, 4}, texts: []string{"Old", "Old"}, tsx: true},
+
+    {rule: "no-floating-promises", source: promise + "p();", lines: []int{2}},
+    {rule: "no-floating-promises", source: promise + "async function main(): Promise<void> { await p(); }\nvoid main;"},
+    {rule: "no-for-in-array", source: "declare const arr: number[];\nfor (const key in arr) { key; }", lines: []int{2}},
+    {rule: "no-for-in-array", source: "declare const record: { value: number };\nfor (const key in record) { key; }"},
+    {rule: "no-meaningless-void-operator", source: "function fn(): void {}\nvoid fn();", lines: []int{2}},
+    {rule: "no-meaningless-void-operator", source: "function fn(): number { return 1; }\nvoid fn();"},
+    {rule: "no-unnecessary-boolean-literal-compare", source: "declare const flag: boolean;\nconst yes = flag === true;", lines: []int{2}},
+    {rule: "no-unnecessary-boolean-literal-compare", source: "declare const flag: boolean;\nif (flag) { flag; }"},
+    {rule: "no-unnecessary-condition", source: "declare const obj: { value: number };\nif (obj) { obj; }", lines: []int{2}},
+    {rule: "no-unnecessary-condition", source: "declare const flag: boolean;\nif (flag) { flag; }"},
+    {rule: "no-unnecessary-template-expression", source: "declare const label: string;\nconst s = `${label}`;", lines: []int{2}},
+    {rule: "no-unnecessary-template-expression", source: "declare const label: string;\nconst s = label;"},
+
+    {rule: "no-unnecessary-type-arguments", source: "declare function f<T = string>(value: T): T;\nconst out = f<string>('hello');", lines: []int{2}, texts: []string{"string"}},
+    {rule: "no-unnecessary-type-arguments", source: "declare function f<T = string>(value: T): T;\nconst out = f<number>(1);"},
+    {rule: "no-unnecessary-type-arguments", source: "declare function f<T = string>(): T;\nf<any>();"},
+    {rule: "no-unnecessary-type-arguments", source: "declare function f<T = {}>(): T;\nf<{ a?: string }>();\nf<{}>();", lines: []int{3}, texts: []string{"{}"}},
+    {rule: "no-unnecessary-type-arguments", source: "type Name = string;\ndeclare function f<T = string>(): T;\nf<Name>();", lines: []int{3}, texts: []string{"Name"}},
+
+    {rule: "no-unnecessary-type-assertion", source: "declare const text: string;\nconst value = text as string;", lines: []int{2}},
+    {rule: "no-unnecessary-type-assertion", source: "declare const input: unknown;\nconst value = input as string;"},
+    {rule: "no-unsafe-argument", source: "declare const anyValue: any;\ndeclare function takes(value: number): void;\ntakes(anyValue);", lines: []int{3}},
+    {rule: "no-unsafe-argument", source: "declare const value: number;\ndeclare function takes(value: number): void;\ntakes(value);"},
+    {rule: "no-unsafe-call", source: "declare const anyValue: any;\nanyValue();", lines: []int{2}},
+    {rule: "no-unsafe-call", source: "declare const callable: () => void;\ncallable();"},
+    {rule: "no-unsafe-enum-comparison", source: "enum Color { Red = 'red', Blue = 'blue' }\ndeclare const color: Color;\nconst red = color === 'red';", lines: []int{3}},
+    {rule: "no-unsafe-enum-comparison", source: "enum Color { Red = 'red', Blue = 'blue' }\ndeclare const color: Color;\nconst red = color === Color.Red;"},
+    {rule: "no-unsafe-member-access", source: "declare const anyValue: any;\nconst prop = anyValue.foo;", lines: []int{2}},
+    {rule: "no-unsafe-member-access", source: "declare const value: { foo: number };\nconst prop = value.foo;"},
+    {rule: "no-unsafe-return", source: "declare const anyValue: any;\nfunction asNumber(): number {\n  return anyValue;\n}", lines: []int{3}},
+    {rule: "no-unsafe-return", source: "declare const value: number;\nfunction asNumber(): number { return value; }"},
+    {rule: "no-unsafe-unary-minus", source: "declare const text: string;\nconst a = -text;", lines: []int{2}},
+    {rule: "no-unsafe-unary-minus", source: "declare const value: number;\nconst a = -value;"},
+    {rule: "non-nullable-type-assertion-style", source: "declare const maybe: string | undefined;\nconst value = maybe as string;", lines: []int{2}},
+    {rule: "non-nullable-type-assertion-style", source: "declare const input: unknown;\nconst value = input as string;"},
+    {rule: "only-throw-error", source: "function bad(): never {\n  throw 'boom';\n}", lines: []int{2}},
+    {rule: "only-throw-error", source: "function good(): never { throw new Error('boom'); }"},
+    {rule: "prefer-find", source: "declare const arr: string[];\nconst first = arr.filter((s) => s.length > 0)[0];", lines: []int{2}},
+    {rule: "prefer-find", source: "declare const arr: string[];\nconst first = arr.find((s) => s.length > 0);"},
+    {rule: "prefer-includes", source: "declare const arr: string[];\nconst found = arr.indexOf('a') !== -1;", lines: []int{2}},
+    {rule: "prefer-includes", source: "declare const arr: string[];\nconst found = arr.includes('a');"},
+    {rule: "prefer-promise-reject-errors", source: "function bad(): Promise<never> {\n  return Promise.reject('boom');\n}", lines: []int{2}},
+    {rule: "prefer-promise-reject-errors", source: "function good(): Promise<never> { return Promise.reject(new Error('boom')); }"},
+    {rule: "prefer-reduce-type-parameter", source: "declare const list: number[];\nconst all = list.reduce(\n  (acc, value) => { acc.push(String(value)); return acc; },\n  [] as string[],\n);", lines: []int{4}},
+    {rule: "prefer-reduce-type-parameter", source: "declare const list: number[];\nconst all = list.reduce<string[]>((acc, value) => { acc.push(String(value)); return acc; }, []);"},
+    {rule: "prefer-regexp-exec", source: "declare const text: string;\nconst m = text.match(/foo/);", lines: []int{2}},
+    {rule: "prefer-regexp-exec", source: "declare const text: string;\nconst m = /foo/.exec(text);"},
+    {rule: "prefer-return-this-type", source: "class Chain {\n  set(name: string): Chain {\n    return this;\n  }\n}", lines: []int{2}},
+    {rule: "prefer-return-this-type", source: "class Chain { set(name: string): this { return this; } }"},
+    {rule: "prefer-string-starts-ends-with", source: "declare const text: string;\ndeclare const needle: string;\nconst starts = text.indexOf(needle) === 0;", lines: []int{3}},
+    {rule: "prefer-string-starts-ends-with", source: "declare const text: string;\ndeclare const needle: string;\nconst starts = text.startsWith(needle);"},
+    {rule: "promise-function-async", source: promise + "function make(): Promise<number> {\n  return p();\n}", lines: []int{2}},
+    {rule: "promise-function-async", source: promise + "async function make(): Promise<number> { return p(); }"},
+    {rule: "related-getter-setter-pairs", source: "class Mismatch {\n  private _value = 'abc';\n  get value(): string {\n    return this._value;\n  }\n  set value(next: number) {\n    this._value = String(next);\n  }\n}", lines: []int{3}},
+    {rule: "related-getter-setter-pairs", source: "class Match { private _value = 'abc'; get value(): string { return this._value; } set value(next: string) { this._value = next; } }"},
+    {rule: "require-array-sort-compare", source: "declare const numbers: number[];\nnumbers.sort();", lines: []int{2}},
+    {rule: "require-array-sort-compare", source: "declare const numbers: number[];\nnumbers.sort((a, b) => a - b);"},
+    {rule: "restrict-plus-operands", source: "const mixed = 1 + 'a';", lines: []int{1}},
+    {rule: "restrict-plus-operands", source: "const sum = 1 + 2;"},
+    {rule: "restrict-template-expressions", source: "declare const obj: { id: number };\nconst s = `value=${obj}`;", lines: []int{2}},
+    {rule: "restrict-template-expressions", source: "declare const value: string;\nconst s = `value=${value}`;"},
+
+    {rule: "return-await", source: promise + "async function main(): Promise<number> {\n  try {\n    return p();\n  } catch (err) {\n    return 0;\n  }\n}", lines: []int{4}},
+    {rule: "return-await", source: promise + "async function main(): Promise<number> { try { return await p(); } catch (err) { return 0; } }"},
+    {rule: "return-await", source: promise + "async function main() { try { return 1; } catch { return p(); } finally { p; } }", lines: []int{2}, texts: []string{"return p();"}},
+    {rule: "return-await", source: promise + "async function main() { try { return 1; } catch { return p(); } }"},
+
+    {rule: "strict-boolean-expressions", source: "declare const count: number;\nif (count) { count; }", lines: []int{2}},
+    {rule: "strict-boolean-expressions", source: "declare const flag: boolean;\nif (flag) { flag; }"},
+
+    {rule: "unbound-method", source: greeter + "const a = g.greet;\nxs.map(g.greet);\nlet v; v = g.greet;\nconst b = g.n || g.greet;\nconst c = (g.greet);\nconst d = g.n ? g.greet : null;\nconst e = { run: g.greet };", lines: []int{3, 4, 5, 6, 7, 8, 9}, texts: []string{"g.greet", "g.greet", "g.greet", "g.greet", "g.greet", "g.greet", "g.greet"}},
+    {rule: "unbound-method", source: greeter + "{ const { greet } = g; }\n{ const { greet: h } = g; }\nfunction take({ greet, n }: G) {}", lines: []int{3, 4, 5}, texts: []string{"greet", "greet", "greet"}},
+    {rule: "unbound-method", source: greeter + "g.greet(); (g.greet)(); g.greet!(); g.greet.bind(g); g.greet.name;\nif (g.greet) {} if (!g.greet) {} g.greet ? 1 : 2; g.greet && g.greet();\nconst a = typeof g.greet, b = g.greet === null, c = g.greet == null; void g.greet;\ng.greet = () => 1;"},
+    {rule: "unbound-method", source: greeter + "const f = g.free; const { free, n } = g; const m = G.make;\nclass H extends G { constructor() { super(); this.greet = super.greet; } }"},
+
+    {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((err) => {});", lines: []int{2}},
+    {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((err: unknown) => {});"},
+  }
+
+  files := map[string]string{
+    "src/lib.ts":   "/** @deprecated Use newFn instead. */\nexport function oldFn(): number { return 1; }\nexport function newFn(): number { return 1; }\nexport const box = { /** @deprecated */ oldField: 1, freshField: 2 };\n",
+    "src/again.ts": "/** @deprecated Import it from lib. */\nexport { newFn as movedFn } from './lib';\nexport { oldFn as passedFn } from './lib';\n",
+  }
+  names := []string{"src/lib.ts", "src/again.ts"}
+  nameOf := func(index int) string {
+    if rows[index].tsx {
+      return fmt.Sprintf("row%d.tsx", index)
+    }
+    return fmt.Sprintf("row%d.ts", index)
+  }
+  for index, row := range rows {
+    name := "src/" + nameOf(index)
+    names = append(names, name)
+    files[name] = row.source + "\nexport {};\n"
+  }
+  config, err := json.Marshal(map[string]any{
+    "compilerOptions": map[string]any{
+      "jsx": "preserve", "module": "commonjs", "strict": true, "target": "ES2022", "rootDir": "src", "outDir": "dist",
+    },
+    "files": names,
+  })
+  if err != nil {
+    t.Fatal(err)
+  }
+  files["tsconfig.json"] = string(config)
+
+  root := memoryProjectRoot(t)
+  program, diagnostics, err := loadMemoryProgram(t, root, files, loadProgramOptions{forceNoEmit: true, needsRuleChecker: true})
+  if program != nil {
+    defer program.close()
+  }
+  if err != nil || len(diagnostics) != 0 || program == nil || program.checker == nil {
+    t.Fatalf("load: program %v, diagnostics %v, error %v", program != nil, diagnostics, err)
+  }
+  sources := map[string]*shimast.SourceFile{}
+  for _, file := range program.userSourceFiles() {
+    sources[path.Base(string(file.FileName()))] = file
+  }
+
+  engines := map[string]*Engine{}
+  for index, row := range rows {
+    rule := "typescript/" + row.rule
+    engine := engines[rule]
+    if engine == nil {
+      if engine, err = newRuleSnapshotEngine(rule, nil); err != nil {
+        t.Fatal(err)
+      }
+      engine.SetCurrentDirectory(root)
+      engines[rule] = engine
+    }
+    file := sources[nameOf(index)]
+    if file == nil {
+      t.Fatalf("the Program holds no %s", nameOf(index))
+    }
+    var lines []int
+    var texts []string
+    for _, finding := range engine.Run([]*shimast.SourceFile{file}, program.checker) {
+      lines = append(lines, 1+strings.Count(file.Text()[:finding.Pos], "\n"))
+      texts = append(texts, file.Text()[finding.Pos:finding.End])
+      if row.message != "" && finding.Message != row.message {
+        t.Errorf("%s on %q says %q, want %q", rule, row.source, finding.Message, row.message)
+      }
+    }
+    if !reflect.DeepEqual(lines, row.lines) || row.texts != nil && !reflect.DeepEqual(texts, row.texts) {
+      t.Errorf("%s on %q reports lines %v %q, want %v %q", rule, row.source, lines, texts, row.lines, row.texts)
+    }
+    if len(lines) != 0 {
+      recordBehavioralWitness(t, rule, behavioralWitnessChecker)
+    }
+  }
+}

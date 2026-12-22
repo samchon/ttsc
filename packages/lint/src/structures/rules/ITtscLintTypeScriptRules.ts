@@ -264,11 +264,10 @@ export interface ITtscLintTypeScriptRules {
    * Reject references to declarations marked `@deprecated` in their JSDoc.
    *
    * Type-aware via the Checker. The rule resolves the symbol at each
-   * identifier, property access, call, `new`, or JSX tag-name location, walks
-   * the symbol's declarations for an attached `@deprecated` JSDoc tag, and
-   * reports at the reference. References inside the same declaration block as
-   * the deprecation marker are skipped so the deprecation site itself doesn't
-   * fire.
+   * identifier, property access, call, `new`, JSX tag, or destructured name,
+   * follows its imports, and reports the reference with the reason the tag
+   * gives. A call is judged by the overload it resolves to. The names of
+   * import and export specifiers and the declaration itself are skipped.
    *
    * @reference https://typescript-eslint.io/rules/no-deprecated
    */
@@ -1193,10 +1192,10 @@ export interface ITtscLintTypeScriptRules {
    * Type-aware via the Checker. JavaScript methods are not bound to their
    * receiver — once extracted, `this` resolves to whatever the caller supplies
    * (usually `undefined` in strict mode or the host object the value lands on).
-   * Safe positions — immediate call (`obj.method()`), assignment target,
-   * `typeof` / `delete` operand, `instanceof` / `in` operand, and
-   * tagged-template tag — pass through; static methods are exempt because the
-   * constructor is stably bound.
+   * Destructuring (`const { method } = obj`) is reported as well. A call, an
+   * assignment target, the object of another access (`obj.method.bind(obj)`), a
+   * test, and a comparison pass. Methods that declare `this: void` are exempt,
+   * and so are static ones, whose constructor is stably bound.
    *
    * @reference https://typescript-eslint.io/rules/unbound-method
    */

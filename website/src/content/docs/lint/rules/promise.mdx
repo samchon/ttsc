@@ -116,7 +116,7 @@ Promise.resolve(1).then(() => {
 
 ### `promise/no-multiple-resolved`
 
-Detect Promise executor bodies with more than one resolve/reject call. The native rule does not yet model branch exclusivity, bodies whose calls are split across mutually exclusive branches will be flagged too.
+Detect a resolve/reject call that a path of the executor, or of a callback inside it, reaches after another one. Calls in branches that exclude each other pass.
 
 The second call is silently ignored, but the surrounding logic almost always assumed short-circuit.
 

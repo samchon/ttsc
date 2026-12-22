@@ -14,7 +14,7 @@ import type { TtscLintRuleSetting } from "../TtscLintRuleSetting";
  * @evidence contracts/common.md#principled-implementation Optional promise keys express AST-based chain policies through severity-only settings, keeping their representation distinct from checker-based typescript rules.
  * @evidence contracts/common.md#clear-and-simple-design The family groups promise-chain configuration and shares severity construction; it does not introduce asynchronous execution behavior into the type.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Explicit policy keys and a closed setting union provide the configuration boundary without monkey patching Promise or adding test-only forms.
- * @evidence contracts/common.md#meaningful-documentation Native prose states the AST scope and the no-multiple-resolved limitation, while member comments explain failure channels; paragraph and member separation follow documentation guidance.
+ * @evidence contracts/common.md#meaningful-documentation Native prose states the AST scope and the paths no-multiple-resolved follows, while member comments explain failure channels; paragraph and member separation follow documentation guidance.
  */
 export interface ITtscLintPromiseRules {
   /**
@@ -62,9 +62,9 @@ export interface ITtscLintPromiseRules {
   "promise/no-callback-in-promise"?: TtscLintRuleSetting;
 
   /**
-   * Detect Promise executor bodies with more than one resolve/reject call. The
-   * native rule does not yet model branch exclusivity — bodies whose calls are
-   * split across mutually exclusive branches will be flagged too.
+   * Detect a resolve/reject call that a path of the executor, or of a callback
+   * inside it, reaches after another one. Calls in branches that exclude each
+   * other pass.
    *
    * The second call is silently ignored, but the surrounding logic almost
    * always assumed short-circuit.

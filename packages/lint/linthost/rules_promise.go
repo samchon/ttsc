@@ -2757,8 +2757,8 @@ func isPromiseTypedExpression(checker *shimchecker.Checker, t *shimchecker.Type)
 //
 //   - the return is lexically inside a `try` block — fire;
 //   - the return is lexically inside a `finally` block — fire;
-//   - the return is lexically inside a `catch` block AND another
-//     try/catch/finally context wraps that catch — fire.
+//   - the return is lexically inside a `catch` block AND its own `try` has a
+//     `finally`, or another try/catch/finally context wraps it — fire.
 //
 // Returning a Promise from outside any handler is fine: the caller observes
 // the rejection through its own await. The rule is type-aware: it consults
@@ -2804,8 +2804,8 @@ func (returnAwait) Check(ctx *Context, node *shimast.Node) {
 
 // returnAwaitInsideHandler walks the parent chain from `node` upward, stops at
 // the nearest function boundary, and reports whether the return statement sits
-// inside a try block, a finally block, or a catch block that is itself wrapped
-// by another try/catch/finally context.
+// inside a try block, a finally block, or a catch block that its own finally
+// follows or another try/catch/finally context wraps.
 //
 // The function boundary stop matches `walkToFinally` in rules_finally: a return
 // inside a nested function targets that inner function, so it cannot escape
@@ -2831,9 +2831,10 @@ func returnAwaitInsideHandler(node *shimast.Node) bool {
       }
     }
     if cur.Kind == shimast.KindCatchClause {
-      // Inside a catch: only fires when another try/catch/finally
-      // wraps this one so the rejection can be re-observed.
-      if hasEnclosingTryContext(cur.Parent) {
+      // Inside a catch: only fires when its own finally would run before the
+      // promise settles, or another try/catch/finally wraps this one so the
+      // rejection can be re-observed.
+      if cur.Parent.AsTryStatement().FinallyBlock != nil || hasEnclosingTryContext(cur.Parent) {
         return true
       }
     }
@@ -2937,11 +2938,18 @@ func (promiseValidParams) Check(ctx *Context, node *shimast.Node) {
   if call == nil || call.Arguments == nil {
     return
   }
-  _, method, ok := promiseCallMethod(call)
-  if !ok {
+  object, method, ok := promiseCallMethod(call)
+  // `then`, `catch` and `finally` name a promise by themselves. A static
+  // method does so on `Promise` only: `path.resolve(a, b)` is another API.
+  if !ok || !isPromiseInstanceMethod(method) && identifierText(object) != "Promise" {
     return
   }
   count := len(call.Arguments.Nodes)
+  for _, argument := range call.Arguments.Nodes {
+    if argument.Kind == shimast.KindSpreadElement {
+      return
+    }
+  }
   switch method {
   case "resolve", "reject":
     if count > 1 {
@@ -3238,30 +3246,221 @@ func (promiseNoMultipleResolved) Check(ctx *Context, node *shimast.Node) {
   if executor == nil {
     return
   }
-  params := executor.Parameters()
-  resolverNames := map[string]bool{}
-  for i := 0; i < len(params) && i < 2; i++ {
-    if name := parameterIdentifierName(params[i]); name != "" {
-      resolverNames[name] = true
+  resolvers := map[*shimast.Node]bool{}
+  for index, parameter := range executor.Parameters() {
+    if index < 2 {
+      resolvers[parameter] = true
     }
   }
-  if len(resolverNames) == 0 {
+  if len(resolvers) == 0 {
     return
   }
-  count := 0
-  walkFunctionBody(executor, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindCallExpression {
-      return
+  scopes := lexicalScopesOf(ctx, node)
+  isResolver := func(callee *shimast.Node) bool {
+    callee = stripParens(callee)
+    if callee == nil || callee.Kind != shimast.KindIdentifier {
+      return false
     }
-    call := child.AsCallExpression()
-    if call == nil || !resolverNames[callCalleeName(call)] {
-      return
-    }
-    count++
-    if count > 1 {
-      ctx.Report(child, "Promise should not be resolved multiple times.")
+    binding := scopes.bindingOf(callee)
+    return binding != nil && resolvers[binding.declaration]
+  }
+  report := func(call *shimast.Node) {
+    ctx.Report(call, "Promise should not be resolved multiple times.")
+  }
+  // A callback inside the executor runs on its own, so each function is one
+  // path that starts unresolved.
+  walkDescendants(executor, func(child *shimast.Node) {
+    if isFunctionLikeKind(child) && child.Body() != nil {
+      flow := resolverFlow{isResolver: isResolver, report: report}
+      flow.visit(child.Body(), resolverPath{open: true})
     }
   })
+}
+
+// resolverPath is what holds where a statement begins or ends: whether a path
+// gets there, and whether one of them has called a resolver before.
+type resolverPath struct{ open, resolved bool }
+
+// joinResolverPaths merges two ways to one place. A closed one brings nothing.
+func joinResolverPaths(left, right resolverPath) resolverPath {
+  return resolverPath{
+    open:     left.open || right.open,
+    resolved: left.open && left.resolved || right.open && right.resolved,
+  }
+}
+
+// resolverJump is a statement that `break` or `continue` can leave.
+type resolverJump struct {
+  label  string
+  loop   bool
+  breaks resolverPath
+}
+
+// resolverFlow follows the paths of one function body. It reports each resolver
+// call that a path reaches after another one. A loop body counts once, since
+// its condition usually ends it after the call.
+type resolverFlow struct {
+  isResolver func(callee *shimast.Node) bool
+  report     func(call *shimast.Node)
+  jumps      []*resolverJump
+  // thrown is the path into the nearest handler, and left the path that a
+  // `return`, `break` or `continue` takes into the nearest `finally`.
+  thrown, left *resolverPath
+}
+
+// visit follows node from path in and returns the path behind it.
+func (flow *resolverFlow) visit(node *shimast.Node, in resolverPath) resolverPath {
+  if node == nil || !in.open || isFunctionLikeKind(node) {
+    return in
+  }
+  switch node.Kind {
+  case shimast.KindReturnStatement, shimast.KindThrowStatement:
+    in = flow.visitChildren(node, in)
+    if node.Kind == shimast.KindThrowStatement {
+      flow.reach(flow.thrown, in)
+    } else {
+      flow.reach(flow.left, in)
+    }
+    return resolverPath{}
+  case shimast.KindBreakStatement, shimast.KindContinueStatement:
+    flow.jump(node, in)
+    flow.reach(flow.left, in)
+    return resolverPath{}
+  case shimast.KindIfStatement:
+    statement := node.AsIfStatement()
+    in = flow.visit(statement.Expression, in)
+    return joinResolverPaths(flow.visit(statement.ThenStatement, in), flow.visit(statement.ElseStatement, in))
+  case shimast.KindConditionalExpression:
+    expression := node.AsConditionalExpression()
+    in = flow.visit(expression.Condition, in)
+    return joinResolverPaths(flow.visit(expression.WhenTrue, in), flow.visit(expression.WhenFalse, in))
+  case shimast.KindBinaryExpression:
+    expression := node.AsBinaryExpression()
+    in = flow.visit(expression.Left, in)
+    right := flow.visit(expression.Right, in)
+    switch expression.OperatorToken.Kind {
+    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+      return joinResolverPaths(in, right)
+    }
+    return right
+  case shimast.KindLabeledStatement:
+    statement := node.AsLabeledStatement()
+    return flow.within(&resolverJump{label: identifierText(statement.Label)}, func() resolverPath {
+      return flow.visit(statement.Statement, in)
+    })
+  case shimast.KindForStatement, shimast.KindForInStatement, shimast.KindForOfStatement,
+    shimast.KindWhileStatement, shimast.KindDoStatement:
+    return flow.within(&resolverJump{loop: true}, func() resolverPath {
+      return joinResolverPaths(in, flow.visitChildren(node, in))
+    })
+  case shimast.KindSwitchStatement:
+    statement := node.AsSwitchStatement()
+    in = flow.visit(statement.Expression, in)
+    return flow.within(&resolverJump{}, func() resolverPath { return flow.visitClauses(statement, in) })
+  case shimast.KindTryStatement:
+    return flow.visitTry(node.AsTryStatement(), in)
+  case shimast.KindCallExpression, shimast.KindNewExpression, shimast.KindAwaitExpression:
+    in = flow.visitChildren(node, in)
+    if node.Kind == shimast.KindCallExpression && flow.isResolver(node.AsCallExpression().Expression) {
+      if in.resolved {
+        flow.report(node)
+      }
+      in.resolved = true
+      return in
+    }
+    flow.reach(flow.thrown, in)
+    return in
+  }
+  return flow.visitChildren(node, in)
+}
+
+// visitChildren follows the children of node in source order.
+func (flow *resolverFlow) visitChildren(node *shimast.Node, in resolverPath) resolverPath {
+  node.ForEachChild(func(child *shimast.Node) bool {
+    in = flow.visit(child, in)
+    return false
+  })
+  return in
+}
+
+// visitClauses follows each clause from the head of the switch and from the end
+// of the clause above it.
+func (flow *resolverFlow) visitClauses(statement *shimast.SwitchStatement, in resolverPath) resolverPath {
+  out, hasDefault := resolverPath{}, false
+  for _, clause := range statement.CaseBlock.AsCaseBlock().Clauses.Nodes {
+    hasDefault = hasDefault || clause.Kind == shimast.KindDefaultClause
+    out = flow.visitChildren(clause, joinResolverPaths(in, out))
+  }
+  if hasDefault {
+    return out
+  }
+  return joinResolverPaths(in, out)
+}
+
+// visitTry follows the block, then the handler from every place of the block
+// that may throw, then `finally` from all of their ends.
+func (flow *resolverFlow) visitTry(statement *shimast.TryStatement, in resolverPath) resolverPath {
+  outerThrown, outerLeft := flow.thrown, flow.left
+  thrown, left := in, resolverPath{}
+  if statement.FinallyBlock != nil {
+    flow.left = &left
+  }
+  flow.thrown = &thrown
+  out := flow.visit(statement.TryBlock, in)
+  if statement.CatchClause != nil {
+    caught := thrown
+    thrown = resolverPath{}
+    if statement.FinallyBlock == nil {
+      flow.thrown = outerThrown
+    }
+    out = joinResolverPaths(out, flow.visitChildren(statement.CatchClause, caught))
+  }
+  flow.thrown, flow.left = outerThrown, outerLeft
+  if statement.FinallyBlock == nil {
+    return out
+  }
+  end := flow.visit(statement.FinallyBlock, joinResolverPaths(out, joinResolverPaths(thrown, left)))
+  flow.reach(outerThrown, thrown)
+  flow.reach(outerLeft, left)
+  if !end.open {
+    return end
+  }
+  // What `finally` itself resolved holds behind it, and so does what the
+  // block or the handler had resolved where they end normally.
+  return resolverPath{open: out.open, resolved: out.resolved || end.resolved && !thrown.resolved && !left.resolved}
+}
+
+// within runs visit inside a statement that jump describes and adds the paths
+// that broke out of it.
+func (flow *resolverFlow) within(jump *resolverJump, visit func() resolverPath) resolverPath {
+  flow.jumps = append(flow.jumps, jump)
+  out := visit()
+  flow.jumps = flow.jumps[:len(flow.jumps)-1]
+  return joinResolverPaths(out, jump.breaks)
+}
+
+// jump carries path in behind the statement that a `break` or `continue` ends.
+// A `continue` ends one round of its loop, which leaves the loop as well.
+func (flow *resolverFlow) jump(node *shimast.Node, in resolverPath) {
+  label := ""
+  if node.Label() != nil {
+    label = identifierText(node.Label())
+  }
+  for index := len(flow.jumps) - 1; index >= 0; index-- {
+    target := flow.jumps[index]
+    if label != "" && target.label == label ||
+      label == "" && target.label == "" && (target.loop || node.Kind == shimast.KindBreakStatement) {
+      target.breaks = joinResolverPaths(target.breaks, in)
+      return
+    }
+  }
+}
+
+// reach adds path in to target, when there is one.
+func (flow *resolverFlow) reach(target *resolverPath, in resolverPath) {
+  if target != nil {
+    *target = joinResolverPaths(*target, in)
+  }
 }
 
 func promiseExecutor(node *shimast.Node) *shimast.Node {
@@ -3417,7 +3616,7 @@ func isPromiseCallbackFunctionFor(fn *shimast.Node, method string) bool {
   }
   found := false
   for _, arg := range call.Arguments.Nodes {
-    if stripParens(arg) == fn {
+    if arg == fn {
       found = true
       break
     }
