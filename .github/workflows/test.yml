@@ -209,7 +209,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          pattern: boundary-observations-*-${{ github.run_attempt }}
+          pattern: boundary-observations-*
           path: boundary-observations
       - name: Require all compatibility cells
         shell: pwsh
@@ -218,11 +218,16 @@ jobs:
         run: |
           . ./.github/workflows/scripts/test-ci-observations.ps1
           $coverage = Get-TestCiCoverage
+          $attempts = node .github/workflows/scripts/select-boundary-attempts.mjs boundary-observations $env:GITHUB_RUN_ATTEMPT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $attempts = $attempts | ConvertFrom-Json
           $failures = @()
           foreach ($entry in $coverage.boundary.PSObject.Properties) {
             $cell = $entry.Name
             try {
-              $folder = Join-Path 'boundary-observations' "boundary-observations-$cell-$env:GITHUB_RUN_ATTEMPT"
+              $attempt = $attempts.$cell
+              if (-not $attempt) { throw 'No attempt left receipts' }
+              $folder = Join-Path 'boundary-observations' "boundary-observations-$cell-$attempt"
               $profile = Read-TestCiProfile $folder @{
                 suite = 'boundary'
                 cell = $cell
@@ -230,10 +235,10 @@ jobs:
                 checkout = $env:GITHUB_SHA
                 run = $env:GITHUB_RUN_ID
                 event = $env:GITHUB_EVENT_NAME
-                attempt = $env:GITHUB_RUN_ATTEMPT
+                attempt = $attempt
               }
               $cases = (Read-TestCiBoundaryReceipts $folder $profile $entry.Value).Cases
-              Write-Host "Verified boundary cell $cell with $($cases.Count) receipts"
+              Write-Host "Verified boundary cell $cell of attempt $attempt with $($cases.Count) receipts"
             } catch {
               $failures += "${cell}: $($_.Exception.Message)"
             }
