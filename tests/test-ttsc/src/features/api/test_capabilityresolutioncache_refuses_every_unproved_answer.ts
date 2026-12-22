@@ -3,10 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { ITtscCapabilityResolutionEntry } from "../../../../../packages/ttsc/src/plugin/internal/ITtscCapabilityResolutionEntry";
+import { DiscoveryManifestProjection } from "../../../../../packages/ttsc/src/plugin/internal/load/DiscoveryManifestProjection";
 import { hashHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/hashHostInputPaths";
 import { realpathHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/realpathHostInputPaths";
 import { readCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/readCapabilityResolution";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { pluginSourceFilesSignature } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceFilesSignature";
 import { pluginSourceState } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceState";
 import { writeCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/writeCapabilityResolution";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -27,8 +29,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Change each host input, the binary and the entry; require a refusal.
  * 3. Record an answer over a Go module; move its bytes, metadata, recorded digest,
  *    recorded state and build environment apart.
- * 4. Require the writer to refuse inputs without a proof, and to record no digest
- *    under an environment the state was not taken in.
+ * 4. Require the writer to refuse inputs without a proof or under a moved
+ *    authority, and to record no digest under an environment the state was not
+ *    taken in or for a source edited behind its reading.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual writer and reader run over real files, an authored Go module and real entry files; their returned entry or null, the stored signature that selects the metadata lane, and the questions put to the environment reader are asserted.
  * @evidence contracts/testing.md#independent-expectations Each row changes one authored input. The corrupted digest and the all-zero state differ from the observed ones by assertion, so a hit or a miss shows which reading the reader trusted, not what it computed. The environment readings are literals.
@@ -101,7 +104,7 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
     return path.join(directory, entries[0]!);
   };
   const rewrite = (
-    change: (entry: ITtscCapabilityResolutionEntry) => object,
+    change: (entry: ITtscCapabilityResolutionEntry) => object | null,
   ): void => {
     const file = entryFile();
     const entry = JSON.parse(
@@ -153,7 +156,7 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
   });
   const malformed: Record<
     string,
-    (entry: ITtscCapabilityResolutionEntry) => object
+    (entry: ITtscCapabilityResolutionEntry) => object | null
   > = {
     "an entry without inputs": (entry) => ({
       ...entry,
@@ -177,11 +180,62 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
       ...entry,
       pluginSources: { [module]: { digest: "0".repeat(64), state: "" } },
     }),
+    "an entry that is null": () => null,
+    "inputs that are no list": (entry) => ({ ...entry, hostInputs: {} }),
+    "an input that is no path": (entry) => ({
+      ...entry,
+      hostInputs: [...entry.hostInputs, 7],
+    }),
+    "an entry without hashes": (entry) => ({
+      ...entry,
+      hostInputHashes: undefined,
+    }),
+    "an entry without physical paths": (entry) => ({
+      ...entry,
+      hostInputRealpaths: undefined,
+    }),
+    "an input without its hash": (entry) => ({
+      ...entry,
+      hostInputHashes: { ...entry.hostInputHashes, [manifest]: undefined },
+    }),
+    "an input without its physical path": (entry) => ({
+      ...entry,
+      hostInputRealpaths: {
+        ...entry.hostInputRealpaths,
+        [manifest]: undefined,
+      },
+    }),
+    "a projection that is no text": (entry) => ({
+      ...entry,
+      discoveryManifestProjections: { [manifest]: 7 },
+    }),
+    "projections that are a list": (entry) => ({
+      ...entry,
+      discoveryManifestProjections: ["x"],
+    }),
+    "a project context that is no text": (entry) => ({
+      ...entry,
+      projectContext: 7,
+    }),
+    "plugins that are no list": (entry) => ({ ...entry, plugins: {} }),
+    "a plugin that is null": (entry) => ({ ...entry, plugins: [null] }),
+    "a binary that is no path": (entry) => ({
+      ...entry,
+      plugins: [{ binary: 7, capabilities: {} }],
+    }),
+    "capabilities that are a list": (entry) => ({
+      ...entry,
+      plugins: [{ binary, capabilities: [] }],
+    }),
   };
   for (const [name, change] of [
     [
       "a changed config",
       () => fs.writeFileSync(tsconfig, '{"compilerOptions":{"strict":true}}'),
+    ],
+    [
+      "a config no manifest parser reads",
+      () => fs.writeFileSync(tsconfig, '{/* note */"compilerOptions":{}}'),
     ],
     [
       "a changed manifest",
@@ -221,6 +275,36 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
   });
 
   TestProject.writeFiles(cwd, files);
+  check("a projection stands only beside the hash of a file", () => {
+    const projection = DiscoveryManifestProjection.of(
+      fs.readFileSync(manifest),
+    )!;
+    const projections = (value: Record<string, string>) =>
+      write({}, { discoveryManifestProjections: value })
+        ?.discoveryManifestProjections;
+    assert.equal(projections({ [absent]: projection }), undefined);
+    assert.deepEqual(
+      projections({ [absent]: projection, [manifest]: projection }),
+      { [manifest]: projection },
+    );
+  });
+  check("an answer belongs to one directory, config and authority", () => {
+    write({});
+    assert.notEqual(read(), null);
+    for (const other of [
+      { cwd: path.join(cwd, "preset") },
+      { tsconfig: "preset/tsconfig.json" },
+    ])
+      assert.equal(
+        readCapabilityResolution({ ...key, ...other }),
+        null,
+        Object.keys(other)[0],
+      );
+    const file = entryFile();
+    assert.equal(write({}, {}, { expectedAuthority: `${file}.old` }), null);
+    assert.notEqual(write({}, {}, { expectedAuthority: file }), null);
+  });
+
   const settle = (): void => {
     const past = new Date(Date.now() - 3_600_000);
     for (const name of ["go.mod", "main.go"])
@@ -257,6 +341,29 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
     recordSource();
     misrecord();
     assert.equal(read(), null);
+  });
+  check("a stamp a later write could share proves no digest", () => {
+    recordSource();
+    const later = new Date(Date.now() + 3_600_000);
+    fs.utimesSync(main, later, later);
+    const now = pluginSourceFilesSignature(
+      module,
+      PluginContentIdentities.sourceEvidence(
+        PluginContentIdentities.mintReference(path.dirname(entryFile())),
+      ),
+    )!;
+    assert.equal(now.separable, false);
+    rewrite((entry) => ({
+      ...entry,
+      pluginSources: {
+        [module]: {
+          ...entry.pluginSources[module],
+          digest: wrong,
+          signature: now.signature,
+        },
+      },
+    }));
+    assert.notEqual(read(), null, "the bytes are read again");
   });
   check("a state that never held is refused", () => {
     assert.notEqual(
@@ -311,6 +418,44 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
         { [module]: { state } },
       );
     assert.notEqual(read(), null, "the state alone is proved in full");
+  });
+  check("a source edited behind its digest leaves no digest", () => {
+    settle();
+    const state = pluginSourceState(module, { environment: "recorded" });
+    /** Record the module, and edit it at one question of the record store. */
+    const racing = (last?: number) => {
+      let asked = 0;
+      class References extends Map<bigint, bigint> {
+        public override get(device: bigint): bigint | undefined {
+          if (++asked === last) {
+            fs.writeFileSync(
+              main,
+              "package main\n\nfunc main() { println(2) }\n",
+            );
+            settle();
+          }
+          return super.get(device);
+        }
+      }
+      const source = write(
+        { [module]: state },
+        {},
+        {
+          identities: {
+            ...identities,
+            references: new References(identities.references),
+          },
+        },
+      )?.pluginSources[module];
+      return { asked, source };
+    };
+    racing();
+    racing();
+    const quiet = racing();
+    assert.equal(typeof quiet.source?.digest, "string");
+    assert.deepEqual(racing(quiet.asked).source, { state });
+    assert.equal(read(), null, "the edited source is not the recorded one");
+    TestProject.writeFiles(cwd, files);
   });
   if (failures.length !== 0)
     throw new AggregateError(failures, "Capability answers were misjudged");
