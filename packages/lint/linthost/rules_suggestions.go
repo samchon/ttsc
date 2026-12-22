@@ -1266,10 +1266,11 @@ func (noUselessCall) Check(ctx *Context, node *shimast.Node) {
 }
 
 // isPlainCallThis reports whether calling function directly passes the same
-// `this` as thisArgument: its receiver for a member, nothing for any other.
+// `this` as thisArgument: its receiver for a member, nothing for any other. A
+// plain call cannot give the receiver the type an assertion on it states.
 func isPlainCallThis(function, thisArgument *shimast.Node) bool {
   if member, ok := referenceMemberParts(stripParens(function)); ok {
-    return sameReferenceExpression(member.object, thisArgument)
+    return isSameReference(member.object, thisArgument)
   }
   thisArgument = stripParens(thisArgument)
   return isNullLiteral(thisArgument) || identifierText(thisArgument) == "undefined" ||
@@ -1492,8 +1493,9 @@ func (operatorAssignment) Check(ctx *Context, node *shimast.Node) {
   default:
     return
   }
-  // A target with a call in it runs once in the compound form, twice in the long one.
-  if sameReferenceExpression(expr.Left, operation.Left) || commutes && sameReferenceExpression(expr.Left, operation.Right) {
+  // A target with a call in it runs once in the compound form, twice in the long
+  // one. A type assertion on the operand has no place in the compound form.
+  if isSameReference(expr.Left, operation.Left) || commutes && isSameReference(expr.Left, operation.Right) {
     ctx.Report(node, "Assignment can be replaced with compound operator.")
   }
 }

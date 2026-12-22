@@ -29,7 +29,7 @@ func TestSuggestionRulesAskOnlyForAnEqualForm(t *testing.T) {
   }{
     {"no-useless-call", "f.call(undefined, 1); f.call(null); (0, f).call(void 0); f.apply(undefined, [1]);", "", []string{"f.call(undefined, 1)", "f.call(null)", "(0, f).call(void 0)", "f.apply(undefined, [1])"}},
     {"no-useless-call", "a.b.call(a, 1); a.b.c.call(a.b); a[0].b.apply(a[0], [1]); this.b.call(this);", "", []string{"a.b.call(a, 1)", "a.b.c.call(a.b)", "a[0].b.apply(a[0], [1])", "this.b.call(this)"}},
-    {"no-useless-call", "a.b.call(undefined, 1); a.b.call(null); a.b.call(c); f.call(a); f.call(); f.apply(undefined, list); f.apply(undefined); f().b.call(f()); super_.call;", "", nil},
+    {"no-useless-call", "a.b.call(undefined, 1); a.b.call(null); a.b.call(c); f.call(a); f.call(); f.apply(undefined, list); f.apply(undefined); f().b.call(f()); super_.call; a.b.call(a as B); a!.b.call(a);", "", nil},
     {"prefer-spread", "f.apply(null, list); f.apply(undefined, list); a.b.apply(a, list);", "", []string{"f.apply(null, list)", "f.apply(undefined, list)", "a.b.apply(a, list)"}},
     {"prefer-spread", "a.b.apply(null, list); a.b.apply(c, list); f.apply(null, [1]); f.apply(null, ...list); f.apply(null); f.apply(a, list); f.call(null, list);", "", nil},
 
@@ -39,6 +39,7 @@ func TestSuggestionRulesAskOnlyForAnEqualForm(t *testing.T) {
 
     {"operator-assignment", "x = x - 1; x = x % 2; x = x << 1; x = x >> 1; x = x >>> 1; x = (x + 1); a.b = a['b'] ** 2; x = y * x; x = y | x;", "", []string{"x = x - 1", "x = x % 2", "x = x << 1", "x = x >> 1", "x = x >>> 1", "x = (x + 1)", "a.b = a['b'] ** 2", "x = y * x", "x = y | x"}},
     {"operator-assignment", "x = y - x; x = 'a' + x; x = x && y; x = x == y; f().a = f().a + 1; x = y + 1; x += x + 1; x = x;", "", nil},
+    {"operator-assignment", "x = x! + 1; x = (x as number) + 1; x = y * x!; a.b = a!.b - 1; x = <number>x + 1;", "", nil},
 
     {"no-multi-assign", "a = b = 1; a += b = 1; const c = d = 1; class A { e = f = 1; } g = (h = 1);", "", []string{"a = b = 1", "a += b = 1", "c = d = 1", "e = f = 1;", "g = (h = 1)"}},
     {"no-multi-assign", "a = 1; const b = 1; let c; a = b === c; f(a = 1); class A { g; }", "", nil},
