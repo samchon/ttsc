@@ -294,7 +294,7 @@ func readHostTags(
         continue
       }
       seen[doc.Pos()] = true
-      comment := content[doc.Pos():doc.End()]
+      comment, _ := documentationBlock(content, doc)
       for _, declaration := range parseDeclarations(comment) {
         // A malformed citation is the graph's finding, and it names a repair
         // this rule cannot: without a target there is nothing for a review to

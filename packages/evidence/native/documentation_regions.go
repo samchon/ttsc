@@ -3,6 +3,8 @@ package evidence
 import (
   "strings"
   "unicode"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
 // documentationRegionLine preserves one source line while separating annotation
@@ -59,6 +61,38 @@ func documentationHeading(text string) (int, string) {
   }
   title, _ = markdownHeadingIdentity(title)
   return level, title
+}
+
+// documentationBlock returns the text of a documentation block and the offset it
+// begins at, or an empty text for a block outside the content.
+//
+// The parser reports a block from the end of the previous token, so its range
+// also holds each comment above it. Those are not documentation.
+func documentationBlock(content string, block *shimast.Node) (string, int) {
+  if block == nil || block.Pos() < 0 || block.End() > len(content) {
+    return "", 0
+  }
+  end := block.End()
+  for at := block.Pos(); at < end; {
+    rest := content[at:end]
+    switch {
+    case strings.HasPrefix(rest, "//"), at == 0 && strings.HasPrefix(rest, "#!"):
+      line := strings.IndexAny(rest, "\n\r\u2028\u2029")
+      if line < 0 {
+        return "", 0
+      }
+      at += line + 1
+    case strings.HasPrefix(rest, "/*"):
+      closing := strings.Index(rest[2:], "*/")
+      if closing < 0 || closing+4 == len(rest) {
+        return rest, at
+      }
+      at += closing + 4
+    default:
+      at++
+    }
+  }
+  return "", 0
 }
 
 // documentationCommentBody removes only a real native wrapper. Mapped Prisma

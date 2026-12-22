@@ -205,7 +205,7 @@ func (host documentedHost) documentation(
     if doc == nil || doc.Pos() < 0 || doc.End() > len(content) {
       continue
     }
-    if jsdocHasContent(content[doc.Pos():doc.End()]) {
+    if comment, _ := documentationBlock(content, doc); jsdocHasContent(comment) {
       blocks.Content = append(blocks.Content, doc)
       continue
     }

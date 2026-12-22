@@ -1654,13 +1654,8 @@ func typeScriptHidingTag(
   }
   content := file.Text()
   for _, doc := range node.JSDoc(file) {
-    if doc == nil ||
-      doc.Pos() < 0 ||
-      doc.End() > len(content) ||
-      doc.Pos() >= doc.End() {
-      continue
-    }
-    if tag := commentHidingTag(content[doc.Pos():doc.End()]); tag != "" {
+    comment, _ := documentationBlock(content, doc)
+    if tag := commentHidingTag(comment); tag != "" {
       return tag
     }
   }
@@ -1858,14 +1853,11 @@ func collectTypeScriptDeclarations(
   sequence := 0
   for _, key := range keys {
     entry := docs[key]
-    if entry.node.Pos() < 0 || entry.node.End() > len(content) || entry.node.Pos() >= entry.node.End() {
-      continue
-    }
-    comment := content[entry.node.Pos():entry.node.End()]
+    comment, start := documentationBlock(content, entry.node)
     if !mayContainEvidenceTag(comment) {
       continue
     }
-    baseLine := lines.lineAt(entry.node.Pos())
+    baseLine := lines.lineAt(start)
     hostIDs := make([]string, 0, len(entry.hostIDs))
     for hostID := range entry.hostIDs {
       hostIDs = append(hostIDs, hostID)
