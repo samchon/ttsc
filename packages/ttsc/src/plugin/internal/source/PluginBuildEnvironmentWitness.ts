@@ -423,6 +423,7 @@ export namespace PluginBuildEnvironmentWitness {
         current = currentSignature(file);
         currentReadings?.set(file, current);
         ++observed;
+        ++nativeObservations;
       }
       if (current !== recorded) {
         E2ETrace.capabilityResolution(
@@ -444,6 +445,26 @@ export namespace PluginBuildEnvironmentWitness {
     });
     return true;
   }
+
+  /**
+   * How many native observations every {@link holds} of this process has taken.
+   * A synchronous batch that shares its readings leaves the count alone, which
+   * is how a case proves the sharing without timing it.
+   *
+   * @evidence contracts/common.md#principled-implementation The check that takes an observation counts it; a shared reading is not counted.
+   * @evidence contracts/common.md#clear-and-simple-design One number answers whether a check asked the file system.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The count decides nothing in the product.
+   * @evidence contracts/common.md#meaningful-documentation The comment names what is counted and who reads it.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation An integer has no platform behavior.
+   * @evidence contracts/performance.md#efficient-algorithms One increment beside a native query.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The count authorizes no reuse.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One number per process.
+   */
+  export function observations(): number {
+    return nativeObservations;
+  }
+
+  let nativeObservations = 0;
 
   /**
    * Distinguish a moved native observation from a refused or unproved read. A

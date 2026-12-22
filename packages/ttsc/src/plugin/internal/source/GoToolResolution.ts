@@ -30,7 +30,7 @@ import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
  */
 export namespace GoToolResolution {
   function isWindowsCommandWrapper(location: string): boolean {
-    return process.platform === "win32" && /\.(?:bat|cmd)$/i.test(location);
+    return /\.(?:bat|cmd)$/i.test(location);
   }
 
   /**

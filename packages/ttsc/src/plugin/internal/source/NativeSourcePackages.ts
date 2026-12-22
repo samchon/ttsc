@@ -16,6 +16,7 @@ import { PluginLoadAnswers } from "./PluginLoadAnswers";
 import { SourcePluginAdmission } from "./SourcePluginAdmission";
 import { SourcePluginWorkspace } from "./SourcePluginWorkspace";
 import { ensureExecutableGoToolchain } from "./ensureExecutableGoToolchain";
+import { goCommandFailure } from "./goCommandFailure";
 import { goToolchainVariables } from "./goToolchainVariables";
 import { pluginSourceDigest } from "./pluginSourceDigest";
 import { readPluginBuildEnvironment } from "./readPluginBuildEnvironment";
@@ -542,7 +543,7 @@ export namespace NativeSourcePackages {
       );
     if (result.status !== 0)
       throw new Error(
-        `ttsc: selecting Go packages for plugin "${opts.pluginName}" failed:\n${result.stderr || result.stdout}`,
+        `ttsc: selecting Go packages for plugin "${opts.pluginName}" failed:\n${goCommandFailure(result)}`,
       );
     const packages = parse(result.stdout);
     const selected = new Map(

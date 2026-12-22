@@ -113,6 +113,7 @@ export namespace CompilerTarget {
     env: NodeJS.ProcessEnv,
     identities?: PluginContentIdentities.Store,
     additionalProjectRoots?: readonly string[],
+    warn: (text: string) => void = (text) => void process.stderr.write(text),
   ): Line {
     const version = installedVersion(
       projectRoot,
@@ -123,7 +124,7 @@ export namespace CompilerTarget {
     const { line, newer } = lineOf(version);
     if (newer && !warned.has(version)) {
       warned.add(version);
-      process.stderr.write(
+      warn(
         `ttsc: TypeScript ${version} is newer than every compiler target this ttsc supports; ` +
           `using the TypeScript ${line} compiler target.\n`,
       );

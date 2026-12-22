@@ -30,6 +30,7 @@ import { acquirePluginBuildLock } from "./acquirePluginBuildLock";
 import { computeCacheKey } from "./computeCacheKey";
 import { createExternalSourceSnapshotLayout } from "./createExternalSourceSnapshotLayout";
 import { ensureExecutableGoToolchain } from "./ensureExecutableGoToolchain";
+import { goCommandFailure } from "./goCommandFailure";
 import { goToolchainVariables } from "./goToolchainVariables";
 import { pluginModuleReplaceDirectories } from "./pluginModuleReplaceDirectories";
 import { pluginSourceDigest } from "./pluginSourceDigest";
@@ -1460,7 +1461,7 @@ function anchorReplaceDirectories(
     if (result.error !== undefined || result.status !== 0)
       throw new Error(
         `ttsc: anchoring the replacement of ${old} failed: ${
-          result.error?.message ?? (result.stderr || result.stdout)
+          result.error?.message ?? goCommandFailure(result)
         }`,
       );
   }
@@ -1548,7 +1549,7 @@ function runGoBuild(
   }
   if (result.status !== 0) {
     throw new Error(
-      `ttsc: building plugin "${pluginName}" via "go build" failed:\n${result.stderr || result.stdout}`,
+      `ttsc: building plugin "${pluginName}" via "go build" failed:\n${goCommandFailure(result)}`,
     );
   }
 }

@@ -49,6 +49,24 @@ export namespace PluginBuildEnvironmentReadings {
     readonly witness: PluginBuildEnvironmentWitness.Record;
   }
 
+  /**
+   * The variables and working directory a synchronous reading belongs to: this
+   * process's own unless the caller names others.
+   *
+   * @evidence contracts/common.md#principled-implementation Both facts decide which reading answers, so one value carries them together.
+   * @evidence contracts/common.md#clear-and-simple-design `process` already has this shape.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A caller names another scope instead of changing the process.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the default and what the value decides.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The shape reads nothing.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The shape has no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The shape grants no reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The shape owns nothing.
+   */
+  export interface Scope {
+    cwd(): string;
+    readonly env: NodeJS.ProcessEnv;
+  }
+
   const readings = new Map<string, Reading>();
   const pending = new Map<string, Promise<string>>();
   let worker: Worker | undefined;
@@ -69,8 +87,13 @@ export namespace PluginBuildEnvironmentReadings {
    * @evidence contracts/performance.md#reuse-equivalent-work Only a still-qualified directory/environment reading is shared.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The operation borrows a process-owned record and retains no request history.
    */
-  export function cached(directory: string): string | undefined {
-    const known = readings.get(key(anchorDirectory(directory), process.env));
+  export function cached(
+    directory: string,
+    scope: Scope = process,
+  ): string | undefined {
+    const known = readings.get(
+      key(anchorDirectory(directory, scope), scope.env),
+    );
     return known !== undefined &&
       PluginBuildEnvironmentWitness.reusable(known.witness)
       ? known.environment
@@ -99,6 +122,7 @@ export namespace PluginBuildEnvironmentReadings {
    */
   export function cachedAll(
     directories: Iterable<string>,
+    scope: Scope = process,
   ): ReadonlyMap<string, string | undefined> {
     let variables: string | undefined;
     const current = new Map<string, string>();
@@ -106,7 +130,8 @@ export namespace PluginBuildEnvironmentReadings {
     for (const directory of directories) {
       if (result.has(directory)) continue;
       const known = readings.get(
-        anchorDirectory(directory) + (variables ??= key("", process.env)),
+        anchorDirectory(directory, scope) +
+          (variables ??= key("", scope.env)),
       );
       result.set(
         directory,
@@ -146,12 +171,13 @@ export namespace PluginBuildEnvironmentReadings {
     directory: string,
     refresh = false,
     projectRoot?: string,
+    scope: Scope = process,
   ): string {
-    directory = anchorDirectory(directory);
-    const known = refresh ? undefined : cached(directory);
+    directory = anchorDirectory(directory, scope);
+    const known = refresh ? undefined : cached(directory, scope);
     if (known !== undefined) return known;
-    const env = SidecarEnvironment.merge(process.env);
-    if (projectRoot !== undefined) projectRoot = anchorDirectory(projectRoot);
+    const env = SidecarEnvironment.merge(scope.env);
+    if (projectRoot !== undefined) projectRoot = anchorDirectory(projectRoot, scope);
     const identities =
       projectRoot === undefined
         ? undefined
@@ -265,17 +291,17 @@ export namespace PluginBuildEnvironmentReadings {
    * Anchor before queuing while preserving native POSIX traversal through
    * links.
    */
-  function anchorDirectory(directory: string): string {
+  function anchorDirectory(directory: string, scope: Scope = process): string {
     if (process.platform === "win32") {
       const root = path.parse(directory).root;
       // Win32 resolution supplies the drive for rooted and drive-relative names.
       return path.isAbsolute(directory) && root.length > 1
         ? directory
-        : path.resolve(directory);
+        : path.resolve(scope.cwd(), directory);
     }
     return path.isAbsolute(directory)
       ? directory
-      : `${process.cwd()}${path.sep}${directory}`;
+      : `${scope.cwd()}${path.sep}${directory}`;
   }
 
   function key(directory: string, env: NodeJS.ProcessEnv): string {

@@ -1,233 +1,216 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { OwnedSynchronousProcess } from "../../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
 import { NativeSourcePackages } from "../../../../../packages/ttsc/src/plugin/internal/source/NativeSourcePackages";
+import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { SourcePluginAdmission } from "../../../../../packages/ttsc/src/plugin/internal/source/SourcePluginAdmission";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 
 /**
- * Verifies a Go package selection is answered from its record only while every
- * input Go's selection reads is unchanged.
+ * Verifies a Go package selection is answered from its record until an input of
+ * the selection moves.
  *
  * A warm load used to copy the plugin module and run `go list` twice on every
- * launch (#1721). The recorded answer is keyed by the content of the module,
- * overlays and contributors, the toolchain and every Go variable; any change
- * must observe Go again, and a selection Go reported as erroneous must never be
- * recorded. Rewriting only the recorded package name distinguishes an answer
- * read from the record from one Go produced.
+ * launch (samchon/ttsc#1721). Its generated workspace was then asked again when
+ * a bundler switched `NODE_ENV`, which Go never reads (samchon/ttsc#1951), and a
+ * declared compiler source was missing from one of the two compared digests
+ * (samchon/ttsc#1877).
  *
- * 1. Select a nested entry, corrupt the recorded name and select again through a
- *    reopened store; the corrupted name and the absent commands prove Go did not
- *    run.
- * 2. Edit the entry's source, then change GOFLAGS, then edit a contributor and an
- *    overlay; each must observe Go and record a separate answer.
- * 3. Select a directory without Go files; its error must not be recorded.
- * 4. Select in actual and in proposal mode under the same overlays; each mode
- *    must record its own answer.
+ * 1. Select once, then again: the second answer needs no Go.
+ * 2. Move each input of the selection, one at a time.
+ * 3. Move variables only a bundler or a terminal reads, then the lookup path of
+ *    the toolchain.
+ *    Then share one batch of observations between two selections.
+ * 4. Select a directory Go refuses, and select in proposal mode.
  *
- * @evidence contracts/testing.md#behavioral-verification NativeSourcePackages.ownPackages, inspect and propose run with a real record store and the selected Go toolchain; the returned package records, the Go commands and the answer files on disk are asserted.
- * @evidence contracts/testing.md#independent-expectations The authored `package main` and the literal corrupted name are the oracles; Go's own Error field marks the erroneous selection.
- * @evidence contracts/testing.md#distinguishing-cases Unchanged inputs reuse without a Go list or manifest parse; a source, contributor or overlay edit, a GOFLAGS change and proposal mode each produce a new answer; an erroneous selection records nothing.
- * @evidence contracts/testing.md#execution-ownership The named unit calls the selection owner directly over a copied fixture module; real `go list` metadata runs, but no plugin binary is built and no product host starts. Only the mode rows take the ttsc overlays, whose manifests Go parses one by one (#2227).
+ * @evidence contracts/testing.md#behavioral-verification NativeSourcePackages.ownPackages, inspect and propose run with a fresh record store per call, as separate launches have; the case counts the Go commands each call starts.
+ * @evidence contracts/testing.md#independent-expectations Whether `go list` runs is a literal per row, from what a selection reads: the module, its contributors and overlays, the declared compiler source, Go's variables and its settings file.
+ * @evidence contracts/testing.md#distinguishing-cases Unchanged inputs against one edit per input, an unrelated variable against the toolchain lookup path, actual against proposal mode, and a valid against an erroneous selection.
+ * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` lists the copied files. `test_go_commands_are_sent_exactly_and_their_failures_named` owns the request and every other answer.
  */
 export function test_native_source_selection_reuses_recorded_answers_until_inputs_change(): void {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-selection-answers-"),
   );
-  TestProject.copyDirectory(
-    path.join(
-      TestProject.WORKSPACE_ROOT,
-      "packages",
-      "ttsc",
-      "test",
-      "fixtures",
-      "unit",
-      "native_source_selection_reuses_recorded_answers_until_inputs_change",
-      "inputs-1",
-    ),
-    root,
-  );
   const module = path.join(root, "plugin");
   const tool = path.join(module, "cmd", "tool");
-  const main = path.join(tool, "main.go");
-  fs.renameSync(`${main}.txt`, main);
-  const overlay = path.join(root, "overlay");
   const contributor = path.join(root, "contributor");
+  const overlay = path.join(root, "overlay");
+  const compiler = path.join(root, "compiler");
+  const settings = path.join(root, "settings");
   TestProject.writeFiles(root, {
-    "overlay/go.mod": "module example.com/overlay\n\ngo 1.26\n",
-    "overlay/overlay.go": "package overlay\n",
+    "compiler/go.mod": "module github.com/microsoft/TypeScript/tsc\n",
+    "compiler/revision.go": "package revision\n",
     "contributor/rule.go": "package rule\n",
+    "overlay/go.mod": "module example.com/overlay\n",
+    "overlay/overlay.go": "package overlay\n",
+    "plugin/cmd/empty/notes.txt": "no Go file\n",
+    "plugin/cmd/tool/main.go": "package main\n",
+    "plugin/cmd/tool/tagged.go": "//go:build tagged\n\npackage main\n",
+    "plugin/go.mod": "module example.com/plugin\n",
+    settings: "",
   });
-  const cache = path.join(root, "cache");
-  const answers = path.join(cache, "answers");
-  // A record store trusts only files whose last write is well in the past.
-  const settle = (directory: string): void => {
-    const past = new Date(Date.now() - 3_600_000);
-    for (const file of listFiles(directory)) fs.utimesSync(file, past, past);
+  const go = new AuthoredGoTool(path.join(root, "sdk"));
+  AuthoredGoTool.settle();
+  const base: NodeJS.ProcessEnv = {
+    GOENV: settings,
+    PATH: path.join(root, "bin"),
+    TTSC_GO_BINARY: go.binary,
   };
-  const open = (): PluginContentIdentities.Store => {
+  const declared = {
+    ...base,
+    [SourcePluginAdmission.COMPILER_SOURCE_ENV]: compiler,
+  };
+  const listed = <T>(
+    select: (store: PluginContentIdentities.Store) => T,
+  ): { listed: boolean; value: T } => {
     const store = PluginContentIdentities.open({
       projectRoot: root,
-      cacheDir: cache,
-      env: process.env,
+      cacheDir: path.join(root, "cache"),
+      env: base,
     });
     assert.ok(store);
-    return store;
+    const { commands, value } = go.record(() => select(store));
+    if (!commands.includes("list"))
+      assert.deepEqual(
+        commands.filter((name) => name !== "env"),
+        [],
+        "a recorded answer prepares no workspace",
+      );
+    return { listed: commands.includes("list"), value };
   };
-  const selections = (): string[] =>
-    fs.existsSync(answers)
-      ? fs
-          .readdirSync(answers)
-          .filter((name) => name.endsWith(".json"))
-          .map((name) => path.join(answers, name))
-          .filter((file) =>
-            JSON.stringify(JSON.parse(fs.readFileSync(file, "utf8"))).includes(
-              '"GoFiles"',
-            ),
-          )
-      : [];
-  const commands: string[] = [];
-  const launch = <T>(run: () => T): T =>
-    OwnedSynchronousProcess.run(
-      {
-        cancel: new SharedArrayBuffer(4),
-        launch: (command, args, options) => {
-          commands.push(args[0]!);
-          return spawnSync(command, [...args], options);
-        },
-      },
-      run,
-    );
   const own = (
-    env: NodeJS.ProcessEnv = process.env,
-    readings: NativeSourcePackages.SelectionReadings = { overlays: [] },
+    env: NodeJS.ProcessEnv = base,
+    source = tool,
+    readings?: NativeSourcePackages.SelectionReadings,
   ) =>
-    launch(
-      () =>
+    listed(
+      (store) =>
         NativeSourcePackages.ownPackages(
-          [{ source: tool, label: "tool" }],
+          [{ source, label: "tool" }],
           env,
           undefined,
-          open(),
-          readings,
+          store,
+          readings ?? { overlays: [] },
         )[0]!,
     );
-  const host = () =>
-    launch(() =>
-      NativeSourcePackages.inspect({
-        source: module,
-        pluginName: "tool",
-        env: process.env,
-        identities: open(),
-        packages: [
-          { entry: "./contrib/rule", source: contributor, name: "rule" },
-        ],
-        readings: { overlays: [overlay] },
-      }),
-    )[0]!;
-  const failures: unknown[] = [];
-  const verify = (name: string, run: () => void): void => {
-    try {
-      run();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const host = (readings?: NativeSourcePackages.SelectionReadings) =>
+    listed(
+      (store) =>
+        NativeSourcePackages.inspect({
+          source: module,
+          pluginName: "tool",
+          env: base,
+          identities: store,
+          packages: [
+            { entry: "./contrib/rule", source: contributor, name: "rule" },
+          ],
+          readings: { overlays: [overlay], ...readings },
+        })[0]!,
+    );
 
-  for (const directory of [module, overlay, contributor]) settle(directory);
-  verify("a cold selection runs Go and records its answer", () => {
-    const observed = own();
-    assert.equal(observed.Name, "main");
-    assert.deepEqual(observed.GoFiles, ["main.go"]);
-    assert.equal(selections().length, 1);
-    assert.equal(commands.filter((name) => name === "list").length, 1);
-  });
-  verify("unchanged inputs answer from the record", () => {
-    const [file] = selections();
-    const entry = JSON.parse(fs.readFileSync(file!, "utf8")) as {
-      value: Array<{ Name: string }>;
+  // 1. The record answers with the same package.
+  const first = own();
+  assert.equal(first.listed, true);
+  assert.equal(first.value.Name, "main");
+  assert.deepEqual(first.value.GoFiles, ["main.go"]);
+  const again = own();
+  assert.equal(again.listed, false);
+  assert.equal(again.value.Name, "main");
+  assert.deepEqual(again.value.GoFiles, ["main.go"]);
+
+  // 2. Each input is one row: unchanged it needs no Go, moved it does.
+  const append = (file: string) => () => {
+    fs.appendFileSync(file, "\n// edited\n");
+    AuthoredGoTool.settle();
+  };
+  for (const [input, select, change] of [
+    ["entry source", own, append(path.join(tool, "main.go"))],
+    ["module manifest", own, append(path.join(module, "go.mod"))],
+    ["contributor", host, append(path.join(contributor, "rule.go"))],
+    ["overlay", host, append(path.join(overlay, "overlay.go"))],
+    [
+      "declared compiler source",
+      () => own(declared, tool, { overlays: [compiler] }),
+      append(path.join(compiler, "revision.go")),
+    ],
+  ] as const) {
+    select();
+    assert.equal(select().listed, false, `${input} has not moved`);
+    change();
+    assert.equal(select().listed, true, input);
+    assert.equal(select().listed, false, `${input} is recorded again`);
+  }
+  // Without a load's readings, the identity and its proof each find the
+  // installed overlays and the declared source themselves, and must agree.
+  assert.equal(own(declared, tool, {}).listed, true);
+  assert.equal(own(declared, tool, {}).listed, false);
+  append(path.join(compiler, "revision.go"))();
+  assert.equal(own(declared, tool, {}).listed, true);
+  assert.deepEqual(
+    own({ ...base, GOFLAGS: "-tags=tagged" }).value.GoFiles,
+    ["main.go", "tagged.go"],
+    "a variable of Go is an input",
+  );
+  fs.writeFileSync(settings, "GOFLAGS=-tags=tagged\n");
+  assert.deepEqual(own().value.GoFiles, ["main.go", "tagged.go"]);
+
+  // 3. The workspace asks what can select another toolchain, and no more.
+  const workspaces = () =>
+    go.commands.filter((args) => args[0] === "work").length;
+  let prepared = workspaces();
+  assert.equal(
+    own({ ...base, FORCE_COLOR: "1", NODE_ENV: "development" }).listed,
+    false,
+  );
+  assert.equal(workspaces(), prepared);
+  prepared = workspaces();
+  assert.equal(own({ ...base, PATH: path.join(root, "other") }).listed, true);
+  assert.ok(workspaces() > prepared);
+
+  // One batch asks the file system once per input, and believes that answer.
+  const shared = new Map<string, string>();
+  const batch = () => {
+    const start = PluginBuildEnvironmentWitness.observations();
+    const { listed } = host({ currentWitnessReadings: shared });
+    return {
+      listed,
+      observed: PluginBuildEnvironmentWitness.observations() - start,
     };
-    entry.value[0]!.Name = "recorded";
-    fs.writeFileSync(file!, JSON.stringify(entry));
-    commands.length = 0;
-    assert.equal(own().Name, "recorded");
-    assert.deepEqual(
-      commands.filter((name) => ["list", "mod", "work"].includes(name)),
-      [],
-    );
-  });
-  verify("an edited entry observes Go again", () => {
-    fs.writeFileSync(main, "package main\n\nfunc main() { _ = 1 }\n");
-    settle(module);
-    assert.equal(own().Name, "main");
-    assert.equal(selections().length, 2);
-  });
-  verify("a changed Go variable observes Go again", () => {
-    assert.equal(
-      own({ ...process.env, GOFLAGS: "-tags=selection" }).Name,
-      "main",
-    );
-    assert.equal(selections().length, 3);
-  });
-  verify("an erroneous selection is never recorded", () => {
-    const [empty] = launch(() =>
-      NativeSourcePackages.ownPackages(
-        [{ source: path.join(module, "cmd", "empty"), label: "empty" }],
-        process.env,
-        undefined,
-        open(),
-        { overlays: [] },
-      ),
-    );
-    assert.ok(empty!.Error, "Go reports a directory without Go files");
-    assert.equal(selections().length, 3);
-  });
-  verify("an edited contributor or overlay observes Go again", () => {
-    assert.equal(host().Name, "rule");
-    assert.equal(selections().length, 4);
-    fs.writeFileSync(
-      path.join(contributor, "rule.go"),
-      "package rule\n\nconst Edited = true\n",
-    );
-    settle(contributor);
-    assert.equal(host().Name, "rule");
-    assert.equal(selections().length, 5, "contributor");
-    fs.writeFileSync(
-      path.join(overlay, "overlay.go"),
-      "package overlay\n\nconst Edited = true\n",
-    );
-    settle(overlay);
-    assert.equal(host().Name, "rule");
-    assert.equal(selections().length, 6, "overlay");
-  });
-  verify("proposal mode keeps its own answer", () => {
-    // Equal overlays leave the mode as the only difference.
-    assert.equal(own(process.env, {}).Name, "main");
-    assert.equal(selections().length, 7);
-    const [proposal] = launch(() =>
+  };
+  host();
+  const observed = batch();
+  assert.equal(observed.listed, false);
+  assert.ok(observed.observed > 0);
+  assert.equal(observed.observed, shared.size, "no input is asked twice");
+  assert.deepEqual(batch(), { listed: false, observed: 0 });
+  assert.ok(shared.has(settings));
+  shared.set(settings, "moved");
+  assert.equal(batch().listed, true);
+
+  // 4. Neither an error nor the other mode answers for a selection.
+  const empty = path.join(module, "cmd", "empty");
+  for (let attempt = 0; attempt < 2; ++attempt) {
+    const refused = own(base, empty);
+    assert.equal(refused.listed, true, "an erroneous selection is not kept");
+    assert.ok(refused.value.Error);
+  }
+  own(base, tool, { overlays: [overlay] });
+  const propose = () =>
+    listed((store) =>
       NativeSourcePackages.propose(
         [{ source: tool, label: "tool" }],
-        process.env,
+        base,
         undefined,
-        open(),
+        store,
+        { overlays: [overlay] },
       ),
     );
-    assert.equal(proposal!.observation.Name, "main");
-    assert.equal(selections().length, 8);
-  });
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      "package selection answer matrix failed",
-    );
-}
-
-function listFiles(directory: string): string[] {
-  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const location = path.join(directory, entry.name);
-    return entry.isDirectory() ? listFiles(location) : [location];
-  });
+  const proposed = propose();
+  assert.equal(proposed.listed, true, "each mode keeps its own answer");
+  assert.equal(proposed.value[0]!.observation.Name, "main");
+  assert.equal(propose().listed, false);
 }

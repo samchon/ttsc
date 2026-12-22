@@ -7,20 +7,20 @@ import { GoToolResolution } from "../../../../../packages/ttsc/src/plugin/intern
 import { GoWorkspaceEnvironment } from "../../../../../packages/ttsc/src/plugin/internal/source/GoWorkspaceEnvironment";
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { SourcePluginWorkspace } from "../../../../../packages/ttsc/src/plugin/internal/source/SourcePluginWorkspace";
-import { resolveGoCompiler } from "../../../../../packages/ttsc/src/plugin/internal/source/resolveGoCompiler";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 
 /**
  * Verifies that workspace preparation exposes the actual external Go settings.
  *
- * 1. Fail native go work use through the scratch-relative Go settings file.
+ * 1. Fail `go work use` through the scratch-relative Go settings file.
  * 2. Remove the scratch directory and then edit the external file.
  * 3. Verify the observed present and missing settings survive scratch cleanup.
  *
- * @evidence contracts/testing.md#behavioral-verification Exercises native workspace preparation and the projection shared by watch recovery and successful workspace evidence.
- * @evidence contracts/testing.md#independent-expectations Written settings force a native toolchain error. The fixture separately observes the surviving settings path and its current state before and after repair.
+ * @evidence contracts/testing.md#behavioral-verification Exercises workspace preparation and the projection shared by watch recovery and successful workspace evidence.
+ * @evidence contracts/testing.md#independent-expectations Written settings name a toolchain Go refuses. The fixture separately observes the surviving settings path and its current state before and after repair.
  * @evidence contracts/testing.md#distinguishing-cases Existing external settings, missing external settings, owned scratch files and POSIX link-parent suffixes must project differently.
- * @evidence contracts/testing.md#execution-ownership Uses a private workspace and child environment; removes only private fixtures after the synchronous native command completes.
+ * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` reads the settings file as Go documents it. It owns its workspace and passes its variables explicitly.
  */
 export function test_generated_go_workspace_retains_external_settings(): void {
   const root = TestProject.physicalPath(
@@ -29,27 +29,17 @@ export function test_generated_go_workspace_retains_external_settings(): void {
   const scratch = path.join(root, "scratch");
   const settingsName = `${path.basename(root)}.env`;
   const settings = path.join(root, settingsName);
-  const telemetry = path.join(root, "telemetry");
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
     GOENV: `../${settingsName}`,
-    TEST_TELEMETRY_DIR: telemetry,
   };
-  delete env.GOTOOLCHAIN;
   try {
-    fs.mkdirSync(telemetry);
-    fs.writeFileSync(path.join(telemetry, "mode"), "off\n");
     fs.mkdirSync(scratch);
     fs.writeFileSync(
       path.join(scratch, "go.mod"),
       "module example.com/workspace\n",
     );
     fs.writeFileSync(settings, "GOTOOLCHAIN=ttsc-invalid-workspace-test\n");
-    const go = GoToolResolution.resolveGoToolForBuild(
-      resolveGoCompiler(env).binary,
-      env,
-      scratch,
-    );
+    const go = new AuthoredGoTool(path.join(root, "sdk"));
     const observed: PluginBuildEnvironmentWitness.Record = new Map();
     assert.throws(
       () =>
@@ -57,16 +47,16 @@ export function test_generated_go_workspace_retains_external_settings(): void {
           (proof) =>
             PluginBuildEnvironmentWitness.retainForRecovery(observed, proof),
           () =>
-            SourcePluginWorkspace.writeGoWork(
+            go.run(() => SourcePluginWorkspace.writeGoWork(
               scratch,
               [],
-              go,
+              go.binary,
               "workspace-settings",
               env,
               undefined,
               undefined,
               root,
-            ),
+            )),
         ),
       /setting the Go workspace version.*failed/i,
     );
@@ -150,7 +140,7 @@ export function test_generated_go_workspace_retains_external_settings(): void {
 function verifyWindowsDefaultSettings(
   root: string,
   scratch: string,
-  go: string,
+  go: AuthoredGoTool,
   base: NodeJS.ProcessEnv,
 ): PluginBuildEnvironmentWitness.Record {
   const env: NodeJS.ProcessEnv = { ...base, APPDATA: "." };
@@ -164,15 +154,15 @@ function verifyWindowsDefaultSettings(
   fs.writeFileSync(first, "GOFLAGS=-trimpath\n");
   fs.writeFileSync(second, "GOFLAGS=-buildvcs=false\n");
   const read = (cwd: string) =>
-    GoEnvironmentReading.read(
-      go,
+    go.run(() => GoEnvironmentReading.read(
+      go.binary,
       cwd,
       local,
       ["GOFLAGS"],
       witness,
       undefined,
       root,
-    )?.values;
+    ))?.values;
   assert.equal(read(root)?.GOFLAGS, "-trimpath");
   assert.equal(read(scratch)?.GOFLAGS, "-buildvcs=false");
   assert.equal(GoWorkspaceEnvironment.canUseOrigin(local, witness), false);
@@ -192,16 +182,16 @@ function verifyWindowsDefaultSettings(
         (proof) =>
           PluginBuildEnvironmentWitness.retainForRecovery(captures, proof),
         () =>
-          SourcePluginWorkspace.writeGoWork(
+          go.run(() => SourcePluginWorkspace.writeGoWork(
             scratch,
             [],
-            go,
+            go.binary,
             "workspace-default-settings",
             { ...env, APPDATA: `../${profile}` },
             undefined,
             undefined,
             root,
-          ),
+          )),
       ),
     /setting the Go workspace version.*failed/i,
   );

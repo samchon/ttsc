@@ -16,6 +16,7 @@ import { PluginLoadAnswers } from "./PluginLoadAnswers";
 import { SourcePluginAdmission } from "./SourcePluginAdmission";
 import { copiesPluginSourceEntry } from "./copiesPluginSourceEntry";
 import { formatGoWorkPath } from "./formatGoWorkPath";
+import { goCommandFailure } from "./goCommandFailure";
 import { hasLossyGoReplacementPath } from "./hasLossyGoReplacementPath";
 import { projectWorkspaceGoEnvironmentFile } from "./projectWorkspaceGoEnvironmentFile";
 import { readPluginSourceDirectory } from "./readPluginSourceDirectory";
@@ -295,7 +296,7 @@ export namespace SourcePluginWorkspace {
     }
     if (settled.status !== 0) {
       throw new Error(
-        `ttsc: setting the Go workspace version for plugin "${pluginName}" failed:\n${settled.stderr || settled.stdout}`,
+        `ttsc: setting the Go workspace version for plugin "${pluginName}" failed:\n${goCommandFailure(settled)}`,
       );
     }
   }
@@ -673,13 +674,13 @@ export namespace SourcePluginWorkspace {
     }
     if (result.status !== 0) {
       throw new Error(
-        `ttsc: reading go.mod for plugin "${pluginName}" failed:\n${result.stderr || result.stdout}`,
+        `ttsc: reading go.mod for plugin "${pluginName}" failed:\n${goCommandFailure(result)}`,
       );
     }
 
-    let json: GoModJson;
+    let json: unknown;
     try {
-      json = JSON.parse(result.stdout) as GoModJson;
+      json = JSON.parse(result.stdout);
     } catch (error) {
       throw new Error(
         `ttsc: reading go.mod for plugin "${pluginName}" returned invalid JSON: ${
@@ -688,13 +689,24 @@ export namespace SourcePluginWorkspace {
       );
     }
 
-    return {
-      modulePath: json.Module?.Path ?? null,
-      directives: json.Replace ?? [],
-      replacements: (json.Replace ?? [])
-        .map(jsonReplacementToGoModReplacement)
-        .filter((replacement) => replacement !== null),
-    };
+    // A JSON value of another shape is not a manifest without directives: read
+    // as one, it would silently drop every replacement the module declares.
+    const manifest =
+      typeof json === "object" && json !== null && !Array.isArray(json)
+        ? (json as GoModJson)
+        : undefined;
+    const info =
+      manifest === undefined
+        ? undefined
+        : recallGoModInfo({
+            modulePath: manifest.Module?.Path ?? null,
+            directives: manifest.Replace ?? [],
+          });
+    if (info === undefined)
+      throw new Error(
+        `ttsc: reading go.mod for plugin "${pluginName}" returned no module record: ${result.stdout.trim().slice(0, 200)}`,
+      );
+    return info;
   }
 
   function emptyGoModInfo(): GoModInfo {
@@ -786,8 +798,8 @@ export namespace SourcePluginWorkspace {
   }
 
   /**
-   * A recorded parse in the shape `readGoModInfo` returns, or `undefined` when
-   * the record does not have it.
+   * A parse of `go mod edit -json`, fresh or recorded, or `undefined` when
+   * the value does not have its shape.
    */
   function recallGoModInfo(value: unknown): GoModInfo | undefined {
     if (typeof value !== "object" || value === null) return undefined;

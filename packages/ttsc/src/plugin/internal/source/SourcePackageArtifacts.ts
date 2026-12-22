@@ -12,6 +12,7 @@ import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProce
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
+import { goCommandFailure } from "./goCommandFailure";
 import { spawnGoTool } from "./spawnGoTool";
 
 /**
@@ -128,7 +129,7 @@ export namespace SourcePackageArtifacts {
     OwnedSynchronousProcess.checkpoint();
     if (listed.error || listed.status !== 0)
       throw new Error(
-        `ttsc: publisher package receipts failed: ${listed.stderr || listed.error}`,
+        `ttsc: publisher package receipts failed: ${listed.error?.message ?? goCommandFailure(listed)}`,
       );
     if (Buffer.byteLength(listed.stdout, "utf8") > 256 << 20)
       throw new Error("ttsc: publisher package receipts exceed 256 MiB");

@@ -1,113 +1,124 @@
 import assert from "node:assert/strict";
-import child_process from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { PluginBuildEnvironmentReadings } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentReadings";
 import { pluginSourceState } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceState";
 import { pluginSourceStateHolds } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceStateHolds";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 
 /**
- * Verifies source-state proof refutes native Go tool and GOENV changes.
+ * Verifies the state of a plugin source ends with the Go tool or the settings
+ * file it was read under.
  *
- * Stable process variables cannot authorize reuse after the actual selected
- * wrapper or its formerly absent environment file changes. Source bytes remain
- * fixed while real Go metadata queries observe each transition.
+ * A bundler keeps a transform while the state it was reported with holds. The
+ * sources and the process variables stay the same when the Go tool is replaced
+ * or `go env -w` writes its file, and an edit made while Go is reading that file
+ * must not be recorded as read.
  *
- * 1. Copy the package-owned Go inputs and select a real-Go wrapper and missing
- *    GOENV.
- * 2. Preserve two unchanged proofs, rewrite the wrapper and accept only its fresh
- *    state.
- * 3. Create GOENV with literal GOFLAGS and require the previous state to fail.
+ * 1. Prove an unchanged state twice without asking Go again.
+ * 2. Replace the tool, then create the settings file: each ends the state.
+ * 3. Edit the settings file right after Go read it: the state is the later one.
+ * 4. Ask for one relative directory from two working directories.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual pluginSourceState and pluginSourceStateHolds preserve the two unchanged true results, wrapper-edit old false/fresh inequality/new true, and missing-to-present GOENV old false/fresh inequality.
- * @evidence contracts/testing.md#independent-expectations The source tree and variables stay fixed while independently authored wrapper revisions and GOFLAGS=-tags=toolchain_state mutate build dependencies. Literal true/false and changed-state expectations follow provenance validity, not snapshots of computed digest values.
- * @evidence contracts/testing.md#distinguishing-cases Repeated unchanged input is the positive control; an executable rewritten at the same path and an absent GOENV becoming present are separate invalidation causes. Supplied-string composition units do not establish these native observations.
- * @evidence contracts/testing.md#execution-ownership This named source-plugin unit imports the actual source operations directly, copies package-owned Go bytes and starts synchronous real Go metadata queries through the native shell/cmd wrapper. It builds no plugin artifact and installs or starts no product host. TestProject owns private roots; finally restores both TTSC_GO_BINARY and GOENV to their exact previous presence/value. Native preparation and execution are not inferred from the authored body.
+ * @evidence contracts/testing.md#behavioral-verification Calls pluginSourceState, pluginSourceStateHolds and PluginBuildEnvironmentReadings.
+ * @evidence contracts/testing.md#independent-expectations The sources never change, so each verdict is a literal that follows from the authored tool bytes and settings; the state read after the edit is the oracle of the raced one.
+ * @evidence contracts/testing.md#distinguishing-cases An unchanged input against a rewritten tool, an absent against a present settings file, an edit before against one during the reading, and the same relative name under two working directories or variables.
+ * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` answers for Go, and the variables and working directory are passed in.
  */
-export const test_pluginsourcestate_holds_only_while_its_go_toolchain_holds =
-  () => {
-    const root = TestProject.tmpdir("ttsc-plugin-toolchain-state-");
-    const plugin = path.join(root, "plugin");
-    TestProject.copyDirectory(
-      path.join(
-        TestProject.WORKSPACE_ROOT,
-        "packages",
-        "ttsc",
-        "test",
-        "fixtures",
-        "unit",
-        "pluginsourcestate_holds_only_while_its_go_toolchain_holds",
-        "inputs-1",
-        "plugin",
-      ),
-      plugin,
-    );
-    fs.renameSync(
-      path.join(plugin, "main.go.txt"),
-      path.join(plugin, "main.go"),
-    );
-    const realGo = child_process
-      .execFileSync("go", ["env", "GOROOT"], { encoding: "utf8" })
-      .trim();
-    const goBinary = path.join(
-      realGo,
-      "bin",
-      process.platform === "win32" ? "go.exe" : "go",
-    );
-    const wrapper = path.join(
-      root,
-      "tools",
-      process.platform === "win32" ? "go.cmd" : "go",
-    );
-    const writeWrapper = (revision: string): void => {
-      fs.mkdirSync(path.dirname(wrapper), { recursive: true });
-      fs.writeFileSync(
-        wrapper,
-        process.platform === "win32"
-          ? `@echo off\r\nrem ${revision}\r\n"${goBinary}" %*\r\n`
-          : `#!/bin/sh\n# ${revision}\nexec "${goBinary}" "$@"\n`,
-      );
-      fs.chmodSync(wrapper, 0o755);
-    };
-    writeWrapper("first");
-    const goEnvFile = path.join(root, "go-env");
-
-    const saved = {
-      binary: process.env.TTSC_GO_BINARY,
-      goenv: process.env.GOENV,
-    };
-    process.env.TTSC_GO_BINARY = wrapper;
-    process.env.GOENV = goEnvFile;
-    try {
-      const first = pluginSourceState(plugin);
-      assert.equal(pluginSourceStateHolds(plugin, first), true);
-      assert.equal(pluginSourceStateHolds(plugin, first), true);
-
-      writeWrapper("second");
-      assert.equal(
-        pluginSourceStateHolds(plugin, first),
-        false,
-        "a Go tool rewritten in place refutes the old state",
-      );
-      const second = pluginSourceState(plugin);
-      assert.notEqual(second, first);
-      assert.equal(pluginSourceStateHolds(plugin, second), true);
-
-      fs.writeFileSync(goEnvFile, "GOFLAGS=-tags=toolchain_state\n");
-      assert.equal(
-        pluginSourceStateHolds(plugin, second),
-        false,
-        "a `go env -w` setting refutes the old state",
-      );
-      assert.notEqual(pluginSourceState(plugin), second);
-    } finally {
-      for (const [name, value] of [
-        ["TTSC_GO_BINARY", saved.binary],
-        ["GOENV", saved.goenv],
-      ] as const) {
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      }
-    }
+export function test_pluginsourcestate_holds_only_while_its_go_toolchain_holds(): void {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-plugin-toolchain-state-"),
+  );
+  const plugin = path.join(root, "plugin");
+  const settings = path.join(root, "settings");
+  const go = new AuthoredGoTool(path.join(root, "sdk"));
+  for (const directory of [plugin, path.join(root, "elsewhere", "plugin")]) {
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, "go.mod"), "module example.com/p\n");
+    fs.writeFileSync(path.join(directory, "main.go"), "package main\n");
+  }
+  const env: NodeJS.ProcessEnv = {
+    GOENV: settings,
+    GOTOOLCHAIN: "local",
+    TTSC_GO_BINARY: go.binary,
   };
+  const scope = (directory: string) => ({ cwd: () => directory, env });
+  const readEnvironment = (directory: string, refresh?: boolean) =>
+    PluginBuildEnvironmentReadings.read(
+      directory,
+      refresh,
+      undefined,
+      scope(root),
+    );
+  const state = () =>
+    go.run(() =>
+      pluginSourceState(plugin, { environment: readEnvironment(plugin) }),
+    );
+  const holds = (value: string) =>
+    go.run(() => pluginSourceStateHolds(plugin, value, { readEnvironment }));
+
+  // 1. An unchanged state is proven without Go.
+  const first = state();
+  const proven = go.record(() => [holds(first), holds(first)]);
+  assert.deepEqual(proven, { commands: [], value: [true, true] });
+
+  // 2. The tool and its settings file each end it.
+  AuthoredGoTool.install(go.sdk, "another go");
+  assert.equal(holds(first), false, "the Go tool was replaced in place");
+  const second = state();
+  assert.notEqual(second, first);
+  assert.equal(holds(second), true);
+
+  fs.writeFileSync(settings, "GOFLAGS=-tags=written\n");
+  assert.equal(holds(second), false, "`go env -w` wrote its file");
+  const third = state();
+  assert.notEqual(third, second);
+
+  // 3. An edit during the reading is part of the state that is kept.
+  fs.writeFileSync(settings, "");
+  let edited = false;
+  go.reply = (query) => {
+    if (edited || !query.args.includes("GOENV")) return undefined;
+    edited = true;
+    const answer = go.answer(query);
+    fs.writeFileSync(settings, "GOFLAGS=-tags=during\n");
+    return answer;
+  };
+  const raced = state();
+  assert.equal(edited, true);
+  assert.equal(
+    raced,
+    go.run(() => pluginSourceState(plugin, { env })),
+  );
+  assert.notEqual(raced, second);
+
+  // A file that never rests has no state to keep.
+  let edits = 0;
+  go.reply = (query) => {
+    if (!query.args.includes("GOENV")) return undefined;
+    const answer = go.answer(query);
+    fs.writeFileSync(settings, `GOFLAGS=-tags=t${"x".repeat(++edits)}\n`);
+    return answer;
+  };
+  assert.throws(
+    () => go.run(() => readEnvironment(plugin, true)),
+    /build environment changed while reading/,
+  );
+  go.reply = () => undefined;
+
+  // 4. A relative name is another directory elsewhere.
+  const elsewhere = scope(path.join(root, "elsewhere"));
+  const reading = go.run(() => readEnvironment("plugin"));
+  const { cached, cachedAll } = PluginBuildEnvironmentReadings;
+  assert.equal(cached("plugin", scope(root)), reading);
+  assert.equal(cachedAll(["plugin"], scope(root)).get("plugin"), reading);
+  assert.equal(cached("plugin", elsewhere), undefined);
+  assert.equal(cachedAll(["plugin"], elsewhere).get("plugin"), undefined);
+  const flagged = {
+    ...scope(root),
+    env: { ...env, GOFLAGS: "-tags=other" },
+  };
+  assert.equal(cached("plugin", flagged), undefined);
+}
