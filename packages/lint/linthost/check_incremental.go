@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "bytes"
   "context"
   "crypto/sha256"
   "encoding/hex"
@@ -71,9 +72,12 @@ type incrementalCheckSession struct {
   logicalBuildInfo string
   // buildInfo is the digest of the build information in dir.
   buildInfo string
-  prog      *program
+  // storedBuildInfo and storedState are the files of dir as this check read
+  // them. A check that ends with the same content does not write them again.
+  storedBuildInfo, storedState []byte
+  prog                         *program
 
-  engine         *Engine
+  engine        *Engine
   configHash     string
   canPersistLint bool
   fileVersions   map[shimtspath.PathKey]string
@@ -104,6 +108,7 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
     dir:              opts.checkIncrementalDir,
     logicalBuildInfo: logicalBuildInfo,
     buildInfo:        digestIncrementalFile(buildInfoBytes),
+    storedBuildInfo:  buildInfoBytes,
     prog:             prog,
     engine:           engine,
     configHash:       configHash,
@@ -141,6 +146,7 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
   if err != nil || len(rawState) == 0 {
     return session
   }
+  session.storedState = rawState
   var persisted persistedLintState
   if err := json.Unmarshal(rawState, &persisted); err != nil {
     return session
@@ -231,8 +237,8 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
   return session
 }
 
-// finish atomically persists updated build information and per-file lint state
-// into the caller-owned private incremental directory. Errors are ignored so
+// finish atomically persists build information and per-file lint state that
+// differ from the stored ones into the caller-owned private directory. Errors are ignored so
 // incremental-cache IO cannot alter check diagnostics or exit status. A check
 // whose changes nothing compared has no build information of its own, so the
 // state of the last compared check stays as it is.
@@ -240,7 +246,7 @@ func (s *incrementalCheckSession) finish() {
   if s == nil || s.prog == nil || s.prog.tsProgram == nil || !s.prog.incremental.Settled() {
     return
   }
-  if data, err := s.prog.incremental.WriteBuildInfo(context.Background(), s.logicalBuildInfo); err == nil && len(data) > 0 {
+  if data, err := s.prog.incremental.WriteBuildInfo(context.Background(), s.logicalBuildInfo); err == nil && len(data) > 0 && !bytes.Equal(data, s.storedBuildInfo) {
     if atomicWriteIncrementalFile(filepath.Join(s.dir, "check.tsbuildinfo"), data) == nil {
       s.buildInfo = digestIncrementalFile(data)
     }
@@ -312,7 +318,7 @@ func (s *incrementalCheckSession) finish() {
     }
     state.Files[string(key)] = saved
   }
-  if encoded, err := json.Marshal(state); err == nil {
+  if encoded, err := json.Marshal(state); err == nil && !bytes.Equal(encoded, s.storedState) {
     _ = atomicWriteIncrementalFile(filepath.Join(s.dir, "lint-state.json"), encoded)
   }
 }

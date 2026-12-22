@@ -7,6 +7,7 @@ import (
   "path/filepath"
   "strings"
   "testing"
+  "time"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
@@ -42,7 +43,8 @@ func (p incrementalConfigProof) residentRuleConfigState() residentRuleConfigStat
 //  1. Check files with a syntax finding, a typed one, an unknown directive, an
 //     uninstalled addon and an import no file answers.
 //  2. Repeat unchanged and with another output directory, and require the same
-//     report without linting the settled files.
+//     report without linting the settled files. The unchanged check leaves the
+//     files of the state as they are.
 //  3. Move only what the observed rules read: a manifest, and an import target
 //     the Program never holds.
 //  4. Change an exported type while a typed rule panics on its reader, then
@@ -149,9 +151,26 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
   }
   // idle counts the files whose rules read what nothing confirms between two
   // invocations, so that they run in each.
+  long := time.Unix(1e9, 0)
+  for _, name := range []string{"check.tsbuildinfo", "lint-state.json"} {
+    if err := os.Chtimes(filepath.Join(incremental, name), long, long); err != nil {
+      t.Fatal(err)
+    }
+  }
+  rewritten := func() (names []string) {
+    for _, name := range []string{"check.tsbuildinfo", "lint-state.json"} {
+      if info, err := os.Stat(filepath.Join(incremental, name)); err != nil || !info.ModTime().Equal(long) {
+        names = append(names, name)
+      }
+    }
+    return names
+  }
   second, idle := check("unchanged", "one")
   if second != first || idle >= all-1 {
     t.Fatalf("an unchanged check linted %d files and reports\n%s\nwant\n%s", idle, second, first)
+  }
+  if names := rewritten(); len(names) != 0 {
+    t.Fatalf("an unchanged check wrote %v again", names)
   }
 
   type report struct{ syntax, typed, addon, edge, failed, empty int }
@@ -199,6 +218,10 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
     if step.linted >= 0 && linted != idle+step.linted {
       t.Fatalf("%s: linted %d files, want %d beside the %d of every check", step.name, linted, step.linted, idle)
     }
+  }
+
+  if names := rewritten(); len(names) != 2 {
+    t.Fatalf("the edits replaced only %v", names)
   }
 
   engine := NewEngine(RuleConfig{"no-var": SeverityError})
