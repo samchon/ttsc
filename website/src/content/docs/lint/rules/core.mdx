@@ -130,7 +130,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 - [`prefer-arrow-callback`](#rule-prefer-arrow-callback): Reject `function() { ... }` expressions passed as callback arguments, prefer the arrow form.
 - [`prefer-const`](#rule-prefer-const): Require `const` for variables that are never reassigned after declaration.
-- [`prefer-destructuring`](#rule-prefer-destructuring): Reject single-property and single-index variable declarations.
+- [`prefer-destructuring`](#rule-prefer-destructuring): Reject single-property and single-index variable declarations and assignments.
 - [`prefer-exponentiation-operator`](#rule-prefer-exponentiation-operator): Prefer the `**` operator over `Math.pow(base, exp)`.
 - [`prefer-for-of`](#rule-prefer-for-of): Prefer `for..of` over a traditional `for (let i = 0; i < arr.length; i++)` loop.
 - [`prefer-object-has-own`](#rule-prefer-object-has-own): Prefer `Object.hasOwn(obj, key)` over `Object.prototype.hasOwnProperty.call(obj, key)`.
@@ -2831,7 +2831,7 @@ first += 1;
 
 ### `prefer-destructuring`
 
-Reject single-property and single-index variable declarations (`const a = obj.a`, `const x = arr[0]`) that destructuring would replace verbatim.
+Reject single-property and single-index variable declarations and assignments (`const a = obj.a`, `x = arr[0]`) that destructuring would replace verbatim.
 
 Example:
 

@@ -101,6 +101,8 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"typescript/no-magic-numbers", "let a = -5; f(5); f(5n);", []string{"-5", "5", "5n"}},
     {"prefer-destructuring", "const a = b?.a; const c = b?.d.c; const e = f?.[0]; { using a = b.a; }", nil},
     {"prefer-destructuring", "const a = b.a; const c = b[0];", []string{"a = b.a", "c = b[0]"}},
+    {"prefer-destructuring", "a = b.a; (c) = b[0]; d.e = b[1];", []string{"a = b.a", "(c) = b[0]", "d.e = b[1]"}},
+    {"prefer-destructuring", "a = b.c; a.b = c.b; a += b.a; a = b?.a; [a = b.a] = c; ({ d: a = b.a } = c); a = b[1.5]; const e = b[1.5]; [a] = b[0];", nil},
     {"prefer-arrow-callback", "f(function () { return () => this.a; }); f(function () { () => arguments; }); f(function () { new.target; }); f(function (a = this) {}); f(function (this: A) {});", nil},
     {"prefer-arrow-callback", "f(function g() { return function () { g(); }; });", nil},
     {"prefer-arrow-callback", "f(function () { return function () { this; arguments; new.target; }; }); f(function g() { a.g; a.arguments; }); f(function () { import.meta; });", []string{"function () { return function () { this; arguments; new.target; }; }", "function g() { a.g; a.arguments; }", "function () { import.meta; }"}},

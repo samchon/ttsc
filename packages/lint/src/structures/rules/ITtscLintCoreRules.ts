@@ -1297,8 +1297,9 @@ export interface ITtscLintCoreRules {
   "prefer-const"?: TtscLintRuleOptionsSetting<ITtscLintCorePreferConstRuleOptions>;
 
   /**
-   * Reject single-property and single-index variable declarations (`const a =
-   * obj.a`, `const x = arr[0]`) that destructuring would replace verbatim.
+   * Reject single-property and single-index variable declarations and
+   * assignments (`const a = obj.a`, `x = arr[0]`) that destructuring would
+   * replace verbatim.
    *
    * @reference https://eslint.org/docs/latest/rules/prefer-destructuring
    */
