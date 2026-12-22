@@ -1,5 +1,6 @@
 import { GraphArgumentError } from "../launcherArgs";
 import { runGraph } from "../runGraph";
+import type { reflectGraph } from "../server/createServer";
 import { GraphHost } from "./GraphHost";
 import type { IGraphHost } from "./IGraphHost";
 
@@ -20,9 +21,10 @@ import type { IGraphHost } from "./IGraphHost";
 export function launchGraph(
   argv: readonly string[],
   host: IGraphHost = GraphHost.NATIVE,
+  reflect?: typeof reflectGraph,
 ): void {
   try {
-    const code = runGraph(argv, host);
+    const code = runGraph(argv, host, reflect);
     if (typeof code === "number") host.complete(code);
   } catch (error) {
     if (!(error instanceof GraphArgumentError)) throw error;

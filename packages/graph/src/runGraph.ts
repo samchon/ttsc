@@ -4,6 +4,7 @@ import type { IGraphHost } from "./internal/IGraphHost";
 import { publishArtifacts } from "./model/publishedArtifacts";
 import { ensureExecutable } from "./nativeExecutable";
 import { resolveGraphBinary } from "./resolveGraphBinary";
+import type { reflectGraph } from "./server/createServer";
 import { startServer } from "./server/startServer";
 import { runView } from "./view";
 
@@ -20,7 +21,8 @@ const VERSION: string = (require("../package.json") as { version: string })
  * - Default: serve the MCP graph over stdio. The TypeScript server keeps a native
  *   incremental compiler session resident, checks the disk snapshot before each
  *   graph operation, and reuses the in-memory graph when unchanged; the agent's
- *   MCP client speaks JSON-RPC over this process's stdin/stdout.
+ *   MCP client speaks JSON-RPC over this process's stdin/stdout. A server that
+ *   cannot start reports why and ends the process with status 1.
  *
  * @evidence contracts/common.md#principled-implementation The first command token selects view, native dump or stdio MCP; shared project parsing supplies the producer coordinates consistently.
  * @evidence contracts/common.md#clear-and-simple-design The launcher owns lane dispatch while viewer, server and native dump helpers own their respective execution boundaries.
@@ -34,6 +36,7 @@ const VERSION: string = (require("../package.json") as { version: string })
 export function runGraph(
   argv: readonly string[] = process.argv.slice(2),
   host: IGraphHost = GraphHost.NATIVE,
+  reflect?: typeof reflectGraph,
 ): number | void {
   if (argv[0] === "view") return runView(argv.slice(1), host);
   if (argv[0] === "dump") return runDump(argv.slice(1), host);
@@ -43,6 +46,7 @@ export function runGraph(
   void startServer(
     { cwd, tsconfig, runExternalCode, version: VERSION },
     host,
+    reflect,
   ).catch((error: unknown) => {
     host.write(
       "stderr",

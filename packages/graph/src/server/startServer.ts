@@ -3,7 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { GraphHost } from "../internal/GraphHost";
 import type { IGraphHost } from "../internal/IGraphHost";
 import { TtscGraphSession } from "../model/TtscGraphSession";
-import { createServer } from "./createServer";
+import { createServer, type reflectGraph } from "./createServer";
 import { formatGraphFailure } from "./formatGraphFailure";
 
 /**
@@ -12,7 +12,9 @@ import { formatGraphFailure } from "./formatGraphFailure";
  * real tool call, so a large project cannot make the client give up before
  * tools are advertised and an escape request still performs no graph work.
  *
- * The transport and stdin end events close any lazily created native session.
+ * The transport and stdin end events close any lazily created native session. A
+ * server that cannot be built rejects, and its caller ends the process, so the
+ * client sees the end of the output instead of waiting for an answer.
  *
  * @evidence contracts/common.md#principled-implementation A lazy provider opens the resident graph on demand while the stdio MCP transport advertises tools independently of index creation.
  * @evidence contracts/common.md#clear-and-simple-design This boundary owns transport wiring and session lifetime; createServer owns reflected tools and the session owns native snapshots.
@@ -41,18 +43,23 @@ export async function startServer(
     version: string;
   },
   host: IGraphHost = GraphHost.NATIVE,
+  reflect?: typeof reflectGraph,
 ): Promise<void> {
   const cwd = options.cwd ?? process.cwd();
   const tsconfig = options.tsconfig ?? "tsconfig.json";
   let session: TtscGraphSession | undefined;
-  const server = createServer(async () => {
-    if (closed) throw new Error("@ttsc/graph: server is closed");
-    session ??= new TtscGraphSession(
-      { cwd, tsconfig, runExternalCode: options.runExternalCode },
-      host,
-    );
-    return session.graph();
-  }, options.version);
+  const server = createServer(
+    async () => {
+      if (closed) throw new Error("@ttsc/graph: server is closed");
+      session ??= new TtscGraphSession(
+        { cwd, tsconfig, runExternalCode: options.runExternalCode },
+        host,
+      );
+      return session.graph();
+    },
+    options.version,
+    reflect,
+  );
   const transport = new StdioServerTransport(host.stdin, host.stdout);
   let closed = false;
   const closeSession = () => {
