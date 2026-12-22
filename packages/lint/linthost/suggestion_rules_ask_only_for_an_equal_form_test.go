@@ -46,7 +46,9 @@ func TestSuggestionRulesAskOnlyForAnEqualForm(t *testing.T) {
 
     {"no-return-assign", "function f() { return ok ? a = 1 : b; } () => [a = 1];", "", []string{"return ok ? a = 1 : b;", "() => [a = 1]"}},
     {"no-return-assign", "function f() { return ok && (a = 1); } function g() { return () => { a = 1; }; } () => class { b() { a = 1; } }; (a = 1) => a;", "", nil},
-    {"no-return-assign", "function f() { return ok && (a = 1); }", `"always"`, []string{"return ok && (a = 1);"}},
+    {"no-return-assign", "function f() { return g(a = 1); } () => g(a = 1); () => new A(a = 1);", "", nil},
+    {"no-return-assign", "() => g(a = 1, b); () => g(a = 1,); () => g([a = 1]);", "", []string{"() => g(a = 1, b)", "() => g(a = 1,)", "() => g([a = 1])"}},
+    {"no-return-assign", "function f() { return ok && (a = 1); } () => g(a = 1);", `"always"`, []string{"return ok && (a = 1);", "() => g(a = 1)"}},
 
     {"no-sequences", "a, b, c; if (a, b) {} for (; a, b; ) {} () => (a, b);", "", []string{"a, b, c", "a, b", "a, b", "a, b"}},
     {"no-sequences", "for (i = 0, j = 0, k = 0; ; i++, j++, k++) {} (a, b, c); if ((a, b)) {} () => ((a, b)); f(a, b); const c = (a, b);", "", nil},

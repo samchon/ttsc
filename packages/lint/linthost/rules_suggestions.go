@@ -777,7 +777,7 @@ func noReturnAssignFlags(expr *shimast.Node, always bool) bool {
   if isFunctionLikeKind(expr) || expr.Kind == shimast.KindClassExpression {
     return false
   }
-  if isAssignmentExpression(expr) && (always || expr.Parent.Kind != shimast.KindParenthesizedExpression) {
+  if isAssignmentExpression(expr) && (always || !standsInParentheses(expr)) {
     return true
   }
   found := false
@@ -788,7 +788,20 @@ func noReturnAssignFlags(expr *shimast.Node, always bool) bool {
   return found
 }
 
-var noReturnAssignAlwaysCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (bool, error) {
+// standsInParentheses reports whether the tokens next to expr are a pair of
+// parentheses, its own or those of a call that has it as the only argument.
+func standsInParentheses(expr *shimast.Node) bool {
+  switch parent := expr.Parent; parent.Kind {
+  case shimast.KindParenthesizedExpression:
+    return true
+  case shimast.KindCallExpression, shimast.KindNewExpression:
+    list := parent.ArgumentList()
+    return list != nil && len(list.Nodes) == 1 && list.Nodes[0] == expr && !list.HasTrailingComma()
+  }
+  return false
+}
+
+var noReturnAssignAlwaysCache =newRuleOptionsCache(func(rawPayload json.RawMessage) (bool, error) {
   if len(rawPayload) == 0 {
     return false, nil
   }
