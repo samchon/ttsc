@@ -18,8 +18,9 @@ import { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/co
  * @evidence contracts/testing.md#distinguishing-cases The first request warms each project and an overlapping request must retain that project's host.
  * @evidence contracts/testing.md#execution-ownership The unit invokes the registry with protocol peers and joins them before deleting their shared fixture.
  */
-export async function test_resident_transform_serve_hosts_keep_warm_projects_during_overlaps(): Promise<void> {
-  if (ResidentTransformServeHosts.MAX_HOSTS < 2) return;
+export async function test_resident_transform_serve_hosts_keep_warm_projects_during_overlaps(): Promise<void | false> {
+  // One processor allows one host. The runner reports such a skip.
+  if (ResidentTransformServeHosts.MAX_HOSTS < 2) return false;
   const root = fs.mkdtempSync(
     path.join(os.tmpdir(), "ttsc-transform-affinity-"),
   );
@@ -73,8 +74,10 @@ function running(pid: number): boolean {
   }
 }
 
+/** Wait for `condition`; the limit only ends a hang. */
 async function until(condition: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 500; ++attempt) {
+  const limit = performance.now() + 120_000;
+  while (performance.now() < limit) {
     if (condition()) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }

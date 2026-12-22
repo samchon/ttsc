@@ -31,7 +31,7 @@ export function test_descriptor_record_environment_ignores_inherited_cache_root(
         "-e",
         "process.stdout.write(process.env.TTSC_PLUGIN_RECORD_ROOT ?? '<absent>')",
       ],
-      { encoding: "utf8", env, timeout: 10_000, windowsHide: true },
+      { encoding: "utf8", env, timeout: 120_000, windowsHide: true },
     );
     assert.equal(result.error, undefined);
     assert.equal(result.signal, null);

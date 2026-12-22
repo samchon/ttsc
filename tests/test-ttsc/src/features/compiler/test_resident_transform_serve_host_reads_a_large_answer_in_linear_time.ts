@@ -7,22 +7,24 @@ import path from "node:path";
 import { ResidentTransformServeHost } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHost";
 
 /**
- * Verifies a resident transform host reads a large answer in time linear in its
+ * Verifies a resident transform host reads a large answer with work linear in its
  * size, as a plain reader of the same pipe does.
  *
  * The host joined every output chunk onto the buffered stream and searched both
  * streams from their start on every chunk, so a generation of tens of megabytes
- * cost the square of its output (samchon/ttsc#2063).
+ * cost the square of its output (samchon/ttsc#2063). Processor time of this
+ * process measures that work; elapsed time also counts what other processes
+ * take from the machine (#2228).
  *
  * 1. Start one `transform-serve` peer for the host and one for a reader that
  *    collects chunks, joins them once and decodes the reply as the host does.
  * 2. Have each peer answer a 32 MiB reply line, alternating host and reader for
  *    three rounds, after one small warm-up generation each.
- * 3. Require the host's answer intact and its median time within three times the
- *    reader's median.
+ * 3. Require the answer intact and the median processor time of the host within
+ *    three times the reader's.
  *
  * @evidence contracts/testing.md#behavioral-verification The production ResidentTransformServeHost constructor and run answer a real Node peer over stdin, stdout and stderr pipes, and the reconstructed status and standard output are checked.
- * @evidence contracts/testing.md#independent-expectations The reference is a reader authored here that touches each chunk once, joins once and parses once over the same peer and pipe; the bound is a ratio to it, so machine speed cancels, and the reply text is the peer's literal.
+ * @evidence contracts/testing.md#independent-expectations The reference is a reader authored here that touches each chunk once, joins once and parses once over the same peer and pipe; the bound is a ratio of processor times in one process, so machine speed and load cancel, and the reply text is the peer's literal.
  * @evidence contracts/testing.md#distinguishing-cases At 32 MiB a reader that copies or rescans the stream per pipe chunk is an order of magnitude slower than the linear reader, while a linear host stays near it; the three-times bound sits between the two, and medians of alternating rounds damp one slow round. StreamSequenceSearch's own test owns split-point positions.
  * @evidence contracts/testing.md#execution-ownership The case starts Node peer processes with no Go build or native compiler; both are disposed and the scratch directory is removed afterward.
  */
@@ -42,19 +44,19 @@ export async function test_resident_transform_serve_host_reads_a_large_answer_in
   });
   try {
     const viaHost = async (size: number): Promise<number> => {
-      const started = performance.now();
+      const started = process.cpuUsage();
       const answer = await host.run([String(size)], {});
-      const elapsed = performance.now() - started;
+      const work = spent(started);
       assert.notEqual(answer, undefined);
       assert.equal(answer!.status, 0);
       assert.equal(answer!.stdout.length, size + 1);
       assert.ok(answer!.stdout.endsWith("x\n"));
-      return elapsed;
+      return work;
     };
     const viaReader = (size: number): Promise<number> =>
       new Promise((resolve, reject) => {
         const chunks: Buffer[] = [];
-        const started = performance.now();
+        const started = process.cpuUsage();
         const onData = (chunk: Buffer): void => {
           chunks.push(chunk);
           // The reply is one JSON line, so its only raw newline ends it.
@@ -63,9 +65,9 @@ export async function test_resident_transform_serve_host_reads_a_large_answer_in
           const reply = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
             stdout: string;
           };
-          const elapsed = performance.now() - started;
+          const work = spent(started);
           if (reply.stdout.length !== size + 1) reject(new Error("short"));
-          else resolve(elapsed);
+          else resolve(work);
         };
         reader.stdout.on("data", onData);
         reader.stdin.write(
@@ -75,17 +77,17 @@ export async function test_resident_transform_serve_host_reads_a_large_answer_in
 
     await viaHost(1024);
     await viaReader(1024);
-    const hostTimes: number[] = [];
-    const readerTimes: number[] = [];
+    const hostWork: number[] = [];
+    const readerWork: number[] = [];
     for (let round = 0; round < 3; ++round) {
-      hostTimes.push(await viaHost(SIZE));
-      readerTimes.push(await viaReader(SIZE));
+      hostWork.push(await viaHost(SIZE));
+      readerWork.push(await viaReader(SIZE));
     }
-    const hostMedian = median(hostTimes);
-    const readerMedian = median(readerTimes);
+    const hostMedian = median(hostWork);
+    const readerMedian = median(readerWork);
     assert.ok(
       hostMedian <= 3 * readerMedian,
-      `the host took ${hostTimes.map(Math.round).join("/")} ms where a linear reader took ${readerTimes.map(Math.round).join("/")} ms`,
+      `the host spent ${hostWork.map(Math.round).join("/")} ms where a linear reader spent ${readerWork.map(Math.round).join("/")} ms`,
     );
   } finally {
     host.dispose();
@@ -95,6 +97,12 @@ export async function test_resident_transform_serve_host_reads_a_large_answer_in
 }
 
 const SIZE = 32 * 1024 * 1024;
+
+/** Processor milliseconds this process spent since `started`. */
+function spent(started: NodeJS.CpuUsage): number {
+  const { system, user } = process.cpuUsage(started);
+  return (system + user) / 1_000;
+}
 
 function median(values: readonly number[]): number {
   return [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;

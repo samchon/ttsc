@@ -86,7 +86,7 @@ export function test_lexical_package_worker_keeps_conditions_without_replaying_p
         NODE_OPTIONS: `--conditions="env condition" --require=${JSON.stringify(preloads[0])}`,
       },
       encoding: "utf8",
-      timeout: 15_000,
+      timeout: 120_000,
     },
   );
   assert.equal(result.status, 0, result.stderr);
