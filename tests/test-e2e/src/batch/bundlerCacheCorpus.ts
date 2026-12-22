@@ -1,3 +1,4 @@
+import { rspack } from "@rspack/core";
 import {
   TestLifetime,
   TestProject,
@@ -36,10 +37,14 @@ const webpack = createRequire(import.meta.url)(
  * directory with its config absent. Exact restoration must recover the record
  * without another compiler API call or a replacement generation.
  *
- * @evidence contracts/testing.md#behavioral-verification Public native delivery retains its exact generation and Promise across actual empty-entry webpack opening deletion and config restoration, recovers a matching readable record/digest, repeats callbacks and remains cacheable without an additional compiler API request after the first accepted cold generation. Cold stabilization calls are reported separately; the original refused attempt is not claimed as an accepted generation. Actual webpack polling rebuild proves loader redelivery through builtModules while same bytes keep the observed TtscCompiler.transformAsync call count stable; content change publishes AGE:NUMBER. Fresh closed webpack compilers preserve filesystem cache across a changed compiler-only input, with a graph-free stale control. Rollup's retained cache skips unchanged transform and refreshes changed helper bytes.
+ * Rspack runs with its own defaults and a persistent cache: a watch session
+ * hears a changed type, a watching and a one-shot restart each hear an edit made
+ * while no session ran, and an unchanged restart restores the entry.
+ *
+ * @evidence contracts/testing.md#behavioral-verification Each Rspack session publishes the type text written before or during it, and builtModules tells a restored entry from one that ran.Public native delivery retains its exact generation and Promise across actual empty-entry webpack opening deletion and config restoration, recovers a matching readable record/digest, repeats callbacks and remains cacheable without an additional compiler API request after the first accepted cold generation. Cold stabilization calls are reported separately; the original refused attempt is not claimed as an accepted generation. Actual webpack polling rebuild proves loader redelivery through builtModules while same bytes keep the observed TtscCompiler.transformAsync call count stable; content change publishes AGE:NUMBER. Fresh closed webpack compilers preserve filesystem cache across a changed compiler-only input, with a graph-free stale control. Rollup's retained cache skips unchanged transform and refreshes changed helper bytes.
  * @evidence contracts/testing.md#independent-expectations Authored interface bytes prescribe ID:STRING versus AGE:NUMBER. The retained Promise/object and snapshot identities distinguish persistence recovery from recapture; independent SHA-256 of returned record bytes checks its published digest. Actual webpack builtModules distinguishes no delivery from cached native work; existing private bridge-lookup receipts count observed API calls, never Programs or fixture-defined compile ticks. Rollup's real public transform hook counts adapter host delivery.
  * @evidence contracts/testing.md#distinguishing-cases Same-byte timestamp versus changed content, filesystem cache versus active watch, declared graph versus omitted graph, and Rollup unchanged versus changed retained cache remain distinct. An accepted existing record contrasts with actual opening-host deletion and same-content restoration; repeated public delivery must retain the exact Promise and resolved native generation while publishing a valid record digest.
- * @evidence contracts/testing.md#execution-ownership unpluginBoundaries invokes this consolidated body under unplugin.webpack-cache on Linux x64 (7.1) via runCandidateBoundaries. A public native delivery/cache and one empty-entry webpack opening, one watch compiler, four separately closed filesystem-cache compiler lifetimes and three closed Rollup builds share one upfront source island/available native fixture artifact. These are actual additional host/build costs, not zero executions or one Program. Nested collector scenarios are reviewed here rather than independently selected by Evidence.
+ * @evidence contracts/testing.md#execution-ownership unpluginBoundaries invokes this consolidated body under unplugin.webpack-cache on Linux x64 (7.1) via runCandidateBoundaries. A public native delivery/cache and one empty-entry webpack opening, one watch compiler, four separately closed filesystem-cache compiler lifetimes, two Rspack watch sessions and two Rspack builds over one persistent cache, and three closed Rollup builds share one upfront source island/available native fixture artifact. These are actual additional host/build costs, not zero executions or one Program. Nested collector scenarios are reviewed here rather than independently selected by Evidence.
  * @evidence contracts/e2e.md#necessary-boundary Real webpack loader/watch/filesystem-cache restoration and Rollup's cached module delivery must consult the actual adapter frontier. The recovery case requires an actual native generation and an independent host's real buildStart; direct notify/refresh calls cannot prove admitted native reuse or this opening order. The native producer reads filesystem bytes and emits an envelope; its uppercase result does not prove native typechecker inference.
  * @evidence contracts/e2e.md#shared-execution One upfront project replaces separate watch/type/cache/control/Rollup fixtures. The recovery case reuses its native producer source/artifact and root; its separate empty-entry compiler is necessary to exercise actual buildStart without compiling the temporarily absent project. Ordered cases restore original type/config only after their actual host closes; cache-positive and negative controls use different owned cache namespaces without deleting caches.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Mutable source/config belongs only to this tools subtree. Actual watcher/compiler/bundle closes precede restoration or the next host; failed close or fixture restoration retains the shared graph and blocks further mutations. Independent cleanup errors are collected; recovery config restoration cannot prevent native cwd and declared polling environment restoration attempts. The recovery cache resets in finally and yields to settled generation disposer reactions; reset attempts cleanup rather than certifying native release. Empty-entry output stays in excluded .ttsc. Each compiler-call assertion uses its case's baseline within the shared trace root. A unique runner-owned trace child keeps observations outside compiler inputs; without one, an exit-owned temporary directory holds them and survives a failure. At most 384 bounded diagnostic rows plus one terminal row use synchronous append-close IO; sink failure is collected independently and cannot replace body or release failures. Trace/environment authority restores in finally.
@@ -179,7 +184,9 @@ export async function bundlerCacheCorpus(
       buildDependencies: { hash: true, timestamp: false },
     },
   });
-  const closeCompiler = async (compiler: Compiler): Promise<void> => {
+  const closeCompiler = async (compiler: {
+    close(callback: (error?: Error | null) => void): void;
+  }): Promise<void> => {
     try {
       await new Promise<void>((resolve, reject) =>
         compiler.close((error) => (error ? reject(error) : resolve())),
@@ -603,6 +610,145 @@ export async function bundlerCacheCorpus(
           assert.doesNotMatch(second, /AGE: NUMBER/);
         }
       });
+    // Rspack ignores node_modules by default, where the signals live, and
+    // compares its persistent cache with the disk before `make`
+    // (samchon/ttsc#2810, samchon/ttsc#2811). No option here lifts either.
+    await collect("Rspack watch and persistent restarts", async () => {
+      const unpluginRspack =
+        await TestUnpluginRuntime.loadUnpluginAdapter("rspack");
+      const output = path.join(root, "out/rspack");
+      const open = () => {
+        const compiler = rspack({
+          context: root,
+          mode: "development",
+          devtool: false,
+          entry: mainFile,
+          output: { path: output, filename: "bundle.js" },
+          resolve: { extensions: [".ts", ".js"] },
+          plugins: [unpluginRspack()],
+          experiments: {
+            cache: {
+              type: "persistent",
+              storage: {
+                type: "filesystem",
+                directory: path.join(root, ".cache/rspack"),
+              },
+            },
+          },
+        });
+        assert.ok(compiler);
+        return compiler;
+      };
+      const read = (): string =>
+        fs.readFileSync(path.join(output, "bundle.js"), "utf8");
+      /** Watch until each text is served, writing the next type after it. */
+      const watch = async (
+        name: string,
+        steps: readonly { expected: RegExp; next?: string }[],
+      ): Promise<void> => {
+        const compiler = open();
+        const errors: unknown[] = [];
+        const lifetime = new TestLifetime({ name, timeoutMs: 120_000 });
+        let step = 0;
+        try {
+          await lifetime.wait(
+            new Promise<void>((resolve, reject) => {
+              compiler.watch({ aggregateTimeout: 100 }, (error, stats) => {
+                try {
+                  if (error) throw error;
+                  assert.ok(stats);
+                  assert.equal(
+                    stats.hasErrors(),
+                    false,
+                    stats.toString({ errors: true }),
+                  );
+                  const current = steps[step];
+                  if (current === undefined || !current.expected.test(read()))
+                    return;
+                  step++;
+                  if (current.next !== undefined)
+                    fs.writeFileSync(typeFile, current.next);
+                  if (step === steps.length) resolve();
+                } catch (failure) {
+                  reject(failure);
+                }
+              });
+            }),
+          );
+        } catch (error) {
+          errors.push(
+            new Error(`${name} stopped before step ${step}`, { cause: error }),
+          );
+        } finally {
+          lifetime.finish();
+          try {
+            await new Promise<void>((resolve) =>
+              compiler.watching ? compiler.watching.close(resolve) : resolve(),
+            );
+            await closeCompiler(compiler);
+          } catch (error) {
+            errors.push(error);
+          }
+        }
+        if (errors.length)
+          throw new AggregateError(errors, `${name} or its closure failed`);
+      };
+      /** Build once and tell whether the entry ran instead of being restored. */
+      const start = async (): Promise<{ built: boolean; code: string }> => {
+        const compiler = open();
+        try {
+          return await new Promise((resolve, reject) =>
+            compiler.run((error, stats) => {
+              try {
+                if (error) throw error;
+                assert.ok(stats);
+                assert.equal(
+                  stats.hasErrors(),
+                  false,
+                  stats.toString({ errors: true }),
+                );
+                resolve({
+                  built: [...stats.compilation.builtModules].some((module) =>
+                    module.identifier().endsWith("main.ts"),
+                  ),
+                  code: read(),
+                });
+              } catch (failure) {
+                reject(failure);
+              }
+            }),
+          );
+        } finally {
+          await closeCompiler(compiler);
+        }
+      };
+
+      await watch("Rspack watch hears a changed type", [
+        { expected: /ID: STRING \}/, next: replacement },
+        { expected: /AGE: NUMBER/ },
+      ]);
+      fs.writeFileSync(
+        typeFile,
+        "export interface MyType { id: string; active: boolean }\n",
+      );
+      await watch("Rspack watch restarts after an offline edit", [
+        { expected: /ACTIVE: BOOLEAN/ },
+      ]);
+      fs.writeFileSync(
+        typeFile,
+        "export interface MyType { id: string; ready: boolean }\n",
+      );
+      const edited = await start();
+      assert.match(edited.code, /READY: BOOLEAN/);
+      assert.equal(edited.built, true);
+      const unchanged = await start();
+      assert.equal(unchanged.code, edited.code);
+      assert.equal(
+        unchanged.built,
+        false,
+        "an unchanged restart restores the entry from the persistent cache",
+      );
+    });
     await collect("Rollup retained cache", async () => {
       const adapter = await TestUnpluginRuntime.loadUnpluginAdapter("rollup");
       let transforms = 0;
