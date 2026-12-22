@@ -20,7 +20,7 @@ import { RuntimeFilesystem } from "./RuntimeFilesystem";
  * parse error; cached scope observations are not invalidated by later
  * mutation.
  *
- * @evidence contracts/common.md#principled-implementation Extension, dependency package declaration and effective module/target determine supported checked-emit format in pinned upstream order; unowned sources use the runtime's nearest-scope CommonJS fallback policy without claiming full Node loader equivalence.
+ * @evidence contracts/common.md#principled-implementation Extension, dependency package declaration and effective module determine supported checked-emit format in pinned upstream order; unowned sources use the runtime's nearest-scope CommonJS fallback policy without claiming full Node loader equivalence.
  * @evidence contracts/common.md#clear-and-simple-design One classifier owns format policy with private option normalization and package-scope lookup helpers, keeping hooks from independently guessing authored syntax.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Documented compiler precedence replaces source-text sniffing; node_modules is the upstream package-metadata boundary rather than a hardcoded consumer exception.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain supported emit precedence, unowned-source and malformed-manifest policy, package override scope and cache invalidation limits.
@@ -40,13 +40,11 @@ export namespace RuntimeModuleFormat {
    * or preserves the explicit extension for non-node module kinds.
    *
    * After that the decision belongs to the project that emitted the file, so
-   * `options` is the whole compiler-option pair tsgo consults, not just
-   * `module`: an absent `module` is NOT "ask Node", it is "derive the kind from
-   * `target`" (tsgo's `getEmitModuleKind`), and TypeScript 7 defaults `target`
-   * to the latest standard, which means ES modules. A source-shipping
-   * dependency under `node_modules` can override this with an explicit package
-   * `type` for every module kind. Otherwise only the `node*` family defers to
-   * the nearest package `type`.
+   * an absent `module` is NOT "ask Node", it is "derive the kind from `target`"
+   * (tsgo's `getEmitModuleKind`), and every target TypeScript 7 has derives ES
+   * modules. A source-shipping dependency under `node_modules` can override
+   * this with an explicit package `type` for every module kind. Otherwise only
+   * the `node*` family defers to the nearest package `type`.
    *
    * `options` is `null` when the caller has no recorded checked preparation for
    * the file, as in the orphan-source lane. The runtime's package-scope policy
@@ -54,7 +52,7 @@ export namespace RuntimeModuleFormat {
    * including a present unreadable/malformed manifest.
    *
    * @evidence contracts/common.md#principled-implementation Authoritative extension wins, then a node_modules package's explicit declaration, then the owning compiler's effective kind and node-family scope rule; this preserves the format of checked emit instead of treating absent module as an unowned file.
-   * @evidence contracts/common.md#clear-and-simple-design The ordered classifier delegates package lookup and option defaulting to focused private helpers while keeping precedence visible in one function.
+   * @evidence contracts/common.md#clear-and-simple-design The ordered classifier delegates package lookup to focused private helpers while keeping precedence visible in one function.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No source sniffing or project-specific exception supplies a format; package overrides are constrained by the actual upstream source metadata boundary.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain supported extension/options precedence, dependency overrides and null ownership, including the runtime's CommonJS malformed-manifest fallback rather than certifying all Node loader behavior.
    * @evidence contracts/portability.md#os-neutral-implementation Native ancestor traversal locates manifests; exact extension and node_modules protocol spelling are distinguished from filesystem case sensitivity.
@@ -83,7 +81,7 @@ export namespace RuntimeModuleFormat {
     if (declared !== null) {
       return declared;
     }
-    const kind = effectiveModuleKind(options);
+    const kind = (options.module ?? "").toLowerCase();
     if (
       kind === "node16" ||
       kind === "node18" ||
@@ -97,8 +95,11 @@ export namespace RuntimeModuleFormat {
     }
     // Everything that remains (es2015 … esnext, and `preserve`, which keeps the
     // authored ESM syntax verbatim) classifies as ECMAScript modules for
-    // supported project settings. This helper does not validate unsupported
-    // module values or certify that such a project reached successful emit.
+    // supported project settings. So does an absent `module` or `none`, whose
+    // kind the compiler derives from `target`: TypeScript 7 has only
+    // year-numbered targets and `esnext`, and none of them derives CommonJS.
+    // This helper does not validate unsupported module values or certify that
+    // such a project reached successful emit.
     return "module";
   }
 
@@ -142,47 +143,6 @@ export namespace RuntimeModuleFormat {
    */
   function pathHasNodeModulesSegment(filename: string): boolean {
     return filename.split(/[\\/]/).includes("node_modules");
-  }
-
-  /**
-   * The `module` kind tsgo actually emits with, mirroring `getEmitModuleKind`:
-   * the declared `module` when there is one, and otherwise the kind implied by
-   * `target`. `"none"` is the spelling of an unset `module`, so it derives the
-   * same way.
-   */
-  function effectiveModuleKind(options: OwningModuleOptions): string {
-    const declared = (options.module ?? "").toLowerCase();
-    if (declared !== "" && declared !== "none") {
-      return declared;
-    }
-    const target = (options.target ?? "").toLowerCase();
-    if (target === "esnext") {
-      return "esnext";
-    }
-    const year = scriptTargetYear(target);
-    if (year === null) {
-      // An unset `target` is `ScriptTargetLatestStandard` upstream, well above the
-      // ES2022 boundary. Every other spelling lands here too: TypeScript 7 removed
-      // `ES5` and dropped `ES3` entirely, and its only remaining targets are
-      // year-numbered ones, so nothing that reaches emit derives CommonJS.
-      return "es2022";
-    }
-    if (year >= 2022) return "es2022";
-    if (year >= 2020) return "es2020";
-    return "es2015";
-  }
-
-  /**
-   * Year of an `ES<year>` script target, with `es6` normalized to its `es2015`
-   * synonym. Returns `null` when the spelling is not a year-numbered target,
-   * which the caller resolves to the modern default.
-   */
-  function scriptTargetYear(target: string): number | null {
-    if (target === "es6") {
-      return 2015;
-    }
-    const match = /^es(\d{4})$/.exec(target);
-    return match === null ? null : Number(match[1]);
   }
 
   /**
