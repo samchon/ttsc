@@ -19,7 +19,9 @@ import (
 //     writing pass. The disk text stays the original var declaration.
 //  3. Run a rule that never stops editing. The command fails and the resident
 //     document is the original text again.
-//  4. Enable a rule without a cache scope, whose command needs a temporary copy
+//  4. Run a rule whose edit gives the document a syntax error. The editor
+//     receives no edit.
+//  5. Enable a rule without a cache scope, whose command needs a temporary copy
 //     of the project. The daemon loads the project's rules once around it.
 //
 // @evidence contracts/testing.md#behavioral-verification Drives lsp-execute-command through the resident handler and counts copies, loads, and parsed files on the command work record, and rule loads on the resident memo.
@@ -106,6 +108,23 @@ func TestLSPEditorCommandParsesOneFile(t *testing.T) {
   file := acquired.findSourceFile(main)
   if file == nil || shimast.SourceFileInputText(file) != "var legacy = 1;\nexport {};\n" {
     t.Fatalf("resident text = %q, want the original var declaration", sourceText(file))
+  }
+
+  const breaking = "editor-command/breaking"
+  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
+    name:  breaking,
+    scope: publicrule.FileCacheAST,
+    check: func(ctx *publicrule.Context) {
+      if strings.HasPrefix(ctx.File.Text(), "var legacy") {
+        ctx.ReportRangeFix(0, 0, "open", publicrule.TextEdit{Pos: 0, End: 0, Text: "("})
+      }
+    },
+  })
+  seedLintRules(t, root, map[string]string{breaking: "error"})
+  if resp := sendEditorRequest(t, base, serveLSPRequest{
+    Verb: "lsp-execute-command", Command: commandLintFixAll, ArgumentsJSON: string(args),
+  }); resp.Code != 0 || strings.Contains(string(resp.Result), "newText") {
+    t.Fatalf("a rule that breaks the document reached the editor: code=%d %s", resp.Code, resp.Result)
   }
 
   const unscoped = "editor-command/unscoped"

@@ -3,6 +3,7 @@ package linthost
 import (
   "os"
   "path/filepath"
+  "strings"
   "testing"
 )
 
@@ -15,6 +16,8 @@ import (
 // 1. Create a project with noVar, preferConst, and eqeqeq violations.
 // 2. Run the fix command with those native rules enabled.
 // 3. Require the exact fixed source and no generated JavaScript.
+// 4. Add a file with a syntax error. Its tree is a guess, so its text stays and
+// the error and the finding are both reported.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual in-process fix command applies no-var, prefer-const and eqeqeq cascades, returns zero with empty streams, writes the complete authored source and leaves dist/main.js absent.
 // @evidence contracts/testing.md#independent-expectations A literal full expected source independently specifies both declarations and equality replacement, rather than deriving expected changes from the fixer or checking only edited substrings.
@@ -46,4 +49,17 @@ func TestCommandFixAppliesNativeAutofixes(t *testing.T) {
   if _, err := os.Stat(filepath.Join(root, "dist", "main.js")); !os.IsNotExist(err) {
     t.Fatalf("fix must leave dist/main.js absent: stat error = %v", err)
   }
+
+  broken := filepath.Join(root, "src", "broken.ts")
+  const guessed = "var broken = 1;\nconst = ;\nexport {};\n"
+  writeFile(t, broken, guessed)
+  code, _, stderr = runCommand(t, []string{
+    "fix",
+    "--cwd", root,
+    "--plugins-json", lintManifest(t),
+  })
+  if code != 2 || !strings.Contains(stderr, "broken.ts") || !strings.Contains(stderr, "no-var") {
+    t.Fatalf("a syntax error must be reported beside its findings: code=%d stderr=%q", code, stderr)
+  }
+  assertFileText(t, broken, guessed)
 }

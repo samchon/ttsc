@@ -1172,10 +1172,10 @@ func lspWorkspaceEditForSeededCommand(
         opts.command, tempTarget)
       return nil, 2
     }
-    if sourceOverlay != nil &&
-      len(prog.tsProgram.GetSyntacticDiagnostics(context.Background(), targetFile)) > 0 {
-      // A dirty overlay buffer with syntax errors is a benign no-op: don't fight
-      // the editor's own diagnostics on the dirty document with a partial fix.
+    if len(prog.tsProgram.GetSyntacticDiagnostics(context.Background(), targetFile)) > 0 {
+      // The tree of a text with syntax errors is a guess, so nothing is edited:
+      // neither a saved or dirty document that arrives broken, nor one that a
+      // rule's own edit broke in an earlier pass.
       prog.close()
       return nil, 0
     }

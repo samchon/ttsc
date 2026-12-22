@@ -344,8 +344,9 @@ func lspOverlayCommand(
       fmt.Fprintf(stderr, "@ttsc/lint: LSP %s: target source file %s is not in the program\n", opts.command, target)
       return nil, 2
     }
-    if sourceOverlay != nil && pass == 0 &&
-      len(prog.tsProgram.GetSyntacticDiagnostics(context.Background(), targetFile)) > 0 {
+    // Every pass, saved or dirty: a broken text has only a guessed tree, and a
+    // rule's own edit can break one that arrived whole.
+    if len(prog.tsProgram.GetSyntacticDiagnostics(context.Background(), targetFile)) > 0 {
       state.finishLintCycle(prog)
       return nil, 0
     }

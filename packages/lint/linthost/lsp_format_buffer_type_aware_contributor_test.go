@@ -36,7 +36,8 @@ func init() {
 //  1. Format a dirty editor buffer, whose imported value differs from disk,
 //     through the checker-backed contributor and require the exact FINAL text.
 //  2. Format a syntactically invalid dirty buffer and require no changes, with
-//     the valid disk twin untouched in both cases.
+//     the valid disk twin untouched in both cases. Save that text and require
+//     no changes from the saved document either.
 //
 // @evidence contracts/testing.md#behavioral-verification The registered checker-backed contributor advances dirty-buffer FIRST to FINAL through the fixture's two staged rewrites while preserving bufferOnly and disk bytes. Both edits require the configured project rule's result from a Program containing the dirty document. Malformed dirty syntax produces no changes.
 // @evidence contracts/testing.md#independent-expectations The authored FINAL text, original diskOnly source and empty error edit establish independent answers. The fixture contributor independently requires the imported value to infer number and a named project marker before reporting either edit.
@@ -72,9 +73,11 @@ const bufferOnly = "FINAL";
     root := seedDirtyBufferFormatProject(t, disk)
     target := filepath.Join(root, "src", "main.ts")
     uri := lintTestFileURI(t, target)
+    // `value` keeps its type, so only the syntax error holds the rule back.
     broken := `import { imported } from "./dep";
-const value: = imported;
+const value = imported;
 const bufferOnly = "FIRST";
+const other: = 1;
 `
 
     edit := executeLSPFormatBufferEditForTest(t, root, uri, broken)
@@ -82,6 +85,11 @@ const bufferOnly = "FIRST";
       t.Fatalf("syntax-error dirty buffer edit = %#v, want no changes", edit)
     }
     assertFileText(t, target, disk)
+
+    writeFile(t, target, broken)
+    if edit := executeLSPCommandEditForTest(t, root, uri, commandFormatDocument); edit != nil && len(edit.Changes) != 0 {
+      t.Fatalf("syntax-error saved document edit = %#v, want no changes", edit)
+    }
   })
 }
 

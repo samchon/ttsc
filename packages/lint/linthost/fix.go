@@ -107,9 +107,11 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
     // source reaches the report below, never the disk.
     findings := prog.runLintCycle(engine)
     state.finishLintCycle(prog)
+    // A file with a syntax error keeps its text: its tree is a guess, and the
+    // error is reported below beside its findings, hence the copy.
     fixed, moved, err := applyFindingFixesTracked(
       opts.cwd,
-      prog.projectWritableFindings(findings),
+      parsedFormatFindings(slices.Clone(prog.projectWritableFindings(findings))),
     )
     if err != nil {
       fmt.Fprintln(stderr, err)
