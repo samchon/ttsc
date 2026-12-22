@@ -15,7 +15,7 @@ import { WatchBuildObservation } from "../../../../utils/src/WatchBuildObservati
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual WatchSession observation owner with chunks, original Error objects and close callbacks. Assertions distinguish starts from completed/failed cycles and reject activity during finite quiet windows.
  * @evidence contracts/testing.md#independent-expectations Literal launcher marker grammar fixes cycle counts; authored original errors must remain rejection causes. A start cannot stand for completion, and a failed build still terminates its cycle.
- * @evidence contracts/testing.md#distinguishing-cases Empty, partial, completed and failed markers contrast with unrelated output. Delivered-before-close differs from an unmet marker at close; process and stream errors retain identity. Quiet start/completion/error/close fail, silence succeeds, and queued starts require all corresponding completions before settling.
+ * @evidence contracts/testing.md#distinguishing-cases Empty, partial, completed and failed markers contrast with unrelated output. Delivered-before-close differs from an unmet marker at close; process and stream errors retain identity. Quiet start/completion/error/close fail, silence succeeds, and a queued start needs its own completion.
  * @evidence contracts/testing.md#execution-ownership The normal test-ttsc feature runner discovers this direct portable unit. It imports the shared owner used by WatchSession and invokes only callbacks and timers, without a host, process, compiler, installer or producer.
  */
 export async function test_watch_build_observation_uses_actual_markers_and_terminal_events(): Promise<void> {
@@ -62,10 +62,6 @@ export async function test_watch_build_observation_uses_actual_markers_and_termi
   );
   await assert.rejects(missing, (error: Error) => error.cause === original);
   await assert.rejects(
-    failed.waitForSettled(0),
-    (error: Error) => error.cause === original,
-  );
-  await assert.rejects(
     failed.waitForQuiet(0),
     (error: Error) => error === original,
   );
@@ -74,7 +70,7 @@ export async function test_watch_build_observation_uses_actual_markers_and_termi
   pending.append("[ttsc] rebuilding at first\n", "stderr");
   assert.equal(pending.hasPendingBuild(), true);
   let settled = false;
-  const settlement = pending.waitForSettled(0).then(() => {
+  const settlement = pending.waitForBuilds(2).then(() => {
     settled = true;
   });
   await Promise.resolve();
@@ -88,7 +84,6 @@ export async function test_watch_build_observation_uses_actual_markers_and_termi
   pending.append("[ttsc] watch build failed\n", "stderr");
   await settlement;
   assert.equal(pending.hasPendingBuild(), false);
-  await pending.waitForSettled(1);
   await pending.waitForQuiet(1);
 
   for (const transition of ["start", "complete", "error", "close"] as const) {
@@ -107,6 +102,5 @@ export async function test_watch_build_observation_uses_actual_markers_and_termi
   closed.close();
   assert.throws(() => closed.assertRunning(), /exited during observation/);
   await assert.rejects(uncompleted, /did not reach 1 builds/);
-  await assert.rejects(closed.waitForSettled(0), /did not settle/);
   await assert.rejects(closed.waitForQuiet(0), /exited during observation/);
 }

@@ -200,19 +200,3 @@ export function deliverWatchEvent(
   }
   assert.ok(delivered !== 0, `no registered watcher observes ${entry}`);
 }
-
-/**
- * Yield to queued microtasks and observer timers once.
- *
- * @evidence contracts/common.md#principled-implementation Awaiting one 20ms timer yields to queued microtasks and timers before the caller resumes.
- * @evidence contracts/common.md#clear-and-simple-design A single promise defines the fixture's explicit scheduling yield.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts The delay is an authored observer scheduling allowance, not proof of native watcher completion or a fabricated product result.
- * @evidence contracts/common.md#meaningful-documentation The headline states one yield; callers must assert actual observed outcomes separately.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation This scheduling helper performs no native filesystem or process operation.
- * @evidence contracts/performance.md#efficient-algorithms One timer is queued per call with constant local work.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller needs its own scheduling transition; timer completion is not reused as watcher freshness proof.
- * @evidence contracts/performance.md#bound-retention-and-release-resources One timer is owned by the promise and completes before return; the helper retains no historical state or ongoing task.
- */
-export async function settleWatchEvents(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 20));
-}

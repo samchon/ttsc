@@ -162,37 +162,6 @@ export class WatchBuildObservation {
   }
 
   /**
-   * Await completed started cycles and a finite window with no additional
-   * start. A queued rerun restarts the observation; build duration has no
-   * ceiling.
-   *
-   * @evidence contracts/common.md#principled-implementation Success requires every observed start completed and no new start during the requested quiet interval. A new start resets that interval; actual error or close rejects.
-   * @evidence contracts/common.md#clear-and-simple-design A prior-start count and quiet timestamp describe one concrete settled boundary; existing waitFor owns the inspection lifecycle.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The quiet clock asserts a finite absence interval and never caps positive build duration.
-   * @evidence contracts/common.md#meaningful-documentation The member explains queued reruns, the finite interval and the absence of a build-duration ceiling.
-   * @evidence contracts/performance.md#efficient-algorithms Each inspection compares counters and timestamps in constant work, with one waitFor poll handle per call.
-   * @evidence contracts/performance.md#reuse-equivalent-work Settlement reads the shared original-session counters; a new start invalidates only this observation boundary.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Publication or actual terminal failure releases the poll handle; the native containing owner owns operator cancellation and process retirement.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation This operation observes JavaScript state; the caller owns native process and stream boundaries.
-   */
-  public waitForSettled(quiet = 2_000): Promise<void> {
-    let starts = this.starts;
-    let quietSince = Date.now();
-    return waitFor(
-      () => {
-        this.assertRunning();
-        if (this.starts !== starts) {
-          starts = this.starts;
-          quietSince = Date.now();
-        }
-        return this.builds >= starts && Date.now() - quietSince >= quiet;
-      },
-      `${this.label} did not settle`,
-      { check: () => this.assertRunning() },
-    );
-  }
-
-  /**
    * Assert no start or completion arrives during the specified idle interval.
    *
    * @evidence contracts/common.md#principled-implementation Snapshot counts fix the absence assertion; any new start/completion or actual terminal event rejects before the finite idle timer succeeds.
