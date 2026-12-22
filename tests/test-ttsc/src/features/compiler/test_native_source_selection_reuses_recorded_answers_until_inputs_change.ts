@@ -48,6 +48,8 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
     "compiler/go.mod": "module github.com/microsoft/TypeScript/tsc\n",
     "compiler/revision.go": "package revision\n",
     "contributor/rule.go": "package rule\n",
+    "host/go.mod": "module example.com/host\n",
+    "host/go.sum": "",
     "overlay/go.mod": "module example.com/overlay\n",
     "overlay/overlay.go": "package overlay\n",
     "plugin/cmd/empty/notes.txt": "no Go file\n",
@@ -232,11 +234,28 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
     );
   const direct = (readings?: NativeSourcePackages.SelectionReadings) =>
     own(local, tool, readings);
+  // A proposal takes its root manifests from the generic host, so they are
+  // inputs of its answer although they lie in no copied directory.
+  const generic = (readings?: NativeSourcePackages.SelectionReadings) =>
+    listed((store) =>
+      NativeSourcePackages.inspect({
+        source: tool,
+        pluginName: "tool",
+        env: local,
+        identities: store,
+        packages: [{ entry: "./cmd/tool" }],
+        proposal: true,
+        proposalHost: path.join(root, "host"),
+        readings,
+      }),
+    );
   for (const [input, file, select, early] of [
     ["module", main, direct, true],
     ["contributor", rule, host, true],
     ["overlay", path.join(overlay, "overlay.go"), host, false],
     ["settings", settings, direct, false],
+    ["host manifest", path.join(root, "host", "go.mod"), generic, false],
+    ["host checksums", path.join(root, "host", "go.sum"), generic, false],
   ] as [
     string,
     string,

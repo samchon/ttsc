@@ -123,7 +123,7 @@ export namespace NativeSourcePackages {
    * @evidence contracts/common.md#meaningful-documentation Native prose states this operation's authority and delegated boundaries; fields retain separate native comments.
    * @evidence contracts/portability.md#os-neutral-implementation Native copy/path and selected tool/environment owners preserve platform identity; contribution target containment is checked.
    * @evidence contracts/performance.md#efficient-algorithms Copies admitted host/contributor bytes and enumerates entries; workspace setup reads manifests and one list command skips dependencies.
-   * @evidence contracts/performance.md#reuse-equivalent-work All entries share one prepared context; optional readers are scoped to one load and the same selected tool/effective environment. A supplied record store answers an equal selection without copying or running Go, under the content identity of the module, contributors, overlays, proposal manifests, toolchain/environment digest, Go variables, entries and command; an answer is recorded only when the copies matched their keyed digests, no package reported an error and the overlays still held their digests after Go ran.
+   * @evidence contracts/performance.md#reuse-equivalent-work All entries share one prepared context; optional readers are scoped to one load and the same selected tool/effective environment. A supplied record store answers an equal selection without copying or running Go, under the content identity of the module, contributors, overlays, proposal manifests, toolchain/environment digest, Go variables, entries and command; an answer is recorded only when the copies matched their keyed digests, no package reported an error and the overlays and proposal manifests still held their digests after Go ran.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Finally releases owned scratch through retirement authority; unknown native closure defers removal and capture cleanup remains delegated.
    */
   export function inspect(opts: {
@@ -134,6 +134,12 @@ export namespace NativeSourcePackages {
     packages: readonly { entry: string; source?: string; name?: string }[];
     readers?: Map<string, SourcePluginWorkspace.GoModReader>;
     proposal?: boolean;
+
+    /**
+     * Source of the generic host whose root manifests a proposal takes; the
+     * installed utility host by default.
+     */
+    proposalHost?: string;
 
     /**
      * Record store under which an equal selection is answered without Go
@@ -161,6 +167,13 @@ export namespace NativeSourcePackages {
     if (path.isAbsolute(goBinary))
       PluginBuildEnvironmentWitness.add(launcherWitness, goBinary);
     GoEnvironmentReading.reportRecovery(launcherWitness, moduleRoot);
+    const hostModule =
+      opts.proposal === true
+        ? resolvePluginGoModule(
+            opts.proposalHost ?? genericHostSource(),
+            opts.pluginName,
+          ).moduleRoot
+        : undefined;
     // WARNING (#1721): never drop this lookup or narrow its identity. Without
     // it every warm launch and every unplugin generation copied the module
     // twice and ran `go list` twice (6 s+ on Windows) to rediscover an answer
@@ -171,6 +184,7 @@ export namespace NativeSourcePackages {
         : selectionIdentity(
             opts,
             moduleRoot,
+            hostModule,
             goBinary,
             env,
             opts.identities,
@@ -242,14 +256,10 @@ export namespace NativeSourcePackages {
       let copiesKeyed =
         identity === undefined ||
         pluginSourceDigest(scratch) === identity.module;
-      if (opts.proposal === true) {
+      if (hostModule !== undefined) {
         // Only root manifests change. Relative Go inputs retain the source
         // module layout, while its irrelevant graph/toolchain stays inactive.
-        const hostModule = resolvePluginGoModule(
-          genericHostSource(),
-          opts.pluginName,
-        ).moduleRoot;
-        for (const name of ["go.mod", "go.sum"]) {
+        for (const name of HOST_MANIFESTS) {
           const manifest = path.join(hostModule, name);
           const target = path.join(scratch, name);
           if (fs.existsSync(manifest)) fs.copyFileSync(manifest, target);
@@ -334,6 +344,8 @@ export namespace NativeSourcePackages {
         observed.every((input) => input.Error === undefined) &&
         JSON.stringify(overlayDigests(overlays, opts.identities)) ===
           JSON.stringify(selection.identity.overlays) &&
+        JSON.stringify(manifestDigests(hostModule)) ===
+          JSON.stringify(selection.identity.manifests) &&
         PluginBuildEnvironmentWitness.reusable(selection.witness) &&
         (useOrigin ||
           (workspace !== undefined &&
@@ -674,6 +686,9 @@ function genericHostSource(): string {
   return path.resolve(__dirname, "../../../..", "cmd/utility-host");
 }
 
+/** The root manifests a proposal takes from the generic host. */
+const HOST_MANIFESTS = ["go.mod", "go.sum"] as const;
+
 /** Answer family of package selections (`PluginLoadAnswers`). */
 const SELECTION_ANSWER = "go-package-selection";
 
@@ -704,6 +719,7 @@ interface ISelectionIdentity {
 function selectionIdentity(
   opts: Parameters<typeof NativeSourcePackages.inspect>[0],
   moduleRoot: string,
+  hostModule: string | undefined,
   goBinary: string,
   env: NodeJS.ProcessEnv,
   identities: PluginContentIdentities.Store,
@@ -750,10 +766,6 @@ function selectionIdentity(
       readings.environments?.set(resolvedRoot, environment);
       readings.witnesses?.set(resolvedRoot, witness);
     }
-    const host =
-      opts.proposal === true
-        ? resolvePluginGoModule(genericHostSource(), opts.pluginName).moduleRoot
-        : undefined;
     return {
       witness,
       identity: {
@@ -778,12 +790,7 @@ function selectionIdentity(
           .sort(([left], [right]) =>
             left < right ? -1 : left > right ? 1 : 0,
           ),
-        manifests:
-          host === undefined
-            ? null
-            : ["go.mod", "go.sum"].map((name) =>
-                fileDigest(path.join(host, name)),
-              ),
+        manifests: manifestDigests(hostModule),
         overlays: (readings.overlays ?? selectionOverlayDirs(env)).map(
           directory,
         ),
@@ -820,6 +827,15 @@ function selectionOverlayDirs(env: NodeJS.ProcessEnv): readonly string[] {
     SourcePluginWorkspace.findTtscOverlayDirs(),
     env,
   );
+}
+
+/** The digests of the manifests a proposal takes, or null for an actual one. */
+function manifestDigests(
+  hostModule: string | undefined,
+): (string | null)[] | null {
+  return hostModule === undefined
+    ? null
+    : HOST_MANIFESTS.map((name) => fileDigest(path.join(hostModule, name)));
 }
 
 /** A small manifest's content digest, or null when it does not exist. */
