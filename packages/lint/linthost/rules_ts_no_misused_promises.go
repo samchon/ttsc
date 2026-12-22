@@ -268,7 +268,7 @@ func noMisusedPromisesCheckConditional(ctx *Context, expression *shimast.Node, t
       return
     }
   }
-  if noMisusedPromisesIsAlwaysThenable(ctx.Checker, expression) {
+  if !yieldsPrimitive(expression) && noMisusedPromisesIsAlwaysThenable(ctx.Checker, expression) {
     ctx.Report(expression, "Expected a non-Promise value in a boolean conditional.")
   }
 }
@@ -341,9 +341,7 @@ func noMisusedPromisesCheckArguments(ctx *Context, node, predicateArgument *shim
   }
   var calleeParts []*shimchecker.Type
   for index, argument := range arguments {
-    // The type of the argument is known, while the parameters of every
-    // overload are not, so an argument that is no such function ends here.
-    if argument == predicateArgument || !noMisusedPromisesReturnsThenable(ctx.Checker, argument) {
+    if argument == predicateArgument || noMisusedPromisesCannotReturnThenable(ctx.Checker, argument) {
       continue
     }
     if calleeParts == nil {
@@ -371,7 +369,7 @@ func noMisusedPromisesCheckArguments(ctx *Context, node, predicateArgument *shim
     if !acceptsThenable && !acceptsVoid {
       classify(ctx.Checker.GetContextualTypeForArgumentAtIndex(node, index))
     }
-    if acceptsVoid && !acceptsThenable {
+    if acceptsVoid && !acceptsThenable && noMisusedPromisesReturnsThenable(ctx.Checker, argument) {
       ctx.Report(argument, "Promise returned in a function argument where a void return was expected.")
     }
   }
@@ -492,21 +490,23 @@ func noMisusedPromisesCheckProperty(ctx *Context, node *shimast.Node) {
       return
     }
   }
-  if !noMisusedPromisesReturnsThenable(ctx.Checker, value) {
+  if noMisusedPromisesCannotReturnThenable(ctx.Checker, value) {
     return
   }
   targetType := ctx.Checker.GetContextualTypeForObjectLiteralElement(node, 0)
-  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, value, targetType) {
+  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, value, targetType) &&
+    noMisusedPromisesReturnsThenable(ctx.Checker, value) {
     ctx.Report(value, "Promise-returning function provided to a property where a void return was expected.")
   }
 }
 
 func noMisusedPromisesCheckReturn(ctx *Context, node *shimast.Node) {
   value := node.Expression()
-  if value == nil || !noMisusedPromisesReturnsThenable(ctx.Checker, value) {
+  if value == nil || noMisusedPromisesCannotReturnThenable(ctx.Checker, value) {
     return
   }
-  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, value, ctx.Checker.GetContextualType(value, 0)) {
+  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, value, ctx.Checker.GetContextualType(value, 0)) &&
+    noMisusedPromisesReturnsThenable(ctx.Checker, value) {
     ctx.Report(value, "Promise-returning function returned where a void return was expected.")
   }
 }
@@ -517,10 +517,11 @@ func noMisusedPromisesCheckAttribute(ctx *Context, node *shimast.Node) {
     return
   }
   value := initializer.Expression()
-  if value == nil || !noMisusedPromisesReturnsThenable(ctx.Checker, value) {
+  if value == nil || noMisusedPromisesCannotReturnThenable(ctx.Checker, value) {
     return
   }
-  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, value, ctx.Checker.GetContextualTypeForJsxAttribute(node)) {
+  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, value, ctx.Checker.GetContextualTypeForJsxAttribute(node)) &&
+    noMisusedPromisesReturnsThenable(ctx.Checker, value) {
     ctx.Report(value, "Promise-returning function provided to an attribute where a void return was expected.")
   }
 }
@@ -573,6 +574,22 @@ func noMisusedPromisesHeritage(node *shimast.Node) []*shimast.Node {
     heritage = append(heritage, clause.AsHeritageClause().Types.Nodes...)
   }
   return heritage
+}
+
+// noMisusedPromisesCannotReturnThenable reports whether node is settled without
+// its flow type: its syntax makes no function, or it is a function itself, whose
+// type the checker keeps. The checker follows the flow of any other expression
+// again each time it is asked, so those wait until a place expects void.
+func noMisusedPromisesCannotReturnThenable(checker *shimchecker.Checker, node *shimast.Node) bool {
+  node = stripParens(node)
+  switch node.Kind {
+  case shimast.KindObjectLiteralExpression, shimast.KindArrayLiteralExpression, shimast.KindRegularExpressionLiteral:
+    return true
+  }
+  if isFunctionLikeKind(node) {
+    return !noMisusedPromisesReturnsThenable(checker, node)
+  }
+  return yieldsPrimitive(node)
 }
 
 func noMisusedPromisesReturnsThenable(checker *shimchecker.Checker, node *shimast.Node) bool {

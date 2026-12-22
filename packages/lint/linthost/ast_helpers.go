@@ -187,6 +187,30 @@ func stripParens(node *shimast.Node) *shimast.Node {
   return node
 }
 
+// yieldsPrimitive reports whether the syntax of an expression alone tells that
+// its value is a primitive, so no type is needed to know it is no object.
+func yieldsPrimitive(node *shimast.Node) bool {
+  node = stripParens(node)
+  switch node.Kind {
+  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral, shimast.KindTemplateExpression,
+    shimast.KindNumericLiteral, shimast.KindBigIntLiteral, shimast.KindTrueKeyword, shimast.KindFalseKeyword,
+    shimast.KindNullKeyword, shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression,
+    shimast.KindTypeOfExpression, shimast.KindVoidExpression, shimast.KindDeleteExpression:
+    return true
+  case shimast.KindBinaryExpression:
+    operator := node.AsBinaryExpression().OperatorToken.Kind
+    switch operator {
+    case shimast.KindInKeyword, shimast.KindInstanceOfKeyword, shimast.KindPlusToken, shimast.KindMinusToken,
+      shimast.KindAsteriskToken, shimast.KindAsteriskAsteriskToken, shimast.KindSlashToken, shimast.KindPercentToken,
+      shimast.KindAmpersandToken, shimast.KindBarToken, shimast.KindCaretToken, shimast.KindLessThanLessThanToken,
+      shimast.KindGreaterThanGreaterThanToken, shimast.KindGreaterThanGreaterThanGreaterThanToken:
+      return true
+    }
+    return isComparisonOperator(operator)
+  }
+  return false
+}
+
 // sameReferenceExpression reports whether two expressions denote the same
 // repeatable runtime reference. Parentheses and TypeScript's type-only
 // expression wrappers are transparent; identifiers, primitive literals,
