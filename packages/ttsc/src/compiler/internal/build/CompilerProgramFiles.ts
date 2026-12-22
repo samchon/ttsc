@@ -124,8 +124,12 @@ export namespace CompilerProgramFiles {
    * whichever of them answered, or it reads the difference as a topology change
    * and tries to watch a name no filesystem holds.
    *
+   * A resident host's transport returns the same array while the Program keeps
+   * its files, so the last answer for an array is kept as long as the array is,
+   * and stands while the library directory is the same (samchon/ttsc#2801).
+   *
    * @param files The host's Program files: native paths and bundled library
-   *   names.
+   *   names. The caller must not change the array afterwards.
    * @param compilerBinary The selected compiler executable, whose directory
    *   holds its default libraries.
    * @returns The files with every bundled library replaced by the compiler's
@@ -136,15 +140,23 @@ export namespace CompilerProgramFiles {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A bundled library the compiler lacks withdraws the report instead of passing an unwatchable name on.
    * @evidence contracts/common.md#meaningful-documentation The parameters, both spellings and the withdrawn result are described.
    * @evidence contracts/portability.md#os-neutral-implementation node:path joins the library name under the compiler's native directory.
-   * @evidence contracts/performance.md#efficient-algorithms Linear in the files; only bundled libraries cost an existence check.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A pure function of its input and the compiler's directory.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Call-local arrays only.
+   * @evidence contracts/performance.md#efficient-algorithms Linear in the files, with an existence check per bundled library; a list translated before costs one directory stat.
+   * @evidence contracts/performance.md#reuse-equivalent-work One list is translated once for one state of one compiler directory; another list, a replaced compiler and a withdrawn report are translated again.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources A weak map holds one answer per list and drops it with the list.
    */
   export function fromHost(
     files: readonly string[],
     compilerBinary: string,
-  ): string[] | undefined {
+  ): readonly string[] | undefined {
     const libraries = path.dirname(compilerBinary);
+    // Adding or removing a library changes its directory.
+    const directory = fs.statSync(libraries, {
+      bigint: true,
+      throwIfNoEntry: false,
+    });
+    const state = `${libraries}\0${directory?.ino}\0${directory?.mtimeNs}`;
+    const last = translated.get(files);
+    if (last?.state === state) return last.files;
     const resolved: string[] = [];
     for (const file of files) {
       if (!file.startsWith(BUNDLED_LIBRARY_PREFIX)) {
@@ -158,9 +170,16 @@ export namespace CompilerProgramFiles {
       if (!fs.existsSync(library)) return undefined;
       resolved.push(library);
     }
+    translated.set(files, { files: resolved, state });
     return resolved;
   }
 }
+
+/** The last translation of each list that is still held somewhere. */
+const translated = new WeakMap<
+  readonly string[],
+  { files: readonly string[]; state: string }
+>();
 
 /** How a Go host names a default library it read from its bundle. */
 const BUNDLED_LIBRARY_PREFIX = "bundled:///libs/";

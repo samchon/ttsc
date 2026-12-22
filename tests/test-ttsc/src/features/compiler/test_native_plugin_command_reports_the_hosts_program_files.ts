@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
 import { BuildTiming } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildTiming";
+import { CompilerProgramFiles } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerProgramFiles";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -23,7 +24,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * 1. Require the request: the binary, arguments, directory and variables, with
  *    none of the private values its caller inherited.
  * 2. Give each membership a host can write: files, bundled libraries the compiler
- *    has or lacks, nothing, and no report at all.
+ *    has or lacks, nothing, and no report at all. Ask for one list twice, for
+ *    another compiler, and after the compiler lost the library.
  * 3. End the host in each way: a failing exit, a signal, a failed start and a
  *    receipt of its own, another process and a broken one.
  * 4. Make every system temp a project: the report lies in the project's private
@@ -218,6 +220,20 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
       assert.equal(result.status, 0);
       assert.deepEqual(result.programFiles, expected);
     });
+
+  // A resident host's list that did not change is translated once, until the
+  // compiler beside its libraries is another one (samchon/ttsc#2801).
+  const listed = ["bundled:///libs/lib.es5.d.ts", source];
+  const translated = CompilerProgramFiles.fromHost(listed, compiler);
+  assert.deepEqual(translated, [library, source]);
+  assert.equal(CompilerProgramFiles.fromHost(listed, compiler), translated);
+  const other = path.join(root, "other", "tsc");
+  fs.mkdirSync(path.dirname(other));
+  assert.equal(CompilerProgramFiles.fromHost(listed, other), undefined);
+  fs.rmSync(library);
+  // A coarse clock could give the directory the time it already had.
+  fs.utimesSync(path.dirname(library), 1, 1);
+  assert.equal(CompilerProgramFiles.fromHost(listed, compiler), undefined);
 
   // 3. How the host ended.
   const failed = run(() => ({
