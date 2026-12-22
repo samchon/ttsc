@@ -97,13 +97,16 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
 
   // 1. The program's request, and which runs compile.
   let code = "";
-  const turns = async (count: number): Promise<void> => {
-    for (; count > 0; count--)
-      await new Promise((resolve) => setImmediate(resolve));
-  };
+  const store = at(".cache/runtime-builds");
+  // The first program runs until its build is stored, however long the reads of
+  // its outputs take. The builds of step 3 start from that build.
   const first = new AuthoredLauncherSystem(async (request) => {
     code = loaded(request);
-    await turns(50);
+    while (
+      !fs.existsSync(store) ||
+      !fs.readdirSync(store).some((name) => /^[0-9a-f]{64}\.json$/.test(name))
+    )
+      await new Promise((resolve) => setImmediate(resolve));
     return { code: 0 };
   });
   const expected = edit();

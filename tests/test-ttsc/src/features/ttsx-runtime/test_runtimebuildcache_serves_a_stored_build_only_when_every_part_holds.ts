@@ -134,6 +134,15 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
       ...entry,
       result: { ...entry.result, ...change },
     });
+  // Its outputs are named below the same folder, so only the folder is wrong.
+  const relative = (entry: Entry): object => ({
+    ...withResult({
+      emittedSources: {
+        [path.join("emit", "main.js")]: [path.join(root, "main.ts")],
+      },
+    })(entry),
+    emitDir: "emit",
+  });
 
   // 2. The record and its bundle.
   const document = "miss document-validation-failed";
@@ -177,11 +186,7 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
       () => forge((entry) => ({ ...entry, emitDir: undefined })),
       document,
     ],
-    [
-      "a relative output folder",
-      () => forge((entry) => ({ ...entry, emitDir: "emit" })),
-      document,
-    ],
+    ["a relative output folder", () => forge(relative), document],
     ["a failed build", () => forge(withResult({ status: 1 })), document],
     [
       "a failed check with outputs",
@@ -234,7 +239,7 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
     ["another format", job((entry) => ({ ...entry, format: "other" }))],
     ["another request", job((entry) => ({ ...entry, identity: "other" }))],
     ["no output folder", job((entry) => ({ ...entry, emitDir: undefined }))],
-    ["a relative folder", job((entry) => ({ ...entry, emitDir: "emit" }))],
+    ["a relative folder", job(relative)],
     ["a failed build", job(withResult({ status: 1 }))],
     [
       "an output outside its folder",
