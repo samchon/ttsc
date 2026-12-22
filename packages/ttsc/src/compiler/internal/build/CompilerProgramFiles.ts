@@ -22,8 +22,8 @@ const DIAGNOSTIC_POSITION = /\(\d+,\d+\): /;
  * @evidence contracts/common.md#meaningful-documentation Native prose states the printed shape, why diagnostic lines cannot match it, and why a host names libraries differently.
  * @evidence contracts/portability.md#os-neutral-implementation path.isAbsolute, path.resolve and path.join interpret the compiler's spelling natively, turning forward slashes into the platform separator on Windows.
  * @evidence contracts/performance.md#efficient-algorithms One pass over the output lines or reported files; storage follows their size.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work Pure functions of one run's text or report share nothing across runs.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returned arrays and text transfer to the caller; nothing is retained.
+ * @evidence contracts/performance.md#reuse-equivalent-work A list that a resident host keeps is translated once; the text of one run is read once by its own caller.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Only the translation of a list is kept, and it leaves with that list.
  */
 export namespace CompilerProgramFiles {
   /**
