@@ -4,6 +4,10 @@
  * The event loop may deliver the callback later. Pass null after it fires and
  * cancel the pending timer on shutdown.
  *
+ * @param pending The timer of the batch, or null when none waits.
+ * @param start What starts the build.
+ * @param elapsed Milliseconds the batch already waited during a build.
+ * @param delay The timer to start, `setTimeout` of Node by default.
  * @evidence contracts/common.md#principled-implementation The first request fixes the deadline. The caller supplies elapsed milliseconds after an active build. Later edits join the pending timer.
  * @evidence contracts/common.md#clear-and-simple-design The launcher owns the handle for cancellation and idle checks and supplies the same start callback throughout the session.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts All root and delegated requests use the same CLI interval.
@@ -17,6 +21,10 @@ export function scheduleWatchBuild(
   pending: NodeJS.Timeout | null,
   start: () => void,
   elapsed = 0,
+  delay: (
+    start: () => void,
+    milliseconds: number,
+  ) => NodeJS.Timeout = setTimeout,
 ): NodeJS.Timeout {
-  return pending ?? setTimeout(start, Math.max(0, 60 - elapsed));
+  return pending ?? delay(start, Math.max(0, 60 - elapsed));
 }
