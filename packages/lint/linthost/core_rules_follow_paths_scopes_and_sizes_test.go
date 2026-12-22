@@ -42,7 +42,7 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"consistent-return", "function F() { if (a) return b; return; }", []string{"function F() { if (a) return b; return; }"}},
     {"consistent-return", "class A { F() { if (a) return b; } }", []string{"F() { if (a) return b; }"}},
     {"consistent-return", "(function () { if (a) return b; });", []string{"function () { if (a) return b; }"}},
-    {"consistent-return", "function f() { try { return b(); } catch { a(); } }",[]string{"function f() { try { return b(); } catch { a(); } }"}},
+    {"consistent-return", "function f() { try { return b(); } catch { a(); } }", []string{"function f() { try { return b(); } catch { a(); } }"}},
 
     {"getter-return", "class A { get b() { outer: for (const a of c) { for (;;) { continue outer; } } return 1; } }", nil},
     {"getter-return", "class A { get b() { a: { if (c) break a; return 1; } return 2; } }", nil},
