@@ -36,7 +36,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification The production emit phase runs the installed TypeScript-Go compiler over a real project; whether its type error is reported shows whether the compiler checked.
  * @evidence contracts/testing.md#independent-expectations The fixture's type error, TS2322, is fixed by the source; the acknowledgement decides whether a complete check already stood for the Program, so the expected outcome follows from the check host's contract.
  * @evidence contracts/testing.md#distinguishing-cases An acknowledged versus an unacknowledged passed report separates an emit without a check from one with it, on the ordinary lane and the runtime snapshot lane; a passed check, a skipped diagnostics check, a user override, a terminal request, a no-emit pass and the native host payload separate where the flag appears. A syntax error is still the emit's own failure.
- * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and runs the installed compiler synchronously; a local check executable rejects the dependency before emit. The remaining cases supply a passed check directly.
+ * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and runs the installed compiler synchronously; a local check executable rejects the dependency before emit. The remaining cases supply a passed check directly. The snapshot lane takes its compiler host from the run's shared plugin cache.
  */
 export function test_emit_after_a_passed_check_skips_the_compilers_second_check(): void {
   const root = TestProject.physicalPath(
@@ -185,8 +185,9 @@ export function test_emit_after_a_passed_check_skips_the_compilers_second_check(
       ...execution,
       tsgo: resolveTsgo({ cwd: process.cwd() }),
     };
-    assert.ok(
-      BuildExecution.isProjectCompiler(root, installed.tsgo, undefined),
+    assert.notEqual(
+      installed.tsgo.packageJson,
+      "",
       "the snapshot lane is reached",
     );
     const snapshotJs = path.join(root, "dist", "main.js");
@@ -194,6 +195,7 @@ export function test_emit_after_a_passed_check_skips_the_compilers_second_check(
       fs.rmSync(path.join(root, "dist"), { force: true, recursive: true });
       return BuildExecution.runPreparedEmitPhase(
         {
+          cacheDir: TestProject.sharedPluginCache(),
           cwd: root,
           emit: true,
           forceEmitProvenance: true,
@@ -235,6 +237,13 @@ export function test_emit_after_a_passed_check_skips_the_compilers_second_check(
       syntax.status,
       0,
       "a syntax error still fails a snapshot emit that skipped the semantic check",
+    );
+    // Linking the compiler host dominates this case, so it uses the run's host
+    // instead of one cached below its own project (#2226).
+    assert.equal(
+      fs.existsSync(path.join(root, "node_modules")),
+      false,
+      "the snapshot lane links no private compiler host",
     );
   } finally {
     fs.rmSync(root, { force: true, recursive: true });

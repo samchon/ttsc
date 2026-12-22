@@ -35,7 +35,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification Exercises production TsgoArguments.createNativeBuildTsgoArgs, runtimeCompilerArgs and BuildExecution.runPreparedEmitPhase through the real native snapshot emit pipeline on an owned temporary TypeScript project.
  * @evidence contracts/testing.md#independent-expectations Authored argv order, exit statuses (0 and 2), emitted `./dep.js` specifier text and the compiler's `TS5096` diagnostic text are checked directly against the TypeScript option contract.
  * @evidence contracts/testing.md#distinguishing-cases Contrasts emit vs no-emit, configured vs CLI-forwarded `allowImportingTsExtensions`, default automatic rewrite vs explicit `--rewriteRelativeImportExtensions false`, and passing snapshot emit vs failing snapshot diagnostics.
- * @evidence contracts/testing.md#execution-ownership Every temporary project, cache and private emit directory is created under os.tmpdir() and removed in finally; node_modules links are unlinked before recursive removal.
+ * @evidence contracts/testing.md#execution-ownership Every temporary project and private emit directory is created under os.tmpdir() and removed in finally; node_modules links are unlinked before recursive removal. The compiler host comes from the run's shared plugin cache.
  */
 export function test_native_build_rewrites_ts_extensions_and_reports_snapshot_diagnostics(): void {
   const root = fs.realpathSync.native(
@@ -175,6 +175,7 @@ export function test_native_build_rewrites_ts_extensions_and_reports_snapshot_di
     fs.mkdirSync(passOutDir, { recursive: true });
     const passed = BuildExecution.runPreparedEmitPhase(
       {
+        cacheDir: TestProject.sharedPluginCache(),
         cwd: project,
         tsconfig: path.join(project, "tsconfig.json"),
         emit: true,
@@ -210,6 +211,7 @@ export function test_native_build_rewrites_ts_extensions_and_reports_snapshot_di
     fs.mkdirSync(failOutDir, { recursive: true });
     const failed = BuildExecution.runPreparedEmitPhase(
       {
+        cacheDir: TestProject.sharedPluginCache(),
         cwd: project,
         tsconfig: path.join(project, "tsconfig.json"),
         emit: true,
@@ -235,6 +237,9 @@ export function test_native_build_rewrites_ts_extensions_and_reports_snapshot_di
       /TS5096/,
       `expected snapshot build failure to surface TS5096 in stderr, got stderr=${JSON.stringify(failed.stderr)} stdout=${JSON.stringify(failed.stdout)}`,
     );
+    // Linking the compiler host dominates this case, so it uses the run's host
+    // instead of one cached below its own project (#2226).
+    assert.deepEqual(fs.readdirSync(path.dirname(tsLink)), ["typescript"]);
   } finally {
     if (linked) {
       if (process.platform === "win32") fs.rmdirSync(tsLink);
