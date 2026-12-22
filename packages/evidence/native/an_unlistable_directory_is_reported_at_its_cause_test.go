@@ -146,7 +146,7 @@ func TestAnUnlistableDirectoryIsReportedAtItsCause(t *testing.T) {
       resolveGraphBases(root, &config)
       addresses, failed, reported := configuredPrismaAddressesWithHealth(config)
       if len(reported) != expected || countProblemsContaining(reported, scenario.want) != expected || len(failed) != expected || len(addresses) != 1-expected {
-        t.Errorf("refused=%v %s: %d addresses, %d failed bases, problems %q, want %q", denied, scenario.refused, len(addresses), len(failed), reported, scenario.want)
+        t.Errorf("refused=%v %s: %d addresses, %d failed bases, problems %+v, want %q", denied, scenario.refused, len(addresses), len(failed), reported, scenario.want)
       }
     }
   }
