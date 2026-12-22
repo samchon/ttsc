@@ -74,10 +74,7 @@ function rank(pairs: number): {
         declaration("method", `run${index}`, 4 + index, "UnrelatedOwner"),
       ]).flat(),
     ],
-    [
-      { from: service.id, to: cancel.id, kind: "contains" },
-      { from: cancel.id, to: charge.id, kind: "calls" },
-    ],
+    [{ from: cancel.id, to: charge.id, kind: "calls" }],
   );
 
   let splits = 0;

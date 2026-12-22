@@ -242,10 +242,7 @@ function metadataOf(dump: TtscGraphReadonly<ITtscGraphDump>): string {
 }
 
 /** Synthesize one file's facts and index them by the rows they come from. */
-function component(input: {
-  nodes: RawNode[];
-  edges: RawEdge[];
-}): Component {
+function component(input: { nodes: RawNode[]; edges: RawEdge[] }): Component {
   const projected = TtscGraphProjection.full(input);
   const count = input.nodes.filter((node) => node.kind !== "module").length;
   return {

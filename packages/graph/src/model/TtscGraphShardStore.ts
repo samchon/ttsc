@@ -267,8 +267,9 @@ export class TtscGraphShardStore {
   /**
    * Validate the facts of the touched shards and the index changes they make.
    *
-   * Nothing is committed here. An owner of undefined marks a node the generation
-   * loses, and a reference count is the change to the committed one.
+   * Nothing is committed here. An owner of undefined marks a node the
+   * generation loses, and a reference count is the change to the committed
+   * one.
    */
   private stageOwnership(
     removed: readonly Shard[],

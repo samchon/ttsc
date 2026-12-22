@@ -178,9 +178,10 @@ export class TtscGraphMemory {
    * model owns new index maps and a new source reader; unchanged facts and
    * ordered index buckets may be shared with the previous immutable model.
    *
-   * With the store's delta from the generation previous was built from, only the
-   * facts of the touched files and the index buckets they belong to are built.
-   * Without one, or with a delta from another generation, every fact is compared.
+   * With the store's delta from the generation previous was built from, only
+   * the facts of the touched files and the index buckets they belong to are
+   * built. Without one, or with a delta from another generation, every fact is
+   * compared.
    *
    * @evidence contracts/common.md#principled-implementation Validated frozen fact identity and complete projection dependencies qualify component reuse; construction never mutates the preceding model.
    * @evidence contracts/common.md#clear-and-simple-design The projection owner handles synthesis components and this model owns ordered query indexes and source authority.
@@ -201,8 +202,7 @@ export class TtscGraphMemory {
         ? TtscGraphProjection.advance(dump, previous.projection, delta)
         : undefined;
     const projection =
-      advance?.state ??
-      TtscGraphProjection.create(dump, previous?.projection);
+      advance?.state ?? TtscGraphProjection.create(dump, previous?.projection);
     return new TtscGraphMemory(
       dump.project,
       projection.nodes,

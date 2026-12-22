@@ -10,17 +10,18 @@ import {
  * Verifies resolver ranking: every handle form ranks all of its candidates
  * before the limit cuts them.
  *
- * Each form collects its candidates on its own, and each once cut them to twelve
- * before the score ran, so compiler visitation order could hide the strongest
- * match. The limit bounds the answer, not the search, and equal scores need an
- * order of their own because the input order is only the visitation order.
+ * Each form collects its candidates on its own, and each once cut them to
+ * twelve before the score ran, so compiler visitation order could hide the
+ * strongest match. The limit bounds the answer, not the search, and equal
+ * scores need an order of their own because the input order is only the
+ * visitation order.
  *
  * 1. For each handle form, build thirteen candidates whose only exported
  *    declaration has the last identity, visited last and visited first.
- * 2. Resolve the form with the default limit, zero, small, exact and oversized ones,
- *    on both sides of the size where ranking sorts instead of inserting.
- * 3. Require the exported declaration first, then the others by ascending identity,
- *    cut to the limit.
+ * 2. Resolve the form with the default limit, zero, small, exact and oversized
+ *    ones, on both sides of the size where ranking sorts instead of inserting.
+ * 3. Require the exported declaration first, then the others by ascending
+ *    identity, cut to the limit.
  *
  * @evidence contracts/testing.md#behavioral-verification resolveGraphHandle over real memory indexes must return, for an exact name, a file-qualified name, a dotted suffix, a value-receiver member and a stale id, the exported declaration followed by the others in ascending identity order, cut to twelve by default and to each requested limit, whichever end of the input it is visited from.
  * @evidence contracts/testing.md#independent-expectations The exported flag is the only ranking difference, so publication policy names the winner; the remaining order is the authored numbering of the identities and the lengths are literals. No resolver index or score is consulted.

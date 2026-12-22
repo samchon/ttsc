@@ -16,9 +16,9 @@ import { sessionTransaction } from "./internal/sessionTransactions";
  *
  * A peer that sent an unreadable line, a response contradicting its own mode or
  * a transaction the shard store refuses cannot be trusted again, and one whose
- * request was aborted may still answer it. Its successor starts at sequence one,
- * so nothing the old peer committed may remain. A sidecar-reported error is a
- * valid answer to one request, so it fails that request only.
+ * request was aborted may still answer it. Its successor starts at sequence
+ * one, so nothing the old peer committed may remain. A sidecar-reported error
+ * is a valid answer to one request, so it fails that request only.
  *
  * 1. For each failure, admit a request on a fresh session and break it: seven
  *    contradicting envelopes, three refused transactions, a refused delta on a

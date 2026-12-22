@@ -332,7 +332,9 @@ function isInternalish(node: ITtscGraphNode): boolean {
     name.startsWith("_") ||
     name.includes("._") ||
     (name.toLowerCase().includes("internal") &&
-      subwords(name).some((word) => word === "internal" || word === "internals"))
+      subwords(name).some(
+        (word) => word === "internal" || word === "internals",
+      ))
   );
 }
 

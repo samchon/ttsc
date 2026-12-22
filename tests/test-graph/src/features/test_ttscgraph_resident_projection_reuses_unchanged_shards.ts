@@ -17,8 +17,9 @@ import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structur
  *    inspect retained identities.
  * 3. Mutate public DTOs and caller inputs, then apply an empty delta without
  *    changing old models.
- * 4. Advance one model through edits, additions, deletions and metadata changes, and
- *    compare it after each step with a cold store that received only the result.
+ * 4. Advance one model through edits, additions, deletions and metadata changes,
+ *    and compare it after each step with a cold store that received only the
+ *    result.
  * 5. Count the comparisons and map writes of a one-shard delta while the relations
  *    of the other 200 shards grow (samchon/ttsc#2217).
  * 6. Project a large declaration population without expanding its relations into

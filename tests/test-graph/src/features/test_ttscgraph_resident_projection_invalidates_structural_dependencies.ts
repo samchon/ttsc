@@ -15,8 +15,8 @@ import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structur
  *    source.
  * 2. Change merged owner ambiguity and artifact containment, then remove an
  *    export; compare full projection.
- * 3. Delete/rename sources, then change only the build universe, which no component
- *    is synthesized from, and require the unrelated facts to stay.
+ * 3. Delete/rename sources, then change only the build universe, which no
+ *    component is synthesized from, and require the unrelated facts to stay.
  *
  * @evidence contracts/testing.md#behavioral-verification Real component synthesis preserves the initial module export anchor and changes property refinement, exact dotted owner containment, artifact parents and export deletion while complete nodes/edges/indexes equal fresh full construction.
  * @evidence contracts/testing.md#independent-expectations Literal owner IDs, file containment after ambiguous handles, module-to-file export anchor, artifact parent and deleted-node absence define expected answers independently of reuse.
