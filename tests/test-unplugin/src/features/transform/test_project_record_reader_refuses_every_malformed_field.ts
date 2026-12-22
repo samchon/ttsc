@@ -144,6 +144,7 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
     "inputs.host.state": dictionary,
     recoveryTree: dictionary,
     routed: list,
+    told: [false, 1, null],
     workspaceReplayRequired: [false, 1, null],
     [`${P}.directoryExclusionOrigins`]: dictionary,
     [`${P}.directoryExclusionOrigins.declarationDir`]: text,
@@ -191,7 +192,6 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
     "recoveryTree.file": [...text, "compiler"],
     root: text,
     signal: ["1", null, true],
-    told: [false, 1, null],
     tsconfig: text,
   };
 

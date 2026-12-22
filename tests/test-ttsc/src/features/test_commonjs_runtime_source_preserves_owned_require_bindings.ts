@@ -136,16 +136,18 @@ export function test_commonjs_runtime_source_preserves_owned_require_bindings():
       code: "ERR_INVALID_ARG_VALUE",
     });
     // The runtime's hooks answer the same request with a served module, whose
-    // namespace a program must not get in place of the API.
-    const served = CommonJsRuntimeSource.moduleSource();
+    // namespace a program must not get in place of the API. The address names no
+    // extension, for which the unit loader would read a file.
+    const { source } = CommonJsRuntimeSource.moduleSource();
+    const served = "ttsc:served-module";
     const hooks = registerHooks({
       resolve: (specifier, context, next) =>
         specifier === "module"
-          ? { shortCircuit: true, url: served.url }
+          ? { shortCircuit: true, url: served }
           : next(specifier, context),
       load: (address, context, next) =>
-        address === served.url
-          ? { shortCircuit: true, format: "module", source: served.source }
+        address === served
+          ? { shortCircuit: true, format: "module", source }
           : next(address, context),
     });
     try {
@@ -153,7 +155,7 @@ export function test_commonjs_runtime_source_preserves_owned_require_bindings():
       assert.equal(owned("module"), api);
     } finally {
       hooks.deregister();
-      delete native.cache[served.url];
+      delete native.cache[served];
     }
   } catch (cause) {
     failures.push(

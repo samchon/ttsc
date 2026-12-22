@@ -181,17 +181,29 @@ export const under = COMPILED_UNDER;
     type: "module",
     exports: "./index.ts",
   });
-  // Its own option would withhold its output for the type it cannot find.
   write("node_modules/owned/tsconfig.json", {
-    compilerOptions: {
-      module: "nodenext",
-      noEmitOnError: true,
-      target: "es2020",
-    },
+    compilerOptions: { module: "nodenext", target: "es2020" },
   });
   write(
     "node_modules/owned/index.ts",
-    'import type { Absent } from "absent";\nexport const owned: number = "text";\nexport const under = COMPILED_UNDER;\n',
+    'export const owned: number = "text";\nexport const under = COMPILED_UNDER;\n',
+  );
+  // Its own option would withhold its output for the type it cannot find.
+  write("node_modules/broken/package.json", {
+    name: "broken",
+    type: "module",
+    exports: "./index.ts",
+  });
+  write("node_modules/broken/tsconfig.json", {
+    compilerOptions: {
+      module: "nodenext",
+      noEmitOnError: true,
+      target: "es2016",
+    },
+  });
+  write(
+    "node_modules/broken/index.ts",
+    'import type { Absent } from "absent";\nexport const broken = "text";\nexport const under = COMPILED_UNDER;\n',
   );
   // Its own project does not select it, so it is compiled alone.
   write("node_modules/aside/package.json", {
@@ -310,6 +322,7 @@ export const line = Number(frame[2]);
     ["shared"],
     ["raw"],
     ["owned"],
+    ["broken"],
     ["aside"],
     ["loose"],
     ["bare"],
@@ -371,6 +384,7 @@ export const line = Number(frame[2]);
     ["shared", { shared: 1, under: ["es2021", null] }],
     ["raw", { raw: "text", under: ["es2022", null] }],
     ["owned", { owned: "text", under: ["es2020", null] }],
+    ["broken", { broken: "text", under: ["es2016", null] }],
     ["aside", { aside: "text", under: ["es2017", null] }],
     ["loose", { loose: "one" }],
     ["bare", { bare: 3 }],
