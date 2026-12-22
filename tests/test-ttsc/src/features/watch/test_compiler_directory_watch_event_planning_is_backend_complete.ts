@@ -27,6 +27,8 @@ import { planCompilerDirectoryWatchEvent } from "../../../../../packages/ttsc/sr
  *    file only when its times do not precede the listing's start (#2015,
  *    #2018), and for a Linux directory. On macOS, whose FSEvents stream can
  *    report a copy as change, and on other platforms, keep the name rules.
+ * 5. Create a directory: what it holds decides between a refresh and watching it,
+ *    except below `@types` and where members lie, which nobody looks into.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual directory-event planner for named content changes, replacements and unnamed notifications, checking exact change and refresh plans.
  * @evidence contracts/testing.md#independent-expectations Literal arrays and booleans specify event policy independently of the planner; supplied membership, existence and virtual identity describe the input authority only.
@@ -349,11 +351,39 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
       "a removed directory holding members drops them",
     );
     const isEmpty = (location: string) => location === empty;
-    assert.equal(
-      plan({ changed: empty, isDirectory: isEmpty }),
-      false,
-      "a recursive backend reports a directory's entries itself",
-    );
+    for (const platform of ["win32", "darwin"] as const)
+      assert.equal(
+        plan({ changed: empty, isDirectory: isEmpty, platform }),
+        false,
+        `${platform}: a recursive backend reports a directory's entries itself`,
+      );
+    // What a created directory holds decides, unless a name or a member does.
+    const typed = path.join(root, "node_modules", "@types", "dep");
+    for (const [created, holds, expected] of [
+      [empty, false, { changes: [], observe: [empty], refresh: false }],
+      [empty, true, { changes: [], refresh: true }],
+      [typed, undefined, { changes: [], refresh: true }],
+      [directory, undefined, { changes: [], refresh: true }],
+    ] as const)
+      assert.deepEqual(
+        planCompilerDirectoryWatchEvent({
+          changed: created,
+          event: "rename",
+          exists: () => true,
+          identities,
+          inspectDirectory: (inspected, extensions) => {
+            assert.ok(holds !== undefined, `${created} is not looked into`);
+            assert.equal(inspected, created);
+            assert.deepEqual([...extensions].sort(), [".json", ".ts"]);
+            return { directories: [created], holds };
+          },
+          isDirectory: (location) => location === created,
+          location: root,
+          platform: "linux",
+          trackedFiles,
+        }),
+        expected,
+      );
     assert.equal(
       plan({ changed: empty, isDirectory: isEmpty, event: "rename" }),
       true,
