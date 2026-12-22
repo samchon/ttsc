@@ -18,7 +18,7 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  *    Git that cannot answer.
  *
  * @evidence contracts/testing.md#behavioral-verification The real selection runs on real folders and links of an owned checkout; the case answers for Git.
- * @evidence contracts/testing.md#independent-expectations Git documents `check-ignore --quiet` as exit 0 for an ignored path, 1 for another and 128 for a fatal error, and GIT_CEILING_DIRECTORIES as a list of absolute folders with forward slashes.
+ * @evidence contracts/testing.md#independent-expectations Git documents `check-ignore --quiet` as exit 0 for an ignored path, 1 for another and 128 for a fatal error, gitignore a pattern with a trailing slash as one that matches folders only, and GIT_CEILING_DIRECTORIES as a list of absolute folders with forward slashes.
  * @evidence contracts/testing.md#distinguishing-cases An ignored folder keeps its place, while the checkout itself, a tracked folder, a missing one, a file, a path below a file and a link out of the checkout do not. An absent, an empty, a foreign and a repeated ceiling differ.
  * @evidence contracts/testing.md#execution-ownership An in-process unit; TestProject owns the folders and no Git runs.
  */
@@ -47,7 +47,9 @@ export function test_testproject_binds_an_ignored_temporary_parent(): void {
     ceiling?: string,
     checkout = root,
     answer = (relative: string): Answer => ({
-      status: relative.split(path.sep)[0] === ".cache" ? 0 : 1,
+      // The rule is `.cache/`, which matches a folder only. Git takes a name
+      // without a file for no folder unless it ends with a slash.
+      status: /^\.cache[\\/]/.test(relative) ? 0 : 1,
     }),
   ) => {
     const asked: string[] = [];
@@ -75,13 +77,13 @@ export function test_testproject_binds_an_ignored_temporary_parent(): void {
   const posix = (location: string): string =>
     location.split(path.sep).join("/");
 
-  const own = path.join(".cache", "actual");
-  const replacing = [".cache", ".cache", ".cache"];
+  const own = path.join(".cache", "actual") + "/";
+  const replacing = [".cache/", ".cache/", ".cache/"];
   const ledger = new TestFailureLedger();
   for (const [inherited, selected, asked] of [
     [actual, actual, [own]],
     [alias, actual, [own]],
-    [path.join(root, "tests"), fallback, ["tests", ...replacing]],
+    [path.join(root, "tests"), fallback, ["tests/", ...replacing]],
     // Git is never asked about a path that is not below the checkout.
     [root, fallback, replacing],
     [parent, fallback, replacing],

@@ -147,9 +147,11 @@ export namespace TestProject {
         relative.startsWith(".." + path.sep)
       )
         return false;
+      // A fresh checkout has no cache folder yet, and Git matches a rule for
+      // folders against a missing path only when the path ends with a slash.
       const result = checkout.git(
         "git",
-        ["check-ignore", "--quiet", "--", relative],
+        ["check-ignore", "--quiet", "--", relative + "/"],
         {
           cwd: workspace,
           encoding: "utf8",
