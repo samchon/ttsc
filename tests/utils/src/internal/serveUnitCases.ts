@@ -34,9 +34,10 @@ export async function serveUnitCases(host: IHost): Promise<boolean> {
     while (bytes.length) bytes = bytes.subarray(host.write(bytes));
   };
   const receive = createReceiver(host);
+  // Every case starts with the environment the worker started with.
+  const environment = { ...state.env };
   for (let file = receive(); file !== undefined; file = receive()) {
     send({ type: "entered" });
-    const environment = { ...state.env };
     const directory = state.cwd();
     const { results, abandoned } = await runFile(host, file);
     // A rejection nobody handled ends the process here, inside its own case.
@@ -183,10 +184,12 @@ function restore(
   environment: NodeJS.ProcessEnv,
   directory: string,
 ): void {
-  for (const name of Object.keys(state.env))
+  // Each read asks the system, so the names are read once and compared here.
+  const left = { ...state.env };
+  for (const name of Object.keys(left))
     if (!(name in environment)) delete state.env[name];
   for (const [name, value] of Object.entries(environment))
-    if (state.env[name] !== value) state.env[name] = value;
+    if (left[name] !== value) state.env[name] = value;
   state.chdir(directory);
 }
 
