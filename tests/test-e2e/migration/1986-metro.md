@@ -66,7 +66,7 @@ The live lock cannot replace main or delete its worker document. A completed nat
 
 ### `case_metro_snapshot_reader_keeps_inputs_across_concurrent_compaction`
 
-Trusted reads retain all completed inputs across a real concurrent compactor. The callback, exact nonce and final input population belong to `test_snapshot_reader_keeps_inputs_across_concurrent_compaction`. The deterministic listing interleave belongs to `test_snapshot_reader_rejects_a_pass_interleaved_with_compaction`. Keep the actual filesystem process proof in the existing unit harness.
+Trusted reads retain all completed inputs across a real concurrent compactor. The callback, exact nonce, final input population and every deterministic interleave of the reads with a compaction belong to `test_snapshot_reader_keeps_inputs_across_concurrent_compaction`. Keep the actual filesystem process proof in the existing unit harness.
 
 ### `case_metro_transformer_passes_files_outside_the_project_through`
 

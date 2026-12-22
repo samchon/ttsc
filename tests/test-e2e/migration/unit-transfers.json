@@ -141,7 +141,6 @@
     "tests/test-metro/src/features/cache/test_recorder_guards_implicit_dependency_transitions.ts",
     "tests/test-metro/src/features/cache/test_snapshot_compacts_plugin_trees_and_linked_inputs.ts",
     "tests/test-metro/src/features/cache/test_snapshot_reader_keeps_inputs_across_concurrent_compaction.ts",
-    "tests/test-metro/src/features/cache/test_snapshot_reader_rejects_a_pass_interleaved_with_compaction.ts",
     "tests/test-ttsc/src/features/compiler/test_build_options_anchor_a_relative_cache_dir_at_the_project_directory.ts",
     "tests/test-ttsc/src/features/compiler/test_cache_paths_dispatch_preserves_schema_and_reported_roots.ts",
     "tests/test-ttsc/src/features/compiler/test_external_emit_provenance_admits_native_jsx_layouts_without_inventing_owners.ts",

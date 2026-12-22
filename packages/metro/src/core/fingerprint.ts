@@ -104,6 +104,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { SnapshotReadOperations } from "./SnapshotReadOperations";
+import type { SnapshotWriteOperations } from "./SnapshotWriteOperations";
 import type { TtscMetroProjectView } from "./TtscMetroProjectView";
 
 /** Bumped when the snapshot JSON shape changes; mismatches read as corrupt. */
@@ -136,6 +137,9 @@ const HOST_SNAPSHOT_READ_OPERATIONS: SnapshotReadOperations = {
   existsSync: (file) => fs.existsSync(file),
   readFileSync: (file, encoding) => fs.readFileSync(file, encoding),
   readdirSync: (directory) => fs.readdirSync(directory),
+  pause: () => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+  },
 };
 
 /** Directory lock serializing the one mutable main-snapshot rewrite. */
@@ -1354,6 +1358,10 @@ function nonce(): string {
  * prevent delayed contenders from moving a newer lock. Those populations are
  * not bounded by a fixed retention budget in this implementation.
  *
+ * `operations` is the write boundary of the compaction; the default writes
+ * through `node:fs`, and a test passes its own to record the directory after
+ * each change a concurrent reader could meet.
+ *
  * @evidence contracts/common.md#principled-implementation
  *   Node filesystem APIs atomically publish complete snapshot documents and a
  *   token-owned compaction lock. Worker claims are merged before deletion;
@@ -1400,7 +1408,10 @@ function nonce(): string {
  *   nonobvious boundary matters; field comments retain their own useful
  *   facts.
  */
-export function prepareSnapshot(projectRoot: string | undefined): string {
+export function prepareSnapshot(
+  projectRoot: string | undefined,
+  operations: SnapshotWriteOperations = fs,
+): string {
   const base = resolveFingerprintBase(projectRoot);
   const runId = randomBytes(16).toString("hex");
   let reusable = true;
@@ -1424,8 +1435,11 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
       return runId;
     }
     const directory = snapshotDirectory(base);
-    fs.mkdirSync(directory, { recursive: true });
-    releaseCompactionLock = acquireSnapshotCompactionLock(directory);
+    operations.mkdirSync(directory, { recursive: true });
+    releaseCompactionLock = acquireSnapshotCompactionLock(
+      directory,
+      operations,
+    );
     if (releaseCompactionLock === undefined) {
       // Another Metro config process is already rewriting the mutable main
       // snapshot. It owns all pending worker documents, while this run takes a
@@ -1435,7 +1449,7 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
     // Read the worker files strictly before the main file (see the module doc
     // comment). The lock keeps another compactor from claiming or deleting a
     // file during these reads, and a vanished name still forces a fresh listing.
-    claimWorkerFiles(directory);
+    claimWorkerFiles(directory, operations);
     const recovery = readUnhealthySnapshots(base);
     const workers = readWorkerFiles(directory);
     if (!recovery.readable || !workers.readable) {
@@ -1506,7 +1520,11 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
       version: SNAPSHOT_VERSION,
       volatile,
     };
-    writeSnapshotDocument(path.join(directory, MAIN_SNAPSHOT), pending);
+    writeSnapshotDocument(
+      path.join(directory, MAIN_SNAPSHOT),
+      pending,
+      operations,
+    );
     for (const file of [
       ...workers.paths.filter(isClaimedWorkerSnapshot),
       ...workers.corruptPaths.filter(isClaimedWorkerSnapshot),
@@ -1516,7 +1534,7 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
       ...listExpiredKeyBaselines(directory),
     ]) {
       try {
-        fs.rmSync(file, { force: true });
+        operations.rmSync(file, { force: true });
       } catch {
         // A locked file stays for a later compaction. The main snapshot names
         // claimed workers it merged, so readers do not replay them.
@@ -1573,6 +1591,7 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
  */
 function acquireSnapshotCompactionLock(
   directory: string,
+  operations: SnapshotWriteOperations,
 ): (() => void) | undefined {
   const lock = path.join(directory, SNAPSHOT_COMPACTION_LOCK);
   const token = randomBytes(16).toString("hex");
@@ -1582,9 +1601,9 @@ function acquireSnapshotCompactionLock(
   );
   let candidateCreated = false;
   try {
-    fs.mkdirSync(candidate);
+    operations.mkdirSync(candidate);
     candidateCreated = true;
-    fs.writeFileSync(
+    operations.writeFileSync(
       path.join(candidate, SNAPSHOT_COMPACTION_OWNER),
       JSON.stringify({ pid: process.pid, token }),
       "utf8",
@@ -1593,7 +1612,7 @@ function acquireSnapshotCompactionLock(
       reapDeadSnapshotCompactionLock(lock);
       return undefined;
     }
-    fs.renameSync(candidate, lock);
+    operations.renameSync(candidate, lock);
     candidateCreated = false;
   } catch (error) {
     if (fs.existsSync(lock)) {
@@ -1603,7 +1622,7 @@ function acquireSnapshotCompactionLock(
     throw error;
   } finally {
     if (candidateCreated) {
-      fs.rmSync(candidate, { force: true, recursive: true });
+      operations.rmSync(candidate, { force: true, recursive: true });
     }
   }
   return () => {
@@ -1615,9 +1634,9 @@ function acquireSnapshotCompactionLock(
       directory,
       `.snapshot-compaction-released-${token}`,
     );
-    fs.renameSync(lock, retired);
+    operations.renameSync(lock, retired);
     try {
-      fs.rmSync(retired, { force: true, recursive: true });
+      operations.rmSync(retired, { force: true, recursive: true });
     } catch {
       // A retired owner cannot block or be confused with the fixed lock name.
     }
@@ -1752,9 +1771,9 @@ function listExpiredKeyBaselines(directory: string): string[] {
  * concurrent compaction keeps renaming worker files so the listing never
  * settles or a compaction lock stays held.
  *
- * `operations` is the read boundary (existence, listing, file text); the
- * default reads the real filesystem, and a test passes its own to interleave a
- * compaction with a listing. A pass is retried at most
+ * `operations` is the read boundary (existence, listing, file text and the
+ * pause between passes); the default reads the real filesystem, and a test
+ * passes its own to interleave a compaction with a listing. A pass is retried at most
  * {@link SNAPSHOT_LISTING_ATTEMPTS} (8) times with a 5 ms pause between passes,
  * so a held lock costs a call at most about 40 ms before the state is reported
  * untrusted; the retry is bounded and holds no resource between passes.
@@ -1832,7 +1851,7 @@ export function readSnapshotState(
         return state;
       }
     }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    operations.pause();
   }
   return undefined;
 }
@@ -2473,7 +2492,10 @@ function readUnhealthySnapshots(
  * newer observation. Claimed names still match the reader prefix, keeping the
  * worker-before-main visibility invariant during compaction.
  */
-function claimWorkerFiles(directory: string): void {
+function claimWorkerFiles(
+  directory: string,
+  operations: SnapshotWriteOperations,
+): void {
   let names: string[];
   try {
     names = fs.readdirSync(directory);
@@ -2493,7 +2515,7 @@ function claimWorkerFiles(directory: string): void {
       continue;
     }
     try {
-      fs.renameSync(
+      operations.renameSync(
         path.join(directory, name),
         path.join(
           directory,
@@ -2774,13 +2796,14 @@ function isNativePredicateRequests(
 function writeSnapshotDocument(
   file: string,
   document: SnapshotDocument | KeyBaselineDocument,
+  operations: SnapshotWriteOperations = fs,
 ): void {
   const temp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
   try {
-    fs.writeFileSync(temp, JSON.stringify(document), "utf8");
-    fs.renameSync(temp, file);
+    operations.writeFileSync(temp, JSON.stringify(document), "utf8");
+    operations.renameSync(temp, file);
   } catch (error) {
-    fs.rmSync(temp, { force: true });
+    operations.rmSync(temp, { force: true });
     throw error;
   }
 }

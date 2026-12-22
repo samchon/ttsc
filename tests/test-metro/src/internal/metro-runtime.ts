@@ -75,11 +75,6 @@ export namespace TestMetroRuntime {
     return import(runtimeUrl("core/options"));
   }
 
-  /** Load the internal upstream-resolution module. */
-  export async function loadUpstream(): Promise<any> {
-    return import(runtimeUrl("core/upstream"));
-  }
-
   /**
    * Load the internal fingerprint module (`prepareSnapshot`,
    * `computeProjectFingerprint`, `readSnapshotState`).
@@ -96,8 +91,17 @@ export namespace TestMetroRuntime {
   // The transformer keeps module-level singletons (resolved options + transform
   // cache), exactly as Metro loads it once per worker. To exercise distinct
   // option sets across cases, each load is cache-busted with a unique query so
-  // the test gets a fresh module instance.
+  // the test gets a fresh module instance. The modules it imports stay shared.
   let freshCounter = 0;
+
+  /**
+   * Load a fresh instance of the fingerprint module, without the snapshot
+   * failures the shared instance remembers.
+   */
+  export async function loadFreshFingerprint(): Promise<any> {
+    freshCounter += 1;
+    return import(`${runtimeUrl("core/fingerprint")}?case=${freshCounter}`);
+  }
 
   /**
    * Load a fresh instance of the transformer module (`transform`,
@@ -201,51 +205,6 @@ export namespace TestMetroRuntime {
       "utf8",
     );
     fakeUpstreamThrowingCacheKeyPath = file;
-    return file;
-  }
-
-  let throwingUpstreamPath: string | undefined;
-  let missingDepUpstreamPath: string | undefined;
-
-  /**
-   * A fake upstream module that throws while initializing (a top-level
-   * `throw`), modelling an installed transformer that rejects the current
-   * runtime ABI. Its resolution succeeds, so the loader must classify it as a
-   * broken module, not as an absent candidate.
-   */
-  export function throwingUpstreamOnDisk(): string {
-    if (throwingUpstreamPath !== undefined) {
-      return throwingUpstreamPath;
-    }
-    const dir = TestProject.tmpdir("ttsc-metro-upstream-broken-");
-    const file = path.join(dir, "upstream.cjs");
-    fs.writeFileSync(
-      file,
-      'throw new Error("upstream dependency ABI mismatch");\n',
-      "utf8",
-    );
-    throwingUpstreamPath = file;
-    return file;
-  }
-
-  /**
-   * A fake upstream module that resolves but `require`s a transitive dependency
-   * that is not installed, so loading it throws `MODULE_NOT_FOUND` for that
-   * dependency — never for the candidate itself. The loader must report the
-   * dependency failure rather than claiming the candidate is absent.
-   */
-  export function missingDependencyUpstreamOnDisk(): string {
-    if (missingDepUpstreamPath !== undefined) {
-      return missingDepUpstreamPath;
-    }
-    const dir = TestProject.tmpdir("ttsc-metro-upstream-missingdep-");
-    const file = path.join(dir, "upstream.cjs");
-    fs.writeFileSync(
-      file,
-      'require("@@ttsc-metro-absent-transitive-dependency@@");\n',
-      "utf8",
-    );
-    missingDepUpstreamPath = file;
     return file;
   }
 
