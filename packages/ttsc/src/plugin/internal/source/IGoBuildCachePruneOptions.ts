@@ -29,6 +29,9 @@ export interface IGoBuildCachePruneOptions {
   /** Current wall-clock time in milliseconds since the Unix epoch. */
   now?: number;
 
+  /** Told each time the collector resolves its root, for a caller that measures. */
+  onWork?: (work: "resolve") => void;
+
   /** Recent-age threshold for cohort selection, with the mtime allowance added. */
   protectedAgeMs?: number;
 }

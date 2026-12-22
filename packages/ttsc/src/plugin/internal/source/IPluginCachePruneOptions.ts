@@ -27,6 +27,12 @@ export interface IPluginCachePruneOptions {
   /** Current wall-clock time in milliseconds since the Unix epoch. */
   now?: number;
 
+  /**
+   * Told each time the collector resolves its root or takes a snapshot of its
+   * entries, for a caller that measures its work.
+   */
+  onWork?: (work: "resolve" | "snapshot") => void;
+
   /** Recent-use age for the binary cohort or single-file size protection. */
   protectedAgeMs?: number;
 

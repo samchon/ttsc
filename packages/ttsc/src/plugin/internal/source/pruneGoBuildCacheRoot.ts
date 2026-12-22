@@ -5,6 +5,7 @@ import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement
 import { GoBuildCacheCoordination } from "./GoBuildCacheCoordination";
 import type { IGoBuildCachePruneOptions } from "./IGoBuildCachePruneOptions";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
+import { isCacheCollectionDue } from "./isCacheCollectionDue";
 
 /**
  * Attempt byte-policy eviction of selected ordinary Go cache files.
@@ -26,7 +27,7 @@ import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Go bucket spelling follows its object-cache layout; missing heartbeat startup yields instead of assuming exclusion.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain lease exclusion and which populations are outside the byte policy; inline prose explains delayed over-budget retry.
  * @evidence contracts/portability.md#os-neutral-implementation Observed ordinary-root spelling, native Dirents and per-file removals avoid shell operations and OS-default identity assumptions; sequential metadata checks do not pin later pathnames.
- * @evidence contracts/performance.md#efficient-algorithms Listing includes root/bucket entries and their names; selected-file native stats and two O(N log N) numeric sorts account for N observed files without reading payload bytes. Arrays/Sets retain path text and metadata. Root validation, marker bytes, lease-record scans and heartbeat startup add delegated native/JSON costs; inaccessible observations can undercount rather than certify total disk usage.
+ * @evidence contracts/performance.md#efficient-algorithms A root whose marker is recent costs one marker read. Otherwise listing includes root/bucket entries and their names; selected-file native stats and two O(N log N) numeric sorts account for N observed files without reading payload bytes. Arrays/Sets retain path text and metadata. Root validation, marker bytes, lease-record scans and heartbeat startup add delegated native/JSON costs; inaccessible observations can undercount rather than certify total disk usage.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Go establishes object equivalence; maintenance chooses eviction rather than reusable computation identity.
  *
@@ -40,19 +41,22 @@ export function pruneGoBuildCacheRoot(
     | GoBuildCacheCoordination.GoBuildCacheCoordinationRecord
     | undefined;
   try {
-    const cacheRoot = GoBuildCacheCoordination.canonicalGoBuildCacheRoot(root);
-    if (SourceNativeRetirement.isProtected(cacheRoot)) return;
-    const marker = path.join(cacheRoot, GO_BUILD_CACHE_GC_MARKER_FILE);
     const now = options.now ?? Date.now();
-    const lastRun = SourceBuildCacheLayout.readTimestamp(marker);
     if (
-      options.force !== true &&
-      lastRun !== null &&
-      lastRun <= now &&
-      now - lastRun < GO_BUILD_CACHE_GC_INTERVAL_MS
+      !isCacheCollectionDue(
+        root,
+        GO_BUILD_CACHE_GC_MARKER_FILE,
+        now,
+        GO_BUILD_CACHE_GC_INTERVAL_MS,
+        options.force,
+      )
     ) {
       return;
     }
+    options.onWork?.("resolve");
+    const cacheRoot = GoBuildCacheCoordination.canonicalGoBuildCacheRoot(root);
+    if (SourceNativeRetirement.isProtected(cacheRoot)) return;
+    const marker = path.join(cacheRoot, GO_BUILD_CACHE_GC_MARKER_FILE);
 
     intent = GoBuildCacheCoordination.createGoBuildCacheCoordinationRecord(
       cacheRoot,

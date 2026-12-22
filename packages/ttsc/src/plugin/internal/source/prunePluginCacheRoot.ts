@@ -14,6 +14,7 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 import { acquirePluginBuildLock } from "./acquirePluginBuildLock";
 import { inspectPluginBuildLock } from "./inspectPluginBuildLock";
+import { isCacheCollectionDue } from "./isCacheCollectionDue";
 import { reclaimPluginBuildLock } from "./reclaimPluginBuildLock";
 import { releasePluginBuildLock } from "./releasePluginBuildLock";
 
@@ -60,7 +61,7 @@ import { releasePluginBuildLock } from "./releasePluginBuildLock";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Old v2 capabilities are not assumed expired; unknown ownership defers reclamation instead of hiding protocol uncertainty under a timeout.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish target-sized recent protection, retry behavior and persistent coordination-root growth.
  * @evidence contracts/portability.md#os-neutral-implementation Root and history-child lstat/realpath checks and payload Dirent selection use observed native kinds and spelling; these sequential observations do not pin pathnames against replacement. Native deletion failures defer eviction without assuming volume case policy.
- * @evidence contracts/performance.md#efficient-algorithms Age and size phases take two recursive payload metadata snapshots; two entry sorts add O(E log E) comparisons. Work includes entry/path text, native size/timestamp observations, explicit exclusions and repeated per-key owner/generation/observer/reader JSON and liveness scans, plus recursive deletion contents. Binary bytes are not read, but inaccessible size observations can undercount. Delegated lock inspection/retirement can retry without a deadline.
+ * @evidence contracts/performance.md#efficient-algorithms A root whose marker is recent costs one marker read. Otherwise the age and size phases share one recursive payload metadata snapshot; two entry sorts add O(E log E) comparisons. Work includes entry/path text, native size/timestamp observations, explicit exclusions and repeated per-key owner/generation/observer/reader JSON and liveness scans, plus recursive deletion contents. Binary bytes are not read, but inaccessible size observations can undercount. Delegated lock inspection/retirement can retry without a deadline.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Producers and build locks establish valid binary reuse; this operation selects reclamation candidates.
  *
@@ -71,18 +72,22 @@ export function prunePluginCacheRoot(
   options: IPluginCachePruneOptions = {},
 ): void {
   try {
-    const cacheRoot = SourceBuildCacheLayout.canonicalPluginCacheRoot(root);
-    const marker = path.join(cacheRoot, CachePrunePolicy.GC_MARKER_FILE);
     const now = options.now ?? Date.now();
-    const lastRun = SourceBuildCacheLayout.readTimestamp(marker);
     if (
-      options.force !== true &&
-      lastRun !== null &&
-      lastRun <= now &&
-      now - lastRun < CachePrunePolicy.GC_INTERVAL_MS
+      !isCacheCollectionDue(
+        root,
+        CachePrunePolicy.GC_MARKER_FILE,
+        now,
+        CachePrunePolicy.GC_INTERVAL_MS,
+        options.force,
+      )
     ) {
       return;
     }
+    options.onWork?.("resolve");
+    const cacheRoot = SourceBuildCacheLayout.canonicalPluginCacheRoot(root);
+    const marker = path.join(cacheRoot, CachePrunePolicy.GC_MARKER_FILE);
+    options.onWork?.("snapshot");
     const remainingBytes = prunePluginCacheEntries(cacheRoot, {
       maxBytes: options.maxBytes ?? CachePrunePolicy.MAX_BYTES,
       now,
@@ -145,19 +150,13 @@ function prunePluginCacheEntries(
     targetBytes: number;
   },
 ): number {
-  const entries = collectPluginCacheEntries(root, options.now);
-  for (const entry of entries) {
-    if (
+  const remaining = collectPluginCacheEntries(root, options.now).filter(
+    (entry) =>
       options.now - entry.lastUsedAt <= CachePrunePolicy.ENTRY_MAX_AGE_MS ||
       options.protectedEntries.has(entry.dir) ||
-      pluginCacheEntryHasActiveBuild(entry)
-    ) {
-      continue;
-    }
-    removeCacheEntry(entry);
-  }
-
-  const remaining = collectPluginCacheEntries(root, options.now);
+      pluginCacheEntryHasActiveBuild(entry) ||
+      !removeCacheEntry(entry),
+  );
   let total = remaining.reduce((sum, entry) => sum + entry.size, 0);
   if (total <= options.maxBytes) {
     return total;
