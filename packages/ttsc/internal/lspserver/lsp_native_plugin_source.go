@@ -504,6 +504,12 @@ func decodeNativeDiagnostics(body []byte) (LSPDiagnosticsResult, error) {
 // @evidence contracts/performance.md#reuse-equivalent-work Resident requests serialize their pipe and carry queued invalidations, while actual freshness requires caller change notifications and sidecar behavior. Actions remain URI/range/context-specific; this method has no response-shape cache and failed transports can fall back to a fresh command.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Each native reply has a byte cap, but aggregate decoded actions across producers, request encoding and concurrently waiting callers are uncapped here. Returned values can retain decoded strings/raw data. Close requests cancellation and attempts resident cleanup without certifying every task's termination; rule computation has no open-session deadline, and caller-owned logging can block.
 func (s *NativePluginSource) CodeActions(uri string, rng LSPRange, ctx LSPCodeActionContext) []LSPCodeAction {
+  return s.codeActionsFor(context.Background(), uri, rng, ctx)
+}
+
+// codeActionsFor is CodeActions for an editor request, which ends without an
+// answer once the editor cancelled it.
+func (s *NativePluginSource) codeActionsFor(request context.Context, uri string, rng LSPRange, ctx LSPCodeActionContext) []LSPCodeAction {
   if s == nil || uri == "" {
     return nil
   }
@@ -515,13 +521,17 @@ func (s *NativePluginSource) CodeActions(uri string, rng LSPRange, ctx LSPCodeAc
     nil,
     s.projectContextJSON,
   ) {
-    body, err := s.run(
+    body, err := s.runFor(
+      request,
       plugin,
       "lsp-code-actions",
       "--uri="+uri,
       "--range-json="+string(rangeJSON),
       "--context-json="+string(contextJSON),
     )
+    if request.Err() != nil {
+      return nil
+    }
     if err != nil {
       s.log("%v", err)
       continue
@@ -576,6 +586,7 @@ func (s *NativePluginSource) SetDocumentOverlayProvider(provider func() []Docume
 }
 
 func (s *NativePluginSource) runExecuteCommand(
+  request context.Context,
   plugin NativeLSPPluginEntry,
   command string,
   args []json.RawMessage,
@@ -595,7 +606,7 @@ func (s *NativePluginSource) runExecuteCommand(
     Content:       content,
     HasContent:    hasContent,
   }
-  if body, served, serveErr := s.servePrepared(plugin, req); served {
+  if body, served, serveErr := s.servePrepared(request, plugin, req); served {
     return body, serveErr
   }
   return s.runWithStdin(plugin, "lsp-execute-command", stdin, cmdArgs...)
@@ -634,6 +645,12 @@ func (s *NativePluginSource) attachOverlays(req *serveClientRequest) {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Executing a workspace command may cause external effects, so matching inputs do not authorize shared execution.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Cmd.Run waits a successfully started direct child and uses the source cancellation context; output buffers have per-child byte caps and WaitDelay applies after cancellation or process exit rather than imposing a computation deadline. Argument/content inputs, concurrent calls and aggregate decoded edit ownership are not independently capped here. Source.Close does not join these calls or certify descendant termination; returned edits remain caller-owned.
 func (s *NativePluginSource) ExecuteCommandWithContent(command string, args []json.RawMessage, content string, hasContent bool) (*LSPWorkspaceEdit, error) {
+  return s.executeCommandFor(context.Background(), command, args, content, hasContent)
+}
+
+// executeCommandFor is ExecuteCommandWithContent for an editor request, which
+// ends with the request's error once the editor cancelled it.
+func (s *NativePluginSource) executeCommandFor(request context.Context, command string, args []json.RawMessage, content string, hasContent bool) (*LSPWorkspaceEdit, error) {
   if s == nil {
     return nil, ErrCommandNotHandled
   }
@@ -645,7 +662,7 @@ func (s *NativePluginSource) ExecuteCommandWithContent(command string, args []js
   if encodeErr != nil {
     return nil, encodeErr
   }
-  body, err := s.runExecuteCommand(plugin, command, args, content, hasContent, stdin, cmdArgs)
+  body, err := s.runExecuteCommand(request, plugin, command, args, content, hasContent, stdin, cmdArgs)
   if err != nil {
     return nil, err
   }
@@ -1062,9 +1079,13 @@ func (s *NativePluginSource) pluginOwnsCommand(plugin NativeLSPPluginEntry, comm
 }
 
 func (s *NativePluginSource) run(plugin NativeLSPPluginEntry, command string, args ...string) ([]byte, error) {
+  return s.runFor(context.Background(), plugin, command, args...)
+}
+
+func (s *NativePluginSource) runFor(request context.Context, plugin NativeLSPPluginEntry, command string, args ...string) ([]byte, error) {
   return runNativePluginRead(command, args,
     func(verb string, arguments []string) ([]byte, bool, error) {
-      return s.serveRun(plugin, verb, arguments)
+      return s.serveRun(request, plugin, verb, arguments)
     },
     func(verb string, arguments []string) ([]byte, error) {
       return s.runWithStdin(plugin, verb, nil, arguments...)

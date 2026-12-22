@@ -40,11 +40,13 @@ func TestLSPProjectContextTransportIdentityTracksEffectiveArgv(t *testing.T) {
     projectContextJSON: projectContextJSON,
   }
   _, _, _ = source.serveRun(
+    t.Context(),
     withoutContext,
     serveVerbDiagnostics,
     []string{"--uri=file:///project/a.ts"},
   )
   _, _, _ = source.serveRun(
+    t.Context(),
     withContext,
     serveVerbDiagnostics,
     []string{"--uri=file:///project/a.ts"},

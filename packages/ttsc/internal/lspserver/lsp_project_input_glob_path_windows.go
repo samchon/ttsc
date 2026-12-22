@@ -7,30 +7,16 @@ import (
   "strings"
 )
 
-func projectInputGlobMatchesCandidate(
-  pattern string,
-  candidate string,
-) bool {
-  resolvedPattern := resolveWindowsProjectInputPath(pattern)
-  resolvedCandidate := resolveWindowsProjectInputPath(candidate)
-  if !resolvedPattern.found || !resolvedCandidate.found {
-    return false
+func newProjectInputGlobSubject(location string) projectInputGlobSubject {
+  resolved := resolveWindowsProjectInputPath(location)
+  if !resolved.found {
+    return projectInputGlobSubject{}
   }
-  patternVolume := strings.ToLower(
-    filepath.ToSlash(filepath.VolumeName(resolvedPattern.physical)),
-  )
-  candidateVolume := strings.ToLower(
-    filepath.ToSlash(filepath.VolumeName(resolvedCandidate.physical)),
-  )
-  if patternVolume != candidateVolume {
-    return false
+  segments, caseSensitive := windowsProjectInputSegments(resolved)
+  return projectInputGlobSubject{
+    found:         true,
+    volume:        strings.ToLower(filepath.ToSlash(filepath.VolumeName(resolved.physical))),
+    segments:      segments,
+    caseSensitive: caseSensitive,
   }
-  patternSegments, _ := windowsProjectInputSegments(resolvedPattern)
-  candidateSegments, candidateSensitivities :=
-    windowsProjectInputSegments(resolvedCandidate)
-  return matchProjectInputGlob(
-    patternSegments,
-    candidateSegments,
-    candidateSensitivities,
-  )
 }

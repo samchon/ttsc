@@ -113,12 +113,12 @@ type residentSidecar struct {
 // mid-session all degrade to exec rather than losing the verb. served=true with
 // an error mirrors a nonzero one-shot exit — the daemon answered and the verb
 // failed — so the caller logs and skips exactly as it does for exec.
-func (s *NativePluginSource) serveRun(plugin NativeLSPPluginEntry, verb string, args []string) ([]byte, bool, error) {
-  return s.servePrepared(plugin, serveRequestFromArgs(verb, args))
+func (s *NativePluginSource) serveRun(request context.Context, plugin NativeLSPPluginEntry, verb string, args []string) ([]byte, bool, error) {
+  return s.servePrepared(request, plugin, serveRequestFromArgs(verb, args))
 }
 
 // servePrepared sends one already built request through the resident daemon.
-func (s *NativePluginSource) servePrepared(plugin NativeLSPPluginEntry, req serveClientRequest) ([]byte, bool, error) {
+func (s *NativePluginSource) servePrepared(request context.Context, plugin NativeLSPPluginEntry, req serveClientRequest) ([]byte, bool, error) {
   if s == nil || strings.TrimSpace(plugin.Binary) == "" {
     return nil, false, nil
   }
@@ -141,17 +141,21 @@ func (s *NativePluginSource) servePrepared(plugin NativeLSPPluginEntry, req serv
     s.residents[key] = sc
   }
   s.residentMu.Unlock()
-  return s.finishServe(plugin, key, sc, req)
+  return s.finishServe(request, plugin, key, sc, req)
 }
 
 func (s *NativePluginSource) finishServe(
+  request context.Context,
   plugin NativeLSPPluginEntry,
   key string,
   sc *residentSidecar,
   req serveClientRequest,
 ) ([]byte, bool, error) {
   s.attachOverlays(&req)
-  response, err := sc.call(s, plugin, req)
+  response, err := sc.call(request, s, plugin, req)
+  if request.Err() != nil {
+    return nil, true, request.Err()
+  }
   if err != nil {
     // Could not talk to the daemon. If it never once answered, treat lsp-serve
     // as unsupported and stop trying — every sidecar built before this verb
@@ -176,9 +180,15 @@ func (s *NativePluginSource) finishServe(
 // to the single pipe. It spawns the child on first use or after a death. The
 // computation has no deadline, but replies have a byte limit and session
 // cancellation closes the pipes independently of this mutex.
-func (sc *residentSidecar) call(s *NativePluginSource, plugin NativeLSPPluginEntry, req serveClientRequest) (serveClientResponse, error) {
+// A request whose editor gave it up while it waited for the pipe is not sent
+// (samchon/ttsc#2300); one that is being answered runs to its end, since the
+// next reply on the pipe is its own.
+func (sc *residentSidecar) call(request context.Context, s *NativePluginSource, plugin NativeLSPPluginEntry, req serveClientRequest) (serveClientResponse, error) {
   sc.mu.Lock()
   defer sc.mu.Unlock()
+  if err := request.Err(); err != nil {
+    return serveClientResponse{}, err
+  }
   if sc.cmd == nil {
     if err := sc.spawn(s, plugin); err != nil {
       return serveClientResponse{}, err

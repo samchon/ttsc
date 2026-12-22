@@ -33,7 +33,7 @@ func TestResidentFallsBackWhenServeUnsupported(t *testing.T) {
     t.Fatalf("missing executable premise failed: %q resolves to %q", plugin.Binary, resolved)
   }
 
-  if _, served, _ := source.serveRun(plugin, serveVerbDiagnostics, []string{"--uri=file:///a.ts"}); served {
+  if _, served, _ := source.serveRun(t.Context(), plugin, serveVerbDiagnostics, []string{"--uri=file:///a.ts"}); served {
     t.Fatal("a sidecar that cannot spawn must fall back to exec (served=false)")
   }
 
@@ -44,7 +44,7 @@ func TestResidentFallsBackWhenServeUnsupported(t *testing.T) {
     t.Fatal("a first-spawn failure must mark lsp-serve unsupported so the source stops retrying")
   }
 
-  if _, served, _ := source.serveRun(plugin, serveVerbDiagnostics, []string{"--uri=file:///a.ts"}); served {
+  if _, served, _ := source.serveRun(t.Context(), plugin, serveVerbDiagnostics, []string{"--uri=file:///a.ts"}); served {
     t.Fatal("a binary already marked unsupported must keep falling back")
   }
 }

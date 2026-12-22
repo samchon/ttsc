@@ -65,7 +65,7 @@ func TestLSPProjectDiagnosticsProgramInputOverlapRefreshesAllProducers(
         },
       })
       uri := testFileURI(input)
-      scope, matched := (&Proxy{source: source}).projectInputOwnerScope(uri)
+      scope, matched := projectInputOwnerScope((&Proxy{source: source}).projectInputMatchers(), uri)
       if !matched || scope.all || len(scope.owners) != 1 {
         t.Fatalf("declared owner scope = %#v, matched %v", scope, matched)
       }

@@ -98,7 +98,7 @@ func TestPluginSelectionHoldsADiscoveryManifestByWhatDiscoveryReads(t *testing.T
     {"a byte order mark", "\xEF\xBB\xBF" + original},
   } {
     write(manifest, edit.text)
-    if !inputs.current() || inputs.matchesChange(manifest) {
+    if !inputs.current() || inputs.matchesChange(newProjectInputProbes(), manifest) {
       t.Fatalf("an edit of %s keeps the selection", edit.name)
     }
   }
@@ -114,7 +114,7 @@ func TestPluginSelectionHoldsADiscoveryManifestByWhatDiscoveryReads(t *testing.T
     {"invalid UTF-8", strings.Replace(original, `"ttsc"`, "\"\xff\"", 1)},
   } {
     write(manifest, edit.text)
-    if inputs.current() || !inputs.matchesChange(manifest) {
+    if inputs.current() || !inputs.matchesChange(newProjectInputProbes(), manifest) {
       t.Fatalf("an edit of %s ends the selection", edit.name)
     }
   }
@@ -126,7 +126,7 @@ func TestPluginSelectionHoldsADiscoveryManifestByWhatDiscoveryReads(t *testing.T
   // 3. A descriptor that is not a discovery manifest, and a manifest whose
   // bytes moved before construction, keep their whole digests.
   write(descriptor, `{"plugins": []}`)
-  if inputs.current() || !inputs.matchesChange(descriptor) {
+  if inputs.current() || !inputs.matchesChange(newProjectInputProbes(), descriptor) {
     t.Fatal("a descriptor edit ends the selection")
   }
   write(descriptor, `{"plugins":[]}`)
@@ -137,7 +137,7 @@ func TestPluginSelectionHoldsADiscoveryManifestByWhatDiscoveryReads(t *testing.T
     t.Fatal(err)
   }
   write(manifest, strings.Replace(original, `"ttsc"`, `"ttsc --watch"`, 1))
-  if stale.current() || !stale.matchesChange(manifest) {
+  if stale.current() || !stale.matchesChange(newProjectInputProbes(), manifest) {
     t.Fatal("a manifest moved before construction keeps its whole digest")
   }
   write(manifest, original)

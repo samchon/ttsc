@@ -255,19 +255,22 @@ func (inputs pluginSelectionInputs) rawFilesCurrent() bool {
 // loaded from. A change affects the directory holding location, and every
 // directory at or below location, which a client may report as one change
 // when a tree appears or disappears at once.
-func (inputs pluginSelectionInputs) matchesChange(location string) bool {
+//
+// probes holds each directory's verdict, so changes to one directory read it
+// once.
+func (inputs pluginSelectionInputs) matchesChange(probes *projectInputProbes, location string) bool {
   if len(inputs.directories) == 0 {
     return false
   }
   native := projectInputFilesystemPath(location)
-  changed := projectInputPathKey(realProjectInputPath(native))
-  parent := projectInputPathKey(realProjectInputPath(filepath.Dir(native)))
+  changed := probes.pathKey(probes.realPath(native))
+  parent := probes.pathKey(probes.realPath(filepath.Dir(native)))
   within := strings.TrimRight(changed, "/") + "/"
   for key, directory := range inputs.directories {
     if key != parent && key != changed && !strings.HasPrefix(key, within) {
       continue
     }
-    if !inputs.directoryCurrent(directory) {
+    if !probeOnce(probes, probes.directories, directory, func() bool { return inputs.directoryCurrent(directory) }) {
       return true
     }
   }
