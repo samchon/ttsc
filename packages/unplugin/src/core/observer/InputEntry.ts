@@ -35,8 +35,12 @@ export interface InputEntry {
    */
   aliases: Set<string>;
 
-  /** Latest native event or new shared-scope admission for this spelling. */
-  changedAt: number;
+  /**
+   * Sequence at which an external scope opened for another input admitted this
+   * one, or 0. A registration begun before it is checked against the current
+   * file.
+   */
+  admittedAt: number;
 
   /** Recorded states by serialized evidence, each with its owners. */
   conditions: Map<string, InputCondition>;

@@ -34,6 +34,8 @@ import type { InputObserverOperations } from "./InputObserverOperations";
 import type { LinkedPath } from "./LinkedPath";
 import type { WatchScope } from "./WatchScope";
 import { containsPath } from "./containsPath";
+import { createOwnWriteFilter } from "./createOwnWriteFilter";
+import { createPendingInputs } from "./createPendingInputs";
 import { hasMultipleLinks } from "./hasMultipleLinks";
 import { linkedComponents } from "./linkedComponents";
 import { nearestExistingDirectory } from "./nearestExistingDirectory";
@@ -134,8 +136,9 @@ import { ttscWriteDirectories } from "./ttscWriteDirectories";
  *   boundary, whose behavior remains owned by the observer.
  *
  * @evidence contracts/performance.md#efficient-algorithms
- *   Identity maps index entries and their owners; settled events deduplicate
- *   pending entries before rechecking all reporting-scope conditions. This
+ *   Identity maps index entries and their owners. An event marks its scope
+ *   without visiting inputs, and one settled wave collects each marked scope's
+ *   inputs once before rechecking their conditions. This
  *   input-proportional validation is needed because lexical names cannot exclude
  *   native aliases; unrelated scopes are not selected. Registration also builds
  *   ancestor aliases/contributions and serializes nonmembership evidence. Native
@@ -203,7 +206,8 @@ export function createInputObserver(
   const renameAliases = new Map<string, Set<InputEntry>>();
   const ownerInputs = new Map<string, Map<string, string>>();
   const ownerRegistrations = new Map<string, object>();
-  const pending = new Set<InputEntry>();
+  const pending = createPendingInputs();
+  const ownWriteFilter = createOwnWriteFilter(() => entries.values());
   // Entries holding a project's root-file membership (samchon/ttsc#1419).
   const memberships = new Set<InputEntry>();
   // Entries holding a plugin's Go source directory, whose state any file
@@ -409,6 +413,7 @@ export function createInputObserver(
       // The generation no longer trusts this scope, so cleanup is best effort.
     }
     scopesToPrune.delete(scope);
+    pending.release(scope);
   };
 
   /** Reconcile widened tree admission after a condition loses its last owner. */
@@ -470,7 +475,8 @@ export function createInputObserver(
 
   const remove = (entry: InputEntry): void => {
     entries.delete(entry.file);
-    pending.delete(entry);
+    ownWriteFilter.inputsChanged();
+    pending.remove(entry);
     memberships.delete(entry);
     trees.delete(entry);
     polled.delete(entry);
@@ -686,27 +692,13 @@ export function createInputObserver(
     }
   };
 
-  // Whether an event names one of ttsc's own writes: a path inside a directory
-  // ttsc writes for the project that holds no registered input. Proving a
-  // plugin source writes there, so hearing it would recheck every input, and
-  // each recheck would write again (samchon/ttsc#1952).
+  // Whether an event names one of ttsc's own writes (`createOwnWriteFilter`).
   const passesOver = (file: string): boolean => {
     // A cache unresolvable at open, its root then missing, is named once an
     // event shows the root exists.
     if (!ownWrites.complete && projectRoot !== undefined)
       ownWrites = ttscWriteDirectories(projectRoot);
-    const directory = ownWrites.directories.find((own) =>
-      containsPath(own, file),
-    );
-    if (directory === undefined) return false;
-    for (const entry of entries.values())
-      if (
-        containsPath(directory, entry.file) ||
-        (entry.physical !== undefined &&
-          containsPath(directory, entry.physical))
-      )
-        return false;
-    return true;
+    return ownWriteFilter.passesOver(ownWrites.directories, file);
   };
 
   const enqueue = (
@@ -718,13 +710,10 @@ export function createInputObserver(
     recordChange(eventType, path.resolve(file));
     scope.lastEventAt = changeSequence;
     // Native event names can be aliases absent from the lexical indexes, even
-    // after the named entry has been deleted. Recheck this watch's owned inputs;
-    // only changed conditions report an owner, and one settled batch deduplicates
-    // repeated events without widening the native subscription tree.
-    for (const entry of scope.entries) {
-      entry.changedAt = changeSequence;
-      pending.add(entry);
-    }
+    // after the named entry has been deleted. Owe a recheck to this watch's
+    // inputs; only changed conditions report an owner, and one settled batch
+    // answers repeated events without widening the native subscription tree.
+    pending.mark(scope);
     scheduleFlush();
   };
 
@@ -857,10 +846,7 @@ export function createInputObserver(
               owned.lastEventAt = changeSequence;
               historyFloor = changeSequence;
               changes.clear();
-              for (const candidate of owned.entries) {
-                candidate.changedAt = changeSequence;
-                pending.add(candidate);
-              }
+              pending.mark(owned);
               scheduleFlush();
               return;
             }
@@ -930,7 +916,7 @@ export function createInputObserver(
       // compilation. Replay this entry's condition over that subscription
       // window; later deliveries can share the established coverage.
       changeSequence += 1;
-      entry.changedAt = changeSequence;
+      entry.admittedAt = changeSequence;
     }
     scope.entries.add(entry);
     entry.scopes.add(scope);
@@ -981,9 +967,8 @@ export function createInputObserver(
     for (const entry of scope.entries) {
       entry.signature = undefined;
       requirePolling(entry);
-      entry.changedAt = changeSequence;
-      pending.add(entry);
     }
+    pending.mark(scope);
     scheduleFlush();
   }
 
@@ -1027,7 +1012,7 @@ export function createInputObserver(
   };
 
   const scheduleFlush = (): void => {
-    if (pending.size === 0 || flushTimer !== undefined) return;
+    if (pending.empty() || flushTimer !== undefined) return;
     // Freeze this wave, leaving events arriving between turns in pending for
     // the next wave. No path observation or identity context crosses a yield.
     let selected: InputEntry[] | undefined;
@@ -1039,8 +1024,7 @@ export function createInputObserver(
     let offset = 0;
     const flush = (): void => {
       if (selected === undefined) {
-        selected = [...pending];
-        pending.clear();
+        selected = pending.take();
       }
       const chunk = selected.slice(offset, offset + MAX_EVENT_PROBES_PER_TURN);
       offset += chunk.length;
@@ -1366,6 +1350,7 @@ export function createInputObserver(
           for (const scope of entry.scopes)
             scope.watcher?.track?.(entry.physical ?? entry.file, true);
       }
+      ownWriteFilter.inputsChanged();
       updatePoller();
       // A reattachment can replace physical coverage without producing a
       // native event. Prove retained conditions after the new watch opens.
@@ -1382,6 +1367,7 @@ export function createInputObserver(
       renameAliases.clear();
       ownerInputs.clear();
       ownerRegistrations.clear();
+      ownWriteFilter.inputsChanged();
       pending.clear();
       polled.clear();
       links.clear();
@@ -1490,8 +1476,8 @@ export function createInputObserver(
         let entry = entries.get(file);
         if (entry === undefined) {
           entry = {
+            admittedAt: 0,
             aliases: new Set(),
-            changedAt: 0,
             file,
             conditions: new Map(),
             fallback: false,
@@ -1522,6 +1508,8 @@ export function createInputObserver(
           entry.conditions.set(key, condition);
           // A new recorded state was not part of the proof the signature holds.
           entry.signature = undefined;
+          // The entry is new, or gains its physical spelling below.
+          ownWriteFilter.inputsChanged();
           if (state?.codec === "membership") {
             memberships.add(entry);
             entry.physical ??= realpath(entry.file) ?? entry.file;
@@ -1605,7 +1593,7 @@ export function createInputObserver(
           for (const entry of touched) {
             if (
               entry.fallback ||
-              entry.changedAt > startedAt ||
+              entry.admittedAt > startedAt ||
               recorded.has(entry)
             ) {
               raced.push(entry);
