@@ -7,11 +7,16 @@ import path from "node:path";
 import { wrapCacheStores } from "../../../../packages/metro/src/core/cacheStores";
 import { buildTransformEvidence } from "../../../../packages/metro/src/core/transformEvidence";
 import {
+  type TtscTransformFilesystemOperations,
   type TtscWatchInput,
+  type TtscWatchInputState,
   captureWatchInputBaseline,
 } from "../../../../packages/unplugin/src/api";
+import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 
 interface MemoryStore {
+  /** Encoded values by hexadecimal key. */
+  entries: Map<string, string>;
   name: string;
   get(key: Buffer): unknown | Promise<unknown>;
   set(key: Buffer, value: unknown): void | Promise<void>;
@@ -23,6 +28,7 @@ const ENV_NAME = "TTSC_METRO_STORE_EVIDENCE_TEST";
 function createMemoryStore(): MemoryStore {
   const entries = new Map<string, string>();
   return {
+    entries,
     name: "memory",
     get(key) {
       const stored = entries.get(key.toString("hex"));
@@ -37,17 +43,190 @@ function createMemoryStore(): MemoryStore {
   };
 }
 
-function observedInput(file: string): TtscWatchInput {
+function observedInput(
+  file: string,
+  codec: "graph" | "host" = "host",
+): TtscWatchInput {
   const baseline = captureWatchInputBaseline(file, undefined, {});
   assert.ok(baseline, `unstable baseline for ${file}`);
+  const state: TtscWatchInputState =
+    codec === "host"
+      ? { codec, hash: baseline.hostHash }
+      : {
+          codec,
+          hash: baseline.graphHash,
+          realpath: baseline.realpath.path ?? null,
+        };
   return {
     file,
-    evidence: {
-      identity: baseline.identity,
-      missing: false,
-      state: { codec: "host", hash: baseline.hostHash },
+    evidence: { identity: baseline.identity, missing: false, state },
+  };
+}
+
+/** The evidence an entry holds in the raw store. */
+async function storedEvidence(
+  raw: MemoryStore,
+  key: Buffer,
+): Promise<{ facts: Record<string, number[]> }> {
+  const entry = (await raw.get(key)) as {
+    unstable_ttscMetroEvidence: { facts: Record<string, number[]> };
+  };
+  return entry.unstable_ttscMetroEvidence;
+}
+
+/**
+ * Four modules share two inputs and own one each. Every fact lies once in the
+ * raw store, and reads in flight observe each input once.
+ */
+async function assertSharedFacts(root: string): Promise<void> {
+  const shared = ["lib.d.ts", "missing.d.ts"];
+  const modules = ["m0", "m1", "m2", "m3"];
+  const linked = path.join(root, "current", "linked.ts");
+  // A stamp that is not from this moment lets metadata stand for content.
+  const past = new Date(Date.now() - 60_000);
+  fs.mkdirSync(path.join(root, "set-a"), { recursive: true });
+  fs.mkdirSync(path.join(root, "set-b"));
+  for (const name of ["lib.d.ts", "set-a/linked.ts", ...modules]) {
+    fs.writeFileSync(path.join(root, name), `${name}\n`, "utf8");
+    fs.utimesSync(path.join(root, name), past, past);
+  }
+  fs.linkSync(
+    path.join(root, "set-a", "linked.ts"),
+    path.join(root, "set-b", "linked.ts"),
+  );
+  fs.symlinkSync(
+    path.join(root, "set-a"),
+    path.join(root, "current"),
+    "junction",
+  );
+
+  let reads: string[] = [];
+  const filesystem: TtscTransformFilesystemOperations = {
+    ...DEFAULT_FILESYSTEM_OPERATIONS,
+    readFile(file) {
+      reads.push(path.basename(file));
+      return DEFAULT_FILESYSTEM_OPERATIONS.readFile(file);
     },
   };
+  const wrap = (raw: MemoryStore): MemoryStore =>
+    (
+      wrapCacheStores([raw], root, undefined, filesystem) as MemoryStore[]
+    )[0]!;
+  const result = (name: string) => ({
+    payload: name,
+    unstable_ttscMetroEvidence: buildTransformEvidence(
+      [
+        ...[...shared, name].map((input) =>
+          observedInput(path.join(root, input)),
+        ),
+        observedInput(linked, "graph"),
+      ],
+      undefined,
+    ),
+  });
+  const hits = async (store: MemoryStore) => {
+    reads = [];
+    const values = await Promise.all(
+      modules.map((name) => store.get(Buffer.from(name))),
+    );
+    return {
+      hits: modules.filter((_, index) => values[index] !== null),
+      reads: reads.sort(),
+    };
+  };
+
+  const raw = createMemoryStore();
+  const store = wrap(raw);
+  await Promise.all(
+    modules.map((name) => store.set(Buffer.from(name), result(name))),
+  );
+  for (const input of [...shared, ...modules].map((name) =>
+    path.join(root, name),
+  ))
+    assert.equal(
+      [...raw.entries.values()].filter((text) =>
+        text.includes(JSON.stringify(input)),
+      ).length,
+      1,
+      `the store holds the fact of ${path.basename(input)} once`,
+    );
+
+  // The first round reads each input that exists once. Its witnesses then
+  // answer for content, while the missing input is asked for again.
+  assert.deepEqual(await hits(store), {
+    hits: modules,
+    reads: ["lib.d.ts", "linked.ts", ...modules, "missing.d.ts"],
+  });
+  assert.deepEqual(await hits(store), { hits: modules, reads: [] });
+
+  // A read in flight is answered with what the input holds after it began.
+  const inFlight = store.get(Buffer.from("m0"));
+  fs.writeFileSync(path.join(root, "m0"), "M0\n", "utf8");
+  assert.equal(await inFlight, null);
+  const edited = await hits(store);
+  assert.deepEqual(edited.hits, ["m1", "m2", "m3"]);
+  assert.deepEqual(
+    edited.reads.filter((name) => name !== "m0"),
+    [],
+    "no unchanged input is read again",
+  );
+
+  fs.writeFileSync(path.join(root, "missing.d.ts"), "", "utf8");
+  assert.deepEqual((await hits(store)).hits, [], "a missing input appeared");
+  fs.rmSync(path.join(root, "missing.d.ts"));
+  assert.deepEqual((await hits(store)).hits, ["m1", "m2", "m3"]);
+
+  // The link moves to another directory that holds the same inode, so only the
+  // input's location tells the two apart.
+  const link = path.join(root, "current");
+  const retarget = (target: string) => {
+    fs.unlinkSync(link);
+    fs.symlinkSync(path.join(root, target), link, "junction");
+  };
+  retarget("set-b");
+  assert.deepEqual((await hits(store)).hits, [], "a parent link moved");
+  retarget("set-a");
+  assert.deepEqual((await hits(store)).hits, ["m1", "m2", "m3"]);
+
+  // Another process finds the facts in the store, and a hit carries evidence
+  // that Metro can write into an earlier store.
+  const restarted = wrap(raw);
+  assert.deepEqual((await hits(restarted)).hits, ["m1", "m2", "m3"]);
+  const earlier = wrap(createMemoryStore());
+  await earlier.set(
+    Buffer.from("m1"),
+    await restarted.get(Buffer.from("m1")),
+  );
+  assert.deepEqual((await hits(earlier)).hits, ["m1"]);
+
+  const [packKey, pack] = [...raw.entries].find(([, text]) =>
+    text.includes(JSON.stringify(path.join(root, "lib.d.ts"))),
+  )!;
+  raw.entries.set(packKey, pack.replace("lib.d.ts", "LIB.d.ts"));
+  assert.deepEqual((await hits(wrap(raw))).hits, [], "an altered pack misses");
+  raw.entries.delete(packKey);
+  assert.deepEqual((await hits(wrap(raw))).hits, [], "a lost pack misses");
+  const refilled = wrap(raw);
+  await refilled.set(Buffer.from("m2"), result("m2"));
+  assert.deepEqual((await hits(wrap(raw))).hits, ["m2"]);
+
+  // An entry without its facts must not exist, so their failed write fails it.
+  let full = true;
+  const failing = createMemoryStore();
+  const { set } = failing;
+  failing.set = (key, value) => {
+    if (full) throw new Error("store is full");
+    return set(key, value);
+  };
+  const recovering = wrap(failing);
+  await assert.rejects(
+    async () => await recovering.set(Buffer.from("m3"), result("m3")),
+    /store is full/,
+  );
+  assert.equal(failing.entries.size, 0);
+  full = false;
+  await recovering.set(Buffer.from("m3"), result("m3"));
+  assert.deepEqual((await hits(recovering)).hits, ["m3"]);
 }
 
 /**
@@ -59,15 +238,16 @@ function observedInput(file: string): TtscWatchInput {
  *    evidence, and clear forwarding.
  * 2. Validate predicate-candidate appearance, graph evidence and plugin-tree
  *    evidence against current disk facts.
- * 3. Store malformed or unsupported evidence directly through the raw store; every
- *    read returns a miss without throwing.
- * 4. Write a volatile result through the wrapper and verify the raw store holds
- *    nothing.
- * 5. Exercise array, factory, omitted-default and already-wrapped store shapes.
+ * 3. Store malformed evidence, unsupported facts and volatile results; every read
+ *    returns a miss without throwing. Exercise array, factory, omitted-default
+ *    and already-wrapped store shapes.
+ * 4. Store modules that share inputs. Count one stored copy and one content read
+ *    of each input, then edit, relink, restart, and lose or refuse the stored
+ *    facts.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls production wrapCacheStores and buildTransformEvidence over real temporary files, verifying hits, misses after edits, hits after A-B-A restoration, candidate and tree invalidation, skipped volatile writes, clearing and all supported store shapes.
- * @evidence contracts/testing.md#independent-expectations Each expected hit or miss follows from literal authored file/environment changes and protocol shapes, never from recomputing keys or evidence values.
- * @evidence contracts/testing.md#distinguishing-cases Separates current evidence, changed file content, restored content, changed and restored environment, unset versus empty environment, empty-input evidence, missing-candidate appearance and removal, graph and plugin-tree changes, volatile results, missing evidence, malformed versions and shapes, unsupported codecs, relative paths and store configurations.
+ * @evidence contracts/testing.md#behavioral-verification Calls production wrapCacheStores and buildTransformEvidence over real temporary files, verifying hits, misses after edits, hits after A-B-A restoration, candidate and tree invalidation, skipped volatile writes, clearing, all supported store shapes, and the number of stored facts and content reads.
+ * @evidence contracts/testing.md#independent-expectations Each expected hit or miss follows from literal authored file/environment changes and protocol shapes, and each count from the authored list of distinct inputs, never from recomputing keys or evidence values.
+ * @evidence contracts/testing.md#distinguishing-cases Separates current evidence, changed file content, restored content, changed and restored environment, unset versus empty environment, empty-input evidence, missing-candidate appearance and removal, graph and plugin-tree changes, volatile results, missing evidence, malformed versions and shapes, unsupported codecs, relative paths, store configurations, an edit during a read, a parent link moved to the same inode, a restarted process, a second store, and altered, lost or refused facts.
  * @evidence contracts/testing.md#execution-ownership One source unit owns its temporary root and in-memory stores in-process, restores its environment variable and removes the root in finally.
  */
 export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
@@ -131,6 +311,7 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
       "empty evidence preserves passthrough module results",
     );
 
+    const storedEmpty = await storedEvidence(raw, emptyKey);
     for (const [index, volatile] of [
       false,
       null,
@@ -140,16 +321,17 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
       [],
     ].entries()) {
       const markerKey = Buffer.from(`invalid-marker-${index}`);
-      const entry = {
+      await wrapped.set(markerKey, {
         unstable_ttscMetroEvidence: { ...emptyEvidence, volatile },
-      };
-      await wrapped.set(markerKey, entry);
+      });
       assert.equal(
         await raw.get(markerKey),
         null,
         "invalid volatility must not persist",
       );
-      await raw.set(markerKey, entry);
+      await raw.set(markerKey, {
+        unstable_ttscMetroEvidence: { ...storedEmpty, volatile },
+      });
       assert.equal(
         await wrapped.get(markerKey),
         null,
@@ -338,69 +520,21 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
       "results without evidence miss instead of throwing",
     );
 
+    assert.notEqual(await wrapped.get(key), null, "the control still hits");
+    const stored = await storedEvidence(raw, key);
+    const [pack] = Object.keys(stored.facts);
     const malformed: unknown[] = [
       null,
       {},
-      { version: 2, inputs: [], environment: {} },
-      { version: 1, inputs: [] },
-      { version: 1, inputs: [], environment: [] },
-      { version: 1, inputs: "not-an-array", environment: {} },
-      {
-        version: 1,
-        inputs: [
-          {
-            file: path.relative(root, tracked),
-            evidence: valid.inputs[0]!.evidence,
-          },
-        ],
-        environment: {},
-      },
-      { version: 1, inputs: [{ file: tracked }], environment: {} },
-      {
-        version: 1,
-        inputs: [
-          {
-            file: tracked,
-            evidence: {
-              ...valid.inputs[0]!.evidence,
-              state: {
-                codec: "membership",
-                digest: "x",
-                directories: [],
-                policy: {},
-              },
-            },
-          },
-        ],
-        environment: {},
-      },
-      {
-        version: 1,
-        inputs: [
-          {
-            file: tracked,
-            evidence: {
-              ...valid.inputs[0]!.evidence,
-              state: { codec: "unknown", hash: "x" },
-            },
-          },
-        ],
-        environment: {},
-      },
-      {
-        version: 1,
-        inputs: [
-          {
-            file: tracked,
-            evidence: {
-              ...valid.inputs[0]!.evidence,
-              workspace: { entries: [] },
-            },
-          },
-        ],
-        environment: {},
-      },
-      { ...valid, volatile: true },
+      valid,
+      { version: 2, facts: stored.facts },
+      { ...stored, environment: [] },
+      { ...stored, facts: "not-a-record" },
+      { ...stored, facts: [[0]] },
+      { ...stored, facts: { [pack!]: "0" } },
+      { ...stored, facts: { [pack!]: [0, 1_000] } },
+      { ...stored, facts: { ["0".repeat(64)]: [0] } },
+      { ...stored, volatile: true },
     ];
     for (const [index, evidence] of malformed.entries()) {
       const malformedKey = Buffer.from(`malformed-${index}`);
@@ -412,6 +546,49 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
         await wrapped.get(malformedKey),
         null,
         `malformed evidence ${index} returns a miss`,
+      );
+    }
+
+    const recorded = valid.inputs[0]!.evidence;
+    const unusable: unknown[] = [
+      null,
+      { file: path.relative(root, tracked), evidence: recorded },
+      { file: tracked },
+      {
+        file: tracked,
+        evidence: {
+          ...recorded,
+          state: {
+            codec: "membership",
+            digest: "x",
+            directories: [],
+            policy: {},
+          },
+        },
+      },
+      {
+        file: tracked,
+        evidence: { ...recorded, state: { codec: "unknown", hash: "x" } },
+      },
+      {
+        file: tracked,
+        evidence: { ...recorded, workspace: { entries: [] } },
+      },
+    ];
+    for (const [index, input] of unusable.entries()) {
+      const unusableKey = Buffer.from(`unusable-${index}`);
+      await wrapped.set(unusableKey, {
+        payload: 6,
+        unstable_ttscMetroEvidence: {
+          version: 1,
+          inputs: [valid.inputs[0], input],
+          environment: {},
+        },
+      });
+      assert.equal(
+        await wrapped.get(unusableKey),
+        null,
+        `unusable fact ${index} returns a miss`,
       );
     }
 
@@ -461,6 +638,8 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
       wrapped,
       "wrapping an already wrapped store preserves the wrapper",
     );
+
+    await assertSharedFacts(path.join(root, "shared"));
   } finally {
     if (previousEnv === undefined) delete process.env[ENV_NAME];
     else process.env[ENV_NAME] = previousEnv;

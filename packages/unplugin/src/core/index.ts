@@ -46,6 +46,7 @@ export { openTtscTransformSession } from "./transform/session/openTtscTransformS
 export { readTtscTransformSession } from "./transform/session/readTtscTransformSession";
 export { shareTtscTransformCache } from "./transform/session/shareTtscTransformCache";
 export { watchInputEvidenceMatchesBaseline } from "./transform/watch/watchInputEvidenceMatchesBaseline";
+export { WatchInputWitnesses } from "./transform/watch/WatchInputWitnesses";
 export type { ITsconfigSourceSnapshotEntry } from "./tsconfig/ITsconfigSourceSnapshotEntry";
 export type { ITtscProjectMembershipPolicy } from "./tsconfig/ITtscProjectMembershipPolicy";
 export { mergeMembershipPolicyOverlay } from "./tsconfig/mergeMembershipPolicyOverlay";

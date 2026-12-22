@@ -415,7 +415,7 @@ export function getCacheKey(...args: unknown[]): string {
   const opts = options();
   const environment = resolveCompilerEnvironment(opts.ttsc.runExternalCode);
   const hash = createHash("sha256");
-  hash.update(`@ttsc/metro:evidence-v1:${packageVersion()}`);
+  hash.update(`@ttsc/metro:evidence-v2:${packageVersion()}`);
   hash.update(
     stableStringify({
       ttsc: JSON.stringify(opts.ttsc),

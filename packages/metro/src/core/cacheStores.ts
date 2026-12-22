@@ -1,78 +1,76 @@
+import type { TtscTransformFilesystemOperations } from "@ttsc/unplugin/api";
 import os from "node:os";
 import path from "node:path";
 
+import type { MetroCacheStore } from "./MetroCacheStore";
+import { TransformEvidenceValidator } from "./TransformEvidenceValidator";
+import { TransformFactStore } from "./TransformFactStore";
 import { resolveFingerprintBase } from "./fingerprint";
 import {
+  type TransformEvidence,
   WORKER_TRANSFORM_EVIDENCE_KEY,
-  createTransformEvidenceMemo,
-  validateTransformEvidence,
 } from "./transformEvidence";
-
-interface CacheStoreLike {
-  name?: string;
-  get: (key: Buffer) => unknown | Promise<unknown>;
-  set: (key: Buffer, value: unknown) => void | Promise<void>;
-  clear?: () => void | Promise<void>;
-}
 
 // Reapplying withTtsc can change the project or permission. Keep one
 // validator over the raw store even across copies of the adapter (#2185).
 const wrapper = Symbol.for("@ttsc/metro/cache-store/v1");
 
 interface StoreBinding {
-  store: CacheStoreLike;
+  store: MetroCacheStore;
   base: string;
   runExternalCode: boolean | undefined;
+
+  /** Absent in a binding of an adapter copy that stored facts in entries. */
+  facts?: TransformFactStore;
 }
 
 function wrapStore(
-  candidate: CacheStoreLike & { [wrapper]?: StoreBinding },
+  candidate: MetroCacheStore & { [wrapper]?: StoreBinding },
   base: string,
   runExternalCode: boolean | undefined,
-): CacheStoreLike {
+  validator: TransformEvidenceValidator,
+): MetroCacheStore {
   const prior = candidate[wrapper];
   if (prior?.base === base && prior.runExternalCode === runExternalCode)
     return candidate;
   const store = prior?.store ?? candidate;
-  const wrapped: CacheStoreLike = {
+  const facts = prior?.facts ?? new TransformFactStore(store);
+  const wrapped: MetroCacheStore = {
     ...(typeof store.name === "string" ? { name: store.name } : {}),
     async get(key: Buffer) {
       const value = await store.get(key);
       if (value === null || value === undefined) return value;
-      if (typeof value !== "object" || value === null) return null;
-      const evidence = (value as Record<string, unknown>)[
-        WORKER_TRANSFORM_EVIDENCE_KEY
-      ];
-      return validateTransformEvidence(
-        evidence,
-        base,
-        createTransformEvidenceMemo(),
-        runExternalCode,
-      )
-        ? value
+      if (typeof value !== "object") return null;
+      const evidence = await facts.read(
+        (value as Record<string, unknown>)[WORKER_TRANSFORM_EVIDENCE_KEY],
+      );
+      return evidence !== undefined && (await validator.holds(evidence))
+        ? { ...value, [WORKER_TRANSFORM_EVIDENCE_KEY]: evidence }
         : null;
     },
     async set(key: Buffer, value: unknown) {
-      if (typeof value === "object" && value !== null) {
-        const evidence = (value as Record<string, unknown>)[
-          WORKER_TRANSFORM_EVIDENCE_KEY
-        ];
-        if (
-          typeof evidence === "object" &&
-          evidence !== null &&
-          "volatile" in evidence
-        ) {
-          return;
-        }
-      }
-      await store.set(key, value);
+      const evidence =
+        typeof value === "object" && value !== null
+          ? (value as Record<string, unknown>)[WORKER_TRANSFORM_EVIDENCE_KEY]
+          : undefined;
+      // Another worker's result carries no evidence, and no read serves it.
+      if (typeof evidence !== "object" || evidence === null)
+        return await store.set(key, value);
+      if ("volatile" in evidence) return;
+      await store.set(key, {
+        ...(value as object),
+        [WORKER_TRANSFORM_EVIDENCE_KEY]: await facts.write(
+          evidence as TransformEvidence,
+        ),
+      });
     },
     clear() {
+      facts.clear();
       return store.clear?.();
     },
   };
   Object.defineProperty(wrapped, wrapper, {
-    value: { store, base, runExternalCode },
+    value: { store, base, runExternalCode, facts } satisfies StoreBinding,
   });
   return wrapped;
 }
@@ -83,25 +81,34 @@ function wrapStore(
  * Supports Metro's array, factory-function and omitted default cache-store
  * shapes. Each wrapped store validates the per-module evidence attached by the
  * worker transformer before returning a cached result and refuses to persist
- * results whose transform declared volatile output.
+ * results whose transform declared volatile output. The stores of one
+ * configuration validate together (`TransformEvidenceValidator`), and each
+ * keeps the facts its entries share once (`TransformFactStore`).
  *
  * @evidence contracts/common.md#principled-implementation Wraps the supplied stores or Metro's default FileStore factory and validates each stored result's evidence before a hit; volatile results are not written.
- * @evidence contracts/common.md#clear-and-simple-design One owner normalizes array/function/omitted cache-store shapes and shares one validation wrapper per store.
+ * @evidence contracts/common.md#clear-and-simple-design One owner normalizes array/function/omitted cache-store shapes and connects each store to its facts and the shared validator.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Malformed, missing or stale evidence returns a cache miss instead of trusting project-wide key membership; wrapping twice preserves one wrapper.
- * @evidence contracts/common.md#meaningful-documentation Native prose explains supported store shapes, evidence validation and volatile refusal.
+ * @evidence contracts/common.md#meaningful-documentation Native prose explains supported store shapes, shared validation and volatile refusal.
  * @evidence contracts/portability.md#os-neutral-implementation Node path and os temp directory supply Metro's default store root; validation delegates native path/environment handling to its owners.
- * @evidence contracts/performance.md#efficient-algorithms Each cache get validates recorded input facts once per read-owned memo; cache set adds one volatile flag check.
+ * @evidence contracts/performance.md#efficient-algorithms Reads in flight observe each distinct input once; a write encodes the facts of its result once.
  * @evidence contracts/performance.md#reuse-equivalent-work A cached transform result is reused exactly when its recorded module evidence still matches current inputs and environment.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The wrapper retains no baselines between reads and only delegates stored output devices to the underlying store.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Input witnesses and stored facts live as long as the wrapped stores and are bounded by distinct inputs; clearing a store releases its facts.
  */
 export function wrapCacheStores(
   cacheStores: unknown,
   projectRoot: string,
   runExternalCode?: boolean,
+  /** View the inputs are observed in; the host's own when omitted. */
+  filesystem?: TtscTransformFilesystemOperations,
 ): unknown {
   const base = resolveFingerprintBase(projectRoot);
+  const validator = new TransformEvidenceValidator(
+    base,
+    runExternalCode,
+    filesystem,
+  );
   const wrap = (store: unknown) =>
-    wrapStore(store as CacheStoreLike, base, runExternalCode);
+    wrapStore(store as MetroCacheStore, base, runExternalCode, validator);
   if (Array.isArray(cacheStores)) {
     return cacheStores.map(wrap);
   }
@@ -120,7 +127,7 @@ export function wrapCacheStores(
       if (typeof FileStore !== "function") return [];
       const store = new (FileStore as new (options: {
         root: string;
-      }) => CacheStoreLike)({
+      }) => MetroCacheStore)({
         root: path.join(os.tmpdir(), "metro-cache"),
       });
       return [wrap(store)];

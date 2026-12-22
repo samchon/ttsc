@@ -133,7 +133,9 @@ export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
     const rawStore = {
       name: "raw",
       get: () => cached,
-      set: () => undefined,
+      set: (_key: Buffer, value: unknown) => {
+        cached = value;
+      },
       clear: () => undefined,
     };
     const customWorker = writeModule(
@@ -171,15 +173,16 @@ export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
     const key = Buffer.from("compiler-args");
     for (const runExternalCode of [true, false]) {
       const args = resolveCompilerEnvironment(runExternalCode).TTSC_TSGO_ARGS!;
-      cached = {
+      const result = {
         unstable_ttscMetroEvidence: buildTransformEvidence([], {
           TTSC_TSGO_ARGS: args,
         }),
       };
       const configured = withTtsc(twice, { runExternalCode });
-      assert.equal(
+      await configured.cacheStores[0].set(key, result);
+      assert.deepEqual(
         await configured.cacheStores[0].get(key),
-        cached,
+        result,
         "effective compiler arguments match",
       );
       assert.equal(
