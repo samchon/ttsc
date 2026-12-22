@@ -330,6 +330,73 @@ async function assertUnusedPacksAreReleased(): Promise<void> {
 }
 
 /**
+ * A read loads a pack while a result writes an equal one and is then refused
+ * for another pack, so nothing uses the written one. It must not hold back the
+ * release of an older pack that a read used in between.
+ */
+async function assertWrittenPackTakesTheLatestPlace(): Promise<void> {
+  const raw = createMemoryStore();
+  const late = await new TransformFactStore(raw).write(evidence("late"));
+  const older = await new TransformFactStore(raw).write(evidence("older"));
+  const [lateKey] = Object.keys(late.facts);
+  const [olderKey] = Object.keys(older.facts);
+
+  let answer = (): void => undefined;
+  let refuse = (): void => undefined;
+  const asked: string[] = [];
+  const stored: string[] = [];
+  const facts = new TransformFactStore(
+    {
+      ...raw,
+      get(key) {
+        const name = key.toString("hex");
+        asked.push(name);
+        return name === lateKey
+          ? new Promise((resolve) => {
+              answer = () => resolve(raw.get(key));
+            })
+          : raw.get(key);
+      },
+      set(key, value) {
+        const name = key.toString("hex");
+        stored.push(name);
+        return name === lateKey
+          ? undefined
+          : new Promise<void>((_resolve, reject) => {
+              refuse = () => reject(new Error("store is full"));
+            });
+      },
+    },
+    () => 0,
+    2,
+  );
+  /** Let everything run that waits for no answer of the store. */
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  const loading = facts.read(late);
+  assert.deepEqual(await facts.read(older), evidence("older"));
+  const refused = [facts.write(evidence("refused"))];
+  await settle();
+  refused.push(facts.write(evidence("refused", "late")));
+  const failures = Promise.allSettled(refused);
+  refuse();
+  assert.deepEqual(
+    (await failures).map(({ status }) => status),
+    ["rejected", "rejected"],
+  );
+  await settle();
+  assert.equal(stored.at(-1), lateKey, "the equal pack was written");
+  answer();
+  assert.deepEqual(await loading, evidence("late"));
+
+  // Two results that use neither pack make the older one too old.
+  for (let result = 0; result < 2; ++result) await facts.write(evidence());
+  assert.deepEqual(asked.splice(0), [lateKey, olderKey]);
+  await facts.read(older);
+  assert.deepEqual(asked, [olderKey], "the older pack was released");
+}
+
+/**
  * Another process can clear the store while this one still knows its packs. A
  * later result must not name a pack the store lost, and results written close
  * together share the question.
@@ -405,6 +472,8 @@ async function assertLostPacksAreWrittenAgain(): Promise<void> {
  *    Its next result must be readable by a process that starts afterwards.
  * 6. Edit one module repeatedly in a process that remembers two results. Count the
  *    facts it stores and loads, and clear the store during a load.
+ * 7. Write a pack that a read is loading, refuse the result that wrote it, and
+ *    count whether an older pack is still released.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls production wrapCacheStores and buildTransformEvidence over real temporary files, verifying hits, misses after edits, hits after A-B-A restoration, candidate and tree invalidation, skipped volatile writes, clearing, all supported store shapes, and the number of stored facts and content reads.
  * @evidence contracts/testing.md#independent-expectations Each expected hit or miss follows from literal authored file/environment changes and protocol shapes, and each count from the authored list of distinct inputs, never from recomputing keys or evidence values.
@@ -858,6 +927,7 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
     await assertSharedFacts(path.join(root, "shared"));
     await assertLostPacksAreWrittenAgain();
     await assertUnusedPacksAreReleased();
+    await assertWrittenPackTakesTheLatestPlace();
   } finally {
     fs.rmSync(root, { force: true, recursive: true, maxRetries: 10 });
   }

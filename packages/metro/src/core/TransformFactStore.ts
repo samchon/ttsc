@@ -218,7 +218,9 @@ export class TransformFactStore {
       }
       pack.used = this.results;
       pack.proof = { at: this.now(), held: Promise.resolve() };
-      // An equal pack read before keeps its older place in the order of use.
+      // An equal pack that a read is loading holds an older place. If this
+      // result is refused for another pack, nothing else moves it from there,
+      // and the release would stop at it before the older packs behind it.
       this.packs.delete(digest);
       this.packs.set(digest, pack);
       return digest;
