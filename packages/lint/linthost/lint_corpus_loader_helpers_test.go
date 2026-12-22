@@ -494,34 +494,19 @@ func corpusProjectPath(relativeFile, target string) (string, error) {
 // case that owns relativeFile. A companion keeps its case-root-relative path,
 // and only the case's own project-level `src/` subtree is consumed so a nested
 // grouped case keeps its companions to itself.
-func corpusCollectCompanions(root, relativeFile string) (map[string]string, error) {
+func corpusCollectCompanions(files []corpusFile, relativeFile string) map[string]string {
   directory := path.Dir(relativeFile)
   companions := map[string]string{}
   if directory == "." {
-    return companions, nil
+    return companions
   }
-  caseRoot := filepath.Join(root, filepath.FromSlash(directory))
-  names, err := corpusWalk(caseRoot)
-  if err != nil {
-    return nil, err
-  }
-  for _, name := range names {
-    if !strings.HasPrefix(name, "src/") || corpusTypeScriptSuffixOf(name) == "" {
-      continue
-    }
-    data, err := os.ReadFile(filepath.Join(caseRoot, filepath.FromSlash(name)))
-    if err != nil {
-      return nil, err
-    }
-    companion, err := corpusParseCompanion(directory+"/"+name, string(data))
-    if err != nil {
-      return nil, err
-    }
-    if companion {
-      companions[name] = string(data)
+  for _, file := range files {
+    name, inside := strings.CutPrefix(file.RelativeFile, directory+"/")
+    if inside && file.Companion && strings.HasPrefix(name, "src/") {
+      companions[name] = file.Source
     }
   }
-  return companions, nil
+  return companions
 }
 
 // loadLintCorpus classifies the whole corpus under root and returns every
@@ -557,17 +542,13 @@ func loadLintCorpus(root string) ([]corpusEntry, error) {
     if err != nil {
       return nil, err
     }
-    companions, err := corpusCollectCompanions(root, file.RelativeFile)
-    if err != nil {
-      return nil, err
-    }
     entries = append(entries, corpusEntry{
       RelativeFile: file.RelativeFile,
       Source:       file.Source,
       SourcePath:   sourcePath,
       Rules:        rules,
       Expected:     file.Expected,
-      Companions:   companions,
+      Companions:   corpusCollectCompanions(files, file.RelativeFile),
       Renamed:      len(corpusMatchLines(corpusFilenameDirective, file.Source)) != 0,
       Options:      options,
     })
