@@ -27,7 +27,7 @@ type syntaxUnit struct {
 
 // syntaxNode is one node of a tree without its text.
 type syntaxNode struct {
-  depth int
+  depth int32
   kind  shimast.Kind
 }
 
@@ -129,7 +129,8 @@ type syntaxContent struct {
 // not count.
 func (p syntaxPart) read(tags bool) syntaxContent {
   literals, nodes := p.walk()
-  content := syntaxContent{nodes: nodes}
+  // Source text has about one unit in four bytes, so the list seldom grows.
+  content := syntaxContent{texts: make([]string, 0, (p.end-p.start)/4+1), nodes: nodes}
   p.eachUnit(literals, func(unit syntaxUnit) {
     switch {
     case unit.comment && tags:
@@ -146,7 +147,7 @@ func (c syntaxContent) asSet() syntaxContent {
   slices.Sort(c.texts)
   slices.SortFunc(c.nodes, func(a, b syntaxNode) int {
     if a.depth != b.depth {
-      return a.depth - b.depth
+      return int(a.depth - b.depth)
     }
     return int(a.kind) - int(b.kind)
   })
@@ -193,8 +194,9 @@ func firstSyntaxChange[T comparable](name string, before, after []T) string {
 func (p syntaxPart) walk() ([]syntaxUnit, []syntaxNode) {
   file, text := p.file, p.file.Text()
   var literals []syntaxUnit
-  var nodes []syntaxNode
-  depth := 0
+  // A node is about as frequent as a unit of text.
+  nodes := make([]syntaxNode, 0, (p.end-p.start)/4+1)
+  depth := int32(0)
   var visit func(*shimast.Node) bool
   visit = func(node *shimast.Node) bool {
     outer, kind := depth, node.Kind
@@ -275,8 +277,10 @@ func (p syntaxPart) eachUnit(literals []syntaxUnit, visit func(syntaxUnit)) {
       }
     }
     unit := syntaxUnit{text: text[i:end], start: i, end: end, comment: comment}
-    if comment {
-      // The indentation and the line ends of a comment belong to the layout.
+    // The indentation and the line ends of a comment belong to the layout.
+    if comment && !strings.Contains(unit.text, "\n") {
+      unit.text = strings.TrimSpace(unit.text)
+    } else if comment {
       lines := strings.Split(unit.text, "\n")
       for j := range lines {
         lines[j] = strings.TrimSpace(lines[j])
