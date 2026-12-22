@@ -2828,8 +2828,9 @@ function typescriptSourcesForJavaScriptSpecifier(file: string): string[] {
  * Handles three shapes:
  *
  * - A relative specifier (`./x`) resolved against a `file:` parent — a normal
- *   `import`/`require` inside a served module. An `import` names it as a URL, so
- *   `%20` is a space there and plain text in a `require`;
+ *   `import`/`require` inside a served module. An `import` names it as a URL, as
+ *   it does an absolute path, so `%20` is a space there and `#` ends the path.
+ *   In a `require` both are plain text;
  * - A `file:` URL, as `new URL("./x.js", import.meta.url)` gives to `import()` and
  *   to a `Worker` (samchon/ttsc#2547);
  * - An already-absolute specifier with no parent — the main entry of a
@@ -2843,30 +2844,28 @@ function probeRescuableSpecifier(
   parentURL: string | undefined,
   imported: boolean,
 ): string | null {
+  const relative = isRelativeSpecifier(specifier);
+  const inFile = parentURL?.startsWith("file:") === true;
+  if (relative && !inFile) return null;
+  const url =
+    imported &&
+    (/^file:/i.test(specifier) ||
+      (inFile && (relative || specifier.startsWith("/"))));
   // A `?query` / `#hash` suffix is part of module identity, not the path; strip
   // it before resolving and re-attach it to the resolved URL so a loader keying
-  // on the suffix (and `import.meta.url`) sees it preserved.
-  const suffixStart = specifier.search(/[?#]/);
+  // on the suffix (and `import.meta.url`) sees it preserved. In a path both
+  // characters belong to the name (samchon/ttsc#2758).
+  const suffixStart = url ? specifier.search(/[?#]/) : -1;
   const suffix = suffixStart === -1 ? "" : specifier.slice(suffixStart);
   const pathname =
     suffixStart === -1 ? specifier : specifier.slice(0, suffixStart);
   let base: string;
-  if (isRelativeSpecifier(specifier)) {
-    if (parentURL === undefined || !parentURL.startsWith("file:")) {
-      return null;
-    }
-    if (imported) {
-      const named = pathOfFileURL(pathname, parentURL);
-      if (named === null) return null;
-      base = named;
-    } else {
-      const parentDir = path.dirname(fileURLToPath(parentURL));
-      base = path.resolve(parentDir, pathname);
-    }
-  } else if (imported && /^file:/i.test(pathname)) {
-    const named = pathOfFileURL(pathname);
+  if (url) {
+    const named = pathOfFileURL(pathname, parentURL);
     if (named === null) return null;
     base = named;
+  } else if (relative) {
+    base = path.resolve(path.dirname(fileURLToPath(parentURL!)), pathname);
   } else if (path.isAbsolute(pathname)) {
     base = pathname;
   } else {

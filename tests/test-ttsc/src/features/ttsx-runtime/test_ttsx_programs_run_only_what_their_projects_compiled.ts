@@ -186,8 +186,10 @@ export const under = COMPILED_UNDER;
       .length;
   // What `new URL(name, import.meta.url)` gives to an import or a worker.
   const url = (name: string): string => pathToFileURL(at(name)).href;
+  const escaped = `${new URL(url("src")).pathname}/es%6D.mjs`;
   const names = [
     ["./es%6D.mjs"],
+    [escaped],
     [`${url("src/esm.mjs")}?url`],
     [url("src/folder")],
     [url("src/absent.js")],
@@ -235,6 +237,7 @@ export const under = COMPILED_UNDER;
       under: ["es2022", true],
     },
     ["./es%6D.mjs", { found: "mts" }],
+    [escaped, { found: "mts" }],
     [`${url("src/esm.mjs")}?url`, { found: "mts" }],
     [url("src/folder"), { found: "index" }],
     [url("src/absent.js"), "ERR_MODULE_NOT_FOUND"],
@@ -379,7 +382,8 @@ export const under = COMPILED_UNDER;
   assert.equal(outside.compiled, 1);
 
   // 4. A CommonJS entry is the main module of its program. Its format comes
-  // from the package the link leads to. A `require` reads `%75` as text.
+  // from the package the link leads to. A `require` reads `%75` as text, and
+  // `#` too (samchon/ttsc#2758).
   const unnamed = ["absent-package", "./absent", "./absent.js", "./val%75e"];
   const main = `const path = require("node:path");
 const attempt = (name) => {
@@ -397,6 +401,7 @@ report({
   value: require("./value").value,
   resolved: path.basename(require.resolve("./value.js")),
   plain: require("./plain.cjs").parent,
+  sharp: ["./c#", path.join(__dirname, "c#.js")].map((name) => require(name).name),
   missing: ${JSON.stringify(unnamed)}.map(attempt),
 });
 if (process.argv[2] === "remapped")
@@ -415,6 +420,8 @@ process.exitCode = 7;
     write(`${name}/src/main.ts`, main);
     write(`${name}/src/value.ts`, 'export const value = "source";\n');
     write(`${name}/src/value.js`, 'exports.value = "stale";\n');
+    write(`${name}/src/c.ts`, 'export const name = "c";\n');
+    write(`${name}/src/c#.ts`, 'export const name = "c#";\n');
     // A module that asks its `require` for nothing but modules keeps Node's.
     write(
       `${name}/src/plain.cjs`,
@@ -430,6 +437,7 @@ process.exitCode = 7;
     value: "source",
     resolved: "value.ts",
     plain: true,
+    sharp: ["c#", "c#"],
     missing: unnamed.map((missing) => [
       "MODULE_NOT_FOUND",
       `Cannot find module '${missing}'`,
