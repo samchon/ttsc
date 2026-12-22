@@ -96,7 +96,7 @@ void load;
   // A sibling temp dir keeps the file outside the tsconfig directory: a
   // fixture inside the package directory leaks into the tree when the test
   // dies mid-run. The cross-volume shape this fixture once accidentally hit
-  // (#310) is pinned by TestCommandCheckCompletesOnCrossVolumeFilesList.
+  // (#310) is pinned by TestRewriterCommonSourceDirTerminatesAtVolumeRoots.
   externalDir := t.TempDir()
   externalFile := filepath.Join(externalDir, "external.ts")
   writeFile(t, externalFile, `export const external = "ok";`+"\n")
