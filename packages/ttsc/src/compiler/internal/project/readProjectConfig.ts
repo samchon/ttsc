@@ -41,8 +41,8 @@ import { resolveTsconfigExtends } from "./resolveTsconfigExtends";
  *
  * @param opts Config selection, invocation directory and optional project root.
  * @param overlayTemplateOptions Receives the options an overlay must restate.
- * @param texts The texts and parses a caller that reads the chain more than once
- *   shares. Every read still selects each file.
+ * @param texts The files a caller that reads the chain more than once reads
+ *   once. Every read still selects each file.
  * @param observe Hears each config input as the read asks for it, absent ones
  *   included, so a caller knows what a read that throws depended on.
  * @returns Resolved options, plugin origins, selected identity and config

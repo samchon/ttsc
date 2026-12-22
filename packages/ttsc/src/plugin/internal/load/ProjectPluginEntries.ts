@@ -95,8 +95,14 @@ export namespace ProjectPluginEntries {
     readonly projectManifest?: PluginPackageResolution.PackageManifest;
     /** Resolved project `package.json` path, or undefined when absent. */
     readonly projectPackageJson?: string;
-    /** The texts of the manifests the load observed; others are read. */
+    /** The files the load reads once. */
     readonly texts?: ParsedTexts;
+    /**
+     * Looks a specifier up from its base directory; defaults to
+     * `PluginPackageResolution.resolvePluginRequest`. A load supplies the
+     * lookup it also evaluates by, so discovery adds none.
+     */
+    readonly resolveRequest?: typeof PluginPackageResolution.resolvePluginRequest;
     /**
      * Optional resolver override for counting/testing; defaults to
      * `PluginPackageResolution.resolveDependencyPackageJson`.
@@ -130,7 +136,7 @@ export namespace ProjectPluginEntries {
    * @evidence contracts/common.md#meaningful-documentation Native JSDoc states explicit versus discovered ordering; private code comments explain inherited-base choice and invalid-marker diagnostics, with separate tags following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Shared relative detection and native dirname/shared resolver preserve OS-neutral consumer/declarer bases, including Windows relative config spelling.
    * @evidence contracts/performance.md#efficient-algorithms Explicit lists map directly; otherwise configured entries are mapped before a separate index pass. Automatic discovery includes native manifest/ancestor queries, dependency-name enumeration, selected target resolution and marker record copies. Set membership avoids duplicate cross products, while full name/path/manifest bytes and native query work remain part of cost.
-   * @evidence contracts/performance.md#reuse-equivalent-work Invocation-local transform identity indexes are reused across every automatic entry, and optional load-local bracketed discovery readings from collectProjectHostInputs avoid re-resolving every direct dependency's package.json within the same load, and reading it again where the load holds its text. Nothing is retained across calls.
+   * @evidence contracts/performance.md#reuse-equivalent-work Invocation-local transform identity indexes are reused across every automatic entry, and optional load-local bracketed discovery readings from collectProjectHostInputs avoid re-resolving every direct dependency's package.json within the same load, reading it again and looking a specifier up twice. Nothing is retained across calls.
    *
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The output and Set indexes are invocation-owned and acquire no persistent resource or collection.
    */
@@ -220,7 +226,12 @@ export namespace ProjectPluginEntries {
             path.join(projectRoot, "package.json"),
           )),
         ));
-    const configuredTransforms = createConfiguredTransformSet(configured);
+    const resolveRequest =
+      discovery?.resolveRequest ?? PluginPackageResolution.resolvePluginRequest;
+    const configuredTransforms = createConfiguredTransformSet(
+      configured,
+      resolveRequest,
+    );
     const out: ProjectPluginEntry[] = [];
     for (const name of PluginPackageResolution.directDependencyNames(
       projectManifest,
@@ -249,10 +260,7 @@ export namespace ProjectPluginEntries {
       const baseDir = isRelativePluginSpecifier(transform)
         ? packageRoot
         : projectPackageRoot;
-      const resolved = PluginPackageResolution.resolvePluginRequest(
-        transform,
-        baseDir,
-      );
+      const resolved = resolveRequest(transform, baseDir);
       if (hasConfiguredTransform(configuredTransforms, transform, resolved)) {
         continue;
       }
@@ -272,6 +280,7 @@ export namespace ProjectPluginEntries {
 
   function createConfiguredTransformSet(
     entries: readonly ProjectPluginEntry[],
+    resolveRequest: typeof PluginPackageResolution.resolvePluginRequest,
   ): ConfiguredTransformSet {
     const raw = new Set<string>();
     const resolved = new Set<string>();
@@ -284,12 +293,7 @@ export namespace ProjectPluginEntries {
         raw.add(transform);
       }
       try {
-        resolved.add(
-          PluginPackageResolution.resolvePluginRequest(
-            transform,
-            entry.baseDir,
-          ),
-        );
+        resolved.add(resolveRequest(transform, entry.baseDir));
       } catch {
         // Keep the normal plugin loading error path for invalid explicit entries.
       }

@@ -223,6 +223,8 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
         "javascriptRuntimeCapabilities",
         undefined,
       ],
+      // The snapshot, the recorded descriptors and the end of the load.
+      ["HostInputObservationPhase", "create", undefined],
     ] as const) {
       const count = single(script, name);
       assert.ok(count > 0, `${name} must be observed`);
@@ -239,6 +241,35 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
       2 * plugins.length,
       "the load and the build each find a module once",
     );
+
+    // Discovery and the load share the lookup of a plugin the tsconfig names.
+    fs.mkdirSync(file("configured"));
+    fs.writeFileSync(file("configured/package.json"), "{}");
+    fs.writeFileSync(
+      file("configured/tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          plugins: plugins.map((name) => ({
+            transform: `../plugins/${name}.cjs`,
+          })),
+        },
+      }),
+    );
+    await taken();
+    go.run(() =>
+      loadProjectPlugins({
+        binary: "",
+        cwd: root,
+        env,
+        tsconfig: file("configured/tsconfig.json"),
+      }),
+    );
+    assert.equal(
+      (await taken())("PluginPackageResolution", "resolvePluginRequest"),
+      plugins.length,
+    );
+    AuthoredGoTool.settle();
+    load(plugins);
 
     // A use recorded a moment ago stands for this one; an older one does not.
     const store = path.dirname(binaries);

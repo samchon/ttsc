@@ -21,12 +21,12 @@ import {
  * 1. Author singleton, duplicate-base and layered diamond configurations.
  * 2. Read each through the production source under precise call coverage.
  * 3. Assert unique reads, declared-edge resolutions and ordered merged values.
- * 4. Require the plugin loader's independent config confirmation on that DAG, with
- *    one parse for both observations, and a new parse for every edited text.
+ * 4. Require the plugin loader to select the configs of that DAG twice over one
+ *    reading of them, and a new operation to read an edited config.
  * 5. Count the file reads of that load and of one that discovers packages
  *    (samchon/ttsc#2873).
  *
- * @evidence contracts/testing.md#behavioral-verification Calls readProjectConfig and uses V8's supported precise function counts to require one readJsoncFile call per distinct config and one resolveTsconfigExtends call per declared edge. Also asserts inherited values, final-consumer paths and exact configPaths order. The actual no-plugin loader must select all distinct configs in each of two reader observations, the second over the bytes it hashed, while preserving its host-input proofs.
+ * @evidence contracts/testing.md#behavioral-verification Calls readProjectConfig and uses V8's supported precise function counts to require one readJsoncFile call per distinct config and one resolveTsconfigExtends call per declared edge. Also asserts inherited values, final-consumer paths and exact configPaths order. The actual no-plugin loader must select all distinct configs in each of two reader observations, both over the bytes it hashed, while preserving its host-input proofs.
  * @evidence contracts/testing.md#independent-expectations Authored layer counts give 2d+2 files and 4d+2 edges independently of reader traversal. Explicit left/right target values establish last-base precedence; literal DFS postorder establishes deduplicated configPaths.
  * @evidence contracts/testing.md#distinguishing-cases Empty singleton, duplicate direct bases and depths one and six distinguish no sharing, immediate sharing and recursively shared completed work. Separate reads each require their own full unique population, ruling out a persistent result cache; the actual loader's two observations distinguish invocation reuse from skipped stability confirmation. Observation and error cases have separate named owners.
  * @evidence contracts/testing.md#execution-ownership The sequential source-unit runner invokes this async entry. An in-process inspector session observes real source calls on a private fixture filesystem and disconnects in finally. loadProjectPlugins receives entries:false and exits with no native plugins before descriptor/source-host preparation; no subprocess, install, native producer or product host runs.
@@ -139,12 +139,10 @@ export async function test_readprojectconfig_reuses_completed_diamond_ancestors(
     for (const [file, functionName, expected] of [
       ["readProjectConfig", "readProjectConfig", 2],
       ["readJsoncFile", "readJsoncFile", 28],
-      // The second observation proves stability; equal text needs no parse.
+      // The second selection proves the first over the same texts.
       ["parseJsonc", "parseJsonc", 14],
       ["resolveTsconfigExtends", "resolveTsconfigExtends", 52],
-      // The disk is asked to discover the configs, to hash them and to hash them
-      // again at the end. The accepted reading takes the hashed bytes.
-      ["ParsedTexts", "readText", 14],
+      // The disk is asked when the load opens and when it closes.
       ["RuntimeFilesystem", "readObservedRegularFile", 28],
     ] as const) {
       check(`loader retains independent ${functionName} observations`, () => {
@@ -158,8 +156,8 @@ export async function test_readprojectconfig_reuses_completed_diamond_ancestors(
         assert.deepEqual(counts, [expected]);
       });
     }
-    // Discovery takes the hashed bytes too: the config and the project manifest
-    // are read three times and the dependency's twice (samchon/ttsc#2873).
+    // Discovery takes the hashed bytes too: the config and both manifests are
+    // read when the load opens and when it closes (samchon/ttsc#2873).
     const app = path.join(root, "app");
     const dependency = path.join(app, "node_modules", "dep");
     fs.mkdirSync(dependency, { recursive: true });
@@ -182,60 +180,47 @@ export async function test_readprojectconfig_reuses_completed_diamond_ancestors(
         ].filter((file) => discovered.hostInputHashes[file] === undefined),
         [],
       );
-      assert.deepEqual(
-        [
-          ["ParsedTexts", "readText"],
-          ["RuntimeFilesystem", "readObservedRegularFile"],
-        ].map(([file, name]) =>
-          observed
-            .filter(({ url }) =>
-              url.replaceAll("\\", "/").endsWith(`/${file}.ts`),
-            )
-            .flatMap(({ functions }) => functions)
-            .filter(({ functionName }) => functionName === name)
-            .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0),
-        ),
-        [2, 6],
+      assert.equal(
+        observed
+          .filter(({ url }) =>
+            url.replaceAll("\\", "/").endsWith("/RuntimeFilesystem.ts"),
+          )
+          .flatMap(({ functions }) => functions)
+          .filter(
+            ({ functionName }) => functionName === "readObservedRegularFile",
+          )
+          .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0),
+        6,
       );
     });
-    check("observed bytes stand for their file alone", () => {
-      const contents = new Map<string, Buffer>();
-      const texts = new ParsedTexts(contents);
-      const manifest = path.join(app, "package.json");
-      contents.set(manifest, Buffer.from('{"name":"observed"}'));
-      const names = () =>
-        [manifest, path.join(dependency, "package.json")].map(
-          (file) =>
-            PluginPackageResolution.readPackageManifest(file, texts)?.name,
-        );
-      assert.deepEqual(names(), ["observed", "dep"]);
-      contents.clear();
-      assert.deepEqual(names(), [undefined, "dep"]);
-    });
-    check("a shared parse stands only for its own text", () => {
+    check("one operation reads a file once, and the next one again", () => {
       const tsconfig = path.join(root, "entry.json");
-      const texts = new ParsedTexts();
-      const strict = () =>
+      const strict = (texts: ParsedTexts) =>
         readProjectConfig({ tsconfig }, undefined, texts).compilerOptions
           .strict;
-      assert.equal(strict(), true);
+      const texts = new ParsedTexts();
+      assert.equal(strict(texts), true);
       write("base.json", { compilerOptions: { strict: false } });
-      assert.equal(strict(), false, "an edited ancestor");
-      fs.writeFileSync(path.join(root, "base.json"), "{");
-      assert.throws(strict, /failed to parse .*base\.json/);
-      write("base.json", { compilerOptions: { strict: true } });
-      assert.equal(strict(), true, "a failed parse is not kept");
+      assert.equal(strict(texts), true, "the ancestor the operation read");
+      assert.equal(strict(new ParsedTexts()), false, "the edited ancestor");
 
       const manifest = path.join(root, "package.json");
-      const name = () =>
+      const read = () =>
         PluginPackageResolution.readPackageManifest(manifest, texts);
-      write("package.json", { dependencies: { first: "1" } });
-      const first = name();
-      assert.equal(name(), first, "an equal manifest is parsed once");
-      write("package.json", { dependencies: { other: "1" } });
-      assert.deepEqual(name()?.dependencies, { other: "1" });
+      assert.equal(read(), undefined);
+      assert.throws(() => texts.bytes(manifest), { code: "ENOENT" });
+      write("package.json", { name: "first" });
+      const first = read();
+      assert.deepEqual(first, { name: "first" }, "an absence is not kept");
+      write("package.json", { name: "other" });
+      assert.equal(read(), first);
+      assert.equal(texts.bytes(manifest)?.toString(), '{"name":"first"}');
+      assert.throws(
+        () => texts.of(manifest, () => assert.fail("another grammar")),
+        /another grammar/,
+      );
       fs.rmSync(manifest);
-      assert.equal(name(), undefined, "an absent manifest has no value");
+      assert.equal(read(), undefined, "an absent manifest has no value");
     });
     check("loader preserves the accepted config and host-input proof", () => {
       assert.deepEqual(loaded.nativePlugins, []);
