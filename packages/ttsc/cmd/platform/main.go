@@ -27,8 +27,9 @@ var (
 )
 
 var (
-  // Package-level writers keep CLI tests simple and avoid global os.Stdout /
-  // os.Stderr patching.
+  // Package-level streams keep CLI tests simple and avoid global os.Stdin /
+  // os.Stdout / os.Stderr patching.
+  stdin  io.Reader = os.Stdin
   stdout io.Writer = os.Stdout
   stderr io.Writer = os.Stderr
 )
@@ -55,9 +56,9 @@ func run(args []string) int {
     return 0
   case "__watch":
     // Hidden: it speaks a JSON protocol over stdio, not a CLI.
-    return watchhelper.Run(os.Stdin, stdout, stderr)
+    return watchhelper.Run(stdin, stdout, stderr)
   case "__source-process":
-    return sourceprocess.Run(args[1:], os.Stdin, stdout, stderr)
+    return sourceprocess.Run(args[1:], stdin, stdout, stderr)
   case "build", "check":
     fmt.Fprintf(
       stderr,

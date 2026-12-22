@@ -43,7 +43,7 @@ func TestLSPSameTransportEntriesAreDeduplicated(t *testing.T) {
   }
   source := &NativePluginSource{
     processes: refusingPluginProcesses(),
-    plugins: []NativeLSPPluginEntry{aggregate, leaf},
+    plugins:   []NativeLSPPluginEntry{aggregate, leaf},
   }
   source.storeProjectInputs(aggregate, 1, snapshot)
   source.storeProjectInputs(leaf, 1, snapshot)

@@ -37,8 +37,8 @@ func TestLSPProjectDiagnosticsCapabilityIsIndependent(t *testing.T) {
   var log bytes.Buffer
   source := &NativePluginSource{
     processes: refusingPluginProcesses(),
-    err:     &log,
-    plugins: []NativeLSPPluginEntry{topologyOnly, diagnosticsOnly},
+    err:       &log,
+    plugins:   []NativeLSPPluginEntry{topologyOnly, diagnosticsOnly},
   }
   source.storeProjectDiagnostics(
     diagnosticsOnly,

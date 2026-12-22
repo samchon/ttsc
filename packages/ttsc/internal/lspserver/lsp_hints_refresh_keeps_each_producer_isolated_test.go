@@ -29,8 +29,8 @@ func TestLSPHintsRefreshKeepsEachProducerIsolated(t *testing.T) {
   second := NativeLSPPluginEntry{Binary: "ttsc-no-such-plugin-binary-b", Name: "@samchon/evidence"}
   source := &NativePluginSource{
     processes: refusingPluginProcesses(),
-    err:     &log,
-    plugins: []NativeLSPPluginEntry{first, second},
+    err:       &log,
+    plugins:   []NativeLSPPluginEntry{first, second},
   }
   source.storeCompletionHints(first, 1, []LSPCompletionHint{
     {Scope: "jsdoc", After: "@", Items: []LSPCompletionItem{{Insert: "param"}}},

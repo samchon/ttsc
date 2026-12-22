@@ -22,12 +22,12 @@ import (
 // hostOptions is the parsed form of the flags accepted by the subcommands
 // (check, build, transform, serve).
 type hostOptions struct {
-  cwd            string
-  emit           bool
-  noEmit         bool
-  sourceOnly     bool
-  outDir         string
-  pluginsJSON    string
+  cwd         string
+  emit        bool
+  noEmit      bool
+  sourceOnly  bool
+  outDir      string
+  pluginsJSON string
   // linked holds the implementations of the manifest's entries in order. nil
   // selects those registered in this process, whose manifest then also stands
   // in the environment.
@@ -339,23 +339,9 @@ func emitProgram(opts hostOptions, prog *driver.Program, entries int, diags []dr
       return 3
     }
   }
-  emittedFiles := map[string]struct{}{}
-  finalWriteFile := writeFile
-  eDiags, err := prog.EmitWithPluginTransformers(nil, func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
-    var err error
-    if finalWriteFile != nil {
-      err = finalWriteFile(fileName, text, data)
-    } else {
-      err = driver.DefaultWriteFile(string(fileName), text)
-    }
-    if err == nil && (data == nil || !data.SkippedDtsWrite) {
-      emittedFiles[string(fileName)] = struct{}{}
-    }
-    return err
+  emitted, eDiags, err := emitOutputs(writeFile, finishPreamble, func(write shimcompiler.WriteFile) ([]driver.Diagnostic, error) {
+    return prog.EmitWithPluginTransformers(nil, write)
   })
-  if finishErr := finishPreamble(); err == nil {
-    err = finishErr
-  }
   if err != nil && driver.CountErrors(eDiags) == 0 {
     fmt.Fprintf(opts.stderr, "ttsc utility: emit failed: %v\n", err)
     return 3
@@ -376,10 +362,33 @@ func emitProgram(opts hostOptions, prog *driver.Program, entries int, diags []dr
     return 3
   }
   if !opts.quiet {
-    fmt.Fprintf(opts.stdout, "// ttsc utility: emitted=%d files\n", len(emittedFiles))
+    fmt.Fprintf(opts.stdout, "// ttsc utility: emitted=%d files\n", emitted)
     driver.WriteEnvironmentInputsSummary(opts.stdout, "// ttsc utility: ", prog)
   }
   return 0
+}
+
+// emitOutputs runs emit over write, or over the default writer when write is
+// nil, and then finish, which completes what write still holds. It counts the
+// distinct files that were written. The error of emit precedes that of finish.
+func emitOutputs(write shimcompiler.WriteFile, finish func() error, emit func(shimcompiler.WriteFile) ([]driver.Diagnostic, error)) (int, []driver.Diagnostic, error) {
+  emitted := map[string]struct{}{}
+  diags, err := emit(func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
+    var err error
+    if write != nil {
+      err = write(fileName, text, data)
+    } else {
+      err = driver.DefaultWriteFile(string(fileName), text)
+    }
+    if err == nil && (data == nil || !data.SkippedDtsWrite) {
+      emitted[string(fileName)] = struct{}{}
+    }
+    return err
+  })
+  if finishErr := finish(); err == nil {
+    err = finishErr
+  }
+  return len(emitted), diags, err
 }
 
 // writeProgramDiagnostics reports a loaded Program's complete diagnostic batch

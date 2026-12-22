@@ -204,6 +204,16 @@ func parseLSPLaunch(args []string) (*lspLaunchOptions, int) {
   }, 0
 }
 
+// pluginSource names the project that the plugin sidecars of this server serve.
+func (options *lspLaunchOptions) pluginSource(manifestJSON string) lspserver.NativePluginSourceOptions {
+  return lspserver.NativePluginSourceOptions{
+    Cwd:          options.Cwd,
+    Err:          stderr,
+    ManifestJSON: manifestJSON,
+    Tsconfig:     options.Tsconfig,
+  }
+}
+
 // startLSP owns manifest consumption and the actual signal-aware server
 // lifetime after the native argument parser accepted the invocation.
 func startLSP(options *lspLaunchOptions) int {
@@ -215,12 +225,7 @@ func startLSP(options *lspLaunchOptions) int {
     fmt.Fprintf(stderr, "ttscserver: %v\n", err)
     return 2
   }
-  source, err := lspserver.NewNativePluginSource(lspserver.NativePluginSourceOptions{
-    Cwd:          options.Cwd,
-    Err:          stderr,
-    ManifestJSON: manifestJSON,
-    Tsconfig:     options.Tsconfig,
-  })
+  source, err := lspserver.NewNativePluginSource(options.pluginSource(manifestJSON))
   if err != nil {
     fmt.Fprintf(stderr, "ttscserver: %v\n", err)
     return 2
@@ -264,7 +269,7 @@ func lspPluginManifestJSON(flagLocation string) (string, error) {
     os.Unsetenv("TTSC_LSP_PLUGINS_JSON")
   }()
   if flagLocation != "" {
-    body, err := readLSPPluginManifestFile("--lsp-plugins-file", flagLocation)
+    body, err := readLSPPluginManifestFile("--lsp-plugins-file", flagLocation, lspPluginManifestMaxBytes)
     if err != nil {
       return "", err
     }
@@ -280,25 +285,23 @@ func lspPluginManifestJSON(flagLocation string) (string, error) {
   if location == "" {
     return os.Getenv("TTSC_LSP_PLUGINS_JSON"), nil
   }
-  return readLSPPluginManifestFile("TTSC_LSP_PLUGINS_FILE", location)
+  return readLSPPluginManifestFile("TTSC_LSP_PLUGINS_FILE", location, lspPluginManifestMaxBytes)
 }
 
-func readLSPPluginManifestFile(source, location string) (string, error) {
+// readLSPPluginManifestFile reads a manifest of at most limit bytes. It stops
+// one byte past the limit, so an oversized file is refused without being held.
+func readLSPPluginManifestFile(source, location string, limit int64) (string, error) {
   input, err := os.Open(location)
   if err != nil {
     return "", fmt.Errorf("read %s: %w", source, err)
   }
   defer input.Close()
-  body, err := io.ReadAll(io.LimitReader(input, lspPluginManifestMaxBytes+1))
+  body, err := io.ReadAll(io.LimitReader(input, limit+1))
   if err != nil {
     return "", fmt.Errorf("read %s: %w", source, err)
   }
-  if len(body) > lspPluginManifestMaxBytes {
-    return "", fmt.Errorf(
-      "%s exceeds %d bytes",
-      source,
-      lspPluginManifestMaxBytes,
-    )
+  if int64(len(body)) > limit {
+    return "", fmt.Errorf("%s exceeds %d bytes", source, limit)
   }
   return string(body), nil
 }

@@ -150,6 +150,15 @@ func TestUtilityBuildDiagnosticsPreserveEmitPolicy(t *testing.T) {
         if err != nil || !strings.Contains(string(emitted), "exports.value = 1") {
           t.Fatalf("fresh output lost: %s/%v", emitted, err)
         }
+        // Reuse needs the provenance, so its loss fails the build that a caller
+        // asked it of, with and without an emit.
+        for _, mode := range []string{"--emit", "--noEmit"} {
+          stderr.Reset()
+          status := utility.RunBuildWithIO([]string{"--cwd", root, mode, "--emit-provenance-json", root}, &out, &stderr)
+          if status != 3 || !strings.Contains(stderr.String(), "provenance write failed") {
+            t.Fatalf("%s: a lost provenance passed: %d/%s", mode, status, &stderr)
+          }
+        }
       }
     })
   }

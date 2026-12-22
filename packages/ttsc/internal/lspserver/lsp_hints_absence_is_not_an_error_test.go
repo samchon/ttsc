@@ -24,8 +24,8 @@ func TestLSPHintsAbsenceIsNotAnError(t *testing.T) {
   var log bytes.Buffer
   source := &NativePluginSource{
     processes: refusingPluginProcesses(),
-    err: &log,
-    plugins: []NativeLSPPluginEntry{
+    err:       &log,
+    plugins:   []NativeLSPPluginEntry{
       {Binary: missingBinary, Name: "@ttsc/legacy"},
     },
   }

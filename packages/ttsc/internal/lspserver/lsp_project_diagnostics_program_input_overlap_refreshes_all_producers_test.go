@@ -44,9 +44,9 @@ func TestLSPProjectDiagnosticsProgramInputOverlapRefreshesAllProducers(
       }
       var log bytes.Buffer
       source := &NativePluginSource{
-    processes: refusingPluginProcesses(),
-        err:     &log,
-        plugins: []NativeLSPPluginEntry{first, second},
+        processes: refusingPluginProcesses(),
+        err:       &log,
+        plugins:   []NativeLSPPluginEntry{first, second},
       }
       input := filepath.Join(root, "src", name)
       source.storeProjectInputs(first, 1, LSPProjectInputSnapshot{

@@ -2,30 +2,61 @@ package main
 
 import (
   "bytes"
+  "os"
+  "path/filepath"
   "strings"
   "testing"
 )
 
 // TestPlatformCommandOperationFamilies verifies the command's metadata and invalid invocation operations directly.
 //
-// The five original case identities retain their literal statuses and output
-// assertions while using the same run dispatcher that main calls. These cases
-// finish before native server or compiler startup and need no project fixture.
+// The six case identities retain their literal statuses and output assertions
+// while using the same run dispatcher that main calls. These cases finish
+// before native server or compiler startup and need no project fixture.
 //
-// 1. Register the five original case names as sequential subtests.
+// 1. Register the six case names as sequential subtests.
 // 2. Invoke actual run through isolated full-byte output writers.
-// 3. Assert every original alias, status and diagnostic distinction.
+// 3. Assert every alias, status and diagnostic distinction.
 //
-// @evidence contracts/testing.md#behavioral-verification The five named private scenarios directly call run and preserve default help, all help/version aliases and the two invalid invocation categories with their original literal status and stream assertions.
+// @evidence contracts/testing.md#behavioral-verification The six named private scenarios directly call run and preserve default help, all help/version aliases, the two invalid invocation categories and the arguments of the hidden process owner with their literal status and stream assertions.
 // @evidence contracts/testing.md#independent-expectations Existing literal help/banner/diagnostic fragments and zero/two statuses express the supported command contract independently of captured output; release metadata remains intentionally unconstrained.
 // @evidence contracts/testing.md#distinguishing-cases Empty argv, three help aliases, three version aliases and two rejection categories remain identifiable by their original case names. Private scenario documentation states each case's exact distinctions and oracle limits.
-// @evidence contracts/testing.md#execution-ownership This public default Go entry owns five sequential named scenarios in its implementation package. Each calls actual run without a producer, process host, compiler Program or project fixture. The Go adapter selects this aggregate; its claims include the actual private scenario inputs and assertions below, not additional independently selected entries.
+// @evidence contracts/testing.md#execution-ownership This public default Go entry owns six sequential named scenarios in its implementation package. Each calls actual run without a producer, process host, compiler Program or project fixture. The Go adapter selects this aggregate; its claims include the actual private scenario inputs and assertions below, not additional independently selected entries.
 func TestPlatformCommandOperationFamilies(t *testing.T) {
   t.Run("TestCommandPrintsHelpAliases", scenarioTestCommandPrintsHelpAliases)
   t.Run("TestCommandPrintsHelpWithoutArgs", scenarioTestCommandPrintsHelpWithoutArgs)
   t.Run("TestCommandPrintsVersion", scenarioTestCommandPrintsVersion)
   t.Run("TestCommandRefusesCompilerCommands", scenarioTestCommandRefusesCompilerCommands)
   t.Run("TestCommandRejectsUnknown", scenarioTestCommandRejectsUnknown)
+  t.Run("TestCommandForwardsSourceProcess", scenarioTestCommandForwardsSourceProcess)
+}
+
+// scenarioTestCommandForwardsSourceProcess verifies the hidden process owner receives only its own arguments.
+//
+// The protocol names its result file by the two arguments after the command. A
+// dispatcher that passed the command along too would refuse every session, so
+// no plugin source could be built.
+//
+// 1. Name a result file with an ended input, which holds no command to run.
+// 2. Require the protocol to answer into that file and to stay silent.
+//
+// Testing: behavioral-verification The actual dispatcher hands the arguments to the production protocol, which publishes its refusal of the empty request.
+// Testing: independent-expectations Status zero, silence and the EINVAL record are the protocol's answer to a request that never arrived.
+// Testing: distinguishing-cases An argument list that still names the command is refused with status two and leaves no record.
+// Testing: Execution ownership: The aggregate registers this case and calls actual private run. No command arrives, so no process starts.
+func scenarioTestCommandForwardsSourceProcess(t *testing.T) {
+  previous := stdin
+  defer func() { stdin = previous }()
+  stdin = strings.NewReader("")
+  file := filepath.Join(t.TempDir(), "result.json")
+  code, stdout, stderr := capturePlatformCommand(t, "__source-process", "--result", file)
+  if code != 0 || stdout != "" || stderr != "" {
+    t.Fatalf("source process mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+  }
+  record, err := os.ReadFile(file)
+  if err != nil || !strings.Contains(string(record), `"code":"EINVAL"`) {
+    t.Fatalf("source process record = %s (%v)", record, err)
+  }
 }
 
 // scenarioTestCommandPrintsHelpAliases verifies explicit help commands share usage output.

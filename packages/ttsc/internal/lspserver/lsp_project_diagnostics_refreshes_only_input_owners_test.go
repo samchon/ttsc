@@ -36,8 +36,8 @@ func TestLSPProjectDiagnosticsRefreshesOnlyInputOwners(t *testing.T) {
   var log bytes.Buffer
   source := &NativePluginSource{
     processes: refusingPluginProcesses(),
-    err:     &log,
-    plugins: []NativeLSPPluginEntry{first, second},
+    err:       &log,
+    plugins:   []NativeLSPPluginEntry{first, second},
   }
   firstInput := filepath.Join(root, "docs", "first.md")
   source.storeProjectInputs(first, 1, LSPProjectInputSnapshot{
