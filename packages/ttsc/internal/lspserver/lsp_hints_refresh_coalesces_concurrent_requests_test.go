@@ -2,6 +2,7 @@ package lspserver
 
 import (
   "sync"
+  "sync/atomic"
   "testing"
   "testing/synctest"
   "time"
@@ -17,6 +18,8 @@ import (
 //  1. Hold a run open and schedule several more requests behind it.
 //  2. Release it and assert exactly one rerun followed, with a newer generation.
 //  3. Schedule again once idle and assert generation 3 arrives.
+//  4. Close another scheduler during its first run and assert that neither the
+//     queued rerun nor a later request starts.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual coalescingRefresh.schedule returns while its owned callback is blocked. Five further schedules produce observed generations [1 2], no additional start once the scheduler's goroutines have settled, and a later callback reports generation 3.
 // @evidence contracts/testing.md#independent-expectations The run count and generation order are literal expectations.
@@ -24,6 +27,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership This Go unit invokes the actual package-local scheduler with owned channel callbacks and a mutex-protected generation slice. Actual goroutine scheduling runs; no directory, sidecar, compiler, process, editor or product host runs. Deferred cleanup closes admission and releases the owned blocking channel even on assertion failure; it does not assert a scheduler join or native lifecycle.
 func TestLSPHintsRefreshCoalescesConcurrentRequests(t *testing.T) {
   synctest.Test(t, verifyHintsRefreshCoalesces)
+  synctest.Test(t, verifyClosedRefreshStartsNothing)
 }
 
 func verifyHintsRefreshCoalesces(t *testing.T) {
@@ -83,6 +87,29 @@ func verifyHintsRefreshCoalesces(t *testing.T) {
     }
   case <-time.After(5 * time.Second):
     t.Fatal("a refresh scheduled while idle never ran")
+  }
+}
+
+// A closed scheduler finishes the run it is in and starts nothing more: neither
+// the rerun queued behind it nor a later request.
+func verifyClosedRefreshStartsNothing(t *testing.T) {
+  var refresh coalescingRefresh
+  release := make(chan struct{})
+  var runs atomic.Int32
+  task := func(uint64) {
+    runs.Add(1)
+    <-release
+  }
+  refresh.schedule(task)
+  synctest.Wait()
+  refresh.schedule(task)
+  refresh.close()
+  close(release)
+  synctest.Wait()
+  refresh.schedule(task)
+  synctest.Wait()
+  if got := runs.Load(); got != 1 {
+    t.Fatalf("a scheduler closed during its first run ran %d times", got)
   }
 }
 

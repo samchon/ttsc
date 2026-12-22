@@ -25,7 +25,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification NewTransformGraph retains lexical link/value.ts and selected link/value.js candidates while excluding link/value.jsx after a direct Program load.
 // @evidence contracts/testing.md#independent-expectations The fixture chooses value.js behind a lexical alias; TypeScript resolution precedence requires the higher-priority ts probe and excludes the lower-priority jsx probe.
 // @evidence contracts/testing.md#distinguishing-cases Directory alias plus a JavaScript winner owns lexical replay; failed alias preparation is a test failure rather than skipped coverage.
-// @evidence contracts/testing.md#execution-ownership Go test/driver loads and graphs the fixture in process; Windows uses the maintained windowsjunction.Create native cmd boundary only for preparation, while other platforms call os.Symlink. No emitted product code or host is run.
+// @evidence contracts/testing.md#execution-ownership Go test/driver loads and graphs the fixture in process; Windows creates a junction with windowsjunction.Create in this process, while other platforms call os.Symlink. No emitted product code or host is run.
 func TestModuleResolutionReplayRetainsASymlinkedWinner(t *testing.T) {
   t.Setenv(driver.TsgoArgsEnv, "")
   root := t.TempDir()

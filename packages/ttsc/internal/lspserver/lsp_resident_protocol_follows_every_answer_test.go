@@ -236,6 +236,21 @@ func TestResidentProtocolFollowsEveryAnswer(t *testing.T) {
     }
   })
 
+  t.Run("cancelled between plugins", func(t *testing.T) {
+    hosts, source := newAuthoredResidents(t)
+    source.plugins = []NativeLSPPluginEntry{plugin, {Name: "@ttsc/other", Binary: "/cache/other"}}
+    request, cancel := context.WithCancel(t.Context())
+    defer cancel()
+    hosts.answer = func(string) (string, bool) { cancel(); return `{"result":[],"code":0}` + "\n", false }
+    if actions := source.codeActionsFor(request, "file:///a.ts", LSPRange{}, LSPCodeActionContext{}); actions != nil {
+      t.Fatalf("a cancelled request returned %#v", actions)
+    }
+    // A cancellation is the editor's wish, not a plugin's failure.
+    if len(hosts.starts) != 1 || hosts.log.Len() != 0 {
+      t.Fatalf("%d hosts started and the log reads %q", len(hosts.starts), hosts.log.String())
+    }
+  })
+
   t.Run("closed session", func(t *testing.T) {
     hosts, source := newAuthoredResidents(t)
     asked := make(chan struct{})

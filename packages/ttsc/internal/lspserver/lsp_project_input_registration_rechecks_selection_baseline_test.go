@@ -34,10 +34,11 @@ func (s *driftingProjectInputRegistrationSource) ProjectInputReloadFingerprintsA
 //  2. Leave the client registration request pending.
 //  3. Mark the selection baseline stale before accepting registration.
 //  4. Prove the proxy notifies the client and requests an expected restart.
+//  5. Accept the same registration over a current baseline and prove neither.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual pending-request callback sees the supplied currentness change and emits selection-change method text plus ErrLSPPluginSelectionChanged to the async error channel. No launcher restart or actual filesystem change is observed.
 // @evidence contracts/testing.md#independent-expectations Authored current=true then false controls the source; method text presence uses the maintained method constant and errors.Is uses the declared restart sentinel. These assertions do not independently decode the complete notification payload.
-// @evidence contracts/testing.md#distinguishing-cases One registration remains pending while currentness is changed to false, then an accepted response reaches the recheck. This unit does not cover a current baseline, a rejected response or actual concurrent watch delivery.
+// @evidence contracts/testing.md#distinguishing-cases One registration remains pending while currentness is changed to false, then an accepted response reaches the recheck. A second proxy accepts over a current baseline. This unit does not cover a rejected response or actual concurrent watch delivery.
 // @evidence contracts/testing.md#execution-ownership The discoverable Go unit executes actual Proxy registration/response operations using an owned interface implementation, bytes buffer and temporary root used as path data. No sidecar, installed consumer, native child, product host or real editor runs; no foreign method is replaced.
 func TestProjectInputRegistrationRechecksSelectionBaseline(t *testing.T) {
   root := t.TempDir()
@@ -73,5 +74,18 @@ func TestProjectInputRegistrationRechecksSelectionBaseline(t *testing.T) {
     }
   default:
     t.Fatal("registration drift did not request a launcher restart")
+  }
+
+  // The same acceptance over a baseline that still holds keeps the session.
+  source.current = true
+  editorOut.Reset()
+  proxy = NewProxy(ProxyOptions{EditorOut: editorOut, Source: source})
+  proxy.projectInputWatchReady = true
+  proxy.projectInputWatchDynamic = true
+  proxy.projectInputWatchRelative = true
+  proxy.projectInputsRefreshed()
+  respondToPendingProjectInputWatchRequest(t, proxy, false, "")
+  if bytes.Contains(editorOut.Bytes(), []byte(methodPluginSelectionChanged)) || len(proxy.asyncErrCh) != 0 || proxy.projectInputWatchActive.ID == "" {
+    t.Fatalf("a current baseline ended the session or lost its registration: %q", editorOut.String())
   }
 }
