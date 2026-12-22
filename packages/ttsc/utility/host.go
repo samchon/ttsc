@@ -7,6 +7,7 @@ import (
   "io"
   "os"
   "path/filepath"
+  "runtime"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -475,7 +476,7 @@ func RunTransform(args []string) int {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Maps are omitted when exact correction fails; partial mutations are not published as successful TypeScript and missing dependencies are not guessed.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain stream ownership, recovery output, and response failure status following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation TypeScript, source-map, dependency and graph coordinates use their shared cwd-relative/absolute-fallback TransformOutputKey presentation; reported host-input hashes and realpaths retain their separate native path identities. Native compiler/observer owners supply case and filesystem semantics rather than one universal key policy for every envelope field; supplied streams require no global descriptor replacement.
-// @evidence contracts/performance.md#efficient-algorithms Admission/loading, pre-hook graph construction and linked mutation precede one text/map print per resident source on success. Costs include native resolution/proof collection and sorting, printer trivia/handlers, mapping/JSON serialization and authored-region correction, contributor/dependency aggregation, host-observation copies and diagnostic conversion. One final envelope encoding still adds output-sized bytes/string storage and stream work; neither a single encode nor direct adjacency bounds the whole invocation to one cheap pass.
+// @evidence contracts/performance.md#efficient-algorithms Admission/loading, pre-hook graph construction and linked mutation precede one text/map print per resident source on success. The prints run on every core, unless the command is single-threaded. Costs include native resolution/proof collection and sorting, printer trivia/handlers, mapping/JSON serialization and authored-region correction, contributor/dependency aggregation, host-observation copies and diagnostic conversion. One final envelope encoding still adds output-sized bytes/string storage and stream work; neither a single encode nor direct adjacency bounds the whole invocation to one cheap pass.
 // @evidence contracts/performance.md#reuse-equivalent-work One compiler generation supplies original observations, transformed ASTs, host inputs, and latched plugin declarations, preserving their shared producer identity.
 // @evidence contracts/performance.md#bound-retention-and-release-resources A loaded Program's checker lease is returned once the response is written or has failed. Recovery graph/proof maps, transformed strings, corrected maps and JSON bytes can overlap until local references leave scope; Close does not immediately destroy all Program or observer state. Caller streams can retain delivered output, and this response path enforces no source, graph or output-byte cap.
 func RunTransformWithIO(args []string, stdout, stderr io.Writer) int {
@@ -561,15 +562,25 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
       hasErrors = true
     } else {
       out.SourceMaps = map[string]json.RawMessage{}
-      for _, file := range prog.SourceFiles() {
-        key := apiOutputKey(opts.cwd, string(file.FileName()))
-        text, sourceMap, publish := run.printSource(prog, key, file, opts.sourceOnly)
-        if !publish {
-          continue
+      files := prog.SourceFiles()
+      sources := make([]transformOutput, len(files))
+      for index, file := range files {
+        sources[index] = transformOutput{key: apiOutputKey(opts.cwd, string(file.FileName())), file: file}
+      }
+      workers := runtime.GOMAXPROCS(0)
+      if opts.singleThreaded {
+        workers = 1
+      }
+      for _, output := range run.printSources(sources, workers, func(output *transformOutput) {
+        if opts.sourceOnly {
+          output.text = output.file.Text()
+        } else {
+          output.text, output.sourceMap = printTransformedSource(prog, output.file)
         }
-        out.TypeScript[key] = text
-        if len(sourceMap) != 0 {
-          out.SourceMaps[key] = sourceMap
+      }) {
+        out.TypeScript[output.key] = output.text
+        if len(output.sourceMap) != 0 {
+          out.SourceMaps[output.key] = output.sourceMap
         }
       }
       dependencies := prog.TransformDependenciesFor(opts.cwd)

@@ -29,8 +29,7 @@ func TestTransformAnswersKeepNoPrintedTree(t *testing.T) {
     return &transformRun{base: base, next: transformAnswer{prints: map[string]printedSource{}}}
   }
   ask := func(run *transformRun, tree *shimast.SourceFile) (published bool) {
-    _, _, published = run.printSource(nil, "main.ts", tree, true)
-    return published
+    return len(run.printSources([]transformOutput{{key: "main.ts", file: tree}}, 1, func(*transformOutput) {})) != 0
   }
   tree := &shimast.SourceFile{}
   first := answer(nil)

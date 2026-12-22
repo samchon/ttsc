@@ -5,6 +5,8 @@ import (
   "encoding/json"
   "os"
   "slices"
+  "sync"
+  "sync/atomic"
   "weak"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -95,37 +97,75 @@ type transformDelta struct {
   Same    []string            `json:"same,omitempty"`
 }
 
-// printSource prints file, or reports that the client already holds its output.
-// The printer is a function of the tree, so a tree that was printed before, one
-// a source projection kept included, needs no print; any other output is left
-// out when its digest is the held one (samchon/ttsc#2162).
-func (run *transformRun) printSource(prog *driver.Program, key string, file *shimast.SourceFile, sourceOnly bool) (text string, sourceMap json.RawMessage, publish bool) {
-  var held printedSource
-  known := false
+// transformOutput is one source of an answer under its envelope key, with the
+// text and source map printed from its tree.
+type transformOutput struct {
+  key       string
+  file      *shimast.SourceFile
+  text      string
+  sourceMap json.RawMessage
+  digest    [sha256.Size]byte
+}
+
+// printSources returns the outputs the client does not hold yet, in the order
+// of sources. The printer is a function of the tree, so a tree that was printed
+// before, one a source projection kept included, needs no print; any other
+// output is left out when its digest is the held one (samchon/ttsc#2162).
+//
+// print fills an output's text and source map from its tree. It is called on
+// several workers at once, as the compiler emits its files.
+func (run *transformRun) printSources(sources []transformOutput, workers int, print func(*transformOutput)) []transformOutput {
+  pending := sources
   if run != nil && run.base != nil {
-    if held, known = run.base.prints[key]; known && held.file == weak.Make(file) {
-      run.next.prints[key] = held
-      return "", nil, false
+    pending = make([]transformOutput, 0, len(sources))
+    for _, source := range sources {
+      if held, known := run.base.prints[source.key]; known && held.file == weak.Make(source.file) {
+        run.next.prints[source.key] = held
+      } else {
+        pending = append(pending, source)
+      }
     }
   }
-  if sourceOnly {
-    text = file.Text()
-  } else {
-    text, sourceMap = printTransformedSource(prog, file)
+  var taken atomic.Int64
+  var group sync.WaitGroup
+  for range min(workers, len(pending)) {
+    group.Go(func() {
+      for index := taken.Add(1) - 1; index < int64(len(pending)); index = taken.Add(1) - 1 {
+        output := &pending[index]
+        print(output)
+        if run != nil {
+          output.digest = output.sum()
+        }
+      }
+    })
   }
+  group.Wait()
   if run == nil {
-    return text, sourceMap, true
+    return pending
   }
-  run.telemetry.Prints++
+  run.telemetry.Prints += len(pending)
+  published := pending[:0]
+  for _, output := range pending {
+    run.next.prints[output.key] = printedSource{file: weak.Make(output.file), digest: output.digest}
+    if run.base != nil {
+      if held, known := run.base.prints[output.key]; known && held.digest == output.digest {
+        continue
+      }
+    }
+    published = append(published, output)
+  }
+  return published
+}
+
+// sum digests the text and source map.
+func (output *transformOutput) sum() (sum [sha256.Size]byte) {
   digest := sha256.New()
   // JSON holds no NUL byte, so the separator keeps the pair unambiguous.
-  digest.Write(sourceMap)
+  digest.Write(output.sourceMap)
   digest.Write([]byte{0})
-  digest.Write([]byte(text))
-  printed := printedSource{file: weak.Make(file)}
-  digest.Sum(printed.digest[:0])
-  run.next.prints[key] = printed
-  return text, sourceMap, !known || printed.digest != held.digest
+  digest.Write([]byte(output.text))
+  digest.Sum(sum[:0])
+  return sum
 }
 
 // settle records the answer out holds and, when the client holds an earlier
