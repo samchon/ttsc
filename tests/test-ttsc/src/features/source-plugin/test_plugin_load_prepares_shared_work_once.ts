@@ -32,10 +32,12 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *    repeated load writes, and what one edited source costs (samchon/ttsc#2770,
  *    #2772, #2776, #2779, #2787).
  * 3. Prepare a cache root directly: a Go command, `forget` and a build that waits
- *    for another builder end the sharing, a refused root is not shared, and a
- *    root the caller named is left alone.
+ *    for another builder end the sharing, a cache removed during that wait is
+ *    created again, a refused root is not shared, and a root the caller named is
+ *    left alone.
  * 4. Move the toolchain while Go selects one plugin: the recorded selection of
- *    another, checked before that, is asked again.
+ *    another, checked before that, is asked again. Write a source at that moment:
+ *    the load refuses it.
  *
  * @evidence contracts/testing.md#behavioral-verification The production loader runs whole over real descriptors, sources and the default cache; V8 counts the calls without replacing a function.
  * @evidence contracts/testing.md#independent-expectations One preparation and two evaluator observations, one at each end, follow from the contract; the other counts must not depend on the number of plugins.
@@ -295,11 +297,15 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     assert.equal(await marks(), 1, "so does a wait");
 
     // The build itself ends it when it waits, and only then.
-    const build = (wait: typeof waitForPluginBinary): string =>
+    const build = (
+      wait: typeof waitForPluginBinary,
+      cacheDir?: string,
+    ): string =>
       go.run(() =>
         buildSourcePlugin({
           baseDir: root,
-          cache,
+          cache: cacheDir === undefined ? cache : undefined,
+          cacheDir,
           env,
           overlayDirs: [],
           pluginName: "one",
@@ -352,6 +358,32 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     assert.equal(GoToolRuns.count(), runs, "no Go command ended the sharing");
     assert.notEqual(cache.prepare(), shared, "a wait inside a build ends it");
 
+    // The whole cache can go while a build waits. The build finishes, and only
+    // a root of ttsc's own gets its marker again (samchon/ttsc#2813).
+    for (const named of [undefined, file("caller")]) {
+      const stored = build(alone, named);
+      const top = path.dirname(path.dirname(path.dirname(stored)));
+      const key = `${path.dirname(stored)}.lock`;
+      fs.rmSync(stored);
+      const holder = acquirePluginBuildLock(key);
+      assert.ok(holder);
+      const before = builds;
+      assert.equal(
+        build(() => {
+          assert.equal(releasePluginBuildLock(key, holder), true);
+          fs.rmSync(top, { recursive: true });
+          return { outcome: "released" };
+        }, named),
+        stored,
+      );
+      assert.equal(builds, before + 1);
+      assert.equal(fs.readFileSync(stored, "utf8"), "binary");
+      assert.equal(
+        fs.existsSync(path.join(top, ".workspace-root")),
+        named === undefined,
+      );
+    }
+
     const own = SidecarEnvironment.merge(env, { TTSC_GO_CACHE_DIR: undefined });
     assert.equal(
       new SourceBuildCachePreparation({ ...request, env: own }).prepare()
@@ -396,7 +428,7 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
   const pair = ["nested", "two"];
   const answer = go.reply;
   let selections = 0;
-  let upgrade = false;
+  let during: (() => void) | undefined;
   go.reply = (query) => {
     if (
       query.binary === go.binary &&
@@ -404,8 +436,8 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
       path.basename(query.cwd).startsWith("ttsc-package-selection-")
     ) {
       ++selections;
-      if (upgrade) fs.writeFileSync(path.join(go.sdk, "VERSION"), "go1.28.0\n");
-      upgrade = false;
+      during?.();
+      during = undefined;
     }
     return answer(query);
   };
@@ -419,10 +451,23 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
   selected();
   assert.equal(selected(), 0, "every selection is recorded");
   fs.appendFileSync(file("two/main.go"), "// edited\n");
-  upgrade = true;
+  during = () => fs.writeFileSync(path.join(go.sdk, "VERSION"), "go1.28.0\n");
   assert.equal(
     selected(),
     2,
     "the edited plugin, then the one whose toolchain moved meanwhile",
   );
+
+  // A source written while Go selects is not the one the build was keyed on.
+  const edit = (): void =>
+    fs.appendFileSync(file("two/main.go"), "// edited again\n");
+  edit();
+  during = edit;
+  assert.throws(
+    selected,
+    (error: Error) =>
+      /changed while it was being built/.test(error.message) &&
+      error.message.includes(file("two")),
+  );
+  assert.equal(selected(), 1, "the next load takes the finished edit");
 }

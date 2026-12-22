@@ -487,9 +487,17 @@ function buildSourcePluginAttempt(
       managesGoBuildCache: manageGoBuildCache,
       pluginRoot,
     } = cache.prepare();
-    const cacheDir = managePluginCache
-      ? canonicalPluginCacheEntry(pluginRoot, key)
-      : path.join(pluginRoot, key);
+    const cacheDir = path.join(pluginRoot, key);
+    // The cache can be removed at any time. A root of ttsc's own that had to be
+    // created again has lost its marker, so it is prepared anew (#2813).
+    const createEntry = (): void => {
+      if (!managePluginCache) fs.mkdirSync(cacheDir, { recursive: true });
+      else if (createPluginCacheEntry(pluginRoot, key)) {
+        cache.forget();
+        cache.prepare();
+      }
+    };
+    if (managePluginCache) createEntry();
     const binaryName = process.platform === "win32" ? "plugin.exe" : "plugin";
     const binaryPath = path.join(cacheDir, binaryName);
     const retirementRoot = PluginBuildLockProtocol.pluginBuildLockProtocolDir(
@@ -519,7 +527,7 @@ function buildSourcePluginAttempt(
       touchCacheEntry(cacheDir);
       return { binary: binaryPath, workspaceEnvironment };
     }
-    fs.mkdirSync(cacheDir, { recursive: true });
+    if (!managePluginCache) createEntry();
     const label = opts.label ?? "source plugin";
     const quiet = opts.quiet === true;
     let compiled = false;
@@ -545,7 +553,10 @@ function buildSourcePluginAttempt(
         // once is admitted by the check just made (#2776).
         cache.forget();
         settled = new Map();
-        return (opts.wait ?? waitForPluginBinary)(request);
+        const waited = (opts.wait ?? waitForPluginBinary)(request);
+        // The next lock is taken below the root, which may be gone.
+        createEntry();
+        return waited;
       },
       onReleaseFailure: (failure) => {
         if (failure instanceof PluginBuildEnvironmentChangedError)
@@ -564,8 +575,7 @@ function buildSourcePluginAttempt(
         // GC owns the same key lease before deleting a binary entry. It may have
         // removed this directory before acquisition, so recreate and validate it
         // only after this build has entered its protected publication interval.
-        if (managePluginCache) canonicalPluginCacheEntry(pluginRoot, key);
-        else fs.mkdirSync(cacheDir, { recursive: true });
+        createEntry();
         return compileSourcePlugin({
           binaryPath,
           projectRoot: opts.baseDir,
@@ -1472,10 +1482,13 @@ function touchCacheEntry(cacheDir: string): void {
   }
 }
 
-/** Create one content-addressed cache entry without following a leaf alias. */
-function canonicalPluginCacheEntry(root: string, key: string): string {
+/**
+ * Create one content-addressed cache entry without following a leaf alias, and
+ * tell whether `root`, or a directory above it, had to be created too.
+ */
+function createPluginCacheEntry(root: string, key: string): boolean {
   const directory = path.join(root, key);
-  fs.mkdirSync(directory, { recursive: true });
+  const created = fs.mkdirSync(directory, { recursive: true });
   // The entry itself, which is no directory when it is a link to one.
   if (!fs.lstatSync(directory).isDirectory()) {
     throw new Error(`ttsc: unsafe plugin cache entry: ${directory}`);
@@ -1484,5 +1497,6 @@ function canonicalPluginCacheEntry(root: string, key: string): string {
   if (path.dirname(physicalDirectory) !== root) {
     throw new Error(`ttsc: plugin cache entry escaped its root: ${directory}`);
   }
-  return physicalDirectory;
+  // The answer names the topmost directory that was created.
+  return created !== undefined && path.basename(created) !== key;
 }
