@@ -6,6 +6,9 @@
 package linthost
 
 import (
+  "slices"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
@@ -73,6 +76,37 @@ func typeDeclares(checker *shimchecker.Checker, t *shimchecker.Type, name string
   }
   t = checker.GetNonNullableType(t)
   return t != nil && checker.GetPropertyOfType(t, name) != nil
+}
+
+// typeDescends reports whether accepts holds for every value of t, by its own
+// type or by one that it inherits from. The checker drops a base type that
+// leads back to its heir, so the walk ends.
+func typeDescends(checker *shimchecker.Checker, t *shimchecker.Type, accepts func(*shimchecker.Type) bool) bool {
+  return typeIsAlways(checker, t, func(part *shimchecker.Type) bool {
+    if accepts(part) {
+      return true
+    }
+    if !typeIsInstance(part) {
+      return false
+    }
+    bases := checker.GetBaseTypes(checker.GetDeclaredTypeOfSymbol(part.Symbol()))
+    return slices.ContainsFunc(bases, func(base *shimchecker.Type) bool {
+      return typeDescends(checker, base, accepts)
+    })
+  })
+}
+
+// typeIsInstance reports whether t is what a class or an interface declares.
+// `typeof C` has the symbol of the class too, but is its constructor.
+func typeIsInstance(t *shimchecker.Type) bool {
+  return t.Symbol() != nil && t.ObjectFlags()&(shimchecker.ObjectFlagsClassOrInterface|shimchecker.ObjectFlagsReference) != 0
+}
+
+// typeIsLibraryInstance reports whether t itself is one of the library types
+// called names. A type of the project may have the same name.
+func typeIsLibraryInstance(checker *shimchecker.Checker, t *shimchecker.Type, names ...string) bool {
+  return typeIsInstance(t) && slices.Contains(names, shimast.SymbolNameOf(t.Symbol())) &&
+    checker.IsLibSymbolForHoverVerbosity(t.Symbol())
 }
 
 // typesAreSame reports whether a and b are one type. Assignability both ways

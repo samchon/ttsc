@@ -10,7 +10,7 @@
 //   - typescript/use-unknown-in-catch-callback-variable
 //     (type-aware; `.catch(err)` / `.then(_, err)` must annotate `unknown`)
 //   - typescript/only-throw-error
-//     (type-aware; `throw` of a primitive value)
+//     (type-aware; `throw` of a value that is no `Error`)
 package linthost
 
 import (
@@ -231,19 +231,10 @@ func firstElementType(node *shimast.Node) *shimast.Node {
   return nil
 }
 
-// onlyThrowError reports `throw` of a value that is statically known
-// to be a primitive (string / number / boolean / bigint / void /
-// undefined / null). Throwing a non-Error loses the structured stack
-// trace and breaks downstream `instanceof Error` checks.
-// typescript-eslint:
+// onlyThrowError reports `throw` of a value that is statically known not to
+// derive from `Error`. Throwing one loses the structured stack trace and
+// breaks downstream `instanceof Error` checks. typescript-eslint:
 // https://typescript-eslint.io/rules/only-throw-error/
-//
-// Type-aware. `any` / `unknown` / `never` pass through — they propagate
-// from generic helpers and a strict rejection would explode at every
-// re-throw of a caught `unknown`. Object types are conservatively
-// allowed (a full base-type walk to confirm Error-derivation is
-// deferred); the practical effect is that `throw "string"` and
-// `throw 42` are caught but `throw { code: 1 }` slips through.
 type onlyThrowError struct{}
 
 func (onlyThrowError) Name() string { return "typescript/only-throw-error" }
@@ -261,51 +252,57 @@ func (onlyThrowError) Check(ctx *Context, node *shimast.Node) {
   if stmt == nil || stmt.Expression == nil {
     return
   }
-  expr := stripParens(stmt.Expression)
-  if expr == nil {
-    return
-  }
-  t := ctx.Checker.GetTypeAtLocation(expr)
-  if t == nil {
-    return
-  }
-  if onlyThrowErrorIsPrimitive(ctx.Checker, t) {
+  if isNonErrorReason(ctx, stmt.Expression) {
     ctx.Report(node, "Throw an Error object instead of a non-Error value.")
   }
 }
 
-// onlyThrowErrorIsPrimitive returns true when t is a primitive type
-// (string / number / boolean / bigint / void / undefined / null).
-// any / unknown / never escape the check on purpose. Union and
-// intersection types recurse — `string | number` is a primitive
-// throw even though it is a composite type.
-func onlyThrowErrorIsPrimitive(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  if checker == nil || t == nil {
+// isNonErrorReason reports whether the type of a thrown or rejected value says
+// that it is no `Error`. A type that says nothing about the value passes, and
+// so does a caught value that is passed on.
+func isNonErrorReason(ctx *Context, value *shimast.Node) bool {
+  value = stripParens(value)
+  t := ctx.Checker.GetTypeAtLocation(value)
+  return t != nil && !isCaughtValue(ctx, value) && !typeDescends(ctx.Checker, t, func(part *shimchecker.Type) bool {
+    // `unknown` narrowed by truthiness is an empty type that nothing declares.
+    return part.Flags()&(typeFlagsOpen|shimchecker.TypeFlagsNonPrimitive) != 0 ||
+      part.Flags()&shimchecker.TypeFlagsObject != 0 && part.Symbol() == nil && len(ctx.Checker.GetPropertiesOfType(part)) == 0 ||
+      typeIsLibraryInstance(ctx.Checker, part, "Error")
+  })
+}
+
+// isCaughtValue reports whether node names the variable of a `catch` clause or
+// the reason that a promise gives to its rejection handler.
+func isCaughtValue(ctx *Context, node *shimast.Node) bool {
+  if node.Kind != shimast.KindIdentifier {
     return false
   }
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
+  symbol := ctx.Checker.GetSymbolAtLocation(node)
+  if symbol == nil {
     return false
   }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      if onlyThrowErrorIsPrimitive(checker, part) {
-        return true
-      }
-    }
+  declaration := shimast.SymbolValueDeclarationOf(symbol)
+  if declaration == nil || declaration.Parent == nil {
     return false
   }
-  const primitiveMask = shimchecker.TypeFlagsStringLike |
-    shimchecker.TypeFlagsNumberLike |
-    shimchecker.TypeFlagsBigIntLike |
-    shimchecker.TypeFlagsBooleanLike |
-    shimchecker.TypeFlagsVoid |
-    shimchecker.TypeFlagsUndefined |
-    shimchecker.TypeFlagsNull
-  return flags&primitiveMask != 0
+  owner := declaration.Parent
+  if owner.Kind == shimast.KindCatchClause {
+    return true
+  }
+  if declaration.Kind != shimast.KindParameter || owner.Parameters()[0] != declaration {
+    return false
+  }
+  call := callTaking(owner)
+  _, method, ok := promiseCallMethod(call)
+  if !ok || method != "catch" && method != "then" {
+    return false
+  }
+  handlers := call.Arguments.Nodes
+  if method == "then" {
+    // The first callback takes the value, which nobody threw.
+    handlers = handlers[1:]
+  }
+  return len(handlers) != 0 && unwrapReferenceExpression(handlers[0]) == owner
 }
 
 func init() {

@@ -17,8 +17,6 @@
 package linthost
 
 import (
-  "slices"
-
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
@@ -83,7 +81,8 @@ func noUnsafeCallIsUntypedFunction(checker *shimchecker.Checker, t *shimchecker.
     return false
   }
   t = typeBehindParameter(checker, t)
-  if !typeExtendsLibraryFunction(checker, t, nil) ||
+  isFunction := func(part *shimchecker.Type) bool { return typeIsLibraryInstance(checker, part, "Function") }
+  if !typeDescends(checker, t, isFunction) ||
     len(checker.GetSignaturesOfType(t, shimchecker.SignatureKindConstruct)) != 0 {
     return false
   }
@@ -94,29 +93,6 @@ func noUnsafeCallIsUntypedFunction(checker *shimchecker.Checker, t *shimchecker.
     }
   }
   return true
-}
-
-// typeExtendsLibraryFunction reports whether t is the `Function` interface of
-// the library or has it among its base types. seen guards against a circular
-// declaration.
-func typeExtendsLibraryFunction(checker *shimchecker.Checker, t *shimchecker.Type, seen []*shimast.Symbol) bool {
-  symbol := t.Symbol()
-  if symbol == nil || slices.Contains(seen, symbol) {
-    return false
-  }
-  if shimast.SymbolNameOf(symbol) == "Function" && checker.IsLibSymbolForHoverVerbosity(symbol) {
-    return true
-  }
-  declared := checker.GetDeclaredTypeOfSymbol(symbol)
-  if declared == nil || declared.ObjectFlags()&shimchecker.ObjectFlagsClassOrInterface == 0 {
-    return false
-  }
-  for _, base := range checker.GetBaseTypes(declared) {
-    if typeExtendsLibraryFunction(checker, base, append(seen, symbol)) {
-      return true
-    }
-  }
-  return false
 }
 
 // typeIsUnsafeAny reports whether `t` carries the `any` flag — the only

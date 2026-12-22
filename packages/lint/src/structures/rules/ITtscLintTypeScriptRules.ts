@@ -980,8 +980,8 @@ export interface ITtscLintTypeScriptRules {
 
   /**
    * Reject `Promise.reject(value)` where `value` is statically known not to
-   * derive from `Error` — string literals, numbers, plain primitives, and the
-   * like.
+   * derive from `Error` — string literals, numbers, plain object literals, and
+   * the like.
    *
    * Type-aware via the Checker. Mirrors `typescript/only-throw-error` for the
    * rejection side of the promise contract: a non-Error rejection loses the

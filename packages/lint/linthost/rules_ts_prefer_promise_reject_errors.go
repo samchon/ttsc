@@ -9,21 +9,12 @@ package linthost
 
 import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
 // preferPromiseRejectErrors reports `Promise.reject(arg)`, `p.reject(arg)`
 // on a Promise-typed receiver, and `reject(arg)` calls to the second
-// parameter of a `new Promise((_, reject) => …)` executor when `arg`'s
-// static type is a primitive (string / number / boolean / bigint / void
-// / undefined / null). Mirrors `onlyThrowError` for `throw` statements.
-//
-// Type-aware. `any` / `unknown` / `never` pass through — they propagate
-// from generic helpers and a strict rejection would explode at every
-// re-reject of a caught `unknown`. Object types (including plain object
-// literals) are conservatively allowed by this baseline; the practical
-// effect is that `Promise.reject("boom")` and `Promise.reject(42)` are
-// caught but `Promise.reject({ code: 1 })` slips through.
+// parameter of a `new Promise((_, reject) => …)` executor when `arg` is no
+// Error. `isNonErrorReason` decides that for `onlyThrowError` too.
 type preferPromiseRejectErrors struct{}
 
 func (preferPromiseRejectErrors) Name() string {
@@ -49,15 +40,7 @@ func (preferPromiseRejectErrors) Check(ctx *Context, node *shimast.Node) {
   if call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
     return
   }
-  arg := stripParens(call.Arguments.Nodes[0])
-  if arg == nil {
-    return
-  }
-  t := ctx.Checker.GetTypeAtLocation(arg)
-  if t == nil {
-    return
-  }
-  if preferPromiseRejectErrorsIsNonError(ctx.Checker, t) {
+  if isNonErrorReason(ctx, call.Arguments.Nodes[0]) {
     ctx.Report(node, "Reject promises with an Error object instead of a non-Error value.")
   }
 }
@@ -139,41 +122,6 @@ func preferPromiseRejectErrorsIsPromiseExecutorFn(fn *shimast.Node) bool {
     return false
   }
   return stripParens(ne.Arguments.Nodes[0]) == fn
-}
-
-// preferPromiseRejectErrorsIsNonError mirrors `onlyThrowErrorIsPrimitive`
-// in rules_ts_async.go. `any` / `unknown` / `never` are intentionally
-// NOT flagged because they propagate from generic helpers; an Error
-// instance fed through such a helper would otherwise produce noise.
-// Union and intersection types recurse: a constituent that is primitive
-// is enough to fire, matching the throw-side baseline.
-func preferPromiseRejectErrorsIsNonError(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  if checker == nil || t == nil {
-    return false
-  }
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return false
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      if preferPromiseRejectErrorsIsNonError(checker, part) {
-        return true
-      }
-    }
-    return false
-  }
-  const primitiveMask = shimchecker.TypeFlagsStringLike |
-    shimchecker.TypeFlagsNumberLike |
-    shimchecker.TypeFlagsBigIntLike |
-    shimchecker.TypeFlagsBooleanLike |
-    shimchecker.TypeFlagsVoid |
-    shimchecker.TypeFlagsUndefined |
-    shimchecker.TypeFlagsNull
-  return flags&primitiveMask != 0
 }
 
 func init() {

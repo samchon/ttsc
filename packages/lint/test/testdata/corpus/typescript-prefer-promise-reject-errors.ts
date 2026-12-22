@@ -37,6 +37,12 @@ function rejectUndefined(): Promise<never> {
   return Promise.reject(undefined);
 }
 
+// Positive: Promise.reject with a plain object.
+function rejectPlainObject(): Promise<never> {
+  // expect: typescript/prefer-promise-reject-errors error
+  return Promise.reject({ code: 1 });
+}
+
 // Positive: reject inside a `new Promise` executor with a primitive
 // argument.
 function rejectInExecutor(): Promise<number> {
@@ -81,6 +87,7 @@ JSON.stringify({
   rejectNumberTyped,
   rejectNull,
   rejectUndefined,
+  rejectPlainObject,
   rejectInExecutor,
   rejectError,
   rejectCustomError,

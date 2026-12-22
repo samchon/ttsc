@@ -183,7 +183,10 @@ func isSafeToStringType(checker *shimchecker.Checker, t *shimchecker.Type, metho
   if name := shimchecker.Checker_getPropertyNameForKnownSymbolName(checker, "toPrimitive"); name != "" && checker.GetPropertyOfType(t, name) != nil {
     return true
   }
-  return printsItselfByLibrary(checker, t, map[*shimchecker.Type]struct{}{})
+  // These override `toString` at runtime while their declarations name none.
+  return typeDescends(checker, t, func(part *shimchecker.Type) bool {
+    return typeIsLibraryInstance(checker, part, "Error", "RegExp", "URL", "URLSearchParams")
+  })
 }
 
 // typeOverridesObjectMethod reports whether `t` carries a conversion method
@@ -201,35 +204,6 @@ func typeOverridesObjectMethod(checker *shimchecker.Checker, t *shimchecker.Type
       continue
     }
     if !isGlobalObjectMember(decl) {
-      return true
-    }
-  }
-  return false
-}
-
-// printsItselfByLibrary reports whether t is, or inherits from, a library type
-// that overrides `toString` at runtime while its declaration names none.
-func printsItselfByLibrary(checker *shimchecker.Checker, t *shimchecker.Type, seen map[*shimchecker.Type]struct{}) bool {
-  if t == nil || t.Symbol() == nil {
-    return false
-  }
-  if _, ok := seen[t]; ok {
-    return false
-  }
-  seen[t] = struct{}{}
-  symbol := t.Symbol()
-  switch shimast.SymbolNameOf(symbol) {
-  case "Error", "RegExp", "URL", "URLSearchParams":
-    if checker.IsLibSymbolForHoverVerbosity(symbol) {
-      return true
-    }
-  }
-  declared := checker.GetDeclaredTypeOfSymbol(symbol)
-  if declared == nil || declared.ObjectFlags()&shimchecker.ObjectFlagsClassOrInterface == 0 {
-    return false
-  }
-  for _, base := range checker.GetBaseTypes(declared) {
-    if printsItselfByLibrary(checker, base, seen) {
       return true
     }
   }
