@@ -177,6 +177,21 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
       assert.equal(ProcessOwnedDirectory.join(directory, [pid]), false);
       assert.deepEqual(fs.readdirSync(directory), [`owner-${pid}.json`]);
     });
+  // The owner ends after the first question, while this process publishes its
+  // record: a cleanup may have decided on the directory already.
+  check("join beside an owner that ends meanwhile", () => {
+    const directory = joinable("beside-ending");
+    recordOwner(directory, process.ppid);
+    assert.equal(
+      ProcessOwnedDirectory.join(directory, [process.ppid], () => {
+        fs.rmSync(path.join(directory, `owner-${process.ppid}.json`), {
+          force: true,
+        });
+        return true;
+      }),
+      false,
+    );
+  });
   // The own record proves no other owner, and neither does a missing one.
   check("join beside nobody", () =>
     assert.equal(

@@ -135,10 +135,10 @@ export function test_dependency_cache_reacquires_when_cached_root_loses_traversa
   // 5. A process removes its own directory when it ends.
   const listeners = process.listeners("exit");
   const own = dependencyCacheRoot.privateRoot(project);
+  assert.equal(dependencyCacheRoot.privateRoot(project), own);
   const added = process
     .listeners("exit")
     .filter((listener) => !listeners.includes(listener));
-  assert.equal(dependencyCacheRoot.privateRoot(project), own);
   assert.equal(added.length, 1);
   fs.writeFileSync(path.join(own, "build.js"), "");
   process.removeListener("exit", added[0]!);
