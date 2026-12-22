@@ -20,7 +20,7 @@ import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/s
  *
  * @evidence contracts/testing.md#behavioral-verification The loader's composition and the transform launcher's selection run on plain descriptors.
  * @evidence contracts/testing.md#independent-expectations Literal contributor names and their order state what Go must initialize, transforms before the check and its rules.
- * @evidence contracts/testing.md#distinguishing-cases Every transform population appears with a shareable check. A missing adapter, a second check, a transform without the capability, a workspace owner and a caller that does not transform each withhold sharing.
+ * @evidence contracts/testing.md#distinguishing-cases Every transform population appears with a shareable check, which brings no rule package, one, or two whose names sort against the manifest. A missing adapter, a second check, a transform without the capability, a workspace owner and a caller that does not transform each withhold sharing.
  * @evidence contracts/testing.md#execution-ownership In-process decisions without a file, a process or Go. `test_transform_async_shares_the_linked_lint_program` builds and runs the utility host, and the Go unit `TestTransformReturnsCheckOnlySourceVerbatim` proves its answer to a check alone.
  */
 export function test_native_hosts_contain_the_check_and_linked_transforms(): void {
@@ -87,11 +87,47 @@ export function test_native_hosts_contain_the_check_and_linked_transforms(): voi
     ...checkPackages,
   ]);
 
-  // Two executables have no single Program the check could share.
-  const several = compose([check, linked, executable, { ...executable }]);
-  assert.equal(several.transformHosts.length, 2);
-  assert.equal(several.sharedCheck, undefined);
-  assert.deepEqual(names(several.sharedLinkedContributors), ["linked_000001"]);
+  // Go initializes the rule packages by name, so the names keep their order.
+  assert.deepEqual(
+    names(
+      compose([
+        {
+          ...check,
+          contributors: ["zeta", "alpha"].map((name) => ({
+            name,
+            source: name,
+          })),
+        },
+        linked,
+      ]).sharedLinkedContributors,
+    ),
+    [
+      "linked_000001",
+      "zz_linked_check",
+      "zz_linked_check_contrib_000000_zeta",
+      "zz_linked_check_contrib_000001_alpha",
+    ],
+  );
+  assert.deepEqual(
+    names(
+      compose([{ ...check, contributors: undefined }, linked])
+        .sharedLinkedContributors,
+    ),
+    ["linked_000001", "zz_linked_check"],
+  );
+
+  // Two executables have no single Program the check could share, whether the
+  // caller transforms or not.
+  for (const sourceTransform of [false, true]) {
+    const several = compose([check, linked, executable, { ...executable }], {
+      sourceTransform,
+    });
+    assert.equal(several.transformHosts.length, 2);
+    assert.equal(several.sharedCheck, undefined);
+    assert.deepEqual(names(several.sharedLinkedContributors), [
+      "linked_000001",
+    ]);
+  }
 
   const alone = compose([check], { sourceTransform: true });
   assert.equal(alone.utility, true);

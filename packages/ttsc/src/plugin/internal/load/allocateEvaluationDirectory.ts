@@ -32,7 +32,7 @@ export function allocateEvaluationDirectory(props: {
   candidates: Iterable<{ readonly directory: string }>;
   recordParent: () => string | undefined;
   allocate: (parent: string) => string;
-  paths?: Pick<typeof path,"isAbsolute" | "relative">;
+  paths?: Pick<typeof path, "isAbsolute" | "relative">;
 }): string | undefined {
   const { isAbsolute, relative } = props.paths ?? path;
   const near = (parent: string): boolean =>

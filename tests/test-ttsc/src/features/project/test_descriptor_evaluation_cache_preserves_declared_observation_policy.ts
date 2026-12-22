@@ -19,10 +19,12 @@ import { declaresHostInputReads } from "../../../../../packages/ttsc/src/plugin/
  * 2. Publish authored observations and change content, candidates and targets.
  * 3. Refuse incomplete/conflicting proofs and malformed or unreadable entries.
  * 4. Require a stored entry to name each ordinary input once.
+ * 5. Write into a default workspace store, which is marked before its first
+ *    entry, and age an entry that only a hit may date again.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual declaresHostInputReads and PluginDescriptorEvaluationCache.write/read on private files. Literal declaration booleans, exact returned evaluations, absent publication and null misses distinguish declaration, persistence and currentness.
  * @evidence contracts/testing.md#independent-expectations Independent SHA-256 over authored bytes and native realpath over owned inputs supply observations; unchanged inputs permit the exact authored answer, changed bytes/candidate existence/physical target require null. Explicit declaration tables and writer refusals are contract expectations, not outputs copied from cache helpers.
- * @evidence contracts/testing.md#distinguishing-cases Includes empty/absent/malformed declarations, missing input keys, invalid declared values, incomplete observations, conflicting declared content, empty proof, extra external content without invented realpath, unchanged hits, content movement/restoration, missing candidate appearance, identical-content directory-link retargeting, prior proof-generation and foreign-format refusal, each malformed input row, a missing descriptor, corrupt entries and a directory at the entry path. Directory read refusal is not certification of permission-denied input behavior.
+ * @evidence contracts/testing.md#distinguishing-cases Includes empty/absent/malformed declarations, missing input keys, invalid declared values, incomplete observations, conflicting declared content, empty proof, extra external content without invented realpath, unchanged hits, content movement/restoration, missing candidate appearance, identical-content directory-link retargeting, a folder without content behind a link, a dated hit against an undated miss, a marked default store against a foreign entry path and an unusable marker, prior proof-generation and foreign-format refusal, each malformed input row, a missing descriptor, corrupt entries and a directory at the entry path. Directory read refusal is not certification of permission-denied input behavior.
  * @evidence contracts/testing.md#execution-ownership One matching source unit directly invokes production-used policies without locate, evaluator, Go, compiler, installation or product host. Native files and a Windows junction/POSIX directory link are owned inputs; failures are aggregated and final root cleanup errors retained. Authored observation completeness is a premise, not producer or atomic-snapshot certification; selection/runtime remain unexecuted.
  */
 export function test_descriptor_evaluation_cache_preserves_declared_observation_policy(): void {
@@ -182,6 +184,67 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
       } finally {
         fs.writeFileSync(input, bytes, "utf8");
       }
+    });
+    check("a hit dates the entry, a miss leaves it", () => {
+      const entry = path.join(root, "dated.json");
+      PluginDescriptorEvaluationCache.write(entry, evaluation());
+      const aged = new Date("2001-01-01T00:00:00Z");
+      try {
+        fs.utimesSync(entry, aged, aged);
+        fs.writeFileSync(input, "moved input\n", "utf8");
+        assert.equal(PluginDescriptorEvaluationCache.read(entry), null);
+        assert.equal(fs.statSync(entry).mtimeMs, aged.getTime());
+      } finally {
+        fs.writeFileSync(input, bytes, "utf8");
+      }
+      assert.notEqual(PluginDescriptorEvaluationCache.read(entry), null);
+      assert.ok(fs.statSync(entry).mtimeMs > aged.getTime());
+    });
+    check("default workspace store", () => {
+      const store = (workspace: string): string => {
+        const modules = path.join(root, workspace, "node_modules");
+        fs.mkdirSync(modules, { recursive: true });
+        return path.join(modules, ".cache", "ttsc");
+      };
+      const value = evaluation();
+      const own = store("own");
+      const foreign = path.join(root, "foreign", "descriptors", "entry.json");
+      PluginDescriptorEvaluationCache.write(foreign, value, own);
+      assert.deepEqual(
+        [fs.existsSync(foreign), fs.existsSync(own)],
+        [false, false],
+        "an entry of another folder is not written, and no root is marked",
+      );
+      const entry = path.join(own, "descriptors", "entry.json");
+      PluginDescriptorEvaluationCache.write(entry, value, own);
+      assert.equal(
+        fs.readFileSync(path.join(own, ".workspace-root"), "utf8"),
+        "1\n",
+      );
+      assert.deepEqual(PluginDescriptorEvaluationCache.read(entry), value);
+
+      const refused = store("refused");
+      fs.mkdirSync(path.join(refused, ".workspace-root"), { recursive: true });
+      const unmarked = path.join(refused, "descriptors", "entry.json");
+      PluginDescriptorEvaluationCache.write(unmarked, value, refused);
+      assert.equal(fs.existsSync(unmarked), false);
+    });
+    check("folder reached through a link", () => {
+      const target = path.join(root, "folder");
+      const alias = path.join(root, "folder-alias");
+      fs.mkdirSync(target);
+      fs.symlinkSync(
+        target,
+        alias,
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      const value = evaluation();
+      value.inputs = [alias];
+      value.hostInputHashes = { [alias]: null };
+      value.hostInputRealpaths = { [alias]: target };
+      const entry = path.join(root, "folder.json");
+      PluginDescriptorEvaluationCache.write(entry, value);
+      assert.deepEqual(PluginDescriptorEvaluationCache.read(entry), value);
     });
     check("prior producer proof generation", () => {
       const entry = path.join(root, "previous-generation.json");
