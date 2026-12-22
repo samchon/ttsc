@@ -576,12 +576,10 @@ function createProjectContext(
     // Compiler input names retain their lexical project spelling. Physical
     // runtime lookup coordinates must not become a containment override.
     privateEmitRootDir,
-    // The tsconfig options that decide the emit format, so the runtime hooks
-    // classify each served file the same way tsgo chose when emitting it.
-    // `target` belongs here as much as `module` does: with `module` absent tsgo
-    // derives the module kind from `target`, so publishing only `module` makes
-    // the hooks guess. A `--module` forwarded before the entry decides the
-    // emit as much as the config does, so both are read.
+    // The option that decides the emit format, so the runtime hooks classify
+    // each served file the same way tsgo chose when emitting it. A `--module`
+    // forwarded before the entry decides the emit as much as the config does,
+    // so both are read.
     moduleOptions: emitProfile.moduleOptions,
     // Force a source map on the transient runtime emit only when the build
     // would carry none — when the project or a forwarded flag already emits
