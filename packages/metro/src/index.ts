@@ -86,8 +86,9 @@ interface MetroConfigLike {
  * `.svg` to the auto-detected Expo default instead, with the build still
  * succeeding (samchon/ttsc#1321). An explicit `upstreamTransformer` option
  * still wins, since that is the caller saying it outright. The returned config
- * keeps the replaced path, so wrapping it again still delegates there
- * (samchon/ttsc#2387).
+ * keeps whichever of the two was chosen, so wrapping it again still delegates
+ * there (samchon/ttsc#2387). The other options belong to one call, and the last
+ * call's options are the published ones.
  *
  * The call also has side effects beyond the returned config, all before Metro
  * forks its workers. It prepares the cache-key snapshot under
@@ -153,9 +154,9 @@ export function withTtsc<T extends MetroConfigLike>(
   const snapshotRunId = prepareSnapshot(
     typeof config.projectRoot === "string" ? config.projectRoot : undefined,
   );
-  const replacedTransformer = replacedTransformerPath(config);
+  const chosenTransformer = chosenTransformerPath(config, options);
   process.env[ENV_KEY] = serializeOptions(
-    selectUpstreamTransformer(config, options, replacedTransformer),
+    selectUpstreamTransformer(config, options, chosenTransformer),
     snapshotRunId,
   );
   // The workers Metro forks next inherit the session, so the pool compiles
@@ -186,9 +187,9 @@ export function withTtsc<T extends MetroConfigLike>(
         ? existingTransformerPath
         : transformerModulePath(),
       [ORIGINAL_WORKER_TRANSFORMER_KEY]: originalTransformerPath,
-      ...(replacedTransformer === undefined
+      ...(chosenTransformer === undefined
         ? {}
-        : { [REPLACED_TRANSFORMER_KEY]: replacedTransformer }),
+        : { [CHOSEN_TRANSFORMER_KEY]: chosenTransformer }),
     },
     cacheStores: wrapCacheStores(
       config.cacheStores,
@@ -248,20 +249,29 @@ function isOwnWorkerTransformer(declared: string | undefined): boolean {
 }
 
 /**
- * Config field that keeps the `babelTransformerPath` this adapter replaced. The
- * worker reads its upstream from the options instead.
+ * Config field that keeps the transformer a wrap was told to delegate to, for a
+ * later wrap. The worker reads its upstream from the options instead.
  */
-const REPLACED_TRANSFORMER_KEY = "__ttscMetroReplacedTransformerPath";
+const CHOSEN_TRANSFORMER_KEY = "__ttscMetroChosenTransformerPath";
 
 /**
- * The transformer this adapter replaces in the config, resolved from the
- * project, or `undefined` when the config never named one.
+ * The transformer the caller chose to delegate to, resolved from the project,
+ * or `undefined` when nobody named one and detection decides.
  *
- * This package's own transformer is never the answer, because delegating to it
- * would recurse. A config that names it was wrapped before, and the earlier
- * wrap kept the transformer it replaced.
+ * An explicit option is the caller's module and wins. An empty one makes no
+ * choice. The config's own `babelTransformerPath` follows, unless it is this
+ * package's transformer, because delegating to that would recurse. A config
+ * that names it was wrapped before, and the earlier wrap kept its choice.
  */
-function replacedTransformerPath(config: MetroConfigLike): string | undefined {
+function chosenTransformerPath(
+  config: MetroConfigLike,
+  options: TtscMetroOptions,
+): string | undefined {
+  if (
+    options.upstreamTransformer !== undefined &&
+    options.upstreamTransformer.length !== 0
+  )
+    return resolveFromProject(options.upstreamTransformer, config);
   const declared = config.transformer?.babelTransformerPath;
   if (typeof declared === "string" && declared.length !== 0) {
     // Resolve before judging. Ownership is a property of the module, not of
@@ -270,7 +280,7 @@ function replacedTransformerPath(config: MetroConfigLike): string | undefined {
     const resolved = resolveFromProject(declared, config);
     if (!isOwnTransformer(resolved)) return resolved;
   }
-  const kept = config.transformer?.[REPLACED_TRANSFORMER_KEY];
+  const kept = config.transformer?.[CHOSEN_TRANSFORMER_KEY];
   return typeof kept === "string" && kept.length !== 0 ? kept : undefined;
 }
 
@@ -281,32 +291,18 @@ function replacedTransformerPath(config: MetroConfigLike): string | undefined {
  * after the ttsc pass, so taking it as the default is what makes the wrapper
  * additive in the one field it sets. Everything else in the config was already
  * spread through untouched, which is what made the loss hard to see
- * (samchon/ttsc#1321). An explicit option wins.
+ * (samchon/ttsc#1321).
  */
 function selectUpstreamTransformer(
   config: MetroConfigLike,
   options: TtscMetroOptions,
-  replaced: string | undefined,
+  chosen: string | undefined,
 ): TtscMetroOptions {
-  // An explicit option is the caller's module, so it resolves from the project
-  // as a declared `babelTransformerPath` does; an empty one asks for detection.
-  if (
-    options.upstreamTransformer !== undefined &&
-    options.upstreamTransformer.length !== 0
-  ) {
-    return {
-      ...options,
-      upstreamTransformer: resolveFromProject(
-        options.upstreamTransformer,
-        config,
-      ),
-    };
-  }
   // Automatic detection belongs here too: the candidates are the app's
   // packages, and only this process knows the project to look in. Nothing
   // found leaves the worker's own probe to report it.
   const upstream =
-    replaced ??
+    chosen ??
     locateProjectUpstreamTransformer((specifier) =>
       projectRequire(config).resolve(specifier),
     );

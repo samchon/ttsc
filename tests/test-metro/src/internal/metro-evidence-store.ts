@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { TransformFactStore } from "../../../../packages/metro/src/core/TransformFactStore";
 import { wrapCacheStores } from "../../../../packages/metro/src/core/cacheStores";
 import { buildTransformEvidence } from "../../../../packages/metro/src/core/transformEvidence";
 import {
@@ -256,6 +257,75 @@ async function assertSharedFacts(root: string): Promise<void> {
 }
 
 /**
+ * Another process can clear the store while this one still knows its packs. A
+ * later result must not name a pack the store lost, and results written close
+ * together share the question.
+ */
+async function assertLostPacksAreWrittenAgain(): Promise<void> {
+  let clock = 0;
+  let full = false;
+  const asked: string[] = [];
+  const raw = createMemoryStore();
+  const watched: MemoryStore = {
+    ...raw,
+    get(key) {
+      asked.push(key.toString("hex"));
+      return raw.get(key);
+    },
+    set(key, value) {
+      if (full) throw new Error("store is full");
+      return raw.set(key, value);
+    },
+  };
+  const facts = new TransformFactStore(watched, () => clock);
+  const evidence = (...names: string[]) =>
+    buildTransformEvidence(
+      names.map((name) => ({
+        file: path.resolve(name),
+        evidence: {
+          identity: name,
+          missing: false,
+          state: { codec: "host" as const, hash: name },
+        },
+      })),
+      undefined,
+    );
+  /** What a process that starts now reads for a stored result. */
+  const restarted = (stored: unknown) =>
+    new TransformFactStore(raw).read(stored);
+
+  const shared = evidence("shared");
+  const [pack] = Object.keys((await facts.write(shared)).facts);
+  clock = 999;
+  await facts.write(shared);
+  assert.deepEqual(asked, [], "a pack just written is not asked for");
+  clock = 1_000;
+  await Promise.all([facts.write(shared), facts.write(shared)]);
+  assert.deepEqual(asked.splice(0), [pack], "writes together ask once");
+  assert.equal(raw.entries.size, 1);
+
+  const content = raw.entries.get(pack!)!;
+  for (const damage of [
+    () => raw.entries.clear(),
+    () => void raw.entries.set(pack!, content.replaceAll("shared", "other")),
+  ]) {
+    damage();
+    clock += 1_000;
+    const own = evidence("shared", `own-${clock}`);
+    assert.deepEqual(await restarted(await facts.write(own)), own);
+    assert.equal(raw.entries.get(pack!), content);
+  }
+
+  // A refused repair fails its result, and the next one asks again at once.
+  raw.entries.clear();
+  clock += 1_000;
+  full = true;
+  await assert.rejects(facts.write(shared), /store is full/);
+  full = false;
+  assert.deepEqual(await restarted(await facts.write(shared)), shared);
+}
+
+/**
  * Verifies wrapped cache stores admit only current, well-formed per-result
  * evidence and skip persisting volatile results.
  *
@@ -270,6 +340,8 @@ async function assertSharedFacts(root: string): Promise<void> {
  * 4. Store modules that share inputs. Count one stored copy, one content read and
  *    one metadata round of each input, then edit, relink, restart, and lose or
  *    refuse the stored facts.
+ * 5. Remove or alter stored facts behind a running process, on a supplied clock.
+ *    Its next result must be readable by a process that starts afterwards.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls production wrapCacheStores and buildTransformEvidence over real temporary files, verifying hits, misses after edits, hits after A-B-A restoration, candidate and tree invalidation, skipped volatile writes, clearing, all supported store shapes, and the number of stored facts and content reads.
  * @evidence contracts/testing.md#independent-expectations Each expected hit or miss follows from literal authored file/environment changes and protocol shapes, and each count from the authored list of distinct inputs, never from recomputing keys or evidence values.
@@ -724,6 +796,7 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
     );
 
     await assertSharedFacts(path.join(root, "shared"));
+    await assertLostPacksAreWrittenAgain();
   } finally {
     if (previousEnv === undefined) delete process.env[ENV_NAME];
     else process.env[ENV_NAME] = previousEnv;

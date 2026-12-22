@@ -343,7 +343,8 @@ export async function assertWithTtscAddsTransformerWhenAbsent(): Promise<void> {
  *
  * 1. Drive every spelling of a third-party transformer through `withTtsc`.
  * 2. Drive every spelling that names this package, which must never be adopted.
- * 3. Wrap a chained config again, with and without a newer transformer.
+ * 3. Wrap a chained config again, with and without a newer transformer. Wrap one
+ *    with an explicit upstream again, with and without another.
  * 4. Read each result back out of `TTSC_METRO_OPTIONS`, which is what Metro's
  *    workers actually consult.
  */
@@ -470,8 +471,18 @@ export async function assertWithTtscChainsAnExistingTransformer(): Promise<void>
       fs.realpathSync(absolute),
       "wrapping again must keep the chained transformer",
     );
-    withTtsc(config, { upstreamTransformer: "explicit-upstream" });
+    const explicit = withTtsc(config, {
+      upstreamTransformer: "explicit-upstream",
+    });
     assert.equal(publishedUpstream(ENV_KEY), "explicit-upstream");
+    // The explicit choice is remembered like a chained transformer, and an
+    // empty option chooses nothing.
+    for (const options of [undefined, { upstreamTransformer: "" }]) {
+      withTtsc(withTtsc(explicit, options), options);
+      assert.equal(publishedUpstream(ENV_KEY), "explicit-upstream");
+    }
+    withTtsc(explicit, { upstreamTransformer: "later-upstream" });
+    assert.equal(publishedUpstream(ENV_KEY), "later-upstream");
     const replacement = writeModule(
       absoluteRoot,
       "vendor/later-transformer.cjs",
