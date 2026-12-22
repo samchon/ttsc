@@ -1,0 +1,227 @@
+import fs from "node:fs";
+import path from "node:path";
+
+import type { DirectoryWatcher } from "./DirectoryWatcher";
+import { WatchPaths } from "./WatchPaths";
+import { directoryIdentity } from "./directoryIdentity";
+import { syncWatchers } from "./syncWatchers";
+import type { watchDirectory } from "./watchDirectory";
+
+/**
+ * Hear when single places of the filesystem change, wherever they are.
+ *
+ * Each place is heard through its directory, or the nearest one that exists,
+ * without what lies deeper. A directory the topology hears already is left to
+ * it. An event counts only when it names the next step to a place, and only the
+ * place's own state then decides whether it moved.
+ *
+ * @evidence contracts/common.md#principled-implementation An event only asks the question; the filesystem's present state answers it, again after a watch opened, since what happened before announced nothing.
+ * @evidence contracts/common.md#clear-and-simple-design The caller says what a place is, whether it moved and what follows; this owner holds the places and their watchers.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts An event's name alone never reports a place.
+ * @evidence contracts/common.md#meaningful-documentation The prose states how a place is heard and what an event decides.
+ * @evidence contracts/portability.md#os-neutral-implementation Watches open through the topology's own backend on physical paths, and names are compared folded, which can only admit one event more.
+ * @evidence contracts/performance.md#efficient-algorithms An event costs one lookup unless it names a step to a place; then each place is asked once and its distinct ancestors once more.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work A place is asked about its present state.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Watchers belong to the present places, and close releases them.
+ */
+export class PlaceWatch<Place extends { readonly path: string }> {
+  private closed = false;
+  /** The names that lead to a place, folded, by the directory they are due in. */
+  private expected = new Map<string, Set<string>>();
+  private held: readonly Place[] = [];
+  private readonly identities = new WeakMap<
+    DirectoryWatcher,
+    string | undefined
+  >();
+  private opening = false;
+  private scheduled: NodeJS.Immediate | undefined;
+  private readonly watchers = new Map<string, DirectoryWatcher>();
+
+  /** Nothing is watched before the first `settle`. */
+  public constructor(private readonly owner: Owner<Place>) {}
+
+  /** The places waited at now. */
+  public get places(): readonly Place[] {
+    return this.held;
+  }
+
+  /** Whether an event still waits to be decided. */
+  public get pending(): boolean {
+    return this.scheduled !== undefined;
+  }
+
+  /**
+   * Take other places. The next `settle` compares and watches them.
+   *
+   * @evidence contracts/common.md#principled-implementation The caller settles once its own state stands, so no place is reported against a half-made one.
+   * @evidence contracts/common.md#clear-and-simple-design One assignment.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No former place is kept.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what has to follow.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation No path is interpreted.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One assignment.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work One assignment.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The former places are released.
+   */
+  public expect(places: readonly Place[]): void {
+    this.held = places;
+  }
+
+  /**
+   * Report the places that moved, and watch the nearest directory of the
+   * others. A directory is looked at again once its watch is open, since what
+   * appeared before announced nothing.
+   *
+   * @evidence contracts/common.md#principled-implementation The loop ends only when no watch was opened since the places were last asked, so nothing falls between the question and the watch.
+   * @evidence contracts/common.md#clear-and-simple-design One loop asks, reports, renews and opens.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A watch opened on a directory another one replaced is closed instead of trusted.
+   * @evidence contracts/common.md#meaningful-documentation The summary states why a directory is looked at twice.
+   * @evidence contracts/portability.md#os-neutral-implementation The directory's own identity tells a replacement on every platform.
+   * @evidence contracts/performance.md#efficient-algorithms One question per place and one per distinct ancestor in each round, and a second round only after a watch opened.
+   * @evidence contracts/performance.md#reuse-equivalent-work A watch stays while its directory does.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Watches of directories no place needs are closed.
+   */
+  public settle(): void {
+    let opened = true;
+    while (opened && !this.closed) {
+      opened = false;
+      const moved = this.held.filter(this.owner.moved);
+      if (moved.length !== 0) {
+        const gone = new Set(moved);
+        this.held = this.held.filter((place) => !gone.has(place));
+        const kept = this.owner.onMoved(moved);
+        if (kept.length !== 0) this.held = [...this.held, ...kept];
+      }
+      const directories = this.nearestDirectories();
+      for (const [directory, watcher] of this.watchers)
+        if (directoryIdentity(directory) !== this.identities.get(watcher)) {
+          watcher.close();
+          this.watchers.delete(directory);
+        }
+      this.opening = true;
+      try {
+        syncWatchers(
+          this.watchers,
+          directories,
+          (directory) => {
+            const identity = directoryIdentity(directory);
+            const physical = fs.realpathSync.native(directory);
+            const watcher = this.owner.openDirectoryWatch(
+              physical,
+              false,
+              (_event, name, gap) => {
+                if (
+                  name === null ||
+                  gap === true ||
+                  this.expects(directory, physical, name)
+                )
+                  this.schedule();
+              },
+            );
+            this.identities.set(watcher, identity);
+            opened = true;
+            return watcher;
+          },
+          (directory, error) => {
+            // A directory that went away has no watch; another one is nearer
+            // now.
+            if (this.opening && WatchPaths.isDirectory(directory))
+              this.owner.onError(error);
+            else this.schedule();
+          },
+          () => !this.closed,
+        );
+      } finally {
+        this.opening = false;
+      }
+    }
+  }
+
+  /**
+   * Close every watcher and decide nothing further.
+   *
+   * @evidence contracts/common.md#principled-implementation A later event or question finds the owner closed and changes nothing.
+   * @evidence contracts/common.md#clear-and-simple-design One call ends the owner's life.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Later events are ignored by state, not by timing.
+   * @evidence contracts/common.md#meaningful-documentation The summary states both effects.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Each backend closes its own handle.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One visit per watcher.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Closing happens once.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Watchers, places and the scheduled decision are released.
+   */
+  public close(): void {
+    this.closed = true;
+    if (this.scheduled !== undefined) clearImmediate(this.scheduled);
+    this.scheduled = undefined;
+    this.held = [];
+    for (const watcher of this.watchers.values()) watcher.close();
+    this.watchers.clear();
+  }
+
+  /**
+   * The directories to watch, each with the names expected in it: the nearest
+   * existing one of every place, unless the topology hears it. The root of a
+   * disk is never watched.
+   */
+  private nearestDirectories(): Map<string, string> {
+    const directories = new Map<string, string>();
+    this.expected = new Map();
+    if (this.held.length === 0) return directories;
+    const hears = this.owner.hears();
+    const exists = new Map<string, boolean>();
+    for (const place of this.held) {
+      let step = place.path;
+      let directory = path.dirname(step);
+      for (;;) {
+        let present = exists.get(directory);
+        if (present === undefined)
+          exists.set(directory, (present = WatchPaths.isDirectory(directory)));
+        if (present || path.dirname(directory) === directory) break;
+        step = directory;
+        directory = path.dirname(directory);
+      }
+      if (path.dirname(directory) === directory) continue;
+      let names = this.expected.get(directory);
+      if (names === undefined) {
+        this.expected.set(directory, (names = new Set()));
+        if (!hears(directory)) directories.set(directory, directory);
+      }
+      names.add(fold(path.basename(step)));
+    }
+    return directories;
+  }
+
+  /** Whether an event names a step to a place, or the watched directory itself. */
+  private expects(directory: string, physical: string, name: string): boolean {
+    const entry = fold(name.split(/[\\/]/)[0]!);
+    return (
+      this.expected.get(directory)?.has(entry) === true ||
+      entry === fold(path.basename(physical))
+    );
+  }
+
+  private schedule(): void {
+    if (this.closed) return;
+    this.scheduled ??= setImmediate(() => {
+      this.scheduled = undefined;
+      this.settle();
+    });
+  }
+}
+
+/** What the watch needs from the one that knows its places. */
+type Owner<Place> = {
+  /** Whether a directory's entries reach the topology now, asked per batch. */
+  hears: () => (directory: string) => boolean;
+  /** Whether a place no longer answers as it did when it was given. */
+  moved: (place: Place) => boolean;
+  /** A watch failed. */
+  onError: (error: unknown) => void;
+  /** Places moved; those returned are waited at further. */
+  onMoved: (places: readonly Place[]) => readonly Place[];
+  openDirectoryWatch: typeof watchDirectory;
+};
+
+/** Fold a name as the loosest filesystem does. */
+function fold(name: string): string {
+  return name.normalize("NFC").toLowerCase();
+}

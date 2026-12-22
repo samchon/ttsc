@@ -31,6 +31,7 @@ import { CompilerTrackedFilesIndex } from "./CompilerTrackedFilesIndex";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import type { FilesystemWatch } from "./FilesystemWatch";
 import { FseventsStreams } from "./FseventsStreams";
+import { MemberLinkWatch } from "./MemberLinkWatch";
 import { ProjectInputDeclarationIndex } from "./ProjectInputDeclarationIndex";
 import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
 import { UnresolvedImportWatch } from "./UnresolvedImportWatch";
@@ -427,6 +428,9 @@ export class WatchTopology {
   /** The places where the last build's unresolved imports would appear. */
   private readonly unresolvedImports: UnresolvedImportWatch;
 
+  /** The links the Program's members were found through. */
+  private readonly memberLinks: MemberLinkWatch;
+
   /**
    * @param options What to watch.
    * @param callbacks What to tell about it.
@@ -474,6 +478,21 @@ export class WatchTopology {
     private readonly scheduleMetadataPoll: ScheduleMetadataPoll = pollMetadataLater,
   ) {
     this.beginLexicalTransaction();
+    this.memberLinks = new MemberLinkWatch({
+      hears: () => this.heardBy(this.directoryWatchers),
+      onError: (error) =>
+        this.callbacks.onError(
+          this.options.tsconfig ?? this.options.cwd,
+          error,
+        ),
+      onMoved: (links) => {
+        this.callbacks.onInputChange({ invalidate: true, kind: "compiler" });
+        // A member named through the link lies in another directory now.
+        for (const link of links) this.links.doubt(link);
+        this.renewReplacedDirectories(links);
+      },
+      openDirectoryWatch: this.openDirectoryWatch,
+    });
     this.unresolvedImports = new UnresolvedImportWatch({
       hears: () => {
         this.beginLexicalTransaction();
@@ -767,6 +786,7 @@ export class WatchTopology {
       (this.lostNamesScan !== undefined ||
         this.membershipSettlement !== undefined ||
         this.unresolvedImports.pending !== undefined ||
+        this.memberLinks.pending ||
         this.pluginNotificationsScheduled ||
         this.pluginAliasRetry !== undefined ||
         this.compilerPostRegistrationReconciliationScheduled ||
@@ -1083,6 +1103,12 @@ export class WatchTopology {
     const registeredFiles = this.syncFileWatchers();
     const directoryWatcherRegistered = this.syncDirectoryWatchers();
     this.syncExtraWatchers();
+    // The members a first report has yet to name lead to no link.
+    if (!rootPending)
+      this.memberLinks.follow(
+        this.files,
+        built ? (report.startedAt ?? reportSince) : undefined,
+      );
     // Only a matching Program report can reuse the resolved topology.
     // Publications and admitted project events reconcile their own roots.
     // A failed registration or backend error still needs the next retry.
@@ -1637,6 +1663,7 @@ export class WatchTopology {
     closeWatchers(this.projectInputLinkWatchers);
     closeWatchers(this.projectInputEntryWatchers);
     this.unresolvedImports.close();
+    this.memberLinks.close();
     this.beginLexicalTransaction();
   }
 

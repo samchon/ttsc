@@ -1,12 +1,8 @@
-import fs from "node:fs";
 import path from "node:path";
 
-import type { DirectoryWatcher } from "./DirectoryWatcher";
+import { PlaceWatch } from "./PlaceWatch";
 import { UnresolvedImportPlace } from "./UnresolvedImportPlace";
-import { WatchPaths } from "./WatchPaths";
-import { directoryIdentity } from "./directoryIdentity";
 import type { locateUnresolvedImports } from "./locateUnresolvedImports";
-import { syncWatchers } from "./syncWatchers";
 import type { watchDirectory } from "./watchDirectory";
 
 /**
@@ -18,45 +14,55 @@ import type { watchDirectory } from "./watchDirectory";
  * reports which imports stayed unresolved (`follow`). When they differ from the
  * last ones, the compiler is asked once, in the background, where it looked.
  *
- * Each place is heard through its directory, or the nearest one that exists,
- * without what lies deeper. A directory the topology hears already is left to
- * it. An event counts only when it names the next step to a place, and it
- * requests a build only when a place then answers otherwise. The watchers close
- * once the imports resolve or are removed.
+ * A build is requested only when a place answers otherwise than the compiler
+ * found it. The watchers close once the imports resolve or are removed.
  *
  * The answer comes after the build's own reads. A place that moved in between
  * is seen when the answer arrives, and so is an import that resolves by now:
  * the run then lists a file the build's Program did not have.
  *
  * @evidence contracts/common.md#principled-implementation Places come from the compiler's own resolution, their state from the filesystem, and the interval between a build and its answer is compared instead of assumed quiet.
- * @evidence contracts/common.md#clear-and-simple-design One owner holds the unresolved imports, their places and their watchers; the topology only reports builds and supplies what it hears.
+ * @evidence contracts/common.md#clear-and-simple-design This owner holds the unresolved imports and the question to the compiler; `PlaceWatch` hears their places, and the topology only reports builds.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither a diagnostic's text nor an event's name decides a build.
- * @evidence contracts/common.md#meaningful-documentation The prose states whose watchers these are, when the compiler is asked, what requests a build and what the late answer can miss.
- * @evidence contracts/portability.md#os-neutral-implementation Watches open through the topology's own backend on physical paths, and names are compared folded, which can only admit one event more.
- * @evidence contracts/performance.md#efficient-algorithms An event costs one lookup unless it names a step to a place; then each place costs one stat and its distinct ancestors one more.
+ * @evidence contracts/common.md#meaningful-documentation The prose states when the compiler is asked, what requests a build and what the late answer can miss.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation `PlaceWatch` and the listing own every native path.
+ * @evidence contracts/performance.md#efficient-algorithms One question to the compiler per set of unresolved imports, and one lookup per file it lists.
  * @evidence contracts/performance.md#reuse-equivalent-work Builds that leave the same imports unresolved share one question to the compiler.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Places and watchers belong to the present unresolved imports, and close releases them.
  */
 export class UnresolvedImportWatch {
   private readonly announced = new Set<string>();
+  /** Whether the compiler just named the places being settled. */
+  private answered = false;
   private asking: Promise<void> | undefined;
   private closed = false;
-  /** The names that lead to a place, folded, by the directory they are due in. */
-  private expected = new Map<string, Set<string>>();
-  private readonly identities = new WeakMap<
-    DirectoryWatcher,
-    string | undefined
-  >();
   private imports = "";
-  private opening = false;
-  private places: readonly UnresolvedImportPlace[] = [];
-  private scheduled: NodeJS.Immediate | undefined;
+  private readonly places: PlaceWatch<UnresolvedImportPlace>;
   /** Whether the places have to be asked for again. */
   private stale = false;
-  private readonly watchers = new Map<string, DirectoryWatcher>();
 
   /** Nothing is asked or watched before the first `follow`. */
-  public constructor(private readonly topology: Owner) {}
+  public constructor(private readonly topology: Owner) {
+    this.places = new PlaceWatch({
+      hears: topology.hears,
+      moved: UnresolvedImportPlace.moved,
+      onError: topology.onError,
+      onMoved: (moved) => {
+        const [first] = moved;
+        // One that moved already is announced once for the same imports, so
+        // that a place the compiler makes nothing of cannot rebuild for ever.
+        this.announce(
+          moved.map((place) => place.path).join("\0"),
+          moved.length === 1 && first!.kind !== "directory"
+            ? first!.path
+            : undefined,
+          this.answered,
+        );
+        return [];
+      },
+      openDirectoryWatch: topology.openDirectoryWatch,
+    });
+  }
 
   /**
    * Take what the last build left unresolved.
@@ -76,18 +82,17 @@ export class UnresolvedImportWatch {
     if (imports !== this.imports) {
       this.imports = imports;
       this.announced.clear();
-      this.places = [];
+      this.places.expect([]);
       this.stale = imports !== "";
     }
     if (this.stale) this.asking ??= this.ask();
-    else this.settle(false);
+    else this.places.settle();
   }
 
   /** The question or decision still in progress, if any. */
   public get pending(): Promise<void> | undefined {
     return (
-      this.asking ??
-      (this.scheduled === undefined ? undefined : Promise.resolve())
+      this.asking ?? (this.places.pending ? Promise.resolve() : undefined)
     );
   }
 
@@ -96,7 +101,7 @@ export class UnresolvedImportWatch {
    *
    * @evidence contracts/common.md#principled-implementation A question still running finds the owner closed and changes nothing.
    * @evidence contracts/common.md#clear-and-simple-design One call ends the owner's life.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Later events are ignored by state, not by timing.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Later answers are ignored by state, not by timing.
    * @evidence contracts/common.md#meaningful-documentation The summary states both effects.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Each backend closes its own handle.
    * @evidenceExclude contracts/performance.md#efficient-algorithms One visit per watcher.
@@ -105,11 +110,7 @@ export class UnresolvedImportWatch {
    */
   public close(): void {
     this.closed = true;
-    if (this.scheduled !== undefined) clearImmediate(this.scheduled);
-    this.scheduled = undefined;
-    this.places = [];
-    for (const watcher of this.watchers.values()) watcher.close();
-    this.watchers.clear();
+    this.places.close();
   }
 
   /** Ask where the present imports were looked for, until the answer is theirs. */
@@ -131,8 +132,13 @@ export class UnresolvedImportWatch {
       }
       if (this.closed) break;
       if (this.stale || this.imports !== imports) continue;
-      this.places = located.places;
-      this.settle(true);
+      this.places.expect(located.places);
+      this.answered = true;
+      try {
+        this.places.settle();
+      } finally {
+        this.answered = false;
+      }
       const hears = this.topology.hears();
       const unseen = located.files.find(
         (file) =>
@@ -142,126 +148,6 @@ export class UnresolvedImportWatch {
       break;
     }
     this.asking = undefined;
-  }
-
-  /**
-   * Announce the places that moved, and watch the nearest directory of the
-   * others. A directory is looked at again once its watch is open, since what
-   * appeared before announced nothing.
-   *
-   * @param answered Whether the compiler just named the places. One that moved
-   *   already is then announced once for the same imports, so that a place the
-   *   compiler makes nothing of cannot rebuild for ever.
-   */
-  private settle(answered: boolean): void {
-    let opened = true;
-    while (opened && !this.closed) {
-      opened = false;
-      const moved = this.places.filter(UnresolvedImportPlace.moved);
-      if (moved.length !== 0) {
-        this.places = this.places.filter((place) => !moved.includes(place));
-        const [first] = moved;
-        this.announce(
-          moved.map((place) => place.path).join("\0"),
-          moved.length === 1 && first!.kind !== "directory"
-            ? first!.path
-            : undefined,
-          answered,
-        );
-      }
-      const directories = this.nearestDirectories();
-      for (const [directory, watcher] of this.watchers)
-        if (directoryIdentity(directory) !== this.identities.get(watcher)) {
-          watcher.close();
-          this.watchers.delete(directory);
-        }
-      this.opening = true;
-      try {
-        syncWatchers(
-          this.watchers,
-          directories,
-          (directory) => {
-            const identity = directoryIdentity(directory);
-            const physical = fs.realpathSync.native(directory);
-            const watcher = this.topology.openDirectoryWatch(
-              physical,
-              false,
-              (_event, name, gap) => {
-                if (
-                  name === null ||
-                  gap === true ||
-                  this.expects(directory, physical, name)
-                )
-                  this.schedule();
-              },
-            );
-            this.identities.set(watcher, identity);
-            opened = true;
-            return watcher;
-          },
-          (directory, error) => {
-            // A directory that went away has no watch; another one is nearer
-            // now.
-            if (this.opening && WatchPaths.isDirectory(directory))
-              this.topology.onError(error);
-            else this.schedule();
-          },
-          () => !this.closed,
-        );
-      } finally {
-        this.opening = false;
-      }
-    }
-  }
-
-  /**
-   * The directories to watch, each with the names expected in it: the nearest
-   * existing one of every place, unless the topology hears it. The root of a
-   * disk is never watched.
-   */
-  private nearestDirectories(): Map<string, string> {
-    const directories = new Map<string, string>();
-    this.expected = new Map();
-    if (this.places.length === 0) return directories;
-    const hears = this.topology.hears();
-    const exists = new Map<string, boolean>();
-    for (const place of this.places) {
-      let step = place.path;
-      let directory = path.dirname(step);
-      for (;;) {
-        let present = exists.get(directory);
-        if (present === undefined)
-          exists.set(directory, (present = WatchPaths.isDirectory(directory)));
-        if (present || path.dirname(directory) === directory) break;
-        step = directory;
-        directory = path.dirname(directory);
-      }
-      if (path.dirname(directory) === directory) continue;
-      let names = this.expected.get(directory);
-      if (names === undefined) {
-        this.expected.set(directory, (names = new Set()));
-        if (!hears(directory)) directories.set(directory, directory);
-      }
-      names.add(fold(path.basename(step)));
-    }
-    return directories;
-  }
-
-  /** Whether an event names a step to a place, or the watched directory itself. */
-  private expects(directory: string, physical: string, name: string): boolean {
-    const entry = fold(name.split(/[\\/]/)[0]!);
-    return (
-      this.expected.get(directory)?.has(entry) === true ||
-      entry === fold(path.basename(physical))
-    );
-  }
-
-  private schedule(): void {
-    if (this.closed) return;
-    this.scheduled ??= setImmediate(() => {
-      this.scheduled = undefined;
-      this.settle(false);
-    });
   }
 
   /** Request a build, whose report then asks for the places again. */
@@ -291,8 +177,3 @@ type Owner = {
   onError: (error: unknown) => void;
   openDirectoryWatch: typeof watchDirectory;
 };
-
-/** Fold a name as the loosest filesystem does. */
-function fold(name: string): string {
-  return name.normalize("NFC").toLowerCase();
-}
