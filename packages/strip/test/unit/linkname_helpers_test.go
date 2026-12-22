@@ -6,6 +6,7 @@ package strip_test
 
 import (
   "context"
+  "os"
   "os/exec"
   "strings"
   _ "unsafe"
@@ -14,12 +15,25 @@ import (
   _ "github.com/samchon/ttsc/packages/strip/driver"
 )
 
-//go:linkname stripLoadStripConfigMapWithReporters github.com/samchon/ttsc/packages/strip/driver.loadStripConfigMapWithReporters
-func stripLoadStripConfigMapWithReporters(pluginConfig map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter, realpathReporter func(string, *string), incompleteReporters ...func()) (map[string]any, error)
+// configLoaderEdge mirrors the driver's own type field for field: everything a
+// config load does outside the memory of its process.
+type configLoaderEdge struct {
+  createDirectory func(location string) (string, error)
+  linkModules     func(tempDir, sourceDir string) error
+  run             func(command *exec.Cmd) ([]byte, error)
+  writeFile       func(name string, data []byte, mode os.FileMode) error
+}
 
-// stripLoadStripConfigMap loads the config without observing its inputs.
+//go:linkname stripNativeConfigLoaderEdge github.com/samchon/ttsc/packages/strip/driver.nativeConfigLoaderEdge
+func stripNativeConfigLoaderEdge() configLoaderEdge
+
+//go:linkname stripLoadStripConfigMapWithReporters github.com/samchon/ttsc/packages/strip/driver.loadStripConfigMapWithReporters
+func stripLoadStripConfigMapWithReporters(edge configLoaderEdge, pluginConfig map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter, realpathReporter func(string, *string), incompleteReporters ...func()) (map[string]any, error)
+
+// stripLoadStripConfigMap loads the config without observing its inputs. Its edge
+// is empty, so a config that needs a process or a loader directory fails here.
 func stripLoadStripConfigMap(pluginConfig map[string]any, cwd, tsconfigPath string) (map[string]any, error) {
-  return stripLoadStripConfigMapWithReporters(pluginConfig, cwd, tsconfigPath, nil, nil, nil)
+  return stripLoadStripConfigMapWithReporters(configLoaderEdge{}, pluginConfig, cwd, tsconfigPath, nil, nil, nil)
 }
 
 type stripRewriter struct {
@@ -98,10 +112,7 @@ type stripLoadedConfig struct {
 }
 
 //go:linkname stripLoadStripConfigFileWithInputs github.com/samchon/ttsc/packages/strip/driver.loadStripConfigFileWithInputs
-func stripLoadStripConfigFileWithInputs(location, resolutionRoot string) (stripLoadedConfig, error)
+func stripLoadStripConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (stripLoadedConfig, error)
 
-// stripLoadStripConfigFile returns the evaluated config value alone.
-func stripLoadStripConfigFile(location, resolutionRoot string) (any, error) {
-  loaded, err := stripLoadStripConfigFileWithInputs(location, resolutionRoot)
-  return loaded.value, err
-}
+//go:linkname stripRelativeImportSpecifier github.com/samchon/ttsc/packages/strip/driver.stripRelativeImportSpecifier
+func stripRelativeImportSpecifier(fromDir, location string) (string, error)

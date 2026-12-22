@@ -60,7 +60,7 @@ func (plugin) CheckProgram(_ *driver.Program, ctx driver.PluginContext) error {
 }
 
 func prepareStrip(ctx driver.PluginContext) (*stripRewriter, error) {
-  config, err := loadStripConfigMapWithReporters(ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx.ReportHostInput, ctx.ReportHostInputHash, ctx.ReportHostInputRealpath, ctx.ReportObservationIncomplete)
+  config, err := loadStripConfigMapWithReporters(nativeConfigLoaderEdge(), ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx.ReportHostInput, ctx.ReportHostInputHash, ctx.ReportHostInputRealpath, ctx.ReportObservationIncomplete)
   if err != nil {
     return nil, err
   }

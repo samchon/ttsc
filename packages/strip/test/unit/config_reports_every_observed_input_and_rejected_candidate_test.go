@@ -45,6 +45,7 @@ func TestConfigReportsEveryObservedInputAndRejectedCandidate(t *testing.T) {
   realpaths := map[string]*string{}
   incomplete := 0
   config, err := stripLoadStripConfigMapWithReporters(
+    configLoaderEdge{},
     map[string]any{"transform": "@ttsc/strip"},
     nested,
     filepath.Join(nested, "tsconfig.json"),

@@ -42,9 +42,8 @@ func WriteFile(t *testing.T, file string, contents string) {
 // `go test` injects neither variable and forwards the ambient environment
 // wholesale. That is the point. `ttsx` exports TTSC_TSGO_BINARY and
 // TTSC_TTSX_BINARY to every descendant, so a suite launched anywhere below one
-// inherits both, and every existing loader case pins TTSC_TTSX_BINARY at a fake
-// launcher of its own, so an evaluator that read the environment and nothing
-// else looked correct. A case that means to exercise the project-anchored
+// inherits both, and an evaluator that read the environment and nothing else would
+// look correct there. A case that means to exercise the project-anchored
 // resolution has to shed them first, or it proves only that something upstream
 // set them.
 func ShedConfigToolEnvironment(t *testing.T) {

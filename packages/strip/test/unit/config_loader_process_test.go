@@ -1,0 +1,301 @@
+package strip_test
+
+import (
+  "errors"
+  "io"
+  "io/fs"
+  "os"
+  "os/exec"
+  "path/filepath"
+  "reflect"
+  "strings"
+  "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/resolutioninputs"
+
+  shared "github.com/samchon/ttsc/packages/strip/test/internal/shared"
+)
+
+// TestConfigLoaderProcess verifies both sides of the process that evaluates an
+// executable strip.config: the exact request the driver makes, and what each
+// class of answer becomes.
+//
+// The driver receives everything it does outside its own memory as a parameter,
+// so the process is a function here. The program it would run is proven by
+// tests/test-strip, which calls config_evaluation.cjs in process.
+//
+//  1. Load every script and TypeScript extension, and compare the arguments, environment, input bytes and prepared files.
+//  2. Give both formats every class of answer, and compare the value, the reported inputs and the error.
+//  3. Fail each step of the preparation, and require its reason, no process and no leftover directory.
+//  4. Load through the driver's own edge up to the process, and let that edge refuse an absent program.
+//
+// @evidence contracts/testing.md#behavioral-verification The production resolver sends the exact command, stdin program, NODE_PATH, loader directory files and streams, and turns each supplied end of the process into the value with its reported inputs or into the error a user reads. Failing preparations start nothing and leave no directory.
+// @evidence contracts/testing.md#independent-expectations Arguments, the loader module and the stdin program are written out here, with only the embedded sources read from their files. Answers are literal bytes of the loader's protocol, and errors are literal texts.
+// @evidence contracts/testing.md#distinguishing-cases Three script and three TypeScript extensions take different commands. A failed process with a reason, without one, with unreadable output, killed or never found differ, and so does an answer that lacks one observation from an incomplete one and a moved input without proof.
+// @evidence contracts/testing.md#execution-ownership The driver runs in the Go test process over ordinary files. The process is a supplied function, and the last step refuses an absent program before any process exists.
+func TestConfigLoaderProcess(t *testing.T) {
+  shared.ShedConfigToolEnvironment(t)
+  t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
+  t.Setenv("TTSC_NODE_BINARY", "node-of-the-host")
+  t.Setenv("NODE_PATH", "inherited")
+  root := shared.StripRealpathIfPossible(t.TempDir())
+  compiler := shared.SeedProjectTypeScript(t, root)
+  launcher := seedProjectTtsc(t, root)
+  evaluation := readFile(t, filepath.Join("..", "..", "driver", "config_evaluation.cjs"))
+  const answer = `{"value":{"calls":[],"statements":["debugger"]},"complete":true,"hashes":{"kept":"digest","absent":null},"inputs":["kept","absent","moved"],"realpaths":{"kept":"physical","absent":null}}`
+
+  directory := filepath.Join(root, "loader")
+  type outcome struct {
+    value                     map[string]any
+    inputs, hashes, realpaths []string
+    incomplete                int
+  }
+  show := func(file string, value *string) string {
+    if value == nil {
+      return file + " absent"
+    }
+    return file + " " + *value
+  }
+  // load evaluates one config through the edge as the plugin does.
+  load := func(edge configLoaderEdge, config string) (outcome, error) {
+    seen := outcome{}
+    value, err := stripLoadStripConfigMapWithReporters(
+      edge, map[string]any{"configFile": config}, root, "",
+      func(file string) { seen.inputs = append(seen.inputs, file) },
+      func(file string, hash *string) { seen.hashes = append(seen.hashes, show(file, hash)) },
+      func(file string, real *string) { seen.realpaths = append(seen.realpaths, show(file, real)) },
+      func() { seen.incomplete++ },
+    )
+    seen.value = value
+    return seen, err
+  }
+  // edgeOf builds the outside world of one load around its process.
+  edgeOf := func(run func(*exec.Cmd) ([]byte, error)) configLoaderEdge {
+    return configLoaderEdge{
+      createDirectory: func(string) (string, error) { return directory, os.Mkdir(directory, 0o755) },
+      linkModules: func(target, source string) error {
+        if target != directory || source != root {
+          t.Errorf("linked the modules of %q into %q", source, target)
+        }
+        return nil
+      },
+      run:       run,
+      writeFile: os.WriteFile,
+    }
+  }
+  requireNoDirectory := func(label string) {
+    t.Helper()
+    if _, err := os.Stat(directory); !errors.Is(err, fs.ErrNotExist) {
+      t.Errorf("%s: the loader directory remains: %v", label, err)
+      os.RemoveAll(directory)
+    }
+  }
+
+  evaluated := outcome{
+    value:     map[string]any{"calls": []any{}, "statements": []any{"debugger"}},
+    inputs:    []string{"kept", "absent", "moved"},
+    hashes:    []string{"kept digest", "absent absent"},
+    realpaths: []string{"kept physical", "absent absent"},
+  }
+  quote := func(text string) string { return shared.MustJSON(t, text) }
+  for _, extension := range []string{".js", ".cjs", ".mjs", ".ts", ".cts", ".mts"} {
+    config := filepath.Join(root, "strip.config"+extension)
+    runs := 0
+    got, err := load(edgeOf(func(command *exec.Cmd) ([]byte, error) {
+      runs++
+      stdin := ""
+      if command.Stdin != nil {
+        body, err := io.ReadAll(command.Stdin)
+        if err != nil {
+          t.Fatal(err)
+        }
+        stdin = string(body)
+      }
+      wantArgs := []string{"node-of-the-host", "--input-type=commonjs", "-", config}
+      wantStdin := "process.argv.splice(1, 1);\n(function (module) {\n" + evaluation +
+        "\nreturn module.exports;\n})({ exports: {} }).runStripScriptConfigLoader(\n" +
+        resolutioninputs.CommonJSExpression() + ",\nprocess);\n"
+      if strings.HasSuffix(extension, "ts") {
+        loader := filepath.Join(directory, "loader.mts")
+        tsconfig := filepath.Join(directory, "tsconfig.json")
+        recorder := filepath.Join(directory, "ttsc-resolution-inputs.cjs")
+        program := filepath.Join(directory, "ttsc-config-evaluation.cjs")
+        wantStdin = ""
+        wantArgs = []string{
+          "node-of-the-host", launcher,
+          "--project", tsconfig,
+          "--cwd", directory,
+          "--cache-dir", filepath.Join(directory, "cache"),
+          "--no-plugins",
+          "--binary", compiler,
+          loader,
+        }
+        for file, want := range map[string]string{
+          recorder: resolutioninputs.Recorder,
+          program:  evaluation,
+          tsconfig: stripTypeScriptLoaderTsconfig(loader, config, directory),
+          loader: "// @ts-nocheck\nimport { createRequire } from \"node:module\";\n\n" +
+            "const recorder = " + quote(recorder) + ";\nconst evaluation = " + quote(program) + ";\n" +
+            "createRequire(evaluation)(evaluation).runStripConfigLoader(\n" +
+            "  createRequire(recorder)(recorder),\n  process,\n" +
+            "  () => import(\"../strip.config" + extension + "\"),\n);\n",
+        } {
+          if text := readFile(t, file); text != want {
+            t.Errorf("%s holds:\n%s\nwant:\n%s", file, text, want)
+          }
+        }
+      }
+      if !reflect.DeepEqual(command.Args, wantArgs) {
+        t.Errorf("%s: command = %q, want %q", extension, command.Args, wantArgs)
+      }
+      if stdin != wantStdin {
+        t.Errorf("%s: standard input is not the evaluation program:\n%s", extension, stdin)
+      }
+      nodePath := "NODE_PATH=" + filepath.Join(root, "node_modules") + string(os.PathListSeparator) + "inherited"
+      found := 0
+      for _, entry := range command.Env {
+        if entry == nodePath {
+          found++
+        }
+      }
+      if found != 1 || len(command.Env) < len(os.Environ()) {
+        t.Errorf("%s: %d of %d variables are %q", extension, found, len(command.Env), nodePath)
+      }
+      // What a config prints reaches the user as it runs, and never the answer.
+      if command.Stderr != os.Stderr || command.Stdout != nil || command.Dir != "" {
+        t.Errorf("%s: stderr=%v stdout=%v dir=%q", extension, command.Stderr, command.Stdout, command.Dir)
+      }
+      return []byte(answer), nil
+    }), config)
+    if err != nil || runs != 1 || !reflect.DeepEqual(got, evaluated) {
+      t.Errorf("%s: %d processes, got %+v err=%v, want %+v", extension, runs, got, err, evaluated)
+    }
+    requireNoDirectory(extension)
+  }
+
+  exit := errors.New("exit status 7")
+  killed := errors.New("signal: killed")
+  const observations = "config loader must return a value with dependency observations"
+  for _, format := range []struct{ kind, config string }{
+    {"config file", filepath.Join(root, "strip.config.cjs")},
+    {"TypeScript config file", filepath.Join(root, "strip.config.ts")},
+  } {
+    for _, scenario := range []struct {
+      output string
+      ended  error
+      want   string
+    }{
+      {`{"__ttscLoaderError":"the reason"}`, exit, "load KIND: the reason"},
+      {``, exit, "load KIND: exit status 7"},
+      {`half an ans`, exit, "load KIND: exit status 7"},
+      {`{"value":{"calls":[]}}`, killed, "load KIND: signal: killed"},
+      {``, exec.ErrNotFound, "load KIND: " + exec.ErrNotFound.Error()},
+      {`{"__ttscLoaderError":"the reason"}`, nil, "parse KIND output: the reason"},
+      {``, nil, "parse KIND output: unexpected end of JSON input"},
+      {answer[:40], nil, "parse KIND output: unexpected end of JSON input"},
+      {`printed` + answer, nil, "parse KIND output: invalid character 'p' looking for beginning of value"},
+      {strings.Replace(answer, `"value":{"calls":[],"statements":["debugger"]},`, "", 1), nil, "parse KIND output: " + observations},
+      {strings.Replace(answer, `"complete":true,`, "", 1), nil, "parse KIND output: " + observations},
+      {strings.Replace(answer, `"hashes"`, `"other"`, 1), nil, "parse KIND output: " + observations},
+      {strings.Replace(answer, `"inputs"`, `"other"`, 1), nil, "parse KIND output: " + observations},
+      {strings.Replace(answer, `"realpaths"`, `"other"`, 1), nil, "parse KIND output: " + observations},
+    } {
+      got, err := load(edgeOf(func(*exec.Cmd) ([]byte, error) { return []byte(scenario.output), scenario.ended }), format.config)
+      want := "@ttsc/strip: " + strings.Replace(scenario.want, "KIND", format.kind+" "+format.config, 1)
+      if err == nil || err.Error() != want || !reflect.DeepEqual(got, outcome{}) {
+        t.Errorf("answer %q with %v: got %+v err=%v, want %q", scenario.output, scenario.ended, got, err, want)
+      }
+      if scenario.ended != nil && !strings.Contains(scenario.output, "Error") && !errors.Is(err, scenario.ended) {
+        t.Errorf("answer %q lost its cause %v", scenario.output, scenario.ended)
+      }
+      requireNoDirectory(format.kind)
+    }
+    partial := evaluated
+    partial.incomplete = 1
+    got, err := load(edgeOf(func(*exec.Cmd) ([]byte, error) {
+      return []byte(strings.Replace(answer, "true", "false", 1)), nil
+    }), format.config)
+    if err != nil || !reflect.DeepEqual(got, partial) {
+      t.Errorf("an incomplete observation: got %+v err=%v, want %+v", got, err, partial)
+    }
+  }
+
+  typed := filepath.Join(root, "strip.config.ts")
+  broken := errors.New("disk refused")
+  for step, want := range []string{
+    "@ttsc/strip: create config loader tempdir: disk refused",
+    "disk refused",
+    "@ttsc/strip: write config loader: disk refused",
+    "@ttsc/strip: write config loader: disk refused",
+    "@ttsc/strip: write config loader: disk refused",
+    "@ttsc/strip: write config loader tsconfig: disk refused",
+  } {
+    edge := edgeOf(func(*exec.Cmd) ([]byte, error) {
+      t.Errorf("step %d failed, and a process started", step)
+      return nil, nil
+    })
+    writes := 0
+    write := edge.writeFile
+    edge.writeFile = func(name string, data []byte, mode os.FileMode) error {
+      if writes++; writes == step-1 {
+        return broken
+      }
+      return write(name, data, mode)
+    }
+    switch step {
+    case 0:
+      edge.createDirectory = func(string) (string, error) { return "", broken }
+    case 1:
+      edge.linkModules = func(string, string) error { return broken }
+    }
+    if _, err := load(edge, typed); err == nil || err.Error() != want || !errors.Is(err, broken) {
+      t.Errorf("step %d: err=%v, want %q", step, err, want)
+    }
+    if step > 0 && writes != step-1 {
+      t.Errorf("step %d: %d files were written after the failure", step, writes)
+    }
+    requireNoDirectory(want)
+  }
+  // The edge is empty: a relative path is refused before anything outside.
+  if _, err := stripLoadStripConfigFileWithInputs(configLoaderEdge{}, "strip.config.ts", root); err == nil || !strings.Contains(err.Error(), "resolve relative config import strip.config.ts") {
+    t.Errorf("a relative config path: %v", err)
+  }
+
+  native := stripNativeConfigLoaderEdge()
+  prepared := ""
+  run := native.run
+  native.run = func(command *exec.Cmd) ([]byte, error) {
+    prepared = filepath.Dir(command.Args[len(command.Args)-1])
+    for _, name := range []string{"loader.mts", "tsconfig.json", "node_modules/ttsc/package.json"} {
+      if _, err := os.Stat(filepath.Join(prepared, filepath.FromSlash(name))); err != nil {
+        t.Errorf("the prepared directory misses %s: %v", name, err)
+      }
+    }
+    return []byte(answer), nil
+  }
+  if got, err := load(native, typed); err != nil || !reflect.DeepEqual(got.value, evaluated.value) {
+    t.Errorf("the driver's own edge: %+v err=%v", got, err)
+  }
+  if _, err := os.Stat(prepared); !strings.HasPrefix(filepath.Base(prepared), "ttsc-strip-config-") || !errors.Is(err, fs.ErrNotExist) {
+    t.Errorf("the driver's own directory %q: %v", prepared, err)
+  }
+  absent := exec.Command("ttsc-absent-program")
+  absent.Stderr = os.Stderr
+  if output, err := run(absent); !errors.Is(err, exec.ErrNotFound) || len(output) != 0 {
+    t.Errorf("an absent program: output=%q err=%v", output, err)
+  }
+
+  // The loader imports the config relative to its own directory. A specifier
+  // without a leading dot would name a package.
+  for directory, want := range map[string]string{
+    root:                          "./strip.config.ts",
+    filepath.Join(root, "nested"): "../strip.config.ts",
+  } {
+    if specifier, err := stripRelativeImportSpecifier(directory, typed); err != nil || specifier != want {
+      t.Errorf("import from %s: specifier=%q err=%v, want %q", directory, specifier, err, want)
+    }
+  }
+  if _, err := stripRelativeImportSpecifier("", typed); err == nil {
+    t.Error("an import from a relative directory was accepted")
+  }
+}

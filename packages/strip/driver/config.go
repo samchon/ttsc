@@ -4,6 +4,7 @@ import (
   "bytes"
   "context"
   "crypto/sha256"
+  _ "embed"
   "encoding/json"
   "fmt"
   "os"
@@ -53,7 +54,7 @@ var allowedTsconfigKeys = map[string]struct{}{
 // were rejected on the way. Optional incomplete reporters disclose unavailable
 // public resolution observation separately from a moved input's missing proof;
 // the evaluated value remains usable.
-func loadStripConfigMapWithReporters(pluginConfig map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter, realpathReporter func(string, *string), incompleteReporters ...func()) (map[string]any, error) {
+func loadStripConfigMapWithReporters(edge configLoaderEdge, pluginConfig map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter, realpathReporter func(string, *string), incompleteReporters ...func()) (map[string]any, error) {
   // Reject any key that @ttsc/strip does not recognise. This surfaces
   // stale inline keys (calls, statements) with a clear error so users
   // migrate to a config file instead of silently using defaults.
@@ -99,7 +100,7 @@ func loadStripConfigMapWithReporters(pluginConfig map[string]any, cwd, tsconfigP
     return map[string]any{}, nil
   }
 
-  loaded, err := loadStripConfigFileWithInputs(configFilePath, resolutionRoot)
+  loaded, err := loadStripConfigFileWithInputs(edge, configFilePath, resolutionRoot)
   if err != nil {
     return nil, err
   }
@@ -192,7 +193,7 @@ type stripLoadedConfig struct {
 // toolchain resolution on when the config file's own ancestry answers nothing;
 // see stripConfigToolAnchors. The JSON and JS branches spawn no ttsx and
 // ignore it.
-func loadStripConfigFileWithInputs(location, resolutionRoot string) (stripLoadedConfig, error) {
+func loadStripConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (stripLoadedConfig, error) {
   ext := strings.ToLower(filepath.Ext(location))
   switch ext {
   case ".json":
@@ -204,9 +205,10 @@ func loadStripConfigFileWithInputs(location, resolutionRoot string) (stripLoaded
     digest := fmt.Sprintf("%x", sha256.Sum256(body))
     return stripLoadedConfig{complete: true, hashes: map[string]*string{location: &digest}, inputs: []string{location}, realpaths: map[string]*string{location: stripPhysicalHostInput(location)}, value: value}, err
   case ".js", ".cjs", ".mjs":
-    return loadStripScriptConfigFileWithInputs(location)
+    output, err := edge.run(stripScriptConfigLoaderCommand(location))
+    return settleStripConfigLoader("config file", location, output, err)
   case ".ts", ".cts", ".mts":
-    return loadStripTypeScriptConfigFileWithInputs(location, resolutionRoot)
+    return loadStripTypeScriptConfigFileWithInputs(edge, location, resolutionRoot)
   default:
     return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: unsupported config file extension %q for %s", ext, location)
   }
@@ -304,65 +306,55 @@ func parseStripJSONConfigFile(location string, body []byte) (any, error) {
   return out, nil
 }
 
-// stripScriptLoaderSource is the inline Node.js script used by
-// loadStripScriptConfigFileWithInputs to evaluate a .js/.cjs/.mjs strip config and
-// serialize the result to stdout as JSON.
-const stripScriptLoaderSource = `
-const { pathToFileURL } = require("node:url");
-// Which inputs a resolution read is the one rule ttsc owns
-// (resolutioninputs.Recorder), evaluated before any hook is installed.
-const { createResolutionInputRecorder, observeResolutions } = RESOLUTION_INPUT_RECORDER;
-const recorder = createResolutionInputRecorder();
+// configEvaluation is the CommonJS source of the program both loader processes
+// run the config with.
+//
+//go:embed config_evaluation.cjs
+var configEvaluation string
 
-recorder.recordFile(process.argv[1]);
-// Every resolution the config makes is recorded: through a resolve hook, and
-// on a runtime whose require.resolve bypasses the hooks, through the one
-// entry point it reaches (resolutioninputs.Recorder, samchon/ttsc#1523).
-observeResolutions(recorder);
+// configLoaderEdge is everything a config loader does outside this process's
+// memory. nativeConfigLoaderEdge is the one the driver runs with. A unit test
+// passes its own, so it proves the exact request and the reaction to every
+// answer without starting a process.
+type configLoaderEdge struct {
+  // createDirectory creates the private directory of one TypeScript loader.
+  createDirectory func(location string) (string, error)
+  // linkModules gives a loader directory the node_modules nearest the config.
+  linkModules func(tempDir, sourceDir string) error
+  // run starts a prepared process and returns its standard output at its end.
+  run func(command *exec.Cmd) ([]byte, error)
+  // writeFile writes one file of a loader directory.
+  writeFile func(name string, data []byte, mode os.FileMode) error
+}
 
-(async () => {
-  const mod = await import(pathToFileURL(process.argv[1]).href);
-  let current = mod;
-  for (let i = 0; i < 8; i++) {
-    if (current !== null && typeof current === "object" && Object.prototype.hasOwnProperty.call(current, "default")) {
-      current = current.default;
-      continue;
-    }
-    break;
+func nativeConfigLoaderEdge() configLoaderEdge {
+  return configLoaderEdge{
+    createDirectory: func(location string) (string, error) {
+      return configloaderscratch.CreateLoaderTempDir(location, os.TempDir(), os.Getenv("TTSC_NATIVE_PLUGIN_RECORD_ROOT"), "ttsc-strip-config-")
+    },
+    linkModules: stripLinkNearestNodeModules,
+    run:         (*exec.Cmd).Output,
+    writeFile:   os.WriteFile,
   }
-  const value = typeof current === "function" ? await current() : current;
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("strip config file must export an object");
-  }
-  const serializedValue = JSON.stringify(value);
-  const recorded = recorder.finish();
-  process.stdout.write(JSON.stringify({ value: JSON.parse(serializedValue), complete: recorded.complete, hashes: recorded.hashes, inputs: recorded.inputs, realpaths: recorded.realpaths }));
-})().catch((error) => {
-  process.stderr.write(error && error.stack ? error.stack : String(error));
-  process.exitCode = 1;
-  process.stdout.write(JSON.stringify({ __ttscLoaderError: error && error.message ? String(error.message) : String(error) }), () => process.exit(1));
-});
-`
+}
 
-// loadStripScriptConfigFileWithInputs evaluates a .js/.cjs/.mjs config file by
-// running a Node subprocess that dynamic-imports the file, resolves the default
-// export, and serializes the result and the inputs it read as JSON to stdout.
-func loadStripScriptConfigFileWithInputs(location string) (stripLoadedConfig, error) {
+// stripScriptConfigLoaderCommand builds the Node.js process that evaluates a
+// JS/CJS/MJS strip config file.
+func stripScriptConfigLoaderCommand(location string) *exec.Cmd {
   node := os.Getenv("TTSC_NODE_BINARY")
   if node == "" {
     node = "node"
   }
-  ctx, cancel := context.WithCancel(context.Background())
-  defer cancel()
   // Windows limits the whole process command line to roughly 32 KiB. The
   // dependency-tracking loader is intentionally larger than that, so keep only
   // an explicit CommonJS stdin program and remove Node's stdin sentinel before
   // the loader runs. This preserves the historical process.argv layout seen by
   // both the loader and the imported user config without using string eval.
-  cmd := exec.CommandContext(ctx, node, "--input-type=commonjs", "-", location)
+  cmd := exec.Command(node, "--input-type=commonjs", "-", location)
   cmd.Stdin = strings.NewReader(
-    "process.argv.splice(1, 1);\nconst RESOLUTION_INPUT_RECORDER = " +
-      resolutioninputs.CommonJSExpression() + ";\n" + stripScriptLoaderSource,
+    "process.argv.splice(1, 1);\n(function (module) {\n" + configEvaluation +
+      "\nreturn module.exports;\n})({ exports: {} }).runStripScriptConfigLoader(\n" +
+      resolutioninputs.CommonJSExpression() + ",\nprocess);\n",
   )
   cmd.Env = stripNodeConfigLoaderEnv(location)
   // The child's stderr is human output and goes straight to this process's
@@ -370,19 +362,26 @@ func loadStripScriptConfigFileWithInputs(location string) (stripLoadedConfig, er
   // made a long evaluation print nothing at all, and what would make a loud one
   // grow this process's memory without bound.
   cmd.Stderr = os.Stderr
-  output, err := cmd.Output()
-  if err != nil {
-    // The loader's stack already reached this process's stderr as it ran.
-    // What it could not put there is a reason a caller can act on, so that
-    // arrives through the payload channel instead.
+  return cmd
+}
+
+// settleStripConfigLoader turns the end of a loader process into the config it
+// evaluated. kind names the config format in every error.
+//
+// The loader's stack already reached this process's stderr as it ran. What it
+// could not put there is a reason a caller can act on, so that arrives through
+// the payload channel instead, and only a process without one is described by
+// how it ended.
+func settleStripConfigLoader(kind, location string, output []byte, failure error) (stripLoadedConfig, error) {
+  if failure != nil {
     if reason := loaderFailureReason(output); reason != "" {
-      return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: load config file %s: %s", location, reason)
+      return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: load %s %s: %s", kind, location, reason)
     }
-    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: load config file %s: %w", location, err)
+    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: load %s %s: %w", kind, location, failure)
   }
   loaded, err := decodeStripConfigLoaderOutput(output)
   if err != nil {
-    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: parse config file %s output: %w", location, err)
+    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: parse %s %s output: %w", kind, location, err)
   }
   return loaded, nil
 }
@@ -417,76 +416,6 @@ func decodeStripConfigLoaderOutput(output []byte) (stripLoadedConfig, error) {
   return stripLoadedConfig{complete: *envelope.Complete, hashes: envelope.Hashes, inputs: envelope.Inputs, realpaths: envelope.Realpaths, value: value}, nil
 }
 
-// stripTypeScriptLoaderSource returns the TypeScript source of the ephemeral
-// loader script that ttsx executes to evaluate a TypeScript strip config file.
-// importLiteral must be a JSON-encoded relative import path (e.g.
-// `"./strip.config.ts"`) produced by json.Marshal.
-func stripTypeScriptLoaderSource(importLiteral, recorderLiteral string) string {
-  return fmt.Sprintf(`// @ts-nocheck
-import { createRequire } from "node:module";
-
-// Which inputs a resolution read is the one rule ttsc owns
-// (resolutioninputs.Recorder), written beside this loader and required before
-// any hook is installed, so the recorder itself is no input.
-const recorderFile: string = %[2]s;
-const { createResolutionInputRecorder, observeResolutions } = createRequire(recorderFile)(recorderFile);
-const recorder = createResolutionInputRecorder();
-
-// Every resolution the config makes is recorded: through a resolve hook, and
-// on a runtime whose require.resolve bypasses the hooks, through the one
-// entry point it reaches (resolutioninputs.Recorder, samchon/ttsc#1523).
-observeResolutions(recorder);
-
-declare const process: {
-  exitCode?: number;
-  stdout: { write(value: string, callback?: () => void): void };
-  stderr: { write(value: string): void };
-  exit(code?: number): never;
-};
-
-// Wrapped rather than written as a top-level await: the loader tsconfig's
-// "module" follows the config's own package, and TS1378 rejects top-level await
-// under a CommonJS module option however this .mts file emits. The body's own
-// catch is the only failure path — it ends the process — so there is nothing
-// left for a trailing handler to settle.
-(async () => {
-  try {
-    const importedConfig = await import(%[1]s);
-    let current: unknown = importedConfig;
-    for (let i = 0; i < 8; i++) {
-      if (current !== null && typeof current === "object" && Object.prototype.hasOwnProperty.call(current as Record<string, unknown>, "default")) {
-        current = (current as Record<string, unknown>).default;
-        continue;
-      }
-      break;
-    }
-    if (typeof current === "function") {
-      current = await (current as () => unknown | Promise<unknown>)();
-    }
-    if (current === null || typeof current !== "object" || Array.isArray(current)) {
-      throw new Error("strip config file must export an object");
-    }
-    const serializedValue = JSON.stringify(current);
-    const recorded = recorder.finish();
-    process.stdout.write(JSON.stringify({ value: JSON.parse(serializedValue), complete: recorded.complete, hashes: recorded.hashes, inputs: recorded.inputs, realpaths: recorded.realpaths }));
-  } catch (error) {
-    process.stderr.write(error instanceof Error && error.stack ? error.stack : String(error));
-    // The stack above is for the reader. This is for the caller: the parent
-    // reads stdout as the payload channel either way, so a failure reason
-    // travels as data rather than as text scraped back out of a captured
-    // stream. The exit code is set before the write so a callback that never
-    // fires still fails the load, and the write's completion is what triggers
-    // the exit, because process.exit abandons a pending pipe write.
-    process.exitCode = 1;
-    process.stdout.write(
-      JSON.stringify({ __ttscLoaderError: error instanceof Error ? error.message : String(error) }),
-      () => process.exit(1),
-    );
-  }
-})();
-`, importLiteral, recorderLiteral)
-}
-
 // loadStripTypeScriptConfigFileWithInputs evaluates a .ts/.cts/.mts config file by writing
 // an ephemeral loader script and tsconfig into a temp directory, symlinking the
 // nearest node_modules, then running ttsx.
@@ -500,45 +429,28 @@ declare const process: {
 // resolved from the project rather than from the process environment alone;
 // see stripConfigToolAnchors. An already-open identity store can hold the
 // loader on a cross-volume TEMP setup without moving the config directory.
-func loadStripTypeScriptConfigFileWithInputs(location, resolutionRoot string) (stripLoadedConfig, error) {
+func loadStripTypeScriptConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (stripLoadedConfig, error) {
   if !filepath.IsAbs(location) {
     return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: resolve relative config import %s: expected an absolute config path", location)
   }
-  tempDir, err := createStripConfigLoaderTempDir(location, os.TempDir(), os.Getenv("TTSC_NATIVE_PLUGIN_RECORD_ROOT"))
+  tempDir, err := edge.createDirectory(location)
   if err != nil {
     return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: create config loader tempdir: %w", err)
   }
   defer os.RemoveAll(tempDir)
 
-  if err := stripLinkNearestNodeModules(tempDir, filepath.Dir(location)); err != nil {
-    return stripLoadedConfig{}, err
-  }
-
-  loader := filepath.Join(tempDir, "loader.mts")
-  tsconfig := filepath.Join(tempDir, "tsconfig.json")
-  importSpecifier, err := stripRelativeImportSpecifier(tempDir, location)
+  loader, tsconfig, err := prepareStripTypeScriptConfigLoader(edge, tempDir, location)
   if err != nil {
     return stripLoadedConfig{}, err
   }
-  importLiteral, err := json.Marshal(importSpecifier)
-  if err != nil {
-    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: encode config import %s: %w", location, err)
-  }
-  recorder := filepath.Join(tempDir, "ttsc-resolution-inputs.cjs")
-  if err := os.WriteFile(recorder, []byte(resolutioninputs.Recorder), 0o644); err != nil {
-    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: write config loader: %w", err)
-  }
-  recorderLiteral, err := json.Marshal(recorder)
-  if err != nil {
-    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: encode config loader recorder %s: %w", recorder, err)
-  }
-  if err := os.WriteFile(loader, []byte(stripTypeScriptLoaderSource(string(importLiteral), string(recorderLiteral))), 0o644); err != nil {
-    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: write config loader: %w", err)
-  }
-  if err := os.WriteFile(tsconfig, []byte(stripTypeScriptLoaderTsconfig(loader, location, tempDir)), 0o644); err != nil {
-    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: write config loader tsconfig: %w", err)
-  }
+  output, err := edge.run(stripTypeScriptConfigLoaderCommand(tempDir, loader, tsconfig, location, resolutionRoot))
+  return settleStripConfigLoader("TypeScript config file", location, output, err)
+}
 
+// stripTypeScriptConfigLoaderCommand builds the ttsx process that evaluates a
+// prepared TypeScript loader. The project's compiler is passed explicitly,
+// because the child runs in the loader's directory and cannot find it itself.
+func stripTypeScriptConfigLoaderCommand(tempDir, loader, tsconfig, location, resolutionRoot string) *exec.Cmd {
   args := []string{
     "--project", tsconfig,
     "--cwd", tempDir,
@@ -549,39 +461,71 @@ func loadStripTypeScriptConfigFileWithInputs(location, resolutionRoot string) (s
   if tsgo := stripResolveConfigTsgo(anchors); tsgo != "" {
     args = append(args, "--binary", tsgo)
   }
-  args = append(args, loader)
-
-  ctx, cancel := context.WithCancel(context.Background())
-  defer cancel()
-  cmd := stripTtsxCommandContext(ctx, anchors, args...)
+  cmd := stripTtsxCommandContext(context.Background(), anchors, append(args, loader)...)
   cmd.Env = stripNodeConfigLoaderEnv(location)
-  // The child's stderr is human output and goes straight to this process's
-  // stderr as it is written. Collecting it only to replay it afterwards is what
-  // made a long evaluation print nothing at all, and what would make a loud one
-  // grow this process's memory without bound.
+  // Streamed for the reason stripScriptConfigLoaderCommand gives.
   cmd.Stderr = os.Stderr
-  output, err := cmd.Output()
-  if err != nil {
-    // The loader's stack already reached this process's stderr as it ran.
-    // What it could not put there is a reason a caller can act on, so that
-    // arrives through the payload channel instead.
-    if reason := loaderFailureReason(output); reason != "" {
-      return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: load TypeScript config file %s: %s", location, reason)
-    }
-    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: load TypeScript config file %s: %w", location, err)
-  }
-  loaded, err := decodeStripConfigLoaderOutput(output)
-  if err != nil {
-    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: parse TypeScript config file %s output: %w", location, err)
-  }
-  return loaded, nil
+  return cmd
 }
 
-// createStripConfigLoaderTempDir creates the strip config loader's private
-// scratch directory through the shared allocator, so every native config
-// loader places its scratch by the same rule.
-func createStripConfigLoaderTempDir(location, systemTemp, recordRoot string) (string, error) {
-  return configloaderscratch.CreateLoaderTempDir(location, systemTemp, recordRoot, "ttsc-strip-config-")
+// prepareStripTypeScriptConfigLoader fills the directory of one TypeScript loader:
+// the link to the config's packages, the recorder, the evaluation program, the
+// loader and its tsconfig. The first failure ends it, so no process starts on a
+// partial preparation.
+func prepareStripTypeScriptConfigLoader(edge configLoaderEdge, tempDir, location string) (string, string, error) {
+  if err := edge.linkModules(tempDir, filepath.Dir(location)); err != nil {
+    return "", "", err
+  }
+
+  loader := filepath.Join(tempDir, "loader.mts")
+  tsconfig := filepath.Join(tempDir, "tsconfig.json")
+  importSpecifier, err := stripRelativeImportSpecifier(tempDir, location)
+  if err != nil {
+    return "", "", err
+  }
+  recorder := filepath.Join(tempDir, "ttsc-resolution-inputs.cjs")
+  if err := edge.writeFile(recorder, []byte(resolutioninputs.Recorder), 0o644); err != nil {
+    return "", "", fmt.Errorf("@ttsc/strip: write config loader: %w", err)
+  }
+  evaluation := filepath.Join(tempDir, "ttsc-config-evaluation.cjs")
+  if err := edge.writeFile(evaluation, []byte(configEvaluation), 0o644); err != nil {
+    return "", "", fmt.Errorf("@ttsc/strip: write config loader: %w", err)
+  }
+  if err := edge.writeFile(loader, []byte(stripTypeScriptConfigLoaderSource(importSpecifier, recorder, evaluation)), 0o644); err != nil {
+    return "", "", fmt.Errorf("@ttsc/strip: write config loader: %w", err)
+  }
+  if err := edge.writeFile(tsconfig, []byte(stripTypeScriptLoaderTsconfig(loader, location, tempDir)), 0o644); err != nil {
+    return "", "", fmt.Errorf("@ttsc/strip: write config loader tsconfig: %w", err)
+  }
+  return loader, tsconfig, nil
+}
+
+// stripTypeScriptConfigLoaderSource returns the source of the module ttsx runs to
+// evaluate a TypeScript strip config. importSpecifier names the config relative to
+// that module. recorder and evaluation are the absolute paths of the two
+// CommonJS files written beside it, required before any resolution hook is
+// installed, so neither is an input of the config.
+//
+// Nothing is awaited at the top level: the loader tsconfig's "module" follows
+// the config's own package, and TS1378 rejects top-level await under a CommonJS
+// module option however this .mts file emits. runStripConfigLoader ends the
+// process itself on a failure.
+func stripTypeScriptConfigLoaderSource(importSpecifier, recorder, evaluation string) string {
+  literal := func(text string) string {
+    encoded, _ := json.Marshal(text)
+    return string(encoded)
+  }
+  return fmt.Sprintf(`// @ts-nocheck
+import { createRequire } from "node:module";
+
+const recorder = %[2]s;
+const evaluation = %[3]s;
+createRequire(evaluation)(evaluation).runStripConfigLoader(
+  createRequire(recorder)(recorder),
+  process,
+  () => import(%[1]s),
+);
+`, literal(importSpecifier), literal(recorder), literal(evaluation))
 }
 
 // stripTypeScriptLoaderTsconfig generates the JSON content of the ephemeral

@@ -26,6 +26,7 @@
   "files": [
     "README.md",
     "driver/config.go",
+    "driver/config_evaluation.cjs",
     "driver/strip.go",
     "lib",
     "src",
