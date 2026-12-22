@@ -29,8 +29,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership This discoverable authored-source unit owns four independent observer lifetimes and real temporary files. Injected watch/poll callbacks start no native watcher, compiler, host or native build. Finally disposal cancels pending waves; TestProject owns fixture cleanup.
  */
 export async function test_input_observer_records_unseen_event_paths_without_case_queries(): Promise<void> {
-  for (const sensitive of [true, false]) {
-    for (const eventType of ["change", "rename"]) {
+  // Each scene owns its files and observer, so their waits overlap.
+  const scenes = [true, false].flatMap((sensitive) =>
+    ["change", "rename"].map((eventType) => ({ eventType, sensitive })),
+  );
+  await Promise.all(
+    scenes.map(async ({ eventType, sensitive }) => {
       const root = TestProject.createProject({
         "source/Input.ts": "before",
         "stable.ts": "stable",
@@ -149,6 +153,6 @@ export async function test_input_observer_records_unseen_event_paths_without_cas
       } finally {
         await observer.dispose();
       }
-    }
-  }
+    }),
+  );
 }

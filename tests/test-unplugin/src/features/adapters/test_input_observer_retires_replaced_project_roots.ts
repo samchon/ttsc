@@ -23,7 +23,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  */
 export async function test_input_observer_retires_replaced_project_roots(): Promise<void> {
   const failures: Error[] = [];
-  for (const scenario of [
+  const scenarios = [
     "poll",
     "ancestor",
     "register",
@@ -34,7 +34,8 @@ export async function test_input_observer_retires_replaced_project_roots(): Prom
     "error",
     "close-refusal",
     "polling",
-  ] as const) {
+  ] as const;
+  const run = async (scenario: (typeof scenarios)[number]): Promise<void> => {
     const base = fs.realpathSync.native(
       TestProject.tmpdir("ttsc-root-authority-"),
     );
@@ -214,7 +215,9 @@ export async function test_input_observer_retires_replaced_project_roots(): Prom
           new Error(`${scenario}: poll ownership was not released`),
         );
     }
-  }
+  };
+  // Each scenario owns its directory and observer, so their waits overlap.
+  await Promise.all(scenarios.map(run));
   if (failures.length !== 0)
     throw new AggregateError(failures, "project root notification authority");
 }
