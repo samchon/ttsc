@@ -81,6 +81,9 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       src:     "const urls = [\"http://a.example.com/x\", \"http://b.example.com/y\", \"http://c.example.com/z\"];\n",
       want:    "const urls = [\n  \"http://a.example.com/x\",\n  \"http://b.example.com/y\",\n  \"http://c.example.com/z\",\n];\n",
     },
+    {name: "array with a last hole", options: `{"printWidth":12}`, src: "x = [alpha, bravo, ,];\n", want: "x = [\n  alpha,\n  bravo,\n  ,\n];\n"},
+    {name: "array with a last hole and no trailing comma", options: `{"printWidth":12,"trailingComma":"none"}`, src: "x = [alpha, , bravo, ,];\n", want: "x = [\n  alpha,\n  ,\n  bravo,\n  ,\n];\n"},
+    {name: "holes in an argument", options: `{"printWidth":20}`, src: "run([alpha, ,], [,], bravo);\n", want: "run(\n  [alpha, ,],\n  [,],\n  bravo,\n);\n"},
     {name: "object target", src: "({\n  a,\n  b\n} = obj);\n", want: "({\n  a,\n  b,\n} = obj);\n"},
     {name: "object target with a rest", src: "({\n  ra,\n  ...rrest\n} = obj);\n"},
     {

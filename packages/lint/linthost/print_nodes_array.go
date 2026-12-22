@@ -51,6 +51,13 @@ func printArrayLiteral(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     covered = covered && childCovered
     items = append(items, doc)
   }
+  // A comma ends a last hole (`[a, ,]`), so it is no trailing one: without it
+  // the array would be shorter. It stays in every layout, and no other follows.
+  elements := arr.Elements.Nodes
+  endsInHole := len(elements) > 0 && elements[len(elements)-1].Kind == shimast.KindOmittedExpression
+  if endsInHole {
+    items[len(items)-1] = Text(",")
+  }
   // AddComma honors `format.trailingComma`: arrays accept trailing
   // commas in ES5 so both "all" and "es5" keep them; only "none"
   // suppresses. Hardcoding `true` would oscillate against Prettier on
@@ -67,10 +74,10 @@ func printArrayLiteral(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     CloseTok:    "]",
     Items:       items,
     Space:       false,
-    AddComma:    ctx.allowsEs5TrailingComma() && !isRestAssignmentTargetLiteral(node),
-    Fill:        isConciselyPrintedArray(arr.Elements.Nodes),
-    ForceBreak:  arrayShouldForceBreak(arr.Elements.Nodes),
-    BlankBefore: blankBeforeItems(ctx.Source, arr.Elements.Nodes),
+    AddComma:    ctx.allowsEs5TrailingComma() && !endsInHole && !isRestAssignmentTargetLiteral(node),
+    Fill:        isConciselyPrintedArray(elements),
+    ForceBreak:  arrayShouldForceBreak(elements),
+    BlankBefore: blankBeforeItems(ctx.Source, elements),
   }), covered
 }
 

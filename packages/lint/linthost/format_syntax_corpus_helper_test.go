@@ -72,6 +72,7 @@ a = b(c, ...d)(e)[f](g)
 a = import('x'), import.meta.url
 a = [, a, , ...b, ], [], [,], [a, b, ,], [
   a, , ]
+a = f([a, , ], [, ], [1, , 2, , ], b)
 a = { b, c: 1, 'd-e': 2, "f": 3, 4: 5, [g]: 6, h() { return 1 }, get i() { return 1 }, set i(v) {}, async j() {}, *k() {}, async *l() {}, ...m, 'n'() {}, }
 a = {}
 a = (b, c)
