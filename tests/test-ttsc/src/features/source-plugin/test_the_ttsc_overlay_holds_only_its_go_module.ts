@@ -114,6 +114,7 @@ export function test_the_ttsc_overlay_holds_only_its_go_module(): void {
     ["lib", false],
     ["shim", false],
     ["bridge", false],
+    ["scripts", false],
     ["tools", false],
     ["test", false],
     ["drivers", false],
@@ -132,7 +133,10 @@ function listed(root: string, files: readonly string[]): string[] {
     .sort();
 }
 
-/** The Go files of the module at `root` that a build without tests can read. */
+/**
+ * The Go files of the module at `root` that a build without tests can read. The
+ * generators under `scripts` are programs that only this repository runs.
+ */
 function goSources(root: string, directory = ""): string[] {
   return fs
     .readdirSync(path.join(root, directory), { withFileTypes: true })
@@ -142,8 +146,9 @@ function goSources(root: string, directory = ""): string[] {
         return entry.name.endsWith(".go") && !entry.name.endsWith("_test.go")
           ? [relative]
           : [];
-      return ["node_modules", "test", "testdata"].includes(entry.name) ||
-        fs.existsSync(path.join(root, relative, "go.mod"))
+      return ["node_modules", "scripts", "test", "testdata"].includes(
+        entry.name,
+      ) || fs.existsSync(path.join(root, relative, "go.mod"))
         ? []
         : goSources(root, relative);
     });
