@@ -35,18 +35,15 @@ func (preferReduceTypeParameter) Check(ctx *Context, node *shimast.Node) {
     return
   }
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return
-  }
   // `arr.reduce<T>(...)` already pins the accumulator at the call
   // site — the rule has nothing left to suggest.
-  if call.TypeArguments != nil && len(call.TypeArguments.Nodes) > 0 {
+  if call.TypeArguments != nil {
     return
   }
   // The call must be `<receiver>.reduce(callback, initial)` — the
   // two-argument form whose seed is the accumulator. The single-
   // argument `arr.reduce(cb)` shape has no seed to assert against.
-  if call.Arguments == nil || len(call.Arguments.Nodes) != 2 {
+  if len(call.Arguments.Nodes) != 2 {
     return
   }
   receiver, method, ok := promisePropertyAccessParts(call.Expression)
@@ -54,21 +51,15 @@ func (preferReduceTypeParameter) Check(ctx *Context, node *shimast.Node) {
     return
   }
   initial := stripParens(call.Arguments.Nodes[1])
-  if initial == nil {
-    return
-  }
   // The initial value must carry an explicit type assertion that the
   // rule can hoist into the call's type parameter list. Both the
   // canonical `init as T` form and the legacy `<T>init` form qualify.
   if initial.Kind != shimast.KindAsExpression && initial.Kind != shimast.KindTypeAssertionExpression {
     return
   }
-  if receiver == nil {
-    return
-  }
   // `reduce<const>` is no type argument.
   asserted := initial.Type()
-  if asserted == nil || isConstTypeReference(asserted) {
+  if isConstTypeReference(asserted) {
     return
   }
   if !noForInArrayIsArrayLike(ctx.Checker, ctx.Checker.GetTypeAtLocation(receiver)) {

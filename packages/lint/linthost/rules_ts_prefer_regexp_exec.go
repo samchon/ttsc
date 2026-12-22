@@ -38,21 +38,15 @@ func (preferRegexpExec) Check(ctx *Context, node *shimast.Node) {
     return
   }
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return
-  }
   receiver, method, ok := promisePropertyAccessParts(call.Expression)
   if !ok || method != "match" {
     return
   }
-  if receiver == nil {
-    return
-  }
-  if call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
+  if len(call.Arguments.Nodes) != 1 {
     return
   }
   arg := stripParens(call.Arguments.Nodes[0])
-  if arg == nil || arg.Kind != shimast.KindRegularExpressionLiteral {
+  if arg.Kind != shimast.KindRegularExpressionLiteral {
     return
   }
   // Skip when the regex literal carries the `g` flag — `String#match`
@@ -76,15 +70,7 @@ const preferRegexpExecMessage = "Prefer `RegExp#exec(str)` over `String#match(re
 // suffix is sufficient.
 func preferRegexpExecHasGlobalFlag(file *shimast.SourceFile, node *shimast.Node) bool {
   raw := nodeText(file, node)
-  if len(raw) < 2 || raw[0] != '/' {
-    return false
-  }
-  closing := strings.LastIndexByte(raw, '/')
-  if closing <= 0 {
-    return false
-  }
-  flags := raw[closing+1:]
-  return strings.Contains(flags, "g")
+  return strings.Contains(raw[strings.LastIndexByte(raw, '/')+1:], "g")
 }
 
 func init() {

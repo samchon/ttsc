@@ -35,9 +35,6 @@ func (preferIncludes) Check(ctx *Context, node *shimast.Node) {
     return
   }
   bin := node.AsBinaryExpression()
-  if bin == nil || bin.OperatorToken == nil {
-    return
-  }
   // One side of the comparison must be a `.indexOf(...)` call; the
   // other side must be a numeric sentinel (-1 or 0) and the operator
   // chosen so the boolean meaning is "is the value present".
@@ -87,21 +84,15 @@ func preferIncludesCheckSide(
 ) bool {
   call = stripParens(call)
   sentinel = stripParens(sentinel)
-  if call == nil || sentinel == nil {
-    return false
-  }
   if call.Kind != shimast.KindCallExpression {
     return false
   }
   callExpr := call.AsCallExpression()
-  if callExpr == nil || callExpr.Expression == nil {
-    return false
-  }
   receiver, method, ok := promisePropertyAccessParts(callExpr.Expression)
   if !ok || method != "indexOf" {
     return false
   }
-  if callExpr.Arguments == nil || len(callExpr.Arguments.Nodes) != 1 {
+  if len(callExpr.Arguments.Nodes) != 1 {
     return false
   }
   value, ok := preferIncludesSentinelValue(sentinel)
@@ -113,9 +104,6 @@ func preferIncludesCheckSide(
     effectiveOp = preferIncludesFlipOperator(op)
   }
   if !preferIncludesIsPresenceComparison(effectiveOp, value) {
-    return false
-  }
-  if receiver == nil {
     return false
   }
   t := ctx.Checker.GetTypeAtLocation(receiver)
@@ -133,9 +121,6 @@ func preferIncludesCheckSide(
 // constants the rule's shapes reduce to). Returns ok=false for any
 // other expression.
 func preferIncludesSentinelValue(node *shimast.Node) (int, bool) {
-  if node == nil {
-    return 0, false
-  }
   if node.Kind == shimast.KindNumericLiteral {
     switch numericLiteralText(node) {
     case "0":
@@ -149,9 +134,6 @@ func preferIncludesSentinelValue(node *shimast.Node) (int, bool) {
     return 0, false
   }
   prefix := node.AsPrefixUnaryExpression()
-  if prefix == nil || prefix.Operand == nil {
-    return 0, false
-  }
   if prefix.Operand.Kind != shimast.KindNumericLiteral {
     return 0, false
   }

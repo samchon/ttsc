@@ -21,9 +21,6 @@ func (noConfusingNonNullAssertion) Visits() []shimast.Kind {
 }
 func (noConfusingNonNullAssertion) Check(ctx *Context, node *shimast.Node) {
   expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil || expr.Left == nil {
-    return
-  }
   switch expr.OperatorToken.Kind {
   case shimast.KindEqualsEqualsToken,
     shimast.KindEqualsEqualsEqualsToken,
@@ -49,17 +46,10 @@ func (noDuplicateEnumValues) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindEnumDeclaration}
 }
 func (noDuplicateEnumValues) Check(ctx *Context, node *shimast.Node) {
-  decl := node.AsEnumDeclaration()
-  if decl == nil || decl.Members == nil {
-    return
-  }
   seen := map[string]bool{}
-  for _, member := range decl.Members.Nodes {
-    if member == nil {
-      continue
-    }
+  for _, member := range node.AsEnumDeclaration().Members.Nodes {
     em := member.AsEnumMember()
-    if em == nil || em.Initializer == nil {
+    if em.Initializer == nil {
       continue
     }
     init := stripParens(em.Initializer)
@@ -98,10 +88,6 @@ func (noMixedEnums) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindEnumDeclaration}
 }
 func (noMixedEnums) Check(ctx *Context, node *shimast.Node) {
-  decl := node.AsEnumDeclaration()
-  if decl == nil || decl.Members == nil {
-    return
-  }
   // The first member whose value is known decides what the others must hold. A
   // member whose value the syntax does not tell is left out. The declarations of
   // one name in one scope are one enum, and each reports its own members.
@@ -199,10 +185,6 @@ func (noExtraNonNullAssertion) Check(ctx *Context, node *shimast.Node) {
   // collapses `a!!` to `a!` while preserving any source already after the
   // outer expression.
   pos := parent.End() - 1
-  if pos < 0 || pos >= len(ctx.File.Text()) || ctx.File.Text()[pos] != '!' {
-    ctx.Report(node, message)
-    return
-  }
   ctx.ReportFix(
     node,
     message,
@@ -222,11 +204,7 @@ func (noNonNullAssertedOptionalChain) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNonNullExpression}
 }
 func (noNonNullAssertedOptionalChain) Check(ctx *Context, node *shimast.Node) {
-  inner := node.AsNonNullExpression()
-  if inner == nil || inner.Expression == nil {
-    return
-  }
-  chain := inner.Expression
+  chain := node.Expression()
   if chain.Kind == shimast.KindParenthesizedExpression {
     // The parentheses end the chain, so its value is what is asserted.
     chain = stripParens(chain)
@@ -269,7 +247,7 @@ func hasQuestionDot(node *shimast.Node) bool {
 // through accesses, calls and non-null assertions and stops at any other
 // node kind.
 func containsOptionalChain(node *shimast.Node) bool {
-  for node != nil {
+  for {
     switch node.Kind {
     case shimast.KindPropertyAccessExpression,
       shimast.KindElementAccessExpression,
@@ -283,7 +261,6 @@ func containsOptionalChain(node *shimast.Node) bool {
     }
     node = node.Expression()
   }
-  return false
 }
 
 // noMisusedNew: a `constructor` method on a type, a construct signature by
@@ -351,7 +328,7 @@ func (noUnnecessaryParameterPropertyAssignment) Check(ctx *Context, node *shimas
     return
   }
   body := node.Body()
-  if body == nil || body.Kind != shimast.KindBlock {
+  if body == nil {
     return
   }
   // The walk meets a statement before the member it writes.
@@ -408,17 +385,10 @@ func thisMember(node *shimast.Node) (string, bool) {
 }
 
 func parameterPropertyName(param *shimast.Node) (string, bool) {
-  if param == nil || param.Kind != shimast.KindParameter {
-    return "", false
-  }
   if !isParameterProperty(param) {
     return "", false
   }
-  decl := param.AsParameterDeclaration()
-  if decl == nil {
-    return "", false
-  }
-  name := identifierText(decl.Name())
+  name := identifierText(param.Name())
   return name, name != ""
 }
 
@@ -435,11 +405,11 @@ func isParameterProperty(param *shimast.Node) bool {
 // thisPropertyAssignment returns the member of `this` that a statement assigns
 // and the value it assigns. A logical assignment stores the same value, or none.
 func thisPropertyAssignment(stmt *shimast.Node) (property string, value *shimast.Node, ok bool) {
-  if stmt == nil || stmt.Kind != shimast.KindExpressionStatement {
+  if stmt.Kind != shimast.KindExpressionStatement {
     return "", nil, false
   }
   expr := stripParens(stmt.Expression())
-  if expr == nil || expr.Kind != shimast.KindBinaryExpression {
+  if expr.Kind != shimast.KindBinaryExpression {
     return "", nil, false
   }
   binary := expr.AsBinaryExpression()
@@ -464,16 +434,8 @@ func (preferEnumInitializers) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindEnumDeclaration}
 }
 func (preferEnumInitializers) Check(ctx *Context, node *shimast.Node) {
-  decl := node.AsEnumDeclaration()
-  if decl == nil || decl.Members == nil {
-    return
-  }
-  for _, member := range decl.Members.Nodes {
-    if member == nil {
-      continue
-    }
-    em := member.AsEnumMember()
-    if em != nil && em.Initializer == nil {
+  for _, member := range node.AsEnumDeclaration().Members.Nodes {
+    if member.AsEnumMember().Initializer == nil {
       ctx.Report(member, "Enum member should have an explicit initializer.")
     }
   }
@@ -488,7 +450,7 @@ func (preferForOf) Name() string           { return "prefer-for-of" }
 func (preferForOf) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindForStatement} }
 func (preferForOf) Check(ctx *Context, node *shimast.Node) {
   loop := node.AsForStatement()
-  if loop == nil || loop.Initializer == nil || loop.Condition == nil || loop.Incrementor == nil {
+  if loop.Initializer == nil || loop.Condition == nil || loop.Incrementor == nil {
     return
   }
   // Initializer: `let i = 0` (single declarator with name `i`).
@@ -497,13 +459,10 @@ func (preferForOf) Check(ctx *Context, node *shimast.Node) {
     return
   }
   list := init.AsVariableDeclarationList()
-  if list == nil || list.Declarations == nil || len(list.Declarations.Nodes) != 1 {
+  if len(list.Declarations.Nodes) != 1 {
     return
   }
   decl := list.Declarations.Nodes[0].AsVariableDeclaration()
-  if decl == nil {
-    return
-  }
   counter := identifierText(decl.Name())
   if counter == "" {
     return
@@ -522,11 +481,11 @@ func (preferForOf) Check(ctx *Context, node *shimast.Node) {
   if identifierText(cond.Left) != counter {
     return
   }
-  if cond.Right == nil || cond.Right.Kind != shimast.KindPropertyAccessExpression {
+  if cond.Right.Kind != shimast.KindPropertyAccessExpression {
     return
   }
   rightAccess := cond.Right.AsPropertyAccessExpression()
-  if rightAccess == nil || identifierText(rightAccess.Name()) != "length" {
+  if identifierText(rightAccess.Name()) != "length" {
     return
   }
   // Incrementor: `i++`, `++i`, `i += 1` or `i = i + 1`.
@@ -588,10 +547,10 @@ func isCounterIncrement(node *shimast.Node, counter string) bool {
     }
   case shimast.KindPostfixUnaryExpression:
     post := node.AsPostfixUnaryExpression()
-    return post != nil && post.Operator == shimast.KindPlusPlusToken && identifierText(post.Operand) == counter
+    return post.Operator == shimast.KindPlusPlusToken && identifierText(post.Operand) == counter
   case shimast.KindPrefixUnaryExpression:
     pre := node.AsPrefixUnaryExpression()
-    return pre != nil && pre.Operator == shimast.KindPlusPlusToken && identifierText(pre.Operand) == counter
+    return pre.Operator == shimast.KindPlusPlusToken && identifierText(pre.Operand) == counter
   }
   return false
 }
@@ -608,16 +567,12 @@ func (preferFunctionType) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindInterfaceDeclaration, shimast.KindTypeLiteral}
 }
 func (preferFunctionType) Check(ctx *Context, node *shimast.Node) {
-  if node.Kind == shimast.KindTypeLiteral {
-    literal := node.AsTypeLiteralNode()
-    if literal != nil && literal.Members != nil && len(literal.Members.Nodes) == 1 &&
-      literal.Members.Nodes[0].Kind == shimast.KindCallSignature {
-      ctx.Report(node, "Type literal only has a call signature; use a function type instead.")
-    }
+  members := containerMembers(node)
+  if len(members) != 1 || members[0].Kind != shimast.KindCallSignature {
     return
   }
-  decl := node.AsInterfaceDeclaration()
-  if decl == nil || decl.Members == nil || len(decl.Members.Nodes) != 1 {
+  if node.Kind == shimast.KindTypeLiteral {
+    ctx.Report(node, "Type literal only has a call signature; use a function type instead.")
     return
   }
   // Every function type extends `Function` anyway.
@@ -626,10 +581,6 @@ func (preferFunctionType) Check(ctx *Context, node *shimast.Node) {
     return
   }
   if mergesWithType(node) {
-    return
-  }
-  member := decl.Members.Nodes[0]
-  if member == nil || member.Kind != shimast.KindCallSignature {
     return
   }
   ctx.Report(node, "Interface only has a call signature; use 'type' alias and function type instead.")
@@ -663,13 +614,7 @@ func (methodSignatureStyle) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindMethodSignature}
 }
 func (methodSignatureStyle) Check(ctx *Context, node *shimast.Node) {
-  if node.Parent == nil {
-    return
-  }
-  switch node.Parent.Kind {
-  case shimast.KindInterfaceDeclaration, shimast.KindTypeLiteral:
-    ctx.Report(node, "Use a function-property signature instead of a method signature.")
-  }
+  ctx.Report(node, "Use a function-property signature instead of a method signature.")
 }
 
 // preferNamespaceKeyword: `module Foo {}` (TS namespace via `module`
@@ -682,9 +627,6 @@ func (preferNamespaceKeyword) Visits() []shimast.Kind {
 }
 func (preferNamespaceKeyword) Check(ctx *Context, node *shimast.Node) {
   decl := node.AsModuleDeclaration()
-  if decl == nil || decl.Name() == nil {
-    return
-  }
   if decl.Name().Kind == shimast.KindStringLiteral {
     return // ambient module: `declare module "fs" {}` is fine
   }
@@ -712,9 +654,6 @@ type tripleSlashReference struct{}
 func (tripleSlashReference) Name() string           { return "typescript/triple-slash-reference" }
 func (tripleSlashReference) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 func (tripleSlashReference) Check(ctx *Context, node *shimast.Node) {
-  if ctx.File == nil {
-    return
-  }
   for _, references := range [][]*shimast.FileReference{
     ctx.File.ReferencedFiles, ctx.File.TypeReferenceDirectives, ctx.File.LibReferenceDirectives,
   } {
@@ -739,16 +678,8 @@ func (noArrayDelete) Check(ctx *Context, node *shimast.Node) {
   if ctx.Checker == nil {
     return
   }
-  del := node.AsDeleteExpression()
-  if del == nil || del.Expression == nil {
-    return
-  }
-  target := stripParens(del.Expression)
+  target := stripParens(node.Expression())
   if target.Kind != shimast.KindElementAccessExpression {
-    return
-  }
-  access := target.AsElementAccessExpression()
-  if access == nil || access.Expression == nil || access.ArgumentExpression == nil {
     return
   }
   // The target's type is the whole question. `delete record[key]` on a
@@ -757,11 +688,9 @@ func (noArrayDelete) Check(ctx *Context, node *shimast.Node) {
   // subscript's syntactic shape says nothing about which one this is: the rule
   // used to require a numeric literal or an identifier, which both reported
   // every `delete record[key]` and missed `delete array[next()]`.
-  holder := ctx.Checker.GetTypeAtLocation(access.Expression)
-  if holder == nil || !noForInArrayIsArrayLike(ctx.Checker, holder) {
-    return
+  if noForInArrayIsArrayLike(ctx.Checker, ctx.Checker.GetTypeAtLocation(target.Expression())) {
+    ctx.Report(node, "Using delete with an array expression is unsafe.")
   }
-  ctx.Report(node, "Using delete with an array expression is unsafe.")
 }
 
 // consistentTypeImports: `import { Foo } from "./types"` where Foo is
@@ -780,13 +709,10 @@ func (consistentTypeImports) Visits() []shimast.Kind {
 }
 func (consistentTypeImports) Check(ctx *Context, node *shimast.Node) {
   decl := node.AsImportDeclaration()
-  if decl == nil || decl.ImportClause == nil {
+  if decl.ImportClause == nil {
     return
   }
   clause := decl.ImportClause.AsImportClause()
-  if clause == nil {
-    return
-  }
   if clause.PhaseModifier == shimast.KindTypeKeyword {
     return // already `import type`.
   }
@@ -969,12 +895,8 @@ type noEmptyObjectType struct{}
 func (noEmptyObjectType) Name() string           { return "typescript/no-empty-object-type" }
 func (noEmptyObjectType) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindTypeLiteral} }
 func (noEmptyObjectType) Check(ctx *Context, node *shimast.Node) {
-  lit := node.AsTypeLiteralNode()
-  if lit == nil || lit.Members == nil {
-    return
-  }
   // `T & {}` is the way to take null and undefined out of T.
-  if len(lit.Members.Nodes) == 0 && node.Parent.Kind != shimast.KindIntersectionType {
+  if len(containerMembers(node)) == 0 && node.Parent.Kind != shimast.KindIntersectionType {
     ctx.Report(node, "The `{}` type is generally not what's intended; consider `Record<string, unknown>` or `unknown`.")
   }
 }
@@ -986,7 +908,7 @@ func (arrayType) Name() string           { return "typescript/array-type" }
 func (arrayType) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindTypeReference} }
 func (arrayType) Check(ctx *Context, node *shimast.Node) {
   ref := node.AsTypeReferenceNode()
-  if ref == nil || ref.TypeName == nil || isHeritageType(node) {
+  if isHeritageType(node) {
     return
   }
   name := identifierText(ref.TypeName)
@@ -1105,9 +1027,6 @@ type banTslintComment struct{}
 func (banTslintComment) Name() string           { return "typescript/ban-tslint-comment" }
 func (banTslintComment) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 func (banTslintComment) Check(ctx *Context, node *shimast.Node) {
-  if ctx.File == nil {
-    return
-  }
   text := ctx.File.Text()
   if !strings.Contains(text, "tslint:") {
     return
@@ -1151,35 +1070,17 @@ func (adjacentOverloadSignatures) Check(ctx *Context, node *shimast.Node) {
 func containerMembers(node *shimast.Node) []*shimast.Node {
   switch node.Kind {
   case shimast.KindInterfaceDeclaration:
-    decl := node.AsInterfaceDeclaration()
-    if decl != nil && decl.Members != nil {
-      return decl.Members.Nodes
-    }
+    return node.AsInterfaceDeclaration().Members.Nodes
   case shimast.KindTypeLiteral:
-    lit := node.AsTypeLiteralNode()
-    if lit != nil && lit.Members != nil {
-      return lit.Members.Nodes
-    }
+    return node.AsTypeLiteralNode().Members.Nodes
   case shimast.KindClassDeclaration:
-    decl := node.AsClassDeclaration()
-    if decl != nil && decl.Members != nil {
-      return decl.Members.Nodes
-    }
+    return node.AsClassDeclaration().Members.Nodes
   case shimast.KindClassExpression:
-    decl := node.AsClassExpression()
-    if decl != nil && decl.Members != nil {
-      return decl.Members.Nodes
-    }
+    return node.AsClassExpression().Members.Nodes
   case shimast.KindModuleBlock:
-    mb := node.AsModuleBlock()
-    if mb != nil && mb.Statements != nil {
-      return mb.Statements.Nodes
-    }
+    return node.AsModuleBlock().Statements.Nodes
   case shimast.KindSourceFile:
-    f := node.AsSourceFile()
-    if f != nil && f.Statements != nil {
-      return f.Statements.Nodes
-    }
+    return node.AsSourceFile().Statements.Nodes
   }
   return nil
 }

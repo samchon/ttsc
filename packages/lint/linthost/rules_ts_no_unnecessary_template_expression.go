@@ -68,25 +68,18 @@ func (noUnnecessaryTemplateExpression) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, noUnnecessaryTemplateExpressionMessage)
   case shimast.KindTemplateExpression:
     expr := node.AsTemplateExpression()
-    if expr == nil || expr.TemplateSpans == nil {
-      return
-    }
     spans := expr.TemplateSpans.Nodes
     if len(spans) != 1 {
       return
     }
     // Head text must be empty: `` `prefix${...}` `` has surrounding
     // chars that are load-bearing and cannot collapse.
-    head := expr.Head
-    if head == nil || templateLiteralLikeText(head) != "" {
+    if expr.Head.AsTemplateHead().Text != "" {
       return
     }
     span := spans[0].AsTemplateSpan()
-    if span == nil || span.Expression == nil || span.Literal == nil {
-      return
-    }
     // Tail text must be empty for the same reason as the head.
-    if templateLiteralLikeText(span.Literal) != "" {
+    if span.Literal.AsTemplateTail().Text != "" {
       return
     }
     inner := span.Expression
@@ -112,35 +105,6 @@ func (noUnnecessaryTemplateExpression) Check(ctx *Context, node *shimast.Node) {
 
 const noUnnecessaryTemplateExpressionMessage = "Unnecessary template literal — replace the backtick form with a regular string literal."
 
-// templateLiteralLikeText returns the parsed text payload of a
-// TemplateHead / TemplateMiddle / TemplateTail / NoSubstitutionTemplate-
-// Literal node. The same `Text` field lives on every shape via the
-// shared `TemplateLiteralLikeNodeBase`, so we dispatch by kind.
-func templateLiteralLikeText(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
-  switch node.Kind {
-  case shimast.KindTemplateHead:
-    if h := node.AsTemplateHead(); h != nil {
-      return h.Text
-    }
-  case shimast.KindTemplateMiddle:
-    if m := node.AsTemplateMiddle(); m != nil {
-      return m.Text
-    }
-  case shimast.KindTemplateTail:
-    if tl := node.AsTemplateTail(); tl != nil {
-      return tl.Text
-    }
-  case shimast.KindNoSubstitutionTemplateLiteral:
-    if l := node.AsNoSubstitutionTemplateLiteral(); l != nil {
-      return l.Text
-    }
-  }
-  return ""
-}
-
 // isStringTypedForTemplateCollapse reports whether `t` is provably a
 // string-like type whose interpolation in “ `${x}` “ is a no-op
 // coercion. `any` / `unknown` / `never` are deliberately excluded so the
@@ -160,11 +124,7 @@ func isStringTypedForTemplateCollapse(t *shimchecker.Type) bool {
     return slices.ContainsFunc(t.Types(), isStringTypedForTemplateCollapse)
   }
   if flags&shimchecker.TypeFlagsUnion != 0 {
-    parts := t.Types()
-    if len(parts) == 0 {
-      return false
-    }
-    for _, part := range parts {
+    for _, part := range t.Types() {
       if !isStringTypedForTemplateCollapse(part) {
         return false
       }

@@ -54,27 +54,18 @@ func (noUnnecessaryTypeAssertion) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindAsExpression:
     as := node.AsAsExpression()
-    if as == nil || as.Expression == nil || as.Type == nil {
-      return
-    }
     if isConstTypeReference(as.Type) {
       return
     }
     noUnnecessaryTypeAssertionCheckAssertion(ctx, node, as.Expression, as.Type)
   case shimast.KindTypeAssertionExpression:
     ta := node.AsTypeAssertion()
-    if ta == nil || ta.Expression == nil || ta.Type == nil {
-      return
-    }
     if isConstTypeReference(ta.Type) {
       return
     }
     noUnnecessaryTypeAssertionCheckAssertion(ctx, node, ta.Expression, ta.Type)
   case shimast.KindNonNullExpression:
     nn := node.AsNonNullExpression()
-    if nn == nil || nn.Expression == nil {
-      return
-    }
     sourceType := ctx.Checker.GetTypeAtLocation(nn.Expression)
     if sourceType == nil {
       return
@@ -111,9 +102,6 @@ func noUnnecessaryTypeAssertionCheckAssertion(ctx *Context, node, expr, typeNode
 // around it, so that the type the checker gives it is not its own.
 func takesTypeFromContext(ctx *Context, expr *shimast.Node) bool {
   expr = stripParens(expr)
-  if expr == nil {
-    return false
-  }
   switch expr.Kind {
   case shimast.KindObjectLiteralExpression, shimast.KindArrayLiteralExpression,
     shimast.KindArrowFunction, shimast.KindFunctionExpression,
@@ -183,7 +171,7 @@ func keepsLiteralType(assertion *shimast.Node) bool {
 // it sees an assignment, and `!` is what tells it that one happened.
 func readsBeforeAssignment(ctx *Context, expr *shimast.Node) bool {
   expr = stripParens(expr)
-  if expr == nil || expr.Kind != shimast.KindIdentifier {
+  if expr.Kind != shimast.KindIdentifier {
     return false
   }
   symbol := ctx.Checker.GetSymbolAtLocation(expr)
@@ -212,14 +200,8 @@ func readsBeforeAssignment(ctx *Context, expr *shimast.Node) bool {
 // it because it is structurally an assertion but semantically a const
 // context request.
 func isConstTypeReference(typeNode *shimast.Node) bool {
-  if typeNode == nil || typeNode.Kind != shimast.KindTypeReference {
-    return false
-  }
-  ref := typeNode.AsTypeReferenceNode()
-  if ref == nil {
-    return false
-  }
-  return identifierText(ref.TypeName) == "const"
+  return typeNode.Kind == shimast.KindTypeReference &&
+    identifierText(typeNode.AsTypeReferenceNode().TypeName) == "const"
 }
 
 // noUnnecessaryTypeAssertionIsNullable reports whether t may hold `null` or

@@ -49,9 +49,6 @@ func (preferStringStartsEndsWith) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindBinaryExpression:
     bin := node.AsBinaryExpression()
-    if bin == nil || bin.OperatorToken == nil {
-      return
-    }
     if !preferStringStartsEndsWithIsEqualityOp(bin.OperatorToken.Kind) {
       return
     }
@@ -63,11 +60,7 @@ func (preferStringStartsEndsWith) Check(ctx *Context, node *shimast.Node) {
       ctx.Report(node, preferStringStartsEndsWithMessage)
     }
   case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call == nil {
-      return
-    }
-    if preferStringStartsEndsWithRegexTest(ctx, call) {
+    if preferStringStartsEndsWithRegexTest(ctx, node.AsCallExpression()) {
       ctx.Report(node, preferStringStartsEndsWithMessage)
     }
   }
@@ -104,43 +97,21 @@ func preferStringStartsEndsWithBinary(
 ) bool {
   callNode = stripParens(callNode)
   otherNode = stripParens(otherNode)
-  if callNode == nil || otherNode == nil {
-    return false
-  }
   if callNode.Kind != shimast.KindCallExpression {
     return false
   }
   call := callNode.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return false
-  }
   receiver, method, ok := promisePropertyAccessParts(call.Expression)
-  if !ok {
-    return false
-  }
-  if method != "indexOf" && method != "lastIndexOf" {
-    return false
-  }
-  if receiver == nil {
-    return false
-  }
-  if !preferStringStartsEndsWithHasMethods(ctx, receiver) {
+  if !ok || method != "indexOf" && method != "lastIndexOf" {
     return false
   }
   args := call.Arguments
-  if args == nil || len(args.Nodes) == 0 {
-    return false
-  }
-  arg := stripParens(args.Nodes[0])
-  if arg == nil {
+  if len(args.Nodes) == 0 || !preferStringStartsEndsWithHasMethods(ctx, receiver) {
     return false
   }
   receiverText := nodeText(ctx.File, receiver)
-  argText := nodeText(ctx.File, arg)
+  argText := nodeText(ctx.File, stripParens(args.Nodes[0]))
   otherText := nodeText(ctx.File, otherNode)
-  if receiverText == "" || argText == "" {
-    return false
-  }
   switch method {
   case "indexOf":
     // startsWith: `str.indexOf(p) === 0`
@@ -154,17 +125,15 @@ func preferStringStartsEndsWithBinary(
     if len(args.Nodes) != 2 {
       return false
     }
-    second := stripParens(args.Nodes[1])
-    if !preferStringStartsEndsWithIsLengthMinusLength(ctx, second, receiverText, argText) {
-      return false
-    }
-    return preferStringStartsEndsWithIsMinusOne(otherText)
+    second := nodeText(ctx.File, stripParens(args.Nodes[1]))
+    return preferStringStartsEndsWithIsLengthMinusLength(second, receiverText, argText) &&
+      preferStringStartsEndsWithIsMinusOne(otherText)
   case "lastIndexOf":
     // endsWith: `str.lastIndexOf(p) === str.length - p.length`
     if len(args.Nodes) != 1 {
       return false
     }
-    return preferStringStartsEndsWithIsLengthMinusLengthText(otherText, receiverText, argText)
+    return preferStringStartsEndsWithIsLengthMinusLength(otherText, receiverText, argText)
   }
   return false
 }
@@ -180,7 +149,7 @@ func preferStringStartsEndsWithRegexTest(
   ctx *Context,
   call *shimast.CallExpression,
 ) bool {
-  if call == nil || call.Expression == nil || call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
+  if len(call.Arguments.Nodes) != 1 {
     return false
   }
   receiver, method, ok := promisePropertyAccessParts(call.Expression)
@@ -188,18 +157,9 @@ func preferStringStartsEndsWithRegexTest(
     return false
   }
   receiver = stripParens(receiver)
-  if receiver == nil || receiver.Kind != shimast.KindRegularExpressionLiteral {
-    return false
-  }
-  raw := nodeText(ctx.File, receiver)
-  if !preferStringStartsEndsWithIsAnchoredStaticRegex(raw) {
-    return false
-  }
-  arg := stripParens(call.Arguments.Nodes[0])
-  if arg == nil {
-    return false
-  }
-  return preferStringStartsEndsWithHasMethods(ctx, arg)
+  return receiver.Kind == shimast.KindRegularExpressionLiteral &&
+    preferStringStartsEndsWithIsAnchoredStaticRegex(nodeText(ctx.File, receiver)) &&
+    preferStringStartsEndsWithHasMethods(ctx, stripParens(call.Arguments.Nodes[0]))
 }
 
 // preferStringStartsEndsWithIsAnchoredStaticRegex reports whether
@@ -280,26 +240,10 @@ func preferStringStartsEndsWithIsStaticString(pattern string) bool {
 }
 
 // preferStringStartsEndsWithIsLengthMinusLength reports whether
-// `node` textually evaluates to `<receiver>.length - <arg>.length`.
-// The comparison is text-based (after stripping parens) because the
-// rewrite only fires when the call site spelled the offset that way
-// — matching the upstream rule's textual shape detector.
-func preferStringStartsEndsWithIsLengthMinusLength(
-  ctx *Context,
-  node *shimast.Node,
-  receiverText, argText string,
-) bool {
-  if node == nil {
-    return false
-  }
-  return preferStringStartsEndsWithIsLengthMinusLengthText(nodeText(ctx.File, node), receiverText, argText)
-}
-
-// preferStringStartsEndsWithIsLengthMinusLengthText is the text-level
-// half of `preferStringStartsEndsWithIsLengthMinusLength` — split out
-// so the `lastIndexOf === str.length - p.length` shape can use the
-// same matcher against the binary RHS text.
-func preferStringStartsEndsWithIsLengthMinusLengthText(text, receiverText, argText string) bool {
+// `text` spells `<receiver>.length - <arg>.length`. The rewrite only fires
+// when the call site spelled the offset that way — matching the upstream
+// rule's textual shape detector.
+func preferStringStartsEndsWithIsLengthMinusLength(text, receiverText, argText string) bool {
   wanted := receiverText + ".length-" + argText + ".length"
   return preferStringStartsEndsWithStripSpaces(text) == wanted
 }

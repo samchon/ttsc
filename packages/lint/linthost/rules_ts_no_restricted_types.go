@@ -83,17 +83,11 @@ func checkNoRestrictedTypeNode(
   node *shimast.Node,
   configured map[string]noRestrictedTypeConfig,
 ) {
-  if node == nil {
-    return
-  }
   switch node.Kind {
   case shimast.KindTypeReference:
     ref := node.AsTypeReferenceNode()
-    if ref == nil || ref.TypeName == nil {
-      return
-    }
     reportRestrictedType(ctx, ref.TypeName, configured)
-    if ref.TypeArguments != nil && len(ref.TypeArguments.Nodes) != 0 {
+    if ref.TypeArguments != nil {
       reportRestrictedType(ctx, node, configured)
     }
   case shimast.KindExpressionWithTypeArguments:
@@ -101,34 +95,29 @@ func checkNoRestrictedTypeNode(
       return
     }
     heritage := node.AsExpressionWithTypeArguments()
-    if heritage == nil || heritage.Expression == nil {
-      return
-    }
     reportRestrictedType(ctx, heritage.Expression, configured)
-    if heritage.TypeArguments != nil && len(heritage.TypeArguments.Nodes) != 0 {
+    if heritage.TypeArguments != nil {
       reportRestrictedType(ctx, node, configured)
     }
   case shimast.KindTupleType:
-    tuple := node.AsTupleTypeNode()
-    if tuple != nil && tuple.Elements != nil && len(tuple.Elements.Nodes) == 0 {
+    if len(node.AsTupleTypeNode().Elements.Nodes) == 0 {
       reportRestrictedType(ctx, node, configured)
     }
   case shimast.KindTypeLiteral:
-    literal := node.AsTypeLiteralNode()
-    if literal != nil && literal.Members != nil && len(literal.Members.Nodes) == 0 {
+    if len(containerMembers(node)) == 0 {
       reportRestrictedType(ctx, node, configured)
     }
   case shimast.KindNullKeyword:
     // TypeScript-Go shares NullKeyword between the runtime literal and the
     // token wrapped by a null LiteralType. typescript-estree exposes only the
     // latter as TSNullKeyword to this rule.
-    if node.Parent != nil && node.Parent.Kind == shimast.KindLiteralType {
+    if node.Parent.Kind == shimast.KindLiteralType {
       reportRestrictedType(ctx, node, configured)
     }
   case shimast.KindVoidKeyword:
     // Exclude the runtime `void expression` operator; only the type keyword is
     // a typescript-eslint TSVoidKeyword listener target.
-    if node.Parent == nil || node.Parent.Kind != shimast.KindVoidExpression {
+    if node.Parent.Kind != shimast.KindVoidExpression {
       reportRestrictedType(ctx, node, configured)
     }
   case shimast.KindBigIntKeyword,
@@ -150,18 +139,10 @@ func checkNoRestrictedTypeNode(
 // references nested in its type arguments are still visited independently.
 func isRestrictedTypeHeritage(node *shimast.Node) bool {
   clauseNode := node.Parent
-  if clauseNode == nil || clauseNode.Kind != shimast.KindHeritageClause {
-    return false
-  }
-  clause := clauseNode.AsHeritageClause()
-  if clause == nil {
-    return false
-  }
-  if clause.Token == shimast.KindImplementsKeyword {
-    return true
-  }
-  return clause.Token == shimast.KindExtendsKeyword &&
-    clauseNode.Parent != nil && clauseNode.Parent.Kind == shimast.KindInterfaceDeclaration
+  // An instantiation such as `f<string>` is one outside a heritage clause.
+  return clauseNode.Kind == shimast.KindHeritageClause &&
+    (clauseNode.AsHeritageClause().Token == shimast.KindImplementsKeyword ||
+      clauseNode.Parent.Kind == shimast.KindInterfaceDeclaration)
 }
 
 func reportRestrictedType(
@@ -171,7 +152,7 @@ func reportRestrictedType(
 ) {
   name := normalizeRestrictedTypeName(nodeText(ctx.File, node))
   restriction, ok := configured[name]
-  if name == "" || !ok || !restriction.enabled {
+  if !ok || !restriction.enabled || name == "" {
     return
   }
 

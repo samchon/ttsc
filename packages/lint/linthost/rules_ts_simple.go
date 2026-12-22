@@ -65,13 +65,9 @@ func (noExtraneousClass) Check(ctx *Context, node *shimast.Node) {
   hasInstanceMember := false
   hasNonTrivialConstructor := false
   for _, member := range members {
-    if member == nil {
-      continue
-    }
     switch member.Kind {
     case shimast.KindConstructor:
-      ctor := member.AsConstructorDeclaration()
-      if ctor != nil && ctor.Body != nil && len(ctor.Body.Statements()) > 0 {
+      if body := member.Body(); body != nil && len(body.Statements()) > 0 {
         hasNonTrivialConstructor = true
       }
       // A parameter property is an instance member.
@@ -95,36 +91,15 @@ func (noExtraneousClass) Check(ctx *Context, node *shimast.Node) {
 // are intentionally polymorphic at runtime, so noExtraneousClass
 // should not fire on them.
 func classImplementsAnInterface(class *shimast.Node) bool {
-  var clauses []*shimast.Node
-  switch class.Kind {
-  case shimast.KindClassDeclaration:
-    decl := class.AsClassDeclaration()
-    if decl == nil || decl.HeritageClauses == nil {
-      return false
-    }
-    clauses = decl.HeritageClauses.Nodes
-  case shimast.KindClassExpression:
-    expr := class.AsClassExpression()
-    if expr == nil || expr.HeritageClauses == nil {
-      return false
-    }
-    clauses = expr.HeritageClauses.Nodes
-  default:
-    return false
+  var clauses *shimast.NodeList
+  if class.Kind == shimast.KindClassDeclaration {
+    clauses = class.AsClassDeclaration().HeritageClauses
+  } else {
+    clauses = class.AsClassExpression().HeritageClauses
   }
-  for _, clause := range clauses {
-    if clause == nil {
-      continue
-    }
-    hc := clause.AsHeritageClause()
-    if hc == nil || hc.Token != shimast.KindImplementsKeyword {
-      continue
-    }
-    if hc.Types != nil && len(hc.Types.Nodes) > 0 {
-      return true
-    }
-  }
-  return false
+  return clauses != nil && slices.ContainsFunc(clauses.Nodes, func(clause *shimast.Node) bool {
+    return clause.AsHeritageClause().Token == shimast.KindImplementsKeyword
+  })
 }
 
 // noInvalidVoidType reports a `void` type where no value is returned: of a
@@ -148,11 +123,7 @@ func (noInvalidVoidType) Check(ctx *Context, node *shimast.Node) {
   // The `void` keyword shows up both as a type node and as the unary
   // `void X` expression operator. Filter by parent kind — the
   // expression operator's parent is VoidExpression, not a type position.
-  parent := node.Parent
-  if parent == nil || parent.Kind == shimast.KindVoidExpression {
-    return
-  }
-  if isValidVoidPosition(node) {
+  if node.Parent.Kind == shimast.KindVoidExpression || isValidVoidPosition(node) {
     return
   }
   ctx.Report(node, "`void` is only valid as the return type annotation of a function or as a type argument.")
@@ -161,13 +132,10 @@ func (noInvalidVoidType) Check(ctx *Context, node *shimast.Node) {
 // isValidVoidPosition reports whether a `void` type node stands where the type
 // has a meaning.
 func isValidVoidPosition(node *shimast.Node) bool {
-  for node.Parent != nil && node.Parent.Kind == shimast.KindParenthesizedType {
+  for node.Parent.Kind == shimast.KindParenthesizedType {
     node = node.Parent
   }
   parent := node.Parent
-  if parent == nil {
-    return false
-  }
   switch parent.Kind {
   case shimast.KindFunctionDeclaration,
     shimast.KindFunctionExpression,
@@ -263,8 +231,7 @@ func (explicitMemberAccessibility) Visits() []shimast.Kind {
 func (explicitMemberAccessibility) Check(ctx *Context, node *shimast.Node) {
   // Skip non-class-scoped members.
   parent := node.Parent
-  if parent == nil ||
-    (parent.Kind != shimast.KindClassDeclaration && parent.Kind != shimast.KindClassExpression) {
+  if parent.Kind != shimast.KindClassDeclaration && parent.Kind != shimast.KindClassExpression {
     return
   }
   // Skip private hash identifiers.
@@ -287,25 +254,7 @@ func (explicitMemberAccessibility) Check(ctx *Context, node *shimast.Node) {
 // classMemberHasAccessibility reports whether the member carries an
 // explicit `public` / `private` / `protected` modifier.
 func classMemberHasAccessibility(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  mods := node.Modifiers()
-  if mods == nil {
-    return false
-  }
-  for _, m := range mods.Nodes {
-    if m == nil {
-      continue
-    }
-    switch m.Kind {
-    case shimast.KindPublicKeyword,
-      shimast.KindPrivateKeyword,
-      shimast.KindProtectedKeyword:
-      return true
-    }
-  }
-  return false
+  return node.ModifierFlags()&(shimast.ModifierFlagsPublic|shimast.ModifierFlagsPrivate|shimast.ModifierFlagsProtected) != 0
 }
 
 // consistentGenericConstructors reports the redundant pattern where a
@@ -329,22 +278,22 @@ func (consistentGenericConstructors) Visits() []shimast.Kind {
 }
 func (consistentGenericConstructors) Check(ctx *Context, node *shimast.Node) {
   decl := node.AsVariableDeclaration()
-  if decl == nil || decl.Type == nil || decl.Initializer == nil {
+  if decl.Type == nil || decl.Initializer == nil {
     return
   }
   if decl.Type.Kind != shimast.KindTypeReference {
     return
   }
   typeRef := decl.Type.AsTypeReferenceNode()
-  if typeRef == nil || typeRef.TypeArguments == nil {
+  if typeRef.TypeArguments == nil {
     return
   }
   initializer := stripParens(decl.Initializer)
-  if initializer == nil || initializer.Kind != shimast.KindNewExpression {
+  if initializer.Kind != shimast.KindNewExpression {
     return
   }
   ne := initializer.AsNewExpression()
-  if ne == nil || ne.TypeArguments == nil ||
+  if ne.TypeArguments == nil ||
     nodeText(ctx.File, typeRef.TypeName) != nodeText(ctx.File, ne.Expression) ||
     !slices.EqualFunc(typeRef.TypeArguments.Nodes, ne.TypeArguments.Nodes, func(left, right *shimast.Node) bool {
       return nodeText(ctx.File, left) == nodeText(ctx.File, right)
@@ -367,9 +316,6 @@ func (preferNumericLiterals) Visits() []shimast.Kind {
 }
 func (preferNumericLiterals) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil || call.Arguments == nil {
-    return
-  }
   args := call.Arguments.Nodes
   if len(args) != 2 {
     return
