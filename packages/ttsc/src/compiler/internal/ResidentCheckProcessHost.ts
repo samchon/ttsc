@@ -6,7 +6,6 @@ import { parentPort, workerData } from "node:worker_threads";
 import { E2ETrace } from "../../internal/E2ETrace";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
-import type { ResidentCheckResult } from "./ResidentCheckResult";
 import type { StartHostProcess } from "./StartHostProcess";
 import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
 
@@ -166,7 +165,7 @@ export class ResidentCheckProcessHost {
    * @evidence contracts/performance.md#reuse-equivalent-work Each cycle is sent to the existing fixed-configuration Program owner; changes are effectful transitions and are not coalesced merely because request values match.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The transport retains one resolver pair and its queued line per outstanding call until reply or retirement; live requests wait without an implicit timeout or population limit.
    */
-  public request(line: string): Promise<ResidentCheckResult> {
+  public request(line: string): Promise<HostResult> {
     if (this.failure !== undefined) return Promise.reject(this.failure);
     const stdin = this.child.stdin;
     if (stdin === null || stdin.destroyed) {
@@ -174,7 +173,7 @@ export class ResidentCheckProcessHost {
       this.fail(error);
       return Promise.reject(error);
     }
-    return new Promise<ResidentCheckResult>((resolve, reject) => {
+    return new Promise<HostResult>((resolve, reject) => {
       const pending: PendingRequest = { reject, resolve, settled: false };
       this.pending.push(pending);
       try {
@@ -294,10 +293,7 @@ export class ResidentCheckProcessHost {
     this.settle(pending, result);
   }
 
-  private settle(
-    pending: PendingRequest,
-    result: Error | ResidentCheckResult,
-  ): void {
+  private settle(pending: PendingRequest, result: Error | HostResult): void {
     if (pending.settled) return;
     pending.settled = true;
     if (this.pending[this.pendingHead] === pending) {
@@ -412,14 +408,18 @@ const REPLY_ECHO_LIMIT = 200;
 
 const TERMINATION_GRACE_MS = 1_000;
 
+type HostResult = Extract<
+  ResidentCheckProcessProtocol.Reply,
+  { kind: "result" }
+>["result"];
+
 type PendingRequest = {
   reject(reason: Error): void;
-  resolve(result: ResidentCheckResult): void;
+  resolve(result: HostResult): void;
   settled: boolean;
 };
-function parseResidentCheckResult(
-  line: string,
-): ResidentCheckResult | undefined {
+
+function parseResidentCheckResult(line: string): HostResult | undefined {
   let value: unknown;
   try {
     value = JSON.parse(line);
@@ -452,8 +452,15 @@ function parseResidentCheckResult(
   // Optional: the resident Program's files, as absolute native paths or the
   // compiler's bundled default-library names. The session maps the latter to
   // the selected compiler's own files. Without a list, or with anything else,
-  // the topology lists the project itself, unless the session still holds the
-  // compiler host's list.
+  // the topology lists the project itself, unless the client still holds the
+  // host's last list. A host whose list was refused believes it is held, so the
+  // client must learn of it.
+  const programFilesHeld =
+    value.programFilesUnchanged === true
+      ? true
+      : value.programFiles === undefined
+        ? undefined
+        : false;
   const programFiles =
     Array.isArray(value.programFiles) &&
     value.programFiles.length !== 0 &&
@@ -494,7 +501,11 @@ function parseResidentCheckResult(
     value.membership === "unknown"
       ? { membership: value.membership }
       : {}),
-    ...(programFiles === undefined ? {} : { programFiles }),
+    ...(programFiles !== undefined
+      ? { programFiles }
+      : programFilesHeld === undefined
+        ? {}
+        : { programFilesHeld }),
     ...workspace,
     ...inputs,
     ...reported,

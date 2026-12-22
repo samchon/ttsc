@@ -28,6 +28,12 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
  * Retirement rejects pending callers immediately and joins its worker after the
  * terminal receipt. The client retains the Worker object.
  *
+ * The client keeps the last file list the host sent for each project and tells
+ * the host so. A host whose Program still has those files then answers with one
+ * field, and the caller gets the kept array itself (samchon/ttsc#2771). Replies
+ * arrive in request order, so the kept list is always the one the host means. A
+ * released project and a retired host leave no list.
+ *
  * @evidence contracts/common.md#principled-implementation The independent loop owns every observation needed for retirement, and only its actual child-close receipt permits replacement, keeping parent event-loop blocking outside shutdown timing.
  * @evidence contracts/common.md#clear-and-simple-design The client owns caller serialization and settlement; its worker owns the native transport and shutdown state machine.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No elapsed parent deadline, worker exit, signal attempt or exit code fabricates a joined child; unknown worker failure rejects joining.
@@ -38,10 +44,14 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
  * @evidence contracts/performance.md#bound-retention-and-release-resources The client owns one worker and one resolver pair per pending request. Results or retirement remove resolvers; joining waits for the terminal receipt and worker exit. Unexpected worker failure rejects callers and joining and removes worker liveness. Request count and bytes are uncapped, and the client object retains its Worker reference.
  */
 export class ResidentCheckProcess {
-  private readonly worker: Worker;
+  private readonly worker: OwnerThread;
+  /** The last usable file list the host sent, by the project it was sent for. */
+  private readonly programFiles = new Map<string, readonly string[]>();
   private readonly pending = new Map<
     number,
     {
+      project: string;
+      release: boolean;
       resolve(result: ResidentCheckResult): void;
       reject(error: Error): void;
     }
@@ -55,27 +65,22 @@ export class ResidentCheckProcess {
   private resolveExit!: () => void;
   private rejectExit!: (error: Error) => void;
 
-  public constructor(options: ResidentCheckProcessOptions) {
+  /**
+   * Start the owner thread, which starts the host.
+   *
+   * @param options How to start the host.
+   * @param start Start one owner thread; the default starts a real one.
+   */
+  public constructor(
+    options: ResidentCheckProcessOptions,
+    start: (options: ResidentCheckProcessOptions) => OwnerThread = startOwner,
+  ) {
     this.exited = new Promise<void>((resolve, reject) => {
       this.resolveExit = resolve;
       this.rejectExit = reject;
     });
     void this.exited.catch(() => {});
-    this.worker = new Worker(
-      workerModuleUrl(
-        path.join(
-          __dirname,
-          `ResidentCheckProcessHost${path.extname(__filename)}`,
-        ),
-      ),
-      {
-        workerData: {
-          ...options,
-          args: [...options.args],
-          env: { ...options.env },
-        },
-      },
-    );
+    this.worker = start(options);
     this.worker.on("message", (reply: ResidentCheckProcessProtocol.Reply) => {
       if (this.terminal) return;
       if (reply.kind === "terminal") {
@@ -91,8 +96,10 @@ export class ResidentCheckProcess {
         const pending = this.pending.get(reply.id);
         if (pending === undefined) return;
         this.pending.delete(reply.id);
-        if (reply.kind === "result") pending.resolve(reply.result);
-        else {
+        if (reply.kind === "result") {
+          if (pending.release) this.programFiles.delete(pending.project);
+          pending.resolve(this.withProgramFiles(reply.result, pending.project));
+        } else {
           pending.reject(reply.error);
           this.fail(reply.error);
         }
@@ -129,14 +136,22 @@ export class ResidentCheckProcess {
   public request(payload: ResidentCheckRequest): Promise<ResidentCheckResult> {
     if (this.failure !== undefined) return Promise.reject(this.failure);
     let line: string;
+    let project: string;
     try {
-      line = `${JSON.stringify(payload)}\n`;
+      project =
+        payload.project === undefined ? "" : JSON.stringify(payload.project);
+      line = `${JSON.stringify(
+        this.programFiles.has(project)
+          ? { ...payload, programFilesHeld: true }
+          : payload,
+      )}\n`;
     } catch (error) {
       return Promise.reject(asError(error));
     }
     return new Promise<ResidentCheckResult>((resolve, reject) => {
       const id = ++this.ordinal;
-      this.pending.set(id, { resolve, reject });
+      const release = payload.release === true;
+      this.pending.set(id, { project, release, resolve, reject });
       try {
         this.worker.postMessage({
           kind: "request",
@@ -210,8 +225,25 @@ export class ResidentCheckProcess {
     return this.exited;
   }
 
+  /** Keep a reply's file list, or put the kept one into a reply that means it. */
+  private withProgramFiles(
+    reply: ResidentCheckResult & { programFilesHeld?: boolean },
+    project: string,
+  ): ResidentCheckResult {
+    const { programFilesHeld, ...result } = reply;
+    if (result.programFiles !== undefined)
+      this.programFiles.set(project, result.programFiles);
+    else if (programFilesHeld === false) this.programFiles.delete(project);
+    else if (programFilesHeld === true) {
+      const programFiles = this.programFiles.get(project);
+      if (programFiles !== undefined) return { ...result, programFiles };
+    }
+    return result;
+  }
+
   private fail(error: Error): void {
     this.failure ??= error;
+    this.programFiles.clear();
     for (const pending of this.pending.values()) pending.reject(this.failure);
     this.pending.clear();
   }
@@ -224,6 +256,27 @@ export class ResidentCheckProcess {
     this.rejectExit(error);
     this.worker.unref();
   }
+}
+
+/** What the client uses of its owner thread. */
+type OwnerThread = Pick<Worker, "on" | "once" | "postMessage" | "unref">;
+
+function startOwner(options: ResidentCheckProcessOptions): OwnerThread {
+  return new Worker(
+    workerModuleUrl(
+      path.join(
+        __dirname,
+        `ResidentCheckProcessHost${path.extname(__filename)}`,
+      ),
+    ),
+    {
+      workerData: {
+        ...options,
+        args: [...options.args],
+        env: { ...options.env },
+      },
+    },
+  );
 }
 
 function asError(error: unknown): Error {

@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+
+import { ResidentCheckProcess } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcess";
+import type { ResidentCheckRequest } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckRequest";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
+
+/**
+ * Verifies the client of a resident host keeps the last file list the host sent
+ * and gives it back for every answer that means it.
+ *
+ * A host once named every Program file for every edit (samchon/ttsc#2771). It
+ * now leaves out a list equal to the last one it sent, but only for a client
+ * that says it holds that list. A client that answered with another list would
+ * make the watch follow files of an older Program, and one that claimed a list
+ * it lost would never learn the files.
+ *
+ * 1. Send requests to an owner thread that lives in this test, one after another.
+ * 2. Answer each with a list, no list, a refused list, or the held list.
+ * 3. Require the claim each request makes and the very array each caller gets.
+ * 4. Send two requests at once, whose answers replace the list in between.
+ * 5. Do the same for two projects of one process, and release one of them.
+ * 6. Retire the client, and require a later request to be refused.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production client runs against an owner thread behind the start function it takes; the posted lines and the resolved results are observed.
+ * @evidence contracts/testing.md#independent-expectations Each row authors one answer, the claim before it and the list its caller must get.
+ * @evidence contracts/testing.md#distinguishing-cases A failed load without a list keeps the held one, a refused list ends it, and an answer that means a list the client lost carries none.
+ * @evidence contracts/testing.md#execution-ownership The case starts no process and no thread.
+ */
+export async function test_resident_check_process_keeps_the_last_file_list_of_its_host(): Promise<void> {
+  const thread = new OwnerThread();
+  const client = new ResidentCheckProcess(
+    { args: [], binary: "/host", cwd: "/x", env: {} },
+    () => thread as never,
+  );
+  const first = ["/x/a.ts"];
+  const second = ["/x/a.ts", "/x/b.ts"];
+  const ledger = new TestFailureLedger();
+  for (const [name, claims, answer, files] of [
+    ["the first answer", false, { programFiles: first }, first],
+    ["an edit", true, { programFilesHeld: true }, first],
+    ["a failed load", true, {}, undefined],
+    ["the repair", true, { programFilesHeld: true }, first],
+    ["a new source", true, { programFiles: second }, second],
+    ["an edit after it", true, { programFilesHeld: true }, second],
+    ["a refused list", true, { programFilesHeld: false }, undefined],
+    ["an answer that means it", false, { programFilesHeld: true }, undefined],
+    ["the list again", false, { programFiles: first }, first],
+  ] as const)
+    await ledger.rowAsync(name, async () => {
+      const reply = client.request({ changed: ["/x/a.ts"], complete: true });
+      const request = thread.take();
+      assert.deepEqual(request.payload, {
+        changed: ["/x/a.ts"],
+        complete: true,
+        ...(claims ? { programFilesHeld: true } : {}),
+      });
+      thread.answer(request.id, answer);
+      const result = await reply;
+      assert.equal(result.programFiles, files, "the same array");
+      assert.equal("programFilesHeld" in result, false);
+    });
+  ledger.throwIfFailed("the client held another list than its host");
+
+  // The second request claims the list the first answer then replaces. The host
+  // compared with the replacement, and so does the client.
+  const both = [client.request({ invalidate: true }), client.request({})];
+  const requests = [thread.take(), thread.take()];
+  assert.equal(requests[1]!.payload.programFilesHeld, true);
+  thread.answer(requests[0]!.id, { programFiles: second });
+  thread.answer(requests[1]!.id, { programFilesHeld: true });
+  for (const result of await Promise.all(both))
+    assert.equal(result.programFiles, second);
+
+  // One process may check several projects, each with a list of its own, which
+  // ends with the project's release.
+  const project = ["--tsconfig=/y/tsconfig.json"];
+  const ask = async (
+    payload: ResidentCheckRequest,
+    answer: object,
+  ): Promise<[claims: unknown, files: unknown]> => {
+    const reply = client.request(payload);
+    const request = thread.take();
+    thread.answer(request.id, answer);
+    return [request.payload.programFilesHeld, (await reply).programFiles];
+  };
+  const same = { programFilesHeld: true };
+  const own = ["/y/a.ts"];
+  assert.deepEqual(await ask({ project }, { programFiles: own }), [
+    undefined,
+    own,
+  ]);
+  assert.deepEqual(await ask({}, same), [true, second]);
+  assert.deepEqual(await ask({ project }, same), [true, own]);
+  await ask({ project, release: true }, {});
+  assert.deepEqual(await ask({ project }, {}), [undefined, undefined]);
+  assert.deepEqual(await ask({}, same), [true, second]);
+
+  const closing = client.close();
+  thread.emit("message", { kind: "terminal" });
+  thread.emit("exit", 0);
+  await closing;
+  await assert.rejects(client.request({}), /disposed/);
+}
+
+/** The owner thread of a host, answering only what the test tells it to. */
+class OwnerThread extends EventEmitter {
+  private readonly requests: {
+    id: number;
+    payload: Record<string, unknown>;
+  }[] = [];
+
+  public postMessage(command: {
+    kind: string;
+    id?: number;
+    line?: string;
+  }): void {
+    if (command.kind === "request")
+      this.requests.push({
+        id: command.id!,
+        payload: JSON.parse(command.line!) as Record<string, unknown>,
+      });
+  }
+
+  public unref(): void {}
+
+  /** The oldest request nobody took yet. */
+  public take(): { id: number; payload: Record<string, unknown> } {
+    const request = this.requests.shift();
+    assert.ok(request !== undefined, "the client sent no request");
+    return request;
+  }
+
+  public answer(id: number, fields: object): void {
+    this.emit("message", {
+      kind: "result",
+      id,
+      result: {
+        diagnostics: [],
+        status: 0,
+        stderr: "",
+        stdout: "",
+        telemetry: { pid: 7, programLoads: 1, programUpdates: 0, reused: true },
+        ...fields,
+      },
+    });
+  }
+}

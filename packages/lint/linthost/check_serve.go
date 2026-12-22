@@ -8,6 +8,7 @@ import (
   "io"
   "os"
   "path/filepath"
+  "slices"
   "strings"
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
@@ -37,6 +38,10 @@ type serveCheckRequest struct {
   // Candidates asks, in place of a check, whether these absolute paths outside
   // the Program could move its membership. The reply carries only Membership.
   Candidates []string `json:"candidates,omitempty"`
+  // ProgramFilesHeld says that the client still holds the last file list this
+  // host sent for the project, so an equal one need not be sent again
+  // (samchon/ttsc#2771).
+  ProgramFilesHeld bool `json:"programFilesHeld,omitempty"`
 }
 
 // serveCheckTelemetry makes residency observable without benchmark-only hooks.
@@ -63,6 +68,9 @@ type serveCheckResponse struct {
   // as `--listFilesOnly` would print them, so the watch topology needs no
   // compiler run of its own to learn the project's membership (#1865).
   ProgramFiles []string `json:"programFiles,omitempty"`
+  // ProgramFilesUnchanged replaces ProgramFiles when the client holds the list
+  // and the Program's files are the same in the same order.
+  ProgramFilesUnchanged bool `json:"programFilesUnchanged,omitempty"`
   // WorkspaceOwner and WorkspaceConfigs name the invoking package's config and
   // each sibling workspace project this request delegated, as a one-shot check
   // records them in its observations. Requires --workspace-projects.
@@ -96,6 +104,8 @@ type residentCheckState struct {
   parsedFiles    *shimcompiler.ParsedFileCache
   programLoads   int
   programUpdates int
+  // listed is the last file list an answer carried.
+  listed []string
 }
 
 func (s *residentCheckState) close() {
@@ -478,8 +488,20 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
     response = serveCheckResponse{Membership: state.membershipAnswer(req.Candidates)}
     return
   }
-  response = state.run(project.opts, state.apply(req))
+  response = state.cycle(project.opts, req)
   return
+}
+
+// cycle checks the project after req's changes. It leaves out a file list the
+// client says it holds.
+func (s *residentCheckState) cycle(opts *subcommandOpts, req serveCheckRequest) serveCheckResponse {
+  response := s.run(opts, s.apply(req))
+  if req.ProgramFilesHeld && len(s.listed) != 0 && slices.Equal(response.ProgramFiles, s.listed) {
+    response.ProgramFiles, response.ProgramFilesUnchanged = nil, true
+  } else if response.ProgramFiles != nil {
+    s.listed = response.ProgramFiles
+  }
+  return response
 }
 
 func (s *residentCheckState) run(

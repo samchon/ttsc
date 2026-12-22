@@ -105,17 +105,29 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
   );
   assert.deepEqual(lines, ["first", "second"]);
   const ledger = new TestFailureLedger();
-  for (const [name, optional] of Object.entries({
-    "relative Program file": { programFiles: ["a.ts"] },
-    "empty Program": { programFiles: [] },
-    "unknown membership": { membership: "other" },
-    "unproven diagnostics": { typeScriptDiagnosticsReported: 1 },
-  }))
+  for (const [name, optional, taken] of [
+    // The host believes a refused list is held, so the client is told.
+    [
+      "relative Program file",
+      { programFiles: ["a.ts"] },
+      { programFilesHeld: false },
+    ],
+    ["empty Program", { programFiles: [] }, { programFilesHeld: false }],
+    [
+      "the files of the last list",
+      { programFilesUnchanged: true },
+      { programFilesHeld: true },
+    ],
+    ["unproven files", { programFilesUnchanged: 1 }, {}],
+    ["unknown membership", { membership: "other" }, {}],
+    ["unproven diagnostics", { typeScriptDiagnosticsReported: 1 }, {}],
+  ] as const)
     await ledger.rowAsync(name, async () => {
       const { owner } = open(answering({ ...reply, ...optional }));
       try {
         assert.deepEqual(await owner.request("x\n"), {
           ...reply,
+          ...taken,
           diagnostics: [],
         });
       } finally {
