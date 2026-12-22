@@ -27,7 +27,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification The production predicate, argument composers and renderer decide on plain inputs and one parsed project.
  * @evidence contracts/testing.md#independent-expectations The compiler lets the last spelling of an option win, which fixes the argument order. Diagnostic text follows the compiler's own line format.
  * @evidence contracts/testing.md#distinguishing-cases Each condition of a passed check is withheld once. Emit, no-emit, a terminal request, a skipped check and a user's override differ in their arguments. A result with text stays the same object.
- * @evidence contracts/testing.md#execution-ownership An in-process unit over one temporary project. The Go unit `TestBuildPreservesEmitAndDiagnosticModes` proves what the compiler host does with the forwarded flags, and the E2E scene `case_snapshot_compiler_preserves_forwarded_arguments` that they reach it.
+ * @evidence contracts/testing.md#execution-ownership An in-process unit over one temporary project. The Go unit `TestBuildPreservesEmitAndDiagnosticModes` proves what the compiler host does with the forwarded flags, and `test_snapshot_emit_never_mixes_two_generations` that they reach it.
  */
 export function test_emit_arguments_follow_the_passed_check_and_ts_imports(): void {
   const root = TestProject.physicalPath(

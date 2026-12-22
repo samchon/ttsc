@@ -21,6 +21,7 @@ import { signDiagnosticsReceipt } from "../../internal/signDiagnosticsReceipt";
  * 1. Run each population of plugins with and without emit; every program passes.
  * 2. End each program in failure, with and without the receipt that says it
  *    reported the whole Program, by a signal, and by a refused start.
+ *    Ask for the files the rules read, and run a flag that needs no project.
  * 3. Read the compiler's report: diagnostics, and the emitted files a verbose
  *    build lists but a quiet one hides.
  *
@@ -200,6 +201,22 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
       ["lint format"],
       0,
     ],
+    [
+      "fix edits, then builds",
+      [lint],
+      { emit: true, fix: true },
+      {},
+      ["lint fix", "tsc emit"],
+      0,
+    ],
+    [
+      "a fix that leaves errors builds nothing",
+      [lint],
+      { emit: true, fix: true },
+      { "lint fix": { status: 3 } },
+      ["lint fix", "tsc check"],
+      3,
+    ],
     // 2. One program fails. Nothing is written after it.
     ["the compiler's errors", [], emit, { "tsc emit guarded": broken }, ["tsc emit guarded"], 2],
     [
@@ -310,6 +327,90 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
     );
     assert.deepEqual(log, [request]);
   }
+
+  // A watching caller first learns the files the rules read.
+  const reading = { ...lint, capabilities: { projectInputs: true } };
+  const spec = at("docs", "spec.md");
+  let reported: readonly string[] = [];
+  const watched: RunBuildOptions = {
+    ...emit,
+    onProjectInputs: (inputs) => {
+      reported = inputs.files;
+    },
+  };
+  build([reading, audit], watched, {
+    "lint project-inputs": {
+      stdout: JSON.stringify({ files: [spec], globs: [], root }),
+    },
+  });
+  assert.deepEqual(reported, [spec]);
+  assert.deepEqual(log.slice(0, 2), ["lint project-inputs", "lint check"]);
+  for (const [answer, message] of [
+    [
+      { error: new Error("ENOENT") },
+      /ttsc\.project-inputs: failed to spawn .*lint: ENOENT/,
+    ],
+    [{ status: 1, stderr: "why" }, /ttsc\.project-inputs: lint failed: why$/],
+    [{ status: 1, stdout: "why" }, /ttsc\.project-inputs: lint failed: why$/],
+    [{ signal: "SIGKILL" }, /ttsc\.project-inputs: lint failed$/],
+    [{ stdout: "{" }, /./],
+  ] as [Answer, RegExp][]) {
+    assert.throws(
+      () => build([reading], watched, { "lint project-inputs": answer }),
+      message,
+    );
+    assert.deepEqual(log, ["lint project-inputs"], "nothing is built then");
+  }
+
+  // `--init` and its like need no project; every other request does.
+  const outside = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-no-project-"),
+  );
+  let started: string[][] = [];
+  const bare = (
+    passthrough: string[],
+    answer: Answer = {},
+    tsconfig?: string,
+  ) => {
+    started = [];
+    return runBuild({
+      binary: compiler,
+      cwd: outside,
+      edges: {
+        plugins: () => assert.fail("no project, no plugins"),
+        spawn: (binary, args, spawned) => {
+          started.push([binary, String(spawned?.cwd), ...args]);
+          return {
+            ...(answer.error === undefined ? {} : { error: answer.error }),
+            output: [],
+            pid: 7,
+            signal: answer.signal ?? null,
+            status: answer.signal === undefined ? (answer.status ?? 0) : null,
+            stderr: answer.stderr ?? "",
+            stdout: answer.stdout ?? "",
+          };
+        },
+      },
+      passthrough,
+      quiet: true,
+      tsconfig,
+    });
+  };
+  for (const tsconfig of [undefined, "absent.json"]) {
+    const created = bare(["--init"], { stdout: "Created\n" }, tsconfig);
+    assert.deepEqual([created.status, created.stdout], [0, "Created\n"]);
+    assert.deepEqual(started, [[compiler, outside, "--init"]]);
+  }
+  assert.equal(bare(["--all"], { status: 4 }).status, 4);
+  assert.equal(bare(["--all"], { signal: "SIGKILL" }).status, 1);
+  assert.throws(
+    () => bare(["--init"], { error: new Error("ENOENT") }),
+    /failed to spawn .*tsc: ENOENT/,
+  );
+  assert.throws(() => bare(["--showConfig"]));
+  assert.deepEqual(started, [], "a request about a project starts nothing");
+  build([], { passthrough: ["--init"] });
+  assert.deepEqual(log, ["tsc emit"], "in a project the compiler decides");
 
   // 3. The compiler's report.
   const written: Answer = { stdout: `TSFILE: ${at("dist", "a.js")}\n` };

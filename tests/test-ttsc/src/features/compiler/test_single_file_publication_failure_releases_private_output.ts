@@ -18,7 +18,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Real asynchronous and synchronous single-file entries allocate private output, then fail at project-input publication; filesystem observations require that allocation to disappear before the failure returns.
  * @evidence contracts/testing.md#independent-expectations The authored deferred handler independently prevents compilation and supplies the exact rejection; the documented invocation-owned temporary lifetime requires cleanup rather than retained output.
- * @evidence contracts/testing.md#distinguishing-cases A pending asynchronous handoff keeps its allocation live, rejection releases it, and synchronous promise refusal also releases it. Successful native emission and provenance selection remain owned by compiler E2E coverage.
+ * @evidence contracts/testing.md#distinguishing-cases A pending asynchronous handoff keeps its allocation live, rejection releases it, and synchronous promise refusal also releases it. `test_single_file_emit_answers_with_the_output_of_that_file` owns completed builds.
  * @evidence contracts/testing.md#execution-ownership This exported source unit uses an owned temporary config and source with plugins false and process.execPath only as an existing identity. No response args require option inspection, and publication failure precedes compilation, so no native process, worker or watcher starts. Only the observed new private allocation and fixture root are cleaned.
  */
 export async function test_single_file_publication_failure_releases_private_output(): Promise<void> {
