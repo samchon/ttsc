@@ -832,10 +832,11 @@ export namespace BuildExecution {
       listEmittedFiles:
         buildOptions.forceListEmittedFiles === true ||
         (execution.nativePlugins.length === 0 && buildOptions.quiet === false),
-      // No check plugin answers for TypeScript's errors, so the emitting run
-      // finds them itself and writes nothing then (samchon/ttsc#2487).
+      // Without a report that covers this emit, the emitting run finds
+      // TypeScript's errors itself and writes nothing then (samchon/ttsc#2487).
+      // A plugin's promise to report is no report (samchon/ttsc#2535).
       noEmitOnError:
-        !checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins) &&
+        !reported &&
         buildOptions.skipDiagnosticsCheck !== true &&
         !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions),
     });
