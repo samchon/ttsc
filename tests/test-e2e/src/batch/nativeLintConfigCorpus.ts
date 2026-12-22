@@ -278,6 +278,7 @@ export function nativeLintConfigCorpus(
         path.join(root, "format-only.cjs"),
         nativeFormatPids,
         typed,
+        1,
       );
       assert.equal(fs.existsSync(path.join(root, "챕")), true);
       if (rawNameAdmitted)
@@ -510,6 +511,7 @@ export function nativeLintConfigCorpus(
           path.join(root, "format-only.cjs"),
           [],
           typed,
+          3,
         );
       });
       verify("format disk admission", () => {
@@ -558,6 +560,7 @@ export function nativeLintConfigCorpus(
           path.join(root, "cache-aba/config.cjs"),
           nativeAbaPids,
           path.join(root, "warning.cjs"),
+          3,
         );
       });
       verify("ABA admission refusal", () => {
@@ -1059,10 +1062,12 @@ function assertUnstableConfigDependency(
  * loader PIDs come from the same raw-result invocation; descriptor evaluations
  * instead join consumed-source observations to their own actual close receipt.
  * The corpus enables its existing trace sink even without an ambient opt-in.
- * The containing entry identifies one actual descriptor runtime. Its child
- * close joins the launcher to the extractor's successful attempt/result; the
- * bounded aggregate retry limit is not a prescribed module execution count. No
- * descriptor evaluation is counted as a native inner-cache lookup or hidden.
+ * The containing entry identifies the descriptor runtimes. The close of each
+ * child joins the launcher to the extractor's successful attempt/result. A
+ * graph whose dependencies hold is evaluated once. One that changes a
+ * dependency while it is evaluated takes all three attempts, as the native
+ * host's does. No descriptor evaluation is counted as a native inner-cache
+ * lookup or hidden.
  */
 function assertConfigEvaluationCounter(
   counter: string,
@@ -1071,6 +1076,7 @@ function assertConfigEvaluationCounter(
   location: string,
   nativePids: readonly number[],
   descriptorEntry: string,
+  descriptorRuns: number,
 ): number {
   const records: unknown[] = fs
     .readFileSync(counter, "utf8")
@@ -1133,12 +1139,10 @@ function assertConfigEvaluationCounter(
   );
   assert.equal(
     descriptorSources.length,
-    1,
-    "one containing descriptor runtime",
+    descriptorRuns,
+    "containing descriptor runtimes",
   );
-  const descriptorSource = descriptorSources[0];
-  assert.ok(descriptorSource !== undefined);
-  const descriptorPids: number[] = [];
+  const consumed: typeof rows = [];
   for (const record of matching) {
     assert.ok(record !== null && typeof record === "object");
     assert.ok("pid" in record && typeof record.pid === "number");
@@ -1166,6 +1170,19 @@ function assertConfigEvaluationCounter(
       native.push(pid);
       continue;
     }
+    const containing: typeof rows = descriptorSources.filter(
+      (source): boolean =>
+        source.writerPid === pid &&
+        Date.parse(source.at) <= Date.parse(at) &&
+        rows.some(
+          (close): boolean =>
+            ownsDescriptorSource(source, close) &&
+            Date.parse(close.at) >= Date.parse(at),
+        ),
+    );
+    assert.equal(containing.length, 1, "descriptor runtime of " + location);
+    const descriptorSource = containing[0];
+    assert.ok(descriptorSource !== undefined);
     const sources: typeof rows = rows.filter(
       (row): boolean =>
         row.event === "runtime-source-preparation" &&
@@ -1188,8 +1205,6 @@ function assertConfigEvaluationCounter(
     assert.equal(closes.length, 1, "descriptor actual close for " + location);
     const close = closes[0];
     assert.ok(close !== undefined);
-    assert.equal(pid, descriptorSource.writerPid);
-    assert.ok(Date.parse(descriptorSource.at) <= Date.parse(at));
     const extractors: typeof rows = rows.filter(
       (row): boolean =>
         row.event === "process-result" &&
@@ -1221,19 +1236,24 @@ function assertConfigEvaluationCounter(
         Date.parse(row.at) <= Date.parse(descriptorSource.at),
     );
     assert.equal(attempts.length, 1, "descriptor extractor actual attempt");
-    descriptorPids.push(pid);
+    consumed.push(descriptorSource);
   }
   assert.deepEqual(
     native.sort((a, b) => a - b),
     [...nativePids].sort((a, b) => a - b),
     "one module evaluation per actual native loader, none for disk reuse",
   );
-  assert.deepEqual(
-    descriptorPids,
-    [descriptorSource.writerPid],
-    "one module execution in its separate containing descriptor runtime",
+  assert.equal(
+    new Set(consumed).size,
+    descriptorRuns,
+    "every descriptor runtime executes the module",
   );
-  assert.equal(matching.length, nativePids.length + descriptorPids.length);
+  assert.equal(
+    consumed.length,
+    descriptorRuns,
+    "one module execution in each containing descriptor runtime",
+  );
+  assert.equal(matching.length, nativePids.length + consumed.length);
   return records.length;
 }
 

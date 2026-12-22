@@ -404,12 +404,19 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
     );
 }
 
-/** The distinct ignored states of the declarations one oracle source holds. */
+/**
+ * The distinct ignored states of the declarations one oracle source holds. The
+ * file's own node is the client's container and carries no flag of the
+ * producer.
+ */
 function ignoredStates(model: Model, file: string): boolean[] {
   return [
     ...new Set(
       model.nodes
-        .filter((node) => node.file === `projection-oracle/${file}`)
+        .filter(
+          (node) =>
+            node.kind !== "file" && node.file === `projection-oracle/${file}`,
+        )
         .map((node) => node.ignored === true),
     ),
   ];
