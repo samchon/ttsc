@@ -91,11 +91,11 @@ type solidState struct {
   jsxElements  []*shimast.Node
   jsxExprs     []*shimast.Node
   jsxSpreads   []*shimast.Node
-  declared     map[string]bool
   importedFrom map[string]string
   solidImport  map[string]string
   solidSymbols map[string]*shimast.Symbol
-  signals      map[string]bool
+  // signals holds the declared name of each signal accessor.
+  signals map[*shimast.Node]bool
 }
 
 // solidStateKey keeps the state of the typed rule apart from the one of the
@@ -116,11 +116,10 @@ func solidStateOf(ctx *Context) *solidState {
 
 func collectSolidState(ctx *Context) *solidState {
   state := &solidState{
-    declared:     map[string]bool{},
     importedFrom: map[string]string{},
     solidImport:  map[string]string{},
     solidSymbols: map[string]*shimast.Symbol{},
-    signals:      map[string]bool{},
+    signals:      map[*shimast.Node]bool{},
   }
   if ctx == nil || ctx.File == nil {
     return state
@@ -148,18 +147,15 @@ func collectSolidState(ctx *Context) *solidState {
     state.jsxOpenings = append(state.jsxOpenings, opening)
   })
   forEachFileNodeOf(ctx, []shimast.Kind{
-    shimast.KindVariableDeclaration,
     shimast.KindFunctionDeclaration,
     shimast.KindFunctionExpression,
     shimast.KindArrowFunction,
-  }, func(declaration *shimast.Node) {
-    if declaration.Kind == shimast.KindVariableDeclaration {
-      state.collectVariable(declaration)
-      return
-    }
-    state.functions = append(state.functions, declaration)
-    state.collectFunction(declaration)
+  }, func(function *shimast.Node) {
+    state.functions = append(state.functions, function)
   })
+  for _, variable := range state.variables {
+    state.collectSignal(variable)
+  }
   return state
 }
 
@@ -180,7 +176,6 @@ func (s *solidState) collectImport(ctx *Context, node *shimast.Node) {
     return
   }
   if name := identifierText(clause.Name()); name != "" {
-    s.declared[name] = true
     s.importedFrom[name] = source
     if isSolidModuleSource(source) {
       s.solidSymbols[name] = canonicalValueSymbol(ctx, clause.Name())
@@ -197,7 +192,6 @@ func (s *solidState) collectImport(ctx *Context, node *shimast.Node) {
     }
     local := identifierText(namespace.Name())
     if local != "" {
-      s.declared[local] = true
       s.importedFrom[local] = source
       if isSolidModuleSource(source) {
         s.solidSymbols[local] = canonicalValueSymbol(ctx, namespace.Name())
@@ -225,7 +219,6 @@ func (s *solidState) collectImport(ctx *Context, node *shimast.Node) {
     if local == "" {
       continue
     }
-    s.declared[local] = true
     s.importedFrom[local] = source
     if isSolidModuleSource(source) {
       s.solidImport[local] = imported
@@ -234,12 +227,13 @@ func (s *solidState) collectImport(ctx *Context, node *shimast.Node) {
   }
 }
 
-func (s *solidState) collectVariable(node *shimast.Node) {
+// collectSignal records the accessor that `const [accessor] = createSignal()`
+// binds.
+func (s *solidState) collectSignal(node *shimast.Node) {
   decl := node.AsVariableDeclaration()
   if decl == nil {
     return
   }
-  collectSolidBindingNames(decl.Name(), s.declared)
   init := stripParens(decl.Initializer)
   if init == nil || init.Kind != shimast.KindCallExpression {
     return
@@ -264,20 +258,8 @@ func (s *solidState) collectVariable(node *shimast.Node) {
   if first == nil {
     return
   }
-  if local := identifierText(first.Name()); local != "" {
-    s.signals[local] = true
-  }
-}
-
-func (s *solidState) collectFunction(node *shimast.Node) {
-  if name := solidFunctionName(node); name != "" {
-    s.declared[name] = true
-  }
-  for _, param := range node.Parameters() {
-    decl := param.AsParameterDeclaration()
-    if decl != nil {
-      collectSolidBindingNames(decl.Name(), s.declared)
-    }
+  if identifierText(first.Name()) != "" {
+    s.signals[first.Name()] = true
   }
 }
 
@@ -648,7 +630,7 @@ func (s *solidState) reportComponentsReturnOnce(ctx *Context) {
       ctx.Report(ret, "Solid components run once; move early return conditions inside JSX.")
     }
     last := returns[len(returns)-1].AsReturnStatement()
-    if last != nil && solidIsConditional(last.Expression) {
+    if last != nil && solidIsConditional(stripParens(last.Expression)) {
       ctx.Report(last.Expression, "Move conditional component returns inside JSX.")
     }
   }
@@ -700,7 +682,7 @@ func (s *solidState) reportJSXNoUndef(ctx *Context) {
     if tag == "" || solidIsDOMTag(tag) || strings.Contains(tag, ".") {
       continue
     }
-    if !s.declared[tag] {
+    if !ctx.reactDeclaredNames()[tag] {
       ctx.Report(opening, "JSX component is not defined.")
     }
   }
@@ -916,7 +898,7 @@ func (s *solidState) reportPreferFor(ctx *Context) {
     if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
       continue
     }
-    if !solidCallPropertyName(call, "map") || !solidInsideJSXExpression(node) || !solidIsFunction(stripParens(call.Arguments.Nodes[0])) {
+    if !solidCallPropertyName(call, "map") || !solidRendersAsChild(node) || !solidIsFunction(stripParens(call.Arguments.Nodes[0])) {
       continue
     }
     ctx.Report(node, "Use Solid's <For> component for rendering lists.")
@@ -930,9 +912,72 @@ func (s *solidState) reportPreferShow(ctx *Context) {
       continue
     }
     inner := stripParens(expr.Expression)
-    if inner != nil && solidIsConditional(inner) {
+    if solidIsChildExpression(node) && solidShowsConditionally(inner) {
       ctx.Report(inner, "Use Solid's <Show> component for conditional JSX.")
     }
+  }
+}
+
+// solidShowsConditionally reports whether an expression renders an element, or
+// a value whose name hides one, only when its condition holds.
+func solidShowsConditionally(node *shimast.Node) bool {
+  shows := func(arm *shimast.Node) bool {
+    arm = unwrapReferenceExpression(arm)
+    if arm == nil {
+      return false
+    }
+    switch arm.Kind {
+    case shimast.KindJsxElement, shimast.KindJsxSelfClosingElement, shimast.KindJsxFragment:
+      return true
+    }
+    name := identifierText(arm)
+    return name != "" && name != "undefined"
+  }
+  switch node.Kind {
+  case shimast.KindConditionalExpression:
+    conditional := node.AsConditionalExpression()
+    return shows(conditional.WhenTrue) || shows(conditional.WhenFalse)
+  case shimast.KindBinaryExpression:
+    binary := node.AsBinaryExpression()
+    return binary.OperatorToken.Kind == shimast.KindAmpersandAmpersandToken && shows(binary.Right)
+  }
+  return false
+}
+
+// solidIsChildExpression reports whether a JSX container is a child of an
+// element and not the value of an attribute.
+func solidIsChildExpression(container *shimast.Node) bool {
+  if container.Parent == nil {
+    return false
+  }
+  return container.Parent.Kind == shimast.KindJsxElement || container.Parent.Kind == shimast.KindJsxFragment
+}
+
+// solidRendersAsChild reports whether the value of node becomes a child of an
+// element, directly or as an arm of a condition.
+func solidRendersAsChild(node *shimast.Node) bool {
+  for {
+    child, parent := outsideWrappers(node)
+    if parent == nil {
+      return false
+    }
+    switch parent.Kind {
+    case shimast.KindJsxExpression:
+      return solidIsChildExpression(parent)
+    case shimast.KindConditionalExpression:
+      if parent.AsConditionalExpression().Condition == child {
+        return false
+      }
+    case shimast.KindBinaryExpression:
+      switch parent.AsBinaryExpression().OperatorToken.Kind {
+      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+      default:
+        return false
+      }
+    default:
+      return false
+    }
+    node = parent
   }
 }
 
@@ -958,8 +1003,11 @@ func (s *solidState) reportReactivity(ctx *Context) {
     if expr == nil || expr.Expression == nil {
       continue
     }
-    name := identifierText(stripParens(expr.Expression))
-    if s.signals[name] {
+    accessor := stripParens(expr.Expression)
+    if len(s.signals) == 0 || identifierText(accessor) == "" {
+      continue
+    }
+    if binding := lexicalScopesOf(ctx, accessor).bindingOf(accessor); binding != nil && s.signals[binding.name] {
       ctx.Report(expr.Expression, "Call Solid signal accessors inside JSX so updates are tracked.")
     }
   }
@@ -982,12 +1030,11 @@ func (s *solidState) reportStyleProp(ctx *Context) {
     if solidJSXAttrName(attr) != "style" {
       continue
     }
-    value := solidJSXAttrString(attr)
-    if value != "" {
+    expr := solidJSXAttrExpression(attr)
+    if solidJSXAttrString(attr) != "" || expr != nil && expr.Kind == shimast.KindTemplateExpression {
       ctx.Report(attr, "Use an object for Solid style props instead of a string.")
       continue
     }
-    expr := solidJSXAttrExpression(attr)
     if expr == nil || expr.Kind != shimast.KindObjectLiteralExpression {
       continue
     }
@@ -1004,7 +1051,8 @@ func (s *solidState) reportStyleProp(ctx *Context) {
         continue
       }
       name := solidPropertyName(prop.Name())
-      if strings.ContainsAny(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+      // A custom property is case-sensitive and keeps the case of its name.
+      if !strings.HasPrefix(name, "--") && strings.ContainsAny(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
         ctx.Report(prop.Name(), "Use kebab-case CSS property names in Solid style objects.")
       }
       if solidNumericLiteralNonZero(prop.Initializer) && solidLengthStyleName(name) {
@@ -1030,7 +1078,7 @@ func (s *solidState) reportStyleProp(ctx *Context) {
 // the outer container.
 func (s *solidState) reportValidateJSXNesting(ctx *Context) {
   for _, opening := range s.jsxOpenings {
-    parentTag := strings.ToLower(solidJSXOpeningTag(opening))
+    parentTag := solidJSXOpeningTag(opening)
     forbidden := solidJSXForbiddenChildren(parentTag)
     if len(forbidden) == 0 {
       continue
@@ -1049,7 +1097,7 @@ func (s *solidState) reportValidateJSXNesting(ctx *Context) {
         if childOpening == nil {
           return
         }
-        childTag := strings.ToLower(solidJSXOpeningTag(childOpening))
+        childTag := solidJSXOpeningTag(childOpening)
         if !forbidden[childTag] {
           return
         }
@@ -1060,8 +1108,8 @@ func (s *solidState) reportValidateJSXNesting(ctx *Context) {
 }
 
 // solidJSXForbiddenChildren returns the set of HTML tag names that may not
-// appear as descendants of the given container tag. Tag names are lower-case
-// because HTML element nesting is case-insensitive.
+// appear as descendants of the given container tag. A capitalized tag names a
+// component, whose elements the file does not show.
 func solidJSXForbiddenChildren(parent string) map[string]bool {
   switch parent {
   case "p":
@@ -1148,32 +1196,6 @@ func solidImportName(node *shimast.Node) string {
     return name
   }
   return stringLiteralText(node)
-}
-
-func collectSolidBindingNames(node *shimast.Node, out map[string]bool) {
-  if node == nil {
-    return
-  }
-  if name := identifierText(node); name != "" {
-    out[name] = true
-    return
-  }
-  switch node.Kind {
-  case shimast.KindObjectBindingPattern, shimast.KindArrayBindingPattern:
-    pattern := node.AsBindingPattern()
-    if pattern == nil || pattern.Elements == nil {
-      return
-    }
-    for _, elementNode := range pattern.Elements.Nodes {
-      if elementNode == nil || elementNode.Kind != shimast.KindBindingElement {
-        continue
-      }
-      el := elementNode.AsBindingElement()
-      if el != nil {
-        collectSolidBindingNames(el.Name(), out)
-      }
-    }
-  }
 }
 
 func solidFunctionName(node *shimast.Node) string {
@@ -1382,21 +1404,10 @@ func solidJSXAttrExpression(attrNode *shimast.Node) *shimast.Node {
   return stripParens(attr.Initializer)
 }
 
+// solidJSXAttrString returns the string a JSX attribute holds, written as a
+// plain value or inside a container.
 func solidJSXAttrString(attrNode *shimast.Node) string {
-  attr := attrNode.AsJsxAttribute()
-  if attr == nil || attr.Initializer == nil {
-    return ""
-  }
-  return stringLiteralText(attr.Initializer)
-}
-
-func solidInsideJSXExpression(node *shimast.Node) bool {
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    if cur.Kind == shimast.KindJsxExpression {
-      return true
-    }
-  }
-  return false
+  return stringLiteralText(solidJSXAttrExpression(attrNode))
 }
 
 func solidCallPropertyName(call *shimast.CallExpression, name string) bool {
@@ -1406,15 +1417,20 @@ func solidCallPropertyName(call *shimast.CallExpression, name string) bool {
   return identifierText(call.Expression.AsPropertyAccessExpression().Name()) == name
 }
 
+// solidJSXChildrenEmpty reports whether the children render nothing. JSX drops
+// blank text that spans lines, and renders a space written on one line.
 func solidJSXChildrenEmpty(file *shimast.SourceFile, children []*shimast.Node) bool {
   for _, child := range children {
     if child == nil {
       continue
     }
-    if child.Kind == shimast.KindJsxText && strings.TrimSpace(nodeText(file, child)) == "" {
-      continue
+    if child.Kind != shimast.KindJsxText {
+      return false
     }
-    return false
+    text := file.Text()[child.Pos():child.End()]
+    if strings.Trim(text, " \t\r\n") != "" || !strings.ContainsAny(text, "\r\n") {
+      return false
+    }
   }
   return true
 }
@@ -1437,14 +1453,6 @@ func solidNumericLiteralNonZero(node *shimast.Node) bool {
 func solidLengthStyleName(name string) bool {
   switch strings.ToLower(name) {
   case "width", "height", "margin", "padding", "border-width", "font-size":
-    return true
-  }
-  return false
-}
-
-func solidIsSolidComponentName(name string) bool {
-  switch name {
-  case "For", "Show", "Switch", "Match", "Index", "Portal", "Dynamic", "ErrorBoundary", "Suspense", "SuspenseList":
     return true
   }
   return false

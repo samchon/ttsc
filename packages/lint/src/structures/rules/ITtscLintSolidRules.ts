@@ -164,18 +164,19 @@ export interface ITtscLintSolidRules {
   "solid/prefer-classlist"?: TtscLintRuleSetting;
 
   /**
-   * Report `.map()` calls with a function argument inside JSX expressions,
-   * recommending Solid's `<For>` for reactive list rendering. The native rule
-   * supplies a diagnostic without an automatic rewrite.
+   * Report `.map()` calls with a function argument rendered as a child of an
+   * element, recommending Solid's `<For>` for reactive list rendering. The
+   * native rule supplies a diagnostic without an automatic rewrite.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/prefer-for.md
    */
   "solid/prefer-for"?: TtscLintRuleSetting;
 
   /**
-   * Report conditional expressions in JSX and recommend `<Show
-   * when={cond}>...</Show>`. This is a style policy; the native rule supplies a
-   * diagnostic without an automatic rewrite.
+   * Report a child of an element that `&&` or `? :` shows, where an arm is an
+   * element or a name, and recommend `<Show when={cond}>...</Show>`. This is a
+   * style policy; the native rule supplies a diagnostic without an automatic
+   * rewrite.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/prefer-show.md
    */
@@ -183,8 +184,9 @@ export interface ITtscLintSolidRules {
 
   /**
    * Report async tracked callbacks, destructuring a binding named `props`, and
-   * signal accessor identifiers rendered without being called in JSX. These are
-   * the native subset's source patterns, not complete reactivity analysis.
+   * signal accessors rendered without being called in JSX. A name that shadows
+   * the accessor is not reported. These are the native subset's source patterns,
+   * not complete reactivity analysis.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/reactivity.md
    */

@@ -83,6 +83,9 @@ func TestSolidNoReactDepsTagsDependencyArrayUnnecessary(t *testing.T) {
     "import { createEffect } from \"solid-js\";\n\nfunction run(createEffect: (callback: () => void, deps: unknown[]) => void) {\n  createEffect(() => {}, [first]);\n}\nconsole.log(run);\n",
     "import * as Solid from \"solid-js\";\n\nfunction run(Solid: { createEffect(callback: () => void, deps: unknown[]): void }) {\n  Solid.createEffect(() => {}, [first]);\n}\nconsole.log(run);\n",
     "import { createEffect } from \"solid-js-testing\";\n\ncreateEffect(() => {}, [first]);\n",
+    // The second argument seeds the value the callback receives, and another
+    // primitive takes an array of its own.
+    "import { createEffect, createMemo, on } from \"solid-js\";\n\ncreateMemo((previous) => previous, []);\ncreateEffect(function (previous) {}, [first]);\ncreateEffect(on, [first]);\ncreateEffect(() => {}, first);\ncreateEffect(() => {});\ncreateEffect(() => {}, [first], {});\non(() => {}, [first]);\n",
   } {
     assertRuleSkipsSource(t, "solid/no-react-deps", unrelated)
   }

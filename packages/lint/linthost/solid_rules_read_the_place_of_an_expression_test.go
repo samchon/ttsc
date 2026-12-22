@@ -1,0 +1,131 @@
+package linthost
+
+import (
+  "reflect"
+  "strings"
+  "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
+
+// TestSolidRulesReadThePlaceOfAnExpression verifies the Solid rules judge an
+// expression by where it stands and by the declaration its names belong to.
+//
+// The rules once matched names anywhere in the file. A parameter named like a
+// signal was reported, `.map()` in an attribute asked for `<For>`, and a
+// component called `P` could not hold a `<div>`.
+//
+//  1. Give each rule the forms it reports beside the forms it must leave alone.
+//  2. Give each rule every name its tables hold.
+//  3. Compare the reported text of each source, in order.
+//  4. Repeat each source without the Solid import and expect silence.
+//
+// @evidence contracts/testing.md#behavioral-verification The engine runs each registered rule on parsed TSX and returns its findings.
+// @evidence contracts/testing.md#independent-expectations Solid's documentation of signals, children, props and entry points decides each authored row.
+// @evidence contracts/testing.md#distinguishing-cases Every reported form stands beside a near one that is correct, and every source has a twin without Solid.
+// @evidence contracts/testing.md#execution-ownership Every row parses one text in the lint Go process without a Program or a Solid installation.
+func TestSolidRulesReadThePlaceOfAnExpression(t *testing.T) {
+  type ruleRow struct {
+    rule, source string
+    want         []string
+  }
+  rows := []ruleRow{
+    {"solid/jsx-no-undef", "class A {} import B = N.B; const { C, d: [D] } = x; function F({ G }) { return <><A /><B /><C /><D /><F /><G /><H></H><I.J /><k /></>; }", []string{"<H>"}},
+
+    {"solid/prefer-for", "<a>{xs.map((x) => <b />)}</a>; <>{c && xs.map((x) => <b />)}</>; <a>{c ? xs.map(function () {}) : null}</a>; <a>{(xs?.map((x) => x))}</a>; <a>{xs.map((x) => x) ?? d}</a>;", []string{"xs.map((x) => <b />)", "xs.map((x) => <b />)", "xs.map(function () {})", "xs?.map((x) => x)", "xs.map((x) => x)"}},
+    {"solid/prefer-for", "<a b={xs.map((x) => x)} />; <a>{f(xs.map((x) => x))}</a>; <a>{xs.map((x) => x).length}</a>; <a>{xs.map((x) => x) ? 1 : 2}</a>; <a>{xs.map(f)}</a>; <a>{xs.filter((x) => x)}</a>; <a>{xs.map((x) => x, y)}</a>; <a>{xs.map((x) => x) + 1}</a>; xs.map((x) => <b />); <a>{() => { xs.map((x) => x); }}</a>;", nil},
+
+    {"solid/prefer-show", "<a>{b && <c />}</a>; <>{(b && (<c>d</c>))}</>; <a>{b ? <c /> : <d />}</a>; <a>{b ? 'e' : <></>}</a>; <a>{b && content}</a>; <a>{b ? f : 1}</a>;", []string{"b && <c />", "b && (<c>d</c>)", "b ? <c /> : <d />", "b ? 'e' : <></>", "b && content", "b ? f : 1"}},
+    {"solid/prefer-show", "<a b={c && <d />} />; <a>{b || <c />}</a>; <a>{b ?? <c />}</a>; <a>{b && 'c'}</a>; <a>{b ? 1 : undefined}</a>; <a>{b && c()}</a>; <a>{b}</a>; <a>{/* c */}</a>;", nil},
+
+    {"solid/reactivity", "const [a, setA] = createSignal(0); const [b] = useState(0); <c d={a}>{a}</c>; <c>{(a)}{a()}{b}{setA}</c>; function F(a) { return <c>{a}</c>; } function G() { const a = 1; return <c>{a}</c>; } xs.map((a) => <c>{a}</c>);", []string{"a", "a", "(a)"}},
+    {"solid/reactivity", "const [, set] = createSignal(0); const a = createSignal(0); const { b } = createSignal(0); <c>{set}{a}{b}</c>;", nil},
+    {"solid/reactivity", "createEffect(async () => {}); createMemo((async () => a)); createComputed(async function () {}); createRenderEffect(async () => {}); createEffect(() => {}); createEffect(f); createMemo();", []string{"async () => {}", "(async () => a)", "async function () {}"}},
+    {"solid/reactivity", "const { a } = props; const { b } = (props); const { c } = other; const d = props;", []string{"{ a }", "{ b }"}},
+
+    {"solid/components-return-once", "function A() { if (b) return <c />; return <d />; } const B = () => { if (b) { return <c />; } return (d ? <e /> : <f />); }; const C = function () { if (b) return null; return d && <e />; }; const D = function E() { if (b) return 1; return d || <e />; };", []string{"return <c />;", "return <c />;", "d ? <e /> : <f />", "return null;", "d && <e />", "return 1;", "d || <e />"}},
+    {"solid/components-return-once", "function a() { if (b) return <c />; return <d />; } function B() { return b ? <c /> : <d />; } function C() { const f = () => { return 1; }; return <d onClick={f} />; } function D() { if (b) return 1; return 2; } <a>{function E() { if (b) return <c />; return <d />; }}</a>;", nil},
+
+    {"solid/no-destructure", "const F = ({ a }) => <b />; function G({ a: c }) { return <></>; } const H = function ({ d }) { return <b>c</b>; };", []string{"{ a }", "{ a: c }", "{ d }"}},
+    {"solid/no-destructure", "const F = (p) => <b />; const G = ({ a }, b) => <c />; const H = ({ a }) => a; <a>{({ b }) => <c />}</a>;", nil},
+
+    {"solid/no-innerhtml", "<a innerHTML={b} />; <A innerHTML='b' />; <a dangerouslySetInnerHTML={{ __html: b }} />; <a innerText={b} />;", []string{"innerHTML={b}", "innerHTML='b'", "dangerouslySetInnerHTML={{ __html: b }}"}},
+    {"solid/event-handlers", "<a onclick={b} />; <a onClick={b} />; <a on:click={b} />; <a on={b} />; <A onclick={b} />;", []string{"onclick={b}"}},
+    {"solid/no-array-handlers", "<a onClick={[b, c]} />; <a on:click={([b])} />; <A onClick={[b]} />; <a onClick={b} />; <a class={[b]} />; <a onClick />;", []string{"onClick={[b, c]}", "on:click={([b])}"}},
+    {"solid/jsx-no-duplicate-props", "<a b='1' attr:b='2' prop:B='3' c='4' {...d} />; <a b /> ; <A b='1' b='2'></A>;", []string{"attr:b='2'", "prop:B='3'", "b='2'"}},
+    {"solid/jsx-no-script-url", "<a href='JavaScript:b' />; <a src=' java\tscr\nipt:c' />; <A to={'javascript:d'} />; <a href={(`javascript:e`)} />; <a href='/javascript:f' />; <a href={g} />; <a href />;", []string{"href='JavaScript:b'", "src=' java\tscr\nipt:c'", "to={'javascript:d'}", "href={(`javascript:e`)}"}},
+    {"solid/no-react-specific-props", "<a className='b' />; <a htmlFor='b' />; <a key='b' />; <A className='b' htmlFor='c' key='d' />; <a class='b' for='c' />;", []string{"className='b'", "htmlFor='b'", "key='b'"}},
+    {"solid/no-unknown-namespaces", "<a custom:b />; <a style:b='1' />; <a class:b />; <A on:b={c} />; <a b />;", []string{"custom:b", "style:b='1'", "class:b", "on:b={c}"}},
+    {"solid/prefer-classlist", "<a class={cn({ b })} />; <a className={classnames(({ b }))} />; <a class={clsx({ b })} />; <a class={clsx({ b })} classList={c} />; <a class={cn('b')} />; <a class={cn({ b }, c)} />; <a class={x.cn({ b })} />; <a title={cn({ b })} />;", []string{"class={cn({ b })}", "className={classnames(({ b }))}", "class={clsx({ b })}"}},
+    {"solid/no-proxy-apis", "new Proxy({}, {}); Proxy.revocable({}, {}); mergeProps(a); new Map(); Proxy; x.revocable();", []string{"new Proxy({}, {})", "Proxy.revocable({}, {})", "mergeProps(a)"}},
+    {"solid/self-closing-comp", "<a></a>; <b> </b>; <C>\n  </C>; <d>\u00a0\n</d>; <e>{}</e>; <f>g</f>; <h />; <></>;", []string{"<a>", "<C>"}},
+    {"solid/style-prop", "<a style='b: c' />; <a style={'b: d'} />; <a style={`b: ${c}`} />; <a style={{ fontSize: 1 }} />; <a style={b} />; <a style />; <a css='b: c' />;", []string{"style='b: c'", "style={'b: d'}", "style={`b: ${c}`}", "fontSize"}},
+    {"solid/style-prop", "<a style={{ width: 1, height: 2, margin: 3, 'padding': 4, 'border-width': 5, 'font-size': 6 }} />; <a style={{ width: 0, height: '1px', opacity: 7, '--myWidth': 8, [b]: 9, ...c, padding }} />;", []string{"1", "2", "3", "4", "5", "6"}},
+
+    {"solid/validate-jsx-nesting", "<p><b><div>c</div></b></p>; <p>{c && <ul />}</p>; <a><b><a /></b></a>; <p><p><hr /></p></p>;", []string{"<div>", "<ul />", "<a />", "<p>", "<hr />", "<hr />"}},
+    {"solid/validate-jsx-nesting", "<p>{() => <div />}</p>; <P><div /></P>; <p><Div /></p>; <A><a /></A>; <Button><button /></Button>; <a><b /></a>; <button><a /></button>; <p><a /></p>; <p />; <div><p /></div>;", nil},
+
+    {"solid/imports", "import { render } from 'solid-js-x'; import S, * as T from 'solid-js'; import 'solid-js'; import U from 'solid-js/web'; import { unknown } from 'solid-js';", nil},
+    {"solid/imports", "import { type render, createStore as c } from 'solid-js';", []string{"type render", "createStore as c"}},
+    {"solid/no-proxy-apis", "import { createStore } from 'solid-js/store'; import { a } from 'other/store';", []string{"import { createStore } from 'solid-js/store';"}},
+    {"solid/reactivity", "import { createSignal as signal } from 'solid-js'; const [a] = signal(0); <b>{a}</b>;", []string{"a"}},
+  }
+  for parent, children := range map[string]string{
+    "p":      "div p table form ul ol dl hr pre blockquote",
+    "a":      "a",
+    "button": "button input select textarea",
+  } {
+    for _, child := range strings.Fields(children) {
+      rows = append(rows, ruleRow{"solid/validate-jsx-nesting", "<" + parent + "><" + child + " /></" + parent + ">;", []string{"<" + child + " />"}})
+    }
+  }
+  for _, namespace := range []string{"on", "oncapture", "use", "prop", "attr", "bool", "xmlns", "xlink"} {
+    rows = append(rows, ruleRow{"solid/no-unknown-namespaces", "<a " + namespace + ":b={c} />;", nil})
+  }
+  entries := map[string]string{
+    "solid-js/web":   "Portal render hydrate renderToString renderToStream isServer renderToStringAsync generateHydrationScript HydrationScript Dynamic",
+    "solid-js/store": "createStore produce reconcile unwrap createMutable modifyMutable",
+    "solid-js":       "createSignal createEffect createMemo createResource onMount onCleanup onError untrack batch on createRoot getOwner runWithOwner mergeProps splitProps useTransition observable from mapArray indexArray createContext useContext children lazy createUniqueId createDeferred createRenderEffect createComputed createReaction createSelector DEV For Show Switch Match Index ErrorBoundary Suspense SuspenseList",
+  }
+  for owner, names := range entries {
+    for _, name := range strings.Fields(names) {
+      for entry := range entries {
+        want := []string{name}
+        if entry == owner {
+          want = nil
+        }
+        rows = append(rows, ruleRow{"solid/imports", "import { " + name + " } from '" + entry + "';", want})
+      }
+    }
+  }
+
+  check := func(rule, source string, want []string) {
+    t.Helper()
+    engine, err := newRuleSnapshotEngine(rule, nil)
+    if err != nil {
+      t.Fatal(err)
+    }
+    var got []string
+    for _, finding := range engine.Run([]*shimast.SourceFile{parseTSXFile(t, "/virtual/main.tsx", source)}, nil) {
+      got = append(got, source[finding.Pos:finding.End])
+    }
+    if !reflect.DeepEqual(got, want) {
+      t.Errorf("%s on %q reports %q, want %q", rule, source, got, want)
+    }
+  }
+  for _, row := range rows {
+    if strings.HasPrefix(row.source, "import ") {
+      check(row.rule, row.source, row.want)
+      continue
+    }
+    check(row.rule, "import { createSignal } from 'solid-js'; "+row.source, row.want)
+    check(row.rule, row.source, nil)
+  }
+  // Cutting either specifier out would drop the comment beside it.
+  for _, source := range []string{
+    "import { createEffect, /* c */ render } from 'solid-js';\n",
+    "import { render /* c */ } from 'solid-js';\nimport { hydrate } from 'solid-js/web';\n",
+  } {
+    assertReportOnlySnapshot(t, "solid/imports", source)
+  }
+}
