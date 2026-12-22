@@ -20,7 +20,7 @@ JSDoc comments keep their types as you wrote them. In JavaScript files the compi
 
 ## When a rule fails
 
-A built-in format rule may move text and change commas, semicolons, parentheses and quotes. When a formatted file lacks anything else, such as a comment or a keyword, `ttsc format` leaves that file unchanged, names the rules and the first difference, and exits with code 2. The import and export rules may also reorder and merge declarations, and the JSDoc rule may rename tags. The formatter does not compare files when a plugin adds its own format rules.
+Built-in format rules change only layout, commas, semicolons, parentheses and quotes. The import and export rules also reorder and merge declarations, and the JSDoc rule renames tags. If formatting changes anything else, `ttsc format` leaves the file unchanged, prints the rules and the first difference, and exits with code 2. It skips this check when a plugin adds a format rule.
 
 A format rule that panics is skipped for the rest of that file. `ttsc format` still writes the edits of the other rules, names the file and the rule, and exits with code 2.
 
