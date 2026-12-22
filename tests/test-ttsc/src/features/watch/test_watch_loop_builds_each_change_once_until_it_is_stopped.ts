@@ -524,11 +524,13 @@ function open(argv: string[] = [], checkOnly = false) {
   const errors: string[] = [];
   const sent: Record<string, unknown>[] = [];
   const replies = new EventEmitter();
+  let leaving = false;
   let end!: () => void;
   const ended = new Promise<void>((resolve) => (end = resolve));
   const host = Object.assign(new EventEmitter(), {
     connected: true,
     disconnect: (): void => {
+      if (leaving) errors.push("the channel closed on the stop reply\n");
       host.connected = false;
       end();
     },
@@ -539,7 +541,14 @@ function open(argv: string[] = [], checkOnly = false) {
       done: (error: null) => void,
     ): boolean => {
       sent.push(message);
-      done(null);
+      if (message.type === "ttsc.watch.stopped") {
+        // It has left only once the channel says so.
+        leaving = true;
+        setImmediate(() => {
+          leaving = false;
+          done(null);
+        });
+      } else done(null);
       replies.emit(String(message.id), message);
       return true;
     },
