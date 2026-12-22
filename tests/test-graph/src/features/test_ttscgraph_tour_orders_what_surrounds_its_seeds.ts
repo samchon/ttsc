@@ -115,11 +115,12 @@ export function test_ttscgraph_tour_orders_what_surrounds_its_seeds(): void {
       counts: [10, 0, 14],
       truncated: true,
     },
-    { label: "eight tests", scene: tested(4), counts: [3, 8, 12] },
+    // The calls of two tests are nearby too, and an answer cites a call once.
+    { label: "eight tests", scene: tested(4), counts: [3, 8, 10] },
     {
       label: "ten tests",
       scene: tested(5),
-      counts: [3, 8, 14],
+      counts: [3, 8, 12],
       truncated: true,
     },
   ]) {
