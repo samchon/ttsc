@@ -2,6 +2,7 @@ package driver_test
 
 import (
   "context"
+  "path/filepath"
   "sync/atomic"
   "testing"
 
@@ -21,7 +22,8 @@ import (
 //     distinct checker across source files.
 //  2. Load with tsconfig noEmit:true under TTSC_BATCH=1 and assert >1 checker,
 //     and with explicit Checkers:2 assert exactly 2 checkers.
-//  3. Load under TTSC_BATCH=1 with SingleThreaded:true and assert 1 checker.
+//  3. Load under TTSC_BATCH=1 with SingleThreaded:true and assert 1 checker and
+//     a declaration digest, which a pooled Program refuses.
 //  4. Load under TTSC_BATCH=1 with emit enabled (both default tsconfig and
 //     ForceEmit overriding tsconfig noEmit:true) and assert 1 checker.
 //  5. Load via driver.NewSession under TTSC_BATCH=1 with ForceNoEmit and assert
@@ -83,7 +85,7 @@ func TestDriverBatchNoEmitUsesCheckerPoolAndPinsAllOtherLoads(t *testing.T) {
 
   t.Run("batch ForceNoEmit with SingleThreaded stays single-checker", func(t *testing.T) {
     t.Setenv(shimcompiler.BatchEnv, "1")
-    prog, diags, err := driver.LoadProgram(emitRoot, "tsconfig.json", driver.LoadProgramOptions{
+    prog, diags, err := driver.LoadProgram(noEmitRoot, "tsconfig.json", driver.LoadProgramOptions{
       ForceNoEmit:    true,
       SingleThreaded: true,
       Checkers:       4,
@@ -95,6 +97,10 @@ func TestDriverBatchNoEmitUsesCheckerPoolAndPinsAllOtherLoads(t *testing.T) {
 
     if count := liveCheckerPoolSize(prog.TSProgram); count != 1 {
       t.Fatalf("SingleThreaded checker pool size = %d, want 1", count)
+    }
+    // A pooled Program refuses this read, and one checker is no pool.
+    if digest, err := prog.DeclarationShapeDigest(prog.SourceFile(filepath.Join(noEmitRoot, "src", "a.ts"))); err != nil || digest == "" {
+      t.Fatalf("SingleThreaded declaration digest = %q, %v", digest, err)
     }
   })
 

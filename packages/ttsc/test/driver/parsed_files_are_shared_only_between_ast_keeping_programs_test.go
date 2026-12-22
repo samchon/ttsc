@@ -37,6 +37,8 @@ func (sharedFilesCheckingProbe) CheckProgram(*driver.Program, driver.PluginConte
 //  2. Load the second project again with a ProgramPlugin linked and a clean
 //     donor; require it to parse its own copy.
 //  3. Borrow the clean tree for a declared read-only check and reject apply.
+//     Borrow nothing for a check that may mutate or from a donor whose trees
+//     may be rewritten, and let that load apply.
 //  4. Load the second project with ReadOnly under each plugin; require it to
 //     share the tree, run only a declared read-only check and refuse to apply.
 //  5. Load a third project without a plugin over the cache; require it
@@ -90,6 +92,25 @@ func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
   }
   if err := checked.ApplyLinkedPlugins(); err == nil {
     t.Fatal("the read-only borrower accepted mutating hooks")
+  }
+
+  for _, c := range []struct {
+    name      string
+    donor     *driver.Program
+    checkOnly bool
+    plugins   []any
+  }{
+    {"a check that may rewrite its trees", beta, true, []any{sharedFilesMutatingProbe{}}},
+    {"a donor whose trees may be rewritten", mutating, true, []any{sharedFilesCheckingProbe{}}},
+    {"such a donor for a load without plugins", mutating, false, nil},
+  } {
+    kept := load("beta", c.donor, c.checkOnly, c.plugins...)
+    if sourceFile(t, kept, alphaSource) == sourceFile(t, c.donor, alphaSource) {
+      t.Errorf("%s: the load took the donor's tree", c.name)
+    }
+    if err := kept.ApplyLinkedPlugins(); err != nil {
+      t.Errorf("%s: a load that borrowed nothing refused its plugins: %v", c.name, err)
+    }
   }
 
   for _, c := range []struct {
