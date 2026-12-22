@@ -84,8 +84,7 @@ var residentSources = map[string][]string{
 //     cannot be written, an option, a wrong option, nothing.
 //  2. Before each compile copy the disk and run upstream's own command on the
 //     copy. Require one status, one output, one file list and equal files, but
-//     for signatures that build information lacks of files without a written
-//     declaration.
+//     for what ResidentCompilation says its build information has otherwise.
 //  3. For the steps in place require how many files were parsed and checked.
 //  4. Take further steps at random over the same files.
 //  5. Repeat under each kind of build: emitting, checking only, incremental with
@@ -115,6 +114,9 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
     {name: "syntax", edits: map[string]int{"src/value.ts": 3}, parsed: 1, checked: -1},
     {name: "repaired", edits: map[string]int{"src/value.ts": 0}, parsed: 1, checked: -1},
     {name: "two files", edits: map[string]int{"src/value.ts": 1, "src/other.ts": 2}, parsed: 2, checked: 2},
+    // The declaration stays, so only tsc lists the importers for a check.
+    {name: "syntax alone", edits: map[string]int{"src/value.ts": 3}, parsed: 1, checked: -1},
+    {name: "syntax repaired", edits: map[string]int{"src/value.ts": 1}, parsed: 1, checked: -1},
     {name: "import", edits: map[string]int{"src/reader.ts": 1, "src/other.ts": 0}, loaded: true, parsed: 2, checked: -1},
     {name: "global", edits: map[string]int{"src/globals.d.ts": 1}, parsed: 1, checked: -1},
     {name: "created", edits: map[string]int{"src/added.ts": 1}, loaded: true, parsed: 1, checked: 1},
@@ -555,7 +557,7 @@ func (p *residentProject) compile(name string, change ResidentChange) ResidentCo
     want := disk.files[file].text
     own, ok := p.disk.files[file]
     if ok && strings.HasSuffix(file, ".tsbuildinfo") && own.text != want {
-      own.text, want = withoutUnwrittenSignatures(p.t, own.text, want)
+      own.text, want = withoutStatedDifferences(p.t, own.text, want)
     }
     if !ok || own.text != want {
       p.t.Errorf("%s: %s exists=%v\nresident=%q\ntsc=%q", name, file, ok, own.text, want)
@@ -567,10 +569,13 @@ func (p *residentProject) compile(name string, change ResidentChange) ResidentCo
   return result
 }
 
-// withoutUnwrittenSignatures takes out of both build informations the signatures
-// of files without a written declaration, which the resident compile need not
-// record. Everything else stays compared.
-func withoutUnwrittenSignatures(t *testing.T, own, tsc string) (string, string) {
+// withoutStatedDifferences takes out of both build informations what
+// ResidentCompilation says it records otherwise than tsc: the signatures of
+// files without a written declaration and, in a project that writes none, the
+// results of files that tsc still has to check or whose diagnostics it keeps
+// although they have to be found again. Everything else stays compared, above
+// all a result that the resident compile claims against a diagnostic of tsc.
+func withoutStatedDifferences(t *testing.T, own, tsc string) (string, string) {
   t.Helper()
   decode := func(text string) (document map[string]any, infos []any) {
     if err := json.Unmarshal([]byte(text), &document); err != nil {
@@ -601,6 +606,39 @@ func withoutUnwrittenSignatures(t *testing.T, own, tsc string) (string, string) 
     if !declares || refused[index+1] {
       delete(ourInfos[index].(map[string]any), "signature")
       delete(theirInfos[index].(map[string]any), "signature")
+    }
+  }
+  if !declares {
+    const results = "semanticDiagnosticsPerFile"
+    // A file is listed by its number alone while it waits for a check, and with
+    // its diagnostics after one that found some.
+    list := func(document map[string]any) (entries []any, waits map[any]bool) {
+      entries, _ = document[results].([]any)
+      waits = map[any]bool{}
+      for _, entry := range entries {
+        if pair, ok := entry.([]any); ok {
+          waits[pair[0]] = false
+        } else {
+          waits[entry] = true
+        }
+      }
+      return entries, waits
+    }
+    ourEntries, ourWaits := list(ours)
+    theirEntries, theirWaits := list(theirs)
+    unproven := func(entry any) bool {
+      if pair, ok := entry.([]any); ok {
+        entry = pair[0]
+      }
+      waits, listed := theirWaits[entry]
+      return listed && (waits || ourWaits[entry])
+    }
+    ours[results] = slices.DeleteFunc(slices.Clone(ourEntries), unproven)
+    theirs[results] = slices.DeleteFunc(slices.Clone(theirEntries), unproven)
+    for _, document := range []map[string]any{ours, theirs} {
+      if len(document[results].([]any)) == 0 {
+        delete(document, results)
+      }
     }
   }
   encode := func(document map[string]any) string {

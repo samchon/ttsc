@@ -11,14 +11,14 @@ import { readJsoncFile } from "../../../../../packages/ttsc/src/compiler/interna
  * derived source root, and ignores a file the compiler would not select.
  *
  * Recording every directory name rebuilt a project when a note was added beside
- * a source (samchon/ttsc#2154). Reading the project's own options alone missed a
- * JavaScript root under an inherited `allowJs` (samchon/ttsc#2460).
+ * a source (samchon/ttsc#2154). Reading the project's own options alone missed
+ * a JavaScript root under an inherited `allowJs` (samchon/ttsc#2460).
  *
  * 1. Filter one listing under each owner and value of the options that decide:
  *    TypeScript names always stay, a restated option keeps every name.
  * 2. Add that markdown file under a project with no rootDir, then a source in a
- *    folder below whose name begins with two dots, and assert the derived source
- *    root is unchanged.
+ *    folder below whose name begins with two dots, and assert the derived
+ *    source root is unchanged.
  * 3. Add a TypeScript file in a new directory and assert the root moves.
  *
  * @evidence contracts/testing.md#behavioral-verification The production filter and root walk read a real temporary project.
@@ -121,7 +121,14 @@ export function test_compiler_root_names_skip_unmatched_files(): void {
       path.join(root, "src", "..shared", "inner.ts"),
       "export const inner = 1;\n",
     );
-    assert.equal(sourceRoot([config]), before);
+    // No wildcard enters a hidden folder, so the pattern names it.
+    const hidden = "src/..shared/*";
+    for (const include of [["src", hidden], [hidden, "src"]]) {
+      fs.writeFileSync(config, JSON.stringify({ include }));
+      assert.equal(sourceRoot([config]), before, include.join());
+    }
+    fs.writeFileSync(config, JSON.stringify({ include: [hidden] }));
+    assert.equal(sourceRoot([config]), path.join(root, "src", "..shared"));
     fs.mkdirSync(path.join(root, "other"), { recursive: true });
     fs.writeFileSync(
       path.join(root, "other", "extra.ts"),

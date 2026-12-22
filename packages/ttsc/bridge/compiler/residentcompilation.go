@@ -113,13 +113,18 @@ type ResidentCompilationResult struct {
 // Only affected files are written then, as with `tsc --watch`: an output that
 // somebody else deleted returns with the next change of its source.
 //
-// Build information has the content tsc gives it, with two exceptions:
+// Build information has the content tsc gives it, with three exceptions:
 //
 //   - A file can lack the declaration signature tsc records. The state withdraws
 //     every signature after a change of options or of the global scope, and
 //     computes one only for a comparison. Writing the declaration records it
 //     again, so only a file that writes none stays without. The next build then
 //     compares more, never less.
+//   - In a project that writes no declarations, tsc can list more files for a
+//     check while another file has a syntax error. It has no declaration to
+//     compare that file with, so it lists every importer. The state here knows
+//     that the declaration stayed and keeps their results. The next change of
+//     the broken file marks its importers in both.
 //   - tsc can repeat a diagnostic from build information that the edit outdated,
 //     in its report too. It compares declarations as text, so it keeps the
 //     results of the importers of a barrel whose target was deleted, and a place

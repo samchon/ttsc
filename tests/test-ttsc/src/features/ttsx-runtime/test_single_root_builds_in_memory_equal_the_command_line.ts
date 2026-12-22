@@ -17,8 +17,8 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  * output written into the user's tree or a session left open showed on no unit
  * run (samchon/ttsc#2350).
  *
- * 1. Build a checked script and read the session's requests, the outputs and
- *    their recorded sources.
+ * 1. Build a checked script and read the session's requests, the outputs and their
+ *    recorded sources.
  * 2. Report each group of diagnostics, in both lanes.
  * 3. Offer every input this route cannot carry.
  *
@@ -135,10 +135,13 @@ export function test_single_root_builds_in_memory_equal_the_command_line(): void
     { [script]: [source], [unnamed]: [], [gone]: [] },
   );
   assert.deepEqual(Object.keys(built.emittedSourceProofFailures!).sort(), [
-    gone,
     unnamed,
+    gone,
   ]);
-  assert.match(built.emittedSourceProofFailures![unnamed]!, /reported no source/);
+  assert.match(
+    built.emittedSourceProofFailures![unnamed]!,
+    /reported no source/,
+  );
   assert.match(built.emittedSourceProofFailures![gone]!, /no longer resolves/);
   assert.equal(fs.readFileSync(script, "utf8"), "exports.tool = 1;\n");
   assert.equal(fs.readFileSync(`${script}.map`, "utf8"), "{}");
@@ -255,7 +258,11 @@ export function test_single_root_builds_in_memory_equal_the_command_line(): void
     ["a missing compiler", { binary: at("absent") }, 0],
     ["a native plugin", { plugins: [{ transform: "./plugin.cjs" }] }, 0],
     ["a terminal flag", { passthrough: ["--init"] }, 0],
-    ["a trace the compiler writes", { passthrough: ["--generateTrace", "t"] }, 0],
+    [
+      "a trace the compiler writes",
+      { passthrough: ["--generateTrace", "t"] },
+      0,
+    ],
     ["an argument the compiler refuses", { passthrough: ["--strict"] }, 1],
   ] as const) {
     const refused = build(

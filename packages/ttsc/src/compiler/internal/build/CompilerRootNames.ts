@@ -40,8 +40,9 @@ export namespace CompilerRootNames {
    * WARNING (samchon/ttsc#2460): the options are the inherited ones. A base
    * config that sets `allowJs`, or `checkJs` without it, makes a new JavaScript
    * file a root, and a listing without its name let a stored build answer for a
-   * file nobody checked. A JSON file is a root when an `include` pattern ends in
-   * `.json`, which a module resolution can allow without `resolveJsonModule`.
+   * file nobody checked. A JSON file is a root when an `include` pattern ends
+   * in `.json`, which a module resolution can allow without
+   * `resolveJsonModule`.
    *
    * @param configPaths The project's config chain, base configs first.
    * @param compilerArgs The compiler arguments the project is compiled with.
