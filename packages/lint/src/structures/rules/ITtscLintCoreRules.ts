@@ -81,6 +81,11 @@ export interface ITtscLintCoreRules {
    * Reject identifier declarations that aren't camelCase or PascalCase —
    * snake_case bindings are flagged.
    *
+   * It checks variables, parameters, functions, classes and their members,
+   * imports and caught errors. Names without a lower-case letter, such as
+   * `MAX_VALUE`, pass. Object keys, assignments, labels, references and the
+   * parameters of types are not checked.
+   *
    * @reference https://eslint.org/docs/latest/rules/camelcase
    */
   camelcase?: TtscLintRuleSetting;
@@ -181,6 +186,10 @@ export interface ITtscLintCoreRules {
 
   /**
    * Reject identifier names shorter than two characters.
+   *
+   * It checks variables, parameters, functions, classes and their members,
+   * renamed imports and caught errors. Object keys, assignments, references and
+   * the parameters of types are not checked.
    *
    * @reference https://eslint.org/docs/latest/rules/id-length
    */
@@ -669,8 +678,9 @@ export interface ITtscLintCoreRules {
   "no-inner-declarations"?: TtscLintCoreNoInnerDeclarationsRuleSetting;
 
   /**
-   * Reject `this` references outside any function-like, class method, or
-   * class-static-block context.
+   * Reject `this` references outside any function-like, class method, class
+   * field, or class-static-block context. A computed member name and a
+   * decorator belong to the code around the class.
    *
    * @reference https://eslint.org/docs/latest/rules/no-invalid-this
    */
@@ -1413,6 +1423,9 @@ export interface ITtscLintCoreRules {
 
   /**
    * Reject object-literal property keys that aren't alphabetically sorted.
+   *
+   * A spread starts a new order. A computed key takes part when it is a literal
+   * and is skipped otherwise.
    *
    * @reference https://eslint.org/docs/latest/rules/sort-keys
    */

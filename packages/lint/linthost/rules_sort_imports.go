@@ -5,9 +5,8 @@
 // first specifier that breaks the sort.
 //
 // The local binding name is the sort key. For `import { a as z } from "x"`
-// the rule reads `z`, mirroring ESLint's `memberSyntaxSortOrder` group
-// behavior (and `ignoreCase` is intentionally not implemented; the
-// conservative baseline is byte-order ASCII sort).
+// the rule reads `z`, as ESLint does. Names compare by UTF-16 code unit, with
+// capitals before lower case; there is no `ignoreCase`.
 //
 // Specifiers with no usable identifier (defensive: malformed parse)
 // short-circuit the check for that declaration; the rule emits a single
@@ -56,7 +55,7 @@ func (sortImports) Check(ctx *Context, node *shimast.Node) {
     if name == "" {
       return
     }
-    if i > 0 && name < previous {
+    if i > 0 && regexUTF16Less(name, previous) {
       ctx.Report(spec, "Member '"+name+"' of the import declaration should be sorted alphabetically.")
       return
     }

@@ -1,75 +1,45 @@
-// idLength reports declaration names shorter than the default minimum
-// of two characters. Single-letter bindings (`a`, `x`, `t`) are
-// notoriously hard to grep, fold poorly into call-site documentation,
-// and frequently collide with the convention of using single letters
-// only for true free variables.
-// https://eslint.org/docs/latest/rules/id-length
+// idLength reports declared names shorter than two characters.
 //
-// Conservative baseline: only the four declaration kinds the ESLint
-// rule documents as in-scope are inspected — variable, function,
-// class, and parameter declarations. Each name is read through the
-// shared `identifierText` helper so destructuring patterns and
-// computed property names contribute zero findings.
+// Unlike ESLint it leaves object keys, assignments and references alone.
+// https://eslint.org/docs/latest/rules/id-length
 package linthost
 
 import (
   "strconv"
+  "unicode"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// idLengthMinimum is the default minimum identifier length. ESLint
-// uses 2; mirroring it keeps the rule's default behavior aligned with
-// upstream and lets the existing fixture annotations remain stable.
+// idLengthMinimum is the default minimum of ESLint.
 const idLengthMinimum = 2
 
 type idLength struct{}
 
-func (idLength) Name() string { return "id-length" }
-func (idLength) Visits() []shimast.Kind {
-  return []shimast.Kind{
-    shimast.KindVariableDeclaration,
-    shimast.KindParameter,
-    shimast.KindFunctionDeclaration,
-    shimast.KindClassDeclaration,
+func (idLength) Name() string           { return "id-length" }
+func (idLength) Visits() []shimast.Kind { return declaredNameKinds }
+func (idLength) Check(ctx *Context, node *shimast.Node) {
+  if node.Kind == shimast.KindImportSpecifier && node.AsImportSpecifier().PropertyName == nil {
+    // The other module chose this name.
+    return
+  }
+  for _, name := range declaredNamesOf(node) {
+    if length := idLengthOf(declaredNameText(name)); length > 0 && length < idLengthMinimum {
+      ctx.Report(name, "Identifier name '"+name.Text()+"' is too short (< "+strconv.Itoa(idLengthMinimum)+").")
+    }
   }
 }
-func (idLength) Check(ctx *Context, node *shimast.Node) {
-  var nameNode *shimast.Node
-  switch node.Kind {
-  case shimast.KindVariableDeclaration:
-    decl := node.AsVariableDeclaration()
-    if decl == nil {
-      return
+
+// idLengthOf counts the characters a reader sees. Marks and joiners belong to
+// the character before them.
+func idLengthOf(name string) int {
+  length := 0
+  for _, char := range name {
+    if !unicode.Is(unicode.M, char) && char != '\u200c' && char != '\u200d' {
+      length++
     }
-    nameNode = decl.Name()
-  case shimast.KindParameter:
-    decl := node.AsParameterDeclaration()
-    if decl == nil {
-      return
-    }
-    nameNode = decl.Name()
-  case shimast.KindFunctionDeclaration:
-    decl := node.AsFunctionDeclaration()
-    if decl == nil {
-      return
-    }
-    nameNode = decl.Name()
-  case shimast.KindClassDeclaration:
-    decl := node.AsClassDeclaration()
-    if decl == nil {
-      return
-    }
-    nameNode = decl.Name()
   }
-  name := identifierText(nameNode)
-  if name == "" {
-    return
-  }
-  if len([]rune(name)) >= idLengthMinimum {
-    return
-  }
-  ctx.Report(nameNode, "Identifier name '"+name+"' is too short (< "+strconv.Itoa(idLengthMinimum)+").")
+  return length
 }
 
 func init() {

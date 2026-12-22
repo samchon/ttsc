@@ -279,7 +279,7 @@ Source: [ESLint core rules](https://eslint.org/docs/latest/rules/).
 - [`no-implicit-coercion`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-implicit-coercion.ts): prefer named conversions to `!!x`, `+x`, and empty-string concatenation; authors check BigInt acceptance and primitive hints.
 - [`no-import-assign`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-import-assign.ts): resolves imported bindings through the checker and rejects assignments, destructuring and loop writes, plus direct namespace mutations such as `ns.x = ...` and `Object.assign(ns, value)`.
 - [`no-inner-declarations`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-inner-declarations.ts): rejects block functions with legacy sloppy semantics; `"both"` also checks nested `var` declarations.
-- [`no-invalid-this`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-invalid-this.ts): reject `this` references outside any function-like, class method, or class-static-block context.
+- [`no-invalid-this`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-invalid-this.ts): reject `this` references outside any function-like, class method, class field, or class-static-block context.
 - [`no-irregular-whitespace`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-irregular-whitespace.ts): rejects irregular whitespace.
 - [`no-iterator`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-iterator.ts): rejects `__iterator__`.
 - [`no-labels`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-labels.ts): rejects labels.
@@ -289,7 +289,7 @@ Source: [ESLint core rules](https://eslint.org/docs/latest/rules/).
 - [`no-loss-of-precision`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-loss-of-precision.ts): rejects number literals that lose precision.
 - [`no-magic-numbers`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-magic-numbers.ts): reject inline numeric literals that no `const`, property, or enum member names. `0`, `1`, `-1`, array indices, and the radix of `parseInt` are exempt.
 - [`no-misleading-character-class`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-misleading-character-class.ts): rejects misleading regex character classes.
-- [`no-mixed-operators`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-mixed-operators.ts): reject mixing operators of different precedence families in the same expression without explicit parentheses around the inner sub-expression.
+- [`no-mixed-operators`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-mixed-operators.ts): reject mixing different operators from one precedence group (e.g. `a && b || c`, `a + b * c`) without parentheses.
 - [`no-multi-assign`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-multi-assign.ts): rejects chained assignments.
 - [`no-multi-str`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-multi-str.ts): rejects multiline string escapes.
 - [`no-negated-condition`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-negated-condition.ts): rejects negated conditions with an `else`.

@@ -32,7 +32,14 @@ func (noInvalidThis) Check(ctx *Context, node *shimast.Node) {
 // because they capture `this` from the surrounding scope; the walk only
 // stops on a real binding site or at the SourceFile root.
 func hasThisBindingAncestor(node *shimast.Node) bool {
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
+  for child, cur := node, node.Parent; cur != nil; child, cur = cur, cur.Parent {
+    if child.Kind == shimast.KindComputedPropertyName || child.Kind == shimast.KindDecorator {
+      // These run before their member exists, with the `this` around it.
+      if cur.Kind == shimast.KindParameter && cur.Parent != nil {
+        cur = cur.Parent
+      }
+      continue
+    }
     switch cur.Kind {
     case shimast.KindFunctionDeclaration,
       shimast.KindFunctionExpression,

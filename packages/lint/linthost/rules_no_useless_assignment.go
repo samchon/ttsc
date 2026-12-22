@@ -8,10 +8,8 @@
 // ExpressionStatement / ExpressionStatement pair is inspected, and only
 // when both left-hand sides are bare identifiers with the same name. A right
 // side that calls or waits counts as a read unless the variable stays inside the
-// function. A
-// real dead-store analysis would track reads across branches and inside
-// the right-hand expression; the simpler textual match catches the
-// common copy-paste case without needing full control-flow.
+// function. A real dead-store analysis would track reads across branches; the
+// adjacent pair catches the common copy-paste case without control flow.
 package linthost
 
 import (
@@ -22,17 +20,16 @@ type noUselessAssignment struct{}
 
 func (noUselessAssignment) Name() string { return "no-useless-assignment" }
 func (noUselessAssignment) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindBlock}
+  return []shimast.Kind{
+    shimast.KindSourceFile,
+    shimast.KindBlock,
+    shimast.KindModuleBlock,
+    shimast.KindCaseClause,
+    shimast.KindDefaultClause,
+  }
 }
 func (noUselessAssignment) Check(ctx *Context, node *shimast.Node) {
-  block := node.AsBlock()
-  if block == nil || block.Statements == nil {
-    return
-  }
-  stmts := block.Statements.Nodes
-  if len(stmts) < 2 {
-    return
-  }
+  stmts := node.Statements()
   for i := 0; i+1 < len(stmts); i++ {
     firstName, firstAssign := plainAssignmentTarget(stmts[i])
     if firstName == "" {
@@ -104,7 +101,7 @@ func assignmentRhsReadsIdent(stmt *shimast.Node, name string) bool {
     if found || n == nil {
       return
     }
-    if n.Kind == shimast.KindIdentifier && identifierText(n) == name {
+    if identifierText(n) == name && isValueReferenceIdentifier(n) {
       found = true
       return
     }
@@ -147,7 +144,7 @@ func otherCodeMayRead(stmt *shimast.Node, name string) bool {
   }
   local, captured := false, false
   walkDescendants(function, func(node *shimast.Node) {
-    if captured || identifierText(node) != name {
+    if captured || identifierText(node) != name || !isValueReferenceIdentifier(node) {
       return
     }
     owner := node.Parent
