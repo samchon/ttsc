@@ -92,8 +92,9 @@ func TestSwaggerFollowsTheFilesADocumentRefersTo(t *testing.T) {
 
   refused = true
   g.write("api/main.yaml", "paths: { /orders: { $ref: orders.yaml }, /item: { $ref: '"+remote+"' } }\n")
+  // The cold Check with which cycle compares the findings asks again as well.
   for range 2 {
-    expect("a served document without the path item", "no path item", 1, 1)
+    expect("a served document without the path item", "no path item", 1, 2)
   }
   refused = false
   expect("the served document repaired", "", 1, 1)
