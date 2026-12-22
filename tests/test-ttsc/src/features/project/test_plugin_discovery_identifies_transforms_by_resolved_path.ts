@@ -17,10 +17,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Discover two dependencies whose markers both spell `./plugin.cjs`.
  * 2. Configure one of the files through its package path and discover again.
+ * 3. Let several markers name one package, from the project's root and from a
+ *    nested project that holds its own copy.
  *
  * @evidence contracts/testing.md#behavioral-verification The real config reader feeds ProjectPluginEntries.resolvePluginEntries over authored manifests, and the returned entries are compared whole.
  * @evidence contracts/testing.md#independent-expectations Each authored marker declares its own option, and Node resolution places each `./plugin.cjs` under its own package; a configured package path to `plugin-b/plugin.cjs` names that same file.
- * @evidence contracts/testing.md#distinguishing-cases Identical relative spellings with distinct files are both kept, while different spellings of one file collapse to the configured entry. Deduplication by raw spelling fails the first case, and no deduplication fails the second.
+ * @evidence contracts/testing.md#distinguishing-cases Identical relative spellings with distinct files are both kept, while different spellings of one file collapse to the configured entry. Deduplication by raw spelling fails the first case, and no deduplication fails the second. One bare name stands for one plugin even where two copies are installed; a dependency that is absent, or whose manifest holds no marker, adds nothing.
  * @evidence contracts/testing.md#execution-ownership Unit test: discovery reads temporary manifests in this process and evaluates no descriptor; each descriptor throws if loaded. Descriptor loading and native emit belong to the plugin loader units and the installed build boundaries.
  */
 export function test_plugin_discovery_identifies_transforms_by_resolved_path(): void {
@@ -79,6 +81,58 @@ export function test_plugin_discovery_identifies_transforms_by_resolved_path(): 
         config: { transform: "./plugin.cjs", mark: "a" },
       },
     ]);
+
+    // Bare names belong to the project, and each file is one plugin.
+    const app = path.join(root, "app");
+    const install = (directory: string, name: string, manifest: object) => {
+      const location = path.join(directory, "node_modules", name);
+      fs.mkdirSync(location, { recursive: true });
+      fs.writeFileSync(
+        path.join(location, "package.json"),
+        JSON.stringify({ name, main: "main.cjs", ...manifest }),
+      );
+      fs.writeFileSync(path.join(location, "main.cjs"), "throw 0;\n");
+    };
+    const marker = (transform: string) => ({ ttsc: { plugin: { transform } } });
+    install(root, "shared", {});
+    install(app, "shared", {});
+    install(root, "first", marker("shared"));
+    install(root, "second", marker("shared"));
+    install(root, "third", marker("../shared/main.cjs"));
+    install(root, "textual", { ttsc: "no marker" });
+    install(root, "unmarked", { ttsc: {} });
+    fs.writeFileSync(
+      path.join(root, "package.json"),
+      JSON.stringify({
+        dependencies: {
+          absent: "1.0.0",
+          first: "1.0.0",
+          second: "1.0.0",
+          textual: "1.0.0",
+        },
+        devDependencies: { third: "1.0.0", unmarked: "1.0.0" },
+      }),
+    );
+    const shared = { transform: "shared" };
+    assert.deepEqual(discover([]), [{ baseDir: root, config: shared }]);
+    const nested = path.join(app, "tsconfig.json");
+    fs.writeFileSync(
+      nested,
+      JSON.stringify({ compilerOptions: { plugins: [shared] } }),
+    );
+    assert.deepEqual(
+      ProjectPluginEntries.resolvePluginEntries(
+        readProjectConfig({ tsconfig: nested }),
+      ),
+      [
+        { baseDir: app, config: shared },
+        // A path to another copy is another file, unlike the same bare name.
+        {
+          baseDir: path.join(root, "node_modules", "third"),
+          config: { transform: "../shared/main.cjs" },
+        },
+      ],
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

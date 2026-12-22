@@ -17,11 +17,12 @@ import { HostInputMetadataSignatures } from "../../../../../packages/ttsc/src/pl
  * 2. Create one of the missing branches and run a fresh `observeAll` batch; assert
  *    the created path's signature changes from the missing-ancestor form.
  * 3. Point a symlink at a missing target and verify `observeAll` returns
- *    `undefined` rather than fabricating a cache proof.
+ *    `undefined` rather than fabricating a cache proof. Answer other metadata
+ *    errors and link targets from authored readings.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls HostInputMetadataSignatures.observeAll and createBatch over real temporary directories, files and symlinks with counting stat callbacks, checking exact syscall deduplication, nearest-ancestor binding and broken-link refusal.
  * @evidence contracts/testing.md#independent-expectations Exact visited-path sets, relative missing-tail prefixes and real filesystem creation/link states define expected outputs independently of implementation internals.
- * @evidence contracts/testing.md#distinguishing-cases Shared missing ancestors and duplicate inputs inside one batch contrast with fresh post-mutation batches and broken symbolic links returning undefined.
+ * @evidence contracts/testing.md#distinguishing-cases Shared missing ancestors and duplicate inputs inside one batch contrast with fresh post-mutation batches and broken symbolic links returning undefined; an absent path against a refused one, and one link before two targets.
  * @evidence contracts/testing.md#execution-ownership Discovered unit calls the maintained helper directly over an owned temporary directory removed in finally; no compiler, Go process or host runs.
  */
 export function test_host_input_metadata_signatures_deduplicate_ancestors_within_batch(): void {
@@ -100,6 +101,51 @@ export function test_host_input_metadata_signatures_deduplicate_ancestors_within
       second[missingB]!.startsWith(`${path.relative(missingDir, missingB)}:`),
       "still-missing sibling must now anchor at the newly created node_modules ancestor",
     );
+
+    // Only a proven absence reaches the ancestor; any other error decides.
+    const refusing = (code: string) =>
+      HostInputMetadataSignatures.observeAll([missingB], {
+        lstatSync: ((target: fs.PathLike) => {
+          if (path.resolve(String(target)) === missingB)
+            throw Object.assign(new Error(code), { code });
+          return fs.lstatSync(target, { bigint: true });
+        }) as typeof fs.lstatSync,
+      });
+    for (const code of ["ENOENT", "ENOTDIR"])
+      assert.equal(refusing(code)?.[missingB], second[missingB], code);
+    assert.equal(refusing("EACCES"), undefined);
+    assert.equal(
+      HostInputMetadataSignatures.observeAll([present], {
+        lstatSync: (() => {
+          throw Object.assign(new Error("gone"), { code: "ENOENT" });
+        }) as unknown as typeof fs.lstatSync,
+      }),
+      undefined,
+      "a path without any existing ancestor has no signature",
+    );
+
+    // A link carries its own metadata and that of what it reaches.
+    const linked = (change: object): string | undefined =>
+      HostInputMetadataSignatures.createBatch({
+        lstatSync: (() => ({
+          ...metadata,
+          isSymbolicLink: () => true,
+        })) as unknown as typeof fs.lstatSync,
+        statSync: (() => ({
+          ...metadata,
+          ...change,
+        })) as unknown as typeof fs.statSync,
+      }).signature(present);
+    const metadata = {
+      ctimeNs: 6n,
+      dev: 1n,
+      ino: 2n,
+      mode: 3n,
+      mtimeNs: 5n,
+      size: 4n,
+    };
+    assert.equal(linked({ ino: 7n }), ":1:2:3:4:5:6:1:7:3:4:5:6");
+    assert.equal(linked({ ctimeNs: 8n }), ":1:2:3:4:5:6:1:2:3:4:5:8");
 
     // Broken symlinks must fail closed as undefined.
     const broken = path.join(root, "broken-link");

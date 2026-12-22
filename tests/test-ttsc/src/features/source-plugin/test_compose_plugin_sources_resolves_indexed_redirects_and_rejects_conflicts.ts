@@ -11,7 +11,7 @@ import type { ITtscPlugin } from "../../../../../packages/ttsc/src/structures/IT
  *
  * @evidence contracts/testing.md#behavioral-verification Invokes composePluginSources directly with original plugin descriptors and entry configs, asserting exact redirected sources, capabilities, non-transitivity and diagnostic errors.
  * @evidence contracts/testing.md#independent-expectations Literal plugin names, transform specifiers, sources and capabilities define expected redirect outcomes and rejection cases independently of internal index structures.
- * @evidence contracts/testing.md#distinguishing-cases Single-aggregate multi-alias matches and one-hop chains contrast with multi-aggregate conflicts, reciprocal cycles, target contributors and invalid composes entries.
+ * @evidence contracts/testing.md#distinguishing-cases Single-aggregate multi-alias matches and one-hop chains contrast with multi-aggregate conflicts, reciprocal cycles, an aggregate listing itself, target contributors, invalid composes entries and a list without aggregates.
  * @evidence contracts/testing.md#execution-ownership Pure in-memory unit invokes composePluginSources without filesystem, compiler or subprocess execution.
  */
 export function test_compose_plugin_sources_resolves_indexed_redirects_and_rejects_conflicts(): void {
@@ -126,4 +126,21 @@ export function test_compose_plugin_sources_resolves_indexed_redirects_and_rejec
     () => composePluginSources([entry("bad")], [invalid]),
     /invalid "composes" target/,
   );
+
+  // 6. An aggregate that lists itself keeps its own source and is no cycle.
+  const own: ITtscPlugin = {
+    name: "own",
+    source: "/src/own",
+    composes: ["own", "pkg-own", "leaf-c"],
+  };
+  const entries = [entry("pkg-own"), entry("pkg-c")];
+  const reflexive = composePluginSources(entries, [own, leafC]);
+  assert.equal(reflexive[0], own);
+  assert.equal(reflexive[1]!.source, "/src/own");
+
+  // 7. Without any aggregate the records return unchanged in a new list.
+  const plain = [leafC];
+  const copied = composePluginSources([entry("pkg-c")], plain);
+  assert.notEqual(copied, plain);
+  assert.equal(copied[0], leafC);
 }
