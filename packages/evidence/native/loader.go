@@ -23,6 +23,8 @@ import (
 type typeScriptLoader struct {
   // physical answers a Program source's link-free path; nil asks the disk.
   physical func(fileName string) (string, bool)
+  // target answers what the Program resolved a specifier to; nil knows nothing.
+  target func(importer string, specifier string) (string, bool)
   // modules records what the loader took from the Program.
   modules           *loadedModules
   inputs            evidenceInputReader
@@ -332,52 +334,85 @@ func (loader *typeScriptLoader) resolveUncached(
   specifier string,
 ) string {
   failure := from + " -> " + specifier
-  if strings.HasPrefix(specifier, "./") || strings.HasPrefix(specifier, "../") {
-    if loader.boundary != nil {
-      if canonical, ok := loader.moduleIdentity(from); ok {
-        from = filepath.ToSlash(resolveProjectPath(loader.ensureIdentityRoot(), canonical))
-      }
-    }
-    base := path.Clean(path.Join(path.Dir(from), specifier))
-    candidates := moduleCandidates(base)
-    normalized := make([]string, 0, len(candidates))
-    for _, candidate := range candidates {
-      module := loader.projectPath(candidate)
-      normalized = append(normalized, module)
-    }
-    // The Program answers first, and not only because it answers without a
-    // syscall. A module under edit has to be read as the editor has it rather
-    // than as the disk last saw it, which is the rule `inventory` states for a
-    // file already named. The candidates never include emitted JavaScript, so
-    // an emit beside its sources cannot win here.
-    for _, candidate := range normalized {
-      if loader.programInventory(candidate) != nil {
-        if !loader.withinBoundary(candidate) {
-          loader.failures[failure] = "the re-export leaves the explicitly configured root"
-          return ""
-        }
-        return candidate
-      }
-    }
-    for _, candidate := range normalized {
-      if loader.existsOnDisk(candidate) {
-        if !loader.withinBoundary(candidate) {
-          loader.failures[failure] = "the re-export leaves the explicitly configured root"
-          return ""
-        }
-        return candidate
-      }
+  relative := isRelativeSpecifier(specifier)
+  named := !relative && !strings.HasPrefix(specifier, "/")
+  resolved := ""
+  if relative {
+    resolved = loader.resolveRelative(from, specifier)
+  } else if named && loader.boundary == nil {
+    // An installed package keeps its own address even if the compiler options
+    // map its name elsewhere, because a package reference publishes that one.
+    resolved = loader.resolvePackage(specifier)
+  }
+  if resolved == "" {
+    resolved = loader.resolveInProgram(from, specifier)
+  }
+  if resolved == "" {
+    if named && loader.boundary != nil {
+      loader.failures[failure] = "a package re-export is outside the explicitly configured root"
     }
     return ""
   }
-  if strings.HasPrefix(specifier, "/") {
+  if !loader.withinBoundary(resolved) {
+    loader.failures[failure] = "the re-export leaves the explicitly configured root"
     return ""
   }
+  return resolved
+}
+
+func (loader *typeScriptLoader) resolveRelative(from string, specifier string) string {
   if loader.boundary != nil {
-    loader.failures[failure] = "a package re-export is outside the explicitly configured root"
+    if canonical, ok := loader.moduleIdentity(from); ok {
+      from = filepath.ToSlash(resolveProjectPath(loader.ensureIdentityRoot(), canonical))
+    }
+  }
+  base := path.Join(path.Dir(from), specifier)
+  candidates := directoryCandidates(base)
+  if !namesDirectory(specifier) {
+    candidates = moduleCandidates(base)
+  }
+  for index, candidate := range candidates {
+    candidates[index] = loader.projectPath(candidate)
+  }
+  // The Program answers first, and not only because it answers without a
+  // syscall. A module under edit has to be read as the editor has it rather
+  // than as the disk last saw it, which is the rule `inventory` states for a
+  // file already named. The candidates never include emitted JavaScript, so
+  // an emit beside its sources cannot win here.
+  for _, candidate := range candidates {
+    if loader.programInventory(candidate) != nil {
+      return candidate
+    }
+  }
+  for _, candidate := range candidates {
+    if loader.existsOnDisk(candidate) {
+      return candidate
+    }
+  }
+  return ""
+}
+
+// resolveInProgram takes the target the compiler gave a specifier that names no
+// file by itself, such as a tsconfig paths alias. Only a module of the Program
+// has such an answer.
+func (loader *typeScriptLoader) resolveInProgram(from string, specifier string) string {
+  if loader.target == nil {
     return ""
   }
-  return loader.resolvePackage(specifier)
+  importer := loader.findProgramInventory(from)
+  if importer == nil || importer.Source == nil {
+    return ""
+  }
+  question := moduleQuestion{importer: string(importer.Source.FileName()), specifier: specifier}
+  target := question.ask(loader.target)
+  loader.modules.answer(question, target)
+  if !isTypeScriptPath(target) {
+    return ""
+  }
+  if module := loader.projectPath(target); loader.exists(module) {
+    return module
+  }
+  return ""
 }
 
 type typeScriptModuleIdentity struct {

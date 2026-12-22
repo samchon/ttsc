@@ -129,6 +129,30 @@ type loadedModules struct {
   // consumed holds the sources whose inventory the loader handed out.
   consumed map[*shimast.SourceFile]artifactAddress
   names    map[string]struct{}
+  // targets holds what the Program answered for a specifier, empty for nothing.
+  targets map[moduleQuestion]string
+}
+
+// moduleQuestion asks what one source of the Program means by a specifier.
+type moduleQuestion struct {
+  importer  string
+  specifier string
+}
+
+func (question moduleQuestion) ask(resolve func(string, string) (string, bool)) string {
+  if resolve != nil {
+    if target, ok := resolve(question.importer, question.specifier); ok {
+      return target
+    }
+  }
+  return ""
+}
+
+func (modules *loadedModules) answer(question moduleQuestion, target string) {
+  if modules.targets == nil {
+    modules.targets = map[moduleQuestion]string{}
+  }
+  modules.targets[question] = target
 }
 
 func (modules *loadedModules) record(inventory *artifactInventory, address artifactAddress) {
@@ -153,6 +177,7 @@ type graphEvaluationProof struct {
   indexed  bool
   consumed map[weak.Pointer[shimast.SourceFile]]artifactAddress
   names    map[string]struct{}
+  targets  map[moduleQuestion]string
 }
 
 var programModulesSeed = maphash.MakeSeed()
@@ -180,12 +205,12 @@ func programModulesFingerprint(sources []*shimast.SourceFile, physical func(stri
   return hash.Sum64()
 }
 
-func newGraphEvaluationProof(trace *rule.ProjectInputTrace, modules *loadedModules, sources []*shimast.SourceFile, physical func(string) (string, bool)) *graphEvaluationProof {
-  proof := &graphEvaluationProof{trace: trace, indexed: modules.indexed, names: modules.names}
+func newGraphEvaluationProof(trace *rule.ProjectInputTrace, modules *loadedModules, ctx *rule.ProjectContext) *graphEvaluationProof {
+  proof := &graphEvaluationProof{trace: trace, indexed: modules.indexed, names: modules.names, targets: modules.targets}
   if !modules.indexed {
     return proof
   }
-  proof.modules = programModulesFingerprint(sources, physical)
+  proof.modules = programModulesFingerprint(ctx.Sources, ctx.PhysicalSource)
   proof.consumed = make(map[weak.Pointer[shimast.SourceFile]]artifactAddress, len(modules.consumed))
   for source, address := range modules.consumed {
     proof.consumed[weak.Make(source)] = address
@@ -195,14 +220,19 @@ func newGraphEvaluationProof(trace *rule.ProjectInputTrace, modules *loadedModul
 
 // stands reports whether the evaluation would consume the same again, and keeps
 // the inventories of the sources it consumed in the project's live generation.
-func (proof *graphEvaluationProof) stands(root string, sources []*shimast.SourceFile, physical func(string) (string, bool), inputs rule.ProjectInputReader) bool {
+func (proof *graphEvaluationProof) stands(root string, ctx *rule.ProjectContext, inputs rule.ProjectInputReader) bool {
   var live []*shimast.SourceFile
   if proof.indexed {
-    if programModulesFingerprint(sources, physical) != proof.modules {
+    if programModulesFingerprint(ctx.Sources, ctx.PhysicalSource) != proof.modules {
       return false
     }
+    for question, target := range proof.targets {
+      if question.ask(ctx.ResolvedModule) != target {
+        return false
+      }
+    }
     if len(proof.consumed) != 0 {
-      for _, source := range sources {
+      for _, source := range ctx.Sources {
         if source == nil {
           continue
         }

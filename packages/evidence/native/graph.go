@@ -166,10 +166,11 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
     swagger,
   )
   evalDiagnostics, proof, hit := graphEvaluations.lookup(root, evalDigest)
-  if !hit || !proof.stands(root, ctx.Sources, ctx.PhysicalSource, inputs.base) {
+  if !hit || !proof.stands(root, ctx, inputs.base) {
     graphEvaluations.count()
     loader := newTypeScriptLoaderWithSources(root, typescript, ctx.Sources, config.inputs)
     loader.physical = ctx.PhysicalSource
+    loader.target = ctx.ResolvedModule
     evalDiagnostics = nil
     trace := inputs.recorded(func() {
       states, stateProblems := materializeClaimStates(
@@ -183,7 +184,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
       evalDiagnostics = append(evalDiagnostics, stateProblems...)
       evalDiagnostics = append(evalDiagnostics, evaluateEvidenceGraph(states, loader)...)
     })
-    proof = newGraphEvaluationProof(trace, loader.modules, ctx.Sources, ctx.PhysicalSource)
+    proof = newGraphEvaluationProof(trace, loader.modules, ctx)
     graphEvaluations.store(root, evalDigest, evalDiagnostics, proof)
   }
   cycle.Dependencies.modules = &loadedModules{indexed: proof.indexed, names: proof.names}

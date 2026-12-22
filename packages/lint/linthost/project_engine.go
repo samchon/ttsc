@@ -239,6 +239,7 @@ func (e *Engine) evaluateProjectCycle(evaluation *projectEvaluation) *projectCyc
     if evaluation.physical != nil {
       context.PhysicalSource = physicalSources(sources, linked)
     }
+    context.ResolvedModule = evaluation.modules
     if evaluation.reader != nil {
       context.Inputs = evaluation.reader
       if !adapter.readsThroughInputs() {

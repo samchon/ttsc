@@ -135,6 +135,7 @@ func moduleCandidates(base string) []string {
   }
   substitutions := map[string][]string{
     ".js":  {".ts", ".tsx", ".d.ts"},
+    ".jsx": {".tsx", ".ts", ".d.ts"},
     ".mjs": {".mts", ".d.mts"},
     ".cjs": {".cts", ".d.cts"},
   }
@@ -150,10 +151,30 @@ func moduleCandidates(base string) []string {
   for _, extension := range typeScriptModuleExtensions {
     candidates = append(candidates, base+extension)
   }
+  return append(candidates, directoryCandidates(base)...)
+}
+
+// directoryCandidates lists the files that answer for a directory.
+func directoryCandidates(directory string) []string {
+  candidates := make([]string, 0, len(typeScriptModuleExtensions))
   for _, extension := range typeScriptModuleExtensions {
-    candidates = append(candidates, path.Join(base, "index"+extension))
+    candidates = append(candidates, path.Join(directory, "index"+extension))
   }
   return candidates
+}
+
+// isRelativeSpecifier reports whether a specifier starts at the module that
+// writes it. A bare `.` or `..` does, although no slash follows.
+func isRelativeSpecifier(specifier string) bool {
+  first, _, _ := strings.Cut(specifier, "/")
+  return first == "." || first == ".."
+}
+
+// namesDirectory reports whether a relative specifier can only mean a
+// directory: `..`, `./` and `./nested/` never name the file beside it.
+func namesDirectory(specifier string) bool {
+  last := specifier[strings.LastIndex(specifier, "/")+1:]
+  return last == "" || last == "." || last == ".."
 }
 
 // splitPackageSpecifier separates a package name from a deep-import subpath,

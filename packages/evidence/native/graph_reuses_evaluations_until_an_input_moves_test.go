@@ -32,6 +32,19 @@ type residentGraph struct {
   host rule.ProjectInputReader
   // unresolved leaves the host without physical paths.
   unresolved bool
+  // modules maps a specifier to the file the Program resolved it to.
+  modules map[string]string
+}
+
+// resolved answers ProjectContext.ResolvedModule for the sources.
+func (g *residentGraph) resolved(importer, specifier string) (string, bool) {
+  target, ok := g.modules[specifier]
+  for _, source := range g.sources {
+    if string(source.FileName()) == importer {
+      return filepath.ToSlash(g.path(target)), ok
+    }
+  }
+  return "", false
 }
 
 func (g *residentGraph) path(relative string) string {
@@ -99,6 +112,7 @@ func (g *residentGraph) check() (*capturedProjectReporter, *rule.ProjectInputTra
   reporter, trace := &capturedProjectReporter{}, rule.NewProjectInputTrace(g.host)
   context := rule.NewProjectContext(rule.ProjectIdentity{PhysicalProjectRoot: g.root}, sources, nil, rule.SeverityError, g.options, reporter)
   context.Inputs = trace
+  context.ResolvedModule = g.resolved
   if !g.unresolved {
     context.PhysicalSource = func(name string) (string, bool) { path, ok := names[name]; return path, ok }
   }

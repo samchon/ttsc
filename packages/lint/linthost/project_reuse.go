@@ -23,7 +23,9 @@ type projectEvaluation struct {
   results *projectResults
   // physical resolves a file of the Program; nil leaves it to the rules.
   physical func(fileName string) string
-  memo     *cycleMemo
+  // modules answers ProjectContext.ResolvedModule.
+  modules func(importer string, specifier string) (string, bool)
+  memo    *cycleMemo
   // standing holds the results a caller already took over for this cycle.
   standing map[string]projectCycleResult
 

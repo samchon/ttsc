@@ -1616,8 +1616,29 @@ func (p *program) projectEvaluation(identity publicrule.ProjectIdentity, files [
   }
   if p.tsProgram != nil {
     evaluation.physical = p.physicalSource
+    evaluation.modules = p.resolvedModule
   }
   return evaluation
+}
+
+// resolvedModule returns the source file the Program resolved specifier to. The
+// mode only decides which files a target may name, so any recorded one answers.
+func (p *program) resolvedModule(importer string, specifier string) (string, bool) {
+  source := p.sourceFileByPath(importer)
+  if source == nil {
+    return "", false
+  }
+  for _, mode := range []shimcore.ResolutionMode{shimcore.ResolutionModeNone, shimcore.ResolutionModeESM, shimcore.ResolutionModeCommonJS} {
+    resolved := p.tsProgram.GetResolvedModule(source, specifier, mode)
+    if !resolved.IsResolved() || resolved.IsExternalLibraryImport {
+      continue
+    }
+    // A project reference resolves to its output and loads its source.
+    if target := shimcompiler.SourceFileForResolvedModule(p.tsProgram, resolved); target != nil {
+      return string(target.FileName()), true
+    }
+  }
+  return "", false
 }
 
 // physicalSource resolves a file of the Program without links. The index answers
