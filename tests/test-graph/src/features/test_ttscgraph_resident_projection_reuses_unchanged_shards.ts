@@ -593,11 +593,12 @@ function transaction(
   changed = shards,
   deletes: string[] = [],
 ): CompleteTransaction {
+  // Most changed shards are of the population, whose largest takes long to hash.
+  const digests = new Map<Shard, string>();
+  for (const shard of new Set([...shards, ...changed]))
+    digests.set(shard, TtscGraphShardStore.shardDigest(shard));
   const manifest = shards
-    .map((shard) => ({
-      key: shard.key,
-      digest: TtscGraphShardStore.shardDigest(shard),
-    }))
+    .map((shard) => ({ key: shard.key, digest: digests.get(shard)! }))
     .sort((a, b) => Buffer.compare(Buffer.from(a.key), Buffer.from(b.key)));
   const fields = {
     tsconfig: "tsconfig.json",
@@ -619,7 +620,7 @@ function transaction(
     generation: generation(fields),
     upserts: changed.map((shard) => ({
       shard,
-      digest: TtscGraphShardStore.shardDigest(shard),
+      digest: digests.get(shard)!,
     })),
     deletes,
     ...(previous === undefined
