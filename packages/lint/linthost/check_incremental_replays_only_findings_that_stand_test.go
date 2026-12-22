@@ -81,7 +81,7 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
     "storybook/no-uninstalled-addons": "error",
     "test/incremental-flaky": "error",
     "test/incremental-withholding": "error",
-    "boundaries/element-types": ["error", {"default": "disallow", "elements": [
+    "boundaries/element-types": ["error", {"rules": [{"from": "app", "disallow": "private"}], "elements": [
       {"type": "app", "pattern": "src/*.ts"},
       {"type": "private", "pattern": "src/private/**"}
     ]}]
