@@ -1,14 +1,10 @@
-// unicorn/require-array-join-separator: `Array#join()` defaults its
-// separator to a comma when called with no arguments. Authors rarely
-// mean to rely on that — the implicit separator is locale-flavored in
-// related APIs (`Intl.ListFormat`) and the comma default is one of the
-// quieter sources of "why is this comma here?" diffs. The rule pushes
-// every call site to spell out the separator so the intent is in the
-// source.
+// unicorn/require-array-join-separator: `Array#join()` defaults its separator
+// to a comma when called with no arguments. Authors rarely mean to rely on that,
+// so the rule asks every call to spell out the separator.
 //
-// AST-only: visit each `CallExpression`, accept only the property-access
-// `x.join` shape, and report when the call carries zero arguments. Any
-// explicit argument — empty string included — passes.
+// AST-only: report `list.join()`, and `Array.prototype.join.call(list)` or
+// `[].join.call(list)`, whose separator is the argument after the list. Any
+// explicit argument, the empty string included, passes.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/require-array-join-separator.md
 package linthost
 
@@ -23,21 +19,36 @@ func (unicornRequireArrayJoinSeparator) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (unicornRequireArrayJoinSeparator) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  callee := node.Expression()
+  if callee.Kind != shimast.KindPropertyAccessExpression {
     return
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
-    return
-  }
-  if identifierText(access.Name()) != "join" {
-    return
-  }
-  if call.Arguments != nil && len(call.Arguments.Nodes) > 0 {
+  arguments := node.Arguments()
+  switch identifierText(callee.Name()) {
+  case "join":
+    if len(arguments) != 0 {
+      return
+    }
+  case "call":
+    if len(arguments) != 1 || arguments[0].Kind == shimast.KindSpreadElement || !unicornBorrowsJoin(ctx, callee.Expression()) {
+      return
+    }
+  default:
     return
   }
   ctx.Report(node, "Pass an explicit separator argument to `Array#join()`.")
+}
+
+// unicornBorrowsJoin reports whether method is `Array.prototype.join` or the
+// `join` of an empty array literal.
+func unicornBorrowsJoin(ctx *Context, method *shimast.Node) bool {
+  method = stripParens(method)
+  if method.Kind != shimast.KindPropertyAccessExpression || identifierText(method.Name()) != "join" {
+    return false
+  }
+  owner := stripParens(method.Expression())
+  return owner.Kind == shimast.KindArrayLiteralExpression && len(owner.Elements()) == 0 ||
+    readsGlobalMember(ctx, owner, "Array", "prototype")
 }
 
 func init() {

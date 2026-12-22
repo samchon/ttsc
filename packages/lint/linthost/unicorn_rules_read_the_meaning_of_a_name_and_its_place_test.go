@@ -161,6 +161,24 @@ func TestUnicornRulesReadTheMeaningOfANameAndItsPlace(t *testing.T) {
     {"unicorn/prefer-spread", "Array.from(a); (Array).from(new Set(b));", []string{"Array.from(a)", "(Array).from(new Set(b))"}},
     {"unicorn/prefer-spread", "Array.from({ length: 3 }); Array.from(a, f); Array.from(...a); Array.from(); Uint8Array.from(a); { const Array = b; Array.from(a); }", nil},
 
+    {"unicorn/prefer-ternary", "if (a) { b = 1; } else { b = 2; } if (a) c.d += 1; else c.d += 2; if (a) throw b; else throw c; function f() { if (a) return 1; else { return 2; } }", []string{"if (a) { b = 1; } else { b = 2; }", "if (a) c.d += 1; else c.d += 2;", "if (a) throw b; else throw c;", "if (a) return 1; else { return 2; }"}},
+    {"unicorn/prefer-ternary", "if (a) b = 1; else c = 1; if (a) b = 1; else b += 1; if (a) f().b = 1; else f().b = 2; if (a) b = 1; else if (c) b = 2; else b = 3; if (a) b = c ? 1 : 2; else b = 3; if (a ? b : c) d = 1; else d = 2; if (a) b = 1; if (a) { b = 1; c(); } else { b = 2; } if (a) b(); else c(); if (a) throw b; else c = 1; function g() { if (a) return; else return 1; }", nil},
+    {"unicorn/prefer-top-level-await", "load().then(f); load().then(f).then(g); load().then(f).catch(g); (async () => { await a; })(); async function main() {} main(); const b = async () => {}; if (c) { b(); } (async () => {})().then(f); main().catch(g);", []string{"load().then(f)", "load().then(f).then(g)", "load().then(f)", "(async () => { await a; })()", "main()", "b()", "(async () => {})().then(f)", "main()"}},
+    {"unicorn/prefer-top-level-await", "export {}; await load().then(f); Promise.all([load().then(f), main()]); async function main() {} await main(); await (main().finally(f)); function g() { load().then(f); main(); } class A { static b = load().then(f); static { main(); } } namespace N { main(); } async function* h() {} h(); let i = async () => {}; i(); j(); (() => {})(); { const main = f; main(); }", nil},
+    {"unicorn/prefer-type-error", "if (typeof a !== 'b') throw new Error('1'); if (!(a instanceof B)) { throw new Error('2'); } if (!Array.isArray(a)) throw new Error('3'); if (typeof a !== 'b' && typeof a !== 'c' || !(a instanceof D)) throw new globalThis.Error('4');", []string{"throw new Error('1');", "throw new Error('2');", "throw new Error('3');", "throw new globalThis.Error('4');"}},
+    {"unicorn/prefer-type-error", "if (a > 1) throw new Error(); if (typeof a !== 'b' && a > 1) throw new Error(); if (-(typeof a)) throw new Error(); if (typeof a === 'b') throw new TypeError(); if (typeof a === 'b') { c(); throw new Error(); } if (typeof a === 'b') throw a; if (d.isArray(a)) throw new Error(); { class Error {} if (typeof a === 'b') throw new Error(); } { const Array = e; if (Array.isArray(a)) throw new Error(); }", nil},
+    {"unicorn/prefer-string-starts-ends-with", "/^https:/.test(a); /\\.js$/.test(a); (/^b/gu).test(f());", []string{"/^https:/.test(a)", "/\\.js$/.test(a)", "(/^b/gu).test(f())"}},
+    {"unicorn/prefer-string-starts-ends-with", "/^a/i.test(b); /^a/m.test(b); /a$/y.test(b); /^a$/.test(b); /a/.test(b); /^/.test(b); /^a|b/.test(c); /^a+/.test(b); /^\\d/.test(b); /^[a]/.test(b); /^a/.exec(b); c.test(b); /^a/.test(); /^a/.test(...b);", nil},
+    {"unicorn/prefer-string-replace-all", "a.replace(/\\./g, b); a.replace((/a\\/b/gu), c);", []string{"a.replace(/\\./g, b)", "a.replace((/a\\/b/gu), c)"}},
+    {"unicorn/prefer-string-replace-all", "a.replace(/\\d/g, b); a.replace(/a|b/g, c); a.replace(/^a/g, b); a.replace(/a/, b); a.replace(/(?:)/g, b); a.replace(b, c); a.replace(); replace(/a/g, b);", nil},
+    {"unicorn/prefer-string-raw", "const a = 'b\\\\c'; f(`b\\\\c`); const d = { [`b\\\\c`]: 'd\\\\e' };", []string{"'b\\\\c'", "`b\\\\c`", "`b\\\\c`", "'d\\\\e'"}},
+    {"unicorn/prefer-string-raw", "'a\\\\b'; import 'a\\\\b'; import c = require('a\\\\b'); export * from 'a\\\\b'; import { 'a\\\\b' as d } from 'e'; import k from 'l' with { 'a\\\\b': 'c\\\\d' }; const f = { 'a\\\\b': 1, 'c\\\\d'() {} }; const { 'a\\\\b': g } = f; enum H { 'a\\\\b' = 'c\\\\d' } type I = 'a\\\\b' | `a\\\\b`; class J { 'a\\\\b' = 1; } declare module 'a\\\\b' {}", nil},
+    {"unicorn/require-array-join-separator", "a.join(); Array.prototype.join.call(a); [].join.call(a);", []string{"a.join()", "Array.prototype.join.call(a)", "[].join.call(a)"}},
+    {"unicorn/require-array-join-separator", "a.join(''); [].join.call(a, ','); Array.prototype.join.call(...a); b.join.call(a); [c].join.call(a); [].pop.call(a); join(); { const Array = b; Array.prototype.join.call(a); }", nil},
+    {"unicorn/require-module-attributes", "import a from 'b' with {}; export * from 'b' with {}; import('c', {}); import('c', { with: {} }); import('c', { 'assert': ({}) });", []string{"import a from 'b' with {};", "export * from 'b' with {};", "{}", "{}", "{}"}},
+    {"unicorn/require-module-attributes", "import a from 'b'; import c from 'b' with { d: 'e' }; import('f'); import('f', { with: { d: 'e' } }); import('f', g); import('f', { ...g }); import('f', { other: {} }); h('f', {});", nil},
+    {"unicorn/relative-url-style", "new URL('./a', b); { class URL {} new URL('./c', b); }", []string{"'./a'"}},
+
     {"unicorn/no-immediate-mutation", "const a = [1]; a.push(2); let b; b = []; b.unshift(...c); const d = {}; d.e = 1; const f = { g }; Object.assign(f, h); const i = new Set(); i.add(1); const j = new Map([k]); j.set(1, 2); const l = 1, m = []; m['push'](n.m); switch (o) { case 1: p = []; p.push(1); } { const q = new WeakMap; (q.set(r, 1)); }", []string{"a.push(2)", "b.unshift(...c)", "d.e = 1", "Object.assign(f, h)", "i.add(1)", "j.set(1, 2)", "m['push'](n.m)", "p.push(1)", "q.set(r, 1)"}},
     {"unicorn/no-immediate-mutation", "const a = [1]; f(); a.push(2); const b = [1]; b.push(b.length); const c = [1]; c.push(); c.pop(); const d = {}; d.e = () => d; const g = {}; g.h += 1; const i = {}; Object.assign(i, ...j); const k = new Set(l); k.add(1); const m = new Map(); m.set(1); const n = new Set(); n?.add(1); const o = p; o.push(1); const q = [], r = []; q.push(1); { class Set {} const s = new Set(); s.add(1); } const u = []; if (v) u.push(1);", nil},
     {"unicorn/no-lonely-if", "if (a) { if (b) c(); } if (d) if (e) { f(); } if (g) {} else if (h) { if (i) {} }", []string{"if (b) c();", "if (e) { f(); }", "if (i) {}"}},
@@ -188,6 +206,9 @@ func TestUnicornRulesReadTheMeaningOfANameAndItsPlace(t *testing.T) {
   }
   if got := run("unicorn/prefer-module", "/virtual/main.cts", "require('a'); __dirname;"); got != nil {
     t.Errorf("a CommonJS file has no other module system, reported %q", got)
+  }
+  if got := run("unicorn/prefer-top-level-await", "/virtual/main.cts", "load().then(f);"); got != nil {
+    t.Errorf("a CommonJS file cannot await at the top level, reported %q", got)
   }
 
   assertReportOnlySnapshot(t, "unicorn/prefer-number-properties", "export function f(Number: string): number { return parseFloat(Number); }\n")

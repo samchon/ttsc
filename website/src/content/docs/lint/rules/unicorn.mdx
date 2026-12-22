@@ -2111,7 +2111,7 @@ const b = Array.from(a);
 
 Prefer `String.raw` for path literals and other strings that would otherwise need backslash escapes.
 
-The rule only reports when a `String.raw` template would reproduce the value exactly, so a literal is left alone when it carries any escape other than `\\` (`"\\d\t"` would turn its tab into the two characters `\t`), when its value ends with a backslash (a raw template cannot end in one), when it contains a backtick or `${` (the template would close early or interpolate), or when a line continuation spreads it over two lines. A no-substitution template is reported under the same value-preserving condition, except that its newlines are already literal, so a multi-line template stays reportable; the quasi of a tagged template (including `` String.raw`…` `` itself) is never reported. The report carries no autofix.
+The rule only reports when a `String.raw` template would reproduce the value exactly, so a literal is left alone when it carries any escape other than `\\` (`"\\d\t"` would turn its tab into the two characters `\t`), when its value ends with a backslash (a raw template cannot end in one), when it contains a backtick or `${` (the template would close early or interpolate), or when a line continuation spreads it over two lines. A no-substitution template is reported under the same value-preserving condition, except that its newlines are already literal, so a multi-line template stays reportable; the quasi of a tagged template (including `` String.raw`…` `` itself) is never reported. Neither is a literal where no tagged template can stand, such as a module name, a property name or an enum member. The report carries no autofix.
 
 Example:
 
@@ -2226,7 +2226,7 @@ if (k === "a") {
 
 ### `unicorn/prefer-ternary`
 
-Prefer a ternary over `if` / `else` whose two branches differ only in the right-hand side of a common assignment, `return`, or `throw`.
+Prefer a ternary over `if` / `else` whose two branches differ only in the right-hand side of a common assignment, `return`, or `throw`. An `else if` chain and a branch that already holds a ternary are not reported.
 
 Example:
 
@@ -2246,7 +2246,7 @@ function f(): number {
 
 ### `unicorn/prefer-top-level-await`
 
-Prefer top-level `await` over `.then` / IIFE wrappers in ES modules.
+Prefer top-level `await` over `.then` chains, async IIFEs and bare calls of an async function of the file in ES modules. A promise that is awaited or passed to `Promise.all` and its siblings is not reported.
 
 Example:
 
@@ -2263,7 +2263,7 @@ load().then((value) => console.log(value));
 
 ### `unicorn/prefer-type-error`
 
-Require throwing `TypeError` (not a bare `Error`) when the surrounding `if` is a runtime type check.
+Require throwing `TypeError` (not a bare `Error`) when the surrounding `if` is a runtime type check: `typeof`, `instanceof`, `Array.isArray`, or several of them.
 
 Example:
 
@@ -2335,7 +2335,7 @@ const u = new URL(
 
 ### `unicorn/require-array-join-separator`
 
-Require an explicit separator argument to `Array#join` instead of relying on the default `","`.
+Require an explicit separator argument to `Array#join` instead of relying on the default `","`, also in `Array.prototype.join.call(items)`.
 
 Example:
 
@@ -2348,13 +2348,13 @@ const s = [1, 2, 3].join();
 
 ### `unicorn/require-module-attributes`
 
-Require non-empty `with` / `assert` options on `import` / `export` statements that use them at all.
+Require non-empty `with` / `assert` options on `import` / `export` statements and `import()` calls that use them at all.
 
 Example:
 
 ```ts
 // reports: unicorn/require-module-attributes (error)
-import data from "./data.json";
+import data from "./data.json" with {};
 ```
 
 <a id="rule-unicorn-require-module-specifiers"></a>

@@ -1079,7 +1079,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `String.raw` for path literals and other strings that would
-   * otherwise need backslash escapes.
+   * otherwise need backslash escapes. A place that takes no tagged template,
+   * such as a module name, a property name or an enum member, is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-string-raw.md
    */
@@ -1087,7 +1088,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `String#replaceAll(literal, replacement)` over `replace(/literal/g,
-   * replacement)` for fixed patterns without case-insensitive or sticky flags.
+   * replacement)` for fixed patterns, `/\./g` included, without
+   * case-insensitive or sticky flags.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-string-replace-all.md
    */
@@ -1102,7 +1104,9 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `String#startsWith` / `String#endsWith` over slice-then-compare
-   * whose fixed bound equals the cooked literal's JavaScript UTF-16 length.
+   * whose fixed bound equals the cooked literal's JavaScript UTF-16 length, and
+   * over the test of a fixed pattern with one anchor, such as
+   * `/^https:/.test(url)`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-string-starts-ends-with.md
    */
@@ -1134,14 +1138,17 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer a ternary over `if` / `else` whose two branches differ only in the
-   * right-hand side of a common assignment, `return`, or `throw`.
+   * right-hand side of a common assignment, `return`, or `throw`. An `else if`
+   * chain and a branch that already holds a ternary are ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-ternary.md
    */
   "unicorn/prefer-ternary"?: TtscLintRuleSetting;
 
   /**
-   * Prefer top-level `await` over `.then` / IIFE wrappers in ES modules.
+   * Prefer top-level `await` over `.then` chains, async IIFEs and bare calls of
+   * an async function of the file in ES modules. A promise that is awaited or
+   * passed to `Promise.all` and its siblings is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-top-level-await.md
    */
@@ -1149,7 +1156,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Require throwing `TypeError` (not a bare `Error`) when the surrounding `if`
-   * is a runtime type check.
+   * is a runtime type check: `typeof`, `instanceof`, `Array.isArray`, or several
+   * of them.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-type-error.md
    */
@@ -1176,7 +1184,7 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Require an explicit separator argument to `Array#join` instead of relying
-   * on the default `","`.
+   * on the default `","`, also in `Array.prototype.join.call(items)`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/require-array-join-separator.md
    */
@@ -1184,7 +1192,7 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Require non-empty `with` / `assert` options on `import` / `export`
-   * statements that use them at all.
+   * statements and `import()` calls that use them at all.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/require-module-attributes.md
    */
