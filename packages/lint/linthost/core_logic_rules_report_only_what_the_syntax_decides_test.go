@@ -74,9 +74,11 @@ func TestCoreLogicRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
 
     {"prefer-object-spread", "Object.assign({}, a); Object.assign(({}), a, b);", []string{"Object.assign({}, a)", "Object.assign(({}), a, b)"}},
     {"prefer-object-spread", "Object.assign({}, ...a); Object.assign({}, a, ...b); Object.assign(a, b); Object.assign({});", nil},
+    {"prefer-object-spread", "globalThis.Object.assign({}, a); function f(Object) { Object.assign({}, b); }", []string{"globalThis.Object.assign({}, a)"}},
 
     {"prefer-object-has-own", "Object.prototype.hasOwnProperty.call(a, k); Object.hasOwnProperty.call(a, k); ({}).hasOwnProperty.call(a, k);", []string{"Object.prototype.hasOwnProperty.call(a, k)", "Object.hasOwnProperty.call(a, k)", "({}).hasOwnProperty.call(a, k)"}},
     {"prefer-object-has-own", "a.hasOwnProperty.call(b, k); A.prototype.hasOwnProperty.call(b, k); ({ c: 1 }).hasOwnProperty.call(b, k); Object.hasOwn(a, k);", nil},
+    {"prefer-object-has-own", "function f(Object) { Object.hasOwnProperty.call(a, k); Object.prototype.hasOwnProperty.call(a, k); }", nil},
 
     {"no-unsafe-optional-chaining", "new (a?.b)(); (a?.b)`c`; [...a?.b]; f(...a?.b);", []string{"(a?.b)", "(a?.b)", "a?.b", "a?.b"}},
     {"no-unsafe-optional-chaining", "x in a?.b; x instanceof a?.b; for (const x of a?.b) {} class C extends (a?.b) {}", []string{"a?.b", "a?.b", "a?.b", "(a?.b)"}},

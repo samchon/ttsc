@@ -362,7 +362,7 @@ func (preferObjectSpread) Check(ctx *Context, node *shimast.Node) {
   if !ok || method != "assign" {
     return
   }
-  if identifierText(obj) != "Object" {
+  if readsGlobal(ctx, obj, "Object") == "" {
     return
   }
   if len(call.Arguments.Nodes) < 2 {
@@ -647,7 +647,7 @@ func (preferObjectHasOwn) Check(ctx *Context, node *shimast.Node) {
     return
   }
   inner = stripParens(inner)
-  if identifierText(inner) != "Object" && !isMatchingPropertyAccess(inner, "Object", "prototype") &&
+  if readsGlobal(ctx, inner, "Object") == "" && !readsGlobalMember(ctx, inner, "Object", "prototype") &&
     !objectLiteralIsEmpty(inner) {
     return
   }

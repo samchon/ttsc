@@ -111,6 +111,21 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/no-extraneous-class", "class A {} class B { static c = 1; static {} ; } class C { constructor() {} }", []string{"class A {}", "class B { static c = 1; static {} ; }", "class C { constructor() {} }"}},
     {"typescript/no-extraneous-class", "class A { constructor(private b) {} } class B extends A {} class C { static d = 1; e = 1; } class F { constructor() { g(); } }", nil},
 
+    {"typescript/no-useless-constructor", "class A { constructor() {} } class B { public constructor(_a: string) {} } class C extends A { constructor(...args) { super(...args); } }", []string{"constructor() {}", "public constructor(_a: string) {}", "constructor(...args) { super(...args); }"}},
+    {"typescript/no-useless-constructor", "class A { private constructor() {} } class B { protected constructor() {} } class C { constructor(@d() a) {} } class E { constructor(readonly a) {} } class F { constructor() { b(); } }", nil},
+    {"typescript/no-useless-constructor", "class A extends B { constructor() {} } class C extends B { public constructor(...args) { super(...args); } } class D extends B { constructor(a) { super(a); } }", nil},
+
+    {"typescript/no-useless-empty-export", "export {}; import a from 'a';", []string{"export {};"}},
+    {"typescript/no-useless-empty-export", "export {}; import a = require('a');", []string{"export {};"}},
+    {"typescript/no-useless-empty-export", "export {}; export type A = 1;", []string{"export {};"}},
+    {"typescript/no-useless-empty-export", "export {}; export import a = b.c;", []string{"export {};"}},
+    {"typescript/no-useless-empty-export", "export {}; import a = b.c;", nil},
+    {"typescript/no-useless-empty-export", "declare module 'a' { export {}; export { b }; } declare module 'c' { export {}; export = d; }", []string{"export {};", "export {};"}},
+    {"typescript/no-useless-empty-export", "declare module 'a' { export const b: 1; import c from 'c'; export {}; } declare namespace d { export const e: 1; export {}; }", nil},
+
+    {"typescript/no-redundant-type-constituents", "type A = B & any; type C = B & any & never; let d: B | never; function f(g: B | never) {}", []string{"B", "B", "any", "never", "never", "never"}},
+    {"typescript/no-redundant-type-constituents", "function a(): B | never {} type C = () => B | never; interface D { e(): B | never; new (): B | never; }", nil},
+
     {"typescript/consistent-generic-constructors", "const a: Map<B, C> = new Map<B, C>();", []string{"new Map<B, C>()"}},
     {"typescript/consistent-generic-constructors", "const a: ReadonlyMap<B, C> = new Map<B, C>(); const d: Map<B, C> = new Map<B, E>(); const f: Map<B, C> = new Map(); const g = new Map<B, C>();", nil},
 

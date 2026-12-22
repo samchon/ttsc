@@ -2,8 +2,9 @@
 //
 // The rule reports type union/intersection constituents that the type
 // system would absorb — `string | any` collapses to `any`, `T & never`
-// collapses to `never`, `T & unknown` collapses to `T`, and repeated
-// constituents add nothing.
+// collapses to `never`, `T & any` collapses to `any`, `T & unknown`
+// collapses to `T`, and repeated constituents add nothing. `never` in the
+// union a function returns documents that it may throw and is accepted.
 //
 // Without the Checker the rule can only see what the type node declares,
 // so the baseline covers the cases where one operand is the literal
@@ -55,11 +56,16 @@ func (noRedundantTypeConstituents) Check(ctx *Context, node *shimast.Node) {
         absorbing = "any"
       }
       ctx.Report(t, "Constituent is overridden by `"+absorbing+"` in the surrounding union.")
-    case isUnion && hasNever && t.Kind == shimast.KindNeverKeyword:
-      ctx.Report(t, "`never` is absorbed by the surrounding union.")
+    case isUnion && t.Kind == shimast.KindNeverKeyword:
+      // `(): T | never` tells the reader that the function may throw.
+      if !shimast.IsFunctionLike(node.Parent) {
+        ctx.Report(t, "`never` is absorbed by the surrounding union.")
+      }
     case !isUnion && hasNever:
       // `T & never` collapses to `never` for every constituent.
       ctx.Report(t, "Intersection with `never` collapses to `never`.")
+    case !isUnion && hasAny && t.Kind != shimast.KindAnyKeyword:
+      ctx.Report(t, "Constituent is overridden by `any` in the surrounding intersection.")
     case !isUnion && hasUnknown && t.Kind == shimast.KindUnknownKeyword:
       ctx.Report(t, "`unknown` is absorbed by the surrounding intersection.")
     }
