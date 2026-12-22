@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
+import { JavaScriptExportMetadata } from "../../../../../packages/ttsc/src/launcher/internal/runtime/JavaScriptExportMetadata";
 import { commonJsExportNames } from "../../../../../packages/ttsc/src/launcher/internal/runtime/commonJsExportNames";
 
 /**
@@ -11,7 +12,8 @@ import { commonJsExportNames } from "../../../../../packages/ttsc/src/launcher/i
  *
  * 1. Create real packages with exports/imports conditions and competing output.
  * 2. Scan authored CommonJS bodies without executing their throwing targets.
- * 3. Collect every package, cycle, failure and direct-name assertion.
+ * 3. Scan two importers of shared JavaScript, then change, remove and restore it.
+ * 4. Collect every package, cycle, failure and direct-name assertion.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production scanner on real filesystem packages resolved by Node; observes exact names, target-read counts and propagated source-reader errors without evaluating target code.
  * @evidence contracts/testing.md#independent-expectations Authored require-condition files export literal names distinct from import-condition and private-output decoys. Literal expected sets and one physical read per cycle member are independent of scanner output.
@@ -144,6 +146,34 @@ export function test_commonjs_export_names_follow_source_require_resolution(): v
       assert.deepEqual(scan(star("./a.cjs") + star("./a.cjs")), ["a", "b"]);
       assert.equal(reads.get(path.join(root, "app/a.cjs")), 1);
       assert.equal(reads.get(path.join(root, "app/b.cts")), 1);
+    });
+    check("shared JavaScript is read again only when it changed", () => {
+      const texts: string[] = [];
+      const metadata = new JavaScriptExportMetadata((file) => {
+        texts.push(path.basename(file));
+        return fs.readFileSync(file, "utf8");
+      });
+      const names = (body: string) =>
+        commonJsExportNames(body, source, (file) => metadata.of(file)).sort();
+      const leaf = write("app/shared-leaf.cjs", "exports.leaf = 1;");
+      const hub = star("./shared-leaf.cjs") + "exports.hub = 1;";
+      write("app/shared-hub.cjs", hub);
+      const importer = star("./shared-hub.cjs");
+      assert.deepEqual(names(importer), ["hub", "leaf"]);
+      assert.deepEqual(names(importer + "exports.own = 1;"), [
+        "hub",
+        "leaf",
+        "own",
+      ]);
+      assert.deepEqual(texts, ["shared-hub.cjs", "shared-leaf.cjs"]);
+      // The new text has another size, so no clock has to tell them apart.
+      fs.writeFileSync(leaf, "exports.renamedLeaf = 1;");
+      assert.deepEqual(names(importer), ["hub", "renamedLeaf"]);
+      assert.deepEqual(texts.slice(2), ["shared-leaf.cjs"]);
+      fs.rmSync(leaf);
+      assert.equal(metadata.of(leaf), null);
+      fs.writeFileSync(leaf, "exports.back = 1;");
+      assert.deepEqual(names(importer), ["back", "hub"]);
     });
     check("source reader errors retain ownership", () => {
       const error = new Error("owned source unavailable");

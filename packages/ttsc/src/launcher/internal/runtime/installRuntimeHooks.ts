@@ -20,6 +20,7 @@ import { inlineServedSourceMap } from "../inlineServedSourceMap";
 import { parseCommonJsExports } from "../parseCommonJsExports";
 import { CommonJsRuntimeSource } from "./CommonJsRuntimeSource";
 import type { DependencyBuildGeneration } from "./DependencyBuildGeneration";
+import { JavaScriptExportMetadata } from "./JavaScriptExportMetadata";
 import { MemoizedProjectBuild } from "./MemoizedProjectBuild";
 import type { OwningModuleOptions } from "./OwningModuleOptions";
 import { PluginDescriptorInputObservation } from "./PluginDescriptorInputObservation";
@@ -766,7 +767,7 @@ function runtimeCommonJsExportNames(
     (target) =>
       isTypeScriptSource(target)
         ? readCommonJsExportMetadata(target)
-        : readFileOrNull(target),
+        : javaScriptExports.of(target),
     (parent, specifier) => {
       // A barrel resolves every edge from one parent.
       if (scanParent?.file !== parent)
@@ -780,6 +781,9 @@ function runtimeCommonJsExportNames(
     },
   );
 }
+
+/** Names of the JavaScript files that the scans of this process reached. */
+const javaScriptExports = new JavaScriptExportMetadata();
 
 /** The resolver of the module whose re-export edges were last followed. */
 let scanParent: { file: string; resolve: NodeJS.RequireResolve } | undefined;
