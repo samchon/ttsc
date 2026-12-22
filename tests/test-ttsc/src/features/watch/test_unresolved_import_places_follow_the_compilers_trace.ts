@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { unresolvedImportPlaces } from "../../../../../packages/ttsc/src/launcher/internal/watch/unresolvedImportPlaces";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies the places a watch waits at are read from the trace the pinned
+ * compiler really writes.
+ *
+ * The recorded trace is held against the compiler by the Go unit
+ * `resolution_trace_keeps_its_sentences`, so a sentence that a new compiler
+ * words differently fails there, and this case fails with the updated record
+ * until the reader follows it (samchon/ttsc#2231).
+ *
+ * 1. Lay the recorded trace over a real tree of the same shape.
+ * 2. Require the missing files, directories and manifest of the unresolved
+ *    imports, and nothing of the resolved one or above the project's tree.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production reader reads a whole trace beside the files it names.
+ * @evidence contracts/testing.md#independent-expectations The places follow from the authored tree: what a developer would create to repair each import.
+ * @evidence contracts/testing.md#distinguishing-cases A resolved import, a missing file, a missing directory, a missing package and a package without an entry.
+ * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned tree; no compiler starts.
+ */
+export function test_unresolved_import_places_follow_the_compilers_trace(): void {
+  const base = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-watch-trace-"),
+  );
+  const at = (...parts: string[]): string => path.join(base, ...parts);
+  for (const [name, text] of [
+    ["project/tsconfig.json", "{}"],
+    ["project/src/main.ts", ""],
+    ["project/src/present.ts", ""],
+    ["shared/other.ts", ""],
+    ["node_modules/broken-package/package.json", "{}\n"],
+  ] as const) {
+    fs.mkdirSync(path.dirname(at(name)), { recursive: true });
+    fs.writeFileSync(at(name), text);
+  }
+  const lines = fs
+    .readFileSync(
+      path.join(
+        TestProject.WORKSPACE_ROOT,
+        "packages/ttsc/test/fixtures/unit/compiler-output/resolution-trace.txt",
+      ),
+      "utf8",
+    )
+    .replaceAll("/ttsc-trace", base.split(path.sep).join("/"))
+    .split(/\r?\n/);
+  const places = unresolvedImportPlaces(
+    lines,
+    at("project"),
+    Date.now() + 5_000,
+  );
+  const named = (kind: string): string[] =>
+    places
+      .filter((place) => place.kind === kind)
+      .map((place) =>
+        path.relative(base, place.path).split(path.sep).join("/"),
+      );
+
+  assert.deepEqual(named("manifest"), [
+    "node_modules/broken-package/package.json",
+  ]);
+  const files = named("file");
+  for (const file of [
+    "shared/value.ts",
+    "shared/value.d.ts",
+    "node_modules/absent-package.ts",
+    "node_modules/broken-package/index.d.ts",
+  ])
+    assert.ok(files.includes(file), `${file} is awaited: ${files.join(", ")}`);
+  assert.ok(named("directory").includes("generated/deep"));
+  for (const place of [...files, ...named("directory")]) {
+    assert.doesNotMatch(place, /present/, "a resolved import waits nowhere");
+    assert.doesNotMatch(place, /^\.\./, "nothing above the tree is awaited");
+  }
+}
