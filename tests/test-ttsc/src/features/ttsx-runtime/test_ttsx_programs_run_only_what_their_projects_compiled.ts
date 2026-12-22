@@ -1,0 +1,337 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { runTtsx } from "../../../../../packages/ttsc/src/launcher/internal/runTtsx";
+import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
+import { AuthoredLauncherSystem } from "../../internal/AuthoredLauncherSystem";
+import { AuthoredProgram } from "../../internal/AuthoredProgram";
+
+/**
+ * Verifies that a running program gets each module from the project that owns
+ * it, checked where it is the user's, and Node's own error where there is none.
+ *
+ * The hooks decide this for every module a program loads, between Node's
+ * resolver and the builds. A wrong decision runs a stale file, a neighbour's
+ * output or unchecked code, and the run still succeeds (samchon/ttsc#2350).
+ *
+ * 1. Load a stale JavaScript twin, two spellings of one stem, files outside
+ *    `include`, a file the program writes, a referenced project's file, a
+ *    workspace package and installed sources in one ES module program.
+ * 2. Load what does not exist, and what does not compile.
+ * 3. Edit the workspace package and run again.
+ * 4. Run a CommonJS program through a link, under other preloads and with a
+ *    forwarded module kind, and a JavaScript program.
+ *
+ * @evidence contracts/testing.md#distinguishing-cases Every row names the text, the options or the error that only the right owner gives: a stale twin, a neighbour of the same stem, the entry project's options or a type strip would each print another value.
+ * @evidence contracts/testing.md#independent-expectations Values and options are written in the sources and configs of the case, and error codes are Node's own.
+ * @evidence contracts/testing.md#production-boundary The real launcher, hooks and builds run under Node's real module loader in a thread; the compiler alone is answered.
+ * @evidence contracts/testing.md#test-resource-safety The runner removes the project, and each program thread has ended when its result is read.
+ */
+export async function test_ttsx_programs_run_only_what_their_projects_compiled(): Promise<void> {
+  const root = TestProject.physicalPath(TestProject.tmpdir("ttsx-programs-"));
+  const compiler = new AuthoredCompiler(root);
+  const at = (name: string): string => path.join(root, ...name.split("/"));
+  const write = (name: string, value: unknown): void => {
+    fs.mkdirSync(path.dirname(at(name)), { recursive: true });
+    fs.writeFileSync(
+      at(name),
+      typeof value === "string" ? value : JSON.stringify(value),
+    );
+  };
+  const launch = async (
+    argv: readonly string[],
+    nodeOptions?: string,
+  ): Promise<AuthoredProgram.IResult & { compiled: number }> => {
+    let result: AuthoredProgram.IResult | undefined;
+    const system = new AuthoredLauncherSystem(async (request) => {
+      result = await AuthoredProgram.run(root, request, nodeOptions);
+      return { code: result.code };
+    });
+    compiler.settle();
+    compiler.taken();
+    const options = ["--cwd", root, "--binary", compiler.binary];
+    const code = await compiler.run(() =>
+      runTtsx([...options, ...argv], system),
+    );
+    if (result === undefined) throw new Error(system.printed.stderr);
+    assert.equal(code, result.code, String(result.error));
+    return {
+      ...result,
+      compiled: compiler
+        .taken()
+        .filter(({ args }) => args.includes("--listEmittedFiles")).length,
+    };
+  };
+
+  // 1. One ES module program loads every kind of module.
+  write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+  write("package.json", { name: "app", type: "module" });
+  write("tsconfig.json", {
+    compilerOptions: { module: "nodenext", target: "es2022", strict: true },
+    include: ["src"],
+  });
+  write(
+    "src/main.ts",
+    `import { writeFileSync } from "node:fs";
+import { value } from "./value.js";
+report({ value, url: import.meta.url, under: COMPILED_UNDER });
+for (const [name, text] of JSON.parse(process.argv[2])) {
+  if (text) writeFileSync(new URL(name, import.meta.url), text);
+  try {
+    const loaded = Object.entries(await import(name));
+    report([name, Object.fromEntries(loaded.filter(([key]) => /^[a-z]+$/.test(key) && key !== "default"))]);
+  } catch (error) {
+    report([name, error.code ?? error.message]);
+  }
+}
+`,
+  );
+  write("src/value.ts", 'export const value = "source";\n');
+  write("src/value.js", 'export const value = "stale";\n');
+  write("src/twin.ts", 'export const twin = "ts";\n');
+  write("src/twin.tsx", 'export const twin = "tsx";\n');
+  write("tools/plain.ts", "export const under = COMPILED_UNDER;\n");
+  const wrong = 'report("ran"); export const wrong: number = "text";\n';
+  write("tools/wrong.ts", wrong);
+  write("solution/tsconfig.json", {
+    files: [],
+    references: [{ path: "./tsconfig.nested.json" }],
+  });
+  write("solution/tsconfig.nested.json", {
+    files: [],
+    references: [{ path: "." }, { path: "./tsconfig.lib.json" }],
+  });
+  write("solution/tsconfig.lib.json", {
+    compilerOptions: { module: "nodenext", target: "es2023" },
+    include: ["lib"],
+  });
+  write("solution/lib/part.ts", "export const under = COMPILED_UNDER;\n");
+  // The workspace package is CommonJS and the entry's project is not.
+  write("packages/shared/package.json", {
+    name: "shared",
+    main: "./src/index.ts",
+    types: "./src/index.ts",
+  });
+  write("packages/shared/tsconfig.json", {
+    compilerOptions: { module: "commonjs", target: "es2021" },
+    include: ["src"],
+  });
+  write(
+    "packages/shared/src/index.ts",
+    `import { inner } from "./inner";
+export const shared = inner;
+export const under = COMPILED_UNDER;
+`,
+  );
+  write("packages/shared/src/inner.ts", "export const inner = 1;\n");
+  fs.symlinkSync(at("packages/shared"), at("node_modules/shared"), "junction");
+  // Installed sources are run, not checked.
+  write("node_modules/raw/package.json", { name: "raw", main: "./index.ts" });
+  write(
+    "node_modules/raw/index.ts",
+    'export const raw: number = "text";\nexport const under = COMPILED_UNDER;\n',
+  );
+  write("node_modules/owned/package.json", {
+    name: "owned",
+    type: "module",
+    exports: "./index.ts",
+  });
+  write("node_modules/owned/tsconfig.json", {
+    compilerOptions: { module: "nodenext", target: "es2020" },
+  });
+  write(
+    "node_modules/owned/index.ts",
+    'export const owned: number = "text";\nexport const under = COMPILED_UNDER;\n',
+  );
+  const names = [
+    ["./value.js"],
+    ["./twin.ts"],
+    ["./twin.tsx"],
+    ["../tools/plain"],
+    ["../tools/made.ts", 'export const made = "first";\n'],
+    ["../tools/made.ts?again", 'export const made = "second";\n'],
+    ["../tools/made.ts?wrong", wrong],
+    ["../tools/wrong.ts"],
+    ["../solution/lib/part.ts"],
+    ["shared"],
+    ["raw"],
+    ["owned"],
+    ["absent-package"],
+    ["./absent"],
+    ["./absent.js"],
+    ["./absent.ts"],
+  ];
+  const first = await launch(["src/main.ts", JSON.stringify(names)]);
+  const refused = (file: string): string =>
+    [
+      `ttsx: root check failed for ${at(file)}`,
+      `${file}(1,29): error TS2322: Type 'string' is not assignable to type 'number'.`,
+      "",
+    ].join("\n");
+  const expected = [
+    {
+      value: "source",
+      url: pathToFileURL(at("src/main.ts")).href,
+      under: ["es2022", true],
+    },
+    ["./value.js", { value: "source" }],
+    ["./twin.ts", { twin: "ts" }],
+    ["./twin.tsx", { twin: "tsx" }],
+    ["../tools/plain", { under: ["es2022", true] }],
+    ["../tools/made.ts", { made: "first" }],
+    ["../tools/made.ts?again", { made: "second" }],
+    ["../tools/made.ts?wrong", refused("tools/made.ts")],
+    ["../tools/wrong.ts", refused("tools/wrong.ts")],
+    ["../solution/lib/part.ts", { under: ["es2023", null] }],
+    ["shared", { shared: 1, under: ["es2021", null] }],
+    ["raw", { raw: "text", under: ["es2022", null] }],
+    ["owned", { owned: "text", under: ["es2020", null] }],
+    ["absent-package", "ERR_MODULE_NOT_FOUND"],
+    ["./absent", "ERR_MODULE_NOT_FOUND"],
+    ["./absent.js", "ERR_MODULE_NOT_FOUND"],
+    ["./absent.ts", "ERR_MODULE_NOT_FOUND"],
+  ];
+  assert.equal(first.error, undefined);
+  assert.deepEqual(first.reports, expected);
+  assert.equal(first.compiled, 1);
+
+  // 3. An edited package is compiled again, and nothing else of the program.
+  write("packages/shared/src/inner.ts", "export const inner = 2;\n");
+  fs.rmSync(at("tools/made.ts"));
+  const later = ["shared", "owned", "../solution/lib/part.ts"];
+  const second = await launch([
+    "src/main.ts",
+    JSON.stringify(later.map((name) => [name])),
+  ]);
+  assert.deepEqual(second.reports, [
+    expected[0],
+    ["shared", { shared: 2, under: ["es2021", null] }],
+    ["owned", { owned: "text", under: ["es2020", null] }],
+    ["../solution/lib/part.ts", { under: ["es2023", null] }],
+  ]);
+  assert.equal(second.compiled, 0);
+  assert.equal(
+    second.commands.filter((args) => args.includes("--listEmittedFiles"))
+      .length,
+    1,
+    JSON.stringify(second.commands),
+  );
+
+  // 4. A CommonJS entry is the main module of its program. Its format comes
+  // from the package the link leads to.
+  const main = `const path = require("node:path");
+const attempt = (name) => {
+  try {
+    return require(name);
+  } catch (error) {
+    return [error.code, error.message.split("\\n")[0]];
+  }
+};
+report({
+  main: require.main === module,
+  file: __filename,
+  argv: process.argv.slice(1),
+  cached: typeof require.cache[__filename],
+  value: require("./value").value,
+  resolved: path.basename(require.resolve("./value.js")),
+  missing: ["absent-package", "./absent", "./absent.js"].map(attempt),
+});
+if (process.argv[2] === "remapped")
+  report([require("node:sqlite").source, require("node:custom").source]);
+process.exitCode = 7;
+`;
+  for (const [name, type] of [
+    ["common", "commonjs"],
+    ["forced", "module"],
+  ] as const) {
+    write(`${name}/package.json`, { name, type });
+    write(`${name}/tsconfig.json`, {
+      compilerOptions: { module: "nodenext" },
+      include: ["src"],
+    });
+    write(`${name}/src/main.ts`, main);
+    write(`${name}/src/value.ts`, 'export const value = "source";\n');
+    write(`${name}/src/value.js`, 'exports.value = "stale";\n');
+  }
+  const identity = (name: string, argv: readonly string[]) => ({
+    main: true,
+    file: at(`${name}/src/main.ts`),
+    argv,
+    cached: "object",
+    value: "source",
+    resolved: "value.ts",
+    missing: ["absent-package", "./absent", "./absent.js"].map((missing) => [
+      "MODULE_NOT_FOUND",
+      `Cannot find module '${missing}'`,
+    ]),
+  });
+  write("linked/package.json", { type: "module" });
+  fs.symlinkSync(at("common"), at("linked/app"), "junction");
+  write(
+    "remap.cjs",
+    `require("node:module").registerHooks({
+  resolve: (specifier, context, next) =>
+    specifier === "node:sqlite"
+      ? { format: "commonjs", shortCircuit: true, url: "custom:sqlite" }
+      : specifier === "node:custom"
+        ? { format: "commonjs", shortCircuit: true, url: "custom" }
+        : next(specifier, context),
+  load: (url, context, next) =>
+    url.startsWith("custom")
+      ? { format: "commonjs", shortCircuit: true, source: "exports.source = " + JSON.stringify(url) }
+      : next(url, context),
+});
+`,
+  );
+  const linked = await launch(
+    ["linked/app/src/main.ts", "remapped", "--flag"],
+    `--require ${JSON.stringify(at("remap.cjs"))}`,
+  );
+  assert.equal(linked.error, undefined);
+  assert.deepEqual(linked.reports, [
+    identity("common", [at("linked/app/src/main.ts"), "remapped", "--flag"]),
+    ["custom:sqlite", "custom"],
+  ]);
+  assert.equal(linked.code, 7);
+
+  // An `--import` preload makes Node open the entry by its ESM loader.
+  write("forced/module.rsp", "--module\ncommonjs\n");
+  const forced = await launch(
+    [`@${at("forced/module.rsp")}`, "forced/src/main.ts"],
+    "--import data:text/javascript,",
+  );
+  assert.equal(forced.error, undefined);
+  assert.deepEqual(forced.reports, [
+    identity("forced", [at("forced/src/main.ts")]),
+  ]);
+  assert.equal(forced.code, 7);
+
+  // A JavaScript entry reaches its TypeScript through the registered runtime.
+  write(
+    "common/bin.js",
+    `report([require.main === module, process.argv.slice(2), require("./src/value").value]);
+try {
+  require("./wrong.ts");
+} catch (error) {
+  report(error.message);
+}
+throw new TypeError("the program failed");
+`,
+  );
+  write("common/wrong.ts", wrong);
+  const script = await launch(["common/bin.js", "--flag"]);
+  assert.deepEqual(script.reports, [
+    [true, ["--flag"], "source"],
+    [
+      `ttsx: entry check failed for ${at("common/wrong.ts")}`,
+      "wrong.ts(1,29): error TS2322: Type 'string' is not assignable to type 'number'.",
+      "",
+    ].join("\n"),
+  ]);
+  assert.equal(script.code, 1);
+  assert.equal(script.error?.name, "TypeError");
+  assert.equal(script.error?.message, "the program failed");
+}

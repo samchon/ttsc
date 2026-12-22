@@ -1,9 +1,12 @@
+      if (file.endsWith(".d.ts") || typeof options.outDir !== "string")
+        continue;
+      // Of an installed package, the compiler emits only what it was asked to.
+      if (/[\\/]node_modules[\\/]/.test(file) && !roots.includes(file)) continue;
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { PluginContentIdentities } from "../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
-import { TestProject } from "../../../utils/src/TestProject";
 import { answerCommands } from "./answerCommands";
 
 /**
@@ -35,11 +38,24 @@ export class AuthoredCompiler {
       ) => answerCommands.IReply)
     | undefined;
 
-  private readonly clock = TestProject.tmpdir("ttsx-authored-clock-");
+  /** A folder whose files tell the time of the file system. */
+  private readonly clock: string;
 
-  public constructor(root: string) {
+  /**
+   * @param root The project below which the compiler is installed.
+   * @param installed Whether another thread already installed it there.
+   */
+  public constructor(root: string, installed: boolean = false) {
     const platform = `typescript-${process.platform}-${process.arch}`;
     const native = path.join(root, "node_modules", "@typescript", platform);
+    this.binary = path.join(
+      native,
+      "lib",
+      process.platform === "win32" ? "tsc.exe" : "tsc",
+    );
+    this.clock = path.join(root, "node_modules", ".authored-clock");
+    if (installed) return;
+    fs.mkdirSync(this.clock, { recursive: true });
     const write = (file: string, text: string): void => {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, text);
@@ -56,11 +72,6 @@ export class AuthoredCompiler {
       }),
     );
     write(path.join(native, "lib", "lib.d.ts"), "interface Array<T> {}\n");
-    this.binary = path.join(
-      native,
-      "lib",
-      process.platform === "win32" ? "tsc.exe" : "tsc",
-    );
     write(this.binary, "an authored compiler, never started\n");
     fs.chmodSync(this.binary, 0o755);
   }
@@ -100,10 +111,27 @@ export class AuthoredCompiler {
   private answer(command: answerCommands.ICommand): answerCommands.IReply {
     if (command.args[0] === "--version")
       return { stdout: `Version ${AuthoredCompiler.VERSION}\n` };
-    const flags = AuthoredCompiler.parse(command.args);
     const at = (file: string): string => path.resolve(command.cwd, file);
-    const config = at(flags.get("-p")!);
-    const project = AuthoredCompiler.configuration(config);
+    // A response file holds one argument per line.
+    const flags = AuthoredCompiler.parse(
+      command.args.flatMap((arg) =>
+        arg.startsWith("@")
+          ? fs.readFileSync(at(arg.slice(1)), "utf8").trim().split(/\s+/)
+          : [arg],
+      ),
+    );
+    // Without a project, the first argument names the only source.
+    const input = flags.has("-p") ? undefined : at(command.args[0]!);
+    const config = at(flags.get("-p") ?? "tsconfig.json");
+    let project: ReturnType<typeof AuthoredCompiler.configuration>;
+    try {
+      project = input === undefined ? AuthoredCompiler.configuration(config) : {};
+    } catch {
+      return {
+        status: 1,
+        stdout: `${path.basename(config)}(1,1): error TS1005: '}' expected.\n`,
+      };
+    }
     const options: Record<string, unknown> = { ...project.compilerOptions };
     for (const [name, value] of flags)
       if (name.startsWith("--"))
@@ -111,7 +139,9 @@ export class AuthoredCompiler {
         else
           options[name.slice(2)] =
             value === "true" ? true : value === "false" ? false : value;
-    const roots = AuthoredCompiler.roots(config, project);
+    if (input !== undefined) options.rootDir = path.dirname(input);
+    const roots =
+      input === undefined ? AuthoredCompiler.roots(config, project) : [input];
     if (options.showConfig === true)
       return {
         stdout: `${JSON.stringify({
@@ -149,6 +179,8 @@ export class AuthoredCompiler {
       for (const match of text.matchAll(
         /import \{ (\w+) \} from "([^"]+)";/g,
       )) {
+        if (match[2]!.startsWith("node:") || options.noResolve === true)
+          continue;
         const [, name, specifier] = match as unknown as [
           string,
           string,
@@ -172,7 +204,7 @@ export class AuthoredCompiler {
           );
       }
       const mismatch = /const (\w+): number = "/.exec(text);
-      if (mismatch !== null)
+      if (mismatch !== null && options.noCheck !== true)
         report(
           mismatch.index + "const ".length,
           "TS2322: Type 'string' is not assignable to type 'number'.",
@@ -183,29 +215,31 @@ export class AuthoredCompiler {
         at(options.outDir),
         path
           .relative(at(String(options.rootDir)), file)
-          .replace(/\.tsx?$/, ".js"),
+          .replace(/\.([cm]?)tsx?$/, ".$1js"),
       );
       const map = options.sourceMap === true;
+      const inline = options.inlineSourceMap === true;
+      const sourceMap = JSON.stringify({
+        version: 3,
+        file: path.basename(output),
+        sources: [path.relative(path.dirname(output), file)],
+        names: [],
+        mappings: "AAAA",
+      });
       outputs.set(
         output,
         [
           `// ${String(options.target)} ${AuthoredCompiler.format(file)} ${String(options.strict)}`,
           ...read.map((entry) => `// ${entry}`),
-          text.replace(/: (?:number|string)\b/g, "") +
-            (map ? `//# sourceMappingURL=${path.basename(output)}.map` : ""),
+          AuthoredCompiler.lower(file, text, options) +
+            (map
+              ? `//# sourceMappingURL=${path.basename(output)}.map`
+              : inline
+                ? `//# sourceMappingURL=data:application/json;base64,${Buffer.from(sourceMap).toString("base64")}`
+                : ""),
         ].join("\n"),
       );
-      if (map)
-        outputs.set(
-          `${output}.map`,
-          JSON.stringify({
-            version: 3,
-            file: path.basename(output),
-            sources: [path.relative(path.dirname(output), file)],
-            names: [],
-            mappings: "AAAA",
-          }),
-        );
+      if (map) outputs.set(`${output}.map`, sourceMap);
     }
 
     const lines: string[] = [];
@@ -260,7 +294,7 @@ export class AuthoredCompiler {
         at(String(options.outDir)),
         path
           .relative(at(String(options.rootDir)), source)
-          .replace(/\.tsx?$/, ".js"),
+          .replace(/\.([cm]?)tsx?$/, ".$1js"),
       );
     const names = [...sources.keys()];
     const versions = names.map((source) =>
@@ -376,7 +410,7 @@ export namespace AuthoredCompiler {
         if (entry.isDirectory()) {
           if (entry.name !== "node_modules")
             walk(path.join(current, entry.name));
-        } else if (/\.tsx?$/.test(entry.name)) {
+        } else if (/\.[cm]?tsx?$/.test(entry.name)) {
           const source = path.join(current, entry.name);
           // Of two spellings of one module, only the preferred one is a root.
           if (
@@ -426,10 +460,14 @@ export namespace AuthoredCompiler {
     };
     if (specifier.startsWith(".")) {
       const base = path.resolve(path.dirname(from), specifier);
+      const written = /\.([cm]?)(js|tsx?)$/.exec(base);
       return settle(
-        [".ts", ".tsx", ".d.ts"]
-          .map((extension) => base + extension)
-          .find(exists),
+        (written === null
+          ? [".ts", ".tsx", ".d.ts"].map((extension) => base + extension)
+          : written[2] === "js"
+            ? [base.slice(0, -2) + "ts", base.slice(0, -2) + "tsx"]
+            : [base]
+        ).find(exists),
       );
     }
     for (let directory = path.dirname(from); ; ) {
@@ -455,20 +493,61 @@ export namespace AuthoredCompiler {
     }
   }
 
+  /**
+   * The code of a source under the options of its compile.
+   *
+   * The sources of the unit suite use one import and one export form, so this
+   * is all the lowering they need. `COMPILED_UNDER` becomes the target and the
+   * strictness, by which a running program names the project that compiled it.
+   */
+  export function lower(
+    file: string,
+    text: string,
+    options: Record<string, unknown>,
+  ): string {
+    const code = text
+      .replace(/: (?:number|string)\b/g, "")
+      .replace(
+        /\bCOMPILED_UNDER\b/g,
+        JSON.stringify([options.target ?? null, options.strict ?? null]),
+      );
+    if (!emitsCommonJs(file, options))
+      return options.rewriteRelativeImportExtensions === true
+        ? code.replace(/( from "\.[^"]*\.[cm]?)tsx?";/g, '$1js";')
+        : code;
+    return code
+      .replace(/import \{ ([^}]+) \} from ("[^"]+");/g, "const { $1 } = require($2);")
+      .replace(/export const (\w+) =/g, "const $1 = exports.$1 =");
+  }
+
+  /** Whether the compiler emits CommonJS for a source, as `tsc` decides it. */
+  export function emitsCommonJs(
+    file: string,
+    options: Record<string, unknown>,
+  ): boolean {
+    if (/\.[cm]ts$/.test(file)) return file.endsWith(".cts");
+    const kind = String(options.module ?? "").toLowerCase();
+    const type = packageType(file);
+    // The type an installed package states wins over the project that asks.
+    if (type !== undefined && /[\\/]node_modules[\\/]/.test(file))
+      return type === "commonjs";
+    return /^node/.test(kind) ? type !== "module" : kind === "commonjs";
+  }
+
   /** The module format the nearest manifest gives a file. */
   export function format(file: string): string {
+    return packageType(file) === "module" ? "esm" : "commonjs";
+  }
+
+  function packageType(file: string): string | undefined {
     for (let directory = path.dirname(file); ; ) {
       const manifest = path.join(directory, "package.json");
       if (fs.existsSync(manifest))
         return (
-          JSON.parse(fs.readFileSync(manifest, "utf8")) as {
-            type?: string;
-          }
-        ).type === "module"
-          ? "esm"
-          : "commonjs";
+          JSON.parse(fs.readFileSync(manifest, "utf8")) as { type?: string }
+        ).type;
       const parent = path.dirname(directory);
-      if (parent === directory) return "commonjs";
+      if (parent === directory) return undefined;
       directory = parent;
     }
   }

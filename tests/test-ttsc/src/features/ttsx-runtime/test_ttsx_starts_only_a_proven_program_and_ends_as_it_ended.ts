@@ -58,10 +58,13 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
     write("src/main.ts", `export const main = ${++edition};\n`);
     return `export const main = ${edition};`;
   };
-  const compiles = (): number =>
-    compiler
-      .taken()
-      .filter((command) => command.args.includes("--listEmittedFiles")).length;
+  /** Every command of the last run. */
+  let commands: answerCommands.ICommand[] = [];
+  const compiles = (): number => {
+    commands = compiler.taken();
+    return commands.filter(({ args }) => args.includes("--listEmittedFiles"))
+      .length;
+  };
   const options = ["--cwd", root, "--binary", compiler.binary];
   const run = async (
     system: AuthoredLauncherSystem,
@@ -118,6 +121,15 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
     { code: 0, compiles: 1 },
   );
   assert.ok(code.includes(expected), code);
+  // One start both checks and emits. No other one asks what this one tells.
+  assert.equal(commands.length, 1);
+  const flags = AuthoredCompiler.parse(commands[0]!.args);
+  assert.equal(commands[0]!.cwd, root);
+  assert.equal(flags.get("-p"), at("tsconfig.json"));
+  assert.equal(flags.get("--noEmitOnError"), "true");
+  for (const name of ["--listFiles", "--traceResolution", "--listEmittedFiles"])
+    assert.equal(flags.get(name), "true", name);
+  assert.ok(flags.get("--outDir")!.startsWith(at(".cache") + path.sep));
   assert.deepEqual(first.printed, { stderr: "", stdout: "" });
   assert.equal(first.programs.length, 1);
   const [request] = first.programs;
@@ -265,6 +277,68 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
   assert.deepEqual(await run(wrong), { code: 2, compiles: 1 });
   assert.deepEqual(wrong.programs, []);
   assert.match(wrong.printed.stderr, /src\/main\.ts\(1,14\): error TS2322/);
+
+  // The gate covers whatever the program could load first: an entry outside
+  // `include`, a workspace package and the config itself.
+  write("packages/lib/package.json", { name: "lib", types: "./index.ts" });
+  write("packages/lib/index.ts", 'export const lib: number = "text";\n');
+  fs.symlinkSync(at("packages/lib"), at("node_modules/lib"), "junction");
+  write("tools/entry.ts", 'export const tool: number = "text";\n');
+  for (const [entry, source, config, message] of [
+    [
+      "src/main.ts",
+      'import { lib } from "lib";\n',
+      { include: ["src"] },
+      /packages\/lib\/index\.ts\(1,14\): error TS2322/,
+    ],
+    [
+      "tools/entry.ts",
+      "export const main = 0;\n",
+      { include: ["src"] },
+      /entry check failed .*\n.*tools\/entry\.ts\(1,14\): error TS2322/,
+    ],
+    [
+      "tools/entry.ts",
+      'export const main: number = "text";\n',
+      { include: ["src"] },
+      /src\/main\.ts\(1,14\): error TS2322/,
+    ],
+    ["src/main.ts", "export const main = 0;\n", '{"include":["src"]', /tsconfig\.json/],
+  ] as const) {
+    write("src/main.ts", source);
+    write("tsconfig.json", config);
+    const system = new AuthoredLauncherSystem();
+    assert.equal((await run(system, [...options, entry])).code, 2);
+    assert.deepEqual(system.programs, []);
+    assert.match(system.printed.stderr, message);
+  }
+  write("tsconfig.json", { include: ["src"] });
+
+  // An option before the entry reaches the compiler after the project's own,
+  // whether ttsx knows it or not.
+  edit();
+  assert.equal(
+    (
+      await run(same, [
+        ...options,
+        "--strict",
+        "--rootDir",
+        root,
+        "--exactOptionalPropertyTypes",
+        "src/main.ts",
+      ])
+    ).code,
+    0,
+  );
+  const forwarded = AuthoredCompiler.parse(
+    commands.find(({ args }) => args.includes("--listEmittedFiles"))!.args,
+  );
+  assert.deepEqual(
+    ["--strict", "--rootDir", "--exactOptionalPropertyTypes"].map((name) =>
+      forwarded.get(name),
+    ),
+    ["true", root, "true"],
+  );
 
   // 4. A signal ends the launcher only after everything is cleaned up.
   edit();

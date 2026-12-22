@@ -127,7 +127,8 @@ createRequire(import.meta.url).extensions[".ts"] = (module, filename) => {
   module._compile(compileCommonjs(filename), filename);
 };
 
-registerHooks({
+/** The hooks of this loader; a unit that hands its thread over ends them. */
+export const hooks = registerHooks({
   load(url, context, nextLoad) {
     // These owners emit CommonJS. Preserve their dependency export conditions,
     // __dirname and require cache while compiling the authored source in units.
