@@ -61,7 +61,7 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
     assert.deepEqual(editor.take(), [
       "error: ttsc: could not resolve ttscserver from the active file or any workspace folder. Set ttsc.serverPath to an absolute path.",
     ]);
-    assert.deepEqual(editor.clients, []);
+    assert.equal(editor.clients.length, 0);
     await editor.deactivate();
 
     const main = document(at("a", "src", "main.ts"));
