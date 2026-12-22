@@ -214,25 +214,32 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
       "main.ts",
       'export const value = import(/* chunk */ "untyped");\n',
     ],
-    ...(
-      [
-        ["by-condition", false],
-        ["by-exports", false],
-        ["by-exports/sub", true],
-        ["by-main.js", false],
-        ["by-types", false],
-        ["sub-exported", true],
-        ["sub-exported/sub", false],
-        ["sub-only", true],
-        ["sub-only/d/entry.mjs", false],
-      ] as const
-    ).map(([specifier, asks]): (typeof rows)[number] => [
-      `an entry of ${specifier}`,
-      asks,
+    ...["by-exports/sub", "sub-exported", "sub-only"].map(
+      (specifier): (typeof rows)[number] => [
+        `an entry of ${specifier} no member answers`,
+        true,
+        {},
+        "main.ts",
+        `import "${specifier}";\n`,
+      ],
+    ),
+    // One of these that asked would show beside the others.
+    [
+      "entries the members answer",
+      false,
       {},
       "main.ts",
-      `import "${specifier}";\n`,
-    ]),
+      [
+        "by-condition",
+        "by-exports",
+        "by-main.js",
+        "by-types",
+        "sub-exported/sub",
+        "sub-only/d/entry.mjs",
+      ]
+        .map((specifier) => `import "${specifier}";\n`)
+        .join(""),
+    ],
     [
       "a script outside the Program",
       true,
