@@ -24,7 +24,8 @@ type plugin struct{}
 // belongs to ForEachChild. List filtering does not visit retained subtrees,
 // leaving traversal ownership with one recursive path.
 //
-// Configuration and parsed patterns are shared for this program invocation.
+// Parsed patterns are shared for this program invocation. An evaluated config
+// lasts longer: a resident host reuses it until one of its inputs changes.
 // Filtering compacts each statement list in its own backing array and clears
 // removed tail references, avoiding a replacement allocation per block. The
 // remaining dominant work is visiting AST nodes and matching configured calls.

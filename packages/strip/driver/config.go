@@ -189,7 +189,8 @@ type stripLoadedConfig struct {
 // loadStripConfigFileWithInputs loads and deserializes a strip config file at
 // location together with the inputs its evaluation read. The format is
 // determined by extension: .json is parsed natively; .js/.cjs/.mjs run through
-// a Node subprocess; .ts/.cts/.mts run through ttsx.
+// a Node subprocess; .ts/.cts/.mts run through ttsx. A process starts only when
+// edge.evaluations holds no current value.
 //
 // resolutionRoot is the project directory the TypeScript branch anchors its
 // toolchain resolution on when the config file's own ancestry answers nothing;
@@ -207,10 +208,14 @@ func loadStripConfigFileWithInputs(edge configLoaderEdge, location, resolutionRo
     digest := fmt.Sprintf("%x", sha256.Sum256(body))
     return stripLoadedConfig{complete: true, hashes: map[string]*string{location: &digest}, inputs: []string{location}, realpaths: map[string]*string{location: stripPhysicalHostInput(location)}, value: value}, err
   case ".js", ".cjs", ".mjs":
-    output, err := edge.run(stripScriptConfigLoaderCommand(location))
-    return settleStripConfigLoader("config file", location, output, err)
+    return edge.evaluations.evaluate(location, resolutionRoot, func() (stripLoadedConfig, error) {
+      output, err := edge.run(stripScriptConfigLoaderCommand(location))
+      return settleStripConfigLoader("config file", location, output, err)
+    })
   case ".ts", ".cts", ".mts":
-    return loadStripTypeScriptConfigFileWithInputs(edge, location, resolutionRoot)
+    return edge.evaluations.evaluate(location, resolutionRoot, func() (stripLoadedConfig, error) {
+      return loadStripTypeScriptConfigFileWithInputs(edge, location, resolutionRoot)
+    })
   default:
     return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: unsupported config file extension %q for %s", ext, location)
   }
@@ -317,6 +322,8 @@ var configEvaluation string
 type configLoaderEdge struct {
   // createDirectory creates the private directory of one TypeScript loader.
   createDirectory func(location string) (string, error)
+  // evaluations keeps the values of earlier processes. nil keeps none.
+  evaluations *configEvaluations
   // linkModules gives a loader directory the node_modules nearest the config.
   linkModules func(tempDir, sourceDir string) error
   // run starts a prepared process and returns its standard output at its end.
@@ -330,6 +337,7 @@ func nativeConfigLoaderEdge() configLoaderEdge {
     createDirectory: func(location string) (string, error) {
       return configloaderscratch.CreateLoaderTempDir(location, os.TempDir(), os.Getenv("TTSC_NATIVE_PLUGIN_RECORD_ROOT"), "ttsc-strip-config-")
     },
+    evaluations: sharedConfigEvaluations,
     linkModules: stripLinkNearestNodeModules,
     run:         (*exec.Cmd).Output,
     writeFile:   os.WriteFile,

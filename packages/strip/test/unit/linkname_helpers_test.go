@@ -9,6 +9,7 @@ import (
   "os"
   "os/exec"
   "strings"
+  "sync"
   _ "unsafe"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -19,12 +20,20 @@ import (
 // config load does outside the memory of its process.
 type configLoaderEdge struct {
   createDirectory func(location string) (string, error)
+  evaluations     *configEvaluations
   linkModules     func(tempDir, sourceDir string) error
   run             func(command *exec.Cmd) ([]byte, error)
   writeFile       func(name string, data []byte, mode os.FileMode) error
 }
 
-//go:linkname stripNativeConfigLoaderEdge github.com/samchon/ttsc/packages/strip/driver.nativeConfigLoaderEdge
+// configEvaluations mirrors the driver's own type field for field. A case only
+// allocates one, and the driver fills it.
+type configEvaluations struct {
+  mu      sync.Mutex
+  entries map[struct{ location, resolutionRoot, cwd string }]stripLoadedConfig
+}
+
+//go:linkname stripNativeConfigLoaderEdgegithub.com/samchon/ttsc/packages/strip/driver.nativeConfigLoaderEdge
 func stripNativeConfigLoaderEdge() configLoaderEdge
 
 // hostInputReporter mirrors the driver's unexported interface method for method.
