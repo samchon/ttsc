@@ -22,7 +22,9 @@ import (
 //     an initial shard generation.
 //  2. Change a private implementation body and publish incrementally. Compare both
 //     with a full projection of the same session.
-//  3. Write a syntax error and repair it, add a file, remove and restore the
+//  3. Edit a module augmentation and a global script whose readers import
+//     neither, and turn the script into a module. A body edit of the script
+//     extracts that file alone. Write a syntax error and repair it, add a file, remove and restore the
 //     linked package's folder, delete the file and change a compiler option.
 //     Compare each with a session opened afterwards.
 //  4. After every step, and in a one-shot dump, look for the two findings of files
@@ -30,7 +32,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The committed shards' node, edge and diagnostic rows must equal a full projection of the same session, and after each structural change the full projection of a session that never saw the earlier states.
 // @evidence contracts/testing.md#independent-expectations The oracle is differential. The projection of the same session shares its compiler; the later session shares only the disk, so it exposes a stale Program too. Neither can detect a defect of the shared checker or extraction. The linked declaration's node count is a literal: one, and none while its folder is gone. TS2318 follows from the selected lib, TS2322 from the authored assignment, and tsc reports neither beside a syntax error.
-// @evidence contracts/testing.md#distinguishing-cases An initial generation, a body edit, a syntax error and its repair, an added and a deleted root, a package folder that goes and returns behind an unmoved link, and a reloaded configuration are separate stages of one session.
+// @evidence contracts/testing.md#distinguishing-cases An initial generation, a body edit, edits that reach files without an import, a syntax error and its repair, an added and a deleted root, a package folder that goes and returns behind an unmoved link, and a reloaded configuration are separate stages of one session.
 // @evidence contracts/testing.md#execution-ownership TestServeShardsMatchFullDumpOracle is a Go source-unit entry. snapshotGraphShardState calls the actual prepareShardSnapshot transaction and completes each prepared projection, including fallback, with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   root := t.TempDir()
@@ -49,6 +51,21 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   writeGraphFile(t, filepath.Join(root, "src", "base.ts"), "export interface Base { run(): void; }\n")
   writeGraphFile(t, filepath.Join(root, "src", "impl.ts"), "import { Base } from './base';\nexport class Impl implements Base { run(): void {} }\n")
   writeGraphFile(t, filepath.Join(root, "src", "consumer.ts"), "import { Impl } from './impl';\nexport function consume(): void { new Impl().run(); }\n")
+
+  // Neither reader imports the file that decides what it reads.
+  augmentation := func(extra string) string {
+    return "import { One, Two } from './model';\ndeclare module './model' { interface Model { extra: " + extra + " } }\n"
+  }
+  script := func(result, body string) string {
+    return "class GlobalOne { mark = 1; }\nclass GlobalTwo { mark = 2; }\nfunction pickGlobal(): " + result + " { " + body + " }\n"
+  }
+  augment := filepath.Join(root, "src", "augment.ts")
+  global := filepath.Join(root, "src", "global.ts")
+  writeGraphFile(t, filepath.Join(root, "src", "model.ts"), "export class One { mark = 1; }\nexport class Two { mark = 2; }\nexport interface Model { id: number }\n")
+  writeGraphFile(t, augment, augmentation("One"))
+  writeGraphFile(t, filepath.Join(root, "src", "modelReader.ts"), "import { Model } from './model';\nexport function read(model: Model): number { return model.extra.mark; }\n")
+  writeGraphFile(t, global, script("GlobalOne", "return new GlobalOne();"))
+  writeGraphFile(t, filepath.Join(root, "src", "globalReader.ts"), "export const globalMark = pickGlobal().mark;\n")
 
   // The selected lib has no IterableIterator. Whoever first needs the type of
   // the call reports that without a file, and the graph needs it too.
@@ -112,6 +129,18 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
     move func() error
     mode string
   }{
+    {"an edited module augmentation", func() error {
+      return os.WriteFile(augment, []byte(augmentation("Two")), 0o644)
+    }, serveModeIncremental},
+    {"a script's body", func() error {
+      return os.WriteFile(global, []byte(script("GlobalOne", "const one = new GlobalOne(); return one;")), 0o644)
+    }, serveModeIncremental},
+    {"an edited script", func() error {
+      return os.WriteFile(global, []byte(script("GlobalTwo", "return new GlobalTwo();")), 0o644)
+    }, serveModeIncremental},
+    {"a script that became a module", func() error {
+      return os.WriteFile(global, []byte(script("GlobalTwo", "return new GlobalTwo();")+"export {};\n"), 0o644)
+    }, serveModeRebuild},
     {"a syntax error", func() error {
       return os.WriteFile(impl, []byte("import { Base } from './base';\nexport class Impl implements Base { run(): void { const touched = ; } }\n"), 0o644)
     }, serveModeIncremental},
@@ -134,6 +163,9 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
     snapshot, mode, changed, err := snapshotGraphShardState(session)
     if err != nil || snapshot == nil || !changed || stage.mode != "" && mode != stage.mode {
       t.Fatalf("%s: snapshot:%v mode:%q changed:%v error:%v", stage.name, snapshot != nil, mode, changed, err)
+    }
+    if extracted := session.graphStore.extractedFiles; stage.name == "a script's body" && len(extracted) != 1 {
+      t.Fatalf("%s extracted %v, want the script alone", stage.name, extracted)
     }
     requireStandingFindings(stage.name, committedServeDiagnostics(session), stage.name == "a syntax error")
     fresh, err := newGraphSession(root, "tsconfig.json")

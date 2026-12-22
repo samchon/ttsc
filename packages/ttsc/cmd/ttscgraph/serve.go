@@ -23,6 +23,7 @@ import (
   shimvfs "github.com/microsoft/typescript-go/shim/vfs"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
@@ -492,6 +493,7 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
   }
   sort.Strings(paths)
   oldShapes := make(map[string]string, len(paths))
+  programWide := map[string]bool{}
   for _, path := range paths {
     source := s.compiler.Program().SourceFile(path)
     if source == nil {
@@ -511,6 +513,7 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
         return nil, err
       }
       oldShapes[path] = shape
+      programWide[path] = globalinputs.AffectsProgramWideTypes(source)
     }
   }
   // An update may change the import graph and drop a later member, which
@@ -574,9 +577,18 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
         publicFiles = nil
         break
       }
-      if shape != oldShapes[path] {
-        publicFiles = append(publicFiles, path)
+      if shape == oldShapes[path] {
+        continue
       }
+      if programWide[path] && !globalinputs.AffectsProgramWideTypes(source) {
+        // A script became a module. Its former users import nothing that leads
+        // here, and the new source no longer tells that they existed.
+        mode = serveModeRebuild
+        full = true
+        publicFiles = nil
+        break
+      }
+      publicFiles = append(publicFiles, path)
     }
   }
   if s.pending != nil {

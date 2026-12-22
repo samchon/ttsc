@@ -18,6 +18,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
 
@@ -1294,21 +1295,20 @@ func rawServeShards(shards map[string]committedServeGraphShard) map[string]serve
   return out
 }
 
+// invalidatedGraphFiles selects the files an edit can move: the changed ones,
+// and every file that reaches a changed declaration shape through its imports.
+// A shape that affects program-wide types reaches files that import nothing of
+// it, so it selects the whole project (samchon/ttsc#2497).
 func invalidatedGraphFiles(
   program *driver.Program,
   reverse map[string][]string,
   changed []string,
   publicChanged []string,
 ) map[string]bool {
-  authored := authoredGraphFiles(program)
   selected := map[string]bool{}
   for _, file := range changed {
-    source := graphSourceFile(program, file)
-    if source == nil {
+    if graphSourceFile(program, file) == nil {
       return nil
-    }
-    if shimcompiler.FileAffectsGlobalScope(source) {
-      return authored
     }
     selected[file] = true
   }
@@ -1327,8 +1327,8 @@ func invalidatedGraphFiles(
     if source == nil {
       return nil
     }
-    if shimcompiler.FileAffectsGlobalScope(source) {
-      return authored
+    if globalinputs.AffectsProgramWideTypes(source) {
+      return authoredGraphFiles(program)
     }
     selected[file] = true
     for _, dependent := range reverse[file] {
