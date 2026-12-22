@@ -179,7 +179,7 @@ func cypressStatementEndsWithAssertion(stmt *shimast.Node) bool {
 }
 
 func cypressExpressionEndsWithAssertion(node *shimast.Node) bool {
-  node = stripParens(node)
+  node = unwrapReferenceExpression(node)
   if node == nil || node.Kind != shimast.KindCallExpression {
     return false
   }
@@ -282,18 +282,18 @@ func (cypressRequireDataSelectors) Check(ctx *Context, node *shimast.Node) {
 }
 
 func cypressCallMethod(call *shimast.CallExpression) string {
-  if call == nil || call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  if call == nil {
     return ""
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
+  callee := unwrapReferenceExpression(call.Expression)
+  if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
     return ""
   }
-  return identifierText(access.Name())
+  return identifierText(callee.Name())
 }
 
 func hasCypressRoot(node *shimast.Node) bool {
-  node = stripParens(node)
+  node = unwrapReferenceExpression(node)
   if node == nil {
     return false
   }
@@ -408,12 +408,8 @@ func objectLiteralHasBooleanProperty(node *shimast.Node, property string, value 
 }
 
 func cypressCallIsChainedIntoAnotherCommand(node *shimast.Node) bool {
-  parent := node.Parent
-  if parent == nil || parent.Kind != shimast.KindPropertyAccessExpression {
-    return false
-  }
-  grand := parent.Parent
-  return grand != nil && grand.Kind == shimast.KindCallExpression
+  _, parent := outsideWrappers(node)
+  return parent != nil && parent.Kind == shimast.KindPropertyAccessExpression && isCalleeOfCall(parent)
 }
 
 func isMochaCall(call *shimast.CallExpression, names ...string) bool {
@@ -430,7 +426,7 @@ func isMochaCall(call *shimast.CallExpression, names ...string) bool {
 }
 
 func mochaRootName(node *shimast.Node) string {
-  node = stripParens(node)
+  node = unwrapReferenceExpression(node)
   if node == nil {
     return ""
   }
@@ -452,8 +448,8 @@ func lastFunctionArgument(call *shimast.CallExpression) *shimast.Node {
     return nil
   }
   for i := len(call.Arguments.Nodes) - 1; i >= 0; i-- {
-    arg := call.Arguments.Nodes[i]
-    if isFunctionLikeKind(arg) {
+    arg := unwrapReferenceExpression(call.Arguments.Nodes[i])
+    if arg != nil && isFunctionLikeKind(arg) {
       return arg
     }
   }
@@ -461,15 +457,11 @@ func lastFunctionArgument(call *shimast.CallExpression) *shimast.Node {
 }
 
 func previousCypressMethod(node *shimast.Node) string {
-  node = stripParens(node)
+  node = unwrapReferenceExpression(node)
   if node == nil || node.Kind != shimast.KindPropertyAccessExpression {
     return ""
   }
-  access := node.AsPropertyAccessExpression()
-  if access == nil {
-    return ""
-  }
-  receiver := stripParens(access.Expression)
+  receiver := unwrapReferenceExpression(node.Expression())
   if receiver == nil || receiver.Kind != shimast.KindCallExpression {
     return ""
   }
@@ -481,29 +473,19 @@ func previousChainHasMethod(node *shimast.Node, method string) bool {
 }
 
 func previousChainHasAnyMethod(node *shimast.Node, methods ...string) bool {
-  node = stripParens(node)
+  node = unwrapReferenceExpression(node)
   for node != nil {
     switch node.Kind {
     case shimast.KindCallExpression:
-      call := node.AsCallExpression()
-      if call == nil {
-        return false
-      }
-      current := cypressCallMethod(call)
+      current := cypressCallMethod(node.AsCallExpression())
       for _, method := range methods {
         if current == method {
           return true
         }
       }
-      node = stripParens(call.Expression)
+      node = unwrapReferenceExpression(node.Expression())
     case shimast.KindPropertyAccessExpression:
-      access := node.AsPropertyAccessExpression()
-      if access == nil {
-        return false
-      }
-      node = stripParens(access.Expression)
-    case shimast.KindIdentifier:
-      return false
+      node = unwrapReferenceExpression(node.Expression())
     default:
       return false
     }
