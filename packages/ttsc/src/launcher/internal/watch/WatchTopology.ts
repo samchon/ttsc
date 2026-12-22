@@ -491,6 +491,15 @@ export class WatchTopology {
     this.beginLexicalTransaction();
     this.memberLinks = new MemberLinkWatch({
       hears: () => this.heardBy(this.directoryWatchers),
+      // Decided as an event of the package's own directory, which it may be.
+      onArrived: (location) =>
+        this.deferNotification({
+          changed: location,
+          gap: false,
+          lane: "compiler",
+          location: path.dirname(location),
+          rename: true,
+        }),
       onError: (error) =>
         this.callbacks.onError(
           this.options.tsconfig ?? this.options.cwd,
@@ -2511,17 +2520,22 @@ export class WatchTopology {
 
   /**
    * The directories among `created` below which the backend hears nothing yet.
-   * A recursive backend hears all of them except what lies behind a link, and
-   * that too where the link leads to a place it watches.
+   * A recursive backend hears every one below a watched directory except what
+   * lies behind a link, and that too where the link leads to a place it
+   * watches. A package nearer than the resolved one can appear below none.
    */
   private unheardDirectories(created: readonly string[]): readonly string[] {
-    if (this.backend.platform !== "win32") return created;
-    let heard: ((directory: string) => boolean) | undefined;
-    return created.filter((directory) => {
-      if (!isSymbolicLink(directory)) return false;
-      heard ??= this.heardBy(this.directoryWatchers);
-      return !heard(watcherRegistrationPath(directory));
-    });
+    if (this.backend.platform !== "win32" || created.length === 0)
+      return created;
+    const heard = this.heardBy(this.directoryWatchers);
+    return created.filter(
+      (directory) =>
+        !heard(
+          isSymbolicLink(directory)
+            ? watcherRegistrationPath(directory)
+            : directory,
+        ),
+    );
   }
 
   /**
@@ -3100,6 +3114,10 @@ export class WatchTopology {
     }
     if (this.closed) return;
     if (answer === "unknown") {
+      // Watched before the compiler reads them, so what they gain meanwhile is
+      // either listed or announced.
+      this.beginLexicalTransaction();
+      this.watchArrivals(question.arrivals);
       await this.listInBackground(batch);
       return;
     }
@@ -3200,26 +3218,7 @@ export class WatchTopology {
    * and ask again about what they gained before their watch opened.
    */
   private observeArrivals(arrivals: readonly CreatedDirectory[]): void {
-    const directories = this.unheardDirectories(
-      arrivals.flatMap((arrival) => arrival.directories),
-    );
-    if (directories.length === 0) return;
-    const identities = this.projectInputIdentities();
-    let added = false;
-    for (const directory of directories) {
-      const key = this.pathKey(directory);
-      if (
-        this.observedDirectories.has(key) ||
-        this.directories.has(key) ||
-        this.isCompilerOutputDirectory(directory) ||
-        this.isProjectInputDirectory(directory, identities)
-      )
-        continue;
-      this.observedDirectories.set(key, directory);
-      added = true;
-    }
-    if (!added) return;
-    this.syncDirectoryWatchers();
+    if (!this.watchArrivals(arrivals)) return;
     for (const arrival of arrivals) {
       const now = readCreatedDirectory(
         arrival.root,
@@ -3235,6 +3234,35 @@ export class WatchTopology {
           { changed: arrival.root, location: path.dirname(arrival.root) },
         ]);
     }
+  }
+
+  /**
+   * Watch every directory of those that arrived where the backend does not hear
+   * below it.
+   *
+   * @returns Whether a watch was asked for.
+   */
+  private watchArrivals(arrivals: readonly CreatedDirectory[]): boolean {
+    const directories = this.unheardDirectories(
+      arrivals.flatMap((arrival) => arrival.directories),
+    );
+    if (directories.length === 0) return false;
+    const identities = this.projectInputIdentities();
+    let added = false;
+    for (const directory of directories) {
+      const key = this.pathKey(directory);
+      if (
+        this.observedDirectories.has(key) ||
+        this.directories.has(key) ||
+        this.isCompilerOutputDirectory(directory) ||
+        this.isProjectInputDirectory(directory, identities)
+      )
+        continue;
+      this.observedDirectories.set(key, directory);
+      added = true;
+    }
+    if (added) this.syncDirectoryWatchers();
+    return added;
   }
 
   /**
@@ -5040,6 +5068,15 @@ export class WatchTopology {
         this.isCompilerOutputDirectory(changed) === false &&
         this.isProjectInputDirectory(changed, identities) === false
       ) {
+        // The listing can find nothing in a tree that is still being written,
+        // so what arrives in any part of it later is heard (samchon/ttsc#2515).
+        this.watchArrivals([
+          readCreatedDirectory(
+            changed,
+            this.trackedFilesIndex().extensions,
+            this.resolved?.mapped,
+          ),
+        ]);
         this.observedDirectories.set(this.pathKey(changed), changed);
       }
     }
@@ -5915,7 +5952,7 @@ function watchTopologyAnalysisOnly(
 }
 
 type UnspokenImports = {
-  /** The package whose runtime JSX imports, when the options name one. */
+  /** The runtime JSX imports, when the options select one. */
   jsx: string | undefined;
   /** Whether the compiler reports no import of a source without declarations. */
   unchecked: (file: string) => boolean;
@@ -5948,9 +5985,10 @@ function unspokenImports(
   return {
     jsx:
       typeof jsx === "string" && /^react-jsx/i.test(jsx)
-        ? typeof source === "string"
-          ? source
-          : "react"
+        ? [
+            typeof source === "string" ? source : "react",
+            /dev$/i.test(jsx) ? "jsx-dev-runtime" : "jsx-runtime",
+          ].join("/")
         : undefined,
     unchecked: (file) =>
       loose ||

@@ -21,7 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * (samchon/ttsc#2449).
  *
  * 1. Report builds without a diagnostic under options and sources that import
- *    silently, and under the nearest ones that do not: only the former ask.
+ *    silently, and under the nearest ones that do not: only the former ask. A
+ *    member at another entry of the package answers nothing (samchon/ttsc#2517).
  * 2. Report an edit that adds no import: nothing is asked again. One that adds a
  *    silent import asks once.
  * 3. Install the declarations: their event starts one build.
@@ -52,6 +53,28 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
     path.join(installed, "@types", "scope__typed", "index.d.ts"),
     "export {};\n",
   );
+  const runtime = write(
+    path.join(installed, "typed", "jsx-runtime.d.ts"),
+    "export {};\n",
+  );
+  // Each has one member, which its manifest makes the entry or does not.
+  const entries = Object.entries({
+    "by-condition": { exports: { import: { types: "./d/entry.d.mts" } } },
+    "by-exports": {
+      exports: { ".": ["./d/entry.mjs"], "./sub": null },
+      main: "./other.js",
+    },
+    "by-main.js": { main: "d/entry" },
+    "by-types": { main: "./other.js", types: "./d/entry.d.mts" },
+    "sub-exported": {
+      exports: { ".": "./other.js", "./sub": "./d/entry.mjs" },
+    },
+    "sub-only": { main: "./other.js" },
+  }).map(([name, manifest]) => {
+    const folder = path.join(installed, name);
+    write(path.join(folder, "package.json"), JSON.stringify(manifest));
+    return write(path.join(folder, "d", "entry.d.mts"), "export {};\n");
+  });
   // Where the authored compiler looked, in a directory nothing else watches.
   const declarations = path.join(base, "shared", "untyped.d.ts");
   fs.mkdirSync(path.dirname(declarations));
@@ -73,7 +96,7 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
     const recorder = recordWatchers(watchDirectoryThroughFsWatch);
     const changes: WatchInputChange[] = [];
     let asked = 0;
-    const members = [main, own, typed, scoped];
+    const members = [main, own, typed, runtime, scoped, ...entries];
     const topology = new WatchTopology(
       { cwd: root, files: [], passthrough, projectRoot: root, tsconfig },
       {
@@ -171,6 +194,25 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
       "main.ts",
       'export const value = import(/* chunk */ "untyped");\n',
     ],
+    ...(
+      [
+        ["by-condition", false],
+        ["by-exports", false],
+        ["by-exports/sub", true],
+        ["by-main.js", false],
+        ["by-types", false],
+        ["sub-exported", true],
+        ["sub-exported/sub", false],
+        ["sub-only", true],
+        ["sub-only/d/entry.mjs", false],
+      ] as const
+    ).map(([specifier, asks]): (typeof rows)[number] => [
+      `an entry of ${specifier}`,
+      asks,
+      {},
+      "main.ts",
+      `import "${specifier}";\n`,
+    ]),
     [
       "a script outside the Program",
       true,

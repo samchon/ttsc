@@ -18,8 +18,10 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    directory is.
  * 3. Create a virtual store in the nearer `node_modules`, and a `node_modules`
  *    below a folder inside the package: events without a name move nothing.
- * 4. Create the package itself in the nearer one, then move the link: each is told
- *    after an event without a name, which names no link itself.
+ * 4. Create the package's directory in the nearer one, then put another in its
+ *    place: each is told once as an arrival, not as a move (samchon/ttsc#2515).
+ *    Then move the link, and replace the whole directory that holds it
+ *    (samchon/ttsc#2516): each is told as a move.
  * 5. End a watch twice: it is reported, and the next build opens it again though
  *    its members are the same (samchon/ttsc#2495).
  *
@@ -67,12 +69,14 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
     new Promise((resolve) => setImmediate(resolve));
   const open = (heard: boolean) => {
     const backend = authorDirectoryWatches();
+    const arrived: string[] = [];
     const errors: unknown[] = [];
     const listed: string[] = [];
     const moved: string[][] = [];
     const watch = new MemberLinkWatch(
       {
         hears: () => () => heard,
+        onArrived: (location) => arrived.push(location),
         onError: (error) => errors.push(error),
         onMoved: (links) => moved.push([...links]),
         openDirectoryWatch: backend.open,
@@ -84,6 +88,7 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
       }) as typeof fs.readdirSync,
     );
     return {
+      arrivals: () => arrived.splice(0),
       errors,
       listings: () => listed.splice(0).sort(),
       moves: async (): Promise<string[][]> => {
@@ -122,14 +127,30 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
     create(path.join(nearer, ".store", "other@1", "index.d.ts"));
     create(path.join(store(1), "dist", "node_modules", "dep", "index.d.ts"));
     assert.deepEqual(await heard.moves(), []);
+    assert.deepEqual(heard.arrivals(), []);
 
     // 4.
-    create(path.join(nearer, "dep", "index.d.ts"));
-    assert.deepEqual(await heard.moves(), [[path.join(nearer, "dep")]]);
+    const closer = path.join(nearer, "dep");
+    for (const message of ["created", "replaced"]) {
+      if (fs.existsSync(closer)) fs.renameSync(closer, at("former"));
+      fs.mkdirSync(closer);
+      assert.equal(heard.watch.hear(closer), false, "the topology decides it");
+      await turn();
+      assert.deepEqual(heard.arrivals(), [closer], message);
+      assert.deepEqual(await heard.moves(), []);
+      assert.deepEqual(heard.arrivals(), [], "told once");
+    }
     lead(2);
     assert.equal(heard.watch.hear(link), true, "the link is named");
     await turn();
     assert.deepEqual(await heard.moves(), [[link]]);
+    fs.renameSync(at("node_modules"), at("backup"));
+    create(path.join(store(1), "dist", "index.d.ts"));
+    lead(1);
+    assert.equal(heard.watch.hear(at("node_modules")), false);
+    await turn();
+    assert.deepEqual(await heard.moves(), [[link]], "replaced as a whole");
+    assert.deepEqual(heard.arrivals(), []);
     assert.deepEqual(heard.watches, [], "the topology hears them all");
   } finally {
     heard.watch.close();

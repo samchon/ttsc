@@ -26,6 +26,8 @@ import type { watchDirectory } from "./watchDirectory";
  * @evidence contracts/performance.md#bound-retention-and-release-resources Watchers belong to the present places, and close releases them.
  */
 export class PlaceWatch<Place extends { readonly path: string }> {
+  /** The directories at and above those the next entries are due in, folded. */
+  private readonly above = new Set<string>();
   private closed = false;
   /** The names that lead to a place, folded, by the directory they are due in. */
   private expected = new Map<string, Set<string>>();
@@ -177,6 +179,9 @@ export class PlaceWatch<Place extends { readonly path: string }> {
   /**
    * Take an event of a directory the topology hears itself.
    *
+   * A directory above a place can be replaced as a whole, which names nothing
+   * below it, so its name asks too (samchon/ttsc#2516).
+   *
    * @param location The entry it names, or none when the names were lost.
    * @returns Whether the entry is a place.
    * @evidence contracts/common.md#principled-implementation The event only asks the question `settle` answers from the filesystem.
@@ -191,7 +196,8 @@ export class PlaceWatch<Place extends { readonly path: string }> {
   public hear(location?: string): boolean {
     if (this.steps.size === 0) return false;
     const step = location === undefined ? undefined : fold(location);
-    if (step === undefined || this.steps.has(step)) this.schedule();
+    if (step === undefined || this.steps.has(step) || this.above.has(step))
+      this.schedule();
     return step !== undefined && this.steps.get(step) === true;
   }
 
@@ -212,6 +218,7 @@ export class PlaceWatch<Place extends { readonly path: string }> {
     if (this.scheduled !== undefined) clearImmediate(this.scheduled);
     this.scheduled = undefined;
     this.held = [];
+    this.above.clear();
     this.steps.clear();
     this.failed.clear();
     this.identities.clear();
@@ -227,6 +234,7 @@ export class PlaceWatch<Place extends { readonly path: string }> {
   private nearestDirectories(): Map<string, string> {
     const directories = new Map<string, string>();
     this.expected = new Map();
+    this.above.clear();
     this.steps.clear();
     if (this.held.length === 0) return directories;
     const hears = this.owner.hears();
@@ -247,6 +255,11 @@ export class PlaceWatch<Place extends { readonly path: string }> {
       if (names === undefined) {
         this.expected.set(directory, (names = new Set()));
         if (!hears(directory)) directories.set(directory, directory);
+        for (let above = directory; ; above = path.dirname(above)) {
+          const key = fold(above);
+          if (this.above.has(key)) break;
+          this.above.add(key);
+        }
       }
       names.add(fold(path.basename(step)));
       const due = fold(step);

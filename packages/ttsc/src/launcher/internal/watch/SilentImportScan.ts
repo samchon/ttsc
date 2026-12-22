@@ -2,6 +2,8 @@ import fs from "node:fs";
 import { isBuiltin } from "node:module";
 import path from "node:path";
 
+import { readJsonFile } from "../../../compiler/internal/project/readJsonFile";
+
 /**
  * Find the imports whose missing declarations the compiler tells nobody.
  *
@@ -16,13 +18,13 @@ import path from "node:path";
  * which of them is untyped or missing. Text that merely looks like an import
  * costs one question.
  *
- * @evidence contracts/common.md#principled-implementation An import counts as answered only by a member of its package or at its own path; everything else is left to the compiler's resolution.
+ * @evidence contracts/common.md#principled-implementation An import counts as answered only by a member at its own path or at the entry its package's manifest names; everything else is left to the compiler's resolution.
  * @evidence contracts/common.md#clear-and-simple-design The scan yields one comparable text; `UnresolvedImportWatch` owns the question and the places.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package is resolved here and no place is guessed.
  * @evidence contracts/common.md#meaningful-documentation The prose states which imports stay silent and what a false match costs.
  * @evidence contracts/portability.md#os-neutral-implementation Relative specifiers are resolved by the native path functions; another spelling of a member only asks once more.
- * @evidence contracts/performance.md#efficient-algorithms One pass over each scanned text and one lookup per import.
- * @evidence contracts/performance.md#reuse-equivalent-work A source is read again only when its fingerprint moved, and members are indexed once per membership.
+ * @evidence contracts/performance.md#efficient-algorithms One pass over each scanned text, one lookup per import and one manifest per folder of a silently imported package.
+ * @evidence contracts/performance.md#reuse-equivalent-work A source is read again only when its fingerprint moved, and members are indexed and manifests read once per membership.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Only the specifiers of present members are kept, not their text.
  */
 export class SilentImportScan {
@@ -36,7 +38,7 @@ export class SilentImportScan {
    * @param fingerprintOf What stands for a member's bytes, as last observed.
    * @param unchecked Whether no import of a source is reported when it finds no
    *   declarations.
-   * @param jsx The package whose runtime JSX imports without naming it.
+   * @param jsx The runtime JSX imports without naming it.
    * @returns Equal texts for equal imports; empty for none.
    * @evidence contracts/common.md#principled-implementation Sources outside `node_modules` are read as they are; one written meanwhile gets another fingerprint and is read again.
    * @evidence contracts/common.md#clear-and-simple-design One pass collects and one filter selects.
@@ -70,12 +72,12 @@ export class SilentImportScan {
     this.sources = sources;
     if (imports.size === 0) return "";
     if (this.answers?.files !== files) this.answers = index(files);
-    const { packages, stems } = this.answers;
+    const answers = this.answers;
     return [...imports]
       .filter((specifier) =>
         path.isAbsolute(specifier)
-          ? !stems.has(stemOf(specifier))
-          : !isBuiltin(specifier) && !packages.has(specifier),
+          ? !answers.stems.has(stemOf(specifier))
+          : !isBuiltin(specifier) && !entryStands(answers, specifier),
       )
       .sort()
       .join("\n");
@@ -93,9 +95,11 @@ type Source = {
 
 /** What the members of one membership answer. */
 type Answers = {
+  /** Whether the entry each package import names is a member, once asked. */
+  entries: Map<string, boolean>;
   files: ReadonlyMap<string, string>;
-  /** The names under which a package with a member is imported. */
-  packages: ReadonlySet<string>;
+  /** The folders of each package with a member, by the name it is imported by. */
+  packages: ReadonlyMap<string, ReadonlySet<string>>;
   /** The members' paths without extension, and the directories of an index. */
   stems: ReadonlySet<string>;
 };
@@ -126,7 +130,7 @@ function scan(file: string): Omit<Source, "fingerprint"> {
 }
 
 function index(files: ReadonlyMap<string, string>): Answers {
-  const packages = new Set<string>();
+  const packages = new Map<string, Set<string>>();
   const stems = new Set<string>();
   for (const file of files.values()) {
     const stem = stemOf(file);
@@ -137,13 +141,74 @@ function index(files: ReadonlyMap<string, string>): Answers {
     const name = parts[at + 1];
     if (at === -1 || name === undefined) continue;
     const entry = parts[at + 2];
-    if (name !== "@types")
-      packages.add(name.startsWith("@") ? `${name}/${entry}` : name);
-    else if (entry !== undefined)
-      // `@scope/name` is typed by `@types/scope__name`.
-      packages.add(entry.replace(/^(.+?)__(.+)$/, "@$1/$2"));
+    const scoped = name.startsWith("@");
+    if (scoped && entry === undefined) continue;
+    const imported =
+      name === "@types"
+        ? // `@scope/name` is typed by `@types/scope__name`.
+          entry!.replace(/^(.+?)__(.+)$/, "@$1/$2")
+        : scoped
+          ? `${name}/${entry}`
+          : name;
+    let folders = packages.get(imported);
+    if (folders === undefined) packages.set(imported, (folders = new Set()));
+    folders.add(parts.slice(0, at + (scoped ? 3 : 2)).join(path.sep));
   }
-  return { files, packages, stems };
+  return { entries: new Map(), files, packages, stems };
+}
+
+/**
+ * Whether a member stands where a package puts the entry an import names. A
+ * member of another entry says nothing about it (samchon/ttsc#2517).
+ */
+function entryStands(answers: Answers, specifier: string): boolean {
+  let answer = answers.entries.get(specifier);
+  if (answer === undefined) {
+    const [, name, subpath] = /^((?:@[^/]*\/)?[^/]*)(\/.*)?$/.exec(specifier)!;
+    answer = [...(answers.packages.get(name!) ?? [])].some((folder) =>
+      entriesOf(folder, `.${subpath ?? ""}`).some((entry) => {
+        const location = path.resolve(folder, entry);
+        return (
+          answers.stems.has(location) || answers.stems.has(stemOf(location))
+        );
+      }),
+    );
+    answers.entries.set(specifier, answer);
+  }
+  return answer;
+}
+
+/**
+ * Every path an entry of a package can lie at, whatever conditions select it.
+ * One that needs more than the manifest's own words, such as a pattern, is left
+ * to the compiler.
+ *
+ * @param entry `.` for the package itself, or a subpath as `./name`.
+ */
+function entriesOf(folder: string, entry: string): string[] {
+  let manifest: unknown;
+  try {
+    manifest = readJsonFile(path.join(folder, "package.json"));
+  } catch {
+    // Without a readable manifest the index is the entry.
+  }
+  if (typeof manifest !== "object" || manifest === null) return [entry];
+  const { exports, main, types, typings } = manifest as Record<string, unknown>;
+  if (exports === undefined || exports === null)
+    return entry === "."
+      ? [entry, ...stringsIn([main, types, typings])]
+      : [entry];
+  const own = (exports as Record<string, unknown>)[entry];
+  // Exports without a subpath are those of the package itself.
+  return stringsIn(own === undefined && entry === "." ? exports : own);
+}
+
+/** The texts at any depth of a JSON value. */
+function stringsIn(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  return typeof value === "object" && value !== null
+    ? Object.values(value).flatMap(stringsIn)
+    : [];
 }
 
 function isInstalled(file: string): boolean {

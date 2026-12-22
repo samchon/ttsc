@@ -15,7 +15,7 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  *
  * 1. Wait at a place and at one below it, in both orders. The nearest existing
  *    directory has the one watch, and the entry that is both a step and a place
- *    is told as a place.
+ *    is told as a place. The name of a directory above asks as well.
  * 2. Deliver an unrelated name, the next step in other spellings, no name, a gap
  *    and the directory's own name: all but the first ask the places.
  * 3. Close while a decision is due: nothing is reported.
@@ -81,6 +81,16 @@ export async function test_place_watch_asks_its_places_whatever_its_watches_say(
     const nested = [path.join(step, "b"), path.join(step, "b", "c")];
     const { active, moved, watch } = open(order.map((i) => nested[i]!));
     assert.deepEqual(active(), [root]);
+    // One that was replaced names nothing below it (samchon/ttsc#2516).
+    for (const [location, asks] of [
+      [base, true],
+      [root, true],
+      [path.join(base, "other"), false],
+    ] as const) {
+      assert.equal(watch.hear(location), false, "a directory above is no place");
+      assert.equal(watch.pending, asks, location);
+      await turn();
+    }
     fs.mkdirSync(step);
     assert.equal(watch.hear(step), false, "a step is no place");
     assert.equal(watch.hear(path.join(root, "other")), false);

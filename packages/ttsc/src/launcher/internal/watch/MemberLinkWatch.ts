@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { PlaceWatch } from "./PlaceWatch";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
+import { directoryIdentity } from "./directoryIdentity";
 import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
 import type { watchDirectory } from "./watchDirectory";
 
@@ -29,7 +30,10 @@ import type { watchDirectory } from "./watchDirectory";
  * So is a package that would stand nearer to a source than the one the Program
  * found: resolution then prefers it, and no member lies there to tell
  * (samchon/ttsc#2418). A package's own folder can hold such a one for the
- * package's sources, as npm nests a version its neighbours do not share.
+ * package's sources, as npm nests a version its neighbours do not share. Its
+ * directory can appear before its files, so its arrival starts no build by
+ * itself: the topology decides it as every created directory and hears what is
+ * written inside (samchon/ttsc#2515).
  *
  * @evidence contracts/common.md#principled-implementation Where a link leads is asked of the filesystem and compared with where it led; one that moved while the build read is told by its own change time.
  * @evidence contracts/common.md#clear-and-simple-design This owner knows which links matter; `PlaceWatch` hears them, and the topology only hands over its members.
@@ -63,34 +67,36 @@ export class MemberLinkWatch {
   ) {
     this.places = new PlaceWatch({
       hears: topology.hears,
-      moved: ({ path: link, target }) => targetOf(link) !== target,
+      moved: (place) => stateOf(place) !== place.target,
       onError: topology.onError,
       onMoved: (moved) => {
-        // A nearer `node_modules` can hold no more than ttsc's own cache, so
-        // its appearance only brings the packages within reach.
-        const appeared = moved.filter(
-          (place) =>
+        const led: Link[] = [];
+        const next: Link[] = [];
+        for (const place of moved) {
+          // A nearer `node_modules` can hold no more than ttsc's own cache, so
+          // its appearance only brings the packages within reach.
+          if (
             place.nearer === true &&
-            path.basename(place.path) === "node_modules",
-        );
-        const led = moved.filter((place) => !appeared.includes(place));
+            path.basename(place.path) === "node_modules"
+          ) {
+            for (const name of this.names)
+              next.push({
+                nearer: true,
+                path: path.join(place.path, name),
+                target: "",
+              });
+            continue;
+          }
+          const target = stateOf(place);
+          next.push({ ...place, target });
+          if (place.nearer !== true) led.push(place);
+          else if (target !== "") topology.onArrived(place.path);
+        }
         if (led.length !== 0) {
           this.stale = true;
           topology.onMoved(led.map(({ path: link }) => link));
         }
-        return [
-          ...led.map(({ path: link }) => ({
-            path: link,
-            target: targetOf(link),
-          })),
-          ...appeared.flatMap(({ path: holder }) =>
-            [...this.names].map((name) => ({
-              nearer: true,
-              path: path.join(holder, name),
-              target: "",
-            })),
-          ),
-        ];
+        return next;
       },
       openDirectoryWatch: topology.openDirectoryWatch,
     });
@@ -148,10 +154,11 @@ export class MemberLinkWatch {
         directory = path.dirname(directory);
       }
     const links = new Map<string, string>();
-    const heard = new Set<string>();
-    for (const { nearer, path: link, target } of this.places.places) {
-      heard.add(link);
-      if (target === "" && nearer !== true) links.set(link, target);
+    const heard = new Map<string, Link>();
+    for (const place of this.places.places) {
+      heard.set(place.path, place);
+      if (place.target === "" && place.nearer !== true)
+        links.set(place.path, "");
     }
     const visited = new Set<string>();
     const fresh: Holder[] = [];
@@ -188,28 +195,37 @@ export class MemberLinkWatch {
         (location) => packageNameOf(location) ?? [],
       ),
     );
-    const nearer = this.nearerPlaces(directories);
+    const nearer = this.nearerPlaces(directories).filter(
+      ({ path: place }) => !links.has(place),
+    );
     this.places.expect([
       ...[...links].map(([link, target]) => ({ path: link, target })),
-      ...nearer.absent.map((place) => ({
-        nearer: true,
-        path: place,
-        target: "",
-      })),
+      ...nearer.map((place) => {
+        // What it was when last asked, so a change since is still told.
+        const last = heard.get(place.path);
+        if (last?.nearer === true) return last;
+        return place.target === ""
+          ? place
+          : { ...place, target: stateOf(place) };
+      }),
     ]);
-    const doubtful = fresh.flatMap((holder) =>
-      [...holder.entries].filter(
-        (entry) => holder.links.has(entry) || nearer.present.has(entry),
-      ),
-    );
-    if (
-      since !== undefined &&
-      [...links.keys(), ...passed.keys(), ...doubtful].some(
-        (link) =>
-          !heard.has(link) && !changedBeforeRead(linkChangedAt(link), since),
+    if (since !== undefined) {
+      const raced = (location: string): boolean =>
+        !heard.has(location) &&
+        !changedBeforeRead(linkChangedAt(location), since);
+      if (
+        [
+          ...links.keys(),
+          ...passed.keys(),
+          ...fresh.flatMap((holder) => [...holder.links.keys()]),
+        ].some(raced)
       )
-    )
-      this.topology.onMoved([]);
+        this.topology.onMoved([]);
+      const entries = new Set(fresh.flatMap(({ entries }) => [...entries]));
+      for (const { path: place, target } of nearer)
+        if (target !== "" && entries.has(place) && raced(place))
+          this.topology.onArrived(place);
+    }
     this.places.settle();
   }
 
@@ -218,7 +234,8 @@ export class MemberLinkWatch {
    *
    * @param location The entry it names, or none when the names were lost.
    * @returns Whether the entry is one of the links; where it leads is then
-   *   compared once the present batch of events is decided.
+   *   compared once the present batch of events is decided. What a nearer
+   *   package or `node_modules` holds is left to the topology.
    * @evidence contracts/common.md#principled-implementation The event only asks; the link's target answers.
    * @evidence contracts/common.md#clear-and-simple-design `PlaceWatch` decides as for its own watchers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost names compare every link.
@@ -231,8 +248,10 @@ export class MemberLinkWatch {
   public hear(location?: string): boolean {
     return (
       this.places.hear(location) &&
-      // What a new one holds beside packages is the topology's to decide.
-      path.basename(location!) !== "node_modules"
+      !this.places.places.some(
+        (place) =>
+          place.nearer === true && path.relative(place.path, location!) === "",
+      )
     );
   }
 
@@ -255,16 +274,13 @@ export class MemberLinkWatch {
 
   /**
    * Where a package of a member can stand nearer to a source than the
-   * `node_modules` that supplies it. Only directories below such a one count,
-   * and of an installed package only its own folder.
+   * `node_modules` that supplies it, and whether one stands there that holds no
+   * member. Only directories below such a `node_modules` count, and of an
+   * installed package only its own folder.
    */
-  private nearerPlaces(directories: ReadonlySet<string>): {
-    absent: string[];
-    present: Set<string>;
-  } {
-    const absent: string[] = [];
-    const present = new Set<string>();
-    if (this.names.size === 0) return { absent, present };
+  private nearerPlaces(directories: ReadonlySet<string>): Link[] {
+    const places: Link[] = [];
+    if (this.names.size === 0) return places;
     const answers = new Map<string, boolean>();
     const supplied = (directory: string): boolean => {
       const known = answers.get(directory);
@@ -281,17 +297,22 @@ export class MemberLinkWatch {
       if (!receivesPackages(directory) || !supplied(directory)) continue;
       const holder = path.join(directory, "node_modules");
       if (!this.holders.has(holder)) {
-        absent.push(holder);
+        places.push({ nearer: true, path: holder, target: "" });
         continue;
       }
       for (const name of this.names) {
         const place = path.join(holder, name);
-        if (this.holders.get(path.dirname(place))?.entries.has(place))
-          present.add(place);
-        else absent.push(place);
+        // A member's own directory tells when it goes.
+        if (directories.has(place)) continue;
+        const taken = this.holders.get(path.dirname(place))?.entries.has(place);
+        places.push({
+          nearer: true,
+          path: place,
+          target: taken === true ? PRESENT : "",
+        });
       }
     }
-    return { absent, present };
+    return places;
   }
 }
 
@@ -300,9 +321,15 @@ type Link = {
   /** Whether a package found farther up would be found here instead. */
   nearer?: boolean;
   path: string;
-  /** The physical path, empty while it leads nowhere. */
+  /**
+   * The physical path, empty while it leads nowhere. A nearer package's also
+   * names the directory itself, since another one can take its path.
+   */
   target: string;
 };
+
+/** Stands for a nearer package whose state was not read yet. */
+const PRESENT = "present";
 
 /** What one directory of packages holds. */
 type Holder = {
@@ -319,6 +346,11 @@ type Holder = {
 type Owner = {
   /** Whether a directory's entries reach the topology now, asked per batch. */
   hears: () => (directory: string) => boolean;
+  /**
+   * A package appeared nearer to a source than the one the Program found. It
+   * may be empty yet.
+   */
+  onArrived: (location: string) => void;
   /** A watch failed. */
   onError: (error: unknown) => void;
   /**
@@ -432,6 +464,14 @@ function linkChangedAt(link: string): number | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** What a place is compared by. */
+function stateOf({ nearer, path: location }: Link): string {
+  const target = targetOf(location);
+  return nearer === true && target !== ""
+    ? `${target}\0${directoryIdentity(location) ?? ""}`
+    : target;
 }
 
 function targetOf(link: string): string {
