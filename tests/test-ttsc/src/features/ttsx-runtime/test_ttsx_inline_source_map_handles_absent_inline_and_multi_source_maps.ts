@@ -25,10 +25,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    absolute source.
  * 4. Assert a two-source map uses the sibling fallback directory, then move the
  *    unchanged map to its referenced subdirectory and check both URLs.
+ * 5. Replace that map under the same text with ones whose sources are URLs.
+ * 6. Assert a template that ends like a trailer is returned unchanged.
  *
  * @evidence contracts/testing.md#behavioral-verification inlineServedSourceMap preserves plain code, removes a dangling external trailer, and absolutizes inline or multi-source maps without altering executable body or map payload.
  * @evidence contracts/testing.md#independent-expectations Base64-decoded JSON is compared to literal names/mappings and independently constructed file URLs; unchanged code and a single trailer constrain the rewrite.
- * @evidence contracts/testing.md#distinguishing-cases Absent, missing, already-inline and two-source external maps distinguish passthrough, dangling cleanup and both source-anchor branches. Moving the multi-source map without changing its bytes checks that reusing a rewrite still depends on its directory.
+ * @evidence contracts/testing.md#distinguishing-cases Absent, missing, already-inline and two-source external maps distinguish passthrough, dangling cleanup and both source-anchor branches. Moving the multi-source map without changing its bytes checks that reusing a rewrite still depends on its directory, and changing its bytes in place checks that it depends on them. A template with the trailer's text is told from a trailer.
  * @evidence contracts/testing.md#execution-ownership The source unit invokes the authored inliner against private fixture map files; it does not emit a native program or start Node under the ttsx loader.
  */
 export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_maps =
@@ -142,6 +144,40 @@ export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_
         pathToFileURL(path.join(dir, "src", "b.ts")).href,
       ],
       "the referenced map's directory determines source URLs even with unchanged bytes",
+    );
+
+    // 5. Same text, another map → a source that is a URL stays one.
+    for (const [sourceRoot, sources, expected] of [
+      [
+        "https://host/lib",
+        ["a.ts", "b.ts"],
+        ["https://host/lib/a.ts", "https://host/lib/b.ts"],
+      ],
+      [
+        undefined,
+        ["webpack://app/a.ts", path.join(dir, "b.ts")],
+        ["webpack://app/a.ts", pathToFileURL(path.join(dir, "b.ts")).href],
+      ],
+    ]) {
+      fs.writeFileSync(
+        referencedMap,
+        JSON.stringify({ version: 3, sourceRoot, sources, mappings: "AAAA" }),
+      );
+      assert.deepEqual(
+        decodeInlineMap(
+          inlineServedSourceMap(multiServed, multiEmitted, undefined),
+        ).sources,
+        expected,
+      );
+    }
+
+    // 6. A template that ends like a comment is the program's own text.
+    const literal =
+      "exports.x = `\n//# sourceMappingURL=missing.js.map`; // end";
+    assert.equal(
+      inlineServedSourceMap(literal, path.join(dir, "literal.js"), sourceFile),
+      literal,
+      "a directive inside a template must not be stripped",
     );
   };
 
