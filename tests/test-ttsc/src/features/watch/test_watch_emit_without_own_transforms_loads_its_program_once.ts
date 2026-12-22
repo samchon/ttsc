@@ -21,7 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Build and edit: one listing in all, one compile a save.
  * 2. Let a source of a package with a transform join: the compile's report finds
  *    it, and the package's host writes the outputs again in the same cycle. The
- *    next saves ask that host alone, until the source leaves.
+ *    next saves ask that host alone, until the source leaves. The host then
+ *    ends.
  * 3. Cut the compile's report: the next save lists.
  * 4. Fail the compile that a source joins: the next save asks the host at once.
  * 5. Let a source of a package without transforms join: its project is loaded
@@ -85,6 +86,8 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
   let stale = 0;
   /** Whether the last compile found its own state of an earlier one. */
   let kept = false;
+  /** Whether the package's host was told to end. */
+  let ended = false;
   /** The Go sources the watch was told of, with the workspaces they come from. */
   const published: [sources: string[], workspaces: string[] | undefined][] = [];
   const workspace = (name: string) => ({ [at(name)]: { entries: [] } });
@@ -115,8 +118,12 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
       } as unknown as ReturnType<typeof loadProjectPlugins>;
     },
     resident: (options) => ({
-      close: async () => {},
-      dispose: () => {},
+      close: async () => {
+        ended = true;
+      },
+      dispose: () => {
+        ended = true;
+      },
       request: async () => {
         const plan = JSON.parse(
           fs.readFileSync(options.env!.TTSC_LINKED_TRANSFORM_PROJECTS!, "utf8"),
@@ -216,8 +223,10 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
     assert.deepEqual(await steps(), ["host engine"]);
     program = [entry];
     assert.deepEqual(await steps(), ["host engine"]);
+    assert.equal(ended, false);
     assert.deepEqual(await steps(), ["compile"]);
     assert.equal(kept, false, "the host wrote the outputs since");
+    assert.equal(ended, true, "nobody needs the host's Program any more");
 
     // 3. An unproved list stands for nothing.
     compile = { reports: false, status: 1 };
