@@ -107,6 +107,9 @@ func indentStatements(src string, list statementList, layout formatLayout, edits
     if start < 0 || start > len(src) {
       continue
     }
+    if lead := leadingCommentOnLine(src, stmt.Pos(), start); !sliceContainsNewline(src, lead, start) {
+      start = lead
+    }
     // A statement that shares its line with a previous one belongs to
     // `format/statement-split`, with every line of it.
     if isIndentation(src[lineStartOffset(src, start):start]) {
@@ -207,10 +210,35 @@ func indentHeader(src string, header *shimast.Node, depth int, layout formatLayo
   // stalled on it. Breaking it out is what lets the statement split and the
   // brace pass see the multi-line frame they act on.
   pos := shimscanner.SkipTrivia(src, header.Pos())
-  if breakOntoOwnLine(src, header, pos, depth, want, layout, edits) {
+  lead := leadingCommentOnLine(src, header.Pos(), pos)
+  if breakOntoOwnLine(src, header, lead, depth, want, layout, edits) {
     return
   }
+  if !sliceContainsNewline(src, lead, pos) {
+    pos = lead
+  }
   indentDeclarationLines(src, header, pos, want, edits)
+}
+
+// leadingCommentOnLine returns where the first block comment begins that stands
+// between the end of the token before a node and the node's own first token at
+// pos, with no line break outside a comment in between. Such a comment belongs
+// to the node, as `/** Name. */ name: string` shows. Without one it returns pos.
+func leadingCommentOnLine(src string, from, pos int) int {
+  lead := pos
+  for i := from; i < pos; i++ {
+    switch {
+    case sourceLineBreakSize(src, i) > 0:
+      lead = pos
+    case strings.HasPrefix(src[i:], "//"):
+      // A line comment in front of a token ends in a line break.
+      i += lineBreakIndex(src[i:]) - 1
+    case strings.HasPrefix(src[i:], "/*"):
+      lead = min(lead, i)
+      i += 3 + strings.Index(src[i+2:], "*/")
+    }
+  }
+  return lead
 }
 
 // indentDeclarationLines aligns the lines a statement or a member starts:
@@ -223,13 +251,11 @@ func indentHeader(src string, header *shimast.Node, depth int, layout formatLayo
 // column. A decorator or a declaration that shares a line is no first byte of
 // it, so no line is edited twice.
 func indentDeclarationLines(src string, node *shimast.Node, start int, want string, edits *[]TextEdit) {
-  decorators := node.Decorators()
-  if len(decorators) == 0 {
-    reindentHeaderLine(src, start, want, edits)
-    return
-  }
-  for _, dec := range decorators {
-    reindentHeaderLine(src, shimscanner.SkipTrivia(src, dec.Pos()), want, edits)
+  reindentHeaderLine(src, start, want, edits)
+  for _, dec := range node.Decorators() {
+    if pos := shimscanner.SkipTrivia(src, dec.Pos()); pos != start {
+      reindentHeaderLine(src, pos, want, edits)
+    }
   }
   if declPos := memberDeclarationStart(src, node); declPos >= 0 {
     reindentHeaderLine(src, declPos, want, edits)

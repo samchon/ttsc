@@ -54,6 +54,23 @@ func TestFormatIndentPlacesStatementsAndMembers(t *testing.T) {
       want: "class User {\n  @Column() name: string = \"\";\n}\n",
     },
 
+    // A comment on the line of a member, a label or a statement belongs to it.
+    {
+      name: "comments at a wrong column",
+      src:  "function f() {\n/* a */ /* b */ g();\n}\nclass C {\n/** c */ @d() e = 1;\n}\nswitch (x) {\n/* h */ case 1:\n}\n",
+      want: "function f() {\n  /* a */ /* b */ g();\n}\nclass C {\n  /** c */ @d() e = 1;\n}\nswitch (x) {\n  /* h */ case 1:\n}\n",
+    },
+    {
+      name: "comments behind other content",
+      src:  "interface A { /* a */ b: 1; /* c\nd */ e: 1; // f\n  g: 1;\n}\n",
+      want: "interface A {\n  /* a */ b: 1;\n  /* c\nd */ e: 1; // f\n  g: 1;\n}\n",
+    },
+    {
+      name: "settled comments",
+      src: "interface A {\n  /** a */ b: 1;\n  /**\n   * c\n   */ d: 1;\n  // e\n  f: 1; /* g */\n  h: 1;\n}\nswitch (x) {\n  /* i */ case 1:\n}\n" +
+        "function j() {\n  k(); /* l */ m();\n}\n",
+    },
+
     {
       name:    "ceded body under a broken head",
       options: two,
