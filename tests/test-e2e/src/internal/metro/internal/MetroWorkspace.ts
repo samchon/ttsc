@@ -9,7 +9,7 @@ import path from "node:path";
  * external directory beside it) and leave removal to process exit. The
  * workspace materializes the unplugin fixture project once as a template and
  * every scenario enters a project slot by replacing that slot with a fresh copy
- * of it, which also removes the slot's `node_modules/.cache/ttsc-metro`
+ * of it, which also removes the slot's `node_modules/.cache/ttsc/metro`
  * snapshot, so no snapshot, epoch or recorded input can carry between
  * scenarios.
  */

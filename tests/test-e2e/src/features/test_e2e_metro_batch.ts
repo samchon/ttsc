@@ -6287,7 +6287,7 @@ async function runResidentLoaderPool(): Promise<void> {
                     );
                     const baselinePath = path.join(
                       metroHostRoot,
-                      "node_modules/.cache/ttsc-metro",
+                      "node_modules/.cache/ttsc/metro/snapshot",
                       `key-baseline-${runId}.json`,
                     );
                     const baselineBytes = fs.readFileSync(baselinePath);

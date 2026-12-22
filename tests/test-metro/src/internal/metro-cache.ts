@@ -23,7 +23,9 @@ function mainSnapshotPath(root: string): string {
     root,
     "node_modules",
     ".cache",
-    "ttsc-metro",
+    "ttsc",
+    "metro",
+    "snapshot",
     "graph-inputs.json",
   );
 }
@@ -46,10 +48,7 @@ function listSnapshotRecoveryFiles(root: string): string[] {
   }
   return fs
     .readdirSync(directory)
-    .filter(
-      (name) =>
-        name.startsWith("ttsc-metro.unhealthy-") && name.endsWith(".json"),
-    )
+    .filter((name) => name.startsWith("unhealthy-") && name.endsWith(".json"))
     .map((name) => path.join(directory, name));
 }
 
@@ -922,7 +921,7 @@ export async function assertPrepareSnapshotHealsCorruptWorkerFile(): Promise<voi
   const recoveryIdentity = readMainSnapshot(recoveryRoot).id;
   const recovery = path.join(
     snapshotCacheDirectory(recoveryRoot),
-    "ttsc-metro.unhealthy-corrupt.json",
+    "unhealthy-corrupt.json",
   );
   fs.writeFileSync(
     recovery,

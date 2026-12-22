@@ -11,7 +11,7 @@ import { assertWithTtscPreparesTheSnapshot } from "../../internal/metro-cache";
  * 2. Assert the transformer path is set (the config contract is untouched).
  * 3. Assert the main snapshot exists with a non-empty epoch id and no files.
  *
- * @evidence contracts/testing.md#behavioral-verification After withTtsc({ projectRoot, transformer: {} }) on a fresh temp project, the returned config has a string babelTransformerPath and node_modules/.cache/ttsc-metro/graph-inputs.json exists with a non-empty string id and an empty files list.
+ * @evidence contracts/testing.md#behavioral-verification After withTtsc({ projectRoot, transformer: {} }) on a fresh temp project, the returned config has a string babelTransformerPath and node_modules/.cache/ttsc/metro/snapshot/graph-inputs.json exists with a non-empty string id and an empty files list.
  * @evidence contracts/testing.md#independent-expectations Cold-start preparation is checked against literals from the snapshot contract: a non-empty string epoch id and files equal to []; the id value itself is random and is not compared.
  * @evidence contracts/testing.md#distinguishing-cases Only the cold, plugin-less project is exercised; worker observations, recovery and later epochs are covered by other cache entries.
  * @evidence contracts/testing.md#execution-ownership Unit layer: calls withTtsc from packages/metro source in-process on a temp project, with an environment of its own; no native compile, consumer install or Metro host.

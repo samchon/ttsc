@@ -11,6 +11,7 @@ import { resolveSourceBuildCachePaths } from "../plugin/internal/source/resolveS
 import type { SafeCacheCleanupTarget } from "./SafeCacheCleanupTarget";
 import { cacheEntryExists } from "./cacheEntryExists";
 import { installationAnswerTargets } from "./installationAnswerTargets";
+import { metroSnapshotTargets } from "./metroSnapshotTargets";
 import { resolveSafeCacheCleanupTargets } from "./resolveSafeCacheCleanupTargets";
 
 /**
@@ -78,6 +79,7 @@ function remove(
     // cache directory is.
     ...SingleRootConfigPlacement.cleanTargets(projectRoot),
     ...installationAnswerTargets(projectRoot),
+    ...metroSnapshotTargets(projectRoot),
     ...runtimeTargets,
   ];
   const goCache = SidecarEnvironment.read(env, "GOCACHE")?.trim();

@@ -112,7 +112,7 @@ function createRun() {
     documents: () =>
       fs
         .readdirSync(
-          path.join(project.root, "node_modules", ".cache", "ttsc-metro"),
+          path.join(project.root, "node_modules/.cache/ttsc/metro/snapshot"),
         )
         .filter((name) => name.startsWith("graph-inputs.worker-")).length,
   };

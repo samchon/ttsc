@@ -25,10 +25,10 @@
  *   validates its own cache against.
  * - **Recorded transform inputs.** The host-owned reference graph
  *   (samchon/ttsc#718) reports each transform's derived inputs. Workers retain
- *   them under `node_modules/.cache/ttsc-metro`, compare their generation state
- *   with the exact main-process key baseline, and batch one durable write per
- *   delivered module. Directory-listing predicates retain their paths
- *   separately so the next full fingerprint captures the exact
+ *   them under `node_modules/.cache/ttsc/metro/snapshot`, compare their
+ *   generation state with the exact main-process key baseline, and batch one
+ *   durable write per delivered module. Directory-listing predicates retain
+ *   their paths separately so the next full fingerprint captures the exact
  *   compiler-accessible files and directories, rather than reconstructing an
  *   earlier baseline after workers have run.
  *
@@ -118,11 +118,20 @@ import type { TtscMetroProjectView } from "./TtscMetroProjectView";
 /** Bumped when the snapshot JSON shape changes; mismatches read as corrupt. */
 const SNAPSHOT_VERSION = 7;
 
-/** Snapshot directory segments under the fingerprint base directory. */
-const SNAPSHOT_DIRECTORY = ["node_modules", ".cache", "ttsc-metro"];
+/**
+ * Snapshot directory segments under the fingerprint base directory. `ttsc
+ * clean` removes the parent, `metro`, with the recovery documents in it.
+ */
+const SNAPSHOT_DIRECTORY = [
+  "node_modules",
+  ".cache",
+  "ttsc",
+  "metro",
+  "snapshot",
+];
 
-/** Recovery-document prefix in the parent cache directory. */
-const UNHEALTHY_SNAPSHOT_PREFIX = "ttsc-metro.unhealthy-";
+/** Recovery-document prefix in the parent of the snapshot directory. */
+const UNHEALTHY_SNAPSHOT_PREFIX = "unhealthy-";
 
 /** Main snapshot file name (epoch id + compacted recorded inputs). */
 const MAIN_SNAPSHOT = "graph-inputs.json";

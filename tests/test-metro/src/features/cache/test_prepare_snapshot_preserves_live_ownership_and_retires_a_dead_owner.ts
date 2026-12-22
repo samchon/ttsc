@@ -38,7 +38,10 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
     const root = createBareProject();
     try {
       const fingerprint = await TestMetroRuntime.loadFingerprint();
-      const directory = path.join(root, "node_modules", ".cache", "ttsc-metro");
+      const directory = path.join(
+        root,
+        "node_modules/.cache/ttsc/metro/snapshot",
+      );
       const mainFile = path.join(directory, "graph-inputs.json");
       const workerName = "graph-inputs.worker-test.json";
       const lock = path.join(directory, "snapshot-compaction.lock");
@@ -167,7 +170,7 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
         path.join(directory, `.snapshot-compaction-released-${age}`),
         path.join(directory, `.snapshot-compaction-stale-${age}`),
         path.join(directory, `graph-inputs.json.${age}.tmp`),
-        path.join(parent, `ttsc-metro.unhealthy-${age}.json.0.tmp`),
+        path.join(parent, `unhealthy-${age}.json.0.tmp`),
       ];
       const foreign = path.join(parent, "another-tool.tmp");
       for (const [age, hours] of [

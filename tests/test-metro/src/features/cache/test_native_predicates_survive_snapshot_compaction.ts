@@ -102,7 +102,7 @@ export async function test_native_predicates_survive_snapshot_compaction(): Prom
   );
   const main = path.join(
     root,
-    "node_modules/.cache/ttsc-metro/graph-inputs.json",
+    "node_modules/.cache/ttsc/metro/snapshot/graph-inputs.json",
   );
   const baselinePath = path.join(
     path.dirname(main),
@@ -243,7 +243,7 @@ export async function test_native_predicates_survive_snapshot_compaction(): Prom
       fs.readFileSync(
         path.join(
           aliasProjectRoot,
-          "node_modules/.cache/ttsc-metro",
+          "node_modules/.cache/ttsc/metro/snapshot",
           `key-baseline-${aliasRun}.json`,
         ),
         "utf8",
@@ -278,7 +278,7 @@ export async function test_native_predicates_survive_snapshot_compaction(): Prom
   const originalEpoch = fingerprint.readSnapshotState(recoveryRoot).id;
   const recoveryDirectory = path.join(
     recoveryRoot,
-    "node_modules/.cache/ttsc-metro",
+    "node_modules/.cache/ttsc/metro/snapshot",
   );
   const aside = `${recoveryDirectory}.aside`;
   const recoverable = [
@@ -303,8 +303,7 @@ export async function test_native_predicates_survive_snapshot_compaction(): Prom
     const recoveryFiles = fs
       .readdirSync(path.dirname(recoveryDirectory))
       .filter(
-        (name) =>
-          name.startsWith("ttsc-metro.unhealthy-") && name.endsWith(".json"),
+        (name) => name.startsWith("unhealthy-") && name.endsWith(".json"),
       );
     assert.equal(recoveryFiles.length, 1);
     const recoveredDocument = JSON.parse(

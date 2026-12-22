@@ -153,12 +153,12 @@ export class TtscCompiler {
    * caches, the runtime directories of `ttsx` and `ttsc/register` runs whose
    * owners are provably gone (a run that may still be in progress keeps its
    * own), a safely identified ttsc-owned Go build cache (including an external
-   * `TTSC_GO_CACHE_DIR`), and the two legacy project-local caches. A
-   * user-provided `GOCACHE` is protected in both modes: overlapping or
-   * uncertain deletion candidates are preserved. Every resolved deletion target
-   * is validated before the first removal. The cache location comes from this
-   * instance's `cacheDir` and environment (`TTSC_CACHE_DIR` /
-   * `TTSC_GO_CACHE_DIR`), defaulting to
+   * `TTSC_GO_CACHE_DIR`), and the two legacy project-local caches. Both modes
+   * also remove the project's `@ttsc/metro` snapshots. A user-provided `GOCACHE`
+   * is protected in both modes: overlapping or uncertain deletion candidates
+   * are preserved. Every resolved deletion target is validated before the first
+   * removal. The cache location comes from this instance's `cacheDir` and
+   * environment (`TTSC_CACHE_DIR` / `TTSC_GO_CACHE_DIR`), defaulting to
    * `<workspaceRoot>/node_modules/.cache/ttsc`. Any resolved cache target that
    * equals or contains the project, or names a filesystem root, is rejected
    * before any directory is removed.

@@ -46,8 +46,8 @@ export const test_snapshot_reader_keeps_inputs_across_concurrent_compaction =
 
     // 1. One image per step another process could observe. Names no reader
     // opens, temporary documents and unpublished or retired locks, are left out.
-    const cache = path.join(root, "node_modules", ".cache");
-    const directory = path.join(cache, "ttsc-metro");
+    const cache = path.join(root, "node_modules/.cache/ttsc/metro");
+    const directory = path.join(cache, "snapshot");
     const lock = path.join(directory, "snapshot-compaction.lock");
     const image = (): Map<string, string | null> =>
       new Map(

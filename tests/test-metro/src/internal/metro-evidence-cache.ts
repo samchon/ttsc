@@ -283,6 +283,22 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
       "the restart after recording a new input performs zero transforms",
     );
 
+    // `ttsc clean` removes the snapshots and not Metro's store, so the store
+    // still holds every result of the earlier epoch.
+    fs.rmSync(path.join(root, "node_modules/.cache/ttsc/metro"), {
+      recursive: true,
+    });
+    const cleaned = await runStart();
+    assert.notEqual(cleaned.staticKey, cold.staticKey);
+    assert.deepEqual(
+      cleaned.calls,
+      modules,
+      "a start without its snapshot reaches no stored result",
+    );
+    const settled = await runStart();
+    assert.equal(settled.staticKey, cleaned.staticKey);
+    assert.deepEqual(settled.calls, [], "losing the snapshot costs one start");
+
     fs.writeFileSync(
       path.join(root, "src/unused.ts"),
       "export const unused = 2;\n",
@@ -302,7 +318,7 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
     });
     assert.equal(
       typeEdit.staticKey,
-      cold.staticKey,
+      settled.staticKey,
       "a content edit changes no project-wide static input",
     );
     assert.deepEqual(
@@ -311,7 +327,7 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
       "changing a type between key computation and transform transforms its dependents and itself",
     );
     const afterTypeEdit = await runStart();
-    assert.equal(afterTypeEdit.staticKey, cold.staticKey);
+    assert.equal(afterTypeEdit.staticKey, settled.staticKey);
     assert.deepEqual(
       afterTypeEdit.calls,
       [],
@@ -338,7 +354,7 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
 
     environment[ENV_NAME] = "two";
     const envEdit = await runStart();
-    assert.equal(envEdit.staticKey, cold.staticKey);
+    assert.equal(envEdit.staticKey, settled.staticKey);
     assert.deepEqual(
       envEdit.calls,
       ["src/b.ts"],
@@ -391,7 +407,7 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
       "utf8",
     );
     const membershipEdit = await runStart();
-    assert.notEqual(membershipEdit.staticKey, cold.staticKey);
+    assert.notEqual(membershipEdit.staticKey, settled.staticKey);
     assert.deepEqual(
       [...membershipEdit.calls].sort(),
       [...modules].sort(),

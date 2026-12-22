@@ -36,7 +36,7 @@ export async function test_snapshot_publishes_one_taint_per_worker_run(): Promis
     });
   key(environment, firstRun);
   const worker = api.createSnapshotRecorder(firstRun);
-  const directory = path.join(root, "node_modules", ".cache", "ttsc-metro");
+  const directory = path.join(root, "node_modules/.cache/ttsc/metro/snapshot");
   const documents = () =>
     fs
       .readdirSync(directory)

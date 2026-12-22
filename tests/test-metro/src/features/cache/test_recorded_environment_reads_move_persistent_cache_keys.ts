@@ -68,7 +68,7 @@ export async function test_recorded_environment_reads_move_persistent_cache_keys
   });
   assert.equal(api.readSnapshotState(root).tainted, false);
   assert.equal(key(environment), stable);
-  const directory = path.join(root, "node_modules", ".cache", "ttsc-metro");
+  const directory = path.join(root, "node_modules/.cache/ttsc/metro/snapshot");
   for (const file of fs.readdirSync(directory))
     if (file.endsWith(".json"))
       assert.equal(

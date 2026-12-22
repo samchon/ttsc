@@ -22,7 +22,9 @@ export function mainSnapshotPath(root: string): string {
     root,
     "node_modules",
     ".cache",
-    "ttsc-metro",
+    "ttsc",
+    "metro",
+    "snapshot",
     "graph-inputs.json",
   );
 }

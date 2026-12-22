@@ -5,7 +5,7 @@ import { assertPrepareSnapshotSkipsNonexistentRoot } from "../../internal/metro-
  *
  * Metro verifies the project root exists before running, so a nonexistent base
  * can never be a working setup; `withTtsc` recursively creating
- * `node_modules/.cache/ttsc-metro` there would materialize directory trees at
+ * `node_modules/.cache/ttsc/metro` there would materialize directory trees at
  * arbitrary filesystem paths as a config-load side effect.
  *
  * 1. Point snapshot preparation at a path that does not exist.
