@@ -5,7 +5,6 @@ import path from "node:path";
 import { assertSharedHostCompatibility } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/assertSharedHostCompatibility";
 import { SourceNativeRetirement } from "../../../../../packages/ttsc/src/internal/SourceNativeRetirement";
 import { pluginLabel } from "../../../../../packages/ttsc/src/plugin/internal/load/pluginLabel";
-import { resolveNativeSource } from "../../../../../packages/ttsc/src/plugin/internal/load/resolveNativeSource";
 import { NativeSourcePackages } from "../../../../../packages/ttsc/src/plugin/internal/source/NativeSourcePackages";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
@@ -29,7 +28,7 @@ import type { answerCommands } from "../../internal/answerCommands";
  * 3. Propose nested, root and check sources, and admit packages inside a host.
  * 4. Derive the shared-host rule from the kinds alone, and labels from the plugin.
  *
- * @evidence contracts/testing.md#behavioral-verification resolveNativeSource and the whole selection run over real modules; the launch owner answers Go, and each `go list` records the workspace it would have read.
+ * @evidence contracts/testing.md#behavioral-verification The whole selection and its verdict run over real modules; the launch owner answers Go, and each `go list` records the workspace it would have read.
  * @evidence contracts/testing.md#independent-expectations Each answer has the shape `go list -e -json` prints, and the kind, order, directory, tool and manifest of every row are literals.
  * @evidence contracts/testing.md#distinguishing-cases Text against answer, an erroneous `main`, cgo-only, test-only and Unicode names; two modules whose relative tool names differ; nested, root and check sources; free, taken and escaping host entries.
  * @evidence contracts/testing.md#execution-ownership A unit in one temporary directory that starts no process. What Go itself selects is Go's.
@@ -139,9 +138,7 @@ export function test_native_source_classification_takes_the_package_go_selected(
         undefined,
         { overlays: [] },
       );
-      return resolveNativeSource(source, { name: "row", source }, {}, 0, {
-        observation,
-      });
+      return NativeSourcePackages.kind(observation!, "row");
     }).value;
   for (const [answer, kind] of [
     [main, "executable"],
@@ -152,10 +149,7 @@ export function test_native_source_classification_takes_the_package_go_selected(
   ] as const)
     for (const source of [executable, library])
       ledger.row(`${path.basename(source)}: ${JSON.stringify(answer)}`, () =>
-        assert.deepEqual(classify(source, { ...answer } as never), {
-          kind,
-          moduleRoot: first,
-        }),
+        assert.equal(classify(source, { ...answer } as never), kind),
       );
   for (const [answer, message] of [
     [

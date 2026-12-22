@@ -8,6 +8,7 @@ import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import type { IPluginSourceListing } from "./IPluginSourceListing";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
+import type { SourceBuildCachePreparation } from "./SourceBuildCachePreparation";
 import { collectClockProbes } from "./collectClockProbes";
 import { collectPluginSourceFiles } from "./collectPluginSourceFiles";
 import { pluginSourceCovers } from "./pluginSourceCovers";
@@ -138,6 +139,8 @@ export namespace PluginContentIdentities {
    * there would change the very source it describes.
    *
    * @param props.projectRoot Project whose cache root is selected.
+   * @param props.cache The load's shared selection for the same project,
+   *   `cacheDir` and environment; without it the root is selected here.
    * @param props.cacheDir Explicit caller cache root, when one was given.
    * @param props.env Effective environment selecting `TTSC_CACHE_DIR`.
    * @param props.sources Plugin source directories the root must lie outside.
@@ -155,6 +158,7 @@ export namespace PluginContentIdentities {
   export function open(
     props: {
       projectRoot: string;
+      cache?: Pick<SourceBuildCachePreparation, "select">;
       cacheDir?: string;
       env: NodeJS.ProcessEnv;
       sources?: readonly string[];
@@ -162,11 +166,13 @@ export namespace PluginContentIdentities {
     temporary: typeof temporaryReference = temporaryReference,
   ): Store | undefined {
     try {
-      const selected = resolveSourceBuildCachePaths(
-        props.projectRoot,
-        props.cacheDir,
-        props.env,
-      ).root;
+      const { root: selected } =
+        props.cache?.select() ??
+        resolveSourceBuildCachePaths(
+          props.projectRoot,
+          props.cacheDir,
+          props.env,
+        );
       if (coversRoot(selected, props.sources ?? [])) return undefined;
       const root =
         props.cacheDir || SidecarEnvironment.read(props.env, "TTSC_CACHE_DIR")

@@ -244,7 +244,7 @@ export function computeCacheKey(inputs: {
   // sources. buildSourcePlugin snapshots and proves their copies before
   // redirecting the Go replacement directives to the scratch tree. Go reads the
   // manifest after the plugin's digest, so an edit made meanwhile lands between
-  // that digest and the build's copy, which `requireKeyedSource` refuses.
+  // that digest and the build's copy, which `copyKeyedSource` refuses.
   const replacements = pluginModuleReplaceDirectories(
     inputs.dir,
     env,

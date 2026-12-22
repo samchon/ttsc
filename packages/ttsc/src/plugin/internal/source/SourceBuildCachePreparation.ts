@@ -5,16 +5,19 @@ import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 import { resolveSourceBuildCachePaths } from "./resolveSourceBuildCachePaths";
 
 /**
- * The build cache directories of one request, selected and prepared once for
- * all native hosts it builds.
+ * The build cache directories of one request, selected once for its records,
+ * descriptor answers and binaries, and prepared once for all native hosts it
+ * builds.
  *
- * WARNING (samchon/ttsc#2482): every host of a load uses the same root. When
- * each host selected, marked, resolved and maintained it again, an unchanged
- * load paid about thirty filesystem calls for each plugin.
+ * WARNING (samchon/ttsc#2482, samchon/ttsc#2776): every reader and host of a
+ * load uses the same root. When each host selected, marked, resolved and
+ * maintained it again, an unchanged load paid about thirty filesystem calls for
+ * each plugin; when the record store and the descriptor cache selected it for
+ * themselves, sixty more.
  *
- * A Go command or a wait for another builder can take long enough for the
- * directories to be replaced, so an answer is shared only between builds that
- * neither separates.
+ * A Go command, a descriptor evaluation or a wait for another builder can take
+ * long enough for the directories to be replaced, so an answer is shared only
+ * between steps that none of them separates.
  *
  * @evidence contracts/common.md#principled-implementation One request fixes the project, the override and the environment, so its hosts select one root; the count of Go commands and `forget` end the sharing where time passes.
  * @evidence contracts/common.md#clear-and-simple-design Selection and preparation are two steps because the build admits the selected paths before anything is written.
@@ -98,8 +101,8 @@ export class SourceBuildCachePreparation {
   }
 
   /**
-   * End the sharing after an operation the Go count does not show, such as the
-   * wait for another builder of the same binary.
+   * End the sharing after an operation the Go count does not show: the wait for
+   * another builder of the same binary, or a descriptor's evaluation.
    *
    * @evidence contracts/common.md#principled-implementation The next host selects and prepares anew.
    * @evidence contracts/common.md#clear-and-simple-design Both answers and the count are reset together.

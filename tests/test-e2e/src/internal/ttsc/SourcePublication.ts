@@ -6,8 +6,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/lib/plugin/internal/source/PluginBuildEnvironmentWitness.js";
+import { SourcePluginWorkspace } from "../../../../../packages/ttsc/lib/plugin/internal/source/SourcePluginWorkspace.js";
 import { buildSourcePlugin } from "../../../../../packages/ttsc/lib/plugin/internal/source/buildSourcePlugin.js";
-import { copiesPluginSourceEntry } from "../../../../../packages/ttsc/lib/plugin/internal/source/copiesPluginSourceEntry.js";
 import { ensureExecutableGoToolchain } from "../../../../../packages/ttsc/lib/plugin/internal/source/ensureExecutableGoToolchain.js";
 import { pluginBuildEnvironment } from "../../../../../packages/ttsc/lib/plugin/internal/source/pluginBuildEnvironment.js";
 import { resolveGoCompiler } from "../../../../../packages/ttsc/lib/plugin/internal/source/resolveGoCompiler.js";
@@ -53,10 +53,7 @@ export namespace SourcePublication {
       "plugin_source_state_holds_takes_a_digest_the_caller_vouches_for",
       "inputs-1",
     );
-    fs.cpSync(fixture, source, {
-      recursive: true,
-      filter: (location) => copiesPluginSourceEntry(fixture, location),
-    });
+    SourcePluginWorkspace.materialize(fixture, source);
     // The source publication owns its default cache as an independent local
     // workspace even when this experiment lives below another workspace.
     // Unmarked installation fallback remains with the direct cache units.
@@ -499,10 +496,7 @@ export namespace SourcePublication {
       expected,
     );
     const secondSource = path.join(container, "relocated");
-    fs.cpSync(source, secondSource, {
-      recursive: true,
-      filter: (location) => copiesPluginSourceEntry(source, location),
-    });
+    SourcePluginWorkspace.materialize(source, secondSource);
     const firstBytes = fs.readFileSync(first);
     const second = request(secondSource, expected);
     assert.equal(

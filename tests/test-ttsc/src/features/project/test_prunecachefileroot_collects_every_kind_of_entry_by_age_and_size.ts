@@ -58,6 +58,18 @@ export function test_prunecachefileroot_collects_every_kind_of_entry_by_age_and_
     seed(aged, "used.environment/c.json", 0),
   ];
   recordCacheFileUse(reused);
+  // A time a moved clock left ahead is no recent use, and it would never age.
+  const minute = 60_000;
+  for (const [age, recorded] of [
+    [minute, false],
+    [30 * minute, true],
+    [-day, true],
+  ] as const) {
+    const file = seed(aged, "used.json", age);
+    const before = fs.statSync(file).mtimeMs;
+    recordCacheFileUse(file);
+    assert.equal(fs.statSync(file).mtimeMs !== before, recorded, `${age}`);
+  }
   pruneCacheFileRoot(aged, { force: true, now });
   for (const file of gone) assert.equal(fs.existsSync(file), false, file);
   for (const file of kept) assert.equal(fs.existsSync(file), true, file);

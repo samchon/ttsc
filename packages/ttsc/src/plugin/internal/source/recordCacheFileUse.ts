@@ -1,9 +1,14 @@
 import fs from "node:fs";
 
+import { CachePrunePolicy } from "./CachePrunePolicy";
+
 /**
  * Record a use of a single-file cache entry by setting its modification time,
  * which `pruneCacheFileRoot` reads as its last use. A hit that cannot record it
  * still answers: the entry may then age out a use early and be computed again.
+ *
+ * A recent use stands for this one (`CachePrunePolicy.isUseDue`), so a load
+ * repeated within minutes writes nothing (samchon/ttsc#2787).
  *
  * Pre-existing symbolic or multiply linked entries are left untouched so a
  * restored alias is rejected by the initial lstat. The later path-based utimes
@@ -28,7 +33,8 @@ export function recordCacheFileUse(file: string): void {
     // refresh their metadata merely because a reader obtained a valid answer.
     if (!stats.isFile() || stats.isSymbolicLink() || stats.nlink !== 1) return;
     const now = new Date();
-    fs.utimesSync(file, now, now);
+    if (CachePrunePolicy.isUseDue(stats.mtimeMs, now.getTime()))
+      fs.utimesSync(file, now, now);
   } catch {
     // The entry was removed or cannot be touched; the answer stands.
   }

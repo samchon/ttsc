@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { Session } from "node:inspector/promises";
+import os from "node:os";
 import path from "node:path";
 
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
+import { systemTempOutsideProject } from "../../../../../packages/ttsc/src/internal/systemTempOutsideProject";
 import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import { GoToolRuns } from "../../../../../packages/ttsc/src/plugin/internal/source/GoToolRuns";
+import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { SourceBuildCachePreparation } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCachePreparation";
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { buildSourcePlugin } from "../../../../../packages/ttsc/src/plugin/internal/source/buildSourcePlugin";
@@ -25,7 +28,9 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *
  * 1. Build three check plugins into the default cache, then load one and all of
  *    them unchanged, each time as a process that holds no binary yet.
- * 2. Compare V8's call counts of the shared preparations.
+ * 2. Compare V8's call counts of the shared preparations, the use times a
+ *    repeated load writes, and what one edited source costs (samchon/ttsc#2770,
+ *    #2772, #2776, #2779, #2787).
  * 3. Prepare a cache root directly: a Go command, `forget` and a build that waits
  *    for another builder end the sharing, a refused root is not shared, and a
  *    root the caller named is left alone.
@@ -103,14 +108,17 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     TTSC_TSGO_SOURCE: undefined,
   });
   const binaries = file("node_modules/.cache/ttsc/plugins");
-  const load = (names: readonly string[]): void => {
-    // Without its reservations this process reads the cache like a new one.
+  // Without its reservations this process reads the cache like a new one.
+  const dropUsers = (): void => {
     if (fs.existsSync(binaries))
       for (const entry of fs.readdirSync(binaries))
         fs.rmSync(path.join(binaries, entry, ".binary-users"), {
           force: true,
           recursive: true,
         });
+  };
+  const load = (names: readonly string[]): void => {
+    dropUsers();
     const loaded = go.run(() =>
       loadProjectPlugins({
         binary: "",
@@ -171,11 +179,7 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
       ["SourceBuildCacheLayout", "maybePruneSourceBuildCaches", 1],
       ["SourceBuildCacheLayout", "markDefaultWorkspaceCacheRoot", undefined],
       ["SourceBuildCacheLayout", "canonicalPluginCacheRoot", undefined],
-      [
-        "resolveSourceBuildCachePaths",
-        "resolveSourceBuildCachePaths",
-        undefined,
-      ],
+      ["resolveSourceBuildCachePaths", "resolveSourceBuildCachePaths", 1],
       [
         "javascriptRuntimeCapabilities",
         "javascriptRuntimeCapabilities",
@@ -192,6 +196,78 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
       plugins.length,
       "each descriptor still has its own record",
     );
+    assert.equal(
+      several("resolvePluginGoModule", "resolvePluginGoModule"),
+      2 * plugins.length,
+      "the load and the build each find a module once",
+    );
+
+    // A use recorded a moment ago stands for this one; an older one does not.
+    const store = path.dirname(binaries);
+    const files = (directory: string): string[] =>
+      fs
+        .readdirSync(directory, { recursive: true, encoding: "utf8" })
+        .map((name) => path.join(directory, name));
+    const records = ["answers", "descriptors"]
+      .flatMap((name) => files(path.join(store, name)))
+      .filter((name) => !path.basename(name).startsWith("."));
+    const uses = files(binaries).filter(
+      (name) => path.basename(name) === ".last-used",
+    );
+    assert.equal(uses.length, plugins.length);
+    const moved = (names: readonly string[], age: number): number => {
+      const time = Date.now() - age;
+      for (const name of names) {
+        if (uses.includes(name)) fs.writeFileSync(name, `${time}\n`);
+        fs.utimesSync(name, time / 1000, time / 1000);
+      }
+      const before = names.map((name) => fs.statSync(name).mtimeMs);
+      load(plugins);
+      return names.filter(
+        (name, index) => fs.statSync(name).mtimeMs !== before[index],
+      ).length;
+    };
+    const minute = 60_000;
+    assert.equal(moved([...records, ...uses], minute), 0);
+    assert.equal(moved(uses, 60 * minute), uses.length);
+    assert.ok(moved(records, 60 * minute) >= plugins.length);
+
+    // One edit is read once for the key and asked of Go once. The copies the
+    // selection and the build take prove themselves while they are written.
+    fs.appendFileSync(file("one/main.go"), "// edited\n");
+    AuthoredGoTool.settle();
+    const start = go.commands.length;
+    const edited = await measure(plugins);
+    assert.equal(builds, plugins.length + 1);
+    assert.equal(
+      go.commands.slice(start).filter(([name]) => name === "list").length,
+      1,
+      "the build takes the selection of its own load",
+    );
+    assert.ok(edited("SourcePluginWorkspace", "materialize") > 1);
+    assert.equal(edited("pluginSourceDigest", "pluginSourceDigest"), 1);
+
+    // A descriptor runs for as long as it likes, so the cache root is selected
+    // again when its answer is stored and before the builds use it.
+    fs.appendFileSync(file("plugins/one.cjs"), "// edited\n");
+    AuthoredGoTool.settle();
+    const evaluated = await measure(plugins);
+    assert.equal(
+      evaluated("resolveSourceBuildCachePaths", "resolveSourceBuildCachePaths"),
+      3,
+    );
+
+    // The project roots of a build add no search for markers.
+    const probes = async (roots: readonly string[]): Promise<number> => {
+      await taken();
+      Array.from(
+        systemTempOutsideProject.candidates(root, roots, [os.tmpdir()]),
+      );
+      return (await taken())("systemTempOutsideProject", "holdsProjectMarker");
+    };
+    const searched = await probes([]);
+    assert.ok(searched > 0);
+    assert.equal(await probes(plugins.map(file)), searched);
 
     // 3. How long one preparation stands, and whose root it touches.
     const marks = async (): Promise<number> =>
@@ -240,23 +316,38 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     build(alone);
     const runs = GoToolRuns.count();
     const shared = cache.prepare();
-    build(alone);
+    const observed = (task: () => void): number => {
+      const before = PluginBuildEnvironmentWitness.observations();
+      task();
+      return PluginBuildEnvironmentWitness.observations() - before;
+    };
+    const held = observed(() => build(alone));
+    assert.ok(held > 0);
+    dropUsers();
+    assert.equal(
+      observed(() => build(alone)),
+      held,
+      "a lock taken at once adds no check of the toolchain",
+    );
     assert.equal(cache.prepare(), shared, "a stored binary keeps the sharing");
     fs.rmSync(binary);
     const lock = `${path.dirname(binary)}.lock`;
     const lease = acquirePluginBuildLock(lock);
     assert.ok(lease);
     let waits = 0;
-    assert.equal(
-      build(({ binaryPath }) => {
-        ++waits;
-        fs.writeFileSync(binaryPath, "holder");
-        assert.equal(releasePluginBuildLock(lock, lease), true);
-        return { outcome: "released" };
-      }),
-      binary,
+    const waited = observed(() =>
+      assert.equal(
+        build(({ binaryPath }) => {
+          ++waits;
+          fs.writeFileSync(binaryPath, "holder");
+          assert.equal(releasePluginBuildLock(lock, lease), true);
+          return { outcome: "released" };
+        }),
+        binary,
+      ),
     );
     assert.equal(waits, 1);
+    assert.ok(waited > held, "the toolchain is checked again after a wait");
     assert.equal(fs.readFileSync(binary, "utf8"), "holder");
     assert.equal(GoToolRuns.count(), runs, "no Go command ended the sharing");
     assert.notEqual(cache.prepare(), shared, "a wait inside a build ends it");

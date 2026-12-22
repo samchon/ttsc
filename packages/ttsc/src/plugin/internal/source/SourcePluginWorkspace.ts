@@ -14,10 +14,11 @@ import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "./PluginContentIdentities";
 import { PluginLoadAnswers } from "./PluginLoadAnswers";
 import { SourcePluginAdmission } from "./SourcePluginAdmission";
-import { copiesPluginSourceEntry } from "./copiesPluginSourceEntry";
 import { formatGoWorkPath } from "./formatGoWorkPath";
 import { goCommandFailure } from "./goCommandFailure";
 import { hasLossyGoReplacementPath } from "./hasLossyGoReplacementPath";
+import { hashPluginSourceFile } from "./hashPluginSourceFile";
+import { isPathWithin } from "./isPathWithin";
 import { projectWorkspaceGoEnvironmentFile } from "./projectWorkspaceGoEnvironmentFile";
 import { readPluginSourceDirectory } from "./readPluginSourceDirectory";
 import { shippedGoModSyntax } from "./shippedGoModSyntax";
@@ -51,134 +52,96 @@ export namespace SourcePluginWorkspace {
   /**
    * Materialize one admitted source root under the native build copy policy.
    *
-   * Copied directories and regular files are made owner-writable (`0o700` on
-   * directories, `0o200` on files) so read-only source trees such as Nix stores
-   * or read-only `node_modules` can receive generated files and be removed
-   * cleanly in scratch cleanup without altering keyed file bytes. A linked
-   * source root, such as a package directory Node reaches under
-   * `--preserve-symlinks` or a symlinked replacement, is copied as the
+   * The copy takes the files its binary is keyed on
+   * (`collectPluginSourceFiles`), except that an observed link below the root
+   * is left out rather than refused. An excluded name stays absent even when
+   * the Go package could embed it.
+   *
+   * New directories take the process's own mode and files gain the owner's
+   * write permission, so read-only source trees such as Nix stores or read-only
+   * `node_modules` can receive generated files and be removed in scratch
+   * cleanup. A linked source root, such as a package directory Node reaches
+   * under `--preserve-symlinks` or a symlinked replacement, is copied as the
    * directory it names, with its physical target checked before and after. A
    * contributing POSIX descendant with a non-UTF-8 name is refused before
    * looking it up.
    *
-   * @evidence contracts/common.md#principled-implementation The shared source-entry predicate keeps native build and metadata copies under the keyed source policy, and making the scratch copy owner-writable via lstat/chmod ensures read-only sources remain modifiable and removable without changing content digests; callers own root admission and any later digest proof.
-   * @evidence contracts/common.md#clear-and-simple-design One recursive copy owner serves source modules, overlays, external replacements, contributors and metadata contexts.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts No constraint interpretation or filename exception narrows the admitted copy, and permission restoration runs best-effort if copying fails so it never replaces the copy error.
-   * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes copying and owner-writable scratch permissions from later input-stability proof.
-   * @evidence contracts/portability.md#os-neutral-implementation The root link can retain a usable lexical path when its POSIX target has no UTF-8 spelling. POSIX names are validated as bytes before copying uses string paths. The copy verifies the byte-level root target before and after traversal. The shared predicate excludes observed non-root links, and lstat-guarded chmod adjusts owner write bits without following symlinks.
-   * @evidence contracts/performance.md#efficient-algorithms Traverses admitted entries, copies their complete bytes, then walks copied entries once to add missing owner write bits; each copy entry checks cancellation and the shared naming/kind policy.
-   * @evidence contracts/performance.md#reuse-equivalent-work The caller owns and reuses the resulting scratch; no historical copy cache is retained.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Synchronous copy and chmod retain no handle after returning; partial scratch cleanup remains with the enclosing metadata/build owner.
+   * WARNING (samchon/ttsc#2772): the returned digest is taken from the bytes on
+   * their way into the copy. Do not digest the copy afterwards; every build
+   * read about 400 files a second time to do so.
+   *
+   * @returns The digest of the copied files, by the rule of
+   *   `pluginSourceDigest`.
+   * @evidence contracts/common.md#principled-implementation The kind and name rules of the key's own walk select the copy, and one read of each file supplies both the written bytes and the digest that proves them; callers own root admission and compare the digest with their key.
+   * @evidence contracts/common.md#clear-and-simple-design One copy serves source modules, overlays, external replacements, contributors and metadata contexts on every platform.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No constraint interpretation or filename exception narrows the admitted copy, and a file that vanished or changed its kind changes the digest instead of being guessed.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states the population, the permissions, the linked root and what the digest covers.
+   * @evidence contracts/portability.md#os-neutral-implementation The root link can retain a usable lexical path when its POSIX target has no UTF-8 spelling. POSIX names are validated as bytes before copying uses string paths. The copy verifies the byte-level root target before and after traversal. Observed links and junctions below the root are never followed.
+   * @evidence contracts/performance.md#efficient-algorithms One listing for each admitted directory; one metadata query, read and write for each file, and a sort of the relative paths. One file's bytes are held at a time.
+   * @evidence contracts/performance.md#reuse-equivalent-work The caller proves the copy with the returned digest instead of reading it; no historical copy cache is retained.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources No handle outlives a call; partial scratch cleanup remains with the enclosing metadata/build owner.
    */
-  export function materialize(source: string, scratch: string): void {
+  export function materialize(source: string, scratch: string): string {
     OwnedSynchronousProcess.checkpoint();
+    const target = fs.lstatSync(source).isSymbolicLink()
+      ? RuntimeFilesystem.realpathWitness(source)
+      : undefined;
+    // A linked root is read through the directory it names, unless that has no
+    // string spelling and only the link can reach it.
+    const root =
+      target === undefined || RuntimeFilesystem.rawRealpath(target)
+        ? source
+        : target;
+    if (isPathWithin(scratch, root))
+      throw new Error(`ttsc: cannot copy plugin source into itself: ${source}`);
     fs.mkdirSync(scratch, { recursive: true });
-    try {
-      const sourceEntry = fs.lstatSync(source);
-      const linkedTarget = sourceEntry.isSymbolicLink()
-        ? RuntimeFilesystem.realpathWitness(source)
-        : undefined;
-      if (
-        process.platform !== "win32" &&
-        (sourceEntry.isDirectory() ||
-          (linkedTarget !== undefined &&
-            RuntimeFilesystem.rawRealpath(linkedTarget) !== undefined))
-      ) {
-        const relative = path.relative(source, scratch);
-        if (
-          relative === "" ||
-          (!path.isAbsolute(relative) &&
-            relative !== ".." &&
-            !relative.startsWith(`..${path.sep}`))
-        )
-          throw new Error(
-            `ttsc: cannot copy plugin source into itself: ${source}`,
-          );
-        copyPosixDirectory(source, "", scratch);
-        if (
-          linkedTarget !== undefined &&
-          RuntimeFilesystem.realpathWitness(source) !== linkedTarget
-        )
-          throw new Error(
-            `ttsc: plugin source target changed while copying: ${source}`,
-          );
-      } else {
-        // A linked root is copied from the directory it names. Copying the
-        // link itself would collide with the scratch directory made above;
-        // the filter still refuses every link below the root.
-        const root = linkedTarget ?? source;
-        fs.cpSync(root, scratch, {
-          recursive: true,
-          filter: (input) => {
-            OwnedSynchronousProcess.checkpoint();
-            return (
-              takesTtscModuleEntry(source, path.relative(root, input)) &&
-              copiesPluginSourceEntry(root, input)
-            );
-          },
-        });
-        if (
-          linkedTarget !== undefined &&
-          RuntimeFilesystem.realpathWitness(source) !== linkedTarget
-        )
-          throw new Error(
-            `ttsc: plugin source target changed while copying: ${source}`,
-          );
-      }
-    } catch (error) {
-      makeTreeOwnerWritable(scratch, true);
-      throw error;
+    const files: string[] = [];
+    copyDirectories(source, root, "", scratch, files);
+    // The order of `collectPluginSourceFiles`, which the digest keeps.
+    files.sort();
+    const hash = crypto.createHash("sha256");
+    for (const relative of files) {
+      OwnedSynchronousProcess.checkpoint();
+      const input = path.join(root, relative);
+      // An entry replaced since its listing is left out, which the digest shows.
+      const current = fs.lstatSync(input, { throwIfNoEntry: false });
+      if (!current?.isFile()) continue;
+      const contents = fs.readFileSync(input);
+      fs.writeFileSync(path.join(scratch, relative), contents, {
+        mode: (current.mode & 0o777) | 0o200,
+      });
+      hashPluginSourceFile(hash, relative, contents);
     }
-    makeTreeOwnerWritable(scratch, false);
+    if (
+      target !== undefined &&
+      RuntimeFilesystem.realpathWitness(source) !== target
+    )
+      throw new Error(
+        `ttsc: plugin source target changed while copying: ${source}`,
+      );
+    return hash.digest("hex");
   }
 
-  /** Copy admitted entries using the exact names qualified by enumeration. */
-  function copyPosixDirectory(
+  /** Make the admitted directories of a copy and collect its files. */
+  function copyDirectories(
+    source: string,
     root: string,
     directory: string,
-    target: string,
+    scratch: string,
+    files: string[],
   ): void {
-    const source = path.join(root, directory);
-    for (const { entry, name } of readPluginSourceDirectory(source)) {
+    for (const { entry, name } of readPluginSourceDirectory(
+      path.join(root, directory),
+    )) {
       OwnedSynchronousProcess.checkpoint();
       const relative = path.join(directory, name);
-      if (!takesTtscModuleEntry(root, relative)) continue;
-      const input = path.join(source, name);
-      const output = path.join(target, name);
+      if (!takesTtscModuleEntry(source, relative)) continue;
       if (entry.isDirectory()) {
         if (GoSourceInputs.shouldPruneDirectory(name)) continue;
-        const current = fs.lstatSync(input, { throwIfNoEntry: false });
-        if (!current?.isDirectory()) continue;
-        const destination = fs.lstatSync(output, { throwIfNoEntry: false });
-        if (destination !== undefined && !destination.isDirectory())
-          throw new Error(
-            `ttsc: plugin source copy expected a directory at ${output}`,
-          );
-        if (destination === undefined) fs.mkdirSync(output);
-        copyPosixDirectory(root, relative, output);
-        if (destination === undefined)
-          fs.chmodSync(output, (current.mode & 0o7777) | 0o700);
-      } else if (entry.isFile() && !GoSourceInputs.shouldOmitSourceFile(name)) {
-        fs.cpSync(input, output, {
-          filter: (file) => copiesPluginSourceEntry(source, file),
-        });
-      }
-    }
-  }
-
-  function makeTreeOwnerWritable(target: string, bestEffort: boolean): void {
-    try {
-      const stat = fs.lstatSync(target);
-      if (stat.isDirectory()) {
-        if ((stat.mode & 0o700) !== 0o700)
-          fs.chmodSync(target, (stat.mode & 0o7777) | 0o700);
-        for (const name of fs.readdirSync(target))
-          makeTreeOwnerWritable(path.join(target, name), bestEffort);
-      } else if (stat.isFile() && (stat.mode & 0o200) === 0) {
-        fs.chmodSync(target, (stat.mode & 0o7777) | 0o200);
-      }
-    } catch (error) {
-      if (!bestEffort) throw error;
+        fs.mkdirSync(path.join(scratch, relative), { recursive: true });
+        copyDirectories(source, root, relative, scratch, files);
+      } else if (entry.isFile() && !GoSourceInputs.shouldOmitSourceFile(name))
+        files.push(relative);
     }
   }
 

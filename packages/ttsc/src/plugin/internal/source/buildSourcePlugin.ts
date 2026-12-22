@@ -7,6 +7,7 @@ import { E2ETrace } from "../../../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
+import { CachePrunePolicy } from "./CachePrunePolicy";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { GoToolResolution } from "./GoToolResolution";
 import { GoWorkspaceEnvironment } from "./GoWorkspaceEnvironment";
@@ -30,7 +31,6 @@ import { ensureExecutableGoToolchain } from "./ensureExecutableGoToolchain";
 import { goCommandFailure } from "./goCommandFailure";
 import { goToolchainVariables } from "./goToolchainVariables";
 import { pluginModuleReplaceDirectories } from "./pluginModuleReplaceDirectories";
-import { pluginSourceDigest } from "./pluginSourceDigest";
 import { pruneGoBuildCacheRoot } from "./pruneGoBuildCacheRoot";
 import { prunePackageArtifactRoot } from "./prunePackageArtifactRoot";
 import { prunePluginCacheRoot } from "./prunePluginCacheRoot";
@@ -160,6 +160,12 @@ export function buildSourcePlugin(opts: {
    * built from.
    */
   sourceDigests?: Map<string, string>;
+
+  /**
+   * Packages the caller's load selected (`NativeSourcePackages`), which a build
+   * of the same content admits without asking Go again.
+   */
+  selections?: ReadonlyMap<string, NativeSourcePackages.Package>;
 
   /** Pinned-tool manifest readers shared only by this loader request. */
   goModReaders?: Map<string, SourcePluginWorkspace.GoModReader>;
@@ -332,9 +338,10 @@ function buildSourcePluginAttempt(
   });
   OwnedSynchronousProcess.checkpoint();
   // Native observations taken since the key's last reading. The checks that
-  // follow before another reading (a workspace recall, the workspace key and a
-  // cache hit) compare against them instead of observing the same unchanged
-  // toolchain again; a reading starts a new map.
+  // follow before another reading (a workspace recall, the workspace key, a
+  // cache hit and a binary found under the lock) compare against them instead
+  // of observing the same unchanged toolchain again; a reading or a wait starts
+  // a new map.
   let settled = new Map<string, string>();
   const unchanged = PluginBuildEnvironmentWitness.holds(
     environmentWitness,
@@ -373,6 +380,7 @@ function buildSourcePluginAttempt(
   let taskFailure: { error: unknown } | undefined;
   try {
     let key = originKey;
+    let environment = environmentDigests.get(path.resolve(dir));
     let workspaceEnvironment = {
       matchesSource: true,
       qualified: true,
@@ -437,7 +445,8 @@ function buildSourcePluginAttempt(
         settled = new Map();
       }
       PluginBuildEnvironmentWitness.join(environmentWitness, workspace.witness);
-      const sourceEnvironment = environmentDigests.get(path.resolve(dir));
+      const sourceEnvironment = environment;
+      environment = qualified ? workspace.value : undefined;
       const sameEnvironment = workspace.value === sourceEnvironment;
       workspaceEnvironment = {
         matchesSource: originQualified && qualified && local && sameEnvironment,
@@ -527,11 +536,15 @@ function buildSourcePluginAttempt(
           environmentWitness,
           opts.pluginName,
           "lock-adoption",
+          settled,
         ),
       touch: () => touchCacheEntry(cacheDir),
       wait: (request) => {
         // The other builder can hold the lock for as long as a compile takes.
+        // Only this ends the observations: a binary found under a lock taken at
+        // once is admitted by the check just made (#2776).
         cache.forget();
+        settled = new Map();
         return (opts.wait ?? waitForPluginBinary)(request);
       },
       onReleaseFailure: (failure) => {
@@ -563,6 +576,7 @@ function buildSourcePluginAttempt(
           dir,
           entry,
           env,
+          environment,
           environmentWitness,
           goBinary,
           goModReader,
@@ -579,6 +593,7 @@ function buildSourcePluginAttempt(
           claimPreparedDirectory: () => {
             preparedDirectory = undefined;
           },
+          selections: opts.selections,
           source,
           artifactRoot: path.join(
             paths.root,
@@ -679,8 +694,7 @@ function prepareSourceWorkspace(
   >,
   scratchDir: string,
 ): void {
-  SourcePluginWorkspace.materialize(opts.dir, scratchDir);
-  requireKeyedSource(opts.dir, scratchDir, opts.keyedDigests, opts.pluginName);
+  copyKeyedSource(opts.dir, scratchDir, opts.keyedDigests, opts.pluginName);
   const replacements = pluginModuleReplaceDirectories(
     opts.dir,
     opts.env,
@@ -757,6 +771,9 @@ function compileSourcePlugin(opts: {
   entry: string;
   env: NodeJS.ProcessEnv;
 
+  /** Environment digest of the workspace, when it can be proven. */
+  environment: string | undefined;
+
   /** The toolchain paths the key read, with their metadata at that read. */
   environmentWitness: PluginBuildEnvironmentWitness.Record;
 
@@ -776,6 +793,7 @@ function compileSourcePlugin(opts: {
   overlayDirs: readonly string[];
   pluginName: string;
   quiet: boolean;
+  selections?: ReadonlyMap<string, NativeSourcePackages.Package>;
   source: string;
   ttscVersion: string;
 }): string {
@@ -849,18 +867,23 @@ function compileSourcePlugin(opts: {
             );
           }
           if (opts.packageOwnership !== undefined) {
-            const observations = NativeSourcePackages.read({
-              cwd: scratchDir,
-              entries: opts.packageOwnership.map((input) => input.entry),
-              env: GoSourceInputs.goBuildEnv(
-                opts.goBinary,
-                goBuildCacheRoot,
-                opts.env,
-              ),
-              goBinary: opts.goBinary,
-              pluginName: opts.pluginName,
-              projectRoot: opts.projectRoot,
-            });
+            const selected = opts.packageOwnership.map((input) =>
+              selectedPackage(opts, input.entry),
+            );
+            const observations = selected.every((input) => input !== undefined)
+              ? selected
+              : NativeSourcePackages.read({
+                  cwd: scratchDir,
+                  entries: opts.packageOwnership.map((input) => input.entry),
+                  env: GoSourceInputs.goBuildEnv(
+                    opts.goBinary,
+                    goBuildCacheRoot,
+                    opts.env,
+                  ),
+                  goBinary: opts.goBinary,
+                  pluginName: opts.pluginName,
+                  projectRoot: opts.projectRoot,
+                });
             opts.packageOwnership.forEach((input, index) => {
               NativeSourcePackages.kind(
                 observations[index]!,
@@ -998,6 +1021,41 @@ function compileSourcePlugin(opts: {
   }
 }
 
+/**
+ * What the load's own selection found in this build's copy of `entry`, or
+ * `undefined` when no selection read the same content.
+ *
+ * The copy was proven against the digests asked for here, and publication
+ * refuses a toolchain that moved since the environment was read, so Go would
+ * answer the same again (samchon/ttsc#2779).
+ */
+function selectedPackage(
+  opts: Pick<
+    Parameters<typeof compileSourcePlugin>[0],
+    "contributors" | "dir" | "environment" | "keyedDigests" | "selections"
+  >,
+  entry: string,
+): NativeSourcePackages.Package | undefined {
+  const module = opts.keyedDigests.get(path.resolve(opts.dir));
+  if (module === undefined || opts.environment === undefined) return undefined;
+  const contributor = opts.contributors.find(
+    (input) => entry === `./${CONTRIB_DIRNAME}/${input.name}`,
+  );
+  const linked =
+    contributor === undefined
+      ? null
+      : opts.keyedDigests.get(path.resolve(contributor.source));
+  if (linked === undefined) return undefined;
+  return opts.selections?.get(
+    NativeSourcePackages.selectionKey({
+      module,
+      entry,
+      linked,
+      environment: opts.environment,
+    }),
+  );
+}
+
 /** Remove an owned workspace only after native retirement authorizes release. */
 function releaseSourceWorkspace(
   scratchDir: string,
@@ -1094,8 +1152,7 @@ function mergeContributors(opts: {
           `contributor names must be unique within one plugin build`,
       );
     }
-    SourcePluginWorkspace.materialize(contributor.source, target);
-    requireKeyedSource(
+    copyKeyedSource(
       contributor.source,
       target,
       opts.keyedDigests,
@@ -1253,8 +1310,7 @@ function snapshotExternalSources(
   const copies = createExternalSourceSnapshotLayout(root, directories);
   for (const [directory, copy] of copies) {
     OwnedSynchronousProcess.checkpoint();
-    SourcePluginWorkspace.materialize(directory, copy);
-    requireKeyedSource(directory, copy, keyedDigests, pluginName);
+    copyKeyedSource(directory, copy, keyedDigests, pluginName);
   }
   return copies;
 }
@@ -1304,29 +1360,31 @@ function anchorReplaceDirectories(
 }
 
 /**
- * Require the sources a build compiled to be the ones its key digested.
+ * Copy the sources a build compiles and require them to be the ones its key
+ * digested.
  *
  * The key reads each source directory before the build, which copies the module
  * and its contributors after any wait for the build lock and snapshots overlays
  * and outside replace targets before Go starts. A source edited in between is
  * built into the binary, which would then be published, permanently, under the
  * key of the state before the edit, and served once the source returned to it.
- * The copy is digested by the rule the key used (`pluginSourceDigest`), and a
- * difference publishes nothing.
+ * The copy digests its bytes by the rule the key used while it writes them, and
+ * a difference publishes nothing.
  *
  * @param source The directory the key covers.
- * @param compiled What the build compiled from it: its copy, or itself.
+ * @param copy Where the build compiles it.
  * @throws When the two differ, naming the directory.
  */
-function requireKeyedSource(
+function copyKeyedSource(
   source: string,
-  compiled: string,
+  copy: string,
   keyedDigests: ReadonlyMap<string, string>,
   pluginName: string,
 ): void {
+  const digest = SourcePluginWorkspace.materialize(source, copy);
   OwnedSynchronousProcess.checkpoint();
   const keyed = keyedDigests.get(path.resolve(source));
-  if (keyed === undefined || pluginSourceDigest(compiled) === keyed) return;
+  if (keyed === undefined || digest === keyed) return;
   throw new Error(
     `ttsc: plugin "${pluginName}" source ${source} changed while it was being ` +
       `built, so the binary was not cached under the key of its earlier state. ` +
@@ -1390,13 +1448,18 @@ function runGoBuild(
   }
 }
 
+/** Record that a binary was used, unless a recent use stands for this one. */
 function touchCacheEntry(cacheDir: string): void {
+  const record = path.join(
+    cacheDir,
+    SourceBuildCacheLayout.CACHE_LAST_USED_FILE,
+  );
   try {
+    const now = Date.now();
+    const recorded = SourceBuildCacheLayout.readTimestamp(record);
+    if (recorded !== null && !CachePrunePolicy.isUseDue(recorded, now)) return;
     fs.mkdirSync(cacheDir, { recursive: true });
-    SourceBuildCacheLayout.replaceCacheMetadataFile(
-      path.join(cacheDir, SourceBuildCacheLayout.CACHE_LAST_USED_FILE),
-      `${Date.now()}\n`,
-    );
+    SourceBuildCacheLayout.replaceCacheMetadataFile(record, `${now}\n`);
   } catch {
     // Cache hits must not fail because metadata touch failed.
   }

@@ -64,7 +64,6 @@ import { pluginLabel } from "./pluginLabel";
 import { realpathHostInputPaths } from "./realpathHostInputPaths";
 import { rejectJsTransformFunctions } from "./rejectJsTransformFunctions";
 import { requirePluginSource } from "./requirePluginSource";
-import { resolveNativeSource } from "./resolveNativeSource";
 import { resolvePluginSourcePath } from "./resolvePluginSourcePath";
 import { validatePluginContributors } from "./validatePluginContributors";
 import { validatePluginSource } from "./validatePluginSource";
@@ -461,10 +460,18 @@ export namespace loadProjectPlugins {
     // from this store, not re-read them. Every launch is a new process, so any
     // module-level memo of this load's work dies with it; a 27 s warm typia
     // launch whose native build took 0.28 s is what that looked like.
+    // Records, descriptor answers and binaries lie below one root, which the
+    // whole load selects once (#2776).
+    const cache = new SourceBuildCachePreparation({
+      cacheDir: options.cacheDir,
+      env: callerEnv,
+      projectRoot: project.root,
+    });
     const identities =
       options.identities ??
       PluginContentIdentities.open({
         projectRoot: project.root,
+        cache,
         cacheDir: options.cacheDir,
         env: callerEnv,
       });
@@ -494,6 +501,7 @@ export namespace loadProjectPlugins {
       tsconfig: project.path,
     };
     const descriptorCache: DescriptorCacheOptions = {
+      cache,
       cacheDir: options.cacheDir,
       identities,
       projectRoot: project.root,
@@ -607,6 +615,8 @@ export namespace loadProjectPlugins {
       identities,
       additionalProjectRoots,
     );
+    // An evaluation runs a descriptor for as long as it likes.
+    if (evaluated.some((entry) => !entry.recorded)) cache.forget();
     // A check may take its source from an aggregate transform, so redirects are
     // resolved over every plugin before the transforms leave.
     const admitted = composePluginSources(
@@ -654,6 +664,8 @@ export namespace loadProjectPlugins {
         requirePluginSource(source, label);
         return { plugin, index, stage, contributors, source, label };
       })
+      // The load resolves each source here only. A build resolves its own again,
+      // since Go can have run for a long time before it (#2776).
       .map((candidate) => ({
         ...candidate,
         ...resolvePluginGoModule(candidate.source, candidate.label),
@@ -670,6 +682,9 @@ export namespace loadProjectPlugins {
       string,
       PluginBuildEnvironmentWitness.Record
     >();
+    // And the packages Go selected from those readings, which a build of the
+    // same content admits without asking Go again (#2779).
+    const selections = new Map<string, NativeSourcePackages.Package>();
     const workspaceWitnesses: PluginBuildEnvironmentWitness.Record[] = [];
     const onWorkspaceEnvironment: NonNullable<
       Parameters<typeof buildSourcePlugin>[0]["onWorkspaceEnvironment"]
@@ -740,6 +755,7 @@ export namespace loadProjectPlugins {
       environments: environmentDigests,
       witnesses: environmentWitnesses,
       overlays: overlayDirs,
+      selections,
     };
     // Every selection of this load, and its report of the sources, checks the
     // same toolchain, thousands of files where the SDK is not a ttsc package.
@@ -822,8 +838,10 @@ export namespace loadProjectPlugins {
     }
     const proposals = NativeSourcePackages.propose(
       candidates.map((candidate) => ({
-        ...candidate,
+        label: candidate.label,
+        module: candidate,
         ownModule: candidate.stage !== "transform",
+        source: candidate.source,
       })),
       effectiveEnv,
       packageReaders,
@@ -834,20 +852,24 @@ export namespace loadProjectPlugins {
     const linkedName = (index: number) =>
       `linked_${String(index).padStart(6, "0")}`;
     const records = candidates.map(
-      ({ plugin, index, stage, contributors, source, packageDir }) => {
-        const { kind, moduleRoot } = resolveNativeSource(
-          source,
-          plugin,
-          entries[index]!.config,
-          index,
-          {
-            env: effectiveEnv,
-            observation: proposals[index]!.observation,
-          },
+      ({
+        plugin,
+        index,
+        stage,
+        contributors,
+        source,
+        label,
+        entry,
+        moduleRoot,
+        packageDir,
+      }) => {
+        const kind = NativeSourcePackages.kind(
+          proposals[index]!.observation,
+          label,
         );
         if (kind === "linked" && stage !== "transform") {
           throw new Error(
-            `ttsc: plugin "${pluginLabel(plugin, entries[index]!.config, index)}" source is a linked Go package, but only transform-stage plugins can be linked into a compiler host`,
+            `ttsc: plugin "${label}" source is a linked Go package, but only transform-stage plugins can be linked into a compiler host`,
           );
         }
         const linkedContributorName =
@@ -867,8 +889,9 @@ export namespace loadProjectPlugins {
           capabilities: plugin.capabilities,
           contributors,
           config: entries[index]!.config,
+          entry,
           kind,
-          label: pluginLabel(plugin, entries[index]!.config, index),
+          label,
           linkedCheckSource: plugin.linkedCheckSource,
           linkedContributorName,
           name: plugin.name,
@@ -963,12 +986,7 @@ export namespace loadProjectPlugins {
     // Equivalent entries in one module share this metadata command and reader;
     // a second executable host can select a genuinely different Go context.
     const admittedExecutables = new Set<string>();
-    const utility = composition.utility
-      ? {
-          source: path.join(ttscPackageRoot(), "cmd", "utility-host"),
-          label: "linked-plugin-host",
-        }
-      : undefined;
+    const utility = composition.utility ? utilityHost() : undefined;
     if (!options.workspaceOwner && sharedLinkedContributors.length !== 0) {
       const hosts = utility ? [utility] : transformHosts;
       const contexts = new Map<
@@ -980,30 +998,15 @@ export namespace loadProjectPlugins {
           records: typeof transformHosts;
         }
       >();
-      for (const host of hosts) {
-        const moduleRoot = resolvePluginGoModule(
-          host.source,
-          host.label,
-        ).moduleRoot;
-        let context = contexts.get(moduleRoot);
-        if (context === undefined) {
-          context = {
-            moduleRoot,
-            source: host.source,
-            label: host.label,
-            records: [],
-          };
-          contexts.set(moduleRoot, context);
-        }
-      }
+      for (const { label, moduleRoot, source } of hosts)
+        if (!contexts.has(moduleRoot))
+          contexts.set(moduleRoot, { moduleRoot, source, label, records: [] });
       for (const record of transformHosts)
         contexts.get(record.moduleRoot)!.records.push(record);
       const hostReadings = selectionReadings();
       for (const host of contexts.values()) {
         const moduleHosts = host.records;
-        const hostEntries = moduleHosts.map((record) => ({
-          entry: resolvePluginGoModule(record.source, record.label).entry,
-        }));
+        const hostEntries = moduleHosts.map(({ entry }) => ({ entry }));
         const includesSharedCheck =
           sharedCheck !== undefined &&
           (utility !== undefined ||
@@ -1013,6 +1016,7 @@ export namespace loadProjectPlugins {
           ? sharedLinkedContributors
           : linkedContributors;
         const observations = NativeSourcePackages.inspect({
+          moduleRoot: host.moduleRoot,
           source: host.source,
           pluginName: host.label,
           projectRoot: project.root,
@@ -1059,7 +1063,11 @@ export namespace loadProjectPlugins {
           (candidate) => !admittedExecutables.has(candidate.source),
         );
     const executablePackages = NativeSourcePackages.ownPackages(
-      standaloneCandidates,
+      standaloneCandidates.map((candidate) => ({
+        label: candidate.label,
+        module: candidate,
+        source: candidate.source,
+      })),
       effectiveEnv,
       packageReaders,
       effectiveSourceIdentities,
@@ -1074,30 +1082,17 @@ export namespace loadProjectPlugins {
       );
     });
     const packageOwnership = (
-      source: string,
-      label: string,
+      entry: string,
       linked: readonly ITtscPluginContributor[] = [],
     ) => [
-      {
-        entry: resolvePluginGoModule(source, label).entry,
-        kind: "executable" as const,
-      },
+      { entry, kind: "executable" as const },
       ...linked.map((input) => ({
         entry: `./contrib/${input.name}`,
         kind: "linked" as const,
       })),
     ];
-    const cache = new SourceBuildCachePreparation({
-      cacheDir: options.cacheDir,
-      env: effectiveEnv,
-      projectRoot: context.projectRoot,
-    });
-    const link = (contributors: readonly ITtscPluginContributor[]) => {
-      const utilityModule = resolvePluginGoModule(
-        utility!.source,
-        utility!.label,
-      );
-      return buildSourcePlugin({
+    const link = (contributors: readonly ITtscPluginContributor[]) =>
+      buildSourcePlugin({
         baseDir: context.projectRoot,
         cache,
         cacheDir: options.cacheDir,
@@ -1108,20 +1103,16 @@ export namespace loadProjectPlugins {
         label: "linked plugin host",
         pluginName: utility!.label,
         source: utility!.source,
-        packageOwnership: packageOwnership(
-          utility!.source,
-          utility!.label,
-          contributors,
-        ),
+        packageOwnership: packageOwnership(utility!.entry, contributors),
         environmentDigests,
         environmentWitnesses,
         onWorkspaceEnvironment,
         onWorkspaceFailure,
-        overlayDirs: hostOverlays(utilityModule.moduleRoot),
+        overlayDirs: hostOverlays(utility!.moduleRoot),
+        selections,
         sourceDigests,
         ...buildVersions,
       });
-    };
     const describe = (
       record: (typeof records)[number],
       utility: boolean,
@@ -1180,11 +1171,8 @@ export namespace loadProjectPlugins {
             goModReaders: packageReaders,
             identities: effectiveSourceIdentities,
             pluginName: record.label,
-            packageOwnership: packageOwnership(
-              record.source,
-              record.label,
-              extraContributors,
-            ),
+            packageOwnership: packageOwnership(record.entry, extraContributors),
+            selections,
             source: record.source,
             environmentDigests,
             environmentWitnesses,
@@ -1229,10 +1217,8 @@ export namespace loadProjectPlugins {
                     goModReaders: packageReaders,
                     identities: effectiveSourceIdentities,
                     pluginName: record.label,
-                    packageOwnership: packageOwnership(
-                      record.source,
-                      record.label,
-                    ),
+                    packageOwnership: packageOwnership(record.entry),
+                    selections,
                     source: record.source,
                     environmentDigests,
                     environmentWitnesses,
@@ -1870,6 +1856,9 @@ function loadPluginDescriptor(
 
 /** What an isolated descriptor evaluation's cache entry is keyed under. */
 interface DescriptorCacheOptions {
+  /** The load's one selection of its cache directories. */
+  cache: SourceBuildCachePreparation;
+
   /** The plugin cache directory the caller selected, if any. */
   cacheDir: string | undefined;
 
@@ -1960,6 +1949,8 @@ function keepDescriptorEvaluation(
     fs.statSync(diagnostics).size !== 0 ||
     PluginDescriptorEvaluationCache.locate({
       ...entry.authority,
+      // The evaluation ended just now, so the root is selected again.
+      cache: undefined,
       expectedPreloadGraph: preloads,
     }) !== entry.file
   )
@@ -2006,6 +1997,7 @@ function prepareDescriptorEvaluator(
         );
   const authority: PluginDescriptorEvaluationCache.IEvaluatorProps = {
     additionalRuntime: node,
+    cache: descriptorCache.cache,
     cacheDir: descriptorCache.cacheDir,
     identities: descriptorCache.identities,
     // Factory context anchors the consumer; the evaluator runs at the source root.
@@ -3069,6 +3061,13 @@ function mergeContributors(
 ): readonly ITtscPluginContributor[] | undefined {
   const out = [...(first ?? []), ...(second ?? [])];
   return out.length === 0 ? undefined : out;
+}
+
+/** The host ttsc links library plugins into, with the module it builds in. */
+function utilityHost() {
+  const source = path.join(ttscPackageRoot(), "cmd", "utility-host");
+  const label = "linked-plugin-host";
+  return { ...resolvePluginGoModule(source, label), label, source };
 }
 
 function ttscPackageRoot(): string {

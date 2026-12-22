@@ -8,6 +8,7 @@ import { TrustedNodeOptions } from "../../../internal/TrustedNodeOptions";
 import { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
 import type { PluginContentIdentities } from "../source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "../source/SourceBuildCacheLayout";
+import type { SourceBuildCachePreparation } from "../source/SourceBuildCachePreparation";
 import { recordCacheFileUse } from "../source/recordCacheFileUse";
 import { resolveSourceBuildCachePaths } from "../source/resolveSourceBuildCachePaths";
 import { HostInputObservationPhase } from "./HostInputObservationPhase";
@@ -146,6 +147,9 @@ export namespace PluginDescriptorEvaluationCache {
     /** Additional actual Node authority used by the descriptor host. */
     additionalRuntime?: string;
 
+    /** The load's shared selection for the same project, root and environment. */
+    cache?: Pick<SourceBuildCachePreparation, "select">;
+
     /** Explicit caller-owned cache root, or default workspace policy. */
     cacheDir: string | undefined;
 
@@ -217,10 +221,13 @@ export namespace PluginDescriptorEvaluationCache {
     try {
       return {
         identity,
-        root: resolveSourceBuildCachePaths(
-          props.projectRoot,
-          props.cacheDir,
-          SidecarEnvironment.merge(props.env),
+        root: (
+          props.cache?.select() ??
+          resolveSourceBuildCachePaths(
+            props.projectRoot,
+            props.cacheDir,
+            SidecarEnvironment.merge(props.env),
+          )
         ).root,
       };
     } catch {
