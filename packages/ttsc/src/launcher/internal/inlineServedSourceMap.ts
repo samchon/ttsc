@@ -114,10 +114,11 @@ const SOURCE_MAPPING_URL =
   /\/\/[#@] sourceMappingURL=([^\r\n]*)(?![^\r\n])[ \t\r\n]*$/;
 
 /**
- * The same comment with nothing but other comments behind it, such as the
- * footer a bundler appends. The rewrite drops them with the old directive.
+ * The same comment with nothing but white space and other comments behind it,
+ * such as the footer a bundler appends. The rewrite drops them with the old
+ * directive.
  */
-function commentedSourceMapComment(source: string): RegExpExecArray | null {
+function lastSourceMapComment(source: string): RegExpExecArray | null {
   for (let before = source.length; before >= 0; ) {
     const start = Math.max(
       source.lastIndexOf("//# sourceMappingURL=", before),
@@ -128,11 +129,11 @@ function commentedSourceMapComment(source: string): RegExpExecArray | null {
     directive.lastIndex = start;
     const match = directive.exec(source)!;
     // Inside a block comment it is no directive, and one before it can be.
-    if (!match[1]!.includes("*/")) {
-      const end = skipComments(source, directive.lastIndex);
-      if (end === source.length) return match;
-      if (!source.startsWith("*/", end)) return null;
-    }
+    if (
+      !match[1]!.includes("*/") &&
+      skipComments(source, directive.lastIndex) === source.length
+    )
+      return match;
     before = source.lastIndexOf("/*", start) - 1;
   }
   return null;
@@ -143,8 +144,7 @@ function commentedSourceMapComment(source: string): RegExpExecArray | null {
  * code.
  */
 function trailingSourceMapComment(source: string): RegExpExecArray | null {
-  const candidate =
-    SOURCE_MAPPING_URL.exec(source) ?? commentedSourceMapComment(source);
+  const candidate = lastSourceMapComment(source);
   if (candidate === null) return null;
   if (isClosingLineComment(source, candidate.index)) return candidate;
   let recognized = false;

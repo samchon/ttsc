@@ -99,6 +99,7 @@ export async function test_comments_are_skipped_in_one_step_each(): Promise<void
   for (const [rest, expected] of [
     [`\n${banner}`, "f();"],
     [`\n/* ${directive}\n${banner}\n*/`, "f();"],
+    [`\n/* ${directive} */`, "f();"],
     [`\n${banner}\nf();`, `f();\n${directive}\n${banner}\nf();`],
   ] as const)
     assert.equal(

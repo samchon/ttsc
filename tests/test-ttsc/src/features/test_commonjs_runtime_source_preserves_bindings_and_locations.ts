@@ -175,6 +175,14 @@ export function test_commonjs_runtime_source_preserves_bindings_and_locations():
   const prepared = CommonJsRuntimeSource.prepare(source, filename);
   const marker = "//# sourceMappingURL=data:application/json;base64,";
   assert.equal(prepared.split(marker).length, 2, "the map is replaced");
+  // Another directive in a block comment behind it hides none.
+  assert.equal(
+    CommonJsRuntimeSource.prepare(
+      `${source}\n/*\n//# sourceMappingURL=old.map\n*/`,
+      filename,
+    ).split(marker).length,
+    2,
+  );
   // The same text inside a literal or a block comment is no map.
   const data = marker + "e30=";
   for (const [text, value] of [
