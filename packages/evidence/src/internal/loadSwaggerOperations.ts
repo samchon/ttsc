@@ -2,11 +2,13 @@ import type { OpenApi } from "@typia/interface";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "yaml";
 
 import type { ILocalSource } from "./ILocalSource";
 import { canonicalDigest } from "./canonicalDigest";
 import { normalizeSwaggerDocument } from "./normalizeSwaggerDocument";
+import { withSwaggerPathItems } from "./withSwaggerPathItems";
 
 const MAX_DOCUMENT_BYTES: number = 16 * 1024 * 1024;
 const REMOTE_TIMEOUT_MILLISECONDS: number = 30_000;
@@ -27,13 +29,34 @@ interface ISwaggerDocumentInventory {
   source: string;
   operations: ISwaggerOperation[];
   digest: string;
+  references?: ISwaggerReference[];
 }
 
 interface ISwaggerDocumentProblem {
   source: string;
   message: string;
   digest: string;
+  references?: ISwaggerReference[];
 }
+
+/**
+ * Another document an outcome was read from: a native path, or a URL.
+ *
+ * The digest is that of its raw bytes, and empty for a URL and for a file that
+ * could not be read.
+ */
+interface ISwaggerReference {
+  location: string;
+  digest: string;
+}
+
+/** One document of a request, parsed when its first reader asks. */
+interface IOpenedDocument {
+  digest: string;
+  parse: () => unknown;
+}
+
+type INormalizedDocument = ReturnType<typeof normalizeSwaggerDocument>;
 
 interface ISwaggerOperation {
   method: string;
@@ -115,27 +138,66 @@ export const loadSwaggerOperations = async (
   transport: ISwaggerTransport = NATIVE_TRANSPORT,
   open: (location: string, flags: "r") => Promise<ILocalSource> = fs.open,
 ) => {
+  // One request reads and parses each document once, whether a source names it
+  // or any number of path items do.
+  const opened = new Map<string, Promise<IOpenedDocument>>();
+  const openDocument = (
+    location: string,
+    spelling: string,
+  ): Promise<IOpenedDocument> => {
+    let document = opened.get(location);
+    if (document === undefined) {
+      document = readSource(request.root, spelling, transport, open).then(
+        openedDocument,
+      );
+      opened.set(location, document);
+    }
+    return document;
+  };
   const loaded: Array<ISwaggerDocumentInventory | ISwaggerDocumentProblem> =
     await Promise.all(
       request.sources.map(async (source) => {
         let digest: string = "";
+        const references = new Map<string, string>();
         try {
-          const read: IReadSource = await readSource(
-            request.root,
-            source,
-            transport,
-            open,
-          );
-          digest = read.digest;
-          const input: unknown = parse(read.text);
-          const normalized = normalizeSwaggerDocument(
-            withPathItems(input),
-            componentAt,
-          );
+          const location: string = source.includes("://")
+            ? new URL(source).href
+            : pathToFileURL(path.resolve(request.root, source)).href;
+          const document = await openDocument(location, source);
+          digest = document.digest;
+          let settled = true;
+          const parts = await withSwaggerPathItems(
+            { location, document: document.parse() },
+            async (referred) => {
+              const spelling: string = referred.startsWith("file:")
+                ? fileURLToPath(referred)
+                : referred;
+              // Named before it is read: a file that is missing now ends this
+              // outcome when it appears.
+              references.set(spelling, "");
+              try {
+                const other = await openDocument(referred, spelling);
+                references.set(spelling, other.digest);
+                return other.parse();
+              } catch (error) {
+                if (spelling === referred) settled = false;
+                throw error;
+              }
+            },
+            valueAt,
+          ).catch((error: unknown) => {
+            // An address that failed can answer the next time, and no local
+            // byte would tell. Without a digest the failure is not remembered.
+            if (!settled) digest = "";
+            throw error;
+          });
           return {
             source,
-            operations: operationsOf(normalized),
+            operations: operationsOf(
+              parts.map((part) => normalizeSwaggerDocument(part, componentAt)),
+            ),
             digest,
+            ...referencesOf(references),
           } satisfies ISwaggerDocumentInventory;
         } catch (error) {
           return {
@@ -144,6 +206,7 @@ export const loadSwaggerOperations = async (
               ? redactSwaggerUrls(errorMessage(error), source)
               : errorMessage(error),
             digest,
+            ...referencesOf(references),
           } satisfies ISwaggerDocumentProblem;
         }
       }),
@@ -153,6 +216,25 @@ export const loadSwaggerOperations = async (
     problems: loaded.filter(isProblem),
   };
 };
+
+const openedDocument = ({ text, digest }: IReadSource): IOpenedDocument => {
+  let parsed: { value: unknown } | undefined;
+  return {
+    digest,
+    parse: () => (parsed ??= { value: parse(text) as unknown }).value,
+  };
+};
+
+const referencesOf = (
+  references: Map<string, string>,
+): { references?: ISwaggerReference[] } =>
+  references.size === 0
+    ? {}
+    : {
+        references: [...references]
+          .sort(([left], [right]) => (left < right ? -1 : 1))
+          .map(([location, digest]) => ({ location, digest })),
+      };
 
 const readSource = async (
   root: string,
@@ -269,51 +351,33 @@ const readRemoteSource = async (
 const decodeUtf8 = (content: Uint8Array): string =>
   UTF8_DECODER.decode(content);
 
-/**
- * Replaces every path item that is a reference with the path item it names.
- *
- * The version converter keeps such a path item as written, and it holds no
- * method. Its operations would be missing without a word, and a missing
- * operation owes no coverage. A chain is followed to its end, and what the
- * referring item writes itself wins. A reference this document cannot answer
- * refuses the document, because the loader reads no other one.
- */
-const withPathItems = (input: any): any => {
-  const paths: unknown = input?.paths;
-  if (paths === null || typeof paths !== "object") return input;
-  const refers = (key: string, item: any): boolean =>
-    typeof item?.$ref === "string" && !key.startsWith("x-");
-  const entries: Array<[string, any]> = Object.entries(paths);
-  if (!entries.some(([key, item]) => refers(key, item))) return input;
-  return {
-    ...input,
-    paths: Object.fromEntries(
-      entries.map(([key, written]) => {
-        let item: any = written;
-        const followed = new Set<string>();
-        while (refers(key, item)) {
-          const { $ref: reference, ...own } = item;
-          const target = valueAt(input, reference);
-          if (
-            target === undefined ||
-            target.value === null ||
-            typeof target.value !== "object" ||
-            followed.has(target.pointer)
-          )
-            throw new Error(
-              `OpenAPI path '${key}' refers to '${reference}', which names no path item of this document`,
-            );
-          followed.add(target.pointer);
-          item = { ...target.value, ...own };
-        }
-        return [key, item];
-      }),
-    ),
-  };
+/** Every operation of one document, whose path items may lie in several files. */
+const operationsOf = (parts: INormalizedDocument[]): ISwaggerOperation[] => {
+  const operations: ISwaggerOperation[] = parts.flatMap(partOperationsOf);
+  operations.sort((left, right) => {
+    const leftTarget: string = `${left.method}:${left.path}`;
+    const rightTarget: string = `${right.method}:${right.path}`;
+    // Code-unit order, never locale order: collation treats canonically
+    // equivalent spellings as equal, which can leave two identical targets
+    // apart and hide the duplicate the next loop looks for.
+    return leftTarget < rightTarget ? -1 : leftTarget > rightTarget ? 1 : 0;
+  });
+  for (let index: number = 1; index < operations.length; index++) {
+    const previous: ISwaggerOperation = operations[index - 1]!;
+    const current: ISwaggerOperation = operations[index]!;
+    if (
+      `${previous.method}:${previous.path}` ===
+      `${current.method}:${current.path}`
+    )
+      throw new Error(
+        `OpenAPI operation '${current.method} ${current.path}' is declared more than once`,
+      );
+  }
+  return operations;
 };
 
-const operationsOf = (
-  normalized: ReturnType<typeof normalizeSwaggerDocument>,
+const partOperationsOf = (
+  normalized: INormalizedDocument,
 ): ISwaggerOperation[] => {
   const document = normalized.document;
   const defaultSecurity = canonicalSecurity(document.security ?? []);
@@ -350,25 +414,6 @@ const operationsOf = (
         ),
       );
   }
-  operations.sort((left, right) => {
-    const leftTarget: string = `${left.method}:${left.path}`;
-    const rightTarget: string = `${right.method}:${right.path}`;
-    // Code-unit order, never locale order: collation treats canonically
-    // equivalent spellings as equal, which can leave two identical targets
-    // apart and hide the duplicate the next loop looks for.
-    return leftTarget < rightTarget ? -1 : leftTarget > rightTarget ? 1 : 0;
-  });
-  for (let index: number = 1; index < operations.length; index++) {
-    const previous: ISwaggerOperation = operations[index - 1]!;
-    const current: ISwaggerOperation = operations[index]!;
-    if (
-      `${previous.method}:${previous.path}` ===
-      `${current.method}:${current.path}`
-    )
-      throw new Error(
-        `OpenAPI operation '${current.method} ${current.path}' is declared more than once`,
-      );
-  }
   return operations;
 };
 
@@ -377,7 +422,7 @@ const operationOf = (
   operationPath: string,
   operation: OpenApi.IOperation,
   item: OpenApi.IPath,
-  normalized: Parameters<typeof operationsOf>[0],
+  normalized: INormalizedDocument,
   defaultSecurity: Record<string, string[]>[],
   resolvedTargets: Map<string, unknown>,
 ): ISwaggerOperation => {
@@ -520,8 +565,8 @@ const redactSwaggerUrls = (message: string, source: string): string => {
  */
 const withResolvedReferences = (
   value: unknown,
-  normalized: Parameters<typeof operationsOf>[0],
-  resolvedTargets: Map<string, unknown> = new Map<string, unknown>(),
+  normalized: INormalizedDocument,
+  resolvedTargets: Map<string, unknown> =new Map<string, unknown>(),
 ): unknown =>
   resolveReferences(value, normalized, new Set<string>(), resolvedTargets)
     .value;
@@ -537,7 +582,7 @@ const withResolvedReferences = (
  */
 const resolveReferences = (
   value: unknown,
-  normalized: Parameters<typeof operationsOf>[0],
+  normalized: INormalizedDocument,
   open: Set<string>,
   resolvedTargets: Map<string, unknown>,
 ): { value: unknown; hitCycle: boolean } => {

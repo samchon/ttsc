@@ -22,10 +22,10 @@ import (
 func TestSwaggerRemoteDocumentIsFetchedOncePerProcess(t *testing.T) {
   source := "https://example.com/openapi.json"
   isolateSwaggerCache(t)
-  rememberSwaggerDocument(source, "", swaggerDocumentOutcome{
+  rememberSwaggerDocument("", source, "", swaggerDocumentOutcome{
     Operations: []swaggerOperation{{Method: "POST", Path: "/members"}},
   })
-  outcome, hit := lookupSwaggerDocument(source, "")
+  outcome, hit := lookupSwaggerDocument("", source, "", evidenceInputReader{})
   if !hit {
     t.Fatal("a URL answered once must be answered from memory afterwards")
   }

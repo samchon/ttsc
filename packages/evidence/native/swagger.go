@@ -49,15 +49,28 @@ type swaggerDocumentInventory struct {
   Source     string             `json:"source"`
   Operations []swaggerOperation `json:"operations"`
   Digest     string             `json:"digest"`
+  References []swaggerReference `json:"references"`
+}
+
+// swaggerReference is another document an answer was read from, because a path
+// item refers to it.
+//
+// Location is an absolute native path or a URL. Digest is the SHA-256 of the
+// bytes the normalizer read there, and empty for a URL and for a file that
+// could not be read.
+type swaggerReference struct {
+  Location string `json:"location"`
+  Digest   string `json:"digest"`
 }
 
 // swaggerDocumentProblem is one source the normalizer refused. Digest carries
 // the same meaning as on an inventory, so a document that cannot be normalized
 // is remembered as a failure rather than re-normalized on every later cycle.
 type swaggerDocumentProblem struct {
-  Source  string `json:"source"`
-  Message string `json:"message"`
-  Digest  string `json:"digest"`
+  Source     string             `json:"source"`
+  Message    string             `json:"message"`
+  Digest     string             `json:"digest"`
+  References []swaggerReference `json:"references"`
 }
 
 type swaggerOperation struct {
@@ -130,7 +143,7 @@ func loadSwaggerInventories(
       )
       continue
     }
-    outcome, hit := lookupSwaggerDocument(source, digests[source])
+    outcome, hit := lookupSwaggerDocument(root, source, digests[source], config.inputs)
     if !hit {
       if trace != nil {
         _, present := digests[source]
@@ -179,7 +192,7 @@ func loadSwaggerInventories(
     }
     return inventories, problems.add(pendingSeverity, message)
   }
-  return inventories, append(problems, settleSwaggerAnswer(config, inventories, pending, result)...)
+  return inventories, append(problems, settleSwaggerAnswer(root, config, inventories, pending, result)...)
 }
 
 // settleSwaggerAnswer files one normalizer answer under the sources that were
@@ -190,6 +203,7 @@ func loadSwaggerInventories(
 // names the installation, because a source without an answer must never read
 // like a document without operations.
 func settleSwaggerAnswer(
+  root string,
   config graphConfig,
   inventories map[string]*artifactInventory,
   pending []string,
@@ -215,12 +229,15 @@ func settleSwaggerAnswer(
       continue
     }
     seen[document.Source] = true
-    outcome := swaggerDocumentOutcome{Operations: document.Operations}
+    outcome := swaggerDocumentOutcome{
+      Operations: document.Operations,
+      References: document.References,
+    }
     problems = problems.add(
       swaggerSeverity(config, document.Source),
       swaggerUnitsFromOutcome(document.Source, inventory, outcome)...,
     )
-    rememberSwaggerDocument(document.Source, document.Digest, outcome)
+    rememberSwaggerDocument(root, document.Source, document.Digest, outcome)
   }
   for _, problem := range result.Problems {
     inventory := inventories[problem.Source]
@@ -233,14 +250,15 @@ func settleSwaggerAnswer(
     }
     seen[problem.Source] = true
     outcome := swaggerDocumentOutcome{
-      Rejected: true,
-      Problem:  problem.Message,
+      Rejected:   true,
+      Problem:    problem.Message,
+      References: problem.References,
     }
     problems = problems.add(
       swaggerSeverity(config, problem.Source),
       swaggerUnitsFromOutcome(problem.Source, inventory, outcome)...,
     )
-    rememberSwaggerDocument(problem.Source, problem.Digest, outcome)
+    rememberSwaggerDocument(root, problem.Source, problem.Digest, outcome)
   }
   for _, source := range pending {
     if seen[source] {

@@ -44,7 +44,7 @@ func TestSwaggerNormalizerAnswersSettleEveryRequestedSource(t *testing.T) {
     t.Fatal(err)
   }
 
-  problems := problemMessages(settleSwaggerAnswer(config, inventories, pending, result))
+  problems := problemMessages(settleSwaggerAnswer("", config, inventories, pending, result))
   for _, expected := range []string{
     "returned source 'good.json' more than once",
     "returned an unconfigured source 'foreign.json'",

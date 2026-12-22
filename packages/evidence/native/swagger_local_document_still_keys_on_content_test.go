@@ -23,13 +23,13 @@ import (
  */
 func TestSwaggerLocalDocumentStillKeysOnContent(t *testing.T) {
   isolateSwaggerCache(t)
-  rememberSwaggerDocument("api/openapi.json", "digest", swaggerDocumentOutcome{
+  rememberSwaggerDocument("", "api/openapi.json", "digest", swaggerDocumentOutcome{
     Operations: []swaggerOperation{{Method: "GET", Path: "/members"}},
   })
-  if _, hit := lookupSwaggerDocument("api/openapi.json", ""); hit {
+  if _, hit := lookupSwaggerDocument("", "api/openapi.json", "", evidenceInputReader{}); hit {
     t.Fatal("a local document must not be answered without its content key")
   }
-  if _, hit := lookupSwaggerDocument("api/openapi.json", "digest"); !hit {
+  if _, hit := lookupSwaggerDocument("", "api/openapi.json", "digest", evidenceInputReader{}); !hit {
     t.Fatal("a local document must be answered from its content key")
   }
 }

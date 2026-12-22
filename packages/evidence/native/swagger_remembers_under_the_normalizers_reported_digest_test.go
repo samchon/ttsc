@@ -36,7 +36,7 @@ func TestSwaggerRemembersUnderTheNormalizersReportedDigest(t *testing.T) {
     t.Fatal("the fixture must use two distinct digests to mean anything")
   }
 
-  rememberSwaggerDocument("swagger.json", reported, swaggerDocumentOutcome{
+  rememberSwaggerDocument(root, "swagger.json", reported, swaggerDocumentOutcome{
     Operations: []swaggerOperation{{Method: "get", Path: "/orders"}},
   })
   if _, hit := swaggerDocuments.lookup(onDisk); hit {

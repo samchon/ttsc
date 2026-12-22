@@ -25,8 +25,8 @@ func TestSwaggerNeverRemembersARemoteDocument(t *testing.T) {
   outcome := swaggerDocumentOutcome{
     Operations: []swaggerOperation{{Method: "post", Path: "/members"}},
   }
-  rememberSwaggerDocument("https://example.com/swagger.json", digest, outcome)
-  rememberSwaggerDocument("https://example.com/swagger.json", "", outcome)
+  rememberSwaggerDocument("", "https://example.com/swagger.json", digest, outcome)
+  rememberSwaggerDocument("", "https://example.com/swagger.json", "", outcome)
   if _, hit := swaggerDocuments.lookup(digest); hit {
     t.Fatal("a remote document must never be remembered")
   }

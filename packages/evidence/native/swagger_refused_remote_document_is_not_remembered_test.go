@@ -26,11 +26,11 @@ import (
 func TestSwaggerRefusedRemoteDocumentIsNotRemembered(t *testing.T) {
   source := "https://example.com/openapi.json"
   isolateSwaggerCache(t)
-  rememberSwaggerDocument(source, "", swaggerDocumentOutcome{
+  rememberSwaggerDocument("", source, "", swaggerDocumentOutcome{
     Rejected: true,
     Problem:  "connection refused",
   })
-  if _, hit := lookupSwaggerDocument(source, ""); hit {
+  if _, hit := lookupSwaggerDocument("", source, "", evidenceInputReader{}); hit {
     t.Fatal("a transient failure must not outlive the evaluation that saw it")
   }
 }
