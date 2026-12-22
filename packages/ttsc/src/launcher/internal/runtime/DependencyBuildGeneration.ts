@@ -66,7 +66,7 @@ export namespace DependencyBuildGeneration {
     /** Actual producer proof refusals, retained solely for diagnostics. */
     emittedSourceProofFailures?: Readonly<Record<string, string>>;
 
-    /** The project's `module` and `target`, deciding each file's format. */
+    /** The project's `module`, deciding each file's format. */
     moduleOptions: OwningModuleOptions;
   }
 
