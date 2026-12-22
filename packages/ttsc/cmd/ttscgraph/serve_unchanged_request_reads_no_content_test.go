@@ -47,7 +47,7 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
   entry := write("src/main.ts", "import { value } from \"dep\";\nexport const result = value;\n")
   write("src/other.ts", "export const other = 1;\n")
   declaration := write("node_modules/dep/index.d.ts", "export declare const value: 1;\n")
-  write("node_modules/dep/package.json", `{"name":"dep","version":"1.0.0","types":"index.d.ts"}`)
+  manifest := write("node_modules/dep/package.json", `{"name":"dep","version":"1.0.0","types":"index.d.ts"}`)
 
   compiler, diagnostics, err := driver.NewSession(root, "tsconfig.json", driver.LoadProgramOptions{})
   if err != nil || compiler == nil {
@@ -76,9 +76,19 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
   }
   session := &graphSession{cwd: root, tsconfig: "tsconfig.json", compiler: compiler, disk: disk}
   defer session.Close()
-  // A stamp inside the reference's own tick cannot stand for content yet.
-  settle := func() { time.Sleep(50 * time.Millisecond) }
-  settle()
+  // A stamp inside the reference's own tick cannot stand for content yet, so
+  // wait until the clock has left the file written last.
+  settle := func(path string) {
+    t.Helper()
+    deadline := time.Now().Add(10 * time.Second)
+    for disk.begin(); !disk.separable(readDiskMetadata(path)); disk.begin() {
+      if time.Now().After(deadline) {
+        t.Fatalf("no clock reference passed %s", path)
+      }
+      time.Sleep(time.Millisecond)
+    }
+  }
+  settle(manifest)
   if err := session.captureState(); err != nil {
     t.Fatal(err)
   }
@@ -116,7 +126,7 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
   if err := os.WriteFile(entry, []byte("import { value } from \"dep\";\nexport const result = value + 1;\n"), 0o644); err != nil {
     t.Fatal(err)
   }
-  settle()
+  settle(entry)
   complete(serveModeIncremental)
   if len(reads) != 1 || reads[filepath.Base(entry)] != 1 {
     t.Fatalf("one edited source read %v", reads)
@@ -127,7 +137,7 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
   if err := os.WriteFile(entry, []byte(first), 0o644); err != nil {
     t.Fatal(err)
   }
-  settle()
+  settle(entry)
   mutex.Lock()
   rewriteAfterRead = second
   mutex.Unlock()
@@ -144,7 +154,7 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
   if session.diskDigests[name] != graph.Digest(secondHash) || session.sourceHashes[name] == secondHash {
     t.Fatal("the raced source overstated the initial overlay's disk proof")
   }
-  settle()
+  settle(entry)
   complete(serveModeIncremental)
   source = compiler.Program().SourceFile(entry)
   if source == nil || shimast.SourceFileInputText(source) != second {
@@ -167,7 +177,7 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
   if err := os.Chtimes(declaration, info.ModTime(), info.ModTime()); err != nil {
     t.Fatal(err)
   }
-  settle()
+  settle(declaration)
   complete(serveModeRebuild)
   if reads[filepath.Base(declaration)] == 0 {
     t.Fatal("a rewritten declaration was not read")
@@ -177,7 +187,6 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
     t.Fatalf("the request after a rebuild read %v", reads)
   }
 
-  write("src/added.ts", "export const added = 1;\n")
-  settle()
+  settle(write("src/added.ts", "export const added = 1;\n"))
   complete(serveModeReload)
 }
