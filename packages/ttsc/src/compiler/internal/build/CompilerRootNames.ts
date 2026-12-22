@@ -90,7 +90,7 @@ export namespace CompilerRootNames {
    */
   function declaredOptions(
     configPaths: readonly string[],
-    read: ConfigReader = readJsoncFile,
+    read: ConfigReader,
   ): { options: Record<string, unknown>; include: unknown } | undefined {
     if (configPaths.length === 0) return undefined;
     const options: Record<string, unknown> = {};
@@ -136,6 +136,11 @@ export namespace CompilerRootNames {
    * undefined when `rootDir` or `composite` already fixes it or the config
    * cannot be read.
    *
+   * @param configPaths The referenced project's config chain, base configs
+   *   first.
+   * @param read Gives the parsed config of a path. The chain is read three
+   *   times, so the caller answers from what it has parsed
+   *   (samchon/ttsc#2456).
    * @evidence contracts/common.md#principled-implementation The root is the common directory of the files the config's own include patterns and extensions select.
    * @evidence contracts/common.md#clear-and-simple-design One walk of the include directories, then one common-ancestor pass.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A fixed `rootDir` or `composite`, or an unreadable config or include set, answers undefined instead of a guess.
@@ -147,19 +152,20 @@ export namespace CompilerRootNames {
    */
   export function sourceRoot(
     configPaths: readonly string[],
+    read: ConfigReader,
   ): string | undefined {
     const config = configPaths[configPaths.length - 1];
     if (config === undefined) return undefined;
-    const declared = declaredOptions(configPaths);
+    const declared = declaredOptions(configPaths, read);
     if (
       declared === undefined ||
       typeof declared.options.rootDir === "string" ||
       declared.options.composite === true
     )
       return undefined;
-    const groups = compilerIncludeDirectories(configPaths, []);
+    const groups = compilerIncludeDirectories(configPaths, [], read);
     if (groups === undefined) return undefined;
-    const allowed = extensions(configPaths);
+    const allowed = extensions(configPaths, [], read);
     const files: string[] = [];
     for (const { base, recursive } of groups.includes)
       for (const { directory, entries } of walkCompilerDirectories(

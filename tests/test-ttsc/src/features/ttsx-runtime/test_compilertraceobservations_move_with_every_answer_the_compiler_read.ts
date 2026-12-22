@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { Session } from "node:inspector/promises";
 import path from "node:path";
 
 import { CompilerRootNames } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerRootNames";
 import { CompilerTraceObservations } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerTraceObservations";
 import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
 import { RuntimeInputProof } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputProof";
+import { readJsoncFile } from "../../../../../packages/ttsc/src/compiler/internal/project/readJsoncFile";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -28,13 +30,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    restated one: only the first record holds (samchon/ttsc#2460).
  * 6. Link the source directory twice into itself: the walk ends there, and a link
  *    that comes to lead to an equal copy moves (samchon/ttsc#2473).
+ * 7. Refer to a project whose source root is derived: a source beside that root
+ *    moves it, and the recording and the replay parse each config once
+ *    (samchon/ttsc#2456).
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder reads an authored report over real files, and the production replay judges real edits; the returned path is the verdict.
  * @evidence contracts/testing.md#independent-expectations The report lines copy the compiler's published trace messages. Which change matters follows from TypeScript's rules for includes, excludes, automatic types and package metadata, written literally per row.
  * @evidence contracts/testing.md#distinguishing-cases Content, a preferred candidate, membership at depth, an installed and a withdrawn type package, read and unread manifest members, a manifest imported whole, a referenced config, its redirected declaration and the config move or hold separately; excluded and package directories and an unimported referenced source (samchon/ttsc#2154) hold.
  * @evidence contracts/testing.md#execution-ownership This source unit owns one temporary project and starts no process. The ttsx E2E scenes that reuse a build after a manifest edit own the real compiler's report.
  */
-export function test_compilertraceobservations_move_with_every_answer_the_compiler_read(): void {
+export async function test_compilertraceobservations_move_with_every_answer_the_compiler_read(): Promise<void> {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-trace-observations-"),
   );
@@ -300,7 +305,7 @@ export function test_compilertraceobservations_move_with_every_answer_the_compil
   );
   assert.equal(replay(looped), undefined);
   assert.equal(
-    CompilerRootNames.sourceRoot([at("tsconfig.json")]),
+    CompilerRootNames.sourceRoot([at("tsconfig.json")], readJsoncFile),
     at("src"),
     "the derived source root ends at the links too",
   );
@@ -313,4 +318,36 @@ export function test_compilertraceobservations_move_with_every_answer_the_compil
   fs.unlinkSync(at("src/turn"));
   link("src/turn", "copy");
   assert.equal(replay(looped), at("src/turn"));
+
+  // A reference without a fixed root depends on where its sources lie.
+  write("lib/tsconfig.json", { include: ["src", "other"] });
+  const inspector = new Session();
+  inspector.connect();
+  try {
+    await inspector.post("Profiler.enable");
+    await inspector.post("Profiler.startPreciseCoverage", {
+      callCount: true,
+      detailed: false,
+    });
+    const parsed = async <T>(work: () => T): Promise<[T, number]> => {
+      await inspector.post("Profiler.takePreciseCoverage");
+      const value = work();
+      const { result } = await inspector.post("Profiler.takePreciseCoverage");
+      return [
+        value,
+        result
+          .flatMap(({ functions }) => functions)
+          .filter(({ functionName }) => functionName === "readJsoncFile")
+          .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0),
+      ];
+    };
+    const [derived, recordedConfigs] = await parsed(() => record());
+    assert.equal(recordedConfigs, 2, "the project's config and the reference");
+    assert.deepEqual(await parsed(() => replay(derived)), [undefined, 1]);
+    changed({ file: "lib/other/added.ts", text: source }, () =>
+      assert.equal(replay(derived), at("lib/tsconfig.json"), "a moved root"),
+    );
+  } finally {
+    inspector.disconnect();
+  }
 }

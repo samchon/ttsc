@@ -517,11 +517,13 @@ export namespace RuntimeInputProof {
   /** The derived source root of `file`, using the config chain it extends. */
   function currentSourceRoot(file: string): string | undefined {
     try {
+      const project = readProjectConfig({
+        cwd: path.dirname(file),
+        tsconfig: file,
+      });
       return CompilerRootNames.sourceRoot(
-        readProjectConfig({
-          cwd: path.dirname(file),
-          tsconfig: file,
-        }).configPaths,
+        project.configPaths,
+        (config) => project.configFiles!.get(config)!,
       );
     } catch {
       return undefined;

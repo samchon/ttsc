@@ -26,9 +26,10 @@ import { answerCommands } from "../../internal/answerCommands";
  * 3. Fail the compiler, and add a file while it lists: neither answer is kept.
  * 4. Ask where an input cannot be named: the compiler answers every time. A
  *    package's config is asked once per state of its lookup.
- * 5. Prepare a solution twice through the launcher, whose entry project extends a
- *    package: the second, unchanged run starts nothing, and an ordinary project's config is parsed only by the
- *    config reader (samchon/ttsc#2456).
+ * 5. Prepare a solution three times through the launcher, whose entry project
+ *    extends a package: only the first run starts anything. The second adopts
+ *    the parked build and reads an ordinary project's config once more to record
+ *    it; the third parses it only in the config reader (samchon/ttsc#2456).
  *
  * @evidence contracts/testing.md#behavioral-verification The production expansion, record store and launcher preparation run over real files; the authored compiler lists what lies on disk and counts its commands.
  * @evidence contracts/testing.md#independent-expectations Every list and count is a literal of the edit made before it.
@@ -296,7 +297,7 @@ export async function test_project_root_lists_outlive_the_run_that_asked_for_the
       ["src/main.ts", 3],
       ["plain/src/main.ts", 0],
     ] as const)
-      for (const run of ["first", "unchanged"]) {
+      for (const run of ["first", "adopting", "unchanged"]) {
         compiler.settle();
         compiler.taken();
         await session.post("Profiler.takePreciseCoverage");
@@ -332,7 +333,13 @@ export async function test_project_root_lists_outlive_the_run_that_asked_for_the
             .filter(({ functionName }) => functionName === name)
             .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0);
         assert.notEqual(calls("readProjectConfig"), 0);
-        assert.equal(calls("readJsoncFile"), calls("readProjectConfig"));
+        // The run that adopts a parked build records what it rests on, and
+        // reads the config that recording must describe once more.
+        assert.equal(
+          calls("readJsoncFile") - calls("readProjectConfig"),
+          run === "adopting" ? 1 : 0,
+          run,
+        );
       }
     await session.post("Profiler.stopPreciseCoverage");
   } finally {

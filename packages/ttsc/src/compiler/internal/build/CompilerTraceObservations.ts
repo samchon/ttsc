@@ -198,13 +198,25 @@ export namespace CompilerTraceObservations {
         listed.push(path.resolve(line));
     }
     if (listed.length === 0) return undefined;
+    // Several readings of one chain follow, so each config is parsed once
+    // (samchon/ttsc#2456).
+    const configs = new Map<string, Readonly<Record<string, unknown>>>();
+    const configOf = (file: string): Readonly<Record<string, unknown>> => {
+      let config = configs.get(file);
+      if (config === undefined)
+        configs.set(file, (config = readJsoncFile(file)));
+      return config;
+    };
     const project = compilerIncludeDirectories(
       props.configPaths,
       props.compilerArgs,
+      configOf,
     );
     if (project === undefined) return undefined;
     const referenced = collectProjectReferences(
       props.configPaths[props.configPaths.length - 1]!,
+      configs,
+      configOf,
     );
     if (referenced === undefined) return undefined;
     for (const missingDir of referenced.missingDirectories)
@@ -283,6 +295,7 @@ export namespace CompilerTraceObservations {
     const extensions = CompilerRootNames.extensions(
       props.configPaths,
       props.compilerArgs,
+      configOf,
     );
     for (const { base, recursive } of project.includes)
       list(
@@ -293,7 +306,7 @@ export namespace CompilerTraceObservations {
         extensions,
       );
     for (const configPaths of referenced.configChains) {
-      const root = CompilerRootNames.sourceRoot(configPaths);
+      const root = CompilerRootNames.sourceRoot(configPaths, configOf);
       if (root !== undefined)
         at(configPaths[configPaths.length - 1]!).sourceRoot = root;
     }
@@ -479,9 +492,14 @@ export namespace CompilerTraceObservations {
    * plain `tsgo` builds witness every referenced config chain, explicit `files`
    * entry, include directory listing, and missing reference target. Returns
    * `undefined` when any referenced config chain is incomplete or unreadable,
-   * keeping caching conservative.
+   * keeping caching conservative. The configs it parses are added to `configs`,
+   * which `configOf` answers from.
    */
-  function collectProjectReferences(entryConfig: string):
+  function collectProjectReferences(
+    entryConfig: string,
+    configs: Map<string, Readonly<Record<string, unknown>>>,
+    configOf: (file: string) => Readonly<Record<string, unknown>>,
+  ):
     | {
         readFiles: string[];
         missingFiles: string[];
@@ -501,11 +519,7 @@ export namespace CompilerTraceObservations {
       const current = queue.pop()!;
       let declared: { references?: unknown };
       try {
-        const parsed = readJsoncFile(current);
-        declared =
-          typeof parsed === "object" && parsed !== null
-            ? (parsed as { references?: unknown })
-            : {};
+        declared = configOf(current);
       } catch {
         return undefined;
       }
@@ -556,6 +570,8 @@ export namespace CompilerTraceObservations {
         }
         if (refProject.configInputsComplete !== true) return undefined;
         visited.add(path.resolve(refProject.path));
+        for (const [file, config] of refProject.configFiles ?? [])
+          configs.set(file, config);
 
         for (const file of refProject.configPaths)
           readFiles.add(path.resolve(file));

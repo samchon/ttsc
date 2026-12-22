@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { CompilerRootNames } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerRootNames";
+import { readJsoncFile } from "../../../../../packages/ttsc/src/compiler/internal/project/readJsoncFile";
 
 /**
  * Verifies a runtime build's directory proof keeps selectable names and the
@@ -96,6 +97,8 @@ export function test_compiler_root_names_skip_unmatched_files(): void {
     fs.writeFileSync(base, "{");
     assert.equal(CompilerRootNames.extensions([base, config]), undefined);
     assert.equal(CompilerRootNames.extensions([]), undefined);
+    const sourceRoot = (chain: string[]) =>
+      CompilerRootNames.sourceRoot(chain, readJsoncFile);
     for (const [compilerOptions, fixed] of [
       [{ rootDir: "src" }, true],
       [{ composite: true }, true],
@@ -103,15 +106,15 @@ export function test_compiler_root_names_skip_unmatched_files(): void {
     ] as const) {
       fs.writeFileSync(base, JSON.stringify({ compilerOptions }));
       assert.equal(
-        CompilerRootNames.sourceRoot([base, config]) === undefined,
+        sourceRoot([base, config]) === undefined,
         fixed,
         JSON.stringify(compilerOptions),
       );
     }
     fs.writeFileSync(config, JSON.stringify({ include: ["src"] }));
-    const before = CompilerRootNames.sourceRoot([config]);
+    const before = sourceRoot([config]);
     fs.writeFileSync(path.join(root, "src", "notes.md"), "note\n");
-    assert.equal(CompilerRootNames.sourceRoot([config]), before);
+    assert.equal(sourceRoot([config]), before);
     fs.mkdirSync(path.join(root, "other"), { recursive: true });
     fs.writeFileSync(
       path.join(root, "other", "extra.ts"),
@@ -121,7 +124,7 @@ export function test_compiler_root_names_skip_unmatched_files(): void {
       config,
       JSON.stringify({ compilerOptions: {}, include: ["src", "other"] }),
     );
-    assert.notEqual(CompilerRootNames.sourceRoot([config]), before);
+    assert.notEqual(sourceRoot([config]), before);
   } finally {
     fs.rmSync(root, { force: true, recursive: true });
   }
