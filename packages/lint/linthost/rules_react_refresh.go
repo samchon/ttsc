@@ -165,6 +165,13 @@ func (s *reactRefreshScan) handleStatement(stmt *shimast.Node) {
       s.hasExports = true
       s.handleClassDeclaration(stmt)
     }
+
+  case shimast.KindEnumDeclaration:
+    // An enum is a value at runtime, and never a component.
+    if hasModifier(stmt, shimast.KindExportKeyword) && !hasModifier(stmt, shimast.KindDeclareKeyword) {
+      s.hasExports = true
+      s.nonComponentExports = append(s.nonComponentExports, stmt.Name())
+    }
   }
 }
 
@@ -557,11 +564,11 @@ func isCreateContextCall(node *shimast.Node) bool {
   if call == nil {
     return false
   }
-  if identifierText(call.Expression) == "createContext" {
-    return true
+  callee := skipReactRefreshTSWrapper(call.Expression)
+  if callee != nil && callee.Kind == shimast.KindPropertyAccessExpression {
+    callee = callee.Name()
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  return access != nil && identifierText(access.Name()) == "createContext"
+  return identifierText(callee) == "createContext"
 }
 
 func classHasRenderMethod(node *shimast.Node) bool {

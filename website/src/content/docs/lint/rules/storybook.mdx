@@ -39,6 +39,8 @@ Require `await` on Storybook interaction helpers (`userEvent`, `expect`, `waitFo
 
 The interactions addon intercepts the awaited promises to record steps, so a missing `await` skips that frame in the debugger and races the next assertion.
 
+Awaiting or returning `Promise.all([...])` covers the interactions in it. `userEvent.setup()` returns no promise and needs no `await`.
+
 Example:
 
 ```ts
@@ -276,7 +278,7 @@ Options:
 
 - `packageJsonLocation?: string`
 
-  Explicit `package.json` path used to validate configured Storybook addons. When omitted, the rule walks upward from the linted config file.
+  Explicit `package.json` path used to validate configured Storybook addons. A relative path starts at the project directory. When omitted, the rule walks upward from the linted config file.
 
 - `ignore?: readonly string[]`
 
@@ -302,6 +304,8 @@ Require named story exports to use PascalCase.
 
 Storybook derives the displayed story name from the export identifier and inserts spaces at case boundaries, so non-PascalCase exports render with awkward or merged labels in the sidebar.
 
+`includeStories` and `excludeStories` decide which exports are stories. The rule stays silent when one of them is not a literal text, pattern or list, or when Go cannot compile the pattern.
+
 Example:
 
 ```ts
@@ -317,6 +321,8 @@ export const primary = {};
 Require every story file to export at least one named story alongside the default meta.
 
 A file with only the default export contributes nothing to the sidebar and usually means a story was deleted but the file was not.
+
+It reads `includeStories` and `excludeStories` as `storybook/prefer-pascal-case` does.
 
 Example:
 

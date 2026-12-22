@@ -14,7 +14,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 ### Disallow
 
-- [`playwright/no-conditional-expect`](#rule-playwright-no-conditional-expect): Reject `expect(...)` calls under `if`/`try`/`catch` or other conditional branches in Playwright tests.
+- [`playwright/no-conditional-expect`](#rule-playwright-no-conditional-expect): Reject `expect(...)` calls under `if`, `catch` or other conditional branches in Playwright tests.
 - [`playwright/no-conditional-in-test`](#rule-playwright-no-conditional-in-test): Reject conditional logic inside Playwright test bodies.
 - [`playwright/no-duplicate-hooks`](#rule-playwright-no-duplicate-hooks): Reject duplicate Playwright setup/teardown hook calls in the same `test.describe`.
 - [`playwright/no-duplicate-slow`](#rule-playwright-no-duplicate-slow): Reject repeated `test.slow()` calls inside the same test.
@@ -50,7 +50,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 ### Validation
 
 - [`playwright/valid-describe-callback`](#rule-playwright-valid-describe-callback): Validate the shape of Playwright `test.describe` callbacks.
-- [`playwright/valid-expect`](#rule-playwright-valid-expect): Validate `expect(...)` arity and matcher chaining.
+- [`playwright/valid-expect`](#rule-playwright-valid-expect): Validate the arguments of `expect(...)`.
 - [`playwright/valid-title`](#rule-playwright-valid-title): Require non-empty static Playwright test and `describe` titles.
 
 ### Other checks
@@ -105,7 +105,7 @@ test("has many assertions", async () => {
 
 ### `playwright/no-conditional-expect`
 
-Reject `expect(...)` calls under `if`/`try`/`catch` or other conditional branches in Playwright tests.
+Reject `expect(...)` calls in a branch of a Playwright test: `if`, `switch`, a conditional expression, `catch`, or the right side of `&&`, `||` and `??`.
 
 A branch that never executes turns the assertion into a silent no-op, so the test passes without verifying anything.
 
@@ -610,7 +610,7 @@ test("passes eventually", async () => {
 
 Require a message argument on `expect(...).toThrow(...)`.
 
-Without a message the assertion only confirms that something threw, so a regression that throws a different error still looks green.
+Without a message the assertion only confirms that something threw, so a regression that throws a different error still looks green. `.not.toThrow()` expects no error and needs none.
 
 Example:
 
@@ -646,9 +646,9 @@ test.describe("suite", async () => {});
 
 ### `playwright/valid-expect`
 
-Validate `expect(...)` arity and matcher chaining: exactly one argument, terminated by a matcher call, and async matchers properly awaited.
+Validate the arguments of `expect(...)`, `expect.soft(...)` and `expect.poll(...)`: a value, then an optional message or options.
 
-Malformed expects either throw at runtime or pass without asserting anything.
+An `expect` without a value checks nothing.
 
 Example:
 
@@ -665,7 +665,7 @@ test("expects", async () => {
 
 ### `playwright/valid-title`
 
-Require non-empty static Playwright test and `describe` titles.
+Require non-empty static Playwright test and `describe` titles. A `test.describe(callback)` without a title is allowed.
 
 Empty or dynamically-built titles produce unreadable reports and break filter-by-name flags like `--grep`.
 

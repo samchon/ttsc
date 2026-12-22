@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "encoding/json"
   "path/filepath"
   "testing"
 
@@ -17,6 +18,7 @@ import (
 // 1. Write package.json with one declared Storybook addon dependency, plain and then with a byte order mark.
 // 2. Parse .storybook/main.ts containing one declared addon and one absent addon.
 // 3. Assert only storybook/no-uninstalled-addons reports the missing addon literal, for both manifests.
+// 4. Name another manifest by a path relative to the project, which declares the absent addon only.
 //
 // @evidence contracts/testing.md#behavioral-verification Engine.Run resolves the nearest fixture package manifest and reports only missing addon-essentials, keeping manifest-declared addon-links clean.
 // @evidence contracts/testing.md#independent-expectations The authored devDependencies contains addon-links only; addon-essentials is independently absent, which determines the exact annotated rule/severity/line.
@@ -46,6 +48,17 @@ func TestRuleCorpusStorybookNoUninstalledAddons(t *testing.T) {
       // The real sibling package lookup crosses OS path semantics; recording only
       // after the exact finding comparison keeps the platform harness trustworthy.
       recordFindingBehavioralWitnesses(t, findings, behavioralWitnessPlatform)
+
+      writeFile(t, filepath.Join(dir, "config", "package.json"), mark+`{"dependencies":{"@storybook/addon-essentials":"latest"}}`)
+      engine, err := newRuleSnapshotEngine("storybook/no-uninstalled-addons", json.RawMessage(`{"packageJsonLocation":"config/package.json"}`))
+      if err != nil {
+        t.Fatal(err)
+      }
+      engine.SetCurrentDirectory(dir)
+      findings = engine.Run([]*shimast.SourceFile{file}, nil)
+      if len(findings) != 1 || source[findings[0].Pos:findings[0].End] != `"@storybook/addon-links"` {
+        t.Fatalf("a manifest named relative to the project gives %+v, want only the addon it leaves out", findings)
+      }
     })
   }
 }

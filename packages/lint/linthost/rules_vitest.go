@@ -38,10 +38,10 @@ func (vitestNoConditionalExpect) Visits() []shimast.Kind {
 }
 func (vitestNoConditionalExpect) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || !vitestIsExpectCall(call) || !vitestIsInsideTestFunction(node) {
+  if call == nil || !vitestIsExpectCall(call) || enclosingTestBlock(node, vitestBlockOf) != testBlockTest {
     return
   }
-  if vitestHasConditionalAncestorBeforeTest(node) {
+  if runsConditionally(node, vitestBlockOf, vitestLoopKinds...) {
     ctx.Report(node, "Avoid calling expect conditionally.")
   }
 }
@@ -88,10 +88,17 @@ func (vitestNoDoneCallback) Check(ctx *Context, node *shimast.Node) {
     return
   }
   fn := vitestCallbackFunction(call)
-  if fn == nil || len(fn.Parameters()) == 0 {
+  if info := vitestCallInfoOf(call); fn == nil || info.has("each") || info.has("for") || len(fn.Parameters()) == 0 {
     return
   }
-  ctx.Report(fn.Parameters()[0], "Do not use done callbacks in Vitest tests or hooks.")
+  // Vitest passes its context object here. Only a parameter that the callback
+  // uses as a function, or names `done`, expects a completion callback.
+  name := jestParameterName(fn.Parameters()[0])
+  if name == "done" || name != "" && containsCall(fn.Body(), func(inner *shimast.CallExpression) bool {
+    return identifierText(stripParens(inner.Expression)) == name
+  }) {
+    ctx.Report(fn.Parameters()[0], "Do not use done callbacks in Vitest tests or hooks.")
+  }
 }
 
 func (vitestNoFocusedTests) Name() string { return "vitest/no-focused-tests" }
@@ -129,7 +136,7 @@ func (vitestNoStandaloneExpect) Check(ctx *Context, node *shimast.Node) {
   if call == nil || !vitestIsExpectCall(call) {
     return
   }
-  if !vitestIsInsideRunnableFunction(node) {
+  if runsWithoutTest(node, vitestBlockOf) {
     ctx.Report(node, "Expect must be inside a Vitest test or hook.")
   }
 }
@@ -183,7 +190,7 @@ func (vitestValidDescribeCallback) Visits() []shimast.Kind {
 }
 func (vitestValidDescribeCallback) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || vitestIsNestedCalleeCallNode(node) || !vitestIsDescribeCall(call) {
+  if call == nil || vitestIsNestedCalleeCallNode(node) || !vitestIsDescribeCall(call) || vitestCallInfoOf(call).has("todo") {
     return
   }
   fn := vitestCallbackFunction(call)
@@ -205,7 +212,7 @@ func (vitestValidExpect) Check(ctx *Context, node *shimast.Node) {
   if call == nil || !vitestIsExpectSubjectCall(call) {
     return
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+  if (call.Arguments == nil || len(call.Arguments.Nodes) == 0) && call.TypeArguments == nil {
     ctx.Report(node, "Expect requires an argument.")
     return
   }
@@ -253,6 +260,16 @@ func vitestCallInfoOf(call *shimast.CallExpression) vitestCallInfo {
     return vitestCallInfo{}
   }
   root, mods := vitestCalleeRootAndMods(call.Expression)
+  if len(mods) != 0 {
+    switch last := mods[len(mods)-1]; last {
+    case "extend", "override", "scoped":
+      // These make or change a test function and declare no test.
+      return vitestCallInfo{}
+    case "beforeAll", "beforeEach", "afterAll", "afterEach":
+      // An extended test function carries the hooks that know its fixtures.
+      return vitestCallInfo{root: last}
+    }
+  }
   info := vitestCallInfo{root: root, mods: mods}
   switch root {
   case "describe", "test", "it", "suite", "fdescribe", "fit", "xdescribe", "xit", "xtest":
@@ -262,31 +279,34 @@ func vitestCallInfoOf(call *shimast.CallExpression) vitestCallInfo {
 }
 
 func vitestCalleeRootAndMods(node *shimast.Node) (string, []string) {
-  node = stripParens(node)
-  if node == nil {
+  chain := callChain(node)
+  if len(chain) == 0 {
     return "", nil
   }
-  switch node.Kind {
-  case shimast.KindIdentifier:
-    return identifierText(node), nil
-  case shimast.KindPropertyAccessExpression:
-    access := node.AsPropertyAccessExpression()
-    if access == nil {
-      return "", nil
-    }
-    root, mods := vitestCalleeRootAndMods(access.Expression)
-    if name := identifierText(access.Name()); name != "" {
-      mods = append(mods, name)
-    }
-    return root, mods
-  case shimast.KindCallExpression:
-    inner := node.AsCallExpression()
-    if inner == nil {
-      return "", nil
-    }
-    return vitestCalleeRootAndMods(inner.Expression)
+  return chain[0], chain[1:]
+}
+
+// vitestBlockOf names the block a call of Vitest opens.
+func vitestBlockOf(call *shimast.CallExpression) testBlock {
+  switch {
+  case vitestIsTestCall(call):
+    return testBlockTest
+  case vitestIsDescribeCall(call):
+    return testBlockDescribe
+  case vitestIsHookCall(call):
+    return testBlockHook
   }
-  return "", nil
+  return testBlockNone
+}
+
+// vitestLoopKinds are the loops the rules about conditions take for one: their
+// bodies may run no time at all.
+var vitestLoopKinds = []shimast.Kind{
+  shimast.KindForStatement,
+  shimast.KindForInStatement,
+  shimast.KindForOfStatement,
+  shimast.KindWhileStatement,
+  shimast.KindDoStatement,
 }
 
 func vitestIsAnyTestLikeCall(call *shimast.CallExpression) bool {
@@ -361,11 +381,8 @@ func vitestIsExpectCall(call *shimast.CallExpression) bool {
   if call == nil || call.Expression == nil {
     return false
   }
-  root, mods := vitestCalleeRootAndMods(call.Expression)
-  if root == "expect" {
-    return len(mods) == 0 || len(mods) == 1 && mods[0] == "soft"
-  }
-  return root == "expectTypeOf" || root == "assert"
+  root, _ := vitestCalleeRootAndMods(call.Expression)
+  return vitestIsExpectSubjectCall(call) || root == "assert"
 }
 
 func vitestIsExpectSubjectCall(call *shimast.CallExpression) bool {
@@ -374,9 +391,9 @@ func vitestIsExpectSubjectCall(call *shimast.CallExpression) bool {
   }
   root, mods := vitestCalleeRootAndMods(call.Expression)
   if root == "expect" {
-    return len(mods) == 0 || len(mods) == 1 && mods[0] == "soft"
+    return len(mods) == 0 || len(mods) == 1 && (mods[0] == "soft" || mods[0] == "poll")
   }
-  return root == "expectTypeOf"
+  return root == "expectTypeOf" && len(mods) == 0
 }
 
 func vitestBodyHasAssertion(body *shimast.Node) bool {
@@ -393,45 +410,15 @@ func vitestBodyHasAssertion(body *shimast.Node) bool {
   return found
 }
 
-func vitestIsInsideRunnableFunction(node *shimast.Node) bool {
-  return vitestEnclosingRunnableCall(node, true) != nil
-}
-
+// vitestIsInsideTestFunction reports whether node belongs to the callback of a
+// test itself, not to a function inside it.
 func vitestIsInsideTestFunction(node *shimast.Node) bool {
-  call := vitestEnclosingRunnableCall(node, false)
-  return call != nil && vitestIsTestCall(call.AsCallExpression())
-}
-
-func vitestEnclosingRunnableCall(node *shimast.Node, allowHooks bool) *shimast.Node {
-  for p := node.Parent; p != nil; p = p.Parent {
-    if !isFunctionLikeKind(p) {
-      continue
-    }
-    if p.Parent == nil || p.Parent.Kind != shimast.KindCallExpression {
-      return nil
-    }
-    call := p.Parent.AsCallExpression()
-    if call == nil {
-      return nil
-    }
-    if vitestIsTestCall(call) || allowHooks && vitestIsHookCall(call) {
-      return p.Parent
-    }
-    return nil
+  fn := nearestFunction(node)
+  if fn == nil {
+    return false
   }
-  return nil
-}
-
-func vitestHasConditionalAncestorBeforeTest(node *shimast.Node) bool {
-  for p := node.Parent; p != nil; p = p.Parent {
-    if vitestIsConditionalNode(p) {
-      return true
-    }
-    if isFunctionLikeKind(p) {
-      return vitestIsInsideTestFunction(p)
-    }
-  }
-  return false
+  _, parent := outsideWrappers(fn)
+  return parent != nil && parent.Kind == shimast.KindCallExpression && vitestIsTestCall(parent.AsCallExpression())
 }
 
 func vitestHasConditionalAncestorBeforeFunction(node *shimast.Node) bool {
@@ -464,26 +451,20 @@ func vitestIsConditionalNode(node *shimast.Node) bool {
   return false
 }
 
+// vitestExpectCallHasMatcher reports whether a member read from the result of
+// expect is called. `not`, `resolves` and `rejects` only lead to a matcher.
 func vitestExpectCallHasMatcher(expectNode *shimast.Node) bool {
-  for p := expectNode.Parent; p != nil; p = p.Parent {
-    if p.Kind == shimast.KindCallExpression {
-      return p != expectNode
-    }
-    if p.Kind != shimast.KindPropertyAccessExpression {
-      return false
-    }
-    access := p.AsPropertyAccessExpression()
-    if access == nil {
-      return false
-    }
-    switch identifierText(access.Name()) {
-    case "not", "resolves", "rejects":
-      continue
-    default:
-      return p.Parent != nil && p.Parent.Kind == shimast.KindCallExpression
-    }
+  child, parent := outsideWrappers(expectNode)
+  matcher := ""
+  for parent != nil && parent.Kind == shimast.KindPropertyAccessExpression {
+    matcher = identifierText(parent.Name())
+    child, parent = outsideWrappers(parent)
   }
-  return false
+  switch matcher {
+  case "", "not", "resolves", "rejects":
+    return false
+  }
+  return parent != nil && parent.Kind == shimast.KindCallExpression && parent.AsCallExpression().Expression == child
 }
 
 func vitestExpectCallFromMatcherReceiver(node *shimast.Node) *shimast.CallExpression {

@@ -183,8 +183,8 @@ func forEachFileCall(ctx *Context, visit func(node *shimast.Node, call *shimast.
   }
 }
 
-// callChain is the dotted name of a callee with its calls left out:
-// `test.describe("x").only` gives test, describe, only. A callee that does not
+// callChain is the dotted name of a callee with its calls and template tags left
+// out: `test.describe("x").only` gives test, describe, only. A callee that does not
 // start at an identifier has none.
 func callChain(node *shimast.Node) []string {
   node = stripParens(node)
@@ -211,6 +211,8 @@ func callChain(node *shimast.Node) []string {
       return nil
     }
     return callChain(call.Expression)
+  case shimast.KindTaggedTemplateExpression:
+    return callChain(node.AsTaggedTemplateExpression().Tag)
   }
   return nil
 }

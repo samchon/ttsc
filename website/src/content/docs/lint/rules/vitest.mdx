@@ -15,7 +15,7 @@ Each rule name links to the detailed section below.
 Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
 
 - [`vitest/expect-expect`](#rule-vitest-expect-expect): Require every Vitest test body to contain at least one `expect(...)` call.
-- [`vitest/no-conditional-expect`](#rule-vitest-no-conditional-expect): Reject `expect(...)` calls under `if`/`try`/`catch` or other conditional branches in Vitest tests.
+- [`vitest/no-conditional-expect`](#rule-vitest-no-conditional-expect): Reject `expect(...)` calls under `if`, `catch`, loops or other conditional branches in Vitest tests.
 - [`vitest/no-conditional-tests`](#rule-vitest-no-conditional-tests): Reject `test(...)`/`it(...)` declarations inside loops or `if` branches.
 - [`vitest/no-disabled-tests`](#rule-vitest-no-disabled-tests): Reject `test.skip`, `it.skip`, `describe.skip`, and `.todo` variants.
 - [`vitest/no-done-callback`](#rule-vitest-no-done-callback): Reject `done` callback parameters in Vitest tests and lifecycle hooks.
@@ -49,7 +49,7 @@ test("loads", () => {
 
 ### `vitest/no-conditional-expect`
 
-Reject `expect(...)` calls under `if`/`try`/`catch` or other conditional branches in Vitest tests.
+Reject `expect(...)` calls in a branch of a Vitest test: `if`, `switch`, a conditional expression, `catch`, a loop, or the right side of `&&`, `||` and `??`.
 
 A branch that never runs turns the assertion into a silent no-op rather than a failure.
 
@@ -107,6 +107,8 @@ test.skip("temporarily ignored", () => {
 Reject `done` callback parameters in Vitest tests and lifecycle hooks.
 
 The callback style predates async/await and makes failure propagation easy to miss; return a Promise or mark the body `async` instead.
+
+Vitest passes its test context as the first argument. The rule reports a parameter named `done`, or one that the callback calls as a function. It ignores the parameters of `.each` and `.for`.
 
 Example:
 

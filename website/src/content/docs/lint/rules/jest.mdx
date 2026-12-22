@@ -16,7 +16,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 - [`jest/expect-expect`](#rule-jest-expect-expect): Require every Jest test body to contain at least one `expect(...)` call.
 - [`jest/max-expects`](#rule-jest-max-expects): Limit the number of `expect(...)` calls inside a single Jest test body.
-- [`jest/no-conditional-expect`](#rule-jest-no-conditional-expect): Reject `expect(...)` calls under `if`/`try`/`catch` or other conditional branches in Jest tests.
+- [`jest/no-conditional-expect`](#rule-jest-no-conditional-expect): Reject `expect(...)` calls under `if`, `catch` or other conditional branches in Jest tests.
 - [`jest/no-conditional-in-test`](#rule-jest-no-conditional-in-test): Reject conditional logic inside Jest test bodies.
 - [`jest/no-disabled-tests`](#rule-jest-no-disabled-tests): Reject `test.skip`, `xit`, `xdescribe`, and other disabled Jest tests.
 - [`jest/no-done-callback`](#rule-jest-no-done-callback): Reject `done` callback parameters in Jest tests and hooks.
@@ -81,7 +81,7 @@ test("checks many values", () => {
 
 ### `jest/no-conditional-expect`
 
-Reject `expect(...)` calls under `if`/`try`/`catch` or other conditional branches in Jest tests.
+Reject `expect(...)` calls in a branch of a Jest test: `if`, `switch`, a conditional expression, `catch`, or the right side of `&&`, `||` and `??`.
 
 A branch that never executes turns the assertion into a silent no-op, so the test passes without verifying anything.
 
@@ -359,7 +359,7 @@ test("checks length", () => {
 
 ### `jest/require-to-throw-message`
 
-Require a message argument on `expect(...).toThrow(...)` so a regression with a different error type still surfaces clearly.
+Require a message argument on `expect(...).toThrow(...)` so a regression with a different error type still surfaces clearly. `.not.toThrow()` expects no error and needs none.
 
 Example:
 

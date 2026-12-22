@@ -28,7 +28,7 @@ func (cypressNoAssigningReturnValues) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindVariableDeclaration:
     decl := node.AsVariableDeclaration()
-    if decl == nil || decl.Initializer == nil || !isCypressChain(decl.Initializer) {
+    if decl == nil || decl.Initializer == nil || !isCypressCommandChain(decl.Initializer) {
       return
     }
     ctx.Report(node, "Do not assign the return value of a Cypress command.")
@@ -37,7 +37,7 @@ func (cypressNoAssigningReturnValues) Check(ctx *Context, node *shimast.Node) {
     if expr == nil || expr.OperatorToken == nil || expr.OperatorToken.Kind != shimast.KindEqualsToken {
       return
     }
-    if isCypressChain(expr.Right) {
+    if isCypressCommandChain(expr.Right) {
       ctx.Report(node, "Do not assign the return value of a Cypress command.")
     }
   }
@@ -265,7 +265,6 @@ func (cypressRequireDataSelectors) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (cypressRequireDataSelectors) Check(ctx *Context, node *shimast.Node) {
-  constants := cypressStringConstants(ctx)
   forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
     call := child.AsCallExpression()
     if cypressCallMethod(call) != "get" || !hasCypressRoot(call.Expression) {
@@ -275,8 +274,8 @@ func (cypressRequireDataSelectors) Check(ctx *Context, node *shimast.Node) {
       return
     }
     arg := stripParens(call.Arguments.Nodes[0])
-    verdict, ok := cypressSelectorUsesDataAttribute(ctx.File, arg, constants)
-    if ok && !verdict {
+    selector, ok := cypressStaticSelectorText(ctx, arg, 0)
+    if ok && !cypressSelectorStringUsesDataAttribute(selector) {
       ctx.Report(arg, "Use data-* attribute selectors with cy.get().")
     }
   })
@@ -311,13 +310,15 @@ func hasCypressRoot(node *shimast.Node) bool {
   return false
 }
 
-func isCypressChain(node *shimast.Node) bool {
-  node = stripParens(node)
+// isCypressCommandChain reports whether node queues Cypress commands. `cy.stub()`
+// and `cy.spy()` are no commands: they return the function at once.
+func isCypressCommandChain(node *shimast.Node) bool {
+  node = unwrapReferenceExpression(node)
   if node == nil || node.Kind != shimast.KindCallExpression {
     return false
   }
-  call := node.AsCallExpression()
-  return call != nil && hasCypressRoot(call.Expression)
+  chain := callChain(node)
+  return len(chain) > 1 && chain[0] == "cy" && chain[1] != "stub" && chain[1] != "spy"
 }
 
 var cypressForceActionMethods = map[string]bool{
@@ -510,53 +511,39 @@ func previousChainHasAnyMethod(node *shimast.Node, methods ...string) bool {
   return false
 }
 
-func cypressStringConstants(ctx *Context) map[string]string {
-  constants := map[string]string{}
-  forEachFileNode(ctx, shimast.KindVariableDeclaration, func(child *shimast.Node) {
-    decl := child.AsVariableDeclaration()
-    if decl == nil || decl.Initializer == nil || child.Parent == nil || child.Parent.Kind != shimast.KindVariableDeclarationList {
-      return
-    }
-    if !shimast.IsConst(child.Parent) {
-      return
-    }
-    name := identifierText(decl.Name())
-    if name == "" {
-      return
-    }
-    if value, ok := cypressStaticSelectorText(nil, stripParens(decl.Initializer), constants); ok {
-      constants[name] = value
-    }
-  })
-  return constants
-}
-
-func cypressSelectorUsesDataAttribute(file *shimast.SourceFile, node *shimast.Node, constants map[string]string) (bool, bool) {
-  value, ok := cypressStaticSelectorText(file, node, constants)
-  if !ok {
-    return false, false
+// cypressConstantInitializer returns what the `const` that the identifier reads
+// was set to, or nil.
+func cypressConstantInitializer(ctx *Context, identifier *shimast.Node) *shimast.Node {
+  binding := lexicalScopesOf(ctx, identifier).bindingOf(identifier)
+  if binding == nil || binding.declaration.Kind != shimast.KindVariableDeclaration {
+    return nil
   }
-  return cypressSelectorStringUsesDataAttribute(value), true
+  declaration := binding.declaration.AsVariableDeclaration()
+  if declaration.Name() != binding.name || !shimast.IsConst(binding.declaration.Parent) {
+    return nil
+  }
+  return declaration.Initializer
 }
 
-func cypressStaticSelectorText(file *shimast.SourceFile, node *shimast.Node, constants map[string]string) (string, bool) {
-  node = stripParens(node)
-  if node == nil {
+// cypressStaticSelectorText returns the text of a selector that the source tells.
+// depth counts the constants already followed, since two can name each other.
+func cypressStaticSelectorText(ctx *Context, node *shimast.Node, depth int) (string, bool) {
+  node = unwrapReferenceExpression(node)
+  if node == nil || depth > 8 {
     return "", false
   }
   switch node.Kind {
   case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
     return stringLiteralText(node), true
   case shimast.KindIdentifier:
-    value, ok := constants[identifierText(node)]
-    return value, ok
+    return cypressStaticSelectorText(ctx, cypressConstantInitializer(ctx, node), depth+1)
   case shimast.KindConditionalExpression:
     cond := node.AsConditionalExpression()
     if cond == nil {
       return "", false
     }
-    left, leftOK := cypressStaticSelectorText(file, cond.WhenTrue, constants)
-    right, rightOK := cypressStaticSelectorText(file, cond.WhenFalse, constants)
+    left, leftOK := cypressStaticSelectorText(ctx, cond.WhenTrue, depth)
+    right, rightOK := cypressStaticSelectorText(ctx, cond.WhenFalse, depth)
     if !leftOK || !rightOK {
       return "", false
     }
@@ -565,7 +552,7 @@ func cypressStaticSelectorText(file *shimast.SourceFile, node *shimast.Node, con
     }
     return ".invalid", true
   case shimast.KindTemplateExpression:
-    text := strings.TrimSpace(nodeText(file, node))
+    text := strings.TrimSpace(nodeText(ctx.File, node))
     if strings.HasPrefix(text, "`") && strings.HasSuffix(text, "`") {
       return strings.Trim(text, "`"), true
     }
