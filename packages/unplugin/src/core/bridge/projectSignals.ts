@@ -24,9 +24,9 @@ import { privateProjectRecordAvailable } from "./privateProjectRecordAvailable";
  * follows it, which lets a session move the files of modules that its host
  * restored from a cache and never delivered.
  *
- * A new file is dated before the process started. A host distrusts a
- * dependency written after its build began: webpack would neither keep the
- * module in its cache nor finish without a second build.
+ * A new file is dated before the process started. A host distrusts a dependency
+ * written after its build began: webpack would neither keep the module in its
+ * cache nor finish without a second build.
  *
  * Worker processes of one host each hear a change, while only one of them runs
  * the module. The one that ran it leaves the text it answered in
@@ -220,7 +220,6 @@ export namespace projectSignals {
    *
    * @param generation The digest of the generation the module was delivered
    *   from.
-   *
    * @evidence contracts/common.md#principled-implementation The copied text names the exact move that was answered, so a later move asks again.
    * @evidence contracts/common.md#clear-and-simple-design One short file beside the signal carries the answer between processes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed write leaves the signal unanswered, which costs a run and never hides one.
@@ -248,7 +247,6 @@ export namespace projectSignals {
    * @param generation Accept only a delivery from this generation. A worker
    *   that registers one asks so, because another worker of the pool may have
    *   run the module from the same generation already.
-   *
    * @evidence contracts/common.md#principled-implementation Equal texts show an answer to the last move; no times of two files are compared.
    * @evidence contracts/common.md#clear-and-simple-design One comparison of two short texts.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing or unreadable file is no answer.

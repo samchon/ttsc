@@ -3,8 +3,8 @@ import type { TtscWatchInput } from "../transform/watch/TtscWatchInput";
 
 /**
  * A watching build session's input-observation boundary, which requests host
- * invalidation by moving signal files (`openHostWatchBridge`). A move
- * is not itself proof that the host observed or rebuilt that project.
+ * invalidation by moving signal files (`openHostWatchBridge`). A move is not
+ * itself proof that the host observed or rebuilt that project.
  *
  * @evidence contracts/common.md#principled-implementation
  *   Sequence capture, input registration and owed-state queries represent the
@@ -176,12 +176,12 @@ export interface HostWatchBridge {
    * Whether the host has yet to run modules against a change: one of a project,
    * the one named or any the bridge observes, or exactly the named module.
    *
-   * A module is named with the state its delivery was given by
-   * {@link register}, which the host keeps with the module's output. Each change
-   * that owes the module a run replaces the state. An output delivered under
-   * another state is stale, whichever build delivered it last: several builds
-   * of one plugin instance keep a cache each, and a failed build keeps the
-   * cache of the one before it.
+   * A module is named with the state its delivery was given by {@link register},
+   * which the host keeps with the module's output. Each change that owes the
+   * module a run replaces the state. An output delivered under another state is
+   * stale, whichever build delivered it last: several builds of one plugin
+   * instance keep a cache each, and a failed build keeps the cache of the one
+   * before it.
    *
    * Rollup applies a file's move to the build in progress and then keeps that
    * build's cache of the modules, so it loses a signal (samchon/ttsc#1460). It

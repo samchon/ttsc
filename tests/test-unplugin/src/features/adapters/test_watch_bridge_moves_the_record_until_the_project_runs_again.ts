@@ -33,8 +33,8 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  *    nothing changes; register a new generation that read the old state, and
  *    assert it is signalled at once; then register the current state and assert
  *    the moves stop.
- * 3. Close the bridge with moves still owed to another record, and assert it writes
- *    nothing more.
+ * 3. Close the bridge with moves still owed to another record, and assert it
+ *    writes nothing more.
  *
  * What each module of a host owes across its builds is asserted by
  * `test_watch_bridge_runs_only_the_modules_a_change_reaches`.

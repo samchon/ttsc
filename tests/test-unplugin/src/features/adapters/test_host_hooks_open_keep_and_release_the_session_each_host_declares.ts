@@ -79,8 +79,7 @@ function createSession(
   );
   const bridge: HostWatchBridge = {
     begin: begin("bridge"),
-    changed: (file) =>
-      void calls.push(`bridge changed ${path.basename(file)}`),
+    changed: (file) => void calls.push(`bridge changed ${path.basename(file)}`),
     close: async () => void calls.push("bridge close"),
     compiled: (depends, completed) =>
       void calls.push(

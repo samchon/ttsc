@@ -5,9 +5,9 @@ import type { HostWatchBridge } from "../bridge/HostWatchBridge";
  * and which of the bridge's files it depends on (`HostWatchBridge.compiled`),
  * read from the compilation's own file dependencies.
  *
- * The host's completed-compilation dependency collection determines which
- * files its watcher is expected to hear. The bridge forgets the modules absent
- * from that collection; input observation remains. This report does not prove a
+ * The host's completed-compilation dependency collection determines which files
+ * its watcher is expected to hear. The bridge forgets the modules absent from
+ * that collection; input observation remains. This report does not prove a
  * generation's inputs or acknowledge that a run has been answered.
  *
  * Membership uses the host collection's native record spelling exactly. Its

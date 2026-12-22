@@ -133,7 +133,10 @@ export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_l
   make(user, ["41-aaaaaa", "41-bbbbbb", "41-cccccc"]);
   held = "41-bbbbbb";
   const opened: NodeJS.ProcessEnv = {};
-  assert.equal(openTtscTransformSession({ ...host, environment: opened }), store);
+  assert.equal(
+    openTtscTransformSession({ ...host, environment: opened }),
+    store,
+  );
   assert.deepEqual(opened, { [TTSC_TRANSFORM_SESSION_ENV]: store });
   assert.deepEqual(names(user), [...kept, held].sort());
   held = undefined;

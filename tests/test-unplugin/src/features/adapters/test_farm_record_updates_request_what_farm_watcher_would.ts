@@ -28,10 +28,10 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  * 4. Fail an update in each way and assert Farm's logger reports it, as Farm's
  *    loop does, and that the next move is requested again. Replace the compiler
  *    while a request waits, and assert only the new one is asked.
- * 5. Request three files while the compiler compiles, one of them twice, and assert
- *    nothing reaches Farm until it is idle, and then one request without the
- *    file that compile answered, for Farm 1's recheck and Farm 2's readiness
- *    promise alike.
+ * 5. Request three files while the compiler compiles, one of them twice, and
+ *    assert nothing reaches Farm until it is idle, and then one request without
+ *    the file that compile answered, for Farm 1's recheck and Farm 2's
+ *    readiness promise alike.
  * 6. Assert the factory's Farm plugin carries no `configureDevServer` before a
  *    compiler arrives, gains it from a Farm 1 compiler, and never from a Farm 2
  *    one.

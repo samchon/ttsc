@@ -403,8 +403,8 @@ async function assertLostPacksAreWrittenAgain(): Promise<void> {
  *    refuse the stored facts.
  * 5. Remove or alter stored facts behind a running process, on a supplied clock.
  *    Its next result must be readable by a process that starts afterwards.
- * 6. Edit one module repeatedly in a process that remembers two results. Count
- *    the facts it stores and loads, and clear the store during a load.
+ * 6. Edit one module repeatedly in a process that remembers two results. Count the
+ *    facts it stores and loads, and clear the store during a load.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls production wrapCacheStores and buildTransformEvidence over real temporary files, verifying hits, misses after edits, hits after A-B-A restoration, candidate and tree invalidation, skipped volatile writes, clearing, all supported store shapes, and the number of stored facts and content reads.
  * @evidence contracts/testing.md#independent-expectations Each expected hit or miss follows from literal authored file/environment changes and protocol shapes, and each count from the authored list of distinct inputs, never from recomputing keys or evidence values.

@@ -39,9 +39,9 @@ import type { TtscRollupDelivery } from "./TtscRollupDelivery";
  * Deliveries replace the saved digest for their own policy with their recorded
  * bytes and invalidate the other policy's digest. A later judgment need not
  * reread a record moved by another process in mid-build; the next pass observes
- * it. A failed managed invalidation prevents reuse for the rest of the
- * pass unless a delivery under that policy updates the record. Reading the same
- * path under another policy leaves this refusal in place.
+ * it. A failed managed invalidation prevents reuse for the rest of the pass
+ * unless a delivery under that policy updates the record. Reading the same path
+ * under another policy leaves this refusal in place.
  *
  * @param name The plugin's name, the key of its entry in a module's `meta`.
  * @param includes Whether the adapter transforms a module id.

@@ -27,8 +27,8 @@ import { reloadImporters } from "./reloadImporters";
  * Each compiler generation can share one set of recorded inputs. Changed input
  * spellings are matched against the joined importers' dependency selections.
  * Each importer independently registers routing and membership, and the last
- * one to leave releases the generation registration. A new generation takes over
- * the importers whose inputs it recorded unchanged, so a server keeps the
+ * one to leave releases the generation registration. A new generation takes
+ * over the importers whose inputs it recorded unchanged, so a server keeps the
  * generations of its last edits and not one per module ever edited
  * (samchon/ttsc#2651).
  *

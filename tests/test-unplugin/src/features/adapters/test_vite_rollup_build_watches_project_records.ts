@@ -19,7 +19,8 @@ export function test_vite_rollup_build_watches_project_records(): void {
   type Build = NonNullable<
     Parameters<typeof includeViteRollupProjectRecords>[0]["build"]
   >;
-  const record = "!**/node_modules/.cache/ttsc/unplugin/records/*.{json,signal}";
+  const record =
+    "!**/node_modules/.cache/ttsc/unplugin/records/*.{json,signal}";
   const globalFilter = (file: string): boolean => file.endsWith(".log");
   const localFilters = [/\.tmp$/, "unused/**"];
   const sharedWatch = { buildDelay: 80 };

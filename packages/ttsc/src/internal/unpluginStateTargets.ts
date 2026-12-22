@@ -13,9 +13,9 @@ import { unpluginState } from "./unpluginState";
  * repeats an earlier text.
  *
  * The store of compiles belongs to the user, not to the project. Only the
- * manifests of this project are listed. Locks, unfinished writes and use markers
- * belong to processes that may live. The contents that the manifests named stay
- * for the next prune, which knows what other manifests name.
+ * manifests of this project are listed. Locks, unfinished writes and use
+ * markers belong to processes that may live. The contents that the manifests
+ * named stay for the next prune, which knows what other manifests name.
  *
  * A session that runs keeps the compile it holds in memory.
  *
@@ -32,9 +32,7 @@ import { unpluginState } from "./unpluginState";
  */
 export function unpluginStateTargets(
   projectRoot: string,
-  userDirectory: (
-    projectRoot: string,
-  ) => string = unpluginState.userDirectory,
+  userDirectory: (projectRoot: string) => string = unpluginState.userDirectory,
 ): string[] {
   const targets = [unpluginState.hostDirectory(projectRoot)];
   try {

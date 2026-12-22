@@ -54,7 +54,8 @@ const EDITS: readonly {
   },
   {
     // One module carries the compile that shows what the file reaches now.
-    apply: (project) => write(project, "loose.ts", "export const loose = 22;\n"),
+    apply: (project) =>
+      write(project, "loose.ts", "export const loose = 22;\n"),
     label: "a root file nobody loads",
     reaches: () => ["a.ts"],
   },
@@ -98,7 +99,11 @@ async function assertEdits(
   const host = createCountingHost(kind, project);
   const assertServed = (label: string): void => {
     for (const name of project.modules())
-      assert.equal(host.served(name), project.output(name), `${label}: ${name}`);
+      assert.equal(
+        host.served(name),
+        project.output(name),
+        `${label}: ${name}`,
+      );
   };
   try {
     const first = `${kind}, the first build`;
@@ -122,7 +127,8 @@ async function assertEdits(
         continue;
       }
       // Rolldown runs every module of the one build a change starts.
-      const expected = kind === "rolldown" ? project.modules() : reaches(project);
+      const expected =
+        kind === "rolldown" ? project.modules() : reaches(project);
       assert.deepEqual(settled.runs, once(expected), title);
       if (kind === "rolldown") assert.equal(settled.builds, 1, title);
       // The workers of a pool take a compile from each other where it is ready.

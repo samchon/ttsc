@@ -15,9 +15,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * file it did not report, the server showed the same stale output after a clean
  * as before it.
  *
- * 1. Seed the store with two compiles of the project under different options, those
- *    of a project whose path begins with the same text, and the files of live
- *    processes.
+ * 1. Seed the store with two compiles of the project under different options,
+ *    those of a project whose path begins with the same text, and the files of
+ *    live processes.
  * 2. Clean the project through each spelling of its root, and assert every
  *    remaining file.
  * 3. Clean with a store that is missing, linked elsewhere, and unnamed.
@@ -28,7 +28,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership One in-process unit. The user's directory is a parameter, so the store of the machine is not touched.
  */
 export function test_clean_removes_what_bundler_sessions_kept_for_the_project(): void {
-  const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-clean-state-"));
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-clean-state-"),
+  );
   const project = path.join(root, "app");
   const neighbor = path.join(root, "app-two");
   const link = path.join(root, "link");
@@ -41,11 +43,7 @@ export function test_clean_removes_what_bundler_sessions_kept_for_the_project():
     "a link names the same project",
   );
   const upper = path.join(root, "APP");
-  const spellings = [
-    project,
-    link,
-    ...(fs.existsSync(upper) ? [upper] : []),
-  ];
+  const spellings = [project, link, ...(fs.existsSync(upper) ? [upper] : [])];
 
   const user = path.join(root, "user");
   const own = unpluginState.compilePrefix(project);

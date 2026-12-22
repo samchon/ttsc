@@ -7,9 +7,8 @@
  * the modules that named it. Farm's own watcher cannot report their moves: it
  * ignores every path below `node_modules`, and `farm watch` on Farm 2 observes
  * no watch file outside its root either (measured on Farm 1.7.11 and 2.0.1).
- * Farm's public update relates a file to its dependents all the same, so
- * the adapter makes the request Farm's watcher would have made for a changed
- * path:
+ * Farm's public update relates a file to its dependents all the same, so the
+ * adapter makes the request Farm's watcher would have made for a changed path:
  *
  * - A dev server (`configureServer` on Farm 2, `configureDevServer` on Farm 1)
  *   updates through its HMR engine, which also sends the result to the page;
@@ -82,7 +81,9 @@ export function createFarmRecordUpdates(
   ): void => {
     const itemShaped = typeof current.waitForCompileFinish === "function";
     const itemsOf = (paths: readonly string[]): unknown[] =>
-      itemShaped ? paths.map((path) => ({ path, type: "updated" })) : [...paths];
+      itemShaped
+        ? paths.map((path) => ({ path, type: "updated" }))
+        : [...paths];
     let work: Promise<unknown> | undefined;
     try {
       if (server !== undefined) {

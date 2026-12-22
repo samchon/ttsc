@@ -146,7 +146,11 @@ async function assertSignals(kind: CountingHostKind): Promise<void> {
     prove();
     assertPopulation(`${kind}, a module deleted while nothing ran`);
     const name = path.basename(projectSignals.ofProject(record));
-    assert.notEqual(signals()[name], before[name], `${kind}, a changed project`);
+    assert.notEqual(
+      signals()[name],
+      before[name],
+      `${kind}, a changed project`,
+    );
   } finally {
     await first.close();
     await second.close();

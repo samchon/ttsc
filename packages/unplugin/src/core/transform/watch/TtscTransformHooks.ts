@@ -34,9 +34,9 @@ export interface TtscTransformHooks {
   /**
    * Join a shared compiler generation with this module's routing and membership
    * inputs. `owner` names the generation and `project` the project it compiled,
-   * which its later generations share. The callback can use `affected` to decide
-   * if changed paths reach a module of the generation. Returning false requests
-   * ordinary per-module registration.
+   * which its later generations share. The callback can use `affected` to
+   * decide if changed paths reach a module of the generation. Returning false
+   * requests ordinary per-module registration.
    *
    * @evidence contracts/common.md#principled-implementation The callback receives the generation owner, its project and its input set, the module's input set, and the generation's invalidation predicate over its modules.
    * @evidence contracts/common.md#clear-and-simple-design The callback separates group registration from module dependency selection and reports whether it accepted the handoff.

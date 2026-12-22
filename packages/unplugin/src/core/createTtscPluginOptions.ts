@@ -168,9 +168,7 @@ export function createTtscPluginOptions(
   // (samchon/ttsc#2666). The store is opened once, by the first delivery that
   // watches.
   let store: { directory: string | undefined } | undefined;
-  const watchingStore = (
-    watching: boolean | undefined,
-  ): { store?: string } => {
+  const watchingStore = (watching: boolean | undefined): { store?: string } => {
     if (watching !== true) return {};
     const { directory } = (store ??= { directory: system.store?.() });
     return directory === undefined ? {} : { store: directory };
@@ -341,8 +339,7 @@ export function createTtscPluginOptions(
   // `shouldTransformCachedModule`. Rollup forgets it with each build.
   const projectSignalFiles = new Set<string>();
   let buildContext: { addWatchFile(file: string): void } | undefined;
-  const hearHostChange = (id: string): void =>
-    bridge?.changed(stripQuery(id));
+  const hearHostChange = (id: string): void => bridge?.changed(stripQuery(id));
   const endBuild = (error: unknown): void =>
     bridge?.compiled(undefined, error === undefined);
 

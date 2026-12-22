@@ -98,9 +98,9 @@ export namespace unpluginState {
   }
 
   /**
-   * The folder below the user's state directory that keeps compiled projects for
-   * every session of the user. It names no process, so a later session finds
-   * what an earlier one compiled.
+   * The folder below the user's state directory that keeps compiled projects
+   * for every session of the user. It names no process, so a later session
+   * finds what an earlier one compiled.
    */
   export const COMPILES = "shared";
 

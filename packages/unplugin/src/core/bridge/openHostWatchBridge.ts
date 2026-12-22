@@ -32,9 +32,9 @@ import { writeProjectRecordFile } from "./writeProjectRecordFile";
  * one fails a module on a dependency outside its root or reads a directory as a
  * file. The host is therefore handed no input at all, only files the adapter
  * moves (`projectSignals`), and the bridge observes the inputs with the
- * adapter's own bounded observer (`createInputObserver`): one project scope plus
- * at most 16 external ones, and a precise predicate re-check per event. Each
- * record is one owner of the observer (samchon/ttsc#1485).
+ * adapter's own bounded observer (`createInputObserver`): one project scope
+ * plus at most 16 external ones, and a precise predicate re-check per event.
+ * Each record is one owner of the observer (samchon/ttsc#1485).
  *
  * **Which modules a change owes a run.** The last successful generation knows
  * which modules an input reaches (`TtscProjectRegistration.affected`). Those
@@ -77,10 +77,10 @@ import { writeProjectRecordFile } from "./writeProjectRecordFile";
  * any of them delivered it, and a worker that registers a generation passes
  * over the modules another one delivered from it.
  *
- * The files stay when the bridge closes: a host with a persistent cache recorded
- * them as dependencies, and a build start proves the record against the disk
- * (`refreshProjectRecordFiles`). Only the signal of a deleted module goes, once
- * its host has let go of the module.
+ * The files stay when the bridge closes: a host with a persistent cache
+ * recorded them as dependencies, and a build start proves the record against
+ * the disk (`refreshProjectRecordFiles`). Only the signal of a deleted module
+ * goes, once its host has let go of the module.
  *
  * @param root The directory whose pinned scope observes the project.
  * @param operations Observer watch/poll/case capabilities and the retry timer,
@@ -271,10 +271,7 @@ export function openHostWatchBridge(
           if (answered === undefined) continue;
           project.owed.delete(key);
           project.probe = undefined;
-        } else if (
-          host.pooled === true &&
-          projectSignals.acknowledged(signal)
-        )
+        } else if (host.pooled === true && projectSignals.acknowledged(signal))
           project.owed.delete(key);
       }
       move(record, project, [...project.owed.keys()]);
@@ -529,7 +526,9 @@ export function openHostWatchBridge(
     },
     owes(record, module) {
       if (record === undefined)
-        return [...projects.values()].some((project) => project.owed.size !== 0);
+        return [...projects.values()].some(
+          (project) => project.owed.size !== 0,
+        );
       const project = projects.get(path.resolve(record));
       if (module === undefined)
         return project !== undefined && project.owed.size !== 0;
@@ -745,7 +744,8 @@ interface BridgeProject {
 
 /**
  * The latest generation each project's modules were delivered from, shared by
- * the bridges of this process: the compilers of one Next session each open one.
+ * the bridges of this process: the compilers of one Next session each open
+ * one.
  */
 const GENERATIONS = new Map<
   string,

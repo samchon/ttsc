@@ -804,8 +804,8 @@ function pathIsWithin(child: string, parent: string): boolean {
  * module. A full observation reads the bytes of every project file and recorded
  * input, and its run baseline retains their hashes so a worker can prove that
  * its generation matches the state keyed here. A static observation reads
- * config text, names and native identities only. Its baseline names the projects
- * the key walked, which is all a worker asks of it.
+ * config text, names and native identities only. Its baseline names the
+ * projects the key walked, which is all a worker asks of it.
  *
  * @evidence contracts/common.md#principled-implementation
  *   The shared project walker/policy and input-state APIs supply real file,
@@ -1585,9 +1585,9 @@ interface SnapshotCompactionLock {
 
   /**
    * Replace `file` with `document`, or throw when the lock is no longer this
-   * holder's. The document is written inside the lock directory and renamed from
-   * there. Losing the lock moves that directory away, so a holder that slept
-   * until then has nothing left to rename.
+   * holder's. The document is written inside the lock directory and renamed
+   * from there. Losing the lock moves that directory away, so a holder that
+   * slept until then has nothing left to rename.
    */
   publish: (file: string, document: SnapshotDocument) => void;
 
@@ -1994,9 +1994,9 @@ function readSnapshotStateOnce(
 /**
  * Recorder held by each Metro worker. It persists the delivered projects its
  * key did not walk and any volatile declaration. In the default full mode it
- * also persists every derived watch input, compares compiler-generation evidence
- * with the matching main-process run baseline, and marks any mismatch tainted.
- * A clean transform also writes a document so it can clear a volatile
+ * also persists every derived watch input, compares compiler-generation
+ * evidence with the matching main-process run baseline, and marks any mismatch
+ * tainted. A clean transform also writes a document so it can clear a volatile
  * declaration from an earlier run. The first mismatch seals that document.
  * Later observations use a second file so they cannot erase or republish the
  * taint when the next run compacts the first file.

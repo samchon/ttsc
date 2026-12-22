@@ -28,8 +28,8 @@ const KEPT = 32;
  * 2. Restart unchanged, then remove as many configs as are kept, restore them, and
  *    require the first key each time.
  * 3. Remove one more, and require a new epoch that still names every project whose
- *    config exists. Restore them all with one new global declaration, and require
- *    a key that no start before the drop had.
+ *    config exists. Restore them all with one new global declaration, and
+ *    require a key that no start before the drop had.
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder, compactor and static key run over a real workspace, with the recorder's writes counted at its operations boundary.
  * @evidence contracts/testing.md#independent-expectations The authored layout names the unwalked projects, the documented limit is written here as a literal, and key equality follows from which configs exist.

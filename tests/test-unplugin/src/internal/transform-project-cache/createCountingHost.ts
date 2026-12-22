@@ -290,7 +290,9 @@ function openRollup(
       await call(block.watchChange, { meta }, file, {
         event: fs.existsSync(file) ? "update" : "delete",
       });
-    const before = new Map([...watched.keys()].map((file) => [file, read(file)]));
+    const before = new Map(
+      [...watched.keys()].map((file) => [file, read(file)]),
+    );
     const next = new Map<string, string | undefined>();
     const files = new Set<string>();
     const context = {
@@ -435,9 +437,9 @@ function openTurbopack({ openBridge, project, ran }: Session): Build {
     const stale = project
       .modules()
       .filter((name) =>
-        [...(states.get(name) ?? [[project.file(name), undefined] as const])].some(
-          ([file, state]) => read(file) !== state,
-        ),
+        [
+          ...(states.get(name) ?? [[project.file(name), undefined] as const]),
+        ].some(([file, state]) => read(file) !== state),
       );
     for (const name of stale) {
       const dependencies = new Set<string>();

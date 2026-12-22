@@ -532,7 +532,9 @@ function assertDifferingInputs(): void {
       [membership("2"), ...after],
     ),
     {
-      files: new Set(["new", "moved", "gone"].map((name) => path.resolve(name))),
+      files: new Set(
+        ["new", "moved", "gone"].map((name) => path.resolve(name)),
+      ),
       membership: true,
     },
   );

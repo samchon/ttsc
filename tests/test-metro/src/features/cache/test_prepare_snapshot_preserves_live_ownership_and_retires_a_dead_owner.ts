@@ -17,16 +17,17 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  * 1. Prepare a bare project and write one version-five worker document.
  * 2. Hold the lock with this process's PID and assert a private token without
  *    changing the epoch or pending worker.
- * 3. Hold it with an owner of another process table, whose lock stays until it is a
- *    day old. So does the lock of a pid that lives and one with an empty record.
- *    Leave a young and an old copy of everything a killed process leaves; only
- *    the preparation that takes the lock removes the old ones.
+ * 3. Hold it with an owner of another process table, whose lock stays until it is
+ *    a day old. So does the lock of a pid that lives and one with an empty
+ *    record. Leave a young and an old copy of everything a killed process
+ *    leaves; only the preparation that takes the lock removes the old ones.
  * 4. Replace the owner with a process the system reports gone, verify retirement
  *    and retained work, then prepare again and verify the unchanged epoch and
  *    merge.
- * 5. Take the lock from a running preparation before it writes its document, between
- *    its ownership check and the publication, and after the publication. Require
- *    the successor's document, its lock and every worker file to stay.
+ * 5. Take the lock from a running preparation before it writes its document,
+ *    between its ownership check and the publication, and after the
+ *    publication. Require the successor's document, its lock and every worker
+ *    file to stay.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls source fingerprint.prepareSnapshot directly over a real temporary directory. Live ownership produces nonce: plus 32 hex digits without rewriting the main epoch or removing the worker. A proven-dead owner produces the same token grammar, retires the fixed lock to its token-named quarantine and retains the worker; a later preparation keeps the epoch, includes the recorded path and removes every worker document.
  * @evidence contracts/testing.md#independent-expectations The current PID and an id above every system's limit establish ownership inputs independently of prepareSnapshot. Only ESRCH from a separate signal-zero query establishes the departed PID is absent; success, EPERM and every other error fail that premise. Literal version-five document fields, owner tokens, nonce grammar and the recorded path establish the expected state transitions. Epoch equality checks preservation, not the implementation's epoch-generation algorithm.
@@ -219,7 +220,11 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
       assert.deepEqual(workers(), [workerName]);
 
       for (const file of [...leftovers("old"), ...leftovers("young")])
-        assert.equal(fs.existsSync(file), true, `kept without the lock: ${file}`);
+        assert.equal(
+          fs.existsSync(file),
+          true,
+          `kept without the lock: ${file}`,
+        );
       assert.match(fingerprint.prepareSnapshot(root), /^[a-f0-9]{32}$/);
       assert.deepEqual(
         [...leftovers("old"), ...leftovers("young"), foreign].filter((file) =>
@@ -228,7 +233,7 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
         [...leftovers("young"), foreign],
         "a compaction removes what is a day old and nothing else",
       );
-      const main =JSON.parse(fs.readFileSync(mainFile, "utf8"));
+      const main = JSON.parse(fs.readFileSync(mainFile, "utf8"));
       assert.equal(main.id, identity);
       assert.deepEqual(main.files, [recorded]);
       assert.deepEqual(workers(), []);
@@ -283,7 +288,11 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
         assert.equal(taken, 1, label);
         assert.match(run, /^nonce:[a-f0-9]{32}$/, label);
         assert.equal(fs.readFileSync(mainFile, "utf8"), successor, label);
-        assert.equal(workers().length, round + 1, `${label}: no file is removed`);
+        assert.equal(
+          workers().length,
+          round + 1,
+          `${label}: no file is removed`,
+        );
         assert.deepEqual(
           fs.readdirSync(lock),
           ["owner.json"],
