@@ -45,7 +45,7 @@ func CreateLoaderTempDir(location, systemTemp, recordRoot, prefix string) (strin
       continue
     }
     tried[base] = true
-    directory, err := os.MkdirTemp(base, prefix)
+    directory, err := CreateOwnedTempDir(base, prefix)
     if err == nil {
       return directory, nil
     }

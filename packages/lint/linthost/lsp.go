@@ -1379,7 +1379,7 @@ func prepareLSPCommandWorkspace(cwd string, tsconfig string, target string) (str
   if tempBase == "" {
     return "", "", "", nil, fmt.Errorf("@ttsc/lint: no private LSP workspace outside %s", cwd)
   }
-  tempRoot, err := os.MkdirTemp(tempBase, "ttsc-lint-lsp-")
+  tempRoot, err := configloaderscratch.CreateOwnedTempDir(tempBase, "ttsc-lint-lsp-")
   if err != nil {
     return "", "", "", nil, fmt.Errorf("@ttsc/lint: create LSP temp workspace: %w", err)
   }

@@ -3217,7 +3217,7 @@ func loadScriptConfigEvaluationWithin(
   if base == "" {
     return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: no private temporary directory for script config %s", location)
   }
-  tempDir, err := os.MkdirTemp(base, "ttsc-lint-script-config-")
+  tempDir, err := configloaderscratch.CreateOwnedTempDir(base, "ttsc-lint-script-config-")
   if err != nil {
     return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: create script config result directory: %w", err)
   }

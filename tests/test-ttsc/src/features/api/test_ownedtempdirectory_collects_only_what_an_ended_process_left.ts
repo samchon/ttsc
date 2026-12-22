@@ -78,6 +78,9 @@ export function test_ownedtempdirectory_collects_only_what_an_ended_process_left
     dead,
     dead.replace("ttsc-spawn-", ".ttsx-config-"),
     dead.replace("ttsc-spawn-", "ttsx-orphan-"),
+    // A Go host ends the name with a number of one to ten digits.
+    dead.replace(/[^-]+$/, "4294967295"),
+    dead.replace(/[^-]+$/, "7"),
   ];
   for (const name of abandoned) place(name);
 

@@ -124,9 +124,14 @@ export namespace OwnedTempDirectory {
   }
 }
 
-/** The name {@link OwnedTempDirectory.create} gives: pid, table and start. */
+/**
+ * The name {@link OwnedTempDirectory.create} gives: pid, table and start. Node
+ * ends it with six letters and digits. The Go hosts name their directories
+ * alike (`configloaderscratch.CreateOwnedTempDir`), and Go ends them with a
+ * number of up to ten digits.
+ */
 const OWNED =
-  /^\.?tts[cx]-(?:.*-)?p([1-9]\d*)-([0-9a-f]{8})-(?:(\d+)-)?[0-9A-Za-z]{6}$/;
+  /^\.?tts[cx]-(?:.*-)?p([1-9]\d*)-([0-9a-f]{8})-(?:(\d+)-)?[0-9A-Za-z]{1,10}$/;
 
 /** How long a child of a killed process may still use the directory. */
 const SETTLED_AGE_MS = 10 * 60 * 1000;

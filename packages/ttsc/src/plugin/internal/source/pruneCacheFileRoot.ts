@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { RuntimeTrash } from "../../../internal/RuntimeTrash";
 import { collectIdleDependencyBuildLock } from "../../../launcher/internal/runtime/collectIdleDependencyBuildLock";
 import { CachePrunePolicy } from "./CachePrunePolicy";
@@ -22,7 +23,9 @@ import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
  * processes left in it and is removed once it holds nothing: no generation, and
  * no tombstone a live fence still guards. A
  * `<key>.pending` container whose parked builds all left is removed after the
- * same age.
+ * same age. A native config loader may put its scratch directory into
+ * `identities/`; one whose process was killed is removed by its owner's name
+ * (`OwnedTempDirectory`).
  *
  * The policy is the plugin cache's (`CachePrunePolicy`). An entry's last use is
  * its modification time: a write sets it, and every hit records a use by
@@ -92,6 +95,7 @@ export function pruneCacheFileRoot(
     }
     removeEmptiedSetDirectories(root);
     removeIdleContainers(root, now);
+    OwnedTempDirectory.collect(root);
     SourceBuildCacheLayout.replaceCacheMetadataFile(
       marker,
       `${
