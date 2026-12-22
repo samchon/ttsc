@@ -535,7 +535,11 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
       ...["-out", path.join(directory, "sealed")],
     ],
   });
-  assert.throws(() => record("key"), /EEXIST/, "a record is never overwritten");
+  assert.throws(
+    () => record("key"),
+    /EEXIST.*mkdir/,
+    "a record is refused before Go lists anything for it",
+  );
   assert.notEqual(
     path.dirname(record("other").recording!.actionGraph),
     directory,
