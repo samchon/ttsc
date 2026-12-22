@@ -22,6 +22,7 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  *    span several steps.
  * 3. Require the complete state or `undefined` from every schedule, and
  *    `undefined` after eight lock checks when the compaction never finishes.
+ * 4. Hold the lock on disk and require the same from the real reads and pauses.
  *
  * @evidence contracts/testing.md#behavioral-verification The real prepareSnapshot compacts a real project through recording write operations. The real readSnapshotState then reads the recorded directories, and every schedule must return the recorded state or undefined.
  * @evidence contracts/testing.md#independent-expectations The input was recorded before the first read, so a trusted state that lacks it is wrong in every schedule. The epoch and flags come from the uncompacted directory. The six steps, eight lock checks and zero listings are authored from the documented protocol.
@@ -190,4 +191,13 @@ export const test_snapshot_reader_keeps_inputs_across_concurrent_compaction =
       read(() => 1),
       { listings: 0, locks: 8, state: undefined },
     );
+
+    // The real reads and pauses meet the same lock, and end without it.
+    fs.mkdirSync(lock);
+    const started = performance.now();
+    assert.equal(fingerprint.readSnapshotState(root), undefined);
+    const waited = performance.now() - started;
+    assert.ok(waited >= 30, `eight pauses of 5 ms lasted ${waited} ms`);
+    fs.rmdirSync(lock);
+    assert.deepEqual(fingerprint.readSnapshotState(root), expected);
   };

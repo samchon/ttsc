@@ -459,6 +459,56 @@ export async function assertSnapshotFailureWithoutRecoveryStorageFailsClosed(): 
     "a non-reusable run token must still force a nonce after the old main snapshot returns",
   );
   assert.equal(await cacheKeyForRun(root), await cacheKeyForRun(root));
+
+  // Storage that is readable and refuses every write. The recorder may stay
+  // silent only when no key can be reused over the lost observation.
+  const refuse = (): never => {
+    throw Object.assign(new Error("read-only"), { code: "EROFS" });
+  };
+  for (const { name, prepared, run, throws } of [
+    { name: "a reusable run", prepared: true, run: "a".repeat(32), throws: true },
+    { name: "a readable main", prepared: true, run: undefined, throws: true },
+    { name: "no main", prepared: false, run: undefined, throws: false },
+    {
+      name: "a non-reusable run",
+      prepared: true,
+      run: `nonce:${"a".repeat(32)}`,
+      throws: false,
+    },
+  ]) {
+    const readOnly = createBareProject();
+    if (prepared) await prepareSnapshot(readOnly);
+    const recorder = fingerprint.createSnapshotRecorder(run, undefined, {
+      operations: {
+        mkdirSync: refuse,
+        renameSync: refuse,
+        rmSync: () => undefined,
+        writeFileSync: refuse,
+      },
+    });
+    const record = (): void =>
+      recorder.record({
+        input: external,
+        project: fingerprint.resolveProjectView({ projectRoot: readOnly }),
+      });
+    if (throws)
+      assert.throws(
+        record,
+        (error: unknown) =>
+          error instanceof AggregateError &&
+          error.errors.length === 2 &&
+          error.errors.every(({ code }) => code === "EROFS"),
+        name,
+      );
+    else assert.doesNotThrow(record, name);
+    assert.deepEqual(listWorkerSnapshots(readOnly), [], name);
+    assert.deepEqual(listSnapshotRecoveryFiles(readOnly), [], name);
+    assert.equal(
+      fingerprint.readSnapshotState(readOnly),
+      undefined,
+      `${name}: this process trusts no state it failed to extend`,
+    );
+  }
 }
 
 /**

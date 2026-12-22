@@ -160,6 +160,9 @@ export function resolveAbsoluteFilename(
  * admitting the file, using Metro's `projectRoot` or the current working
  * directory to resolve a relative file.
  *
+ * @param params What Metro hands its Babel transformer for one file.
+ * @param generations The compiled projects deliveries share. Metro passes one
+ *   argument, so its deliveries share this worker's own.
  * @evidence contracts/common.md#principled-implementation
  *   Metro's transformer callback composes the shared Unplugin transform core
  *   with the selected Babel transformer. One resolved project view is frozen
@@ -205,12 +208,15 @@ export function resolveAbsoluteFilename(
  *   nonobvious boundary matters; field comments retain their own useful
  *   facts.
  */
-export async function transform(params: {
-  src: string;
-  filename: string;
-  options: Record<string, unknown>;
-  [key: string]: unknown;
-}): Promise<{ ast: object }> {
+export async function transform(
+  params: {
+    src: string;
+    filename: string;
+    options: Record<string, unknown>;
+    [key: string]: unknown;
+  },
+  generations: ReturnType<typeof createTtscTransformCache> = cache,
+): Promise<{ ast: object }> {
   const opts = options();
   const upstream = resolveUpstreamTransformer(opts.upstreamTransformer);
 
@@ -256,7 +262,7 @@ export async function transform(params: {
       params.src,
       unpluginOptions,
       undefined,
-      cache,
+      generations,
       {
         // This route belongs to the current module's discovery transaction.
         // Keeping it out of user options lets explicit precompile entries

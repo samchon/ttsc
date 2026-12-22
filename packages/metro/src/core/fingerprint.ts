@@ -315,67 +315,13 @@ export function resolveFingerprintBase(
 }
 
 /**
- * The directories whose walk universes the fingerprint hashes. Implicit
- * selection searches from the base upward, so a config at the base uses that
- * walk and a config above it replaces the base walk with its own directory,
- * which contains the base. An explicit project inside the base uses the base
- * walk; one above the base replaces it; one elsewhere adds its directory. The
- * separate per-file project view can select a nested config below the base.
- * Matching the transform core's validation universe keeps the invariant simple:
- * everything it treats as an input is fingerprinted by the walk, the recorded
- * snapshot, or both.
+ * Roots covered by one selected project's static walk.
  *
- * @evidence contracts/common.md#principled-implementation
- *   The shared project resolver owns tsconfig selection; lexical path
- *   containment is separate from program membership.
- *   Blank explicit options mean implicit discovery. An in-root config avoids a
- *   duplicate whole-tree walk; a config above the base walks its own directory,
- *   which contains the base, instead of hashing the base subtree twice; an
- *   unrelated out-of-root config adds its directory because it can supply
- *   transform inputs.
- *
- * @evidence contracts/common.md#clear-and-simple-design
- *   Project selection delegates to the shared resolver and containment to
- *   projectViewRoots, separating config ownership from walk-root choice.
- *
- * @evidenceExclude contracts/performance.md#efficient-algorithms
- *   It delegates shared project discovery and computes at most two roots;
- *   traversal cost belongs to that resolver and the fingerprint operation.
- *
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work
- *   This mapping retains no discovery result between calls and coordinates
- *   no completed or in-flight computation.
- *
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
- *   Roots transfer to the caller; no retained state or handle is acquired.
- *
- * @evidence contracts/common.md#prohibited-implementation-shortcuts
- *   No fixture-specific roots or patched filesystem APIs are used.
- *
- * @evidence contracts/portability.md#os-neutral-implementation
- *   Node resolve and dirname handle Windows drives and POSIX roots. Lexical
- *   containment compares complete path components with only volume-root case
- *   normalization; it does not merge distinct native names by OS assumption.
- *
- * @evidence contracts/common.md#meaningful-documentation
- *   The native JSDoc explains walk roots, implicit selection and why outside
- *   configs extend coverage. Checked against the documentation skill:
- *   separate paragraphs state the contract and why its nonobvious boundary
- *   matters; field comments retain their own useful facts.
+ * A config at the base uses the base walk, and one above it replaces that walk
+ * with its own directory, which contains the base. An explicit project inside
+ * the base uses the base walk; one elsewhere adds its directory. A nested
+ * config selected implicitly for one file walks its own directory.
  */
-export function fingerprintRoots(
-  base: string,
-  explicitProject: string | undefined,
-): string[] {
-  const explicit = normalizedExplicitProject(explicitProject);
-  return projectViewRoots(
-    base,
-    resolveProjectTsconfig(base, explicit),
-    explicit,
-  );
-}
-
-/** Roots covered by one selected project's static walk. */
 function projectViewRoots(
   base: string,
   tsconfig: string,
@@ -2062,6 +2008,9 @@ export function createSnapshotRecorder(
      * walk already names; every other input is recorded.
      */
     evidenceKey?: boolean;
+
+    /** Write boundary of both stores; the default writes through `node:fs`. */
+    operations?: SnapshotWriteOperations;
   },
 ): {
   /** Record one lexical input without claiming compiler-generation evidence. */
@@ -2210,9 +2159,10 @@ export function createSnapshotRecorder(
       version: SNAPSHOT_VERSION,
       volatile: state.volatile,
     };
+    const operations = options?.operations ?? fs;
     try {
       const directory = snapshotDirectory(base);
-      fs.mkdirSync(directory, { recursive: true });
+      operations.mkdirSync(directory, { recursive: true });
       writeSnapshotDocument(
         // Leave the first tainted document intact until compaction claims it.
         // Later paths must neither erase that verdict nor replay it after a
@@ -2222,6 +2172,7 @@ export function createSnapshotRecorder(
           `${WORKER_SNAPSHOT_PREFIX}${suffix}${state.taint === "published" ? "-later" : ""}.json`,
         ),
         document,
+        operations,
       );
       // Cleared only on success so a transient write failure retries on the
       // next recording instead of silently dropping the observed state.
@@ -2229,7 +2180,7 @@ export function createSnapshotRecorder(
       if (state.taint === "pending") state.taint = "published";
     } catch (snapshotError) {
       try {
-        persistUnhealthySnapshot(base, document);
+        persistUnhealthySnapshot(base, document, operations);
       } catch (recoveryError) {
         // A reusable run id proves that the main process authorized a cache
         // key. The explicit nonce token is different: it guarantees that this
@@ -2498,16 +2449,18 @@ function hasReadableMainSnapshot(base: string): boolean {
 function persistUnhealthySnapshot(
   base: string,
   document: SnapshotDocument,
+  operations: SnapshotWriteOperations = fs,
 ): void {
   unhealthySnapshots.add(base);
   const directory = snapshotCacheDirectory(base);
-  fs.mkdirSync(directory, { recursive: true });
+  operations.mkdirSync(directory, { recursive: true });
   writeSnapshotDocument(
     path.join(
       directory,
       `${UNHEALTHY_SNAPSHOT_PREFIX}${process.pid.toString(36)}-${randomBytes(8).toString("hex")}.json`,
     ),
     document,
+    operations,
   );
 }
 
