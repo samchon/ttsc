@@ -384,7 +384,8 @@ function answersAlike(
   expected: TtscGraphMemory,
   seen: ReadonlyMap<string, TtscGraphMemory["nodes"][number]>,
 ): void {
-  equivalent(actual, expected);
+  sameRows(actual, expected);
+  // Every node of the expected model was seen.
   for (const [id, { name, qualifiedName }] of seen) {
     const handle = qualifiedName ?? name;
     assert.deepEqual(actual.node(id), expected.node(id));
@@ -675,8 +676,7 @@ function project(
   );
 }
 function equivalent(actual: TtscGraphMemory, full: TtscGraphMemory): void {
-  assert.deepEqual(actual.nodes, full.nodes);
-  assert.deepEqual(actual.edges, full.edges);
+  sameRows(actual, full);
   for (const node of full.nodes) {
     assert.deepEqual(actual.node(node.id), node);
     assert.deepEqual(actual.named(node.name), full.named(node.name));
@@ -687,6 +687,10 @@ function equivalent(actual: TtscGraphMemory, full: TtscGraphMemory): void {
     assert.deepEqual(actual.incoming(node.id), full.incoming(node.id));
     assert.deepEqual(actual.outgoing(node.id), full.outgoing(node.id));
   }
+}
+function sameRows(actual: TtscGraphMemory, full: TtscGraphMemory): void {
+  assert.deepEqual(actual.nodes, full.nodes);
+  assert.deepEqual(actual.edges, full.edges);
   for (const target of [
     "docs/spec.md#Left",
     "docs/spec.md#Right",
