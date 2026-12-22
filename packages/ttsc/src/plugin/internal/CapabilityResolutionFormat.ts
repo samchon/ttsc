@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 
+import { runtimeBuildEnvironment } from "../../compiler/internal/build/runtimeBuildEnvironment";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
 import { TrustedNodeOptions } from "../../internal/TrustedNodeOptions";
 import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdentity";
@@ -35,7 +36,7 @@ export namespace CapabilityResolutionFormat {
    * proves the directories the binaries were keyed on by the build's own rule
    * and records only the answer of a load whose descriptors supplied the
    * explicit external-read declaration. This is a producer premise, not
-   * detection of every omitted read. Its key includes the complete descriptor
+   * detection of every omitted read. Its key includes the descriptor
    * environment and runtime content identity, since either can change a
    * factory's capability declarations. It requires an explicit completed
    * runtime observation envelope, so a partial side channel cannot authorize an
@@ -90,9 +91,12 @@ export namespace CapabilityResolutionFormat {
    * Keyed on the project rather than on the capability: the walk it replaces
    * discovers every configured plugin, so one entry answers for all of them and
    * a second consumer can reuse that entry for another capability, while still
-   * paying its authority and freshness checks. The complete environment,
-   * runtime content proof and any trusted-preload key part distinguish
-   * evaluation authorities even when project file content stays unchanged.
+   * paying its authority and freshness checks. The environment, runtime content
+   * proof and any trusted-preload key part distinguish evaluation authorities
+   * even when project file content stays unchanged. Only ttsc's per-run channels
+   * and reporting switches (`runtimeBuildEnvironment.unkeyed`) stay out: they
+   * change no declaration, and a run's own directories would give every `ttsx`
+   * run an entry of its own.
    *
    * @evidence contracts/common.md#principled-implementation SHA-256 over project/config identity, canonical descriptor environment, actual executable content/lexical/physical proof and the observed trusted-preload graph key part when NODE_OPTIONS is non-empty selects an authority-specific entry; untrusted preloads, `--import` or unproved runtime/storage return null rather than trusting restored metadata.
    * @evidence contracts/common.md#clear-and-simple-design Cache-root policy is delegated once and this function adds only the capability-entry key and layout.
@@ -158,7 +162,9 @@ export namespace CapabilityResolutionFormat {
         JSON.stringify(
           Object.entries(environment)
             .filter(
-              (entry): entry is [string, string] => entry[1] !== undefined,
+              (entry): entry is [string, string] =>
+                entry[1] !== undefined &&
+                !runtimeBuildEnvironment.unkeyed(entry[0]),
             )
             .sort(([left], [right]) =>
               left < right ? -1 : left > right ? 1 : 0,

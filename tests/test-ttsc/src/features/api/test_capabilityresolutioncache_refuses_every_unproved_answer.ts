@@ -19,9 +19,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * source, build environment or project changed (samchon/ttsc#1492). Every
  * refusal starts from a freshly recorded answer that hits, so it proves its own
  * change. The record store of production proves the Node runtime, which every
- * lookup streamed whole without it (#1725).
+ * lookup streamed whole without it (#1725). A variable that names one `ttsx`
+ * run must not hide the answer, or every run resolves again (#2296).
  *
- * 1. Record an answer over host inputs and require its declarations back.
+ * 1. Record an answer over host inputs; require its declarations back, also under
+ *    a per-run variable, and none under any other variable.
  * 2. Change each host input, the binary and the entry; require a refusal.
  * 3. Record an answer over a Go module; move its bytes, metadata, recorded digest,
  *    recorded state and build environment apart.
@@ -124,6 +126,24 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
       "another ttsc build can discover other plugins",
     );
     assert.notEqual(read(), null);
+  });
+  check("only ttsc's per-run variables share an answer", () => {
+    write({});
+    for (const [name, shared] of [
+      ["TTSX_RUNTIME_MANIFEST", true],
+      ["TTSC_EXPLAIN_CACHE", true],
+      ["TTSC_E2E_TRACE", true],
+      ["TTSC_PROBE", false],
+      ["PROBE", false],
+    ] as const)
+      assert.equal(
+        readCapabilityResolution({
+          ...key,
+          env: { ...key.env, [name]: "1" },
+        }) !== null,
+        shared,
+        name,
+      );
   });
   const malformed: Record<
     string,
