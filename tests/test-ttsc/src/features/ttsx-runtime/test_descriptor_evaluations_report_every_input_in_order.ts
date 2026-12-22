@@ -16,12 +16,12 @@ import { AuthoredProgram } from "../../internal/AuthoredProgram";
  * keeps an answer whose module has changed (samchon/ttsc#2350).
  *
  * 1. Load several modules and a TypeScript one, which imports a built-in module and
- *    a type, under the real hooks, and compare the report file with the snapshot
- *    the evaluator returns: the report is complete.
- * 2. Edit the TypeScript module, and give a directory as the report file: the
- *    modules still run, and the edited one is new.
- * 3. Name no report file, and let another hook select a file that is not there.
- * 4. Run a source whose emit holds what the compiler read from another file: the
+ *    a type, under the real hooks and one that selects a file that is not there.
+ *    Compare the report file with the snapshot the evaluator returns: the
+ *    report is complete, and only the absent file is unstable in it.
+ * 2. Edit the TypeScript module, and give a directory as the report file, then
+ *    none: the modules still run, and the edited one is new.
+ * 3. Run a source whose emit holds what the compiler read from another file: the
  *    evaluation is incomplete.
  *
  * @evidence contracts/testing.md#behavioral-verification The real hooks, recorder and report run under Node's module loader in a thread and write a real file.
@@ -117,7 +117,8 @@ import("selected")
   };
 
   // 1. Both channels hold the same lines.
-  const whole = await evaluate(at("inputs.ndjson"));
+  const selects = `--require "${at("selects.cjs").replace(/\\/g, "/")}"`;
+  const whole = await evaluate(at("inputs.ndjson"), selects);
   assert.equal(whole.complete, true);
   assert.equal(
     fs.readFileSync(at("inputs.ndjson"), "utf8"),
@@ -133,24 +134,26 @@ import("selected")
     members,
   );
   assert.ok(resolved.includes(at("settings.ts")));
-  assert.ok(!records(whole).some((record) => record.unstable));
-
-  // 2 and 3. A report that is not whole says so. The next evaluation compiles
-  // an edited source again, although no run tells it of the edit.
-  configure("two");
-  assert.equal((await evaluate(root)).complete, false, "a refused file");
-  assert.equal((await evaluate(undefined)).complete, false, "no file");
-  const selects = `--require "${at("selects.cjs").replace(/\\/g, "/")}"`;
-  const selected = await evaluate(at("selected.ndjson"), selects);
   assert.deepEqual(
-    records(selected)
-      .filter((record) => record.resolved === at("absent.cjs"))
-      .map((record) => record.unstable),
-    [true],
-    "a selected file that is not there proves nothing",
+    records(whole)
+      .filter((record) => record.unstable)
+      .map((record) => record.resolved),
+    [at("absent.cjs")],
+    "only a selected file that is not there proves nothing",
   );
 
-  // 4. The compiler's output names the content of each import it read, as an
+  // 2. A report that is not whole says so. The next evaluation compiles an
+  // edited source again, although no run tells it of the edit.
+  configure("two");
+  const refused = await evaluate(root);
+  assert.equal(refused.complete, false, "a refused file");
+  assert.ok(
+    !records(refused).some((record) => record.unstable),
+    "a lookup that finds nothing is an ordinary observation",
+  );
+  assert.equal((await evaluate(undefined)).complete, false, "no file");
+
+  // 3.The compiler's output names the content of each import it read, as an
   // inlined `const enum` does.
   fs.writeFileSync(at("word.ts"), 'export const word = "one";\n');
   configure("three", 'import { word } from "./word";\n');
