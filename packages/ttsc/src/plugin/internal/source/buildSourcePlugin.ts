@@ -35,6 +35,7 @@ import { pluginModuleReplaceDirectories } from "./pluginModuleReplaceDirectories
 import { pruneGoBuildCacheRoot } from "./pruneGoBuildCacheRoot";
 import { prunePackageArtifactRoot } from "./prunePackageArtifactRoot";
 import { prunePluginCacheRoot } from "./prunePluginCacheRoot";
+import { readPluginBuildEnvironment } from "./readPluginBuildEnvironment";
 import { resolveGoCompiler } from "./resolveGoCompiler";
 import { resolvePluginGoModule } from "./resolvePluginGoModule";
 import { spawnGoTool } from "./spawnGoTool";
@@ -80,6 +81,11 @@ import { withGoBuildCacheLease } from "./withGoBuildCacheLease";
  * publication permission. A discarded epoch is separately recorded when the
  * bounded build owner starts again.
  *
+ * Where nothing but change times moved while Go compiled, the toolchain is not
+ * changed yet: another installation that links the same file of a package store
+ * moves them too. It is read again, and an equal reading keeps the finished
+ * binary.
+ *
  * Explicit worker scopes check cancellation between build phases, copied source
  * entries and native commands, including reader admission and final
  * publication. Observed cancellation releases held leases and scratch without
@@ -91,7 +97,7 @@ import { withGoBuildCacheLease } from "./withGoBuildCacheLease";
  *
  * @evidence contracts/common.md#principled-implementation Each of at most three toolchain epochs compares materialized source digests and checks its own pre-read witness before Go reads replacement metadata, before build or publication, and before cache adoption. A changed epoch publishes nothing and starts again only after its scratch and key lease finish; first source readings and request variables remain fixed. Caller digest maps receive only successful authority. Opted-in cancellation guards stage, copy-entry, native-command, reader and publication admission, while cleanup still finishes. Metadata observations are not an atomic snapshot, and existing executable bytes remain trusted cache-producer output.
  * @evidence contracts/common.md#clear-and-simple-design One owner sequences target resolution, key creation, cache selection and fenced build coordination; private helpers own scratch materialization, Go workspace semantics and publication cleanup.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A changed witness is never overwritten or accepted. A fresh epoch takes a new toolchain reading and performs the actual build or qualified adoption; source, native and cleanup failures stay terminal. No selected SDK tool is warmed by a special command, and no foreign environment or memo is rebased. Shared Go objects retain their owner's toolID/actionID contract; same-version custom tool semantics beyond that contract are not newly guaranteed.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A changed witness is accepted only through an equal second reading of the content behind a moved change time. A fresh epoch takes a new toolchain reading and performs the actual build or qualified adoption; source, native and cleanup failures stay terminal. No selected SDK tool is warmed by a special command, and no foreign environment or memo is rebased. Shared Go objects retain their owner's toolID/actionID contract; same-version custom tool semantics beyond that contract are not newly guaranteed.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain effective environment, recorded-input comparisons and their trust/observation limits, reader registration and managed versus explicit roots; option-map comments state their reading provenance with blank member separation.
  * @evidence contracts/portability.md#os-neutral-implementation Node path/physical-cache/temp APIs preserve native identities; executable resolution and Windows command handling are isolated owners, and the binary filename explicitly follows its executable platform.
  * @evidence contracts/performance.md#efficient-algorithms At most three epochs redo native toolchain observation, key construction, materialization and guarded admission; the first can key on the load's witnessed same-directory reading instead of observing the toolchain again, and later ones always observe it. Each can run one Go build, preceded by one batched package metadata command when the loader requires ownership admission. The shared compiler reader can itself make three version observations, hence at most nine such cold observations for a persistently moving compiler and no build when its key witness fails. Full-file bytes, entries, path/sort text, contributors, external trees and witness populations drive work. Scoped cancellation is sampled between phases/entries/commands and does not bound native calls or delegated hashing. First source digest readings are reused across epochs, while each scratch is independently checked. Existing lock contention has its separate wait budget and native Go compiler work remains delegated.
@@ -282,8 +288,7 @@ function buildSourcePluginAttempt(
   if (path.isAbsolute(goBinary))
     PluginBuildEnvironmentWitness.add(environmentWitness, goBinary);
   OwnedSynchronousProcess.checkpoint();
-  const identities =
-    opts.identities ??
+  const openIdentities = () =>
     PluginContentIdentities.open({
       projectRoot: opts.baseDir,
       cacheDir: opts.cacheDir,
@@ -294,6 +299,7 @@ function buildSourcePluginAttempt(
         ...contributors.map((contributor) => contributor.source),
       ],
     });
+  const identities = opts.identities ?? openIdentities();
   // The digest of every directory the key covers, as the key read it, which
   // the build proves against what it compiled.
   const goModReader = SourcePluginWorkspace.createGoModReader(
@@ -587,6 +593,26 @@ function buildSourcePluginAttempt(
           env,
           environment,
           environmentWitness,
+          renewEnvironment: () =>
+            PluginBuildEnvironmentWitness.renew(
+              [environmentWitness, workspaceEnvironment.witness],
+              () => {
+                // The clock references of the first store are older than the
+                // link, so only a store opened now can keep what it reads.
+                const witness: PluginBuildEnvironmentWitness.Record = new Map();
+                return readPluginBuildEnvironment(
+                  goBinary,
+                  dir,
+                  env,
+                  witness,
+                  openIdentities(),
+                  undefined,
+                  opts.baseDir,
+                ) === environmentDigests.get(path.resolve(dir))
+                  ? witness
+                  : undefined;
+              },
+            ),
           goBinary,
           goModReader,
           normalizeGoToolPermissions: compiler.bundled,
@@ -783,6 +809,13 @@ function compileSourcePlugin(opts: {
 
   /** The toolchain paths the key read, with their metadata at that read. */
   environmentWitness: PluginBuildEnvironmentWitness.Record;
+
+  /**
+   * Reads the toolchain again after only change times moved, and carries the
+   * witness over when the reading is the one the key has
+   * (`PluginBuildEnvironmentWitness.renew`).
+   */
+  renewEnvironment: () => boolean;
 
   goBinary: string;
   goBuildCacheRoot: string;
@@ -998,15 +1031,10 @@ function compileSourcePlugin(opts: {
     // The toolchain was read for the key before the lock wait and the build,
     // and Go ran it by path. Every path the key's environment read must still
     // hold the metadata it was read with, or the binary may be another
-    // toolchain's. Change time also detects reverted writes when native
-    // metadata distinguishes those edits; the witness
-    // documents that premise rather than certifying a second byte comparison.
-    if (
-      !PluginBuildEnvironmentWitness.holds(
-        opts.environmentWitness,
-        "publication",
-      )
-    ) {
+    // toolchain's. Where only the change time moved, as it does with every new
+    // hard link into a package store, the reading is taken again and its
+    // content decides.
+    if (!environmentHoldsForPublication(opts)) {
       E2ETrace.capabilityResolution(
         "plugin-build-environment-publication-refused",
         {
@@ -1035,6 +1063,33 @@ function compileSourcePlugin(opts: {
     throw error;
   } finally {
     releaseSourceWorkspace(scratchDir, taskFailure, opts.cacheDir);
+  }
+}
+
+/**
+ * Whether a finished build still belongs to the toolchain its key was read
+ * from.
+ *
+ * Only here is a moved change time worth a second reading: before Go compiled,
+ * a new epoch reads the toolchain again anyway and loses nothing. An
+ * installation links its files one after another, so the next link can come
+ * while the reading is taken; three readings bound that, as three epochs do.
+ */
+function environmentHoldsForPublication(
+  opts: Pick<
+    Parameters<typeof compileSourcePlugin>[0],
+    "environmentWitness" | "renewEnvironment"
+  >,
+): boolean {
+  for (let reading = 0; ; ++reading) {
+    if (
+      PluginBuildEnvironmentWitness.holds(
+        opts.environmentWitness,
+        "publication",
+      )
+    )
+      return true;
+    if (reading === 3 || !opts.renewEnvironment()) return false;
   }
 }
 

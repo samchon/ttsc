@@ -33,7 +33,7 @@ import { answerCommands } from "../../internal/answerCommands";
  *
  * @evidence contracts/testing.md#behavioral-verification buildSourcePlugin runs whole: key, scratch copies, lock, publication and reuse on real files. The authored build reads the scratch workspace as Go would and writes what it found there as the binary, so the published bytes show which sources reached Go.
  * @evidence contracts/testing.md#independent-expectations The commands, flags, variables and messages are literals. The parent module's text is written once in its source and expected in the binary.
- * @evidence contracts/testing.md#distinguishing-cases A bare dot stays inside the module while a bare parent leaves it; seven ends of `go build` and two of `go mod edit` against success; an edit before its copy against one after it; one exchange of the toolchain against a toolchain that never rests.
+ * @evidence contracts/testing.md#distinguishing-cases A bare dot stays inside the module while a bare parent leaves it; seven ends of `go build` and two of `go mod edit` against success; an edit before its copy against one after it; one exchange of the toolchain against a toolchain that never rests; a hard link to the tool against a tool of other bytes with its size and modification time kept and one with a written modification time, each while Go builds and between two builds.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` answers through the launch owner of the product. `test_go_commands_are_sent_exactly_and_their_failures_named` owns the queries before a build.
  */
 export function test_buildsourceplugin_publishes_only_what_go_built_from_the_keyed_sources(): void {
@@ -379,6 +379,57 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
   build("tools");
   assert.equal(builds().length, 2);
   assert.equal(published("tools").length, 1);
+  // An installation elsewhere can link the tool from the same package store,
+  // which moves nothing but its change time. That costs no build, neither a
+  // running nor a finished one. A tool written in place with its size and
+  // modification time kept looks the same until its content is read, and a
+  // written modification time says the tool was touched while Go ran.
+  const link = () => {
+    const other = path.join(root, "elsewhere");
+    const before = fs.statSync(go.binary, { bigint: true });
+    AuthoredGoTool.settle();
+    fs.linkSync(go.binary, other);
+    fs.unlinkSync(other);
+    const after = fs.statSync(go.binary, { bigint: true });
+    assert.equal(after.mtimeNs, before.mtimeNs);
+    assert.notEqual(after.ctimeNs, before.ctimeNs);
+  };
+  const replace = () => {
+    const { atime, mtime, size } = fs.statSync(go.binary);
+    fs.writeFileSync(go.binary, "x".repeat(size));
+    fs.utimesSync(go.binary, atime, mtime);
+  };
+  const past = new Date("2020-01-01T00:00:00Z");
+  const touch = () => fs.utimesSync(go.binary, new Date(), new Date());
+  // The workspace of an automatic toolchain has a witness of its own.
+  const automatic = { env: { ...env, GOTOOLCHAIN: "auto" } };
+  for (const [name, change, whileBuilt, afterwards] of [
+    ["linked", link, 1, 0],
+    ["replaced", replace, 2, 1],
+    ["touched", touch, 2, 0],
+  ] as const) {
+    fs.writeFileSync(go.binary, `the tool of ${name}`);
+    fs.utimesSync(go.binary, past, past);
+    let qualified: ReadonlyMap<string, string> = new Map();
+    once("build", change);
+    const { binary } = build(name, {
+      ...automatic,
+      onWorkspaceEnvironment: ({ witness }) => (qualified = witness),
+    });
+    assert.equal(builds().length, whileBuilt, name);
+    assert.equal(published(name).length, 1, name);
+    assert.ok(PluginBuildEnvironmentWitness.holds(qualified), name);
+    before = () => {};
+    fs.writeFileSync(go.binary, `the tool after ${name}`);
+    fs.utimesSync(go.binary, past, past);
+    const later = build(name, automatic).binary;
+    assert.notEqual(later, binary, name);
+    change();
+    const last = build(name, automatic).binary;
+    assert.equal(last === later, afterwards === 0, name);
+    assert.equal(builds().length, afterwards, name);
+  }
+
   // One exchanged while Go reports its settings is not asked for the manifest.
   once("env", () => append(go.binary));
   build("settings");

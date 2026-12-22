@@ -470,6 +470,73 @@ export namespace PluginBuildEnvironmentWitness {
   let nativeObservations = 0;
 
   /**
+   * Carry records over files of which nothing but the change time moved.
+   *
+   * A new hard link moves the change time of a file and leaves its bytes as they
+   * are. pnpm links every installation of a package to one file of its store,
+   * so an installation elsewhere moves the Go toolchain a build is running
+   * with. `reread` takes the reading again, which judges the moved files by
+   * their content, and returns its witness when it equals the first one. The
+   * records then hold the state that reading saw. Every other difference, a
+   * refused row and a moved file the new reading does not cover leave the
+   * records as they are.
+   *
+   * An edit that was taken back, with the modification time restored, looks the
+   * same as a link and is accepted too, since the content is again the one the
+   * reading had. A caller that has to know of it asks {@link holds}.
+   *
+   * @param records The witness of the reading and its projections.
+   * @param reread Takes the reading again and returns its witness, or
+   *   `undefined` when it differs from the first one.
+   * @returns Whether the records now state the new reading.
+   * @evidence contracts/common.md#principled-implementation Identity, mode, size and modification time are still the recorded ones and an equal reading of the content covers each moved file, so the recorded reading describes the present files.
+   * @evidence contracts/common.md#clear-and-simple-design The witness decides which difference a content comparison may settle; the reader the caller names compares the content.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A moved change time is never ignored: without an equal reading of that file nothing is carried over.
+   * @evidence contracts/common.md#meaningful-documentation The prose names the cause, the refusals and the one edit it cannot tell from a link.
+   * @evidence contracts/portability.md#os-neutral-implementation The rule compares native metadata fields. It also covers Windows, which moves the change time of a new executable when it first runs.
+   * @evidence contracts/performance.md#efficient-algorithms One observation per recorded key, ended by the first difference no reading can settle, and one reading.
+   * @evidence contracts/performance.md#reuse-equivalent-work The reading's own records answer for every file that did not move.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the records; a carried row replaces the one it had.
+   */
+  export function renew(
+    records: readonly Record[],
+    reread: () => Record | undefined,
+  ): boolean {
+    const moved = new Set<string>();
+    for (const record of records)
+      for (const [key, recorded] of record) {
+        if (key === TOOLCHAIN_PROBE || moved.has(key)) continue;
+        const current = currentSignature(key);
+        if (current === recorded) continue;
+        if (!differsInChangeTime(recorded, current)) return false;
+        moved.add(key);
+      }
+    if (moved.size === 0) return true;
+    const reading = reread();
+    if (reading === undefined) return false;
+    const carried: [Record, string, string][] = [];
+    for (const record of records)
+      for (const key of moved) {
+        const recorded = record.get(key);
+        if (recorded === undefined) continue;
+        const signature = reading.get(key);
+        if (recorded === signature) continue;
+        if (
+          signature === undefined ||
+          !differsInChangeTime(recorded, signature)
+        )
+          return false;
+        carried.push([record, key, signature]);
+        // The clock tick of the new link can still be open.
+        const content = reading.get(CONTENT_PREFIX + key);
+        if (content !== undefined)
+          carried.push([record, CONTENT_PREFIX + key, content]);
+      }
+    for (const [record, key, signature] of carried) record.set(key, signature);
+    return true;
+  }
+
+  /**
    * Distinguish a moved native observation from a refused or unproved read. A
    * refusal still cannot authorize reuse.
    *
@@ -697,6 +764,19 @@ export namespace PluginBuildEnvironmentWitness {
       return "missing";
     }
   }
+
+  /** Whether two states of a file differ in nothing but the change time. */
+  function differsInChangeTime(left: string, right: string): boolean {
+    const known = CHANGE_TIME.exec(left);
+    return (
+      known !== null &&
+      left !== right &&
+      known[1] === CHANGE_TIME.exec(right)?.[1]
+    );
+  }
+
+  /** A `signature`, with everything before its last field captured. */
+  const CHANGE_TIME = /^(-?\d+(?::-?\d+){4}):-?\d+$/;
 
   /**
    * The metadata a replacement moves: identity, mode, size, and modification
