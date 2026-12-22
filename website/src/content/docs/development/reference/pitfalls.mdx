@@ -267,7 +267,7 @@ npx ttsc clean
 
 ## A Patch of the Installed `ttsc` Has No Effect
 
-Patch the separate `lib/**/*.js` files of `ttsc`, never `lib/pack.js`. `ttsc`, `ttsx` and `ttscserver` load their modules from `lib/pack.js`, which holds the same code in one file. A module whose separate file was edited runs from that file.
+Patch the separate `lib/**/*.js` files of `ttsc`, never `lib/pack.js` or `lib/pack.txt`. `ttsc`, `ttsx` and `ttscserver` load their modules from `lib/pack.txt`, which holds the same code in one file. A module whose separate file was edited runs from that file.
 
 The edit may come from any patch tool or from an editor. It needs no mark and no `npx ttsc clean`: builds that `ttsc` stored before the edit are not reused. An edited module may also load files that you add below `lib`.
 

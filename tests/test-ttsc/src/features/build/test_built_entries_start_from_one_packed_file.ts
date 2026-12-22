@@ -116,10 +116,20 @@ export function test_built_entries_start_from_one_packed_file(): void {
       ['"use strict"; require = require("../pack.js")(__filename);'],
     );
     assert.equal(written.length, authored.length);
-    assert.doesNotMatch(
-      fs.readFileSync(path.join(root, "lib", "pack.js"), "utf8"),
-      /Documentation the pack leaves out/,
-    );
+    // Every thread parses `pack.js`, so the text of a module stands beside it.
+    for (const [file, code, documentation] of [
+      ["pack.js", false, false],
+      ["pack.txt", true, false],
+      ["nested/index.js", true, true],
+    ] as const) {
+      const text = fs.readFileSync(path.join(root, "lib", file), "utf8");
+      assert.equal(text.includes("exports.seen = outer.early;"), code, file);
+      assert.equal(
+        text.includes("Documentation the pack leaves out"),
+        documentation,
+        file,
+      );
+    }
 
     const fromFile = require(shared) as { id: object };
     fs.rmSync(nested);

@@ -1,10 +1,13 @@
-// Writes `lib/pack.js`, the one file the executable entries load, and
+// Writes `lib/pack.txt`, the text of every module in one file, `lib/pack.js`,
+// which loads the modules of the executable entries from it, and
 // `lib/contents.js`, which tells whether a separate file still holds the text
 // that was packed.
 //
 // A process that starts from the plain compiler output resolves, reads and
 // compiles about 300 small files before any work. The pack holds the same
-// modules without their documentation, so a start reads the entry and these two.
+// modules without their documentation, so a start reads the entry and these
+// three. The text is no part of `lib/pack.js`: every thread would parse all of
+// it, and keep it in its heap, for the few modules it runs.
 //
 // Every separate module file stays, with its path and its content. Only the
 // entries change: their first line replaces `require` by the one of the pack.
@@ -41,11 +44,12 @@ const COMPANIONS = [
 ];
 
 const PACK = "lib/pack.js";
+const TEXT = "lib/pack.txt";
 const CONTENTS = "lib/contents.js";
 
 /** Tells who patches the installed package which copy runs. */
 const NOTICE = `// Generated. Do not patch this file. Patch the separate file of the module: it
-// runs in place of its copy in lib/pack.js.
+// runs in place of its copy in lib/pack.txt.
 `;
 
 /**
@@ -74,7 +78,9 @@ function pack(root, entries, companions) {
     );
   }
 
-  const sources = {};
+  const texts = [];
+  const ranges = {};
+  let length = 0;
   const digests = {};
   const modules = fs
     .readdirSync(path.join(root, "lib"), { recursive: true })
@@ -86,21 +92,19 @@ function pack(root, entries, companions) {
   for (const file of [...modules, ...companions]) {
     const bytes = fs.readFileSync(path.join(root, file));
     digests[file] = crypto.createHash("sha256").update(bytes).digest("base64");
-    if (!entries.includes(file))
-      sources[file] = strip(file, bytes.toString("utf8"));
+    if (entries.includes(file)) continue;
+    const text = Buffer.from(strip(file, bytes.toString("utf8")));
+    texts.push(text);
+    ranges[file] = [length, (length += text.length)];
   }
 
-  // Text beyond ASCII would make V8 keep the whole pack in two-byte strings.
-  const table = JSON.stringify(sources, null, 1).replace(
-    /[^\0-\x7f]/g,
-    (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
+  fs.writeFileSync(path.join(root, TEXT), Buffer.concat(texts));
   const generate = (file, body, ...values) =>
     fs.writeFileSync(
       path.join(root, file),
       `"use strict";\n${NOTICE}module.exports = (${body.toString()})(require, module, ${values.join(", ")});\n`,
     );
-  generate(PACK, load, table);
+  generate(PACK, load, JSON.stringify(ranges));
   generate(
     CONTENTS,
     contents,
@@ -162,16 +166,24 @@ function strip(file, source) {
  * its real filename. A module already loaded from its file is therefore shared,
  * and a later load of the file finds the packed one.
  *
+ * `ranges` holds the first byte of each module in `lib/pack.txt` and the one
+ * behind its last. The bytes are read once and kept outside the heap of V8,
+ * which gets only the text of the modules that run. Reading them again later
+ * could meet the file of another version, installed under a running process.
+ *
  * WARNING (samchon/ttsc#2483): the pack is a copy, so an edit of a separate file
  * by a patch tool or by hand did nothing. Each module therefore runs from its
  * separate file when `contents` finds another text there.
  */
-function load(native, owner, sources) {
+function load(native, owner, ranges) {
   const Module = native("node:module");
   const path = native("node:path");
   const vm = native("node:vm");
   const { edited } = native("./contents.js");
   const root = path.dirname(path.dirname(owner.filename)) + path.sep;
+  const texts = native("node:fs").readFileSync(
+    path.join(root, "lib", "pack.txt"),
+  );
   // Behind the load hooks of another preload, some Node releases give an
   // imported module a `require` without its cache.
   const cache = native.cache ?? Module.createRequire(owner.filename).cache;
@@ -185,7 +197,7 @@ function load(native, owner, sources) {
     if (!file.startsWith(root)) return undefined;
     const key = file.slice(root.length).split(path.sep).join("/");
     for (const candidate of [key, `${key}.js`, `${key}/index.js`])
-      if (Object.hasOwn(sources, candidate)) return path.join(root, candidate);
+      if (Object.hasOwn(ranges, candidate)) return path.join(root, candidate);
     return undefined;
   };
 
@@ -201,7 +213,7 @@ function load(native, owner, sources) {
     cache[filename] = module;
     try {
       vm.compileFunction(
-        sources[key],
+        texts.toString("utf8", ...ranges[key]),
         ["exports", "require", "module", "__filename", "__dirname"],
         { filename },
       ).call(
