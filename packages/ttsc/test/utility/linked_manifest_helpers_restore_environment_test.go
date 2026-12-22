@@ -30,6 +30,12 @@ func TestUtilityLinkedManifestHelpersRestoreEnvironment(t *testing.T) {
   if err != nil || empty != nil {
     t.Fatalf("empty manifest mismatch: entries=%#v err=%v", empty, err)
   }
+  // A supplied manifest without entries is not an absent one.
+  for _, input := range []string{"null", " [] "} {
+    if entries, err := utilityParsePluginEntries(input); err != nil || entries == nil || len(entries) != 0 {
+      t.Fatalf("manifest %q mismatch: entries=%#v err=%v", input, entries, err)
+    }
+  }
   entries, err := utilityParsePluginEntries(`[{"name":"x","stage":"transform","config":{"value":1}}]`)
   if err != nil {
     t.Fatal(err)

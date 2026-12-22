@@ -22,6 +22,7 @@ import (
 //  2. Apply them to the case's output.
 //  3. Require the authored text below the marker, or a refusal that names the
 //     roots it tried.
+//  4. Apply the spent rewrites once more: the text stays as it is.
 //
 // @evidence contracts/testing.md#behavioral-verification The production rewriter patches authored outputs with the compiler's own parser.
 // @evidence contracts/testing.md#independent-expectations Each expected text is authored from the call's meaning in JavaScript and the emitter's import shapes.
@@ -65,6 +66,16 @@ func TestRewritePatchesOnlyTheCallsItNames(t *testing.T) {
       text:         "const p_1 = __importDefault(require(\"m\"));\nconst p_2 = __importDefault(require(\"m\"));\np_1.default.run(1);\n",
       replacements: []string{"A"}, reason: "tried roots [p]",
     },
+    {
+      name: "an import assignment", source: "import p = require(\"m\");\n",
+      text: "const p = require(\"m\");\np.run(1);\n", replacements: []string{"A"}, want: "const p = require(\"m\");\nA;\n",
+    },
+    {
+      name: "another default whose name continues the root's", source: "import p from \"m\";\n",
+      text:         "const p_x = __importDefault(require(\"m\"));\nconst p_1 = __importDefault(require(\"m\"));\np_x.default.run(1);\np_1.default.run(2);\n",
+      replacements: []string{"A"},
+      want:         "const p_x = __importDefault(require(\"m\"));\nconst p_1 = __importDefault(require(\"m\"));\np_x.default.run(1);\nA;\n",
+    },
   } {
     rewrites := NewRewriteSet()
     file := parser.ParseSourceFile(ast.SourceFileParseOptions{FileName: tspath.RootedFilePathFromAbsolute("/work/src/index.ts")}, c.source, core.ScriptKindTS)
@@ -79,9 +90,16 @@ func TestRewritePatchesOnlyTheCallsItNames(t *testing.T) {
     if c.want != "" {
       want = RewriteSentinel + "\n" + c.want
     }
-    text, err := applyRewrites("/work/dist/"+output, c.text, "/work/src/index.ts", rewrites, map[string]int{})
+    cursors := map[string]int{}
+    text, err := applyRewrites("/work/dist/"+output, c.text, "/work/src/index.ts", rewrites, cursors)
     if text != want || (err != nil) != (c.reason != "") || err != nil && !strings.Contains(err.Error(), c.reason) {
       t.Errorf("%s: %q, %v, want %q and %q", c.name, text, err, want, c.reason)
+    }
+    if err != nil {
+      continue
+    }
+    if again, err := applyRewrites("/work/dist/"+output, c.text, "/work/src/index.ts", rewrites, cursors); again != c.text || err != nil {
+      t.Errorf("%s: spent rewrites patched again: %q, %v", c.name, again, err)
     }
   }
 }

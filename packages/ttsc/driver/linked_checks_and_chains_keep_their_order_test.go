@@ -1,7 +1,9 @@
 package driver
 
 import (
+  "errors"
   "slices"
+  "strings"
   "testing"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -28,6 +30,13 @@ func (hook orderedHook) transform(_ *shimprinter.EmitContext, file *shimast.Sour
   return file
 }
 
+// refusingFactory is a linked plugin whose emit transform cannot be made.
+type refusingFactory struct{ err error }
+
+func (hook refusingFactory) EmitTransform(PluginContext) (PluginTransform, error) {
+  return nil, hook.err
+}
+
 // TestLinkedChecksAndChainsKeepTheirOrder verifies which linked hooks answer a
 // check and which transforms each project's chain runs, in which order.
 //
@@ -41,6 +50,10 @@ func (hook orderedHook) transform(_ *shimprinter.EmitContext, file *shimast.Sour
 //  2. Check a Program with a source preamble: refused, and no hook runs.
 //  3. Build the chains of two projects behind one, two and three host transforms:
 //     each chain runs the host's, the common and only its own transforms.
+//  4. Prepare the chains of a plugin that refuses, one that has no transform and
+//     one that no host registered: an error, an inactive chain, and an error from
+//     every hook.
+//  5. Ask each check setting about an emitting and a checking project.
 //
 // @evidence contracts/testing.md#behavioral-verification The production state runs its hooks over a loaded Program and prepares its chains; the returned findings and the transforms each chain calls are observed.
 // @evidence contracts/testing.md#independent-expectations The authored manifest order and plan state every message and chain.
@@ -108,6 +121,34 @@ func TestLinkedChecksAndChainsKeepTheirOrder(t *testing.T) {
       if want := slices.Concat(hosts[:count], linked); !slices.Equal(log, want) {
         t.Errorf("chain %d behind %d host transforms ran %q, want %q", chain, count, log, want)
       }
+    }
+  }
+
+  refused := errors.New("refused")
+  refusing := newState(PluginEntry{Name: "refusing", Stage: "transform", Plugin: refusingFactory{refused}})
+  if _, err := refusing.emitTransforms(program, nil); !errors.Is(err, refused) {
+    t.Errorf("a refused emit transform answered %v", err)
+  }
+  empty := newState(PluginEntry{Name: "empty", Stage: "transform", Plugin: planEmitHook{}})
+  if transforms, err := empty.emitTransforms(program, nil); err != nil || transforms.active || len(transforms.chains[0]) != 0 {
+    t.Errorf("a plugin without an emit transform left %+v, %v", transforms, err)
+  }
+
+  // No test registers this many plugins.
+  missing := newState(slices.Repeat([]PluginEntry{entry("linked", "transform")}, 64)...)
+  missing.entries = append(missing.entries, PluginEntry{Name: "missing", Stage: "transform"})
+  _, preambleErr := missing.sourcePreamble()
+  _, emitErr := missing.emitTransforms(program, nil)
+  for hook, err := range map[string]error{"preamble": preambleErr, "apply": missing.apply(program), "check": missing.check(program), "emit": emitErr} {
+    if err == nil || !strings.Contains(err.Error(), "linked plugin entry 64 was requested") {
+      t.Errorf("%s of an unregistered plugin answered %v", hook, err)
+    }
+  }
+
+  for setting, want := range map[string][2]bool{"": {false, false}, "1": {false, true}, "transform": {true, true}} {
+    state := linkedPluginState{checkDiagnostics: setting}
+    if got := [2]bool{state.checksDiagnostics(false), state.checksDiagnostics(true)}; got != want {
+      t.Errorf("check setting %q runs for an emitting and a checking project: %v, want %v", setting, got, want)
     }
   }
 }
