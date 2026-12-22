@@ -18,6 +18,7 @@ import { createConfigLoaderTempDirectory } from "./internal/createConfigLoaderTe
 import { findNearestNodeModules } from "./internal/findNearestNodeModules";
 import { beginLintTrace } from "./internal/lintTrace";
 import { normalizeContributors } from "./internal/normalizeContributors";
+import { pruneConfigCache } from "./internal/pruneConfigCache";
 import type { ITtscLintPluginConfig } from "./structures";
 
 /** A resolved contributor: Go sub-package name + absolute source directory. */
@@ -1283,6 +1284,7 @@ function writeConfigCache(
         // A successful rename already consumed the temporary path.
       }
     }
+    pruneConfigCache(dir);
   } catch {
     // Cold cache on failure — the next invocation re-evaluates.
   }
