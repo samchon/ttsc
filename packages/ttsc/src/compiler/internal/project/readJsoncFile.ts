@@ -1,8 +1,7 @@
-import fs from "node:fs";
 import path from "node:path";
 
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
-import type { ParsedTexts } from "../../../internal/ParsedTexts";
+import { ParsedTexts } from "../../../internal/ParsedTexts";
 import { parseJsonc } from "./parseJsonc";
 
 /**
@@ -28,11 +27,9 @@ import { parseJsonc } from "./parseJsonc";
  */
 export function readJsoncFile(
   file: string,
-  texts?: ParsedTexts,
+  texts: ParsedTexts = new ParsedTexts(),
 ): Record<string, unknown> {
-  return texts === undefined
-    ? parseConfig(file, fs.readFileSync(file, "utf8"))
-    : texts.of(file, parseConfig);
+  return texts.of(file, parseConfig);
 }
 
 /** Parse one configuration text, naming its file in every failure. */

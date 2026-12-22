@@ -1,7 +1,5 @@
-import fs from "node:fs";
-
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
-import type { ParsedTexts } from "../../../internal/ParsedTexts";
+import { ParsedTexts } from "../../../internal/ParsedTexts";
 
 /**
  * Read and parse a strict-JSON configuration file (`package.json`), naming it
@@ -25,10 +23,11 @@ import type { ParsedTexts } from "../../../internal/ParsedTexts";
  * @evidence contracts/performance.md#efficient-algorithms One native UTF-8 read, optional length-preserving BOM replacement and builtin JSON.parse incur file/path lookup, byte decoding and parsed-value construction costs. Temporary text and returned values grow with input content; fixed call counts do not make the delegated work constant, and no second parse or comment-removal pass is added.
  * @evidence contracts/performance.md#reuse-equivalent-work Without the caller's `texts` every call reads the file and its output is fresh. With them, the operation reads and parses the file once.
  */
-export function readJsonFile(file: string, texts?: ParsedTexts): unknown {
-  return texts === undefined
-    ? parseJson(file, fs.readFileSync(file, "utf8"))
-    : texts.of(file, parseJson);
+export function readJsonFile(
+  file: string,
+  texts: ParsedTexts = new ParsedTexts(),
+): unknown {
+  return texts.of(file, parseJson);
 }
 
 /** Parse one strict-JSON text, naming its file in a failure. */

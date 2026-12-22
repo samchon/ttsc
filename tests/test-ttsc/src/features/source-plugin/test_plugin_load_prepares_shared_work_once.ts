@@ -55,6 +55,7 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
       "nested/go.mod": "module example.com/nested\n",
       "nested/cmd/tool/main.go": "package main\n",
       "plugins/nested.cjs": "// nested\n",
+      "shared.txt": "shared",
       ...Object.fromEntries(
         plugins.flatMap((name) => [
           [`${name}/go.mod`, `module example.com/${name}\n`],
@@ -73,16 +74,25 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     file("node_modules/typescript"),
     process.platform === "win32" ? "junction" : "dir",
   );
-  const evaluator = new AuthoredDescriptorEvaluator((request) => {
-    const name = path.basename(request, ".cjs");
-    return {
-      name,
-      hostInputHashes: {},
-      ...(name === "nested"
-        ? { source: file("nested/cmd/tool"), stage: "transform" }
-        : { source: file(name), stage: "check" }),
-    };
-  });
+  /** Runs while the next descriptor does, before it reads the shared file. */
+  let evaluating: (() => void) | undefined;
+  const evaluator = new AuthoredDescriptorEvaluator(
+    (request) => {
+      const name = path.basename(request, ".cjs");
+      return {
+        name,
+        hostInputHashes: {},
+        ...(name === "nested"
+          ? { source: file("nested/cmd/tool"), stage: "transform" }
+          : { source: file(name), stage: "check" }),
+      };
+    },
+    () => {
+      evaluating?.();
+      evaluating = undefined;
+      return [file("shared.txt")];
+    },
+  );
   const go = new AuthoredGoTool(file("sdk"));
   go.authorOverlay();
   const node = go.authorNode();
@@ -325,6 +335,18 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     assert.equal(
       evaluated("resolveSourceBuildCachePaths", "resolveSourceBuildCachePaths"),
       3,
+    );
+    // What it writes reaches the recorded descriptors that follow it.
+    fs.appendFileSync(file("plugins/two.cjs"), "// edited\n");
+    evaluating = () => fs.writeFileSync(file("shared.txt"), "edited");
+    AuthoredGoTool.settle();
+    const answered = evaluator.evaluations.length;
+    load(plugins);
+    assert.deepEqual(
+      evaluator.evaluations
+        .slice(answered)
+        .map(({ command }) => path.basename(command.env.TTSC_PLUGIN_ENTRY!)),
+      ["two.cjs", "three.cjs"],
     );
 
     // The project roots of a build add no search for markers.
