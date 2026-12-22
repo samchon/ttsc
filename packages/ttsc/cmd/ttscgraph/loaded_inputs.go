@@ -6,6 +6,7 @@ import (
   "maps"
   "path/filepath"
   "slices"
+  "strings"
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   shimvfs "github.com/microsoft/typescript-go/shim/vfs"
@@ -28,6 +29,8 @@ type loadedInputs struct {
   fs              shimvfs.FS
   caseSensitivity shimtspath.CaseSensitivity
   answers         map[string]driver.TransformInputObservation
+  // paths is the spelling the compiler asked under, by the key of answers.
+  paths map[string]string
 }
 
 // newLoadedInputs reads the answers program holds. It precedes the replay of
@@ -38,15 +41,41 @@ func newLoadedInputs(program *driver.Program) *loadedInputs {
     fs:              driver.DefaultFS(),
     caseSensitivity: shimvfs.CaseSensitivityOf(program.FS),
     answers:         make(map[string]driver.TransformInputObservation, len(observations)),
+    paths:           make(map[string]string, len(observations)),
   }
   for path, observation := range observations {
-    loaded.answers[loaded.key(path)] = observation
+    key := loaded.key(path)
+    loaded.answers[key], loaded.paths[key] = observation, path
   }
   return loaded
 }
 
 func (l *loadedInputs) key(path string) string {
   return shimtspath.Canonicalize(l.caseSensitivity, shimtspath.NormalizePath(path))
+}
+
+// configQuestions lists the JSON files and directories the load asked about
+// that neither known nor sources hold. The config parse is what asks them: a
+// config extended through a package is found through directories and manifests
+// that no replayed resolution of the Program visits (samchon/ttsc#2328).
+func (l *loadedInputs) configQuestions(known []auxiliaryInput, sources map[string][sha256.Size]byte) []auxiliaryInput {
+  owned := make(map[string]struct{}, len(known)+len(sources))
+  for _, input := range known {
+    owned[l.key(input.path)] = struct{}{}
+  }
+  for source := range sources {
+    owned[l.key(source)] = struct{}{}
+  }
+  questions := []auxiliaryInput{}
+  for key, answer := range l.answers {
+    if _, exists := owned[key]; exists || !filepath.IsAbs(l.paths[key]) {
+      continue
+    }
+    if answer.DirectoryExists != nil || strings.EqualFold(filepath.Ext(key), ".json") {
+      questions = append(questions, auxiliaryInput{path: l.paths[key]})
+    }
+  }
+  return questions
 }
 
 // hash is the content hash of path to compare later requests with: captured,

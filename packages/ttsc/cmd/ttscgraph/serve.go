@@ -23,6 +23,7 @@ import (
   shimvfs "github.com/microsoft/typescript-go/shim/vfs"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
 
@@ -636,6 +637,7 @@ func (s *graphSession) captureState() error {
     return err
   }
   inputs := auxiliaryInputs(program, s.cwd)
+  inputs = append(inputs, loaded.configQuestions(inputs, sourceHashes)...)
   mapperInputs, err := program.ContentMapperDependencies()
   if err != nil {
     return fmt.Errorf("ttscgraph: content mapper dependencies: %w", err)
@@ -1316,7 +1318,7 @@ func runServe(args []string) int {
   cwd = shimtspath.ResolvePath(cwd)
   tsconfig := strings.TrimSpace(*tsconfigFlag)
 
-  return serveSnapshotRequests(os.Stdin, stdout, cwd, tsconfig, artifacts, nativeSnapshotPublisher{}, options)
+  return serveSnapshotRequests(os.Stdin, stdout, cwd, tsconfig, artifacts, nativeSnapshotPublisher{}, options, residentmemory.New(nil, residentmemory.IdlePeriod))
 }
 
 func serveSnapshots(input io.Reader, output io.Writer, cwd, tsconfig string) int {
@@ -1332,12 +1334,14 @@ func serveSnapshotsWithArtifacts(
   cwd, tsconfig string,
   artifacts []graph.Artifact,
 ) int {
-  return serveSnapshotRequests(input, output, cwd, tsconfig, artifacts, nativeSnapshotPublisher{}, driver.LoadProgramOptions{})
+  return serveSnapshotRequests(input, output, cwd, tsconfig, artifacts, nativeSnapshotPublisher{}, driver.LoadProgramOptions{}, residentmemory.New(nil, residentmemory.IdlePeriod))
 }
 
 // serveSnapshotRequests owns real NDJSON decoding, session lifetime and request
 // state. Publication uses its declared port; the default adapter acquires Git.
-func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig string, artifacts []graph.Artifact, publisher serveSnapshotPublisher, options driver.LoadProgramOptions) int {
+// memory returns the garbage of the answers once the server idles
+// (samchon/ttsc#2329).
+func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig string, artifacts []graph.Artifact, publisher serveSnapshotPublisher, options driver.LoadProgramOptions, memory *residentmemory.Releaser) int {
   scanner := bufio.NewScanner(input)
   scanner.Buffer(make([]byte, 64*1024), 1024*1024)
   encoder := json.NewEncoder(output)
@@ -1348,7 +1352,13 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
     }
   }()
 
-  for scanner.Scan() {
+  // The end of the input cancels a release too, since exit returns the memory.
+  nextRequest := func() bool {
+    scanned := scanner.Scan()
+    memory.BeforeRequest()
+    return scanned
+  }
+  for ; nextRequest(); memory.AfterAnswer() {
     line := strings.TrimSpace(scanner.Text())
     if line == "" {
       continue
