@@ -401,12 +401,16 @@ export namespace WorkspaceTransformPlan {
     options: RunBuildOptions,
     handoff: { refused: boolean },
   ): RunBuildOptions {
-    const publish = options.onWorkspaceSources;
+    // One signature for the synchronous and the asynchronous handler, since the
+    // arguments of a union of functions cannot be spread into it.
+    const publish:
+      | ((...args: Parameters<Publish>) => void | Promise<void>)
+      | undefined = options.onWorkspaceSources;
     if (publish === undefined) return options;
     return {
       ...options,
       onWorkspaceSources: (...args: Parameters<Publish>) => {
-        const done: void | Promise<void> = publish(...args);
+        const done = publish(...args);
         return done instanceof Promise
           ? done.catch((error: unknown) => {
               handoff.refused = true;

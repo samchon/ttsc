@@ -26,17 +26,7 @@ export class JavaScriptExportMetadata {
     { signature: string; metadata: ReturnType<typeof parseCommonJsExports> }
   >();
 
-  /**
-   * @param readFile Reads a file's text. A unit case counts these calls.
-   * @evidence contracts/common.md#principled-implementation The only edge a caller supplies is the read whose repetition this class prevents.
-   * @evidence contracts/common.md#clear-and-simple-design One optional parameter.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The default is the native read.
-   * @evidence contracts/common.md#meaningful-documentation The prose says why the read is supplied.
-   * @evidence contracts/portability.md#os-neutral-implementation Node reads the native path as given.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms Construction runs nothing.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Construction reuses nothing.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The class states what it keeps.
-   */
+  /** @param readFile Reads a file's text. A unit case counts these calls. */
   public constructor(
     private readonly readFile: (file: string) => string = (file) =>
       fs.readFileSync(file, "utf8"),
