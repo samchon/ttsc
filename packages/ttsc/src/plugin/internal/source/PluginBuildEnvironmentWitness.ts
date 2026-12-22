@@ -472,14 +472,14 @@ export namespace PluginBuildEnvironmentWitness {
   /**
    * Carry records over files of which nothing but the change time moved.
    *
-   * A new hard link moves the change time of a file and leaves its bytes as they
-   * are. pnpm links every installation of a package to one file of its store,
-   * so an installation elsewhere moves the Go toolchain a build is running
-   * with. `reread` takes the reading again, which judges the moved files by
-   * their content, and returns its witness when it equals the first one. The
-   * records then hold the state that reading saw. Every other difference, a
-   * refused row and a moved file the new reading does not cover leave the
-   * records as they are.
+   * A new hard link moves the change time of a file and leaves its bytes as
+   * they are. pnpm links every installation of a package to one file of its
+   * store, so an installation elsewhere moves the Go toolchain a build is
+   * running with. `reread` takes the reading again, which judges the moved
+   * files by their content, and returns its witness when it equals the first
+   * one. The records then hold the state that reading saw. Every other
+   * difference, a refused row and a moved file the new reading does not cover
+   * leave the records as they are.
    *
    * An edit that was taken back, with the modification time restored, looks the
    * same as a link and is accepted too, since the content is again the one the

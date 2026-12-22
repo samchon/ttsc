@@ -410,6 +410,9 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
   ] as const) {
     fs.writeFileSync(go.binary, `the tool of ${name}`);
     fs.utimesSync(go.binary, past, past);
+    // Of a settled tool the witness states no bytes, so only another reading
+    // can tell what a moved change time stands for.
+    AuthoredGoTool.settle();
     let qualified: ReadonlyMap<string, string> = new Map();
     once("build", change);
     const { binary } = build(name, {
