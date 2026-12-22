@@ -616,10 +616,11 @@ func typeParamExplodeHeader(
   b.WriteString(layout.eol)
   paramIndent := layout.indent(base, 1)
   for i, p := range typeParams.Nodes {
-    b.WriteString(renderExplodedTypeParam(src, p, layout, paramIndent))
+    comma := ""
     if layout.typeParamComma || i < len(typeParams.Nodes)-1 {
-      b.WriteString(",")
+      comma = ","
     }
+    b.WriteString(renderExplodedTypeParam(src, p, layout, paramIndent, comma))
     b.WriteString(layout.eol)
   }
   b.WriteString(base)
@@ -643,20 +644,21 @@ func typeParamExplodeHeader(
   return b.String()
 }
 
-// renderExplodedTypeParam renders one type parameter on its indented
-// line, breaking after `=` when `name extends C = Default` overflows.
-func renderExplodedTypeParam(src string, p *shimast.Node, layout declarationHeaderLayout, paramIndent string) string {
+// renderExplodedTypeParam renders one type parameter and the comma behind it on
+// its indented line, breaking after `=` when `name extends C = Default`
+// overflows.
+func renderExplodedTypeParam(src string, p *shimast.Node, layout declarationHeaderLayout, paramIndent, comma string) string {
   start := shimscanner.SkipTrivia(src, p.Pos())
   end := p.End()
   if start < 0 || end < start || end > len(src) {
-    return paramIndent
+    return paramIndent + comma
   }
-  full := strings.TrimRight(src[start:end], " \t")
+  full := strings.TrimRight(src[start:end], " \t") + comma
   decl := p.AsTypeParameterDeclaration()
   // Break after `=` only when the flat parameter line overflows and the
   // parameter has a default; Prettier hangs the default one level deeper.
   if decl != nil && decl.DefaultType != nil {
-    flatWidth := visualWidth(paramIndent, layout.tabWidth) + visualWidth(full, layout.tabWidth) + 1
+    flatWidth := visualWidth(paramIndent, layout.tabWidth) + visualWidth(full, layout.tabWidth)
     if flatWidth > layout.printWidth {
       defStart := shimscanner.SkipTrivia(src, decl.DefaultType.Pos())
       // Guard the slice: defStart must sit strictly inside the parameter
@@ -665,7 +667,7 @@ func renderExplodedTypeParam(src string, p *shimast.Node, layout declarationHead
         head := strings.TrimRight(src[start:defStart], " \t") // ends in `=`
         def := strings.TrimSpace(src[defStart:end])
         if head != "" && def != "" {
-          return paramIndent + head + layout.eol + paramIndent + layout.oneLevel + def
+          return paramIndent + head + layout.eol + paramIndent + layout.oneLevel + def + comma
         }
       }
     }

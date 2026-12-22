@@ -139,6 +139,32 @@ func TestFormatDeclarationHeaderBreaksTheHeritage(t *testing.T) {
       want:    "interface D<\n  TKeyVeryLong extends string,\n  TValue\n> extends Base<TKeyVeryLong> {\n  a: number;\n}\n",
     },
 
+    // The comma behind a parameter counts, where the list has one.
+    {
+      name:    "default at the width and one column past it",
+      options: narrow,
+      src:     "class E<TVeryLongTypeParam extends SomeConstraint = Dfl, UVeryLongTypeParam extends SomeConstraint = Dflt> {\n  a = 1;\n}\n",
+      want:    "class E<\n  TVeryLongTypeParam extends SomeConstraint = Dfl,\n  UVeryLongTypeParam extends SomeConstraint =\n    Dflt,\n> {\n  a = 1;\n}\n",
+    },
+    {
+      name:    "last default at the width without a comma",
+      options: `{"printWidth":50,"tabWidth":2,"trailingComma":"none"}`,
+      src:     "class E<T, TVeryLongTypeParam extends SomeConstraint = Dflt> {\n  a = 1;\n}\n",
+      want:    "class E<\n  T,\n  TVeryLongTypeParam extends SomeConstraint = Dflt\n> {\n  a = 1;\n}\n",
+    },
+
+    // Only the qualified base of an interface takes its own line.
+    {
+      name:    "qualified base behind type parameters",
+      options: narrow,
+      src: "interface D<TKey extends string, TValue> extends N.Base {\n  a: 1;\n}\n" +
+        "interface E<TKey extends string, TValue> extends N.Base<TKey> {\n  a: 1;\n}\n" +
+        "class F<TKey extends string, TValue extends 1> extends N.Base {\n  a = 1;\n}\n",
+      want: "interface D<\n  TKey extends string,\n  TValue,\n>\n  extends N.Base {\n  a: 1;\n}\n" +
+        "interface E<\n  TKey extends string,\n  TValue,\n> extends N.Base<TKey> {\n  a: 1;\n}\n" +
+        "class F<\n  TKey extends string,\n  TValue extends 1,\n> extends N.Base {\n  a = 1;\n}\n",
+    },
+
     {
       name:    "type parameter constrained by an object type",
       options: narrow,
