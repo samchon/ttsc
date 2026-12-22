@@ -22,9 +22,6 @@ import "strings"
 //     descendants" rule produces uglier output for nested structures).
 //  5. Hardline always emits a newline and forces its enclosing Group
 //     into broken mode irrespective of width.
-//  6. LineSuffix output is queued in a local buffer and flushed on the
-//     next newline emission, so trailing comments stick to their
-//     originating source line.
 //
 // The engine does not modify the input Doc tree, so the same tree can
 // be printed multiple times (e.g. for testing under several widths).
@@ -150,14 +147,14 @@ type printFrame struct {
 // doc tree did not request; trailing whitespace inside text fragments
 // is preserved verbatim.
 //
-// @evidence contracts/common.md#principled-implementation The stack interpreter applies the documented doc variants and group fit decisions while preserving text payloads and ordering deferred suffixes before generated breaks.
-// @evidence contracts/common.md#clear-and-simple-design Rendering, fit measurement and source grammar dispatch remain distinct operations; the per-call stack and suffix queue hold only the current print's state.
+// @evidence contracts/common.md#principled-implementation The stack interpreter applies the documented doc variants and group fit decisions while preserving text payloads.
+// @evidence contracts/common.md#clear-and-simple-design Rendering, fit measurement and source grammar dispatch remain distinct operations; the per-call stack holds only the current print's state.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The renderer follows explicit layout operations rather than reparsing expected strings or patching foreign formatter behavior.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains the algorithm, verbatim whitespace and requested breaks; option members document geometry and paragraphs and tags follow documentation guidance.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Print renders an in-memory document to a string and touches no filesystem path or process.
-// @evidence contracts/performance.md#efficient-algorithms The main renderer uses a frame stack, while width-dependent group/fill choices run additional fits walks, conditional first-line checks can recursively build flat temporary Docs, and suffixes call Print recursively. Work includes all rendering and measurement occurrences, text-width scans and emitted text/indent bytes, not just unique tree nodes. Fits short-circuits at overflow/forced breaks and uses the current column budget; nested fitting can revisit subtrees, so no globally linear node bound or unmeasured speedup is claimed. Temporary space includes live frames, measurement/flat trees, suffix recursion and the growing output buffer.
+// @evidence contracts/performance.md#efficient-algorithms The main renderer uses a frame stack, while width-dependent group/fill choices run additional fits walks and conditional first-line checks can recursively build flat temporary Docs. Work includes all rendering and measurement occurrences, text-width scans and emitted text/indent bytes, not just unique tree nodes. Fits short-circuits at overflow/forced breaks and uses the current column budget; nested fitting can revisit subtrees, so no globally linear node bound or unmeasured speedup is claimed. Temporary space includes live frames, measurement/flat trees and the growing output buffer.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Print owns one rendering computation and no cross-request coordinator. Input tree backing storage may change between calls, and options/starting geometry change valid output; the caller establishes equivalence for any result reuse. No persistent pointer-only or Doc-only memo is maintained here.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Per-call stacks, flat measurement trees and suffix queues are temporary and released after rendering; recursive suffix renders also own temporary buffers. The returned string keeps builder backing storage reachable, including spare capacity, until its caller releases it. Retained output grows with emitted bytes; this operation imposes no hard output-size or nesting limit and keeps no historical print cache, handle or running task.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Per-call stacks and flat measurement trees are temporary and released after rendering. The returned string keeps builder backing storage reachable, including spare capacity, until its caller releases it. Retained output grows with emitted bytes; this operation imposes no hard output-size or nesting limit and keeps no historical print cache, handle or running task.
 func Print(doc Doc, opts PrintOptions) string {
   if opts.PrintWidth <= 0 {
     opts.PrintWidth = 80
@@ -175,53 +172,18 @@ func Print(doc Doc, opts PrintOptions) string {
 
   var out strings.Builder
   col := opts.StartingColumn
-  var lineSuffix []Doc
   stack := []printFrame{{indent: opts.BaseIndent, mode: modeBreak, doc: doc}}
-  writeText := func(text string) {
-    out.WriteString(text)
-    if hasLineBreak(text) {
-      col = displayWidthAfterLastNewline(text)
-    } else {
-      col += displayWidth(text)
-    }
-  }
-
-  flushLineSuffix := func() {
-    if len(lineSuffix) == 0 {
-      return
-    }
-    // LineSuffix children must land *before* the newline that
-    // triggered the flush. Render them synchronously into the
-    // output buffer. LineSuffix payloads are leaf-ish by contract
-    // (the canonical use is a trailing `// comment` Text), so a
-    // recursive Print is bounded and avoids the lifecycle hazard
-    // of pushing onto the main stack — which would queue the
-    // docs after the caller has already written the newline,
-    // inverting the source order.
-    pending := lineSuffix
-    lineSuffix = nil
-    for _, d := range pending {
-      s := Print(d, opts)
-      writeText(s)
-    }
-  }
-
-  writeIndent := func(indent int) int {
+  breakLine := func(indent int) {
+    out.WriteString(newline)
+    col = indent
     if opts.UseTabs {
-      tabs := indent / opts.TabWidth
-      spaces := indent - tabs*opts.TabWidth
-      for i := 0; i < tabs; i++ {
+      for ; indent >= opts.TabWidth; indent -= opts.TabWidth {
         out.WriteByte('\t')
       }
-      for i := 0; i < spaces; i++ {
-        out.WriteByte(' ')
-      }
-      return tabs*opts.TabWidth + spaces
     }
-    for i := 0; i < indent; i++ {
+    for ; indent > 0; indent-- {
       out.WriteByte(' ')
     }
-    return indent
   }
 
   for len(stack) > 0 {
@@ -232,7 +194,12 @@ func Print(doc Doc, opts PrintOptions) string {
     case docNil:
       // no-op
     case docText:
-      writeText(top.doc.Text)
+      out.WriteString(top.doc.Text)
+      if hasLineBreak(top.doc.Text) {
+        col = displayWidthAfterLastNewline(top.doc.Text)
+      } else {
+        col += displayWidth(top.doc.Text)
+      }
     case docConcat:
       // Push children in reverse so they pop in source order.
       for i := len(top.doc.Children) - 1; i >= 0; i-- {
@@ -248,7 +215,7 @@ func Print(doc Doc, opts PrintOptions) string {
       // Try flat unless the group is forced broken or its flat form
       // would overflow the remaining width.
       child := Concat(top.doc.Children...)
-      if !top.doc.Break && fits(child, opts.PrintWidth-col, top.indent) {
+      if !top.doc.Break && fits(child, opts.PrintWidth-col) {
         stack = append(stack, printFrame{indent: top.indent, mode: modeFlat, doc: child})
       } else {
         stack = append(stack, printFrame{indent: top.indent, mode: modeBreak, doc: child})
@@ -275,126 +242,63 @@ func Print(doc Doc, opts PrintOptions) string {
         pick = top.doc.Children[0]
       }
       stack = append(stack, printFrame{indent: top.indent, mode: top.mode, doc: pick})
-    case docLineSuffix:
-      lineSuffix = append(lineSuffix, top.doc.Children...)
     case docFill:
       // Prettier's fill: lay out [content, sep, content, sep, …] packing as
       // many contents per line as fit, breaking a separator only when the
       // current content (or the content+sep+next-content pair) overflows.
       parts := top.doc.Children
-      if len(parts) == 0 {
-        break
-      }
-      rem := opts.PrintWidth - col
-      content := parts[0]
-      contentFits := fits(content, rem, top.indent)
-      if len(parts) == 1 {
-        m := modeBreak
-        if contentFits {
-          m = modeFlat
+      modeOf := func(doc Doc) printMode {
+        if fits(doc, opts.PrintWidth-col) {
+          return modeFlat
         }
-        stack = append(stack, printFrame{indent: top.indent, mode: m, doc: content})
-        break
+        return modeBreak
       }
-      sep := parts[1]
-      if len(parts) == 2 {
-        cm, sm := modeBreak, modeBreak
-        if contentFits {
-          cm, sm = modeFlat, modeFlat
-        }
-        stack = append(stack, printFrame{indent: top.indent, mode: sm, doc: sep})
-        stack = append(stack, printFrame{indent: top.indent, mode: cm, doc: content})
-        break
+      // The first content goes on top, so it renders before its separator and
+      // that before the rest.
+      if len(parts) > 1 {
+        rest := Doc{Kind: docFill, Children: parts[2:]}
+        stack = append(stack, printFrame{indent: top.indent, mode: top.mode, doc: rest})
+        stack = append(stack, printFrame{indent: top.indent, mode: modeOf(Concat(parts[:3]...)), doc: parts[1]})
       }
-      rest := Doc{Kind: docFill, Children: parts[2:]}
-      pairFits := fits(Concat(content, sep, parts[2]), rem, top.indent)
-      // Push rest (bottom), then sep, then content (top) so they render in
-      // order content, sep, rest.
-      stack = append(stack, printFrame{indent: top.indent, mode: top.mode, doc: rest})
-      switch {
-      case pairFits:
-        stack = append(stack, printFrame{indent: top.indent, mode: modeFlat, doc: sep})
-        stack = append(stack, printFrame{indent: top.indent, mode: modeFlat, doc: content})
-      case contentFits:
-        stack = append(stack, printFrame{indent: top.indent, mode: modeBreak, doc: sep})
-        stack = append(stack, printFrame{indent: top.indent, mode: modeFlat, doc: content})
-      default:
-        stack = append(stack, printFrame{indent: top.indent, mode: modeBreak, doc: sep})
-        stack = append(stack, printFrame{indent: top.indent, mode: modeBreak, doc: content})
-      }
+      stack = append(stack, printFrame{indent: top.indent, mode: modeOf(parts[0]), doc: parts[0]})
     case docLine:
       if top.mode == modeFlat {
         out.WriteByte(' ')
         col++
       } else {
-        flushLineSuffix()
-        out.WriteString(newline)
-        col = writeIndent(top.indent)
+        breakLine(top.indent)
       }
     case docSoftline:
-      if top.mode == modeFlat {
-        // renders to nothing
-      } else {
-        flushLineSuffix()
-        out.WriteString(newline)
-        col = writeIndent(top.indent)
+      // A flat one renders to nothing.
+      if top.mode == modeBreak {
+        breakLine(top.indent)
       }
     case docHardline:
-      flushLineSuffix()
-      out.WriteString(newline)
-      col = writeIndent(top.indent)
+      breakLine(top.indent)
     case docLiteralline:
-      flushLineSuffix()
-      out.WriteString(newline)
-      col = 0
+      breakLine(0)
     }
   }
-
-  // Drain any line suffix that never met a break. They flow inline.
-  // Keep `col` in sync with what we emit so any future post-drain
-  // emission can rely on the invariant; today the drain is the last
-  // statement, but the bookkeeping discipline shouldn't depend on
-  // that.
-  for _, d := range lineSuffix {
-    s := Print(d, opts)
-    writeText(s)
-  }
-  _ = col
-
   return out.String()
 }
 
-// fits reports whether `doc` renders flat within `remaining` columns,
-// where the current indent is `indent`. The peek is iterative and
-// stops at the first break-forcing event:
+// fits reports whether `doc` renders flat within `remaining` columns. The
+// peek is iterative and stops at the first break-forcing event:
 //
 //   - a Hardline / Literalline: the doc cannot render flat.
 //   - a Text that overflows: the doc does not fit.
-//   - a Line / Softline encountered in *flat* mode: counts as space
-//     (Line) or empty (Softline) and the walk continues.
-//   - a Line / Softline encountered while the engine has already
-//     committed the enclosing group to break mode: the peek returns
-//     true immediately because the upstream caller will not place this
-//     doc on the current line at all (the newline absorbs the
-//     remaining budget).
 //
-// The implementation is a small interpreter that mirrors the main loop,
-// but it only tracks remaining columns and only handles the subset of
-// kinds that matter for measurement.
-func fits(doc Doc, remaining int, indent int) bool {
+// A Line counts as a space and a Softline as nothing. Indentation never
+// matters: it is written behind a line break, and a flat doc has none.
+func fits(doc Doc, remaining int) bool {
   if remaining < 0 {
     return false
   }
-  type frame struct {
-    mode printMode
-    doc  Doc
-  }
-  stack := []frame{{mode: modeFlat, doc: doc}}
+  stack := []Doc{doc}
   for len(stack) > 0 {
     top := stack[len(stack)-1]
     stack = stack[:len(stack)-1]
-    switch top.doc.Kind {
-    case docNil:
+    switch top.Kind {
     case docText:
       // A Text whose payload spans multiple lines cannot render
       // flat — by definition its flat form is multi-line. Returning
@@ -402,65 +306,34 @@ func fits(doc Doc, remaining int, indent int) bool {
       // layout that already contains a newline, defeating the entire
       // fit-or-break decision. Force the caller to broken mode. Asked
       // before the width, which reads the whole payload.
-      if hasLineBreak(top.doc.Text) {
+      if hasLineBreak(top.Text) {
         return false
       }
-      remaining -= displayWidth(top.doc.Text)
+      remaining -= displayWidth(top.Text)
       if remaining < 0 {
         return false
       }
-    case docConcat:
-      for i := len(top.doc.Children) - 1; i >= 0; i-- {
-        stack = append(stack, frame{mode: top.mode, doc: top.doc.Children[i]})
-      }
-    case docIndent, docAlign:
-      for i := len(top.doc.Children) - 1; i >= 0; i-- {
-        stack = append(stack, frame{mode: top.mode, doc: top.doc.Children[i]})
-      }
-    case docGroup:
+    case docGroup, docConcat, docIndent, docAlign, docFill:
       // A forced-broken group cannot contribute a flat layout; treat it
-      // like a hard line break for the enclosing measurement.
-      if top.doc.Break {
+      // like a hard line break for the enclosing measurement. Any other
+      // nested group is measured flat too — the standard Wadler choice.
+      if top.Break {
         return false
       }
-      // Measure nested groups in flat mode too — that is the
-      // standard Wadler choice: the outer group's "does my
-      // flat form fit" question is answered by treating every
-      // inner group as flat.
-      for i := len(top.doc.Children) - 1; i >= 0; i-- {
-        stack = append(stack, frame{mode: modeFlat, doc: top.doc.Children[i]})
+      for i := len(top.Children) - 1; i >= 0; i-- {
+        stack = append(stack, top.Children[i])
       }
     case docConditionalGroup:
       // A conditional group's flat form is its first (flattest) option.
-      if len(top.doc.Children) > 0 {
-        stack = append(stack, frame{mode: top.mode, doc: top.doc.Children[0]})
+      if len(top.Children) > 0 {
+        stack = append(stack, top.Children[0])
       }
     case docIfBreak:
-      pick := top.doc.Children[1]
-      if top.mode == modeBreak {
-        pick = top.doc.Children[0]
-      }
-      stack = append(stack, frame{mode: top.mode, doc: pick})
-    case docFill:
-      // A fill's flat form is every content and separator flat.
-      for i := len(top.doc.Children) - 1; i >= 0; i-- {
-        stack = append(stack, frame{mode: modeFlat, doc: top.doc.Children[i]})
-      }
-    case docLineSuffix:
-      // Line suffix never contributes to flat width — it queues
-      // for a future break. Skip.
+      stack = append(stack, top.Children[1])
     case docLine:
-      if top.mode == modeFlat {
-        remaining--
-        if remaining < 0 {
-          return false
-        }
-      } else {
-        return true
-      }
-    case docSoftline:
-      if top.mode == modeBreak {
-        return true
+      remaining--
+      if remaining < 0 {
+        return false
       }
     case docHardline, docLiteralline:
       return false
@@ -516,7 +389,7 @@ func fitsFirstLine(doc Doc, remaining int) bool {
           stack = append(stack, top.Children[i])
         }
       }
-    case docConcat, docIndent, docAlign:
+    case docConcat, docIndent, docAlign, docFill:
       for i := len(top.Children) - 1; i >= 0; i-- {
         stack = append(stack, top.Children[i])
       }
@@ -530,8 +403,6 @@ func fitsFirstLine(doc Doc, remaining int) bool {
     case docLine, docSoftline, docHardline, docLiteralline:
       // The first break ends the first line; what fit so far fits.
       return true
-    case docNil, docLineSuffix:
-      // No first-line width contribution.
     }
   }
   return true
@@ -541,8 +412,8 @@ func fitsFirstLine(doc Doc, remaining int) bool {
 // flat, every IfBreak resolved to its flat branch, every Line collapsed
 // to a single space and every Softline to nothing. The second result is
 // false when the doc cannot render flat at all — it carries a Hardline,
-// a Literalline, a forced-broken Group, a multi-line Text or a queued
-// LineSuffix — and the caller must then drop the flat layout option.
+// a Literalline, a forced-broken Group or a multi-line Text — and the
+// caller must then drop the flat layout option.
 func flatten(doc Doc) (Doc, bool) {
   switch doc.Kind {
   case docText:
@@ -554,7 +425,7 @@ func flatten(doc Doc) (Doc, bool) {
     return Text(" "), true
   case docNil, docSoftline:
     return Doc{Kind: docNil}, true
-  case docHardline, docLiteralline, docLineSuffix:
+  case docHardline, docLiteralline:
     return Doc{}, false
   case docIfBreak:
     return flatten(doc.Children[1])

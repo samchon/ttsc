@@ -1,0 +1,70 @@
+package linthost
+
+import (
+  "strings"
+  "testing"
+)
+
+// TestPrintEngineRendersDocuments verifies the bytes Print writes for every
+// kind of document, and what each option changes about them.
+//
+//  1. Print separators, alternatives and fills within a width that fits and one
+//     that does not.
+//  2. Print line breaks below an indentation, an alignment and neither.
+//  3. Print with tabs, CRLF, a starting column and options left out.
+//
+// @evidence contracts/testing.md#behavioral-verification The whole text Print returns is compared, which is what the format rule writes.
+// @evidence contracts/testing.md#independent-expectations The texts follow from the documented layout of each kind and are authored by hand.
+// @evidence contracts/testing.md#distinguishing-cases Eighty columns fit and eighty-one break, an alternative that fits wins over a shorter one behind it, and an alignment replaces the indentation an indent adds to.
+// @evidence contracts/testing.md#execution-ownership The documents are built and printed in this process, without a source, disk or child process.
+func TestPrintEngineRendersDocuments(t *testing.T) {
+  pair := Group(Text("foo"), Line(), Text("bar"))
+  forced := Group(Text("a"), Line(), Text("b"))
+  forced.Break = true
+  wide := func(count int) Doc { return Group(Text(strings.Repeat("a", count)), Line(), Text("b")) }
+  indented := Indent(3, Hardline(), Text("x"))
+  for _, c := range []struct {
+    name    string
+    doc     Doc
+    options PrintOptions
+    want    string
+  }{
+    {name: "nothing", doc: Concat(), want: ""},
+    {name: "text", doc: Text("foo, bar 한글"), want: "foo, bar 한글"},
+    {name: "fitting line", doc: pair, want: "foo bar"},
+    {name: "broken line", doc: pair, options: PrintOptions{PrintWidth: 6}, want: "foo\nbar"},
+    {name: "fitting softline", doc: Group(Text("["), Softline(), Text("a"), Text("]")), want: "[a]"},
+    {name: "broken softline", doc: Group(Text("["), Softline(), Text("ab"), Softline(), Text("]")), options: PrintOptions{PrintWidth: 3}, want: "[\nab\n]"},
+    {name: "forced group", doc: forced, want: "a\nb"},
+    {name: "hardline", doc: Group(Text("foo"), Hardline(), Text("bar")), want: "foo\nbar"},
+    {name: "text of several lines", doc: Group(Text("a\nb"), Line(), Text("c")), want: "a\nb\nc"},
+    {name: "column behind a text of several lines", doc: Concat(Text("aaaa\nb"), pair), options: PrintOptions{PrintWidth: 8}, want: "aaaa\nbfoo bar"},
+
+    {name: "flat alternative", doc: Group(Text("a"), Line(), Text("b"), IfBreak(Text("!"), Text("~"))), want: "a b~"},
+    {name: "broken alternative", doc: Group(Text("a"), Line(), Text("b"), IfBreak(Text("!"), Text("~"))), options: PrintOptions{PrintWidth: 3}, want: "a\nb!"},
+    {name: "no option", doc: ConditionalGroup(), want: ""},
+    {name: "first fitting option", doc: ConditionalGroup(Text("too-wide"), Text("first"), Text("x"), Text("last")), options: PrintOptions{PrintWidth: 5}, want: "first"},
+    {name: "last option", doc: ConditionalGroup(Text("too-wide"), Text("wider-still")), options: PrintOptions{PrintWidth: 5}, want: "wider-still"},
+    {name: "packed fill", doc: Fill(Text("1,"), Line(), Text("2,"), Line(), Text("3")), options: PrintOptions{PrintWidth: 5}, want: "1, 2,\n3"},
+    {name: "fill over the width", doc: Fill(Text("aaaaaa,"), Line(), Text("b,"), Line(), Text("c")), options: PrintOptions{PrintWidth: 5}, want: "aaaaaa,\nb, c"},
+
+    {name: "indentation", doc: Indent(2, Hardline(), Text("a"), Indent(3, Hardline(), Text("b")), Hardline(), Text("c")), want: "\n  a\n     b\n  c"},
+    {name: "line without indentation", doc: Indent(4, Text("a"), Literalline(), Text("b")), want: "a\nb"},
+    {name: "alignment", doc: Concat(Text("prefix("), Align(Hardline(), Text("x")), Text(")")), options: PrintOptions{BaseIndent: 3}, want: "prefix(\n       x)"},
+    {name: "indentation of a flat group", doc: Concat(Text("pre"), Group(Indent(4, Align(Text("foo"), Line(), Text("bar"))))), options: PrintOptions{PrintWidth: 10, BaseIndent: 4}, want: "prefoo bar"},
+
+    {name: "tabs", doc: indented, options: PrintOptions{TabWidth: 3, UseTabs: true}, want: "\n\tx"},
+    {name: "tabs and a rest", doc: indented, options: PrintOptions{UseTabs: true}, want: "\n\t x"},
+    {name: "spaces", doc: indented, want: "\n   x"},
+    {name: "CRLF", doc: Group(Text("a"), Hardline(), Text("b"), Literalline(), Text("c")), options: PrintOptions{EndOfLine: "crlf"}, want: "a\r\nb\r\nc"},
+    {name: "starting column", doc: pair, options: PrintOptions{PrintWidth: 10, StartingColumn: 4, BaseIndent: 2}, want: "foo\n  bar"},
+    {name: "fitting starting column", doc: pair, options: PrintOptions{PrintWidth: 10, StartingColumn: 3, BaseIndent: 2}, want: "foo bar"},
+    {name: "eighty columns", doc: wide(78), want: strings.Repeat("a", 78) + " b"},
+    {name: "eighty-one columns", doc: wide(79), want: strings.Repeat("a", 79) + "\nb"},
+    {name: "negative sizes", doc: Concat(wide(79), indented), options: PrintOptions{PrintWidth: -1, TabWidth: -1, UseTabs: true}, want: strings.Repeat("a", 79) + "\nb\n\t x"},
+  } {
+    if got := Print(c.doc, c.options); got != c.want {
+      t.Errorf("%s:\nwant %q\ngot  %q", c.name, c.want, got)
+    }
+  }
+}
