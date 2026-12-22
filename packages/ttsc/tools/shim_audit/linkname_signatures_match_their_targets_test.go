@@ -48,7 +48,7 @@ func TestLinknameSignaturesMatchTheirTargets(t *testing.T) {
     }
     return &packages.Package{PkgPath: path, Fset: files, Types: pkg, TypesInfo: info, Syntax: []*ast.File{file}}, nil
   }
-  compiler, err := check(target, "package target\n\ntype Box struct{ n int; state *state; other *other }\ntype state struct{ child child }\ntype other struct{}\ntype child struct{}\nfunc (*state) read(n int) int { return n }\nfunc (*child) value() int { return 1 }\n\nfunc join(a string, b int) string { return a }\n\nfunc spread(a ...string) {}\n\nfunc (b *Box) grow(n int) int { return b.n + n }\n", nil)
+  compiler, err := check(target, "package target\n\ntype Box struct{ n int; state *state; other *other; embedded }\ntype embedded struct{ deep *state }\ntype state struct{ child child }\ntype other struct{}\ntype child struct{}\nfunc (*state) read(n int) int { return n }\nfunc (*child) value() int { return 1 }\n\nfunc join(a string, b int) string { return a }\n\nfunc spread(a ...string) {}\n\nfunc (b *Box) grow(n int) int { return b.n + n }\n", nil)
   if err != nil {
     t.Fatal(err)
   }
@@ -109,6 +109,7 @@ func TestLinknameSignaturesMatchTheirTargets(t *testing.T) {
     {"nested receiver by value", receiver("Box.state.child", "child).value", ""), []string{"Read ->"}},
     {"receiver of another type", receiver("Box.other", "state).read", ", n int"), []string{"Read ->"}},
     {"missing receiver field", receiver("Box.missing", "state).read", ", n int"), []string{"Read ->"}},
+    {"promoted receiver field", receiver("Box.deep", "state).read", ", n int"), []string{"missing direct field deep"}},
     {"receiver method parameter", receiver("Box.state", "state).read", ", n string"), []string{"Read ->"}},
     {"receiver path of a public type", receiver("Box.state", "Box).grow", ", n int"), []string{"receiver path requires a private pointer receiver"}},
     {"receiver path of a function", "// ttsc:receiver Box.state\n" + link(target+".join", "(a string, b int) string"), []string{"receiver path requires a method"}},
