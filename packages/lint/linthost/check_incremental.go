@@ -211,9 +211,10 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
   }
 
   // Affected files are computed lazily after programDiagnostics settles the
-  // upstream incremental comparison.
+  // upstream incremental comparison. A query that compared nothing, as one that
+  // stops at a syntax error, does not say which files the changes reach.
   prog.affectedFn = func() affectedFileSet {
-    if prog.incremental.CheckedWholeProgram() {
+    if !prog.incremental.Settled() || prog.incremental.CheckedWholeProgram() {
       return allFilesAffected()
     }
     affected := make(map[*shimast.SourceFile]struct{}, len(changedOrNew)+len(prog.incremental.CheckedPaths()))
@@ -232,9 +233,11 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
 
 // finish atomically persists updated build information and per-file lint state
 // into the caller-owned private incremental directory. Errors are ignored so
-// incremental-cache IO cannot alter check diagnostics or exit status.
+// incremental-cache IO cannot alter check diagnostics or exit status. A check
+// whose changes nothing compared has no build information of its own, so the
+// state of the last compared check stays as it is.
 func (s *incrementalCheckSession) finish() {
-  if s == nil || s.prog == nil || s.prog.tsProgram == nil {
+  if s == nil || s.prog == nil || s.prog.tsProgram == nil || !s.prog.incremental.Settled() {
     return
   }
   if data, err := s.prog.incremental.WriteBuildInfo(context.Background(), s.logicalBuildInfo); err == nil && len(data) > 0 {

@@ -49,8 +49,11 @@ func (p incrementalConfigProof) residentRuleConfigState() residentRuleConfigStat
 //     check again without the panic. A directive of the reader, whose text did
 //     not move, keeps suppressing.
 //  5. Change it back in a check that withholds its state, then check again.
-//  6. Change nothing but an option of a rule.
-//  7. Require that a config without a complete proof of its files gets no key
+//  6. Move the type beside a syntax error of another file, repair the error,
+//     move the type back beside the error, and undo both. The compiler compares
+//     nothing in a check with the error.
+//  7. Change nothing but an option of a rule.
+//  8. Require that a config without a complete proof of its files gets no key
 //     under which a check could save its findings.
 //
 // @evidence contracts/testing.md#behavioral-verification RunCheckWithIO runs separate invocations that share only the incremental directory, and their printed reports are compared.
@@ -106,7 +109,10 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
   exported("number")
   write("src/user.ts", "import { load } from \"./api\";\nload();\n// eslint-disable-next-line typescript/no-floating-promises\nload();\n")
   write("src/settled.ts", "// eslint-disable-next-line no-such-rule\nvar settled = 1;\ndeclare const done: Promise<number>;\ndone;\ntry { settled; } catch {}\nexport { settled };\n")
-  write("src/story.ts", "export default { addons: [\"@storybook/addon-essentials\"] };\n")
+  story := func(rest string) {
+    write("src/story.ts", "export default { addons: [\"@storybook/addon-essentials\"] };\n"+rest)
+  }
+  story("")
   write("src/edge.ts", "// @ts-ignore\nimport \"./private/script\";\nexport {};\n")
   if err := os.MkdirAll(filepath.Join(root, "src", "private"), 0o755); err != nil {
     t.Fatal(err)
@@ -170,8 +176,12 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
     {"the check after the failure", func() { panics = false }, "one", report{syntax: 1, typed: 2}, 1},
     {"a withheld state", func() { exported("number"); withhold = true }, "one", report{syntax: 1, typed: 1}, 2},
     {"the check after it", func() { withhold = false }, "one", report{syntax: 1, typed: 1}, -1},
-    {"an unchanged check", func() {}, "one", report{syntax: 1, typed: 1}, 0},
-    {"another option", func() { configure("false") }, "one", report{syntax: 1, typed: 1, empty: 1}, -1},
+    {"a type that moved beside a syntax error", func() { exported("Promise<number>"); story("export const broken = ;\n") }, "one", report{syntax: 1, typed: 2}, -1},
+    {"the repaired error", func() { story("") }, "one", report{syntax: 1, typed: 2}, -1},
+    {"the type moved back beside the error", func() { exported("number"); story("export const broken = ;\n") }, "one", report{syntax: 1, typed: 1}, -1},
+    {"the state before both", func() { exported("Promise<number>"); story("") }, "one", report{syntax: 1, typed: 2}, -1},
+    {"an unchanged check", func() {}, "one", report{syntax: 1, typed: 2}, 0},
+    {"another option", func() { configure("false") }, "one", report{syntax: 1, typed: 2, empty: 1}, -1},
   } {
     step.move()
     stderr, linted := check(step.name, step.outDir)
