@@ -47,6 +47,10 @@ type typeScriptLoader struct {
   // reconstructs, so a program file is not resolved from disk again.
   hosted   map[string]string
   installs map[string]installedPackageLocation
+  // What several references of one evaluation ask alike is answered once.
+  traversals map[string]traversedPopulation
+  walks      map[string]walkedPackage
+  rooted     map[string]*rootedPopulation
 }
 
 func newTypeScriptLoader(
@@ -80,6 +84,9 @@ func newTypeScriptLoaderWithSources(
     identities:       map[string]typeScriptModuleIdentity{},
     physicalDirs:     map[string]typeScriptModuleIdentity{},
     installs:         map[string]installedPackageLocation{},
+    traversals:       map[string]traversedPopulation{},
+    walks:            map[string]walkedPackage{},
+    rooted:           map[string]*rootedPopulation{},
   }
 }
 
@@ -695,12 +702,27 @@ func resolveLinkedDirectory(directory string, readers ...evidenceInputReader) (s
   return current, err == nil && info.IsDir()
 }
 
+// walkedPackage keeps one listing for every reference that narrows the package.
+type walkedPackage struct {
+  files   []string
+  problem string
+}
+
 // walk lists the project-relative TypeScript files below a directory.
 //
 // A package's files are enumerated from disk for the same reason its entry is
 // parsed from disk: the ones an obligation most needs to name are precisely the
 // ones nothing imported, so the Program cannot be the source of truth.
 func (loader *typeScriptLoader) walk(base string) ([]string, string) {
+  walked, known := loader.walks[base]
+  if !known {
+    walked.files, walked.problem = loader.walkUncached(base)
+    loader.walks[base] = walked
+  }
+  return walked.files, walked.problem
+}
+
+func (loader *typeScriptLoader) walkUncached(base string) ([]string, string) {
   root := path.Join(loader.root, base)
   // A workspace dependency is a link, not a directory: pnpm installs one that
   // way on every platform, and npm and Yarn do the same for a linked package.

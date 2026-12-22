@@ -66,14 +66,14 @@ func benchmarkWideModule(b *testing.B, units int) {
   }
   b.ResetTimer()
   for iteration := 0; iteration < b.N; iteration++ {
-    materializeEntryUnits(loader, entries, symbols)
+    traverseEntryUnits(loader, entries)
   }
 }
 
 /**
  * Measures traversal of one 20-declaration module behind a barrel.
  *
- * @evidence contracts/testing.md#behavioral-verification BenchmarkTraversalWideModule20 times repeated materializeEntryUnits over a module that exports 20 interfaces. The warm-up call fails the benchmark unless exactly 20 units materialize.
+ * @evidence contracts/testing.md#behavioral-verification BenchmarkTraversalWideModule20 times repeated traverseEntryUnits over a module that exports 20 interfaces. The warm-up call fails the benchmark unless exactly 20 units materialize.
  * @evidence contracts/testing.md#independent-expectations The only expectation is the authored fixture size, written as a literal in the call; no duration is asserted, so a slowdown is observed by comparing benchmark output between runs, not detected by this entry.
  * @evidence contracts/testing.md#distinguishing-cases The sibling benchmarks of this file vary one dimension while keeping the others fixed, so the output of the family shows how cost grows with that dimension; this entry owns one point on that curve.
  * @evidence contracts/testing.md#execution-ownership BenchmarkTraversalWideModule20 is a Go benchmark entry of package evidence. It runs only under go test -bench in the package process, never in the ordinary go test run, and starts no child process.
@@ -83,7 +83,7 @@ func BenchmarkTraversalWideModule20(b *testing.B) { benchmarkWideModule(b, 20) }
 /**
  * Measures traversal of one 80-declaration module behind a barrel.
  *
- * @evidence contracts/testing.md#behavioral-verification BenchmarkTraversalWideModule80 times repeated materializeEntryUnits over a module that exports 80 interfaces. The warm-up call fails the benchmark unless exactly 80 units materialize.
+ * @evidence contracts/testing.md#behavioral-verification BenchmarkTraversalWideModule80 times repeated traverseEntryUnits over a module that exports 80 interfaces. The warm-up call fails the benchmark unless exactly 80 units materialize.
  * @evidence contracts/testing.md#independent-expectations The only expectation is the authored fixture size, written as a literal in the call; no duration is asserted, so a slowdown is observed by comparing benchmark output between runs, not detected by this entry.
  * @evidence contracts/testing.md#distinguishing-cases The sibling benchmarks of this file vary one dimension while keeping the others fixed, so the output of the family shows how cost grows with that dimension; this entry owns one point on that curve.
  * @evidence contracts/testing.md#execution-ownership BenchmarkTraversalWideModule80 is a Go benchmark entry of package evidence. It runs only under go test -bench in the package process, never in the ordinary go test run, and starts no child process.
@@ -93,7 +93,7 @@ func BenchmarkTraversalWideModule80(b *testing.B) { benchmarkWideModule(b, 80) }
 /**
  * Measures traversal of one 320-declaration module behind a barrel.
  *
- * @evidence contracts/testing.md#behavioral-verification BenchmarkTraversalWideModule320 times repeated materializeEntryUnits over a module that exports 320 interfaces. The warm-up call fails the benchmark unless exactly 320 units materialize.
+ * @evidence contracts/testing.md#behavioral-verification BenchmarkTraversalWideModule320 times repeated traverseEntryUnits over a module that exports 320 interfaces. The warm-up call fails the benchmark unless exactly 320 units materialize.
  * @evidence contracts/testing.md#independent-expectations The only expectation is the authored fixture size, written as a literal in the call; no duration is asserted, so a slowdown is observed by comparing benchmark output between runs, not detected by this entry.
  * @evidence contracts/testing.md#distinguishing-cases The sibling benchmarks of this file vary one dimension while keeping the others fixed, so the output of the family shows how cost grows with that dimension; this entry owns one point on that curve.
  * @evidence contracts/testing.md#execution-ownership BenchmarkTraversalWideModule320 is a Go benchmark entry of package evidence. It runs only under go test -bench in the package process, never in the ordinary go test run, and starts no child process.
@@ -122,14 +122,14 @@ func benchmarkSharedModule(b *testing.B, barrels int, units int) {
   }
   b.ResetTimer()
   for iteration := 0; iteration < b.N; iteration++ {
-    materializeEntryUnits(loader, entries, symbols)
+    traverseEntryUnits(loader, entries)
   }
 }
 
 /**
  * Measures traversal when four selected barrels reach one 100-declaration module.
  *
- * @evidence contracts/testing.md#behavioral-verification BenchmarkTraversalSharedModule4 times repeated materializeEntryUnits over four barrels that re-export one module of 100 interfaces. The warm-up call fails the benchmark unless exactly 100 units materialize, so a barrel never counts the shared module twice.
+ * @evidence contracts/testing.md#behavioral-verification BenchmarkTraversalSharedModule4 times repeated traverseEntryUnits over four barrels that re-export one module of 100 interfaces. The warm-up call fails the benchmark unless exactly 100 units materialize, so a barrel never counts the shared module twice.
  * @evidence contracts/testing.md#independent-expectations The only expectation is the authored fixture size, written as a literal in the call; no duration is asserted, so a slowdown is observed by comparing benchmark output between runs, not detected by this entry.
  * @evidence contracts/testing.md#distinguishing-cases The sibling benchmarks of this file vary one dimension while keeping the others fixed, so the output of the family shows how cost grows with that dimension; this entry owns one point on that curve.
  * @evidence contracts/testing.md#execution-ownership BenchmarkTraversalSharedModule4 is a Go benchmark entry of package evidence. It runs only under go test -bench in the package process, never in the ordinary go test run, and starts no child process.
@@ -139,7 +139,7 @@ func BenchmarkTraversalSharedModule4(b *testing.B) { benchmarkSharedModule(b, 4,
 /**
  * Measures traversal when sixteen selected barrels reach one 100-declaration module.
  *
- * @evidence contracts/testing.md#behavioral-verification BenchmarkTraversalSharedModule16 times repeated materializeEntryUnits over sixteen barrels that re-export one module of 100 interfaces. The warm-up call fails the benchmark unless exactly 100 units materialize, so a barrel never counts the shared module twice.
+ * @evidence contracts/testing.md#behavioral-verification BenchmarkTraversalSharedModule16 times repeated traverseEntryUnits over sixteen barrels that re-export one module of 100 interfaces. The warm-up call fails the benchmark unless exactly 100 units materialize, so a barrel never counts the shared module twice.
  * @evidence contracts/testing.md#independent-expectations The only expectation is the authored fixture size, written as a literal in the call; no duration is asserted, so a slowdown is observed by comparing benchmark output between runs, not detected by this entry.
  * @evidence contracts/testing.md#distinguishing-cases The sibling benchmarks of this file vary one dimension while keeping the others fixed, so the output of the family shows how cost grows with that dimension; this entry owns one point on that curve.
  * @evidence contracts/testing.md#execution-ownership BenchmarkTraversalSharedModule16 is a Go benchmark entry of package evidence. It runs only under go test -bench in the package process, never in the ordinary go test run, and starts no child process.

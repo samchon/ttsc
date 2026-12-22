@@ -28,63 +28,23 @@ func materializeRootedTypeScriptReference(claim claimSpec, reference referenceSp
   if !resolved {
     return state, []string{unresolvedBaseProblem(base, artifactTypeScript)}
   }
-  entries := map[string]bool{}
+  rooted := loader.rootedEntries(base, from, reference.Files)
   problems := []string{}
-  err := loader.inputs.WalkDir(from, func(current string, entry fs.DirEntry, walkErr error) error {
-    if walkErr != nil {
-      return walkErr
-    }
-    relative, err := filepath.Rel(from, current)
-    if err != nil {
-      return err
-    }
-    relative = filepath.ToSlash(relative)
-    if entry.IsDir() {
-      if relative != "." && (entry.Name() == "node_modules" || !reference.Files.couldMatchDescendant(relative)) {
-        return filepath.SkipDir
-      }
-      return nil
-    }
-    if isTypeScriptPath(relative) && reference.Files.matches(relative) {
-      entries[loader.projectPath(base.display(relative))] = true
-    }
-    return nil
-  })
-  if err != nil {
-    problems = append(problems, context+" could not list TypeScript root '"+populationRootLabel(base)+"': "+causeText(err)+". Restore filesystem access before evaluating coverage.")
+  if rooted.listing != nil {
+    problems = append(problems, context+" could not list TypeScript root '"+populationRootLabel(base)+"': "+causeText(rooted.listing)+". Restore filesystem access before evaluating coverage.")
   }
-  // An open Program snapshot can precede its first save. It is authoritative
-  // on the same terms as an edited file that already exists on disk.
-  identityRoot := loader.ensureIdentityRoot()
-  for _, module := range loader.programModules() {
-    identity, resolved := loader.moduleIdentity(module)
-    if !resolved {
-      continue
-    }
-    relative, ok := relativeProjectPath(from, resolveProjectPath(identityRoot, identity))
-    if ok && reference.Files.matches(relative) {
-      entries[loader.projectPath(base.display(relative))] = true
-    }
-  }
-  for entry := range entries {
-    state.Paths = append(state.Paths, entry)
-  }
-  sort.Strings(state.Paths)
-  confined := *loader
-  confined.boundary = &base
-  confined.resolved = map[string]string{}
-  confined.failures = map[string]string{}
-  population := materializeEntryUnits(&confined, state.Paths, reference.Symbols)
+  state.Paths = rooted.paths
+  population := materializeEntryUnits(rooted.loader, state.Paths, reference.Symbols)
   state.Units, state.Hidden, state.Published = population.Units, population.Hidden, population.Published
   state.Code = population.Code
   applyTraversedScopes(&state, population.Reached)
   failed := []string{}
-  for module := range confined.failures {
+  for module := range rooted.loader.failures {
     failed = append(failed, module)
   }
   sort.Strings(failed)
   for _, module := range failed {
-    problems = append(problems, context+" could not load TypeScript module '"+module+"': "+confined.failures[module]+". Repair the export or explicitly select a root containing its implementation.")
+    problems = append(problems, context+" could not load TypeScript module '"+module+"': "+rooted.loader.failures[module]+". Repair the export or explicitly select a root containing its implementation.")
   }
   state.Healthy = len(problems) == 0
   if !state.Healthy {
@@ -99,6 +59,80 @@ func materializeRootedTypeScriptReference(claim claimSpec, reference referenceSp
   return state, nil
 }
 
+// rootedPopulation is one root under one set of globs: the entries they select
+// and the loader confined to the root.
+type rootedPopulation struct {
+  loader  *typeScriptLoader
+  paths   []string
+  listing error
+}
+
+// rootedEntries lists a root once for every reference that selects it alike.
+// from is the physical directory of base.
+func (loader *typeScriptLoader) rootedEntries(base populationBase, from string, files globSet) *rootedPopulation {
+  key := base.Absolute
+  for _, pattern := range files.Patterns {
+    key += "\x00" + pattern.Raw
+  }
+  if known := loader.rooted[key]; known != nil {
+    return known
+  }
+  entries := map[string]bool{}
+  err := loader.inputs.WalkDir(from, func(current string, entry fs.DirEntry, walkErr error) error {
+    if walkErr != nil {
+      return walkErr
+    }
+    relative, err := filepath.Rel(from, current)
+    if err != nil {
+      return err
+    }
+    relative = filepath.ToSlash(relative)
+    if entry.IsDir() {
+      if relative != "." && (entry.Name() == "node_modules" || !files.couldMatchDescendant(relative)) {
+        return filepath.SkipDir
+      }
+      return nil
+    }
+    if isTypeScriptPath(relative) && files.matches(relative) {
+      entries[loader.projectPath(base.display(relative))] = true
+    }
+    return nil
+  })
+  // An open Program snapshot can precede its first save. It is authoritative
+  // on the same terms as an edited file that already exists on disk, so an
+  // installed package below the root stays out here as it does in the walk.
+  identityRoot := loader.ensureIdentityRoot()
+  for _, module := range loader.programModules() {
+    identity, resolved := loader.moduleIdentity(module)
+    if !resolved {
+      continue
+    }
+    relative, ok := relativeProjectPath(from, resolveProjectPath(identityRoot, identity))
+    if ok && !insideInstalledPackage(relative) && files.matches(relative) {
+      entries[loader.projectPath(base.display(relative))] = true
+    }
+  }
+  population := &rootedPopulation{paths: make([]string, 0, len(entries)), listing: err}
+  for entry := range entries {
+    population.paths = append(population.paths, entry)
+  }
+  sort.Strings(population.paths)
+  confined := *loader
+  confined.boundary = &base
+  confined.resolved = map[string]string{}
+  confined.failures = map[string]string{}
+  confined.traversals = map[string]traversedPopulation{}
+  population.loader = &confined
+  loader.rooted[key] = population
+  return population
+}
+
+// insideInstalledPackage reports whether a root-relative path lies below a
+// node_modules directory of the root.
+func insideInstalledPackage(relative string) bool {
+  return strings.Contains("/"+relative+"/", "/node_modules/")
+}
+
 func (loader *typeScriptLoader) withinBoundary(module string) bool {
   if loader.boundary == nil {
     return true
@@ -109,8 +143,5 @@ func (loader *typeScriptLoader) withinBoundary(module string) bool {
     return false
   }
   relative, ok := relativeProjectPath(resolveProjectPath(loader.ensureIdentityRoot(), base), resolveProjectPath(loader.ensureIdentityRoot(), source))
-  if !ok || strings.Contains("/"+relative+"/", "/node_modules/") {
-    return false
-  }
-  return true
+  return ok && !insideInstalledPackage(relative)
 }

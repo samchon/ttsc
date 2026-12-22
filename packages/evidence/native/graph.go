@@ -1568,6 +1568,19 @@ func declarationResolutionUncertain(owners []claimState) bool {
   return false
 }
 
+// codeResolutionUncertain is the same question for an inline link, which any
+// claim's TypeScript reference can answer and no other artifact can.
+func codeResolutionUncertain(states []claimState) bool {
+  for _, state := range states {
+    for _, reference := range state.References {
+      if reference.Spec.Type == artifactTypeScript && !reference.Healthy {
+        return true
+      }
+    }
+  }
+  return false
+}
+
 // materializeEntryReference builds a population by walking an entry module's
 // export graph rather than by matching paths.
 //
@@ -1597,9 +1610,7 @@ func materializeEntryReference(
   state.Code = population.Code
   if failure := loader.failure(entry); failure != "" {
     state.Healthy = false
-    return state, []string{
-      claimLabel(claim) + " " + referenceLabel(reference) + " could not read TypeScript entry '" + entry + "': " + causeReason(failure) + ". Fix filesystem access or the package installation; coverage cannot be evaluated from a partial entry graph.",
-    }
+    return state, []string{unreadableEntryModuleProblem(claim, reference, entry, failure)}
   }
   if len(state.Units) == 0 {
     return state, []string{
@@ -1608,6 +1619,10 @@ func materializeEntryReference(
   }
   applyTraversedScopes(&state, population.Reached)
   return state, nil
+}
+
+func unreadableEntryModuleProblem(claim claimSpec, reference referenceSpec, entry string, failure string) string {
+  return claimLabel(claim) + " " + referenceLabel(reference) + " could not read TypeScript entry '" + entry + "': " + causeReason(failure) + ". Fix filesystem access or the package installation; coverage cannot be evaluated from a partial entry graph."
 }
 
 // applyTraversedScopes gives a traversed population its containment closure.
@@ -1729,6 +1744,7 @@ func materializePackageGlobReference(
     }
   }
   problems := []string{}
+  unread := map[string]bool{}
   for _, candidate := range candidates {
     relative := strings.TrimPrefix(strings.TrimPrefix(candidate, base), "/")
     if !reference.Files.matches(relative) {
@@ -1736,6 +1752,7 @@ func materializePackageGlobReference(
     }
     if loader.inventory(candidate) == nil {
       state.Healthy = false
+      unread[candidate] = true
       problems = append(
         problems,
         claimLabel(claim)+" "+referenceLabel(reference)+" could not read TypeScript source '"+candidate+"': "+causeReason(loader.failure(candidate))+". Fix filesystem access or reinstall the package; coverage cannot be evaluated from a partial population.",
@@ -1768,6 +1785,12 @@ func materializePackageGlobReference(
       materializeEntryUnits(loader, []string{entry}, reference.Symbols),
       membership,
     )
+    // An entry that cannot be read publishes nothing, which says nothing about
+    // the modules the globs matched.
+    if failure := loader.failure(entry); failure != "" && !unread[entry] {
+      state.Healthy = false
+      problems = append(problems, unreadableEntryModuleProblem(claim, reference, entry, failure))
+    }
   }
   state.Units = population.Units
   state.Hidden = population.Hidden
@@ -1892,6 +1915,11 @@ func resolveInlineLinkDeclaration(
       target: name,
     }]; hidden != nil {
       return "", hiddenTargetProblem(declaration, hidden, context)
+    }
+    // A reference that could not be read may hold the unit, and its own
+    // diagnostic already names the repair.
+    if codeResolutionUncertain(states) {
+      return "", ""
     }
     return "", "Unreachable evidence target '" + displayTarget(declaration.Target) + "' at " + declaration.location() + " for " + context + ": '" + resolvedPath + "' declares no selected unit named '" + name + "'. Correct the target, or widen the named reference's files and symbol selection so that unit is configured evidence."
   case 1:
