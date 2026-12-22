@@ -1,4 +1,8 @@
-import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import type {
+  ChildProcessWithoutNullStreams,
+  spawn,
+  spawnSync,
+} from "node:child_process";
 import path from "node:path";
 import {
   CapabilityPluginResolver,
@@ -18,43 +22,64 @@ import type { IGraphHost } from "./IGraphHost";
  * @internal
  */
 export namespace GraphHost {
-  export const NATIVE: IGraphHost = {
+  /** The process a host stands for, and how it starts another one. */
+  export interface IEdge {
+    process: Pick<
+      NodeJS.Process,
+      | "env"
+      | "platform"
+      | "arch"
+      | "stdin"
+      | "stdout"
+      | "stderr"
+      | "exitCode"
+      | "once"
+      | "exit"
+    >;
+    spawn: typeof spawn;
+    spawnSync: typeof spawnSync;
+  }
+
+  /** The host that forwards to an edge. */
+  export const over = (edge: IEdge): IGraphHost => ({
     get env() {
-      return process.env;
+      return edge.process.env;
     },
-    platform: process.platform,
-    arch: process.arch,
+    platform: edge.process.platform,
+    arch: edge.process.arch,
     viewer: path.join(__dirname, "..", "viewer"),
     spawn: (binary, args, options) =>
-      GraphProcessTrace.spawn(
-        binary,
-        [...args],
-        options,
-      ) as ChildProcessWithoutNullStreams,
+      edge.spawn(binary, [...args], options) as ChildProcessWithoutNullStreams,
     spawnSync: (binary, args, options) =>
-      GraphProcessTrace.spawnSync(binary, [...args], options),
+      edge.spawnSync(binary, [...args], options),
     discover: resolveCapabilityPluginResolution,
     resolver: () => new CapabilityPluginResolver(),
     temporary: (projectRoot) => systemTempOutsideProject(projectRoot),
     atExit: (task) => {
-      process.once("exit", () => task());
+      edge.process.once("exit", () => task());
     },
     schedule: (task, milliseconds) => {
       const timer = setTimeout(task, milliseconds);
       return () => clearTimeout(timer);
     },
     get stdin() {
-      return process.stdin;
+      return edge.process.stdin;
     },
     get stdout() {
-      return process.stdout;
+      return edge.process.stdout;
     },
     write: (stream, text) => {
-      process[stream].write(text);
+      edge.process[stream].write(text);
     },
     complete: (code) => {
-      process.exitCode = code;
+      edge.process.exitCode = code;
     },
-    exit: (code) => process.exit(code),
-  };
+    exit: (code) => edge.process.exit(code),
+  });
+
+  export const NATIVE: IGraphHost = over({
+    process,
+    spawn: GraphProcessTrace.spawn,
+    spawnSync: GraphProcessTrace.spawnSync,
+  });
 }

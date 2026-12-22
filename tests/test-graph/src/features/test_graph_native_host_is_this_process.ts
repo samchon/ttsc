@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import type { spawn, spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -7,75 +9,187 @@ import {
 } from "ttsc";
 
 import { GraphHost } from "../../../../packages/graph/src/internal/GraphHost";
+import { GraphProcessTrace } from "../../../../packages/graph/src/internal/GraphProcessTrace";
 import { TestProject } from "../../../utils/src/TestProject";
+import { SuppliedChild } from "./internal/suppliedGraphHost";
 
 /**
- * Verifies the graph's own host is the process it runs in.
+ * Verifies the graph's own host is the process it runs in, and changes nothing
+ * of what that process is asked for or answers.
  *
  * Every other case supplies its host, so a fault of this thin adapter, such as a
  * timer that cannot be withdrawn, would reach only installed programs.
  *
  * 1. Compare what the host states with Node's own values and the package's files.
- * 2. Schedule two tasks, withdraw one and wait for the other. Leave one for the
- *    exit, and run the listener Node was given.
- * 3. Record a status and ask for a project's temporary directory.
+ * 2. Schedule two tasks, withdraw one and wait for the other. Ask for a project's
+ *    temporary directory.
+ * 3. Put the host over a supplied process: start programs that run, end, fail
+ *    late and cannot start, leave a task for the exit, write to each stream,
+ *    record a status and exit.
+ * 4. Repeat every start without an observer, with one, and with one that cannot
+ *    write.
  *
- * @evidence contracts/testing.md#behavioral-verification The production host object is asked for each member that needs no other program.
- * @evidence contracts/testing.md#independent-expectations Node's process object, the page in the package's source and the timer order state each expected value.
- * @evidence contracts/testing.md#distinguishing-cases A withdrawn task is due before the one that runs, and the temporary directory is judged against the project that holds a repository marker.
- * @evidence contracts/testing.md#execution-ownership Runs in the test process, whose exit status is restored at once. Starting programs is left to the hosts' callers, which are tested over supplied ones.
+ * @evidence contracts/testing.md#behavioral-verification The production host and its process observer run over a supplied edge, down to the two calls that start a program.
+ * @evidence contracts/testing.md#independent-expectations Node's process object, the page in the package's source, the timer order and the supplied objects themselves state each expected value.
+ * @evidence contracts/testing.md#distinguishing-cases A withdrawn task is due before the one that runs. A start that throws, a child that reports an error, one a signal ends and one that exits each reach the caller unchanged, whatever the observer does.
+ * @evidence contracts/testing.md#execution-ownership Runs in the test process, whose own listeners, status and streams stay untouched. No program is started, and the observer writes below a temporary directory.
  */
 export async function test_graph_native_host_is_this_process(): Promise<void> {
-  const host = GraphHost.NATIVE;
-  assert.equal(host.env, process.env);
-  assert.equal(host.platform, process.platform);
-  assert.equal(host.arch, process.arch);
-  assert.equal(host.stdin, process.stdin);
-  assert.equal(host.stdout, process.stdout);
-  assert.ok(fs.existsSync(path.join(host.viewer, "index.html")));
-  assert.equal(host.discover, resolveCapabilityPluginResolution);
-  const [first, second] = [host.resolver(), host.resolver()];
+  const native = GraphHost.NATIVE;
+  assert.equal(native.env, process.env);
+  assert.equal(native.platform, process.platform);
+  assert.equal(native.arch, process.arch);
+  assert.equal(native.stdin, process.stdin);
+  assert.equal(native.stdout, process.stdout);
+  assert.ok(fs.existsSync(path.join(native.viewer, "index.html")));
+  assert.equal(native.discover, resolveCapabilityPluginResolution);
+  const [first, second] = [native.resolver(), native.resolver()];
   assert.ok(first instanceof CapabilityPluginResolver);
   assert.notEqual(first, second);
   await Promise.all([first.close(), second.close()]);
 
   const ran: string[] = [];
-  const withdraw = host.schedule(() => ran.push("withdrawn"), 1);
+  const withdraw = native.schedule(() => ran.push("withdrawn"), 1);
   withdraw();
   await new Promise<void>((resolve) => {
-    host.schedule(() => {
+    native.schedule(() => {
       ran.push("due");
       resolve();
     }, 5);
   });
   assert.deepEqual(ran, ["due"]);
 
-  // The listener is taken back out, so the end of the test process is its own.
-  const listeners = process.listeners("exit");
-  host.atExit(() => ran.push("left"));
-  const added = process
-    .listeners("exit")
-    .filter((listener) => !listeners.includes(listener));
-  assert.equal(added.length, 1);
-  process.off("exit", added[0]!);
-  added[0]!(0);
-  assert.deepEqual(ran, ["due", "left"]);
-
-  const status = process.exitCode;
-  try {
-    host.complete(3);
-    assert.equal(process.exitCode, 3);
-  } finally {
-    process.exitCode = status;
-  }
-
   const project = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-graph-native-host-"),
   );
   fs.mkdirSync(path.join(project, ".git"));
-  const temporary = host.temporary(project);
+  const temporary = native.temporary(project);
   assert.ok(fs.statSync(temporary).isDirectory());
   // Another drive of Windows has no relative path.
   const relative = path.relative(project, temporary);
   assert.ok(relative.startsWith("..") || path.isAbsolute(relative), relative);
+
+  const traces = path.join(project, "traces");
+  fs.mkdirSync(traces);
+  try {
+    for (const root of [undefined, traces, path.join(project, "missing")])
+      forwardsEverything(root);
+    const events = fs
+      .readdirSync(traces)
+      .flatMap((file) =>
+        fs.readFileSync(path.join(traces, file), "utf8").trim().split("\n"),
+      )
+      .map((line) => JSON.parse(line).event);
+    assert.deepEqual(events, [
+      ...["process-attempt", "process-start", "process-exit", "process-close"],
+      ...["process-attempt", "process-error", "process-close"],
+      ...["process-attempt", "process-result"],
+      ...["process-attempt", "process-result"],
+      ...["process-attempt", "process-result"],
+      ...["process-attempt", "process-result"],
+    ]);
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+}
+
+/** Drive one host over a supplied process, observed below a root or not. */
+function forwardsEverything(root: string | undefined): void {
+  const asked: unknown[][] = [];
+  const said: string[] = [];
+  const stream = (name: string) => ({
+    write: (text: string) => said.push(`${name}: ${text}`),
+  });
+  const owner = Object.assign(new EventEmitter(), {
+    env: { SUPPLIED: "yes" },
+    platform: "aix",
+    arch: "mips",
+    stdin: stream("stdin"),
+    stdout: stream("stdout"),
+    stderr: stream("stderr"),
+    exitCode: undefined as number | undefined,
+    exit: (code: number) => said.push(`exit: ${code}`),
+  });
+  let answer: () => unknown = () => undefined;
+  const start = (...args: unknown[]) => {
+    asked.push(args);
+    return answer();
+  };
+  const observed = GraphProcessTrace.over({
+    spawn: start as unknown as typeof spawn,
+    spawnSync: start as unknown as typeof spawnSync,
+    root: () => root,
+  });
+  const host = GraphHost.over({
+    process: owner as unknown as GraphHost.IEdge["process"],
+    ...observed,
+  });
+  assert.equal(host.env, owner.env);
+  assert.equal(host.platform, "aix");
+  assert.equal(host.arch, "mips");
+  assert.equal(host.stdin, owner.stdin);
+  assert.equal(host.stdout, owner.stdout);
+
+  const args = ["serve", "--cwd", "/a b"];
+  const options = { cwd: "/project", windowsHide: true };
+  const refused = Object.assign(new Error("spawn EPERM"), { code: "EPERM" });
+
+  // A program that runs and is ended by a signal.
+  const child = new SuppliedChild();
+  answer = () => child;
+  assert.equal(host.spawn("producer", args, options), child);
+  const ends: unknown[] = [];
+  child.on("close", (...end: unknown[]) => ends.push(end));
+  child.emit("spawn");
+  child.close(null, "SIGKILL");
+  assert.deepEqual(ends, [[null, "SIGKILL"]]);
+
+  // One the system refuses after the call. The error stays the caller's: without
+  // a listener of its own it must not vanish.
+  const missing = new SuppliedChild();
+  answer = () => missing;
+  assert.equal(host.spawn("producer", args, options), missing);
+  assert.throws(
+    () => missing.emit("error", refused),
+    (error) => error === refused,
+  );
+  missing.emit("close", -2, null);
+
+  // One the system refuses at once, and one that runs to its end.
+  const refuse = () => {
+    throw refused;
+  };
+  answer = refuse;
+  const same = (error: unknown) => error === refused;
+  assert.throws(() => host.spawn("producer", args, options), same);
+  assert.throws(() => host.spawnSync("producer", args, options), same);
+  for (const result of [
+    { pid: 7, status: 3, signal: null, stdout: "out" },
+    { pid: 0, status: null, signal: null, stdout: null, error: refused },
+  ]) {
+    answer = () => result;
+    assert.equal(host.spawnSync("producer", args, options), result);
+  }
+  assert.equal(asked.length, 6);
+  for (const [binary, passed, given] of asked) {
+    assert.equal(binary, "producer");
+    assert.deepEqual(passed, args);
+    assert.equal(given, options);
+  }
+
+  host.atExit(() => said.push("left"));
+  assert.deepEqual(said, []);
+  owner.emit("exit", 0);
+  owner.emit("exit", 0);
+  host.write("stdout", "answer");
+  host.write("stderr", "reason");
+  host.complete(3);
+  assert.equal(owner.exitCode, 3);
+  host.exit(4);
+  assert.deepEqual(said, [
+    "left",
+    "stdout: answer",
+    "stderr: reason",
+    "exit: 4",
+  ]);
 }

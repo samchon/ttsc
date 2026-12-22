@@ -22,8 +22,8 @@ const GRACE = 1_000;
  * 2. Print lines split inside a character, several at once and more diagnostics
  *    than are kept, then fail the streams and end the program.
  * 3. Shut programs down that end at the end of their input, with a status or by a
- *    signal, that ignore it, that never read it, that leave a descendant on
- *    their streams, and that cannot be killed.
+ *    signal, that ignore it, that never read it, that lost or refuse it, that
+ *    leave a descendant on their streams, and that cannot be killed.
  *
  * @evidence contracts/testing.md#behavioral-verification The production transport attaches to Node streams and events supplied as a child process presents them; the events delivered, the promises settled, the kills and the remaining timers are observed.
  * @evidence contracts/testing.md#independent-expectations Node documents exit before close, close after the streams, and an end callback after the input was taken; each scene writes out the sequence of one such program and the outcome its owner may rely on.
@@ -110,6 +110,8 @@ export async function test_ttscgraph_line_peer_owns_its_program_to_the_end(): Pr
   const scenes: {
     name: string;
     child?: SuppliedChild;
+    /** What already happened to the program when its shutdown starts. */
+    before?: (child: SuppliedChild) => void;
     run: (scene: ReturnType<typeof open>) => void | Promise<void>;
     kills?: number;
     destroyed?: boolean;
@@ -189,6 +191,43 @@ export async function test_ttscgraph_line_peer_owns_its_program_to_the_end(): Pr
         "@ttsc/graph: peer shutdown failed (code=null, signal=SIGKILL, forced=true)",
     },
     {
+      name: "lost its input before",
+      before: (child) => void child.stdin.destroy(),
+      run: ({ child, supplied }) => {
+        assert.deepEqual(supplied.due(), [GRACE]);
+        child.close(0);
+      },
+    },
+    {
+      name: "refuses the end of its input",
+      before: (child) => {
+        child.stdin.end = () => {
+          throw new Error("end EBADF");
+        };
+      },
+      run: ({ child, supplied }) => {
+        assert.equal(child.stdin.destroyed, true);
+        assert.deepEqual(supplied.due(), [GRACE]);
+        child.close(0);
+      },
+      error: "end EBADF",
+    },
+    {
+      name: "cannot be sent a signal",
+      before: (child) => {
+        child.kill = (signal) => {
+          child.kills.push(signal);
+          throw new Error("kill EPERM");
+        };
+      },
+      run: ({ child, supplied }) => {
+        supplied.elapse(GRACE);
+        child.close(0);
+      },
+      kills: 1,
+      error: "kill EPERM",
+    },
+    {
       name: "leaves a descendant on its streams",
       run: ({ child, supplied }) => {
         child.exit(0);
@@ -212,6 +251,7 @@ export async function test_ttscgraph_line_peer_owns_its_program_to_the_end(): Pr
   for (const scene of scenes) {
     const opened = open(scene.child);
     const { child, peer, supplied } = opened;
+    scene.before?.(child);
     peer.write("request\n", () => undefined);
     const closing = peer.close(true) as Promise<void>;
     assert.equal(peer.close(true), closing, scene.name);
