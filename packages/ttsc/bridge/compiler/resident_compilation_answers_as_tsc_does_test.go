@@ -84,16 +84,18 @@ var residentSources = map[string][]string{
 //     cannot be written, an option, a wrong option, nothing.
 //  2. Before each compile copy the disk and run upstream's own command on the
 //     copy. Require one status, one output, one file list and equal files, but
-//     for the signatures of refused declarations in build information.
+//     for signatures that build information lacks of files without a written
+//     declaration.
 //  3. For the steps in place require how many files were parsed and checked.
 //  4. Take further steps at random over the same files.
-//  5. Repeat under each kind of build: emitting, checking only, incremental,
-//     without outputs after an error, with a coloured report, and without a
-//     check, as a watch emits what @ttsc/lint has checked.
+//  5. Repeat under each kind of build: emitting, checking only, incremental with
+//     and without declarations, composite, without outputs after an error, with
+//     a coloured report, and without a check, as a watch emits what @ttsc/lint
+//     has checked.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual ResidentCompilation runs whole histories on a disk it also writes to; status, text, files and counts are its own answers.
 // @evidence contracts/testing.md#independent-expectations Upstream's execute.CommandLine, the function its executable calls, is the oracle for each step. The counts are the edited files and their importers, read off the sources.
-// @evidence contracts/testing.md#distinguishing-cases In-place and structural edits, broken and repaired files, six kinds of build and a random order separate a stale result, a missed output and a load where an update would do.
+// @evidence contracts/testing.md#distinguishing-cases In-place and structural edits, broken and repaired files, eight kinds of build and a random order separate a stale result, a missed output and a load where an update would do.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory disk; no process starts.
 func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
   type step struct {
@@ -123,21 +125,24 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
     {name: "config repaired", options: `"strict":true`, loaded: true, parsed: 0, checked: -1},
   }
   for _, c := range []struct {
-    name    string
-    args    []string
-    options string
+    name string
+    args []string
+    // kept are options that stay whatever a step replaces.
+    kept string
   }{
-    {name: "emit", args: []string{"--noEmit", "false"}, options: `"strict":true`},
-    {name: "no emit", args: []string{"--noEmit"}, options: `"strict":true`},
-    {name: "incremental", options: `"strict":true,"incremental":true`},
-    {name: "no emit on error", args: []string{"--noEmitOnError"}, options: `"strict":true`},
-    {name: "pretty", args: []string{"--pretty"}, options: `"strict":true`},
-    {name: "unchecked", args: []string{"--noCheck"}, options: `"strict":true`},
+    {name: "emit", args: []string{"--noEmit", "false"}},
+    {name: "no emit", args: []string{"--noEmit"}},
+    {name: "incremental", kept: `,"incremental":true`},
+    {name: "no declarations", kept: `,"incremental":true,"declaration":false`},
+    {name: "composite", kept: `,"composite":true`},
+    {name: "no emit on error", args: []string{"--noEmitOnError"}},
+    {name: "pretty", args: []string{"--pretty"}},
+    {name: "unchecked", args: []string{"--noCheck"}},
   } {
     t.Run(c.name, func(t *testing.T) {
       t.Parallel()
       project := newResidentProject(t, c.args)
-      project.configure(c.options)
+      project.configure(`"strict":true` + c.kept)
       for name, variants := range residentSources {
         if variants[0] != "" {
           project.disk.write("/project/"+name, variants[0])
@@ -153,11 +158,7 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
           change.Paths = append(change.Paths, project.edit(name, variant))
         }
         if s.options != "" {
-          options := s.options
-          if strings.Contains(c.options, "incremental") {
-            options += `,"incremental":true`
-          }
-          change.Paths = append(change.Paths, project.configure(options))
+          change.Paths = append(change.Paths, project.configure(s.options+c.kept))
         }
         result := project.compile(s.name, change)
         if result.Loaded != s.loaded || result.Parsed != s.parsed {
@@ -196,6 +197,8 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //  3. Delete an output: it stays away until its source changes.
 //  4. Rename a file in letter case alone on a disk that ignores case: the answer
 //     has the new spelling.
+//     Move a parameter that a caller's report points at: the report follows, as
+//     in a build that finds no build information.
 //  5. Edit in place and load again: the previous Program is garbage afterwards.
 //  6. Name an edited file as somebody else's input: the Program does not move.
 //     Leave an edit untold in an incomplete change: it is found.
@@ -220,16 +223,7 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
   t.Run("build information", func(t *testing.T) {
     project := open(t, nil, `"strict":true,"incremental":true`)
     project.compile("first", ResidentChange{})
-    information := ""
-    for name := range project.disk.files {
-      if strings.HasSuffix(name, ".tsbuildinfo") {
-        information = name
-      }
-    }
-    if information == "" {
-      t.Fatalf("no build information in %v", slices.Sorted(maps.Keys(project.disk.files)))
-    }
-    delete(project.disk.files, information)
+    delete(project.disk.files, project.buildInformation())
     project.compile("deleted", ResidentChange{Complete: true})
     changed := project.edit("src/value.ts", 2)
     project.tsc(project.disk, project.options.Args)
@@ -284,13 +278,9 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     project := open(t, nil, `"strict":true,"incremental":true`)
     project.disk.folds = true
     project.compile("first", ResidentChange{})
-    for name := range project.disk.files {
-      if strings.HasSuffix(name, ".tsbuildinfo") {
-        // tsc trusts the spelling its build information holds, although the
-        // disk has another. The answer is that of a build without it.
-        project.forgotten = name
-      }
-    }
+    // tsc trusts the spelling its build information holds, although the disk has
+    // another. The answer is that of a build without it.
+    project.forgotten = project.buildInformation()
     text := project.disk.files["/project/src/value.ts"].text
     delete(project.disk.files, "/project/src/value.ts")
     project.disk.write("/project/src/Value.ts", text)
@@ -298,6 +288,18 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     if !slices.Contains(renamed.ProgramFiles, "/project/src/Value.ts") {
       t.Errorf("the former spelling stayed: %v", renamed.ProgramFiles)
     }
+  })
+  t.Run("related location", func(t *testing.T) {
+    project := open(t, []string{"--pretty"}, `"strict":true,"incremental":true`)
+    callee, text := "/project/src/callee.ts", "export function callee(size: number): void {}\n"
+    project.disk.write(callee, text)
+    project.disk.write("/project/src/call.ts", "import { callee } from \"./callee\";\ncallee();\n")
+    project.compile("first", ResidentChange{})
+    // The declaration stays as it was, so tsc repeats the caller's report from
+    // its build information, with the parameter's former place.
+    project.forgotten = project.buildInformation()
+    project.disk.write(callee, "// Moved.\n\n"+text)
+    project.compile("moved", ResidentChange{Complete: true, Paths: []string{callee}})
   })
   t.Run("released", func(t *testing.T) {
     project := open(t, nil, `"strict":true`)
@@ -437,8 +439,23 @@ func newResidentProject(t *testing.T, args []string) *residentProject {
 // configure writes the config and returns its path.
 func (p *residentProject) configure(options string) string {
   const file = "/project/tsconfig.json"
-  p.disk.write(file, fmt.Sprintf(`{"compilerOptions":{"noLib":true,"types":[],"module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist","declaration":true,%s},"include":["src"]}`, options))
+  if !strings.Contains(options, `"declaration"`) {
+    options += `,"declaration":true`
+  }
+  p.disk.write(file, fmt.Sprintf(`{"compilerOptions":{"noLib":true,"types":[],"module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist",%s},"include":["src"]}`, options))
   return file
+}
+
+// buildInformation names the build information the project keeps.
+func (p *residentProject) buildInformation() string {
+  p.t.Helper()
+  for name := range p.disk.files {
+    if strings.HasSuffix(name, ".tsbuildinfo") {
+      return name
+    }
+  }
+  p.t.Fatalf("no build information in %v", slices.Sorted(maps.Keys(p.disk.files)))
+  return ""
 }
 
 // edit gives one source a variant, or removes it, and returns its path.
@@ -491,7 +508,7 @@ func (p *residentProject) compile(name string, change ResidentChange) ResidentCo
     want := disk.files[file].text
     own, ok := p.disk.files[file]
     if ok && strings.HasSuffix(file, ".tsbuildinfo") && own.text != want {
-      own.text, want = withoutWithdrawnSignatures(p.t, own.text, want)
+      own.text, want = withoutUnwrittenSignatures(p.t, own.text, want)
     }
     if !ok || own.text != want {
       p.t.Errorf("%s: %s exists=%v\nresident=%q\ntsc=%q", name, file, ok, own.text, want)
@@ -503,10 +520,10 @@ func (p *residentProject) compile(name string, change ResidentChange) ResidentCo
   return result
 }
 
-// withoutWithdrawnSignatures takes out of both build informations the
-// signatures the resident compile withdrew and tsc kept, which are those of
-// files whose declaration could not be written. Everything else stays compared.
-func withoutWithdrawnSignatures(t *testing.T, own, tsc string) (string, string) {
+// withoutUnwrittenSignatures takes out of tsc's build information the signatures
+// the resident compile does not record, which are those of files without a
+// written declaration. Everything else stays compared.
+func withoutUnwrittenSignatures(t *testing.T, own, tsc string) (string, string) {
   t.Helper()
   decode := func(text string) (document map[string]any, infos []any) {
     if err := json.Unmarshal([]byte(text), &document); err != nil {
@@ -523,6 +540,8 @@ func withoutWithdrawnSignatures(t *testing.T, own, tsc string) (string, string) 
   }
   ours, ourInfos := decode(own)
   theirs, theirInfos := decode(tsc)
+  options, _ := theirs["options"].(map[string]any)
+  declares := options["declaration"] == true || options["composite"] == true
   // Files are numbered from 1 in both.
   refused := map[int]bool{}
   entries, _ := theirs["emitDiagnosticsPerFile"].([]any)
@@ -532,7 +551,7 @@ func withoutWithdrawnSignatures(t *testing.T, own, tsc string) (string, string) 
     }
   }
   for index := range min(len(ourInfos), len(theirInfos)) {
-    if _, signed := ourInfos[index].(map[string]any)["signature"]; !signed && refused[index+1] {
+    if _, signed := ourInfos[index].(map[string]any)["signature"]; !signed && (!declares || refused[index+1]) {
       delete(theirInfos[index].(map[string]any), "signature")
     }
   }
