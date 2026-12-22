@@ -3,6 +3,7 @@ package evidence
 import (
   "reflect"
   "testing"
+  "unsafe"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/samchon/ttsc/packages/lint/rule"
@@ -20,6 +21,7 @@ import (
  *  1. Check one source with both rules in both orders.
  *  2. Compare the walks and the findings with the written expectation.
  *  3. Parse the source again, as an edit does, and require a walk of its own.
+ *  4. Require that no kept name is a slice of the source text.
  *
  * @evidence contracts/testing.md#behavioral-verification The case runs the Check of both rules on parsed sources and reads their messages beside the number of collections made for that SourceFile.
  * @evidence contracts/testing.md#independent-expectations The expected walk counts and message prefixes are written per row from the rules' documented meaning; none is taken from a run.
@@ -72,9 +74,33 @@ func TestFileRulesShareOneCollectionOfAFilesIdentities(t *testing.T) {
         if kept, walked := fileRuleCache.documentedHosts(file), documentedHosts(file); !reflect.DeepEqual(kept, walked) {
           t.Fatalf("kept identities differ from collected ones: %v, want %v", kept, walked)
         }
+        // A collected name is a slice of the source, and a kept one would hold
+        // the whole text of a released file.
+        state, _ := fileRuleCache.lookup(file)
+        sliced := false
+        for index, host := range state.hosts {
+          for _, target := range documentedHosts(file)[index].Targets {
+            sliced = sliced || sharesText(file.Text(), target)
+          }
+          for _, target := range host.targets {
+            if sharesText(file.Text(), target) {
+              t.Fatalf("the kept name %q is a slice of its source", target)
+            }
+          }
+        }
+        if state.hostsKnown && !sliced {
+          t.Fatal("no collected name is a slice of the source, so the row cannot tell a copy")
+        }
       }
     })
   }
+}
+
+// sharesText reports whether part begins within the bytes of text.
+func sharesText(text string, part string) bool {
+  start := uintptr(unsafe.Pointer(unsafe.StringData(text)))
+  at := uintptr(unsafe.Pointer(unsafe.StringData(part)))
+  return at >= start && at < start+uintptr(len(text))
 }
 
 func checkedMessages(checked rule.Rule, file *shimast.SourceFile) []string {
