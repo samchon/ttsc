@@ -120,10 +120,7 @@ func (p *configProofs) directories(dependencies []configDependencyFingerprint) [
       continue
     }
     listing := p.digest(configListingQuestion, *dependency)
-    if listing != "" && listing == dependency.Digest {
-      continue
-    }
-    if listing == "" || !p.entriesAreCurrent(configListedEntryQuestion, *dependency) {
+    if listing == "" || listing != dependency.Digest && !p.entriesAreCurrent(configListedEntryQuestion, *dependency) {
       dependency.IdentityStable = false
       continue
     }

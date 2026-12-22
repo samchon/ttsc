@@ -22,6 +22,8 @@ import (
 //  2. Compare a directory, create a probed name and publish the directory in the
 //     same check. Require it to lose its proof.
 //  3. Publish the directory twice around an unprobed name. Require one listing.
+//  4. Ask about inputs that cannot be read and were recorded without a digest.
+//     Require that none of them stands.
 //
 // @evidence contracts/testing.md#behavioral-verification Loads through the memo each package of a resident workspace check owns, and publishes through the comparison its observations use.
 // @evidence contracts/testing.md#independent-expectations An edit between two questions tells a shared answer from a second read. The load counts and the lost proof follow from the edits alone.
@@ -119,5 +121,23 @@ func TestWorkspacePackagesShareOneConfigProof(t *testing.T) {
   }
   if later := (&configProofs{}).directories(dependencies)[0]; later.Digest == before.Digest {
     t.Error("the next check took the listing of the last one")
+  }
+
+  // The names of a directory that is gone are as missing as they were in it.
+  gone := filepath.Join(root, "gone")
+  vanished := configDependencyFingerprint{
+    Path:           gone,
+    Kind:           configDependencyDir,
+    Entries:        map[string]string{"level.js": configEntryDigest(filepath.Join(gone, "level.js"))},
+    IdentityStable: true,
+  }
+  unread := configDependencyFingerprint{Path: gone, Kind: configDependencyFile, IdentityStable: true}
+  if listed.directories([]configDependencyFingerprint{vanished})[0].IdentityStable {
+    t.Error("a directory without a listing kept its proof")
+  }
+  for name, dependency := range map[string]configDependencyFingerprint{"directory": vanished, "file": unread} {
+    if listed.current([]configDependencyFingerprint{dependency}) {
+      t.Errorf("a %s that nobody could read stands by its empty record", name)
+    }
   }
 }
