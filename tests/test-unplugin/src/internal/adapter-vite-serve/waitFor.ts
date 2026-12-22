@@ -11,7 +11,7 @@ export async function waitFor(
     if (await predicate()) {
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 5));
   }
   assert.fail(`timed out waiting for ${what}`);
 }

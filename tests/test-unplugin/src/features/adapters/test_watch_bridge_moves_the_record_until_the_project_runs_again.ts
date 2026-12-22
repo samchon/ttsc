@@ -9,6 +9,8 @@ import { writeProjectRecordFile } from "../../../../../packages/unplugin/src/cor
 import { captureCompilerArguments } from "../../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
 import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
+import { createScriptedTimers } from "../../internal/createScriptedTimers";
 
 /**
  * Verifies the bridge moves a project's record at once when a registered
@@ -51,7 +53,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases
  *   Covers stale initial evidence, identical generation registration, a new stale generation, a current answer, pass debt for a signal owed at the pass's start, one heard before any settlement, one raised after a delivery and one raised after a cache answer, and a closed bridge with another outstanding record.
  * @evidence contracts/testing.md#execution-ownership
- *   test_watch_bridge_moves_the_record_until_the_project_runs_again calls openHostWatchBridge.register/begin/owes/close with quiet and emitting observation doubles and actual temporary records; this entry owns scheduled signal assertions and final closure of both bridges without a build host.
+ *   test_watch_bridge_moves_the_record_until_the_project_runs_again calls openHostWatchBridge.register/begin/owes/close with quiet and emitting observation doubles, scripted retry timers and actual temporary records; this entry owns scheduled signal assertions and final closure of both bridges without a build host.
  */
 export async function test_watch_bridge_moves_the_record_until_the_project_runs_again(): Promise<void> {
   const root = fs.realpathSync.native(
@@ -82,8 +84,7 @@ export async function test_watch_bridge_moves_the_record_until_the_project_runs_
   // The declaration does not exist, so a delivery that read it is stale.
   const stale = recorded(true);
   const current = recorded(false);
-  const wait = (milliseconds: number) =>
-    new Promise((resolve) => setTimeout(resolve, milliseconds));
+  const timers = createScriptedTimers();
   writeProjectRecordFile(record, {
     compilerArguments: captureCompilerArguments(resolveCompilerEnvironment()),
     inputs: {},
@@ -94,18 +95,20 @@ export async function test_watch_bridge_moves_the_record_until_the_project_runs_
   });
   const signal = () => readProjectRecordFile(record)?.signal;
 
-  const bridge = openHostWatchBridge(root, quiet);
+  const bridge = openHostWatchBridge(root, { ...quiet, later: timers.later });
   try {
     bridge.register(record, stale);
     assert.equal(signal(), 1, "a stale registration moves the record at once");
     assert.ok(bridge.owes(record));
     assert.ok(bridge.owes(), "and the bridge owes a signal");
-    await wait(20);
+    timers.advance(49);
     assert.equal(signal(), 1, "the second move waits");
-    await wait(150);
-    assert.equal(signal(), 2, "the second move lands");
-    await wait(250);
-    assert.equal(signal(), 3, "the signal repeats");
+    timers.advance(1);
+    assert.equal(signal(), 2, "the second move lands after 50 ms");
+    timers.advance(199);
+    assert.equal(signal(), 2, "the delay grew");
+    timers.advance(1);
+    assert.equal(signal(), 3, "the signal repeats after four times the delay");
 
     bridge.register(record, stale);
     assert.equal(
@@ -122,7 +125,7 @@ export async function test_watch_bridge_moves_the_record_until_the_project_runs_
     );
     bridge.register(record, current);
     assert.equal(bridge.owes(), false, "the current state answers the signal");
-    await wait(1_200);
+    timers.advance(3_600_000);
     assert.equal(
       signal(),
       4,
@@ -182,7 +185,7 @@ export async function test_watch_bridge_moves_the_record_until_the_project_runs_
     bridge.register(other, stale);
     const owed = fs.readFileSync(other, "utf8");
     await bridge.close();
-    await wait(400);
+    timers.advance(3_600_000);
     assert.equal(
       fs.readFileSync(other, "utf8"),
       owed,
@@ -220,9 +223,7 @@ export async function test_watch_bridge_moves_the_record_until_the_project_runs_
     const before = signal();
     edit();
     emit("change", flag);
-    const end = performance.now() + 3_000;
-    while (signal() === before && performance.now() < end) await wait(5);
-    assert.notEqual(signal(), before, "the observer heard the change");
+    await waitFor(() => signal() !== before, "the observer to hear the change");
   };
   try {
     fs.mkdirSync(path.dirname(flag), { recursive: true });

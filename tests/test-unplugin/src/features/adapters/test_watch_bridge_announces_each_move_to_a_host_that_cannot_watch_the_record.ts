@@ -9,6 +9,7 @@ import { writeProjectRecordFile } from "../../../../../packages/unplugin/src/cor
 import { captureCompilerArguments } from "../../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
 import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { createScriptedTimers } from "../../internal/createScriptedTimers";
 
 /**
  * Verifies the bridge tells a host of every record move it makes, and of no
@@ -28,7 +29,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Remove another record, register a stale delivery for it, and assert the move
  *    that cannot land is not announced.
  *
- * @evidence contracts/testing.md#behavioral-verification Opens the real bridge with quiet observation doubles and an announce collector over actual record files; asserts the announced paths against each record's signal as it moves.
+ * @evidence contracts/testing.md#behavioral-verification Opens the real bridge with quiet observation doubles, scripted retry timers and an announce collector over actual record files; asserts the announced paths against each record's signal as it moves.
  * @evidence contracts/testing.md#independent-expectations One announcement per landed move, with the absolute spelling the record was registered under, follows from Farm needing one update request per change it cannot observe.
  * @evidence contracts/testing.md#distinguishing-cases The first move, later moves on the retry schedule, the end of moves after an answering registration, and a move of a missing record that lands nowhere.
  * @evidence contracts/testing.md#execution-ownership A source unit that owns its temporary records and closes the bridge in finally; no build host runs.
@@ -70,11 +71,13 @@ export async function test_watch_bridge_announces_each_move_to_a_host_that_canno
   };
   const record = write(path.join(root, "tsconfig.json"));
   const signal = () => readProjectRecordFile(record)?.signal;
-  const wait = (milliseconds: number) =>
-    new Promise((resolve) => setTimeout(resolve, milliseconds));
+  const timers = createScriptedTimers();
   const announced: string[] = [];
-  const bridge = openHostWatchBridge(root, quiet, false, (moved) =>
-    announced.push(moved),
+  const bridge = openHostWatchBridge(
+    root,
+    { ...quiet, later: timers.later },
+    false,
+    (moved) => announced.push(moved),
   );
   try {
     // 1. The declaration does not exist, so a delivery that read it is stale.
@@ -83,11 +86,11 @@ export async function test_watch_bridge_announces_each_move_to_a_host_that_canno
     assert.deepEqual(announced, [path.resolve(record)], "and was announced");
 
     // 2. Every later move is announced as it lands, and an answer ends both.
-    await wait(200);
+    timers.advance(50);
     assert.equal(signal(), 2, "the second move landed");
     assert.equal(announced.length, 2, "and was announced");
     bridge.register(record, recorded(false));
-    await wait(1_000);
+    timers.advance(3_600_000);
     assert.equal(signal(), 2, "the answered record moves no more");
     assert.equal(announced.length, 2, "and nothing more is announced");
 
@@ -95,7 +98,7 @@ export async function test_watch_bridge_announces_each_move_to_a_host_that_canno
     const gone = write(path.join(root, "tsconfig.gone.json"));
     fs.rmSync(gone);
     bridge.register(gone, recorded(true));
-    await wait(100);
+    timers.advance(3_600_000);
     assert.equal(fs.existsSync(gone), false, "the bridge brought nothing back");
     assert.equal(announced.length, 2, "and announced no move for it");
   } finally {

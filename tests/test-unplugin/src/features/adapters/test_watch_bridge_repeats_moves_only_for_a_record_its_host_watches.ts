@@ -9,6 +9,8 @@ import { writeProjectRecordFile } from "../../../../../packages/unplugin/src/cor
 import { captureCompilerArguments } from "../../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
 import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
+import { createScriptedTimers } from "../../internal/createScriptedTimers";
 
 /**
  * Verifies a bridge moves a record on its growing schedule only while the
@@ -41,7 +43,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases
  *   Covers quiet current registrations, one shared input becoming present, watched versus unwatched schedules and an unwatched record becoming a watched dependency.
  * @evidence contracts/testing.md#execution-ownership
- *   test_watch_bridge_repeats_moves_only_for_a_record_its_host_watches calls openHostWatchBridge.register/compiled/owes, injects a shared declaration event and owns watched/unwatched signal traces; it closes in finally without a compiler process.
+ *   test_watch_bridge_repeats_moves_only_for_a_record_its_host_watches calls openHostWatchBridge.register/compiled/owes, injects a shared declaration event and scripted retry timers, and owns watched/unwatched signal traces; it closes in finally without a compiler process.
  */
 export async function test_watch_bridge_repeats_moves_only_for_a_record_its_host_watches(): Promise<void> {
   const root = fs.realpathSync.native(
@@ -89,10 +91,12 @@ export async function test_watch_bridge_repeats_moves_only_for_a_record_its_host
   });
   const [watched, unwatched] = records as [string, string];
   const signal = (file: string) => readProjectRecordFile(file)?.signal ?? 0;
-  const wait = (milliseconds: number) =>
-    new Promise((resolve) => setTimeout(resolve, milliseconds));
+  const timers = createScriptedTimers();
 
-  const bridge = openHostWatchBridge(root, operations);
+  const bridge = openHostWatchBridge(root, {
+    ...operations,
+    later: timers.later,
+  });
   try {
     bridge.register(watched, current());
     bridge.register(unwatched, current());
@@ -103,10 +107,15 @@ export async function test_watch_bridge_repeats_moves_only_for_a_record_its_host
     fs.mkdirSync(path.dirname(declaration), { recursive: true });
     fs.writeFileSync(declaration, "declare const value: 1;\n");
     for (const listener of listeners) listener("rename", declaration);
-    await wait(400);
-    assert.ok(
-      signal(watched) >= 3,
-      `the record the host watches moves on its schedule: ${signal(watched)}`,
+    await waitFor(
+      () => signal(watched) === 1 && signal(unwatched) === 1,
+      "the observer to hear the declaration",
+    );
+    timers.advance(250);
+    assert.equal(
+      signal(watched),
+      3,
+      "the record the host watches moves on its schedule",
     );
     assert.equal(
       signal(unwatched),
@@ -121,11 +130,8 @@ export async function test_watch_bridge_repeats_moves_only_for_a_record_its_host
       2,
       "a compile that comes to depend on it moves it again at once",
     );
-    await wait(150);
-    assert.ok(
-      signal(unwatched) >= 3,
-      `and on the schedule from then on: ${signal(unwatched)}`,
-    );
+    timers.advance(50);
+    assert.equal(signal(unwatched), 3, "and on the schedule from then on");
   } finally {
     await bridge.close();
   }

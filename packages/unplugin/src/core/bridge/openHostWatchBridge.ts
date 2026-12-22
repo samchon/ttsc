@@ -1,10 +1,10 @@
 import path from "node:path";
 
-import type { InputObserverOperations } from "../observer/InputObserverOperations";
 import { createInputObserver } from "../observer/createInputObserver";
 import { hostDeclaresPolling } from "../transform/tracker/hostDeclaresPolling";
 import type { TtscWatchInput } from "../transform/watch/TtscWatchInput";
 import type { HostWatchBridge } from "./HostWatchBridge";
+import type { HostWatchBridgeOperations } from "./HostWatchBridgeOperations";
 import { signalProjectRecordFile } from "./signalProjectRecordFile";
 
 /**
@@ -62,8 +62,9 @@ import { signalProjectRecordFile } from "./signalProjectRecordFile";
  * in that compile rather than after it.
  *
  * @param root The directory whose pinned scope observes the project.
- * @param operations Observer watch/poll/case capabilities, which do not replace
- *   native record writes or the filesystem used to recheck input conditions.
+ * @param operations Observer watch/poll/case capabilities and the retry timer,
+ *   which do not replace native record writes or the filesystem used to recheck
+ *   input conditions.
  * @param polling The current host's polling declaration, including its active
  *   watch-session option. Standalone callers retain the environment default.
  * @param announce Told the absolute record path after each move that landed,
@@ -130,7 +131,7 @@ import { signalProjectRecordFile } from "./signalProjectRecordFile";
  */
 export function openHostWatchBridge(
   root: string,
-  operations: Partial<InputObserverOperations> = {},
+  operations: Partial<HostWatchBridgeOperations> = {},
   polling: boolean = hostDeclaresPolling(process.env),
   announce?: (record: string) => void,
 ): HostWatchBridge {
@@ -165,14 +166,15 @@ export function openHostWatchBridge(
   let owedThrough: number | undefined;
   let settledIn: number | undefined;
   // The next move owed to each record, until it is registered again.
-  const pending = new Map<string, NodeJS.Timeout>();
+  const pending = new Map<string, { cancel(): void }>();
+  const later = operations.later ?? scheduleUnreferenced;
   // The records the host's last compile did not depend on, which its watcher
   // does not observe, reported by a host that reports it (`compiled`).
   const unwatched = new Set<string>();
   let requiredSignalRecord: string | undefined;
   const settle = (record: string): void => {
     owed.delete(record);
-    clearTimeout(pending.get(record));
+    pending.get(record)?.cancel();
     pending.delete(record);
   };
   const signal = (record: string): void => {
@@ -194,7 +196,7 @@ export function openHostWatchBridge(
     // for the signal still owed once the watcher observes the record.
     if (unwatched.has(record)) return;
     const moveAfter = (delay: number): void => {
-      const timer = setTimeout(() => {
+      const timer = later(() => {
         if (pending.get(record) !== timer) return;
         if (
           signalProjectRecordFile(
@@ -204,7 +206,7 @@ export function openHostWatchBridge(
         )
           announce?.(record);
         moveAfter(Math.min(delay * 4, MAX_TIMER_DELAY_MS));
-      }, delay).unref();
+      }, delay);
       pending.set(record, timer);
     };
     moveAfter(FIRST_SIGNAL_DELAY_MS);
@@ -234,7 +236,7 @@ export function openHostWatchBridge(
         if (!depends(record)) {
           // Observed still, and still owed, but moved no more on the schedule.
           unwatched.add(record);
-          clearTimeout(pending.get(record));
+          pending.get(record)?.cancel();
           pending.delete(record);
         } else if (unwatched.delete(record) && owed.has(record)) {
           signal(record);
@@ -310,3 +312,12 @@ const FIRST_SIGNAL_DELAY_MS = 50;
 
 /** The longest delay a Node timer takes as given, in milliseconds. */
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
+/** A Node timer that does not keep a finished host process alive. */
+function scheduleUnreferenced(
+  callback: () => void,
+  delay: number,
+): { cancel(): void } {
+  const timer = setTimeout(callback, delay).unref();
+  return { cancel: () => clearTimeout(timer) };
+}
