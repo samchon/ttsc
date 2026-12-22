@@ -287,8 +287,8 @@ export namespace PluginDescriptorEvaluationCache {
    * may not have been computed from. An evaluation input without both proofs
    * leaves nothing that could prove the entry later, so nothing is recorded,
    * and neither is an evaluation that observed a path it does not name as an
-   * input, a fingerprint declaration no proof can use, nor the answer
-   * of a descriptor lacking its explicit external-read declaration
+   * input, a fingerprint declaration no proof can use, nor the answer of a
+   * descriptor lacking its explicit external-read declaration
    * (`declaresHostInputReads`). Declaration completeness still depends on the
    * producer; this writer cannot detect omitted reads. The owning runtime must
    * explicitly finish its observations; a partial side channel cannot establish

@@ -93,10 +93,10 @@ export namespace CapabilityResolutionFormat {
    * a second consumer can reuse that entry for another capability, while still
    * paying its authority and freshness checks. The environment, runtime content
    * proof and any trusted-preload key part distinguish evaluation authorities
-   * even when project file content stays unchanged. Only ttsc's per-run channels
-   * and reporting switches (`runtimeBuildEnvironment.unkeyed`) stay out: they
-   * change no declaration, and a run's own directories would give every `ttsx`
-   * run an entry of its own.
+   * even when project file content stays unchanged. Only ttsc's per-run
+   * channels and reporting switches (`runtimeBuildEnvironment.unkeyed`) stay
+   * out: they change no declaration, and a run's own directories would give
+   * every `ttsx` run an entry of its own.
    *
    * @evidence contracts/common.md#principled-implementation SHA-256 over project/config identity, canonical descriptor environment, actual executable content/lexical/physical proof and the observed trusted-preload graph key part when NODE_OPTIONS is non-empty selects an authority-specific entry; untrusted preloads, `--import` or unproved runtime/storage return null rather than trusting restored metadata.
    * @evidence contracts/common.md#clear-and-simple-design Cache-root policy is delegated once and this function adds only the capability-entry key and layout.
