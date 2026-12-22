@@ -24,14 +24,15 @@ import { answerCommands } from "../../internal/answerCommands";
  * 2. Move each input of the list and one file that is none of them, and return
  *    to an earlier state.
  * 3. Fail the compiler, and add a file while it lists: neither answer is kept.
- * 4. Ask where an input cannot be named: the compiler answers every time.
- * 5. Prepare a solution twice through the launcher: the second, unchanged run
- *    starts nothing, and an ordinary project's config is parsed only by the
+ * 4. Ask where an input cannot be named: the compiler answers every time. A
+ *    package's config is asked once per state of its lookup.
+ * 5. Prepare a solution twice through the launcher, whose entry project extends a
+ *    package: the second, unchanged run starts nothing, and an ordinary project's config is parsed only by the
  *    config reader (samchon/ttsc#2456).
  *
  * @evidence contracts/testing.md#behavioral-verification The production expansion, record store and launcher preparation run over real files; the authored compiler lists what lies on disk and counts its commands.
  * @evidence contracts/testing.md#independent-expectations Every list and count is a literal of the edit made before it.
- * @evidence contracts/testing.md#distinguishing-cases Each input moves alone, an unrelated file moves beside them, and a failed, a raced, a linked, a package-based, a custom and a storeless question are separate rows.
+ * @evidence contracts/testing.md#distinguishing-cases Each input moves alone, an unrelated file moves beside them, and a failed, a raced, a linked, a custom and a storeless question are separate rows, as are an edited, a nearer, a retargeted and a conditional package.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary project with its cache. No process starts, and the inspector session ends in finally.
  */
 export async function test_project_root_lists_outlive_the_run_that_asked_for_them(): Promise<void> {
@@ -201,12 +202,48 @@ export async function test_project_root_lists_outlive_the_run_that_asked_for_the
     compiler.run(() => ProjectRootFiles.expand(config, undefined, {}));
     assert.equal(compiler.commands.length, turn, "no store");
   }
-  // The authored compiler reads the preset beside the config, ttsc reads it
-  // where Node finds the package.
+  // A package is looked up again before its list is trusted
+  // (samchon/ttsc#2602). The authored compiler reads the preset beside the
+  // config, ttsc reads it where the package lies.
+  const once = (name: string, file = config): void =>
+    assert.deepEqual(
+      [ask(undefined, file)[0], ask(undefined, file)[0]],
+      [1, 0],
+      name,
+    );
+  const nested = at("nested/tsconfig.json");
   write("preset/tsconfig.json", {});
+  write("nested/preset/tsconfig.json", {});
   write("node_modules/preset/tsconfig.json", {});
   write("tsconfig.lib.json", { ...lib, extends: "preset/tsconfig.json" });
-  always("a config from a package");
+  once("a config from a package");
+  write("node_modules/preset/tsconfig.json", {
+    compilerOptions: { strict: true },
+  });
+  once("an edited preset");
+  write("nested/src/one.ts", "export {};\n");
+  write("nested/tsconfig.json", {
+    extends: "preset/tsconfig.json",
+    include: ["src"],
+  });
+  once("a config below the package", nested);
+  write("nested/node_modules/preset/tsconfig.json", {});
+  once("a nearer package", nested);
+  write("linked/base.json", {});
+  write("tsconfig.lib.json", { ...lib, extends: "linked/base.json" });
+  for (const target of ["store/one", "store/two"]) {
+    write(`${target}/base.json`, {});
+    fs.rmSync(at("node_modules/linked"), { force: true });
+    fs.symlinkSync(at(target), at("node_modules/linked"), "junction");
+    once(`a package linked to ${target}`);
+  }
+  write("gated/base.json", {});
+  write("node_modules/gated/base.json", {});
+  write("node_modules/gated/package.json", {
+    exports: { "./base.json": { default: "./base.json" } },
+  });
+  write("tsconfig.lib.json", { ...lib, extends: "gated/base.json" });
+  always("a config behind a condition");
   // Below a linked directory, `..` leaves the link for the compiler and the
   // link's target for the config reader (samchon/ttsc#2557).
   write("store/lib/tsconfig.json", { include: ["../shared"] });
@@ -233,7 +270,9 @@ export async function test_project_root_lists_outlive_the_run_that_asked_for_the
   }
 
   // 5. The launcher selects the entry's project from the stored lists.
+  // The entry's project extends a package, whose build is stored all the same.
   fs.unlinkSync(at("src/loop"));
+  write("tsconfig.lib.json", { ...lib, extends: "preset/tsconfig.json" });
   write("other.ts", "export {};\n");
   write("tsconfig.other.json", { files: ["other.ts"] });
   write("tsconfig.json", {

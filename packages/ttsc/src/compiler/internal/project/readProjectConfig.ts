@@ -8,7 +8,6 @@ import { readJsoncFile } from "./readJsoncFile";
 import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
 import { resolveProjectIdentity } from "./resolveProjectIdentity";
 import { resolveTsconfigExtends } from "./resolveTsconfigExtends";
-import { tsconfigExtendsFileCandidates } from "./tsconfigExtendsFileCandidates";
 
 /**
  * Read and resolve the project config subset used by ttsc.
@@ -26,9 +25,12 @@ import { tsconfigExtendsFileCandidates } from "./tsconfigExtendsFileCandidates";
  * descriptor validation remains with the plugin loader.
  *
  * Config observations include selected lexical paths and missing candidates
- * that could change selection. Package/import-map `extends` uses Node's
- * resolver, whose complete search authority is not exposed here; such a chain
- * marks `configInputsComplete` false and cannot authorize persistent reuse.
+ * that could change selection. An `extends` that names a package adds each file
+ * its lookup asked when the compiler's own rule decided it. Where Node's
+ * resolver decided, or where a config reached through a linked directory makes
+ * the compiler search from another place, the chain marks
+ * `configInputsComplete` false and cannot authorize persistent reuse
+ * (samchon/ttsc#2602).
  * Completed ancestors are shared only within this read. Each incoming extends
  * edge still selects and observes its lexical candidates before reuse; config
  * bytes, canonical declaring directories and the final configDir are shared
@@ -45,7 +47,7 @@ import { tsconfigExtendsFileCandidates } from "./tsconfigExtendsFileCandidates";
  *   inputs.
  * @throws When selection, parsing or inheritance fails, including circular
  *   extends chains. Native read failures propagate from the shared reader.
- * @evidence contracts/common.md#principled-implementation Recursive left-to-right option merging retains each declaring directory and final configDir substitution; selected and missing config candidates are recorded, while module inheritance explicitly lacks complete freshness proof.
+ * @evidence contracts/common.md#principled-implementation Recursive left-to-right option merging retains each declaring directory and final configDir substitution; selected and missing config candidates are recorded, and a package lookup this reader cannot observe completely marks the whole read as unproven.
  * @evidence contracts/common.md#clear-and-simple-design Identity selection, extends resolution and JSONC parsing stay with their shared owners; one recursive merge returns options, plugin origins and config observations together. Separate active and completed collections distinguish circular dependencies from reusable ancestors.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing candidates are real selection premises, and incomplete Node module topology is marked unproved instead of imitated by a guessed package resolver or cache bypass.
  * @evidence contracts/common.md#meaningful-documentation Native JSDoc separates option inheritance, path anchors and observation limitations; native member comments and separated tags follow the documentation skill.
@@ -60,19 +62,38 @@ export function readProjectConfig(
   texts?: ParsedTexts,
 ): ITtscParsedProjectConfig {
   const configInputs = new Set<string>();
-  const onInput = (file: string): void => {
-    configInputs.add(path.resolve(file));
+  const packageInputs = new Map<string, "absent" | "scope" | "read">();
+  let proven = true;
+  let displaced = false;
+  const onInput = (
+    file: string,
+    kind?: "absent" | "scope" | "read",
+  ): void => {
+    const input = path.resolve(file);
+    if (kind === undefined) configInputs.add(input);
+    else if (packageInputs.get(input) !== "read") packageInputs.set(input, kind);
+  };
+  const chain: ConfigChain = {
+    select: (config, specifier) =>
+      resolveTsconfigExtends(config, specifier, onInput, () => {
+        proven = false;
+      }),
+    reach: (config, canonical) => {
+      onInput(config);
+      displaced ||= path.dirname(config) !== path.dirname(canonical);
+    },
   };
   const identity = resolveProjectIdentity(opts, onInput);
   const tsconfig = identity.physicalConfigPath;
   const root = identity.physicalProjectRoot;
+  chain.reach(identity.logicalConfigPath, tsconfig);
   const completed = new Map<string, CompletedConfig>();
   const compilerOptions = readResolvedCompilerOptions(
     tsconfig,
     new Set(),
     completed,
     path.dirname(tsconfig),
-    onInput,
+    chain,
     texts,
   );
   if (overlayTemplateOptions !== undefined) {
@@ -82,8 +103,13 @@ export function readProjectConfig(
     );
   }
   return {
-    configInputs: [...configInputs].sort(),
-    configInputsComplete: compilerOptions.configInputsComplete,
+    configInputs: [
+      ...new Set([...configInputs, ...packageInputs.keys()]),
+    ].sort(),
+    configInputsComplete: proven && !(displaced && packageInputs.size !== 0),
+    configPackageInputs: new Map(
+      [...packageInputs].filter(([file]) => !configInputs.has(file)),
+    ),
     configPaths: compilerOptions.configPaths,
     configFiles: new Map(
       [...completed].map(([file, { parsed }]) => [file, parsed]),
@@ -188,9 +214,6 @@ function resolveOverlayTemplateOptions(
  * projected into `ITtscParsedProjectConfig`.
  */
 type ResolvedCompilerOptions = {
-  /** Whether every supported config-resolution authority was observed. */
-  configInputsComplete: boolean;
-
   configPaths: string[];
   options: Record<string, unknown>;
 
@@ -207,6 +230,15 @@ type ResolvedCompilerOptions = {
 interface CompletedConfig {
   resolved: ResolvedCompilerOptions;
   parsed: Record<string, unknown>;
+}
+
+/** The observed steps of one read through its `extends` chain. */
+interface ConfigChain {
+  /** The file an `extends` value of `config` selects. */
+  select(config: string, specifier: string): string;
+
+  /** Note the spelling a config was reached by and its physical path. */
+  reach(config: string, canonical: string): void;
 }
 
 /**
@@ -246,11 +278,11 @@ function readResolvedCompilerOptions(
   seen: Set<string>,
   completed: Map<string, CompletedConfig>,
   configDir: string,
-  onInput?: (file: string) => void,
+  chain: ConfigChain,
   texts?: ParsedTexts,
 ): ResolvedCompilerOptions {
-  onInput?.(tsconfig);
   const canonical = resolvePhysicalProjectPath(tsconfig, "extended config");
+  chain.reach(tsconfig, canonical);
   if (seen.has(canonical)) {
     throw new Error(`ttsc: circular tsconfig extends detected: ${canonical}`);
   }
@@ -274,7 +306,7 @@ function readResolvedCompilerOptions(
       seen,
       completed,
       configDir,
-      onInput,
+      chain,
       texts,
     );
     const ownBaseDir = path.dirname(canonical);
@@ -302,7 +334,6 @@ function readResolvedCompilerOptions(
       ? ownPlugins.filter(isProjectPluginConfig)
       : base.plugins;
     const resolved: ResolvedCompilerOptions = {
-      configInputsComplete: base.configInputsComplete,
       configPaths: uniquePaths([...base.configPaths, canonical]),
       optionBaseDirs,
       options,
@@ -336,28 +367,20 @@ function resolveBaseCompilerOptions(
   seen: Set<string>,
   completed: Map<string, CompletedConfig>,
   configDir: string,
-  onInput?: (file: string) => void,
+  chain: ConfigChain,
   texts?: ParsedTexts,
 ): ResolvedCompilerOptions {
-  if (typeof extended === "string") {
-    const inherited = readResolvedCompilerOptions(
-      resolveTsconfigExtends(tsconfig, extended, onInput),
+  if (typeof extended === "string")
+    return readResolvedCompilerOptions(
+      chain.select(tsconfig, extended),
       seen,
       completed,
       configDir,
-      onInput,
+      chain,
       texts,
     );
-    return {
-      ...inherited,
-      configInputsComplete:
-        inherited.configInputsComplete &&
-        tsconfigExtendsFileCandidates(tsconfig, extended) !== undefined,
-    };
-  }
   if (!Array.isArray(extended)) {
     return {
-      configInputsComplete: true,
       configPaths: [],
       optionBaseDirs: {},
       options: {},
@@ -367,7 +390,6 @@ function resolveBaseCompilerOptions(
     };
   }
   let merged: ResolvedCompilerOptions = {
-    configInputsComplete: true,
     configPaths: [],
     optionBaseDirs: {},
     options: {},
@@ -380,18 +402,14 @@ function resolveBaseCompilerOptions(
       continue;
     }
     const current = readResolvedCompilerOptions(
-      resolveTsconfigExtends(tsconfig, specifier, onInput),
+      chain.select(tsconfig, specifier),
       seen,
       completed,
       configDir,
-      onInput,
+      chain,
       texts,
     );
     merged = {
-      configInputsComplete:
-        merged.configInputsComplete &&
-        current.configInputsComplete &&
-        tsconfigExtendsFileCandidates(tsconfig, specifier) !== undefined,
       configPaths: uniquePaths([...merged.configPaths, ...current.configPaths]),
       optionBaseDirs: {
         ...merged.optionBaseDirs,

@@ -188,8 +188,9 @@ export function loadProjectPlugins(options: {
   tsconfig?: string;
 }): {
   /**
-   * Whether config selection has complete observations. Module-based extends is
-   * unproved; descriptor/module proof is carried separately by host inputs.
+   * Whether config selection has complete observations. An extends that Node's
+   * resolver decided is unproved; descriptor/module proof is carried separately
+   * by host inputs.
    */
   discoveryInputsComplete: boolean;
 
@@ -1641,7 +1642,9 @@ function readProjectHostInputSnapshot(options: {
  * input spelling, taken from bytes that still hash as the accepted read did
  * (`DiscoveryManifestProjection`). None when discovery read no manifest, when
  * the project configuration also reads the manifest, whose reader is not
- * bounded by the discovery member set, or when the manifest moved since.
+ * bounded by the discovery member set, or when the manifest moved since. The
+ * package lookup of an `extends` reads only `name` and `exports` of the scope
+ * around the config, and discovery's set holds both.
  */
 function discoveryManifestProjection(
   manifest: string | undefined,
@@ -1652,9 +1655,10 @@ function discoveryManifestProjection(
   const hash = hashes[manifest];
   if (
     typeof hash !== "string" ||
-    [...project.configPaths, ...(project.configInputs ?? [])].some(
-      (file) => path.resolve(file) === manifest,
-    )
+    (project.configPackageInputs?.get(manifest) !== "scope" &&
+      [...project.configPaths, ...(project.configInputs ?? [])].some(
+        (file) => path.resolve(file) === manifest,
+      ))
   )
     return {};
   const projection = DiscoveryManifestProjection.observe(manifest, hash);

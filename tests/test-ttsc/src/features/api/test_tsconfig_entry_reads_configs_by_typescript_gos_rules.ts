@@ -26,13 +26,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    specifier missing its `.json`, and a bare preset package.
  * 3. Assert a missing base throws naming its first candidate, while its candidates
  *    are the file and the file with `.json`, and a module specifier has none.
- * 4. Resolve presets named with and without `.json`, by a scoped package, through
- *    Node's entry and through `exports`, and compare what each lookup asked.
+ * 4. Resolve presets by each form of the compiler's package rule and by the forms
+ *    only Node decides, and compare what each lookup asked and whether it is
+ *    proven (samchon/ttsc#2602).
  * 5. Assert the plugin-path predicate answers relative and bare spellings.
  *
  * @evidence contracts/testing.md#behavioral-verification Parses authored JSONC and resolves real relative, extensionless, linked and package-config fixtures; checks missing candidates and relative versus bare plugin spelling.
  * @evidence contracts/testing.md#independent-expectations Literal parsed data and authored config paths determine expectations; the preset package explicitly declares its tsconfig and missing paths are deliberately absent.
- * @evidence contracts/testing.md#distinguishing-cases BOM/comments/trailing commas, slash variants, extension omission, logical symlink spelling, package entry, missing extension candidates and relative/bare specifiers retain distinct checks; a directory beside and without a file, a preset field that is absent, empty, exact, without `.json` or a directory, and a manifest hidden by `exports` separate the preset rule from Node's entry.
+ * @evidence contracts/testing.md#distinguishing-cases BOM/comments/trailing commas, slash variants, extension omission, logical symlink spelling, package entry, missing extension candidates and relative/bare specifiers retain distinct checks; a directory beside and without a file, a preset field that is absent, empty, without `.json`, a directory or missing, exports by name, by pattern and by condition, a subdirectory, typesVersions, a file beside the package, a self-reference and a nearer empty directory separate the compiler's rule from Node's entry.
  * @evidence contracts/testing.md#execution-ownership A unit test calling parseJsonc, resolveTsconfigExtends, tsconfigExtendsFileCandidates and isRelativePluginSpecifier directly over small config files, a junction and a fake node_modules preset in a private temp directory; no compiler process or ttsc host.
  */
 export const test_tsconfig_entry_reads_configs_by_typescript_gos_rules =
@@ -143,6 +144,31 @@ export const test_tsconfig_entry_reads_configs_by_typescript_gos_rules =
       "@scope/preset/package.json":
         '{"name":"@scope/preset","tsconfig":".\\\\configs\\\\base.json"}',
       "@scope/preset/configs/base.json": "{}",
+      "@tsconfig/node20/package.json": '{"name":"@tsconfig/node20"}',
+      "@tsconfig/node20/tsconfig.json": "{}",
+      "index/package.json": '{"name":"index","main":"entry.json"}',
+      "index/entry.json": "{}",
+      "index/tsconfig.json": "{}",
+      "lost/package.json": '{"name":"lost","tsconfig":"./none.json"}',
+      "lost/tsconfig.json": "{}",
+      "void/package.json": '{"name":"void","tsconfig":"./configs"}',
+      "open/folder/tsconfig.json": "{}",
+      "mapped/package.json":
+        '{"name":"mapped","exports":{"./*":"./presets/*.json","./deep/*":"./deep/*"}}',
+      "mapped/presets/strict.json": "{}",
+      "mapped/deep/one.json": "{}",
+      "gated/package.json":
+        '{"name":"gated","exports":{".":{"require":"./root.json"}}}',
+      "gated/root.json": "{}",
+      "versions/package.json":
+        '{"name":"versions","main":"entry.json","typesVersions":{}}',
+      "versions/entry.json": "{}",
+      "versions/tsconfig.json": "{}",
+      "beside.json": "{}",
+      "beside/tsconfig.json": "{}",
+      "self/base.json": "{}",
+      "../package.json": '{"name":"self","exports":{"./*":"./*"}}',
+      "../deep/tsconfig.json": "{}",
       "plain/package.json": '{"name":"plain","main":"entry.json"}',
       "plain/entry.json": "{}",
       "blank/package.json":
@@ -156,40 +182,132 @@ export const test_tsconfig_entry_reads_configs_by_typescript_gos_rules =
       "gone/configs/tsconfig.json": "{}",
     });
     const modules = path.join(root, "node_modules");
-    for (const [specifier, selected, ...before] of [
+    const scope = path.join(root, "package.json");
+    for (const [proven, specifier, selected, ...before] of [
+      // The compiler's rule, by files alone.
+      [true, "stem", "stem/configs/base.json", "stem.json", "stem/package.json"],
+      // A name without `.json` never means the file without it.
+      [true, "exact", "exact/settings.json", "exact.json", "exact/package.json"],
       [
-        "stem",
-        "stem/configs/base.json",
-        "stem/package.json",
-        "stem/configs/base",
-      ],
-      ["exact", "exact/settings", "exact/package.json"],
-      [
+        true,
         "@scope/preset",
         "@scope/preset/configs/base.json",
+        "@scope/preset.json",
         "@scope/preset/package.json",
       ],
-      // Without a named preset, Node's own entry is the config.
-      ["plain", "plain/entry.json", "plain/package.json"],
-      ["blank", "blank/entry.json", "blank/package.json"],
-      // A package that does not export its manifest declares no preset.
-      ["sealed", "sealed/root.json"],
-      ["sealed/strict", "sealed/strict.json"],
-      ["@scope\\preset\\configs\\base.json", "@scope/preset/configs/base.json"],
+      [
+        true,
+        "@scope\\preset\\configs\\base.json",
+        "@scope/preset/configs/base.json",
+        "@scope/preset/configs/base.json/package.json",
+        "@scope/preset/package.json",
+      ],
+      [
+        true,
+        "gone",
+        "gone/configs/tsconfig.json",
+        "gone.json",
+        "gone/package.json",
+        "gone/configs.json",
+      ],
+      [
+        true,
+        "lost",
+        "lost/tsconfig.json",
+        "lost.json",
+        "lost/package.json",
+        "lost/none.json",
+        "lost/none.json.json",
+        "lost/none.json/tsconfig.json",
+      ],
+      [
+        true,
+        "@tsconfig/node20",
+        "@tsconfig/node20/tsconfig.json",
+        "@tsconfig/node20.json",
+        "@tsconfig/node20/package.json",
+      ],
+      // An entry point is no config while a `tsconfig.json` lies there.
+      [true, "index", "index/tsconfig.json", "index.json", "index/package.json"],
+      [
+        true,
+        "open/folder",
+        "open/folder/tsconfig.json",
+        "open/folder/package.json",
+        "open/package.json",
+        "open/folder.json",
+      ],
+      // `exports` hides the field, and the longest pattern wins.
+      [true, "sealed", "sealed/root.json", "sealed.json", "sealed/package.json"],
+      [
+        true,
+        "mapped/strict",
+        "mapped/presets/strict.json",
+        "mapped/strict/package.json",
+        "mapped/package.json",
+      ],
+      [
+        true,
+        "mapped/deep/one.json",
+        "mapped/deep/one.json",
+        "mapped/deep/one.json/package.json",
+        "mapped/package.json",
+      ],
+      // What only Node can decide, reported as unproven.
+      [false, "plain", "plain/entry.json", "plain/package.json"],
+      [false, "blank", "blank/entry.json", "blank/package.json"],
+      [false, "versions", "versions/entry.json", "versions/package.json"],
+      [false, "sealed/strict", "sealed/strict.json"],
+      [false, "gated", "gated/root.json"],
+      [false, "beside", "beside.json"],
+      [false, "self/base.json", "../base.json"],
     ] as const) {
+      let unproven = 0;
       assert.equal(
-        resolveTsconfigExtends(tsconfig, specifier, (file) => asked.push(file)),
+        resolveTsconfigExtends(
+          tsconfig,
+          specifier,
+          (file) => asked.push(file),
+          () => unproven++,
+        ),
         path.join(modules, selected),
         specifier,
       );
+      assert.equal(unproven, proven ? 0 : 1, specifier);
       assert.deepEqual(
-        asked.splice(0),
+        asked
+          .splice(0)
+          .filter((file) => file.startsWith(root + path.sep) && file !== scope),
         [...before, selected].map((file) => path.join(modules, file)),
         `${specifier}: what was asked`,
       );
     }
-    assert.throws(() => resolveTsconfigExtends(tsconfig, "gone"), {
-      message: `ttsc: extended tsconfig not found: ${path.join(modules, "gone", "configs")}`,
+    // Each nearer place that could take the name is an input, as is the
+    // package around the config.
+    const kinds: [string, string | undefined][] = [];
+    resolveTsconfigExtends(
+      path.join(root, "deep", "tsconfig.json"),
+      "stem",
+      (file, kind) => kinds.push([file, kind]),
+    );
+    assert.deepEqual(
+      kinds.map(([file, kind]) => [
+        path.relative(root, file).replaceAll(path.sep, "/"),
+        kind,
+      ]),
+      [
+        ["deep/package.json", "absent"],
+        ["package.json", "scope"],
+        ["deep/node_modules/stem.json", "absent"],
+        ["deep/node_modules/stem/package.json", "absent"],
+        ["deep/node_modules/stem/tsconfig.json", "absent"],
+        ["node_modules/stem.json", "absent"],
+        ["node_modules/stem/package.json", "read"],
+        ["node_modules/stem/configs/base.json", "read"],
+      ],
+    );
+    assert.throws(() => resolveTsconfigExtends(tsconfig, "void"), {
+      message: `ttsc: extended tsconfig not found: ${path.join(modules, "void", "configs")}`,
     });
     assert.throws(
       () => resolveTsconfigExtends(tsconfig, "absent"),
