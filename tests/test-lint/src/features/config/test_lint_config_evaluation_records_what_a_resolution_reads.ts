@@ -77,6 +77,12 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
         edit(scope, "workspace/shared/package.json", manifest("alt")),
         edit(scope, "workspace/shared/cfg/rules.cjs", exported("elsewhere")),
         edit(scope, "workspace/shared/node_modules/dep/index.js", "// v2\n"),
+        edit(
+          scope,
+          "workspace/shared/node_modules/dep/package.json",
+          '{"name":"dep","main":"other.js"}',
+        ),
+        edit(scope, "workspace/shared/self.cjs", "module.exports = 2;\n"),
         create(scope, "workspace/shared/index.js"),
         create(scope, "workspace/shared/cfg/rules.ts"),
       ],

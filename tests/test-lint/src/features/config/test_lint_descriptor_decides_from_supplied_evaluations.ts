@@ -252,7 +252,7 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
     [
       "one Go name twice",
       plugins("a-b", "a_b"),
-      /"a-b", "a_b" all normalize to "a_b"/,
+      /contributor namespaces collide after Go normalization: "a-b", "a_b" all normalize to "a_b"/,
     ],
     ["a relative base", request([config, "base.ts"], "base.ts"), malformedBase],
     ["a base without a chain", request(undefined), malformedBase],
