@@ -64,7 +64,7 @@ func Build(cwd, tsconfigPath string) ([]byte, int, error) {
     Output:      output,
   }
   for _, d := range diags {
-    result.Diagnostics = append(result.Diagnostics, toAPIDiagnostic(d))
+    result.Diagnostics = append(result.Diagnostics, NewCompileDiagnostic(d))
   }
   data, err := json.Marshal(result)
   if err != nil {
@@ -104,7 +104,7 @@ func Check(cwd, tsconfigPath string) ([]byte, int, error) {
     Output:      map[string]string{},
   }
   for _, d := range diags {
-    result.Diagnostics = append(result.Diagnostics, toAPIDiagnostic(d))
+    result.Diagnostics = append(result.Diagnostics, NewCompileDiagnostic(d))
   }
   data, err := json.Marshal(result)
   if err != nil {
@@ -152,7 +152,7 @@ func Transform(cwd, tsconfigPath string) ([]byte, int, error) {
     TypeScript:  typescript,
   }
   for _, d := range diags {
-    result.Diagnostics = append(result.Diagnostics, toAPIDiagnostic(d))
+    result.Diagnostics = append(result.Diagnostics, NewCompileDiagnostic(d))
   }
   data, err := json.Marshal(result)
   if err != nil {
@@ -165,10 +165,22 @@ func Transform(cwd, tsconfigPath string) ([]byte, int, error) {
   return data, code, nil
 }
 
-// toAPIDiagnostic converts a driver.Diagnostic into the JSON-serialisable
+// NewCompileDiagnostic converts a driver.Diagnostic into the JSON-serialisable
 // CompileDiagnostic. File paths are normalised to forward slashes so the JS
 // host can compare them against its own MemFS paths.
-func toAPIDiagnostic(diag driver.Diagnostic) CompileDiagnostic {
+//
+// A host.Plugin that loads its own Program uses it to report compiler findings
+// in the shape Build and Check return.
+//
+// @evidence contracts/common.md#principled-implementation Every compiler field of the driver diagnostic maps to one wire field, with an absent file as nil and every severity but a warning as an error.
+// @evidence contracts/common.md#clear-and-simple-design Build, Check, Transform, the snapshot verbs and plugins share this projection instead of repeating the category and path rules.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Coordinates pass through as the driver reported them, without a guess for a diagnostic that has none.
+// @evidence contracts/common.md#meaningful-documentation The comment states the path form and why a plugin calls this function.
+// @evidence contracts/portability.md#os-neutral-implementation filepath.ToSlash changes only the separator of the native path; its case and volume stay as the driver resolved them.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources NewCompileDiagnostic returns a value to the caller and retains nothing.
+// @evidenceExclude contracts/performance.md#efficient-algorithms NewCompileDiagnostic copies a fixed set of fields and chooses no algorithm.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work NewCompileDiagnostic copies a fixed set of fields, which is no shared computation.
+func NewCompileDiagnostic(diag driver.Diagnostic) CompileDiagnostic {
   var file *string
   if diag.File != "" {
     value := filepath.ToSlash(diag.File)

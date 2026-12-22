@@ -9,7 +9,14 @@ import type { IMemFSHost } from "@ttsc/wasm";
  * @evidence contracts/common.md#meaningful-documentation Members explain host identity, transform module and forwarded virtual work directory, with documentation-skill paragraphs and spacing.
  */
 export interface ITypiaPluginConfig {
-  /** Plugin id registered with `host.Expose` (default: `"typia"`). */
+  /**
+   * Plugin id registered with `host.Expose` (default: `"typia"`).
+   *
+   * Its `transform` command prints `{ typescript, diagnostics }` as JSON:
+   * rewritten text by file path, and findings placed on the authored text. A
+   * plugin that omits `diagnostics` stays correct, but each compile then loads
+   * the project once more to check the authored text.
+   */
   name?: string;
 
   /**

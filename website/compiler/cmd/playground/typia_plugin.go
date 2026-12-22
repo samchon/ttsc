@@ -31,6 +31,7 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimprinter "github.com/microsoft/typescript-go/shim/printer"
+  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -74,15 +75,56 @@ func (typiaPlugin) Run(invocation *host.PluginInvocation) int {
 // typiaTransformDiag mirrors `cmd/ttsc-typia/build.go::typiaTransformDiagnostic`
 // for the playground. We can't import the upstream type because it lives in
 // `package main`.
+//
+// Start and Length are the byte span of the reported node without its leading
+// trivia. Line and Column are 1-based; Column counts bytes.
 type typiaTransformDiag struct {
   File    string
+  Start   *int
+  Length  *int
   Line    int
   Column  int
   Code    string
   Message string
 }
 
+// newTypiaTransformDiag keeps what typia reported: file, span, code and message.
+// typia measures a node from its full start, which includes the whitespace and
+// comments before it, so the span moves to the node's first token.
+func newTypiaTransformDiag(diag *nativecontext.ITypiaDiagnostic) typiaTransformDiag {
+  out := typiaTransformDiag{Code: "typia", Message: "typia transform error"}
+  if diag == nil {
+    return out
+  }
+  if diag.Code != "" {
+    out.Code = diag.Code
+  }
+  if diag.Message != "" {
+    out.Message = diag.Message
+  }
+  if diag.File == nil {
+    return out
+  }
+  out.File = filepath.ToSlash(string(diag.File.FileName()))
+  if diag.Start == nil || *diag.Start < 0 {
+    return out
+  }
+  start := shimscanner.SkipTrivia(diag.File.Text(), *diag.Start)
+  out.Start = &start
+  if diag.Length != nil {
+    length := max(0, *diag.Start+*diag.Length-start)
+    out.Length = &length
+  }
+  line, column := shimscanner.GetECMALineAndByteOffsetOfPosition(diag.File, start)
+  out.Line = line + 1
+  out.Column = column + 1
+  return out
+}
+
 func (d typiaTransformDiag) String(cwd string) string {
+  if d.File == "" {
+    return fmt.Sprintf("error TS(%s): %s", d.Code, d.Message)
+  }
   file := d.File
   if rel, err := filepath.Rel(cwd, file); err == nil {
     file = rel
@@ -109,8 +151,8 @@ func buildTypiaTransform(prog *driver.Program, cwd, tsconfigPath string) (driver
   pluginOptions := readTypiaPluginOptions(cwd, tsconfigPath)
   transformOptions := pluginOptions.TransformOptions()
   extras := nativecontext.ITypiaContext_Extras{
-    AddDiagnostic: func(_ *nativecontext.ITypiaDiagnostic) int {
-      *diags = append(*diags, typiaTransformDiag{Message: "typia transform error"})
+    AddDiagnostic: func(diag *nativecontext.ITypiaDiagnostic) int {
+      *diags = append(*diags, newTypiaTransformDiag(diag))
       return len(*diags)
     },
   }
@@ -277,9 +319,24 @@ func runTypiaTransform(args []string, stdout, stderr io.Writer) int {
   return writeSingleOutput(text, *out, stdout, stderr)
 }
 
+// typiaCompilerDiag is a CompileDiagnostic whose code keeps its producer's form.
+// A compiler code is a number and a typia code names the operation that failed.
+// The outer Code field replaces the embedded one in the JSON object.
+type typiaCompilerDiag struct {
+  host.CompileDiagnostic
+  Code any `json:"code"`
+}
+
 // runTypiaTransformProject walks every project source file and writes a JSON
 // envelope keyed by cwd-relative path. Same shape the standalone `ttsc-typia`
 // binary returns so the playground UI can consume either source.
+//
+// `diagnostics` holds the compiler's findings on the authored text and then
+// typia's own. The caller builds the rewritten text, whose positions differ, so
+// this Program is the only one that can place a finding on the user's source.
+// The list is present even when it is empty: its absence tells the caller that a
+// transform did not check the source. Only typia's findings fail the command,
+// because a type error does not stop the rewrite.
 func runTypiaTransformProject(
   prog *driver.Program,
   cwd string,
@@ -288,19 +345,19 @@ func runTypiaTransformProject(
   stdout io.Writer,
   stderr io.Writer,
 ) int {
-  type compilerDiag struct {
-    File        *string `json:"file"`
-    Category    string  `json:"category"`
-    Code        string  `json:"code"`
-    Line        int     `json:"line,omitempty"`
-    Character   int     `json:"character,omitempty"`
-    MessageText string  `json:"messageText"`
-  }
   type out struct {
-    Diagnostics []compilerDiag    `json:"diagnostics,omitempty"`
-    TypeScript  map[string]string `json:"typescript"`
+    Diagnostics []typiaCompilerDiag `json:"diagnostics"`
+    TypeScript  map[string]string   `json:"typescript"`
   }
-  res := out{TypeScript: map[string]string{}}
+  res := out{Diagnostics: []typiaCompilerDiag{}, TypeScript: map[string]string{}}
+  // Check before the rewrite so the checker sees the parsed trees alone.
+  for _, diag := range prog.Diagnostics() {
+    found := host.NewCompileDiagnostic(diag)
+    res.Diagnostics = append(res.Diagnostics, typiaCompilerDiag{
+      CompileDiagnostic: found,
+      Code:              found.Code,
+    })
+  }
   for _, sf := range prog.SourceFiles() {
     if sf.IsDeclarationFile {
       continue
@@ -312,25 +369,28 @@ func runTypiaTransformProject(
     res.TypeScript[key] = transformFileToTypeScript(prog, typiaTransform, sf)
   }
   for _, diag := range *transformDiags {
-    var fp *string
+    var file *string
     if diag.File != "" {
-      normalized := filepath.ToSlash(diag.File)
-      fp = &normalized
+      file = &diag.File
     }
-    res.Diagnostics = append(res.Diagnostics, compilerDiag{
-      File:        fp,
-      Category:    "error",
-      Code:        diag.Code,
-      Line:        diag.Line,
-      Character:   diag.Column,
-      MessageText: diag.Message,
+    res.Diagnostics = append(res.Diagnostics, typiaCompilerDiag{
+      CompileDiagnostic: host.CompileDiagnostic{
+        File:        file,
+        Category:    "error",
+        Start:       diag.Start,
+        Length:      diag.Length,
+        Line:        diag.Line,
+        Character:   diag.Column,
+        MessageText: diag.Message,
+      },
+      Code: diag.Code,
     })
   }
   if err := json.NewEncoder(stdout).Encode(res); err != nil {
     fmt.Fprintf(stderr, "typia transform: encode output: %v\n", err)
     return 3
   }
-  if len(res.Diagnostics) > 0 {
+  if len(*transformDiags) > 0 {
     return 3
   }
   return 0

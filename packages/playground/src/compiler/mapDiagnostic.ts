@@ -1,6 +1,7 @@
-import type { ITtscCompileResult } from "@ttsc/wasm";
+import type { ITtscDiagnostic } from "@ttsc/wasm";
 
 import type { ICompilerService } from "../structures/ICompilerService";
+import { isSameVirtualPath } from "./internal/isSameVirtualPath";
 import { lineColumnOf } from "./lineColumnOf";
 
 /**
@@ -9,15 +10,41 @@ import { lineColumnOf } from "./lineColumnOf";
  * Native positions and spans count UTF-8 bytes; the editor counts UTF-16 units.
  * Source text converts that boundary, including optional coordinates.
  *
- * @evidence contracts/common.md#principled-implementation Native byte offsets and spans are converted against the same source into UTF-16 editor coordinates; optional line/byte-column metadata supplies the start only when the absolute offset is absent.
+ * `file` is the absolute virtual path that holds `source`. A diagnostic of
+ * another file has no position in `source`, so it is placed at the start and its
+ * message begins with the real location. Without `file`, every diagnostic is
+ * taken as one of `source`.
+ *
+ * @evidence contracts/common.md#principled-implementation Native byte offsets and spans are converted against the same source into UTF-16 editor coordinates; optional line/byte-column metadata supplies the start only when the absolute offset is absent. Coordinates of another file are reported as text because they mean nothing in this source.
  * @evidence contracts/common.md#clear-and-simple-design A single mapping keeps WASM diagnostic fields and UI conventions separate from rendering.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Fallback is based on omitted producer metadata, not special casing a diagnostic code or source fixture.
- * @evidence contracts/common.md#meaningful-documentation Native prose explains producer-to-UI conversion and fallback purpose, following documentation-skill paragraph separation.
+ * @evidence contracts/common.md#meaningful-documentation Native prose explains producer-to-UI conversion, the foreign-file rule and fallback purpose, following documentation-skill paragraph separation.
  */
 export function mapDiagnostic(
-  diag: NonNullable<ITtscCompileResult["diagnostics"]>[number],
+  diag: Omit<ITtscDiagnostic, "code"> & { code: number | string },
   source: string,
+  file?: string,
 ): ICompilerService.IDiagnostic {
+  const severity = diag.category === "warning" ? "warning" : "error";
+  const code =
+    typeof diag.code === "number" ? `TS${diag.code}` : String(diag.code);
+  if (
+    file !== undefined &&
+    diag.file &&
+    isSameVirtualPath(diag.file, file) === false
+  ) {
+    const location = [diag.file, diag.line, diag.character]
+      .filter((part) => part !== undefined)
+      .join(":");
+    return {
+      line: 1,
+      column: 1,
+      length: 1,
+      severity,
+      message: `${location} - ${diag.messageText}`,
+      code,
+    };
+  }
   const start =
     typeof diag.start === "number" &&
     Number.isFinite(diag.start) &&
@@ -34,9 +61,9 @@ export function mapDiagnostic(
     line: location.line,
     column: location.column,
     length: Math.max(1, end - start),
-    severity: diag.category === "warning" ? "warning" : "error",
+    severity,
     message: diag.messageText,
-    code: typeof diag.code === "number" ? `TS${diag.code}` : String(diag.code),
+    code,
   };
 }
 

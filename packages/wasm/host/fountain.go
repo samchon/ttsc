@@ -432,7 +432,7 @@ func jsGetDiagnostics(this js.Value, args []js.Value) any {
     diags := entry.prog.Diagnostics()
     out := make([]CompileDiagnostic, 0, len(diags))
     for _, d := range diags {
-      api := toAPIDiagnostic(d)
+      api := NewCompileDiagnostic(d)
       if filter != "" {
         if api.File == nil {
           continue

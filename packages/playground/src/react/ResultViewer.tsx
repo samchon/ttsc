@@ -3,6 +3,8 @@
 import Editor from "@monaco-editor/react";
 import { useEffect, useRef, useState } from "react";
 
+import { copyToClipboard } from "./internal/copyToClipboard";
+
 interface ResultViewerProps {
   language: "typescript" | "javascript" | "json";
   value: string;
@@ -38,21 +40,15 @@ export function ResultViewer({ language, value }: ResultViewerProps) {
     setCopyFailed(false);
     if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
     copiedTimer.current = null;
-    void Promise.resolve()
-      .then(() => navigator.clipboard.writeText(value))
-      .then(
-        () => {
-          if (copyEpoch.current !== epoch) return;
-          setCopied(true);
-          copiedTimer.current = window.setTimeout(() => {
-            setCopied(false);
-            copiedTimer.current = null;
-          }, 1500);
-        },
-        () => {
-          if (copyEpoch.current === epoch) setCopyFailed(true);
-        },
-      );
+    void copyToClipboard(value, navigator.clipboard).then((accepted) => {
+      if (copyEpoch.current !== epoch) return;
+      if (!accepted) return setCopyFailed(true);
+      setCopied(true);
+      copiedTimer.current = window.setTimeout(() => {
+        setCopied(false);
+        copiedTimer.current = null;
+      }, 1500);
+    });
   };
 
   return (

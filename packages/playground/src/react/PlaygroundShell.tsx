@@ -31,17 +31,17 @@ import {
   PlaygroundCompilerLifecycle,
 } from "./internal/PlaygroundCompilerLifecycle";
 import { PlaygroundExecutionLifecycle } from "./internal/PlaygroundExecutionLifecycle";
+import { copyToClipboard } from "./internal/copyToClipboard";
+import { describeBundleFailure } from "./internal/describeBundleFailure";
+import { fillTransformOptions } from "./internal/fillTransformOptions";
 import { recoverTerminalCompilerWorker } from "./internal/recoverTerminalCompilerWorker";
-
-const DEFAULT_OPTIONS: ITransformOptions = {
-  typia: true,
-  lint: true,
-};
 
 const DEPENDENCY_INSTALL_QUIET_MS = 900;
 const SHARE_URL_WARN_BYTES = 2000;
 
 type Tab = "javascript" | "lint";
+
+type ShareLabel = "Share" | "Copied ✓" | "Copy failed";
 
 /**
  * Coordinate the compiler Worker, dependency graph, controlled editors and
@@ -62,7 +62,7 @@ export function PlaygroundShell({
   examples = [],
   exampleGroupLabels,
   optionToggles = DEFAULT_OPTION_TOGGLES,
-  defaultOptions = DEFAULT_OPTIONS,
+  defaultOptions,
   staticEditorLibs,
   preinstalledPackages = BUILT_IN_PLAYGROUND_PACKAGES,
   executeBundle,
@@ -77,14 +77,16 @@ export function PlaygroundShell({
 
   const [source, setSource] = useState<string>(defaultScript);
   const [target, setTarget] = useState<Tab>("javascript");
-  const [options, setOptions] = useState<ITransformOptions>(defaultOptions);
+  const [options, setOptions] = useState<ITransformOptions>(() =>
+    fillTransformOptions(defaultOptions),
+  );
   const [result, setResult] = useState<ICompilerService.IResult | null>(null);
   const [lintDiagnostics, setLintDiagnostics] = useState<
     ICompilerService.IDiagnostic[]
   >([]);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [running, setRunning] = useState(false);
-  const [shareToast, setShareToast] = useState(false);
+  const [shareLabel, setShareLabel] = useState<ShareLabel>("Share");
   const [consoleMessages, setConsoleMessages] = useState<IConsoleMessage[]>([]);
   const [executing, setExecuting] = useState(false);
   const [bootError, setBootError] = useState<unknown>(null);
@@ -103,7 +105,8 @@ export function PlaygroundShell({
     string[]
   >([]);
   const debounce = useRef<number | null>(null);
-  const shareToastTimer = useRef<number | null>(null);
+  const shareEpoch = useRef(0);
+  const shareLabelTimer = useRef<number | null>(null);
   const dependencyProgressTimer = useRef<number | null>(null);
   const dependencyAbort = useRef<AbortController | null>(null);
   const compilerLifecycle = useRef(new PlaygroundCompilerLifecycle());
@@ -537,15 +540,19 @@ export function PlaygroundShell({
     const url = new URL(window.location.href);
     url.searchParams.set("script", compressToEncodedURIComponent(source));
     const urlString = url.toString();
-    void navigator.clipboard.writeText(urlString);
+    // The address bar carries the link even when the clipboard refuses it.
     window.history.replaceState(null, "", urlString);
-    setShareToast(true);
-    if (shareToastTimer.current !== null)
-      window.clearTimeout(shareToastTimer.current);
-    shareToastTimer.current = window.setTimeout(() => {
-      setShareToast(false);
-      shareToastTimer.current = null;
-    }, 1800);
+    const epoch = ++shareEpoch.current;
+    void copyToClipboard(urlString, navigator.clipboard).then((accepted) => {
+      if (shareEpoch.current !== epoch) return;
+      setShareLabel(accepted ? "Copied ✓" : "Copy failed");
+      if (shareLabelTimer.current !== null)
+        window.clearTimeout(shareLabelTimer.current);
+      shareLabelTimer.current = window.setTimeout(() => {
+        setShareLabel("Share");
+        shareLabelTimer.current = null;
+      }, 1800);
+    });
     if (urlString.length > SHARE_URL_WARN_BYTES) {
       setShareWarn(
         `Share URL is ${urlString.length} bytes — some browsers truncate URLs past ~2KB. Consider sharing as a Gist instead.`,
@@ -557,8 +564,9 @@ export function PlaygroundShell({
 
   useEffect(
     () => () => {
-      if (shareToastTimer.current !== null)
-        window.clearTimeout(shareToastTimer.current);
+      ++shareEpoch.current;
+      if (shareLabelTimer.current !== null)
+        window.clearTimeout(shareLabelTimer.current);
       if (dependencyProgressTimer.current !== null)
         window.clearTimeout(dependencyProgressTimer.current);
       dependencyAbort.current?.abort(createAbortError("playground unmounted"));
@@ -627,15 +635,15 @@ export function PlaygroundShell({
         options,
       });
       if (!attempt.isCurrent() || !generation.isCurrent()) return;
-      if (compiled.type === "error") {
-        if (await recoverTerminalWorker(compiled.value, generation)) return;
-        const message =
-          typeof compiled.value === "string"
-            ? compiled.value
-            : ((compiled.value as { message?: string })?.message ??
-              "Bundle failed");
-        setBundleError(message);
-        push("error", [compiled.value]);
+      if (
+        compiled.type === "error" &&
+        (await recoverTerminalWorker(compiled.value, generation))
+      )
+        return;
+      const failure = describeBundleFailure(compiled);
+      if (failure !== null) {
+        setBundleError(failure);
+        push("error", [compiled.type === "error" ? compiled.value : failure]);
         return;
       }
       const code = compiled.value as string;
@@ -840,8 +848,9 @@ export function PlaygroundShell({
           <button
             onClick={onShare}
             className="rounded-md bg-[#3178c6] px-3 py-1.5 font-mono text-xs text-white shadow-[0_6px_16px_rgba(49,120,198,0.22)] transition-colors hover:bg-[#235a97]"
+            title="Copies a link to this source and puts it in the address bar"
           >
-            {shareToast ? "Copied ✓" : "Share"}
+            {shareLabel}
           </button>
         </div>
       </div>

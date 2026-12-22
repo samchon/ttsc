@@ -34,6 +34,7 @@ export const BASE_OPTIONS = {
 export interface IFakeApi {
   plugin?: (opts: ITtscPluginOpts) => ITtscResult | Promise<ITtscResult>;
   build?: (opts: ITtscBuildOpts) => ITtscResult | Promise<ITtscResult>;
+  check?: (opts: ITtscBuildOpts) => ITtscResult | Promise<ITtscResult>;
 }
 
 /** Everything the service touched during a test, for oracle assertions. */
@@ -44,7 +45,9 @@ export interface IFakeRecord {
   plugin: ITtscPluginOpts[];
   /** Build invocations, in order. Length 0 proves the build never ran. */
   build: ITtscBuildOpts[];
-  /** Final MemFS text at each written path (last write wins). */
+  /** Check invocations, in order. Each one loads the project once more. */
+  check: ITtscBuildOpts[];
+  /** Current MemFS text at each written path (last write wins). */
   writes: Record<string, string>;
 }
 
@@ -70,19 +73,30 @@ export const compilePayload = (
 
 /**
  * Build the worker service over a fake boot. `boot` counts how many times the
- * service booted; the plugin/build handlers default to a benign empty success
- * so a test only has to override the verb it cares about.
+ * service booted; the plugin/build/check handlers default to a benign empty
+ * success so a test only has to override the verb it cares about.
  */
 export function makeFakeWorker(
   options: ICreateWorkerCompilerOptions,
   api: IFakeApi,
 ): IFakeWorker {
-  const record: IFakeRecord = { boot: 0, plugin: [], build: [], writes: {} };
+  const record: IFakeRecord = {
+    boot: 0,
+    plugin: [],
+    build: [],
+    check: [],
+    writes: {},
+  };
 
   const host = {
     mkdirp(_path: string): void {},
     writeFile(path: string, data: string | Uint8Array): void {
-      record.writes[path] = typeof data === "string" ? data : String(data);
+      record.writes[path] =
+        typeof data === "string" ? data : new TextDecoder().decode(data);
+    },
+    readFile(path: string): Uint8Array | null {
+      const text = record.writes[path];
+      return text === undefined ? null : new TextEncoder().encode(text);
     },
   } as unknown as IBootResult["host"];
 
@@ -95,6 +109,11 @@ export function makeFakeWorker(
     async build(opts: ITtscBuildOpts): Promise<ITtscResult> {
       record.build.push(opts);
       if (api.build) return api.build(opts);
+      return envelope({ result: compilePayload({}) });
+    },
+    async check(opts: ITtscBuildOpts): Promise<ITtscResult> {
+      record.check.push(opts);
+      if (api.check) return api.check(opts);
       return envelope({ result: compilePayload({}) });
     },
   } as unknown as IBootResult["api"];

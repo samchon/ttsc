@@ -23,12 +23,12 @@ import {
  * 2. Turn typia off for the service and for one call, and observe the tsconfig and
  *    the plugin log.
  * 3. Feed the transform a relative and an absolute path, a non-string value, an
- *    array, a missing `typescript` object and null, and a nonzero exit with
- *    padded and empty output streams.
+ *    array, a missing `typescript` object, unreadable diagnostics and null, and
+ *    a nonzero exit with padded and empty output streams.
  *
  * @evidence contracts/testing.md#behavioral-verification createWorkerCompilerService.compile and bundle write an ESNext or CommonJS tsconfig plus the entry source at the configured paths, send typia the transform request for the work directory, skip the transform when disabled, resolve relative transform paths under the work directory and keep absolute ones, and fail on a malformed transform output or a nonzero exit with the right message. The recorded writes, plugin request and build request, compared literally, reject a lane that shares or mislabels the module kind.
  * @evidence contracts/testing.md#independent-expectations The tsconfig keys follow the documented defaults (ESNext target, Bundler resolution, strict, outDir dist, rootDir src, include src) and the module kind is the lane's contract; the typia plugin entry is the documented `transform` module. Failure message precedence (trimmed stderr, then trimmed stdout, then the fixed sentence with the exit code) is authored from the service documentation, not computed from its output.
- * @evidence contracts/testing.md#distinguishing-cases Default and fully customized paths, typia on and off at service and call level, an ESNext lane against a CommonJS lane, relative against absolute transform paths, and six malformed outputs each contrast with the valid shape. Extra compiler options that collide with a default must win, while the others merge.
+ * @evidence contracts/testing.md#distinguishing-cases Default and fully customized paths, typia on and off at service and call level, an ESNext lane against a CommonJS lane, relative against absolute transform paths, and eight malformed outputs each contrast with the valid shape. Extra compiler options that collide with a default must win, while the others merge.
  * @evidence contracts/testing.md#execution-ownership This entry owns every makeFakeWorker instance and parses the tsconfig text the real createWorkerCompilerService writes into the injected host double, in the unit process; no WASM runtime, MemFS or compiler process runs. The transform's JSON envelope handling for success and rejection is shared with the test_playground_plugin_failure_* entries.
  */
 export const test_playground_compile_writes_each_lane_its_project_and_transform =
@@ -140,11 +140,20 @@ export const test_playground_compile_writes_each_lane_its_project_and_transform 
 
     // Transform output shapes.
     {
-      const transformed = (stdout: string) =>
-        makeFakeWorker(
+      let built: Record<string, string> = {};
+      const transformed = (stdout: string) => {
+        const worker = makeFakeWorker(
           { ...BASE_OPTIONS, lintPlugin: false },
-          { plugin: () => envelope({ stdout }), build: okBuild },
+          {
+            plugin: () => envelope({ stdout }),
+            build: () => {
+              built = { ...worker.record.writes };
+              return okBuild();
+            },
+          },
         );
+        return worker;
+      };
       const good = transformed(
         JSON.stringify({
           typescript: {
@@ -155,14 +164,16 @@ export const test_playground_compile_writes_each_lane_its_project_and_transform 
       );
       const result = await good.service.compile({ source });
       assert.equal(result.type, "success");
-      assert.equal(good.record.writes["/work/src/playground.ts"], "REWRITTEN");
-      assert.equal(good.record.writes["/abs/extra.ts"], "ABSOLUTE");
-      assert.equal(good.record.writes["/work//abs/extra.ts"], undefined);
+      assert.equal(built["/work/src/playground.ts"], "REWRITTEN");
+      assert.equal(built["/abs/extra.ts"], "ABSOLUTE");
+      assert.equal(built["/work//abs/extra.ts"], undefined);
 
       const malformed = [
         '{"typescript":{"src/playground.ts":1}}',
         '{"typescript":[]}',
         '{"typescript":null}',
+        '{"typescript":{},"diagnostics":{}}',
+        '{"typescript":{},"diagnostics":[{"code":1}]}',
         '{"other":{}}',
         "[]",
         "null",

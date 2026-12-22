@@ -36,16 +36,16 @@ export interface IPlaygroundShellProps {
   optionToggles?: readonly IOptionToggle[];
 
   /**
-   * Initial values for the transform options. Defaults to `{typia: true, lint:
-   * true}`.
+   * Initial values for the transform options. `typia` and `lint` are true unless
+   * given; other keys start as given.
    */
   defaultOptions?: ITransformOptions;
 
   /**
    * Static extra .d.ts entries to mount in Monaco (e.g. a pre-packed typia type
    * pack). Merged with dependencies installed at runtime. Keep the object
-   * identity stable across renders: a new object makes the editor dispose and
-   * register every declaration again.
+   * identity stable across renders: a new object makes the editor compare every
+   * declaration again.
    */
   staticEditorLibs?: Record<string, string>;
 

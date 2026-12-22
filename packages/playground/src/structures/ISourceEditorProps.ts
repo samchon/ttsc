@@ -17,8 +17,8 @@ export interface ISourceEditorProps {
 
   /**
    * Map of file path → declaration text. Mounted into Monaco's TypeScript
-   * extra-libs registry. Hot-replaceable: the editor disposes the previous libs
-   * and re-mounts when the map identity changes.
+   * extra-libs registry. Hot-replaceable: a new map registers its added and
+   * changed files and disposes the ones it no longer holds.
    */
   extraLibs?: Record<string, string>;
 
