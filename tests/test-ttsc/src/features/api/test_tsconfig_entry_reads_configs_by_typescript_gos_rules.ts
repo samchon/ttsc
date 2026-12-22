@@ -33,7 +33,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Parses authored JSONC and resolves real relative, extensionless, linked and package-config fixtures; checks missing candidates and relative versus bare plugin spelling.
  * @evidence contracts/testing.md#independent-expectations Literal parsed data and authored config paths determine expectations; the preset package explicitly declares its tsconfig and missing paths are deliberately absent.
- * @evidence contracts/testing.md#distinguishing-cases BOM/comments/trailing commas, slash variants, extension omission, logical symlink spelling, package entry, missing extension candidates and relative/bare specifiers retain distinct checks; a directory beside and without a file, a preset field that is absent, empty, without `.json`, a directory or missing, exports by name, by pattern and by condition, a subdirectory, typesVersions, a file beside the package, a self-reference and a nearer empty directory separate the compiler's rule from Node's entry.
+ * @evidence contracts/testing.md#distinguishing-cases BOM/comments/trailing commas, slash variants, extension omission, logical symlink spelling, package entry, missing extension candidates and relative/bare specifiers retain distinct checks; a directory beside and without a file, a preset field that is absent, empty, without `.json`, a directory or missing, exports by name, by pattern, by condition and null, a subdirectory with and without a manifest, a script extension, a path out of the package, typesVersions with and without a field, a file beside the package, a self-reference and a nearer empty directory separate the compiler's rule from Node's entry.
  * @evidence contracts/testing.md#execution-ownership A unit test calling parseJsonc, resolveTsconfigExtends, tsconfigExtendsFileCandidates and isRelativePluginSpecifier directly over small config files, a junction and a fake node_modules preset in a private temp directory; no compiler process or ttsc host.
  */
 export const test_tsconfig_entry_reads_configs_by_typescript_gos_rules =
@@ -154,8 +154,9 @@ export const test_tsconfig_entry_reads_configs_by_typescript_gos_rules =
       "void/package.json": '{"name":"void","tsconfig":"./configs"}',
       "open/folder/tsconfig.json": "{}",
       "mapped/package.json":
-        '{"name":"mapped","exports":{"./*":"./presets/*.json","./deep/*":"./deep/*"}}',
+        '{"name":"mapped","exports":{"./*":"./presets/*.json","./*.json":"./exact/*.json","./deep/*":"./deep/*"}}',
       "mapped/presets/strict.json": "{}",
+      "mapped/exact/loose.json": "{}",
       "mapped/deep/one.json": "{}",
       "gated/package.json":
         '{"name":"gated","exports":{".":{"require":"./root.json"}}}',
@@ -180,6 +181,21 @@ export const test_tsconfig_entry_reads_configs_by_typescript_gos_rules =
       "sealed/strict.json": "{}",
       "gone/package.json": '{"name":"gone","tsconfig":"./configs"}',
       "gone/configs/tsconfig.json": "{}",
+      "nulled/package.json":
+        '{"name":"nulled","tsconfig":"base","exports":null}',
+      "nulled/base.json": "{}",
+      "typed/package.json":
+        '{"name":"typed","tsconfig":"./conf","typesVersions":{}}',
+      "typed/conf.json": "{}",
+      "typed/conf/tsconfig.json": "{}",
+      "@scope/typed/package.json":
+        '{"name":"@scope/typed","tsconfig":".\\\\conf.json","typesVersions":{}}',
+      "@scope/typed/conf.json": "{}",
+      "stem/config.js.json": "{}",
+      "stem/upper.JSON.json": "{}",
+      "open/nested/package.json": '{"main":"entry.json"}',
+      "open/nested/entry.json": "{}",
+      "open/nested/tsconfig.json": "{}",
     });
     const modules = path.join(root, "node_modules");
     const scope = path.join(root, "package.json");
@@ -253,7 +269,27 @@ export const test_tsconfig_entry_reads_configs_by_typescript_gos_rules =
         "mapped/deep/one.json/package.json",
         "mapped/package.json",
       ],
+      [
+        true,
+        "mapped/loose.json",
+        "mapped/exact/loose.json",
+        "mapped/loose.json/package.json",
+        "mapped/package.json",
+      ],
+      // Without a value, `exports` hides nothing.
+      [true, "nulled", "nulled/base.json", "nulled.json", "nulled/package.json"],
       // What only Node can decide, reported as unproven.
+      [false, "typed", "typed/conf.json", "typed/package.json", "typed/conf"],
+      [
+        false,
+        "@scope/typed",
+        "@scope/typed/conf.json",
+        "@scope/typed/package.json",
+      ],
+      [false, "stem/config.js", "stem/config.js.json"],
+      [false, "stem/upper.JSON", "stem/upper.JSON.json"],
+      [false, "stem/../index", "index/entry.json"],
+      [false, "open/nested", "open/nested/entry.json"],
       [false, "plain", "plain/entry.json", "plain/package.json"],
       [false, "blank", "blank/entry.json", "blank/package.json"],
       [false, "versions", "versions/entry.json", "versions/package.json"],

@@ -158,7 +158,8 @@ export const test_vscode_client_registry_survives_stuck_and_failed_starts =
     assert.deepEqual(take(), ["stop e"]);
 
     // An unused client that fails keeps no timer, and one that is needed again
-    // after its time passed, but before its end ran, stays open.
+    // after its time passed, but before its end ran, stays open, also when it
+    // is unused once more: its time starts again.
     const failing = open(registry, "f");
     await registry.idle([registry.find("/ttsc-missing/f")!]);
     assert.equal(timers.size, 1);
@@ -168,7 +169,8 @@ export const test_vscode_client_registry_survives_stuck_and_failed_starts =
     const kept = registry.find("/ttsc-missing/a")!;
     await registry.idle([kept]);
     for (const expired of timers) expired();
-    await registry.idle([]);
+    void registry.idle([]);
+    await registry.idle([kept]);
     await settle();
     assert.equal(registry.find("/ttsc-missing/a"), kept);
     assert.deepEqual(take(), [

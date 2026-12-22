@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -15,7 +16,8 @@ import { AuthoredEditor } from "../../internal/AuthoredEditor";
  * 1. Leave a project, return in time, and let the time of the other one pass.
  * 2. Leave two projects, then open one inside a project that is in use.
  * 3. Switch between open documents and count the discoveries.
- * 4. Add a project on disk and switch to it, then restart.
+ * 4. Add a project on disk and switch to it, restart, then change the launcher,
+ *    its version and the config of a project alone.
  * 5. Upgrade ttsc while a project is unused and while it is in use.
  *
  * @evidence contracts/testing.md#behavioral-verification The real extension factory runs on an in-memory editor and clock. The clients it created and stopped and the discoveries that read the disk are asserted after each event.
@@ -114,6 +116,30 @@ export const test_vscode_extension_keeps_what_a_short_visit_needs_again =
     tabs.discoveries.length = 0;
     await tabs.command("ttsc.server.restart");
     assert.deepEqual(tabs.discoveries, ["src", "src", "a", "b"]);
+    const nested = (manifest: object): void =>
+      TestProject.writeFiles(root, {
+        "b/node_modules/ttsc/package.json": JSON.stringify({
+          ...manifest,
+          bin: { ttscserver: "server.js" },
+        }),
+        "b/node_modules/ttsc/server.js": "",
+      });
+    for (const [part, change] of [
+      ["launcher", () => nested({})],
+      ["version", () => nested({ version: "2.0.0" })],
+      [
+        "config",
+        () =>
+          fs.renameSync(
+            path.join(root, "b", "tsconfig.json"),
+            path.join(root, "b", "tsconfig.app.json"),
+          ),
+      ],
+    ] as const) {
+      change();
+      assert.deepEqual(await discoveries(b), ["b", "a", "src"], part);
+      assert.deepEqual(await discoveries(b), ["b"], `${part} is known now`);
+    }
     await tabs.deactivate();
 
     // 5. The path of the launcher stays, so only its version tells the upgrade.

@@ -42,6 +42,10 @@ export function test_parsejsonc_reads_the_config_grammar_typescript_go_reads(): 
     [`{"a": "${B}x61${B}u0062${B}u{63}${B}0"}`, { a: "abc\0" }],
     [`{"a": "x${B}\ny", "b": "${B}q"}`, { a: "xy", b: "q" }],
     ['{"a": "x\u2028y", "b": "x\u2029y"}', { a: "x\u2028y", b: "x\u2029y" }],
+    [
+      `{"a": "${B}x4A${B}x6b${B}u004C${B}u{6d}${B}u{10FFFF}"}`,
+      { a: "JkLm\u{10FFFF}" },
+    ],
     ['{"a": [1, 2,], "b": {"c": null,},}', { a: [1, 2], b: { c: null } }],
     ['{"a": 1, "a": 2}', { a: 2 }],
     ["", {}],

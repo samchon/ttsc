@@ -19,7 +19,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    config name, one with a variant only, and one with none, below a directory
  *    that holds a config.
  * 2. Resolve the launcher from the app's source directory, the app and the root,
- *    then through one link before and after an upgrade moved it.
+ *    then through one link before and after an upgrade moved it, and from ttsc
+ *    itself with and without its launcher.
  * 3. Resolve candidates for the configured packages and keep one owner per file.
  *
  * @evidence contracts/testing.md#behavioral-verification resolveTtscServerLauncher returns the app's launcher from two anchors, nothing from the root, and the version that a moved link names now; createResolutionCandidates returns the literal cwd, resolveFrom and tsconfig of each package; findProjectRoot stops at the workspace; filterNonOverlappingCandidates keeps the nested root alone.
@@ -104,6 +105,25 @@ export function test_vscode_server_resolution_finds_the_launcher_and_the_project
       version,
     });
   }
+
+  // No node_modules directory holds ttsc inside ttsc, so only Node finds it. A
+  // manifest without the bin entry means the place the launcher always had.
+  const own = path.join(container, "own");
+  const legacy = path.join(own, "lib", "launcher", "ttscserver.js");
+  TestProject.writeFiles(own, {
+    "package.json": JSON.stringify({
+      name: "ttsc",
+      version: "3.0.0",
+      exports: { "./package.json": "./package.json" },
+    }),
+    "lib/launcher/ttscserver.js": "",
+  });
+  assert.deepEqual(mod.resolveTtscServerLauncher(own), {
+    launcher: legacy,
+    version: "3.0.0",
+  });
+  fs.rmSync(legacy);
+  assert.equal(mod.resolveTtscServerLauncher(own), undefined);
 
   const candidateOf = (project: string) =>
     mod.createResolutionCandidates({
