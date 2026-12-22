@@ -8,12 +8,13 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// TestTypeScriptRulesAcceptWhatTheirDocumentationAccepts verifies three rules
-// of written syntax on the forms their documentation lists and on the nearest
-// silent ones (samchon/ttsc#2742).
+// TestTypeScriptRulesAcceptWhatTheirDocumentationAccepts verifies rules of
+// written syntax on the forms their documentation lists and on the nearest
+// silent ones (samchon/ttsc#2742, #2759, #2760).
 //
-// An advice that does not compile, a type that is written around the function
-// and a list in natural order are the cases that a check of one node misses.
+// An advice that does not compile, a type that is written around the function,
+// a list in natural order and `new Promise<void>()` are the cases that a check of
+// one node or a list of names misses.
 //
 //  1. Run each rule on its reported forms and on their twins.
 //  2. Require the exact text of every finding, in order.
@@ -34,6 +35,14 @@ func TestTypeScriptRulesAcceptWhatTheirDocumentationAccepts(t *testing.T) {
     {"explicit-function-return-type", "const a: A = { b() {}, c: { d() {} } }; const e = { f() {} } as A, g = <A>{ h() {} }, i = ({ j() {} }) satisfies A; k({ l() {} }); new M({ n() {} }); class O { p: A = { q() {} }; }", nil},
     {"explicit-function-return-type", "function a(): A { return { b() {} }; } const c = (): A => ({ d() {} }); function e(f: A = { g() {} }): void {}", nil},
     {"explicit-function-return-type", "function a() { return (): void => {}; } function b() { return () => (): void => {}; } class C { d() { return (function (): void {}); } }", nil},
+
+    {"no-invalid-void-type", "let a: void; function b(this: void, c: (void)) {} type D = void; type E = string | void; f<void>(); type G<T extends void> = [void]; interface H { i: void } type J = Promise<string | void> | void;", []string{"void", "void", "void", "void", "void", "void", "void", "void", "void", "void", "void"}},
+    {"no-invalid-void-type", "function a(): void {} type B = () => (void); interface C { d(): void; [e: string]: void } new Promise<void>(f); new Map<string, void>(); type G = H<void>; class I<T = void> extends J<void> {} type K = void | never | Promise<void>; void 0;", nil},
+    {"no-invalid-void-type", "function a(): void; function a(b: 1): 1; function a(b?: 1): 1 | void {} class C { d(): void; d(b?: 1): Promise<1 | void> | void {} }", nil},
+    {"no-invalid-void-type", "function a(): void; function b(): 1 | void {} class C { static d(): void; d(): 1 | void {} }", []string{"void", "void"}},
+
+    {"explicit-member-accessibility", "class A { constructor(readonly b, c) {} } class D { public constructor(override e) {} f; static g() {} set h(i) {} }", []string{"constructor(readonly b, c) {}", "readonly b", "override e", "f;", "static g() {}", "set h(i) {}"}},
+    {"explicit-member-accessibility", "class A { public constructor(private readonly b, protected c, d) {} #e; private static f() {} static {} } const g = { h() {}, get i() { return 1; } };", nil},
 
     {"sort-type-constituents", "type A = 10 | 2; type B = b | A; type C = B & A | D; type E = x10 | x9;", []string{"10 | 2", "b | A", "B & A", "x10 | x9"}},
     {"sort-type-constituents", "type A = 1 | 2 | 10; type B = a | B | c; type C = A & B | D; type E = x9 | x10 | x10a; type F = x1 | X01; type G = a | ab;", nil},

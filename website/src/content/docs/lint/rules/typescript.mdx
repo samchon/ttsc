@@ -37,7 +37,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/no-for-in-array`](#rule-typescript-no-for-in-array): Reject `for (const k in arr)` where `arr` is statically typed as an array or tuple.
 - [`typescript/no-import-type-side-effects`](#rule-typescript-no-import-type-side-effects): Hoist inline `type` modifiers on individual imports into a single top-level `import type {}`.
 - [`typescript/no-inferrable-types`](#rule-typescript-no-inferrable-types): Reject explicit type annotations that TypeScript can already infer from the initializer.
-- [`typescript/no-invalid-void-type`](#rule-typescript-no-invalid-void-type): Reject `void` used as anything other than a function return type.
+- [`typescript/no-invalid-void-type`](#rule-typescript-no-invalid-void-type): Reject `void` used as anything other than a return type or a type argument.
 - [`typescript/no-magic-numbers`](#rule-typescript-no-magic-numbers): TypeScript-aware extension of `no-magic-numbers`.
 - [`typescript/no-meaningless-void-operator`](#rule-typescript-no-meaningless-void-operator): Reject `void X` where `X` is already statically typed `void`, the `void` operator adds nothing.
 - [`typescript/no-misused-new`](#rule-typescript-no-misused-new): Reject signatures that fake a constructor or an instance `new` method.
@@ -386,7 +386,7 @@ function noReturnType(x: number) {
 
 Require an explicit accessibility modifier (`public`, `private`, or `protected`) on every class member declaration.
 
-Implicit public is permitted by TypeScript but obscures intent, the modifier makes the encapsulation contract self-documenting. Members declared with the `#name` private-hash form are exempt.
+Implicit public is permitted by TypeScript but obscures intent, the modifier makes the encapsulation contract self-documenting. Constructors and parameter properties count as members. Members declared with the `#name` private-hash form are exempt.
 
 Example:
 
@@ -736,9 +736,9 @@ const a: number = 5;
 
 ### `typescript/no-invalid-void-type`
 
-Reject `void` used as anything other than a function return type. `void` in a union (`string | void`) or as a non-allow-listed generic argument is almost always a confusion with `undefined`.
+Reject `void` used as anything other than a return type or a type argument. `void` in a union (`string | void`) or as the type of a variable, parameter or property is almost always a confusion with `undefined`.
 
-Allowed positions: function/method/arrow return-type annotations and generic arguments to `Promise` / `Generator` / `AsyncGenerator` / `Iterator` / `AsyncIterator` / `IterableIterator` / `AsyncIterableIterator`.
+The type argument of a call, `f<void>()`, is reported. A union may hold `void` beside `never` and generics of `void`, or as the return type of an overload implementation.
 
 Example:
 

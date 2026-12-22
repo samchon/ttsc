@@ -186,8 +186,9 @@ export interface ITtscLintTypeScriptRules {
    * Require an explicit accessibility modifier (`public`, `private`, or
    * `protected`) on every class member declaration. Implicit public is
    * permitted by TypeScript but obscures intent — the modifier makes the
-   * encapsulation contract self-documenting. Members declared with the `#name`
-   * private-hash form are exempt.
+   * encapsulation contract self-documenting. Constructors and parameter
+   * properties count as members. Members declared with the `#name` private-hash
+   * form are exempt.
    *
    * @reference https://typescript-eslint.io/rules/explicit-member-accessibility
    */
@@ -395,12 +396,13 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-inferrable-types"?: TtscLintRuleSetting;
 
   /**
-   * Reject `void` used as anything other than a function return type. `void` in
-   * a union (`string | void`) or as a non-allow-listed generic argument is
-   * almost always a confusion with `undefined`. Allowed positions:
-   * function/method/arrow return-type annotations and generic arguments to
-   * `Promise` / `Generator` / `AsyncGenerator` / `Iterator` / `AsyncIterator` /
-   * `IterableIterator` / `AsyncIterableIterator`.
+   * Reject `void` used as anything other than a return type or a type argument.
+   * `void` in a union (`string | void`) or as the type of a variable, parameter
+   * or property is almost always a confusion with `undefined`.
+   *
+   * The type argument of a call, `f<void>()`, is reported. A union may hold `void`
+   * beside `never` and generics of `void`, or as the return type of an overload
+   * implementation.
    *
    * @reference https://typescript-eslint.io/rules/no-invalid-void-type
    */

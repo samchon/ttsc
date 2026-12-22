@@ -134,18 +134,17 @@ func classImplementsAnInterface(class *shimast.Node) bool {
   return false
 }
 
-// noInvalidVoidType reports a `void` type used as a union constituent
-// or as a generic-type argument. `void` is meaningful only as the sole
-// return type of a function — `void | string` and `Promise<void>` are
-// fine, but `string | void` is almost always a confusion with
-// `undefined`.
+// noInvalidVoidType reports a `void` type where no value is returned: of a
+// variable, a parameter, a property, or in a union such as `string | void`,
+// which is almost always a confusion with `undefined`.
 // https://typescript-eslint.io/rules/no-invalid-void-type/
 //
-// Allowed positions:
-//   - the return type annotation of a function-like (Function/Method/
-//     Arrow/Constructor/CallSignature/MethodSignature/FunctionType);
-//   - inside `Promise<void>`, `Generator<void, …, …>`, etc. — these
-//     are the established generic exceptions in typescript-eslint.
+// Allowed positions, by the defaults of the original rule:
+//   - the return type of a function or signature;
+//   - a type argument, as in `Promise<void>` and `new Set<void>()`, but not that
+//     of a call, and the default of a type parameter;
+//   - a union with `never` and generics of `void` alone;
+//   - a union in the return type of an overload implementation.
 type noInvalidVoidType struct{}
 
 func (noInvalidVoidType) Name() string { return "typescript/no-invalid-void-type" }
@@ -163,14 +162,15 @@ func (noInvalidVoidType) Check(ctx *Context, node *shimast.Node) {
   if isValidVoidPosition(node) {
     return
   }
-  ctx.Report(node, "`void` is only valid as the return type annotation of a function or as a known generic argument.")
+  ctx.Report(node, "`void` is only valid as the return type annotation of a function or as a type argument.")
 }
 
-// isValidVoidPosition reports whether a `void` type node sits in one
-// of the approved positions: a function return type or an
-// allow-listed generic type argument (Promise/Generator/AsyncGenerator/
-// Iterator/AsyncIterator/IterableIterator).
+// isValidVoidPosition reports whether a `void` type node stands where the type
+// has a meaning.
 func isValidVoidPosition(node *shimast.Node) bool {
+  for node.Parent != nil && node.Parent.Kind == shimast.KindParenthesizedType {
+    node = node.Parent
+  }
   parent := node.Parent
   if parent == nil {
     return false
@@ -190,51 +190,57 @@ func isValidVoidPosition(node *shimast.Node) bool {
     shimast.KindConstructorType,
     shimast.KindIndexSignature:
     return parent.Type() == node
-  case shimast.KindTypeReference:
-    // `void` as a generic argument — allowed inside the typescript-
-    // eslint approved set.
-    grand := parent.Parent
-    if grand == nil {
-      return false
-    }
-    if grand.Kind == shimast.KindTypeReference {
-      ref := grand.AsTypeReferenceNode()
-      if ref == nil {
-        return false
-      }
-      name := identifierText(ref.TypeName)
-      switch name {
-      case "Promise", "Generator", "AsyncGenerator", "Iterator", "AsyncIterator", "IterableIterator", "AsyncIterableIterator":
-        return true
-      }
-    }
-  }
-  // Walk up: if the parent chain leads directly to an allow-listed
-  // generic type reference's typeArguments list, accept.
-  for cur := parent; cur != nil; cur = cur.Parent {
-    if cur.Kind == shimast.KindTypeReference {
-      ref := cur.AsTypeReferenceNode()
-      if ref == nil {
-        return false
-      }
-      name := identifierText(ref.TypeName)
-      switch name {
-      case "Promise", "Generator", "AsyncGenerator", "Iterator", "AsyncIterator", "IterableIterator", "AsyncIterableIterator":
-        return true
-      }
-      return false
-    }
-    // Stop walking past statement boundaries — `void` in
-    // `let x: string | void;` should still fire.
-    switch cur.Kind {
-    case shimast.KindVariableDeclaration,
-      shimast.KindParameter,
-      shimast.KindPropertyDeclaration,
-      shimast.KindPropertySignature:
-      return false
-    }
+  case shimast.KindTypeReference,
+    shimast.KindExpressionWithTypeArguments,
+    shimast.KindImportType,
+    shimast.KindTypeQuery,
+    shimast.KindNewExpression:
+    // A type argument. That of a call passes `void` to a function instead of
+    // naming a type, so it is not in the list.
+    return true
+  case shimast.KindTypeParameter:
+    return parent.AsTypeParameterDeclaration().DefaultType == node
+  case shimast.KindUnionType:
+    return !slices.ContainsFunc(parent.AsUnionTypeNode().Types.Nodes, isNoVoidLikeConstituent) ||
+      returnsForOverloads(parent)
   }
   return false
+}
+
+// isNoVoidLikeConstituent reports whether a member of a union is a value beside
+// `void`, and neither `void`, `never` nor a generic of `void`.
+func isNoVoidLikeConstituent(member *shimast.Node) bool {
+  switch member.Kind {
+  case shimast.KindVoidKeyword, shimast.KindNeverKeyword:
+    return false
+  case shimast.KindTypeReference:
+    arguments := member.AsTypeReferenceNode().TypeArguments
+    return arguments == nil || !slices.ContainsFunc(arguments.Nodes, func(argument *shimast.Node) bool {
+      return argument.Kind == shimast.KindVoidKeyword
+    })
+  }
+  return true
+}
+
+// returnsForOverloads reports whether the type stands in the return type of a
+// function that implements overloads: it must cover the results of all of them.
+func returnsForOverloads(node *shimast.Node) bool {
+  fn := node.Parent
+  for fn != nil && !isFunctionLikeKind(fn) {
+    fn = fn.Parent
+  }
+  if fn == nil || fn.Body() == nil || fn.Type() == nil || !nodeHolds(fn.Type(), node) ||
+    fn.Kind != shimast.KindFunctionDeclaration && fn.Kind != shimast.KindMethodDeclaration {
+    return false
+  }
+  overloaded := false
+  fn.Parent.ForEachChild(func(sibling *shimast.Node) bool {
+    overloaded = sibling.Kind == fn.Kind && sibling.Body() == nil && identifierText(fn.Name()) != "" &&
+      identifierText(sibling.Name()) == identifierText(fn.Name()) &&
+      hasModifier(sibling, shimast.KindStaticKeyword) == hasModifier(fn, shimast.KindStaticKeyword)
+    return overloaded
+  })
+  return overloaded
 }
 
 // explicitMemberAccessibility requires every class member declaration
@@ -245,8 +251,8 @@ func isValidVoidPosition(node *shimast.Node) bool {
 // https://typescript-eslint.io/rules/explicit-member-accessibility/
 //
 // Class fields whose name starts with `#` are exempt — the private
-// hash already carries the same meaning. The constructor is exempt;
-// upstream allows omitting accessibility on the constructor itself.
+// hash already carries the same meaning. A constructor is a member like the
+// others, and so is a parameter that `readonly` or `override` makes a property.
 type explicitMemberAccessibility struct{}
 
 func (explicitMemberAccessibility) Name() string {
@@ -258,6 +264,7 @@ func (explicitMemberAccessibility) Visits() []shimast.Kind {
     shimast.KindPropertyDeclaration,
     shimast.KindGetAccessor,
     shimast.KindSetAccessor,
+    shimast.KindConstructor,
   }
 }
 func (explicitMemberAccessibility) Check(ctx *Context, node *shimast.Node) {
@@ -271,10 +278,17 @@ func (explicitMemberAccessibility) Check(ctx *Context, node *shimast.Node) {
   if name := node.Name(); name != nil && name.Kind == shimast.KindPrivateIdentifier {
     return
   }
-  if classMemberHasAccessibility(node) {
-    return
+  const message = "Class member is missing an explicit accessibility modifier (`public`, `private`, or `protected`)."
+  if !classMemberHasAccessibility(node) {
+    ctx.Report(node, message)
   }
-  ctx.Report(node, "Class member is missing an explicit accessibility modifier (`public`, `private`, or `protected`).")
+  if node.Kind == shimast.KindConstructor {
+    for _, parameter := range node.Parameters() {
+      if isParameterProperty(parameter) && !classMemberHasAccessibility(parameter) {
+        ctx.Report(parameter, message)
+      }
+    }
+  }
 }
 
 // classMemberHasAccessibility reports whether the member carries an
