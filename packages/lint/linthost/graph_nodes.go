@@ -38,27 +38,27 @@ func runGraphNodesWithIO(args []string, stdout, stderr io.Writer) int {
   if !ok {
     return 2
   }
-  nodes, code := computeGraphNodes(opts)
+  published, code := computeGraphNodes(opts)
   if code != 0 {
     return code
   }
-  return writeJSONWithIO(stdout, stderr, nodes)
+  return writeJSONWithIO(stdout, stderr, published.nodes)
 }
 
 // computeGraphNodes builds the artifact set for one project. Split from
 // RunGraphNodes so a resident loop can reuse it over a warm Program, the same
 // split computeLSPHints takes.
-func computeGraphNodes(opts *lspCommandOptions) ([]publicrule.GraphNode, int) {
+func computeGraphNodes(opts *lspCommandOptions) (graphPublication, int) {
   stderr := opts.stderrWriter()
   rules, err := acquireRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
   if err != nil {
     fmt.Fprintln(stderr, err)
-    return nil, 2
+    return graphPublication{}, 2
   }
   engine := NewEngineWithResolver(rules)
   if err := engine.ConfigError(); err != nil {
     fmt.Fprintln(stderr, err)
-    return nil, 2
+    return graphPublication{}, 2
   }
   engine.SetCurrentDirectory(opts.cwd)
   publishes, needsChecker := engine.hasGraphPublisher()
@@ -66,7 +66,7 @@ func computeGraphNodes(opts *lspCommandOptions) ([]publicrule.GraphNode, int) {
     // Nothing the config declared can publish artifacts, so there is no
     // projection to take, so this branch skips Program acquisition. Rule/config
     // resolution above has still run; this is not a zero-cost invocation.
-    return []publicrule.GraphNode{}, 0
+    return graphPublication{nodes: []publicrule.GraphNode{}}, 0
   }
   prog, parseDiags, closeProgram, err := acquireProgram(opts, needsChecker)
   if closeProgram != nil {
@@ -74,13 +74,13 @@ func computeGraphNodes(opts *lspCommandOptions) ([]publicrule.GraphNode, int) {
   }
   if err != nil {
     fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
-    return nil, 2
+    return graphPublication{}, 2
   }
   if prog == nil || len(parseDiags) > 0 {
     // The project does not parse right now. Rules never ran, so there are no
     // artifacts — but these are tsgo's diagnostics to own, and failing here
     // would make a consumer treat a syntax error mid-typing as a broken plugin.
-    return []publicrule.GraphNode{}, 0
+    return graphPublication{nodes: []publicrule.GraphNode{}, pending: anyPendingSource()}, 0
   }
   return collectProjectGraphNodes(stderr, prog.runProjectCycle(engine)), 0
 }
@@ -127,11 +127,13 @@ func (e *Engine) hasGraphPublisher() (publishes bool, needsChecker bool) {
 // passed and published state: a rule that failed materialized a description of
 // a Program it just rejected, and indexing that would answer questions from
 // facts the rule itself disowns.
-func collectProjectGraphNodes(stderr io.Writer, cycle *projectCycle) []publicrule.GraphNode {
+func collectProjectGraphNodes(stderr io.Writer, cycle *projectCycle) graphPublication {
+  published := graphPublication{nodes: []publicrule.GraphNode{}}
   if cycle == nil || cycle.results == nil {
-    return nil
+    return published
   }
-  nodes := []publicrule.GraphNode{}
+  var pending []string
+  anySource := false
   for _, name := range allProjectRuleNames() {
     result, exists := cycle.results.byName[name]
     if !exists || result.reporter == nil {
@@ -146,15 +148,39 @@ func collectProjectGraphNodes(stderr io.Writer, cycle *projectCycle) []publicrul
       continue
     }
     snapshot := result.reporter.snapshot()
-    if snapshot.Status != publicrule.ProjectRulePassed || snapshot.State == nil {
+    if snapshot.Status != publicrule.ProjectRulePassed {
+      anySource = true
       continue
     }
-    nodes = append(nodes, ruleGraphNodes(stderr, name, provider, result, snapshot)...)
+    if snapshot.State == nil {
+      continue
+    }
+    nodes, sources := ruleGraphNodes(stderr, name, provider, result, snapshot)
+    published.nodes = append(published.nodes, nodes...)
+    pending = append(pending, sources...)
   }
-  return dropUnusableGraphNodes(nodes)
+  published.nodes = dropUnusableGraphNodes(published.nodes)
+  if anySource {
+    published.pending = anyPendingSource()
+  } else if len(pending) != 0 {
+    pending = uniqueProjectInputPatterns(pending)
+    published.pending = &pending
+  }
+  return published
 }
 
-// ruleGraphNodes calls one rule's GraphNodes behind a recover barrier.
+// graphPublication is one graph-nodes answer.
+type graphPublication struct {
+  nodes []publicrule.GraphNode
+  // pending holds the normalized globs of the sources whose change can add to
+  // nodes. It is nil when none can, and empty when any source can.
+  pending *[]string
+}
+
+func anyPendingSource() *[]string { return &[]string{} }
+
+// ruleGraphNodes calls one rule's GraphNodes, and PendingGraphInputs when it has
+// one, behind a recover barrier.
 //
 // The barrier matches the metadata-inspection contract: a contributor panicking
 // while describing itself loses its contribution rather than the process.
@@ -164,7 +190,7 @@ func ruleGraphNodes(
   provider publicrule.GraphRule,
   result projectCycleResult,
   snapshot publicrule.ProjectRuleResult,
-) (nodes []publicrule.GraphNode) {
+) (nodes []publicrule.GraphNode, pending []string) {
   if stderr == nil {
     stderr = os.Stderr
   }
@@ -176,15 +202,30 @@ func ruleGraphNodes(
         name,
         recovered,
       )
-      nodes = nil
+      nodes, pending = nil, nil
     }
   }()
-  return provider.GraphNodes(&publicrule.GraphContext{
+  context := &publicrule.GraphContext{
     Identity: result.identity,
     State:    snapshot.State,
     Severity: publicrule.Severity(result.severity),
     Options:  result.options,
-  })
+  }
+  nodes = provider.GraphNodes(context)
+  withheld, ok := provider.(publicrule.GraphPendingRule)
+  if !ok {
+    return nodes, nil
+  }
+  root := projectInputRoot(result.identity)
+  for _, input := range withheld.PendingGraphInputs(context) {
+    source, err := normalizeProjectInput(root, input)
+    if err != nil {
+      fmt.Fprintf(stderr, "@ttsc/lint: project rule %q pending graph input: %v\n", name, err)
+      continue
+    }
+    pending = append(pending, source)
+  }
+  return nodes, pending
 }
 
 // dropUnusableGraphNodes removes what a consumer cannot index, and repairs the

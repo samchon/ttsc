@@ -240,6 +240,10 @@ type serveLSPResponse struct {
   Result json.RawMessage `json:"result"`
   Code   int             `json:"code"`
   Error  string          `json:"error,omitempty"`
+  // PendingSources comes with a graph-nodes result that a change of the
+  // Program's sources can add to: the absolute globs of those sources, or an
+  // empty list for any source. A complete result has none.
+  PendingSources *[]string `json:"pendingSources,omitempty"`
 }
 
 // serveErrorLimit bounds the stderr text one reply carries; the daemon's own
@@ -439,8 +443,8 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
     // read verbs did: a consumer that asks them again whenever a file it
     // watches moves would otherwise pay a process, a plugin load, and a Program
     // for every edit.
-    result, code := computeGraphNodes(&opts)
-    return encodeServeResult(encoder, report, result, code)
+    published, code := computeGraphNodes(&opts)
+    return encodeServeReply(encoder, report, published.nodes, code, published.pending)
   case "project-inputs":
     result, code := computeProjectInputs(&opts)
     return encodeServeResult(encoder, report, result, code)
@@ -471,6 +475,10 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
 // failed verb's stderr text. A marshal failure degrades to a nonzero code
 // rather than a malformed line.
 func encodeServeResult(encoder *json.Encoder, report *serveRequestStderr, result any, code int) error {
+  return encodeServeReply(encoder, report, result, code, nil)
+}
+
+func encodeServeReply(encoder *json.Encoder, report *serveRequestStderr, result any, code int, pendingSources *[]string) error {
   if code != 0 {
     return encoder.Encode(serveLSPResponse{Code: code, Error: report.message()})
   }
@@ -478,5 +486,5 @@ func encodeServeResult(encoder *json.Encoder, report *serveRequestStderr, result
   if err != nil {
     return encoder.Encode(serveLSPResponse{Code: 2, Error: "@ttsc/lint lsp-serve: " + err.Error()})
   }
-  return encoder.Encode(serveLSPResponse{Result: raw, Code: 0})
+  return encoder.Encode(serveLSPResponse{Result: raw, Code: 0, PendingSources: pendingSources})
 }
