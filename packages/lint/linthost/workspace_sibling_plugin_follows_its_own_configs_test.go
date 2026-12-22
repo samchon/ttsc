@@ -3,6 +3,7 @@
 package linthost
 
 import (
+  "maps"
   "path/filepath"
   "strings"
   "testing"
@@ -38,6 +39,8 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
     {name: "a yaml manifest", want: "none", files: map[string]string{
       "tsconfig.json": `{}`, "package.yaml": "peerDependencies:\n  '@ttsc/lint': '*'\n",
     }},
+    {name: "a runtime dependency", want: "none", files: map[string]string{"tsconfig.json": `{}`, "package.json": `{"dependencies":{"@ttsc/lint":"*"}}`}},
+    {name: "an optional dependency", want: "none", files: map[string]string{"tsconfig.json": `{}`, "package.json": `{"optionalDependencies":{"@ttsc/lint":"*"}}`}},
     {name: "neither", want: "off", files: map[string]string{"tsconfig.json": `{}`, "package.json": `{"dependencies":{"@ttsc/banner":"*"}}`}},
     {name: "a broken manifest", fail: "parse ", files: map[string]string{"tsconfig.json": `{}`, "package.json": `{`}},
     {name: "a disabled entry", want: "off", files: map[string]string{
@@ -133,6 +136,69 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
     if got != row.want {
       t.Errorf("%s: entry = %s, want %s", row.name, got, row.want)
     }
+  }
+}
+
+// configStateResolver supplies authored dependency records of a config.
+type configStateResolver struct {
+  RuleResolver
+  dependencies []configDependencyFingerprint
+}
+
+func (r configStateResolver) residentRuleConfigState() residentRuleConfigState {
+  return residentRuleConfigState{dependencies: r.dependencies}
+}
+
+// TestWorkspaceSiblingConfigDecidesDelegationAndWatch verifies when a sibling
+// needs another lint binary, and which of its config's inputs a watch observes.
+//
+//  1. Ask for one unknown rule at a time beside a plugin the config declares.
+//  2. Record a file, an absent file, a folder in its place and a directory.
+//
+// @evidence contracts/testing.md#behavioral-verification Both decisions run over the metadata a config load leaves.
+// @evidence contracts/testing.md#independent-expectations Only a rule of a declared plugin can be missing from the binary, and a config file that may appear is an input of the watch.
+// @evidence contracts/testing.md#distinguishing-cases A typo, a longer namespace and a listed bare name separate a missing plugin from a mistake, and an absent file differs from a folder.
+// @evidence contracts/testing.md#execution-ownership Metadata and records are authored in memory.
+func TestWorkspaceSiblingConfigDecidesDelegationAndWatch(t *testing.T) {
+  declared := &ConfigStore{
+    pluginNamespaces: map[string]struct{}{"custom": {}},
+    pluginRules:      map[string]struct{}{"no-foo": {}, "custom/no-foo": {}},
+  }
+  for name, want := range map[string]bool{
+    "no-varr": false, "customs/no-foo": false, "no-bar": false,
+    "custom/no-foo": true, "custom/no-bar": true, "no-foo": true,
+  } {
+    if got := missingCompiledContributor(declared, &Engine{unknown: []string{name}}); got != want {
+      t.Errorf("the unknown rule %s delegates = %t, want %t", name, got, want)
+    }
+    if missingCompiledContributor(&ConfigStore{}, &Engine{unknown: []string{name}}) {
+      t.Errorf("the unknown rule %s delegates without a declared plugin", name)
+    }
+  }
+  if missingCompiledContributor(declared, &Engine{}) {
+    t.Error("a config whose rules are all known delegates")
+  }
+
+  root := realProjectPath(t.TempDir())
+  digest := strings.Repeat("a", 64)
+  at := func(name string) string { return filepath.Join(root, name) }
+  consulted := newConsultedWorkspaceInputs(nil)
+  recordRuleConfigWorkspaceInputs(consulted, configStateResolver{dependencies: []configDependencyFingerprint{
+    {Path: at("file"), Kind: configDependencyFile, Digest: digest},
+    {Path: at("optional"), Kind: configDependencyOptionalFile, Digest: digest},
+    {Path: at("absent"), Kind: configDependencyOptionalFile, Digest: missingOptionalWorkspaceDigest},
+    {Path: at("folder"), Kind: configDependencyOptionalFile, Digest: observedDirectoryDigest},
+    {Path: at("listing"), Kind: configDependencyDir, Digest: digest},
+    {Path: at("unproven"), Kind: configDependencyFile},
+  }})
+  want := map[string]string{
+    at("file"):     "sha256:" + digest,
+    at("optional"): "sha256:" + digest,
+    at("absent"):   "missing",
+    at("folder"):   "directory",
+  }
+  if got := consulted.snapshot(); !maps.Equal(got, want) {
+    t.Errorf("the watch observes %v, want %v", got, want)
   }
 }
 

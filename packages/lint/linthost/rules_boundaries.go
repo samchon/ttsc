@@ -641,6 +641,15 @@ var boundaryImportExtensions = [...]string{
   ".ts", ".tsx", ".mts", ".cts", ".d.ts", ".d.mts", ".d.cts", ".js", ".jsx", ".mjs", ".cjs",
 }
 
+// boundarySourceExtensions lists what an import with a JavaScript extension
+// names before the JavaScript file itself.
+var boundarySourceExtensions = map[string][]string{
+  ".js":  {".ts", ".tsx", ".d.ts"},
+  ".jsx": {".tsx", ".ts", ".d.ts"},
+  ".mjs": {".mts", ".d.mts"},
+  ".cjs": {".cts", ".d.cts"},
+}
+
 // describeBoundaryAllowed renders a set of allowed patterns as a clause a
 // message can append, or "" when there is nothing to name.
 //
