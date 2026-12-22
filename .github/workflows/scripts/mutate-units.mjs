@@ -17,8 +17,9 @@ import { fileURLToPath } from "node:url";
 //   ...
 //   FAULTS
 //
-// The old text must occur once. Every check first runs on the intact product
-// and must pass there. `units` names terms of the --include filter.
+// The old text must occur once. Every check first runs on the intact product;
+// one that fails there proves nothing, so its faults stay untried and count as
+// open. `units` names terms of the --include filter.
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const faults = parse(fs.readFileSync(0, "utf8"));
 if (!faults.length) throw new Error("No fault given");
@@ -29,9 +30,9 @@ for (const { check } of faults)
     const { outcome, output } = run(check);
     if (outcome !== "SURVIVED") {
       console.log(output);
-      throw new Error(`${check} does not pass on the intact product`);
+      console.log(`RED      ${check.join(" ")} fails on the intact product`);
     }
-    intact.set(check, true);
+    intact.set(check, outcome === "SURVIVED");
   }
 
 const open = [];
@@ -39,6 +40,11 @@ for (const [index, { file, check, before, after }] of faults.entries()) {
   const location = path.join(repository, file);
   const source = fs.readFileSync(location, "utf8");
   const label = `${index + 1}. ${file}: ${before.trim().split("\n")[0]}`;
+  if (!intact.get(check)) {
+    open.push(label);
+    console.log(`UNTRIED  ${label}`);
+    continue;
+  }
   if (source.split(before).length !== 2) {
     open.push(label);
     console.log(
