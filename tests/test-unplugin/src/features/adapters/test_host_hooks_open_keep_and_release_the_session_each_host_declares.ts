@@ -202,11 +202,16 @@ async function assertBuilds(): Promise<void> {
       );
       await run(block.buildEnd, context);
       assert.deepEqual(once.calls(), vite ? ["serve dispose"] : [], framework);
-      // Vite builds its next environment from the same generation.
-      assert.equal(once.project.cache.size, vite ? 1 : 0, framework);
+      // The next environment or config is built from the same generation.
+      assert.equal(once.project.cache.size, 1, framework);
       await run(once.raw.buildStart, context);
       await once.transform(context, "a.ts");
-      assert.equal(once.asked(), vite ? 0 : 1, `${framework}: the next build`);
+      assert.equal(once.asked(), 0, `${framework}: the next build`);
+      once.project.write("a.ts", "export const a = 22;\n");
+      await run(block.buildEnd, context);
+      await run(once.raw.buildStart, context);
+      await once.transform(context, "a.ts");
+      assert.equal(once.asked(), 1, `${framework}: an edit between builds`);
     } finally {
       once.project.release();
     }
@@ -271,7 +276,8 @@ async function assertBuilds(): Promise<void> {
 
       await run(block.closeWatcher, context);
       assert.deepEqual(watching.calls(), [...ended, "bridge close"], framework);
-      assert.equal(watching.project.cache.size, 0, framework);
+      // Rollup's lease outlives the watcher; Vite's watching build owns its own.
+      assert.equal(watching.project.cache.size, vite ? 0 : 1, framework);
     } finally {
       watching.project.release();
     }

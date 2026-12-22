@@ -7,6 +7,7 @@ import { createEsbuildBuildLifecycle } from "../../../../../packages/unplugin/sr
 import { resolveOptions } from "../../../../../packages/unplugin/src/core/options/resolveOptions";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { beginTtscTransformBuild } from "../../../../../packages/unplugin/src/core/transform/cache/beginTtscTransformBuild";
+import { createBuildSessionLease } from "../../../../../packages/unplugin/src/core/transform/cache/createBuildSessionLease";
 import { createTransformCacheLease } from "../../../../../packages/unplugin/src/core/transform/cache/createTransformCacheLease";
 import { createTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/createTtscTransformCache";
 import { sharedBuildTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/sharedBuildTransformCache";
@@ -37,7 +38,7 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *
  * @evidence contracts/testing.md#behavioral-verification Calls createEsbuildBuildLifecycle, createViteBuildLifecycle, createTransformCacheLease, beginTtscTransformBuild, sharedBuildTransformCache and actual raw webpack/Rspack registration, watchClose and shutdown callbacks; exact promise and pair identity after both session closures and controlled idle distinguish premature compiler-lease reclamation and stale registry retention.
  * @evidence contracts/testing.md#independent-expectations Active owners and ordinary pass boundaries retain the same promise; final idle removes it. Literal tap names, one restoration rule, 2000ms requested grace and callback cancellation specify independent ownership expectations, not compile counts.
- * @evidence contracts/testing.md#distinguishing-cases Two overlapping owners, duplicate idle release, reacquisition before grace, final idle, equal and distinct option keys, both compiler hook families and a later fresh pair are contrasted. Both compiler sessions close before either compiler shuts down; running idle must preserve their shared promise and pair until actual shutdown releases the final compiler. The actual Vite controller contrasts duplicate/unstarted owners, replacement-before-end, final serve reset, ordinary grace reacquisition, non-nullish watch values, close and late end. Esbuild distinguishes unstarted, duplicate, unknown, overlapping and late disposal identities; two actual coordinator deliveries observe different pass epochs after repeated starts while retaining the exact Promise. Last esbuild disposal resets immediately, distinct from ordinary Vite grace. No compiler output production or installed-host equivalence is inferred.
+ * @evidence contracts/testing.md#distinguishing-cases Two overlapping owners, duplicate idle release, reacquisition before grace, final idle, equal and distinct option keys, both compiler hook families and a later fresh pair are contrasted. Both compiler sessions close before either compiler shuts down; running idle must preserve their shared promise and pair until actual shutdown releases the final compiler. The actual Vite controller contrasts duplicate/unstarted owners, replacement-before-end, final serve reset, ordinary grace reacquisition, non-nullish watch values, close and late end. Esbuild distinguishes unstarted, duplicate, unknown, overlapping and late disposal identities; two actual coordinator deliveries observe different pass epochs after repeated starts while retaining the exact Promise. The last esbuild disposal starts the grace, which another plugin of equal options cancels. A Rollup session contrasts repeated watching phases, overlapping one-shot builds and unmatched ends. No compiler output production or installed-host equivalence is inferred.
  * @evidence contracts/testing.md#execution-ownership This exported source unit calls real owners in process. It replaces only controlled testbody global timer descriptors, joins the two ready coordinator deliveries, and restores exact descriptors in finally; no Go peer, host, artifact or wall-clock wait is used.
  */
 export async function test_build_cache_leases_follow_compiler_and_session_ownership(): Promise<void> {
@@ -184,6 +185,38 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
 
     const fixture = createCachedDeliveryUnitFixture();
     const ready = Promise.resolve(fixture.good);
+    // A server and a watching build never touch what ordinary builds share.
+    const own = createTtscTransformCache();
+    const lent = createTtscTransformCache();
+    own.set("consumer", pending);
+    lent.set("consumer", pending);
+    let opened = 0;
+    const split = createViteBuildLifecycle(own, () => {
+      opened += 1;
+      return { cache: lent, lease: createTransformCacheLease(lent) };
+    });
+    const container = {};
+    split.configure({ command: "serve" });
+    split.start(container);
+    assert.equal(split.cache, own);
+    split.end(container);
+    assert.equal(own.size, 0);
+    split.configure({ command: "build", build: { watch: {} } });
+    split.start(container);
+    assert.equal(split.cache, own);
+    split.close();
+    assert.equal(opened, 0, "neither opens the shared cache");
+    split.configure({ command: "build" });
+    split.start(container);
+    assert.equal(split.cache, lent);
+    split.end(container);
+    split.end(container);
+    assert.equal(scheduled.size, 1, "one build holds and releases it once");
+    assert.equal(lent.size, 1);
+    runIdle();
+    assert.equal(lent.size, 0);
+    assert.equal(opened, 1);
+
     const lifecycle = createViteBuildLifecycle(fixture.cache);
     const first = {};
     const replacement = {};
@@ -362,14 +395,20 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
         hostInputRealpaths: { [tsconfig]: fs.realpathSync.native(tsconfig) },
       });
       const esbuildOwner = Promise.resolve(observed);
-      const esbuildLifecycle = createEsbuildBuildLifecycle(fixture.cache);
+      // Another plugin with equal options holds the pair first.
+      const esbuildLease = createTransformCacheLease(fixture.cache);
+      const pair = { cache: fixture.cache, lease: esbuildLease };
+      const sibling = createEsbuildBuildLifecycle(pair);
+      const esbuildLifecycle = createEsbuildBuildLifecycle(pair);
       fixture.cache.set(fixture.key, esbuildOwner);
+      sibling.start(replacement);
+      esbuildLifecycle.dispose(first);
+      esbuildLifecycle.dispose(replacement);
       assert.equal(
-        esbuildLifecycle.dispose(first),
-        false,
+        scheduled.size,
+        0,
         "setup without start cannot release another owner",
       );
-      assert.equal(fixture.cache.get(fixture.key), esbuildOwner);
       esbuildLifecycle.start(first);
       assert.equal(
         (
@@ -404,35 +443,53 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
         "even a duplicate owner's start opens another actual delivery pass",
       );
       assert.equal(fixture.cache.get(fixture.key), esbuildOwner);
+      sibling.dispose(replacement);
       esbuildLifecycle.start(replacement);
-      assert.equal(esbuildLifecycle.dispose({}), false);
+      esbuildLifecycle.dispose({});
+      esbuildLifecycle.dispose(first);
+      esbuildLifecycle.dispose(first);
       assert.equal(
-        esbuildLifecycle.dispose(first),
-        false,
-        "replacement is active before the old owner disposes",
-      );
-      assert.equal(
-        esbuildLifecycle.dispose(first),
-        false,
-        "duplicate start did not add ownership",
-      );
-      assert.equal(fixture.cache.get(fixture.key), esbuildOwner);
-      assert.equal(esbuildLifecycle.dispose(replacement), true);
-      assert.equal(
-        fixture.cache.size,
+        scheduled.size,
         0,
-        "last started owner resets the cache immediately",
+        "the replacement still holds the lease, however often the old one ends",
       );
-      fixture.cache.set(fixture.key, esbuildOwner);
-      esbuildLifecycle.start(replacement);
+      esbuildLifecycle.dispose(replacement);
+      assert.equal(scheduled.size, 1, "a duplicate start added no hold");
       assert.equal(
-        esbuildLifecycle.dispose(first),
-        false,
-        "late disposal cannot release a newly started owner",
+        fixture.cache.get(fixture.key),
+        esbuildOwner,
+        "the next build of the script finds the generation",
       );
+      sibling.start(first);
+      runIdle();
       assert.equal(fixture.cache.get(fixture.key), esbuildOwner);
-      assert.equal(esbuildLifecycle.dispose(replacement), true);
+      sibling.dispose(first);
+      runIdle();
       assert.equal(fixture.cache.size, 0);
+
+      // A build session of Rollup: phases repeat only while it watches.
+      const holds = { acquired: 0, released: 0 };
+      const session = createBuildSessionLease({
+        acquire: () => void (holds.acquired += 1),
+        release: () => void (holds.released += 1),
+      });
+      session.end();
+      session.close();
+      assert.deepEqual(holds, { acquired: 0, released: 0 });
+      session.begin(true);
+      session.begin(true);
+      session.begin(false);
+      session.begin(false);
+      assert.deepEqual(holds, { acquired: 3, released: 0 });
+      session.end();
+      session.end();
+      session.end();
+      assert.deepEqual(holds, { acquired: 3, released: 2 });
+      session.close();
+      session.close();
+      assert.deepEqual(holds, { acquired: 3, released: 3 });
+      session.begin(true);
+      assert.equal(holds.acquired, 4, "a later session holds it again");
     } finally {
       lifecycle.close();
       fixture.dispose();

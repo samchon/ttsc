@@ -30,8 +30,9 @@ import { rollupDeliveryOptions } from "./rollup/rollupDeliveryOptions";
 import { selectRollupCachedModuleTransform } from "./rollup/selectRollupCachedModuleTransform";
 import type { TtscTransformResult } from "./transform/TtscTransformResult";
 import { createAliasPaths } from "./transform/alias/createAliasPaths";
-import { beginTtscTransformBuild } from "./transform/cache/beginTtscTransformBuild";
 import type { TtscTransformCache } from "./transform/cache/TtscTransformCache";
+import { beginTtscTransformBuild } from "./transform/cache/beginTtscTransformBuild";
+import { createBuildSessionLease } from "./transform/cache/createBuildSessionLease";
 import { createTtscTransformCache } from "./transform/cache/createTtscTransformCache";
 import { declareTtscTransformPolling } from "./transform/cache/declareTtscTransformPolling";
 import { resetTtscTransformCache } from "./transform/cache/resetTtscTransformCache";
@@ -69,9 +70,10 @@ const INHERITED_SESSION = readTtscTransformSession();
  * Create the plugin that wires the ttsc transform pipeline into any supported
  * bundler (Vite, Rollup, Rolldown, webpack, Rspack, esbuild, Farm).
  *
- * The factory resolves raw options once, creates one transform cache for the
- * whole plugin instance (or, for webpack and Rspack, shares the one every
- * compiler with equal options uses), and captures Vite alias configuration via
+ * The factory resolves raw options once, takes one transform cache for the whole
+ * plugin instance (the one every build of the process with equal options
+ * shares, except for Farm, a Vite server and a watching Vite build, which own
+ * theirs), and captures Vite alias configuration via
  * the `vite.configResolved` hook so that path aliases are forwarded to the
  * generated tsconfig overlay. A host with a real `buildStart` opens a delivery
  * pass there and keeps its generation across passes; a watching Vite
@@ -91,15 +93,15 @@ const INHERITED_SESSION = readTtscTransformSession();
  * @evidence contracts/common.md#meaningful-documentation The paragraphs state cache, pass and bridge ownership, and the comments at each hook state the host behavior that decides it.
  * @evidence contracts/portability.md#os-neutral-implementation Roots, records and module paths keep their native spelling; polling follows the host's declaration rather than an operating system name.
  * @evidence contracts/performance.md#efficient-algorithms A hook does a fixed number of steps of its own; a build start visits the records of the tool directory only for a host whose cache it cannot answer.
- * @evidence contracts/performance.md#reuse-equivalent-work One generation serves every module of a pass and stays across passes and equal webpack or Rspack compilers until its inputs move. Such a compiler in a worker process takes the compile another worker published. A Farm pass qualifies its fallback storage once.
- * @evidence contracts/performance.md#bound-retention-and-release-resources A one-shot build resets its cache at its end, a watching one at watcher close or shutdown, and a shared one through its lease. Each of these ends closes the open bridge. Farm publishes no end, so its session lasts as long as its process.
+ * @evidence contracts/performance.md#reuse-equivalent-work One generation serves every module of a pass and stays across passes and builds with equal options until its inputs move. A webpack or Rspack compiler in a worker process takes the compile another worker published. A Farm pass qualifies its fallback storage once.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources A shared cache is held through its lease until the build, watcher or compiler that uses it ends, and a Vite server or watching build resets its own there. Each of these ends closes the open bridge. Farm publishes no end, so its session lasts as long as its process.
  */
 export function createTtscPluginOptions(
   rawOptions: TtscUnpluginOptions | undefined = {},
   meta: UnpluginContextMeta,
   /** What the plugin runs on; this process and its native watches if omitted. */
   system: {
-    /** The cache of one plugin instance, which webpack and Rspack share. */
+    /** A cache of one plugin instance, or of all builds with its options. */
     createCache: () => TtscTransformCache;
     createServeInputs: () => ViteServeInputWatch;
     /** The directory a host without a configured root runs in. */
@@ -122,26 +124,41 @@ export function createTtscPluginOptions(
   },
 ): UnpluginOptions {
   const options = resolveOptions(rawOptions);
-  if (meta.framework === "esbuild") {
+  if (meta.framework === "esbuild")
     return createEsbuildOptions(options, isTransformTarget);
-  }
   // webpack and Rspack call this factory once per compiler, so the client,
   // server, and edge compilers of one Next build each compiled the same
   // program. Equal options share one process-wide cache, whose lease spans
   // all of their sessions (samchon/ttsc#1396).
+  const openShared = () =>
+    sharedBuildTransformCache(JSON.stringify(options), system.createCache);
   const shared =
     meta.framework === "webpack" || meta.framework === "rspack"
-      ? sharedBuildTransformCache(JSON.stringify(options), system.createCache)
+      ? openShared()
       : undefined;
   shared?.lease.acquire();
-  const transformCache = shared?.cache ?? system.createCache();
   // Next's webpack build worker runs each compiler in a process of its own,
   // and each compiled the same program again (samchon/ttsc#2552).
   if (shared !== undefined)
-    shareTtscTransformCache(transformCache, system.session);
+    shareTtscTransformCache(shared.cache, system.session);
+  // A Rollup config array builds one program once per entry, each with an
+  // instance of its own or one that ends its session between them
+  // (samchon/ttsc#2568).
+  const rollup =
+    meta.framework === "rollup" || meta.framework === "rolldown"
+      ? openShared()
+      : undefined;
+  const rollupSessions =
+    rollup === undefined ? undefined : createBuildSessionLease(rollup.lease);
   // A non-watching Vite build keeps its generation from one environment's
-  // build to the next instead of compiling the program again for each.
-  const viteLifecycle = createViteBuildLifecycle(transformCache);
+  // build to the next, and to a build of another instance with equal options,
+  // instead of compiling the program again for each. A server and a watching
+  // build reset the cache of their own at their own boundaries.
+  const viteLifecycle = createViteBuildLifecycle(
+    shared?.cache ?? rollup?.cache ?? system.createCache(),
+    meta.framework === "vite" ? openShared : undefined,
+  );
+  const transformCache = (): TtscTransformCache => viteLifecycle.cache;
   const serveInputs = system.createServeInputs();
   let aliases: unknown;
   // The observer a watching build gets for the compiler predicates its own
@@ -294,12 +311,10 @@ export function createTtscPluginOptions(
   const endOneShotBuild = function (this: {
     meta?: { watchMode?: boolean };
   }): void {
-    if (this.meta?.watchMode !== true) {
-      resetTtscTransformCache(transformCache);
-    }
+    if (this.meta?.watchMode !== true) rollupSessions?.end();
   };
   const closeBuildWatcher = async (): Promise<void> => {
-    resetTtscTransformCache(transformCache);
+    rollupSessions?.close();
     await closeBridge();
   };
   // Shared compiler hook wiring for webpack and Rspack so both hosts stay
@@ -331,8 +346,7 @@ export function createTtscPluginOptions(
     compiler.hooks.shutdown.tap(name, () => {
       // The shared generation outlives this compiler for the next one; the
       // lease resets it once no compiler has used it for its grace.
-      if (shared === undefined) resetTtscTransformCache(transformCache);
-      else shared.lease.release();
+      shared?.lease.release();
       closeBridge().catch(() => undefined);
     });
   };
@@ -375,7 +389,7 @@ export function createTtscPluginOptions(
         // proof there (samchon/ttsc#1395). Vite's chokidar reads the same
         // environment override `hostDeclaresPolling` does.
         declareTtscTransformPolling(
-          transformCache,
+          transformCache(),
           hostDeclaresPolling(system.environment, viteLifecycle.usePolling),
         );
         const usesRolldown =
@@ -394,7 +408,7 @@ export function createTtscPluginOptions(
               source,
               options,
               aliases,
-              transformCache,
+              transformCache(),
               {
                 exactPath: true,
                 watching: viteLifecycle.watching,
@@ -525,7 +539,7 @@ export function createTtscPluginOptions(
       updateModules: {
         executor() {
           farmFallback = undefined;
-          beginTtscTransformBuild(transformCache);
+          beginTtscTransformBuild(transformCache());
           passStartedAt = bridge?.begin();
         },
       },
@@ -538,9 +552,10 @@ export function createTtscPluginOptions(
       farmFallback = undefined;
       cachedModules.begin();
       viteLifecycle.start(this);
+      rollupSessions?.begin(hostWatching(this));
       if (viteLifecycle.command !== undefined) {
         declareTtscTransformPolling(
-          transformCache,
+          transformCache(),
           hostDeclaresPolling(system.environment, viteLifecycle.usePolling),
         );
       }
@@ -564,9 +579,9 @@ export function createTtscPluginOptions(
       // is what every host with a repeating `buildStart` takes without paying a
       // whole-project transform per rebuild (samchon/ttsc#1300).
       if (viteLifecycle.command === "serve" && viteLifecycle.watching) {
-        resetTtscTransformCache(transformCache);
+        resetTtscTransformCache(transformCache());
       } else {
-        beginTtscTransformBuild(transformCache);
+        beginTtscTransformBuild(transformCache());
         // Before the host validates a module against its persistent cache:
         // a project whose state moved while nothing ran is heard through its
         // record, which only a proof here can move. A watching host's bridge
@@ -679,7 +694,7 @@ export function createTtscPluginOptions(
         source,
         options,
         aliases,
-        transformCache,
+        transformCache(),
         {
           watching,
           // A dev server keys each importer on its own inputs through its

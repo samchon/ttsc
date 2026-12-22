@@ -359,7 +359,7 @@ Paths are compared by filesystem identity, including symlinks, Windows junctions
 
 ### Delivery passes
 
-Build hosts open a pass for each build or rebuild. The first module validates the retained project compilation; subsequent modules use that result. Metro workers, Turbopack loaders, and watching Vite servers validate each delivery. Unchanged rebuilds reuse compiled output.
+Build hosts open a pass for each build or rebuild. The first module validates the retained project compilation; subsequent modules use that result. Builds of one process with equal adapter options share it: the entries of a Rollup config array, consecutive esbuild or Vite builds, and the compilers of one webpack or Rspack run. Metro workers, Turbopack loaders, and watching Vite servers validate each delivery. Unchanged rebuilds reuse compiled output.
 
 A Vite server with `server.watch: null` registers no watchers and uses the build-pass lifecycle. Each Bun build shares one compilation across its modules and releases it at build end; Bun runtime imports share one immutable process-scoped loading session.
 
