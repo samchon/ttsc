@@ -74,7 +74,7 @@ func (r jsdocLintRule) Check(ctx *Context, node *shimast.Node) {
     return
   }
   src := ctx.File.Text()
-  for _, block := range findJSDocBlocks(src) {
+  for _, block := range jsdocBlocksOf(ctx) {
     r.check(ctx, src, parseJSDocBlock(src, block))
   }
 }

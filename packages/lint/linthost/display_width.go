@@ -5,7 +5,6 @@ import (
   "strings"
   "sync"
   "unicode/utf16"
-  "unicode/utf8"
 )
 
 //go:generate node ../tools/widthgen/main.cjs
@@ -76,11 +75,34 @@ func displayWidth(s string) int {
 // layout engine uses it to reset the running column after emitting a verbatim
 // slice that spans lines.
 func displayWidthAfterLastNewline(s string) int {
-  if i := strings.LastIndexAny(s, "\r\n\u2028\u2029"); i >= 0 {
-    _, size := utf8.DecodeRuneInString(s[i:])
-    return displayWidth(s[i+size:])
+  return displayWidth(s[lastLineOffset(s):])
+}
+
+// lineBreakIndex returns the offset of the first ECMAScript line terminator in
+// s, or -1. The formatter asks this of nearly every node, so it reads bytes:
+// strings.IndexAny decodes each rune and searches the set for it.
+func lineBreakIndex(s string) int {
+  for i := 0; i < len(s); i++ {
+    if c := s[i]; (c <= '\r' || c == 0xe2) && sourceLineBreakSize(s, i) > 0 {
+      return i
+    }
   }
-  return displayWidth(s)
+  return -1
+}
+
+func hasLineBreak(s string) bool { return lineBreakIndex(s) >= 0 }
+
+// lastLineOffset returns the offset where the last line of s begins.
+func lastLineOffset(s string) int {
+  for i := len(s) - 1; i >= 0; i-- {
+    switch c := s[i]; {
+    case c == '\n', c == '\r':
+      return i + 1
+    case (c == 0xa8 || c == 0xa9) && i >= 2 && s[i-1] == 0x80 && s[i-2] == 0xe2:
+      return i + 1
+    }
+  }
+  return 0
 }
 
 // sourceLineBreakSize returns the byte width of an ECMAScript line terminator

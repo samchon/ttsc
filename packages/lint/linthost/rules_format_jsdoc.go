@@ -1,8 +1,9 @@
 package linthost
 
 import (
+  "strings"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
 // formatJsdoc rewrites JSDoc blocks toward the prettier-plugin-jsdoc
@@ -77,7 +78,7 @@ func (formatJSDoc) Check(ctx *Context, node *shimast.Node) {
     }
   }
   src := ctx.File.Text()
-  for _, block := range findJSDocBlocks(src) {
+  for _, block := range jsdocBlocksOf(ctx) {
     rewriteJSDocTags(ctx, src, block, synonyms)
   }
   // `sortTags` is reserved for a follow-up that pulls in the
@@ -94,38 +95,34 @@ type jsdocBlock struct {
   bodyStart, bodyEnd int
 }
 
-// findJSDocBlocks enumerates JSDoc blocks via the tsgo scanner so the
-// rule operates on real `MultiLineCommentTrivia` ranges. A naive
-// byte-level scan for `/**` would mistakenly match `/**` sequences that
-// appear inside string literals or template literals (e.g.
-// `const s = "/** @return */";`), corrupting user data when the rule
-// rewrote the embedded "tag" bytes. Using the scanner guarantees that
-// only real comments enter the rule.
-func findJSDocBlocks(src string) []jsdocBlock {
-  out := make([]jsdocBlock, 0)
-  scanner := shimscanner.NewScanner()
-  scanner.SetText(src)
-  scanner.SetSkipTrivia(false)
-  for {
-    kind := scanner.Scan()
-    if kind == shimast.KindEndOfFile {
-      break
-    }
-    if kind != shimast.KindMultiLineCommentTrivia {
-      continue
-    }
-    start := scanner.TokenStart()
-    end := scanner.TokenEnd()
-    if end-start < 5 {
-      // Shorter than `/** */`, can't contain tags.
-      continue
-    }
-    if !(src[start] == '/' && src[start+1] == '*' && src[start+2] == '*') {
-      continue
-    }
-    // Skip `/**/`, an empty doc block has no tags to rewrite.
-    if end-start == 4 && src[start+3] == '/' {
-      continue
+type jsdocBlocksKey struct{}
+
+// jsdocBlocksOf returns the file's JSDoc blocks, which every rule of one walk
+// shares. The walk's memo holds them rather than the resident AST cache: that
+// cache already keeps these rules' findings, so nothing would read them again.
+func jsdocBlocksOf(ctx *Context) []jsdocBlock {
+  if cached, ok := ctx.fileValue(jsdocBlocksKey{}); ok {
+    return cached.([]jsdocBlock)
+  }
+  blocks := findJSDocBlocks(ctx.File)
+  ctx.setFileValue(jsdocBlocksKey{}, blocks)
+  return blocks
+}
+
+// findJSDocBlocks enumerates JSDoc blocks from the comments the parser proves
+// real. The bytes `/**` also occur in strings, templates, JSX text and regular
+// expressions, where rewriting a "tag" would change what the program says, and
+// a scanner without the parser's context cannot tell where those tokens end.
+func findJSDocBlocks(file *shimast.SourceFile) []jsdocBlock {
+  src := file.Text()
+  if !strings.Contains(src, "/**") {
+    return nil
+  }
+  var out []jsdocBlock
+  forEachCommentToken(file, func(kind shimast.Kind, start, end int) {
+    // Five bytes are the shortest block, `/***/`; `/**/` is an empty comment.
+    if kind != shimast.KindMultiLineCommentTrivia || end-start < 5 || src[start+2] != '*' {
+      return
     }
     out = append(out, jsdocBlock{
       start:     start,
@@ -133,7 +130,7 @@ func findJSDocBlocks(src string) []jsdocBlock {
       bodyStart: start + 3,
       bodyEnd:   end - 2,
     })
-  }
+  })
   return out
 }
 

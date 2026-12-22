@@ -16,7 +16,7 @@ func (tsdocSyntax) Check(ctx *Context, node *shimast.Node) {
     return
   }
   src := ctx.File.Text()
-  for _, block := range findJSDocBlocks(src) {
+  for _, block := range jsdocBlocksOf(ctx) {
     checkTSDocBlockTags(ctx, src, block)
     checkTSDocInlineTags(ctx, src, block)
   }

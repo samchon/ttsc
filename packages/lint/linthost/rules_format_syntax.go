@@ -250,7 +250,11 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
       return
     }
     list := node.ParameterList()
-    if list == nil || len(list.Nodes) == 0 || list.Pos() <= start || list.End() >= len(src) || src[list.Pos()-1] != '(' {
+    if list == nil {
+      return
+    }
+    params := authoredNodes(list.Nodes)
+    if len(params) == 0 || list.Pos() <= start || list.End() >= len(src) || src[list.Pos()-1] != '(' {
       return
     }
     close := shimscanner.SkipTrivia(src, list.End())
@@ -279,7 +283,7 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
         return
       }
     }
-    for _, param := range list.Nodes {
+    for _, param := range params {
       split(param.Pos(), true)
     }
     split(list.End(), false)

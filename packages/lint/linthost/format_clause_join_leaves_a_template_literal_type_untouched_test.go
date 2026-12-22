@@ -9,7 +9,7 @@ import (
 // TestFormatClauseJoinLeavesATemplateLiteralTypeUntouched verifies a template
 // literal in TYPE position is protected like one in value position.
 //
-// collectTemplateRanges includes TemplateLiteralType as well as value-template
+// sourceLayout.templates includes TemplateLiteralType as well as value-template
 // forms. The declared template's text is protected content while the labeled
 // block's structural indentation changes. This command case requires the final
 // payload bytes, without claiming a past corruption was reproduced.

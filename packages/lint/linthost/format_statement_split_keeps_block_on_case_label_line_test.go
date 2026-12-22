@@ -8,8 +8,7 @@ import "testing"
 // A block that opens right after its own `case`/`default` label is not
 // sharing a line with a preceding statement; the only thing before it is
 // the label. Prettier keeps the brace on the label line, so the rule must
-// abstain instead of breaking it off into `case 2:\n{`. This pins the
-// `firstStatementAfterCaseLabel` guard.
+// abstain instead of breaking it off into `case 2:\n{`.
 //
 //  1. Parse a switch whose case clause opens a block on the label line.
 //  2. Run the rule.

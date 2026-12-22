@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -74,7 +75,7 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
     return
   }
   hasTypeParams := typeParams != nil && len(typeParams.Nodes) > 0
-  hasHeritage := heritage != nil && len(heritage.Nodes) > 0
+  hasHeritage := len(heritage) > 0
   if !hasTypeParams && !hasHeritage {
     return // nothing in the header to reflow
   }
@@ -100,15 +101,14 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   if hasTypeParams {
     // A type-parameter NodeList ends at the last parameter, before the
     // closing `>`. Advance past that `>` so the body-brace search does
-    // not stop on it (the heritage case is already past it via
-    // heritage.End()).
+    // not stop on it (the heritage case is already past it).
     scanFrom = maxInt(scanFrom, typeParams.End())
     if gt := findCloseTokenAfter(src, typeParams.End(), '>'); gt >= 0 {
       scanFrom = maxInt(scanFrom, gt+1)
     }
   }
   if hasHeritage {
-    scanFrom = maxInt(scanFrom, heritage.End())
+    scanFrom = maxInt(scanFrom, heritage[len(heritage)-1].End())
   }
   bracePos := findCloseTokenAfter(src, scanFrom, '{')
   if bracePos < 0 {
@@ -135,7 +135,11 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   }
 
   // Gather verbatim element texts; abstain if any spans multiple lines.
-  paramTexts, ok := nodeListTexts(src, typeParams)
+  var paramTexts []string
+  ok := true
+  if hasTypeParams {
+    paramTexts, ok = nodeTexts(src, typeParams.Nodes)
+  }
   if !ok {
     return
   }
@@ -233,35 +237,40 @@ type heritageClauseText struct {
   types   []string
 }
 
-// declarationHeaderParts returns the type-parameter list, heritage clause
-// list, and name node for a class or interface declaration.
-func declarationHeaderParts(node *shimast.Node) (*shimast.NodeList, *shimast.NodeList, *shimast.Node) {
+// declarationHeaderParts returns the type-parameter list, the heritage clauses,
+// and the name node for a class or interface declaration, as the header spells
+// them. A class in a JavaScript file also lists what `@template` and
+// `@implements` declare in the comment above it.
+func declarationHeaderParts(node *shimast.Node) (*shimast.NodeList, []*shimast.Node, *shimast.Node) {
+  var typeParams, heritage *shimast.NodeList
   switch node.Kind {
   case shimast.KindClassDeclaration:
-    d := node.AsClassDeclaration()
-    if d == nil {
-      return nil, nil, nil
+    if d := node.AsClassDeclaration(); d != nil {
+      typeParams, heritage = d.TypeParameters, d.HeritageClauses
     }
-    return d.TypeParameters, d.HeritageClauses, node.Name()
   case shimast.KindInterfaceDeclaration:
-    d := node.AsInterfaceDeclaration()
-    if d == nil {
-      return nil, nil, nil
+    if d := node.AsInterfaceDeclaration(); d != nil {
+      typeParams, heritage = d.TypeParameters, d.HeritageClauses
     }
-    return d.TypeParameters, d.HeritageClauses, node.Name()
+  default:
+    return nil, nil, nil
   }
-  return nil, nil, nil
+  if typeParams != nil && slices.ContainsFunc(typeParams.Nodes, isJSDocGraft) {
+    typeParams = nil
+  }
+  var clauses []*shimast.Node
+  if heritage != nil {
+    clauses = authoredNodes(heritage.Nodes)
+  }
+  return typeParams, clauses, node.Name()
 }
 
-// nodeListTexts returns the trimmed verbatim source of each node in the
-// list. ok is false if any node spans multiple lines, so the caller
-// abstains rather than collapsing a multi-line element.
-func nodeListTexts(src string, list *shimast.NodeList) ([]string, bool) {
-  if list == nil {
-    return nil, true
-  }
-  out := make([]string, 0, len(list.Nodes))
-  for _, n := range list.Nodes {
+// nodeTexts returns the trimmed verbatim source of each node. ok is false if
+// any node spans multiple lines, so the caller abstains rather than collapsing
+// a multi-line element.
+func nodeTexts(src string, nodes []*shimast.Node) ([]string, bool) {
+  out := make([]string, 0, len(nodes))
+  for _, n := range nodes {
     if n == nil {
       return nil, false
     }
@@ -281,12 +290,9 @@ func nodeListTexts(src string, list *shimast.NodeList) ([]string, bool) {
 
 // heritageClauseInfos extracts keyword + type texts for each heritage
 // clause. ok is false on any multi-line type, so the caller abstains.
-func heritageClauseInfos(src string, list *shimast.NodeList) ([]heritageClauseText, bool) {
-  if list == nil {
-    return nil, true
-  }
-  out := make([]heritageClauseText, 0, len(list.Nodes))
-  for _, clauseNode := range list.Nodes {
+func heritageClauseInfos(src string, clauses []*shimast.Node) ([]heritageClauseText, bool) {
+  out := make([]heritageClauseText, 0, len(clauses))
+  for _, clauseNode := range clauses {
     if clauseNode == nil {
       return nil, false
     }
@@ -298,7 +304,7 @@ func heritageClauseInfos(src string, list *shimast.NodeList) ([]heritageClauseTe
     if clause.Token == shimast.KindExtendsKeyword {
       keyword = "extends"
     }
-    types, ok := nodeListTexts(src, clause.Types)
+    types, ok := nodeTexts(src, authoredNodes(clause.Types.Nodes))
     if !ok || len(types) == 0 {
       return nil, false
     }
@@ -490,21 +496,22 @@ func multiTypeHeader(prefix string, clause heritageClauseText, layout declaratio
 // On a second pass the rewritten type spans multiple lines, so
 // heritageClauseInfos abstains before this point and the broken form is a
 // stable fixed point.
-func singleGenericHeritageHeader(src, base, prefix string, typeParams, heritage *shimast.NodeList, layout declarationHeaderLayout) (string, bool) {
+func singleGenericHeritageHeader(src, base, prefix string, typeParams *shimast.NodeList, heritage []*shimast.Node, layout declarationHeaderLayout) (string, bool) {
   if typeParams != nil && len(typeParams.Nodes) > 0 {
     return "", false
   }
-  if heritage == nil || len(heritage.Nodes) != 1 || heritage.Nodes[0] == nil {
+  if len(heritage) != 1 || heritage[0] == nil {
     return "", false
   }
-  clause := heritage.Nodes[0].AsHeritageClause()
-  if clause == nil || clause.Types == nil || len(clause.Types.Nodes) != 1 {
+  clause := heritage[0].AsHeritageClause()
+  if clause == nil || clause.Types == nil {
     return "", false
   }
-  typeNode := clause.Types.Nodes[0]
-  if typeNode == nil {
+  types := authoredNodes(clause.Types.Nodes)
+  if len(types) != 1 || types[0] == nil {
     return "", false
   }
+  typeNode := types[0]
   // An interface's `extends` and a class's `implements` element is a type
   // reference when it names an entity; other elements keep the expression form.
   var typeArguments *shimast.NodeList
@@ -513,7 +520,7 @@ func singleGenericHeritageHeader(src, base, prefix string, typeParams, heritage 
   } else if ewta := typeNode.AsExpressionWithTypeArguments(); ewta != nil {
     typeArguments = ewta.TypeArguments
   }
-  if typeArguments == nil || len(typeArguments.Nodes) < 2 {
+  if typeArguments == nil || len(authoredNodes(typeArguments.Nodes)) < 2 {
     return "", false
   }
   nameStart := shimscanner.SkipTrivia(src, typeNode.Pos())
@@ -525,7 +532,7 @@ func singleGenericHeritageHeader(src, base, prefix string, typeParams, heritage 
   if strings.ContainsRune(typeName, '\n') {
     return "", false
   }
-  args, ok := nodeListTexts(src, typeArguments)
+  args, ok := nodeTexts(src, typeArguments.Nodes)
   if !ok {
     return "", false
   }

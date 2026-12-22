@@ -103,6 +103,9 @@ type filePass struct {
   found  []passFinding
   scopes ruleScopes
   failed bool
+  // grafted holds while the walk is inside a subtree the parser copied out of a
+  // JSDoc comment. See isJSDocGraft.
+  grafted bool
   // external records what the observed rules of this walk read.
   external externalReads
 }
@@ -118,8 +121,11 @@ func (p *filePass) collect(finding *Finding) {
 // file. Context is shared by every kind bucket for the same file/rule pair, so
 // the quarantine covers later nodes and later registered kinds without leaking
 // into the next source file.
+//
+// A format rule lays out the tokens of the code, and the tokens of a graft are
+// text inside a comment, so it never sees one.
 func (p *filePass) check(bound *boundRule, node *shimast.Node) {
-  if bound.ctx.quarantined {
+  if bound.ctx.quarantined || p.grafted && bound.ctx.isFormat {
     return
   }
   p.rule = bound

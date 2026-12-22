@@ -49,7 +49,7 @@ func (formatArrowParens) Check(ctx *Context, node *shimast.Node) {
   if arrow == nil || arrow.Parameters == nil {
     return
   }
-  params := arrow.Parameters.Nodes
+  params := authoredNodes(arrow.Parameters.Nodes)
   if len(params) != 1 || params[0] == nil {
     return
   }
@@ -60,11 +60,12 @@ func (formatArrowParens) Check(ctx *Context, node *shimast.Node) {
   // A type-parameter list (`<T>(x) => …`) forces the parameter parens in
   // both modes (a bare `<T>x =>` is not valid), so leave such an arrow
   // alone, its parens are mandatory, not stylistic.
-  if arrow.TypeParameters != nil && len(arrow.TypeParameters.Nodes) > 0 {
+  if arrow.TypeParameters != nil && len(authoredNodes(arrow.TypeParameters.Nodes)) > 0 {
     return
   }
-  // A return-type annotation (`(x): T => …`) also requires the parens.
-  if arrow.Type != nil {
+  // A return-type annotation (`(x): T => …`) also requires the parens. A type
+  // that `@returns` declares is not one.
+  if arrow.Type != nil && !isJSDocGraft(arrow.Type) {
     return
   }
 
@@ -130,14 +131,16 @@ func (formatArrowParens) Check(ctx *Context, node *shimast.Node) {
 // parameter: no rest `...`, no optional `?`, no type annotation, no default,
 // no modifier (a parameter property), and an identifier name. Only such a
 // parameter is eligible for arrow-paren normalization; every richer shape
-// keeps its parentheses in both Prettier modes.
+// keeps its parentheses in both Prettier modes. The type and the optionality
+// `@param` declares are not part of the parameter's own text.
 func isBareIdentifierParam(param *shimast.Node) bool {
   decl := param.AsParameterDeclaration()
   if decl == nil {
     return false
   }
-  if decl.DotDotDotToken != nil || decl.QuestionToken != nil ||
-    decl.Type != nil || decl.Initializer != nil {
+  if decl.DotDotDotToken != nil || decl.Initializer != nil ||
+    decl.QuestionToken != nil && !isJSDocGraft(decl.QuestionToken) ||
+    decl.Type != nil && !isJSDocGraft(decl.Type) {
     return false
   }
   if mods := param.Modifiers(); mods != nil && len(mods.Nodes) > 0 {

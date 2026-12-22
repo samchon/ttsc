@@ -331,7 +331,7 @@ func isTestCall(node *shimast.Node) bool {
     if args[2] == nil || args[2].Kind != shimast.KindNumericLiteral {
       return false
     }
-    return isBlockBodiedCallback(args[1]) && len(args[1].Parameters()) <= 1
+    return isBlockBodiedCallback(args[1]) && len(authoredNodes(args[1].Parameters())) <= 1
   }
   return isFunctionLikeArg(args[1])
 }

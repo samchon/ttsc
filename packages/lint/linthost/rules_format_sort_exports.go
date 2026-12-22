@@ -53,7 +53,7 @@ func (formatSortExports) Check(ctx *Context, node *shimast.Node) {
   }
   opts := loadSortExportsOptions(ctx)
   sorter := exportSorter{src: ctx.File.Text(), opts: opts}
-  fixes, _ := sorter.visitList(ctx.File.Statements.Nodes, true, ctx.File.IsDeclarationFile)
+  fixes, _ := sorter.visitList(authoredNodes(ctx.File.Statements.Nodes), true, ctx.File.IsDeclarationFile)
   for _, fix := range fixes {
     ctx.ReportRangeFix(fix.Pos, fix.End, fix.message, fix.TextEdit)
   }

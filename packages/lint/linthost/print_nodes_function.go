@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -92,7 +93,7 @@ func printArrowWithBreakableExpressionBody(ctx *PrintContext, node, body *shimas
     return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
   }
   prefix := strings.TrimRight(ctx.Source[nodeStart:bodyStart], " \t\r\n")
-  if strings.ContainsAny(prefix, "\r\n\u2028\u2029") || !strings.HasSuffix(prefix, "=>") {
+  if hasLineBreak(prefix) || !strings.HasSuffix(prefix, "=>") {
     return printFunctionLike(ctx, node, body)
   }
   bodyDoc, covered := PrintNode(ctx, body)
@@ -137,7 +138,10 @@ func printFunctionLike(ctx *PrintContext, node, body *shimast.Node) (Doc, bool) 
   prefix := verbatimRange(ctx.Source, nodeStart, bodyStart)
   // A signature that itself spans multiple lines is a verbatim slice
   // with frozen interior columns — taint coverage so the rule abstains.
-  prefixCovered := !strings.ContainsAny(ctx.Source[nodeStart:bodyStart], "\r\n\u2028\u2029")
+  prefixCovered := !hasLineBreak(ctx.Source[nodeStart:bodyStart])
+  if ctx.drops(prefixCovered) {
+    return prefix, false
+  }
   bodyDoc, bodyCovered := PrintNode(ctx, body)
   return Concat(prefix, bodyDoc), prefixCovered && bodyCovered
 }
@@ -278,7 +282,7 @@ func printBlock(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
       }
       rawInner := ctx.Source[start+1 : end-1]
       inner := strings.TrimSpace(rawInner)
-      if inner == "" || strings.ContainsAny(rawInner, "\r\n\u2028\u2029") {
+      if inner == "" || hasLineBreak(rawInner) {
         return verbatim(ctx, node), false
       }
       return Concat(
@@ -291,8 +295,11 @@ func printBlock(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     return Text("{}"), true
   }
   stmts := block.Statements.Nodes
-  items := make([]Doc, 0, len(stmts))
   covered := !hasComment
+  if ctx.drops(covered) {
+    return Text("{"), false
+  }
+  items := make([]Doc, 0, len(stmts))
   for _, stmt := range stmts {
     if stmt == nil {
       return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
@@ -344,7 +351,7 @@ func rangeHasNewline(src string, start, end int) bool {
   if start < 0 || end > len(src) || end <= start {
     return false
   }
-  return strings.ContainsAny(src[start:end], "\r\n\u2028\u2029")
+  return hasLineBreak(src[start:end])
 }
 
 // blankLineBetweenStatements reports whether the source gap between the
@@ -389,32 +396,8 @@ func nodeHasNonItemComment(ctx *PrintContext, node *shimast.Node, items []*shima
   if start < 0 || end < start || end > len(ctx.Source) {
     return false
   }
-  type span struct{ pos, end int }
-  ranges := make([]span, 0, len(items))
-  for _, item := range items {
-    if item == nil {
-      continue
-    }
-    ranges = append(ranges, span{shimscanner.SkipTrivia(ctx.Source, item.Pos()), item.End()})
-  }
-  inStatement := func(i int) bool {
-    for _, r := range ranges {
-      if i >= r.pos && i < r.end {
-        return true
-      }
-    }
-    return false
-  }
-  src := ctx.Source
-  for i := start; i < end-1 && i < len(src)-1; i++ {
-    if inStatement(i) {
-      continue
-    }
-    if src[i] == '/' && (src[i+1] == '/' || src[i+1] == '*') {
-      return true
-    }
-  }
-  return false
+  gaps := commentGaps{src: ctx.Source, cursor: start}
+  return slices.ContainsFunc(items, gaps.commentBefore) || gapHasComment(ctx.Source, gaps.cursor, end)
 }
 
 // blockHasNonStatementComment is the block-specific name retained for callers

@@ -175,7 +175,7 @@ func Print(doc Doc, opts PrintOptions) string {
   stack := []printFrame{{indent: opts.BaseIndent, mode: modeBreak, doc: doc}}
   writeText := func(text string) {
     out.WriteString(text)
-    if strings.ContainsAny(text, "\r\n\u2028\u2029") {
+    if hasLineBreak(text) {
       col = displayWidthAfterLastNewline(text)
     } else {
       col += displayWidth(text)
@@ -392,16 +392,17 @@ func fits(doc Doc, remaining int, indent int) bool {
     switch top.doc.Kind {
     case docNil:
     case docText:
-      remaining -= displayWidth(top.doc.Text)
-      if remaining < 0 {
-        return false
-      }
       // A Text whose payload spans multiple lines cannot render
       // flat — by definition its flat form is multi-line. Returning
       // true here would let the surrounding group commit to a flat
       // layout that already contains a newline, defeating the entire
-      // fit-or-break decision. Force the caller to broken mode.
-      if strings.ContainsAny(top.doc.Text, "\r\n\u2028\u2029") {
+      // fit-or-break decision. Force the caller to broken mode. Asked
+      // before the width, which reads the whole payload.
+      if hasLineBreak(top.doc.Text) {
+        return false
+      }
+      remaining -= displayWidth(top.doc.Text)
+      if remaining < 0 {
         return false
       }
     case docConcat:
@@ -491,7 +492,7 @@ func fitsFirstLine(doc Doc, remaining int) bool {
     stack = stack[:len(stack)-1]
     switch top.Kind {
     case docText:
-      if idx := strings.IndexAny(top.Text, "\r\n\u2028\u2029"); idx >= 0 {
+      if idx := lineBreakIndex(top.Text); idx >= 0 {
         // A multi-line Text ends the first line at its first newline.
         return remaining-displayWidth(top.Text[:idx]) >= 0
       }
@@ -541,7 +542,7 @@ func fitsFirstLine(doc Doc, remaining int) bool {
 func flatten(doc Doc) (Doc, bool) {
   switch doc.Kind {
   case docText:
-    if strings.ContainsAny(doc.Text, "\r\n\u2028\u2029") {
+    if hasLineBreak(doc.Text) {
       return Doc{}, false
     }
     return doc, true

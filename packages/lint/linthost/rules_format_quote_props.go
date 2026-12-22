@@ -150,11 +150,11 @@ func quotePropsMembers(node *shimast.Node) ([]*shimast.Node, bool) {
     }
   case shimast.KindClassDeclaration:
     if decl := node.AsClassDeclaration(); decl != nil && decl.Members != nil {
-      return decl.Members.Nodes, false
+      return authoredNodes(decl.Members.Nodes), false
     }
   case shimast.KindClassExpression:
     if expr := node.AsClassExpression(); expr != nil && expr.Members != nil {
-      return expr.Members.Nodes, false
+      return authoredNodes(expr.Members.Nodes), false
     }
   case shimast.KindInterfaceDeclaration:
     if decl := node.AsInterfaceDeclaration(); decl != nil && decl.Members != nil {

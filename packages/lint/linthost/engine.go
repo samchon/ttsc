@@ -1555,6 +1555,8 @@ func (w *lintFileWalker) walk(node *shimast.Node) {
     return
   }
   w.pass.visit++
+  outer := w.pass.grafted
+  w.pass.grafted = outer || isJSDocGraft(node)
   if k := int(node.Kind); k >= 0 && k < len(w.byKind) {
     bound := w.byKind[k]
     for i := range bound {
@@ -1562,6 +1564,7 @@ func (w *lintFileWalker) walk(node *shimast.Node) {
     }
   }
   node.ForEachChild(w.childCB)
+  w.pass.grafted = outer
 }
 
 // visitChild is the cached ForEachChild callback. It is the method

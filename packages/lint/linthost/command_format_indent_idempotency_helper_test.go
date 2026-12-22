@@ -3,6 +3,7 @@ package linthost
 import (
   "os"
   "path/filepath"
+  "strings"
   "testing"
 )
 
@@ -51,5 +52,64 @@ func assertFormatResultWithFormat(t *testing.T, src, want string, format map[str
   }
   if string(got) != want {
     t.Fatalf("format result mismatch:\nwant %q\ngot  %q", want, string(got))
+  }
+}
+
+// formatCase is one source file of a project that several cases share.
+type formatCase struct {
+  // name labels the subtest and names the file.
+  name string
+  // ext is the source extension, ".ts" when empty.
+  ext string
+  src string
+  // want is the formatted text. Empty means the source stays as written.
+  want string
+}
+
+// assertFormatCases formats every case as its own file of one project and
+// compares each file with its expectation.
+//
+// The built-in format rules decide one file from that file's syntax and text,
+// so cases cannot reach each other and one command run answers all of them. A
+// case that needs another configuration, exit code or cross-file rule belongs
+// in a run of its own.
+func assertFormatCases(t *testing.T, format map[string]any, cases []formatCase) {
+  t.Helper()
+  root := t.TempDir()
+  writeFile(t, filepath.Join(root, "tsconfig.json"), `{
+  "compilerOptions": { "target": "ES2022", "module": "commonjs", "allowJs": true, "jsx": "preserve", "noEmit": true },
+  "include": ["src"]
+}
+`)
+  seedLintConfig(t, root, map[string]any{"format": format})
+  files := make([]string, len(cases))
+  taken := make(map[string]struct{}, len(cases))
+  for i, c := range cases {
+    ext := c.ext
+    if ext == "" {
+      ext = ".ts"
+    }
+    name := strings.ReplaceAll(c.name, " ", "-") + ext
+    if _, ok := taken[name]; ok {
+      t.Fatalf("two format cases share the file %s", name)
+    }
+    taken[name] = struct{}{}
+    files[i] = filepath.Join(root, "src", name)
+    writeFile(t, files[i], c.src)
+  }
+  code, stdout, stderr := runCommand(t, []string{
+    "format", "--cwd", root, "--plugins-json", lintManifest(t),
+  })
+  if code != 0 {
+    t.Fatalf("format failed: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+  }
+  for i, c := range cases {
+    t.Run(c.name, func(t *testing.T) {
+      want := c.want
+      if want == "" {
+        want = c.src
+      }
+      assertFileText(t, files[i], want)
+    })
   }
 }

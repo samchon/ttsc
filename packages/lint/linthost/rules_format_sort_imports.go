@@ -87,7 +87,7 @@ func (formatSortImports) Check(ctx *Context, node *shimast.Node) {
   if statements == nil {
     return
   }
-  imports := collectLeadingImports(statements.Nodes)
+  imports := collectLeadingImports(authoredNodes(statements.Nodes))
   spans := computeStatementSpans(src, imports, true)
   rewritten := make([]bool, len(imports))
   for _, run := range statementRuns(spans, func(int) bool { return true }) {

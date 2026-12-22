@@ -1,8 +1,6 @@
 package linthost
 
 import (
-  "strings"
-
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
@@ -58,6 +56,10 @@ type PrintContext struct {
 
   // Opts controls layout decisions throughout this reflow.
   Opts PrintOptions
+
+  // coveredOnly promises that the caller drops the whole Doc when any part of it
+  // is uncovered. uncovered then ends the printing at the first such part.
+  coveredOnly, uncovered bool
 }
 
 // NewPrintContext returns a context wired to `file` and `opts`. The
@@ -94,7 +96,7 @@ func NewPrintContext(file *shimast.SourceFile, opts PrintOptions) *PrintContext 
 // A nonnil node requires a nonnil context for that node's source file. A nil
 // node contributes an empty Doc and is covered.
 //
-// @evidence contracts/common.md#principled-implementation Supported node printers return a layout plus coverage; unsupported nodes retain their trivia-trimmed source slice and classify its multiline boundary. The selected printer owns recursive coverage propagation.
+// @evidence contracts/common.md#principled-implementation Supported node printers return a layout plus coverage; unsupported nodes retain their trivia-trimmed source slice and classify its multiline boundary. The selected printer owns recursive coverage propagation. A context whose caller uses covered Docs only stops at the first uncovered part and still reports the whole as uncovered.
 // @evidence contracts/common.md#clear-and-simple-design One dispatcher owns grammar selection and one fallback retains unknown syntax without duplicating per-node policies.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Verbatim fallback is the supported partial-printer boundary, not an invented replacement for unknown grammar; the false coverage signal prevents applying an incomplete rewrite.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains partial grammar coverage, byte-preserving fallback and abstention; paragraphs and tags follow documentation guidance.
@@ -106,10 +108,22 @@ func PrintNode(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   if node == nil {
     return Doc{}, true
   }
-  if doc, covered, ok := dispatchNode(ctx, node); ok {
-    return doc, covered
+  if ctx.uncovered {
+    return Doc{}, false
   }
-  return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+  doc, covered, ok := dispatchNode(ctx, node)
+  if !ok {
+    doc, covered = verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+  }
+  ctx.uncovered = ctx.drops(covered)
+  return doc, covered
+}
+
+// drops reports whether nobody will read a Doc of the given coverage, so its
+// printer may leave the rest of it unbuilt. A printer reports itself uncovered
+// whenever a child is, which is what lets one part settle the whole.
+func (ctx *PrintContext) drops(covered bool) bool {
+  return !covered && ctx.coveredOnly
 }
 
 // dispatchNode is the per-kind switch. Each branch returns
@@ -204,7 +218,7 @@ func nodeSpansMultipleLines(ctx *PrintContext, node *shimast.Node) bool {
   if start < 0 || end < start || end > len(ctx.Source) {
     return false
   }
-  return strings.ContainsAny(ctx.Source[start:end], "\r\n\u2028\u2029")
+  return hasLineBreak(ctx.Source[start:end])
 }
 
 // verbatim returns the original source bytes for `node`, leading trivia

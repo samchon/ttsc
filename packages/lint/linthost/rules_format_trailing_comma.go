@@ -2,6 +2,7 @@ package linthost
 
 import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcore "github.com/microsoft/typescript-go/shim/core"
 )
 
 // formatTrailingComma normalizes trailing commas on governed lists. It adds a
@@ -247,8 +248,21 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
     if closePos < 0 {
       return
     }
-    normalizeTrailingComma(ctx, list, closePos, mode != "none")
+    normalizeTrailingComma(ctx, list, closePos, mode != "none" || typeParameterNeedsComma(ctx.File, node))
   }
+}
+
+// typeParameterNeedsComma reports the one type parameter whose trailing comma
+// is part of the grammar: without it, `<T,>(x: T) => x` in a TSX file opens a
+// JSX element. A constraint tells the parser the same, so Prettier drops the
+// comma behind one. The caller has the last parameter of a list, which stands
+// alone when it is also the first.
+func typeParameterNeedsComma(file *shimast.SourceFile, node *shimast.Node) bool {
+  if file.ScriptKind != shimcore.ScriptKindTSX || node.Parent.Kind != shimast.KindArrowFunction ||
+    node.Parent.TypeParameterList().Nodes[0] != node {
+    return false
+  }
+  return node.AsTypeParameterDeclaration().Constraint == nil
 }
 
 // isDynamicImportCall reports whether a CallExpression is a dynamic
@@ -322,8 +336,11 @@ func normalizeTrailingComma(ctx *Context, list *shimast.NodeList, closeBracketPo
 // a TS1013 syntax error. The rule peeks the last element's
 // DotDotDotToken and bails when set, since the rest must remain the
 // terminal element with no following comma.
+//
+// The `this` parameter that `@this` declares comes first, so a list that ends
+// with it is `()` in the code.
 func normalizeFunctionParameterComma(ctx *Context, list *shimast.NodeList, want bool) {
-  if list == nil || len(list.Nodes) == 0 {
+  if list == nil || len(list.Nodes) == 0 || isJSDocGraft(list.Nodes[len(list.Nodes)-1]) {
     return
   }
   if want && lastParameterIsRest(list) {
