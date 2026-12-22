@@ -1,4 +1,4 @@
-package libraryfixture_test
+package driver_test
 
 import (
   "os"
@@ -31,8 +31,10 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Two counting hosts, one above and one below the shared libraries, observe real driver loads through the seam every host passes.
 // @evidence contracts/testing.md#independent-expectations The compiler carries the text of its libraries, so one parse serves the process. A project's source is parsed once by each Program that reads it.
 // @evidence contracts/testing.md#distinguishing-cases A library against an authored source, a sharing against a self-parsing test, and the state after the latter.
-// @evidence contracts/testing.md#execution-ownership An in-process Go test, the only one of its package, because it counts what the process parses. Its project is a temporary directory.
+// @evidence contracts/testing.md#execution-ownership An in-process Go test that runs alone, because it counts what the process parses, and that puts the shared libraries back. Its project is a temporary directory.
 func TestProgramsParseNoLibraryTwice(t *testing.T) {
+  runAlone(t)
+  t.Cleanup(func() { compilerhost.Wrap = libraryfixture.Share })
   root := t.TempDir()
   source := filepath.Join(root, "main.ts")
   write := func(file, text string) {
