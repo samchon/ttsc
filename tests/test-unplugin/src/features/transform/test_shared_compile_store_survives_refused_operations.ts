@@ -20,7 +20,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    or none, and stop a write halfway.
  * 2. Retire payloads while the manifests cannot be listed, while one is named
  *    again and while a rename is refused, beside partial files of a dead and a
- *    live writer.
+ *    live writer. An old payload that is moved aside counts as just written.
  * 3. Refuse the manifest's rename once and twice.
  * 4. Publish beside damaged manifests, and require only those to be removed.
  * 5. Wait for a held lock, and require growing pauses with an upper bound.
@@ -114,14 +114,30 @@ export async function test_shared_compile_store_survives_refused_operations(): P
   ] as const) {
     const store = temporary();
     fs.mkdirSync(path.join(store, "payloads"));
-    for (const name of [kept, named, orphan, live, partialOf(dead)])
-      fs.writeFileSync(path.join(store, "payloads", name), name);
+    const old = new Date(Date.now() - 48 * 3_600_000);
+    for (const name of [kept, named, orphan, live, partialOf(dead)]) {
+      const file = path.join(store, "payloads", name);
+      fs.writeFileSync(file, name);
+      fs.utimesSync(file, old, old);
+    }
     let listings = 0;
     await SharedCompilePayloads.retire(
       store,
       new Set([kept]),
       async () => {
         listings += 1;
+        // Another process table reclaims what was not written for a day, so a
+        // payload counts its age from the move (samchon/ttsc#2521).
+        const aside = files(store).filter(
+          (name) => name.endsWith(".tmp") && name !== live,
+        );
+        assert.equal(aside.length, 2, label);
+        for (const name of aside)
+          assert.ok(
+            fs.statSync(path.join(store, "payloads", name)).mtimeMs >
+              old.getTime() + 24 * 3_600_000,
+            "an old payload moved aside looks abandoned",
+          );
         return listing();
       },
       (owner, left) => {
