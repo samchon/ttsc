@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { registerHooks } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -81,18 +82,103 @@ export namespace RuntimeLoaderCapabilities {
    * reaches takes that path there, the ones the hook passes to `nextLoad`
    * included.
    *
+   * @param answers Opens the answers earlier processes kept, if there are any.
    * @evidence contracts/common.md#principled-implementation A worker runs an actual ESM import whose hooked CommonJS body observes cache/extensions object properties; only that positive result permits the caller's unadapted lane. This does not independently test every require method or arbitrary CommonJS dependency.
    * @evidence contracts/common.md#clear-and-simple-design The synchronous accessor hides worker coordination and returns one cached loader capability rather than exposing timing or worker state to hook consumers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The probe registers supported hooks in its own worker and preserves public createRequire adaptation on uncertain results instead of replacing Node internals.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain narrowed require and why passthrough CommonJS imports are affected; private prose identifies the required asynchronous import path.
    * @evidence contracts/portability.md#os-neutral-implementation Node workers and pathToFileURL handle the native execution boundary without process shell commands or platform-specific loader guesses.
    * @evidence contracts/performance.md#efficient-algorithms Worker construction delegates native thread/startup work; one four-byte shared answer and a bounded Atomics wait coordinate this attempt. Repeated accessor calls read the helper-instance memo, including cached conservative negatives, without another worker.
-   * @evidence contracts/performance.md#reuse-equivalent-work The running Node loader's require behavior is shared across imports; a conservative negative result after failure consistently selects the facade that supplies ordinary require.
+   * @evidence contracts/performance.md#reuse-equivalent-work The running Node loader's require behavior is shared across imports, and by the kept answers across processes and threads; a conservative negative result after failure consistently selects the facade that supplies ordinary require.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One worker belongs to initialization and receives terminate in finally; one boolean remains afterwards. The synchronous accessor does not await termination, so completion of teardown is not independently bounded here. Opt-in observations distinguish its actual creation, termination request returning a Promise, and exit event under one probe id. No await, rejection handler or error listener changes the existing termination/unhandled-error behavior. Exit reports this worker lifecycle only and cannot establish an OS executable-lock owner.
    */
-  export function hookedCommonJsImportKeepsRequire(): boolean {
-    hookedCommonJsRequire ??= probeHookedCommonJsRequire();
+  export function hookedCommonJsImportKeepsRequire(
+    answers?: () => IAnswers | undefined,
+  ): boolean {
+    hookedCommonJsRequire ??= recall(
+      answers,
+      () => identity(process),
+      probeHookedCommonJsRequire,
+    );
     return hookedCommonJsRequire;
+  }
+
+  /** Answers kept from one process to the next. */
+  export interface IAnswers {
+    read(identity: unknown): unknown;
+    write(identity: unknown, value: boolean): void;
+  }
+
+  /**
+   * The kept answer of a probe, or the probe's own answer, which is then kept.
+   *
+   * A probe that ends without an answer counts as `false` here and is not kept:
+   * the machine may only have been too busy (samchon/ttsc#2519).
+   *
+   * @param answers Opens the kept answers, or gives none to keep nothing.
+   * @param identify Everything the answer depends on.
+   * @param probe Asks Node itself.
+   * @evidence contracts/common.md#principled-implementation An answer is taken only under the exact identity it was given for, and only a real answer of the probe is kept.
+   * @evidence contracts/common.md#clear-and-simple-design One read, one probe and one write, with the storage left to the caller.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed probe is never recorded as an answer, and a kept value of another type is asked again.
+   * @evidence contracts/common.md#meaningful-documentation The prose states why a missing answer is not kept.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The caller supplies every native operation.
+   * @evidence contracts/performance.md#efficient-algorithms A kept answer costs one observation of the executable and one read.
+   * @evidence contracts/performance.md#reuse-equivalent-work Processes and threads of one Node executable with the same flags share the answer.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The function retains nothing.
+   */
+  export function recall(
+    answers: (() => IAnswers | undefined) | undefined,
+    identify: () => unknown,
+    probe: () => boolean | undefined,
+  ): boolean {
+    let kept: IAnswers | undefined;
+    let asked: unknown;
+    try {
+      kept = answers?.();
+      if (kept !== undefined) asked = identify();
+    } catch {
+      // An executable or a store that cannot be observed keeps no answer.
+      kept = undefined;
+    }
+    const known = kept?.read(asked);
+    if (typeof known === "boolean") return known;
+    const answer = probe();
+    if (answer !== undefined) kept?.write(asked, answer);
+    return answer ?? false;
+  }
+
+  /**
+   * What decides how a Node process loads modules: its executable, its version
+   * and the flags it runs under.
+   *
+   * @param node The process to identify.
+   * @evidence contracts/common.md#principled-implementation The executable's path, size and time, every component version and both sources of flags are named.
+   * @evidence contracts/common.md#clear-and-simple-design One list of facts.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An executable that cannot be observed throws, so its answer is not kept.
+   * @evidence contracts/common.md#meaningful-documentation The prose says what the facts stand for.
+   * @evidence contracts/portability.md#os-neutral-implementation Platform and architecture are part of the list, and the path keeps its native spelling.
+   * @evidence contracts/performance.md#efficient-algorithms One metadata observation of the executable, whose bytes are not read.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work `recall` owns the reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The list belongs to the caller.
+   */
+  export function identity(
+    node: Pick<
+      NodeJS.Process,
+      "arch" | "env" | "execArgv" | "execPath" | "platform" | "versions"
+    >,
+  ): unknown {
+    const { mtimeMs, size } = fs.statSync(node.execPath);
+    return [
+      node.execPath,
+      size,
+      mtimeMs,
+      node.versions,
+      node.platform,
+      node.arch,
+      node.execArgv,
+      node.env.NODE_OPTIONS ?? "",
+    ];
   }
 
   let requireResolve: boolean | undefined;
@@ -108,7 +194,7 @@ export namespace RuntimeLoaderCapabilities {
    * hooks of its own that answer only the probe's two virtual modules, while
    * this thread waits for its answer.
    */
-  function probeHookedCommonJsRequire(): boolean {
+  function probeHookedCommonJsRequire(): boolean | undefined {
     const answer = new Int32Array(new SharedArrayBuffer(4));
     let worker: Worker;
     try {
@@ -119,7 +205,7 @@ export namespace RuntimeLoaderCapabilities {
         workerData: answer,
       });
     } catch {
-      return false;
+      return undefined;
     }
     const workerThreadId = worker.threadId;
     const probeId = process.env.TTSC_E2E_TRACE
@@ -162,7 +248,7 @@ export namespace RuntimeLoaderCapabilities {
     // Anything but a "kept" answer counts as narrowed: the facade the runtime
     // then uses supplies the supported public createRequire adaptation,
     // while worker startup and requested termination remain separate costs.
-    return answer[0] === 1;
+    return answer[0] === 1 ? true : answer[0] === 2 ? false : undefined;
   }
 
   function probeRequireResolve(): boolean {

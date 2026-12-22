@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { EmitOwnershipIndex } from "../../../compiler/internal/EmitOwnershipIndex";
 import type { RuntimeBuildCache } from "../../../compiler/internal/build/RuntimeBuildCache";
 import type { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
+import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
@@ -652,7 +653,7 @@ function loadJavaScript(
   if (loaded.format !== "commonjs") return loaded;
   const keepsRequire =
     hasCondition(context, "require") ||
-    RuntimeLoaderCapabilities.hookedCommonJsImportKeepsRequire();
+    RuntimeLoaderCapabilities.hookedCommonJsImportKeepsRequire(loaderAnswers);
   // When Node already keeps full native require and require.resolve consults
   // public hooks, CommonJsRuntimeSource adaptation is a no-op; pass through
   // without reading, parsing or rewriting every loaded CommonJS module (except
@@ -720,9 +721,38 @@ function loadJavaScript(
  */
 function servesCommonJsFromSource(url: string): boolean {
   if (!esmEntryUrls.has(url) && !narrowRequestedUrls.has(url)) return false;
-  if (!RuntimeLoaderCapabilities.hookedCommonJsImportKeepsRequire())
+  if (
+    !RuntimeLoaderCapabilities.hookedCommonJsImportKeepsRequire(loaderAnswers)
+  )
     narrowRequireUrls.add(url);
   return true;
+}
+
+/**
+ * What earlier processes learned from Node, kept in this run's cache root. A
+ * run without a cache keeps nothing.
+ *
+ * WARNING (samchon/ttsc#2519): one of the answers costs a worker thread that
+ * runs every preload again, and each process and thread of a program used to
+ * start its own.
+ */
+function loaderAnswers(): RuntimeLoaderCapabilities.IAnswers | undefined {
+  if (process.env.TTSX_DISABLE_CACHE === "1") return undefined;
+  const { PluginLoadAnswers, RuntimeManifestRegistry } = runtimeServePath();
+  const root = recordRoot(RuntimeManifestRegistry);
+  const version = ownPackageVersion();
+  if (root === undefined || version === "unknown") return undefined;
+  const store = {
+    root,
+    version,
+    references: new Map<bigint, bigint>(),
+    listings: new Set<bigint>(),
+  };
+  return {
+    read: (identity) => PluginLoadAnswers.read(store, "loader", identity),
+    write: (identity, value) =>
+      PluginLoadAnswers.write(store, "loader", identity, value),
+  };
 }
 
 /** Scan both facade lanes from source paths using their actual require policy. */
@@ -1362,6 +1392,29 @@ function compilerIdentity(binary: string): string {
 }
 
 /**
+ * The cache root a descriptor evaluator's parent selected, or the one of the
+ * first checked build that has any.
+ */
+function recordRoot(
+  registry: Pick<typeof RuntimeManifestRegistry, "runtimeManifests">,
+): string | undefined {
+  if (process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1") {
+    const selected = SidecarEnvironment.read(
+      process.env,
+      "TTSC_PLUGIN_RECORD_ROOT",
+    );
+    if (selected !== undefined && path.isAbsolute(selected)) return selected;
+  }
+  const owner = registry
+    .runtimeManifests()
+    .find(
+      ({ orphanCacheDir }) =>
+        typeof orphanCacheDir === "string" && orphanCacheDir.length !== 0,
+    );
+  return owner === undefined ? undefined : path.dirname(owner.orphanCacheDir!);
+}
+
+/**
  * The record store of this run's plugin cache root, or `undefined` without one.
  *
  * WARNING (#1726): every ttsx process and every descriptor evaluation streamed
@@ -1372,26 +1425,9 @@ function compilerIdentity(binary: string): string {
  * process with neither streams as before and never selects a root itself.
  */
 function runtimeRecordStore(): PluginContentIdentities.Store | undefined {
-  const {
-    PluginContentIdentities,
-    RuntimeManifestRegistry,
-    SidecarEnvironment,
-  } = runtimeBuildPath();
-  const descriptorRoot =
-    process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1"
-      ? SidecarEnvironment.read(process.env, "TTSC_PLUGIN_RECORD_ROOT")
-      : undefined;
-  const owner = RuntimeManifestRegistry.runtimeManifests().find(
-    (candidate) =>
-      typeof candidate.orphanCacheDir === "string" &&
-      candidate.orphanCacheDir.length !== 0,
-  );
-  const root =
-    descriptorRoot !== undefined && path.isAbsolute(descriptorRoot)
-      ? descriptorRoot
-      : owner === undefined
-        ? undefined
-        : path.dirname(owner.orphanCacheDir!);
+  const { PluginContentIdentities, RuntimeManifestRegistry } =
+    runtimeBuildPath();
+  const root = recordRoot(RuntimeManifestRegistry);
   if (root === undefined) return undefined;
   // One store per root serves the process: its references only grow older,
   // which can make fewer stamps separable but never more, and each identity
