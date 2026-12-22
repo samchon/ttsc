@@ -214,9 +214,10 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //     of a barrel: the reports follow, as in a build that finds no build
 //     information. Start from what tsc recorded on such a disk: nothing is
 //     checked. Change an internal member while another file is broken: its
-//     user is checked after the repair. Ask for statistics: the lines are those
-//     of tsc, but for the config that an update does not read. Turn
-//     `incremental` on and off between two compiles.
+//     user is checked after the repair. Edit a file that reports a missing
+//     global type: the emit records that report, and nothing is written again.
+//     Ask for statistics: the lines are those of tsc, but for the config that an
+//     update does not read. Turn `incremental` on and off between two compiles.
 //  5. Edit in place and load again: the previous Program is garbage afterwards.
 //  6. Name an edited file as somebody else's input: the Program does not move,
 //     unless the file is a manifest.
@@ -546,6 +547,22 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     project.compile("broken elsewhere", ResidentChange{Complete: true, Paths: []string{write("string"), project.edit("src/value.ts", 3)}})
     if repaired := project.compile("repaired", ResidentChange{Complete: true, Paths: []string{project.edit("src/value.ts", 0)}}); repaired.Status == 0 {
       t.Error("the user of the internal member kept its result")
+    }
+  })
+  t.Run("global report", func(t *testing.T) {
+    project := open(t, nil, `"strict":true,"incremental":true`)
+    walk, text := "/project/src/walk.ts", "export function* walk() {\n  yield 1;\n}\n"
+    project.disk.write(walk, text)
+    project.compile("first", ResidentChange{})
+    // Comparing the declaration raises the report before the check does, so
+    // checkers of their own check the file, and the emit has to know its result.
+    project.disk.write(walk, "// Moved.\n"+text)
+    if moved := project.compile("moved", ResidentChange{Complete: true, Paths: []string{walk}}); !strings.Contains(moved.Output, "TS2318") {
+      t.Fatalf("the library must lack a global type: %q", moved.Output)
+    }
+    project.compile("settled", ResidentChange{Complete: true})
+    if index := slices.IndexFunc(project.disk.asked, func(act string) bool { return strings.HasPrefix(act, "write ") }); index >= 0 {
+      t.Errorf("nothing changed, but %s", project.disk.asked[index])
     }
   })
   t.Run("statistics", func(t *testing.T) {
