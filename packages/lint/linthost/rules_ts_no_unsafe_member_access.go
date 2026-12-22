@@ -9,7 +9,9 @@
 // access (`x[k]`) and reports when the receiver or the key resolves to `any`. As
 // with the rest of the unsafe-* family `unknown` is intentionally NOT
 // flagged: it forces a narrowing assertion before the access, which is
-// the explicit ergonomic the upstream rule pushes toward.
+// the explicit ergonomic the upstream rule pushes toward. The dotted names behind
+// `implements` and behind `extends` of an interface are types, and the parser
+// gives them no access expression.
 package linthost
 
 import (
@@ -29,9 +31,6 @@ func (noUnsafeMemberAccess) Visits() []shimast.Kind {
   }
 }
 func (noUnsafeMemberAccess) Check(ctx *Context, node *shimast.Node) {
-  if noUnsafeMemberAccessNamesType(node) {
-    return
-  }
   receiver := node.Expression()
   if typeIsUnsafeAny(ctx.Checker.GetTypeAtLocation(receiver)) && !noUnsafeMemberAccessInherits(ctx, receiver) {
     ctx.Report(node, "Unsafe member access on a value typed as `any`. Narrow the receiver to a concrete type before reading a property.")
@@ -55,16 +54,6 @@ func noUnsafeMemberAccessInherits(ctx *Context, receiver *shimast.Node) bool {
     return typeIsUnsafeAny(ctx.Checker.GetTypeAtLocation(receiver.Expression()))
   }
   return false
-}
-
-// noUnsafeMemberAccessNamesType reports whether node belongs to the dotted name
-// of an interface behind `implements`, or behind `extends` of an interface.
-func noUnsafeMemberAccessNamesType(node *shimast.Node) bool {
-  for node.Parent.Kind == shimast.KindPropertyAccessExpression {
-    node = node.Parent
-  }
-  return node.Parent.Kind == shimast.KindExpressionWithTypeArguments &&
-    isRestrictedTypeHeritage(node.Parent)
 }
 
 func init() {
