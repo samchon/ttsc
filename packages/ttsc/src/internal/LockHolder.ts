@@ -56,16 +56,8 @@ export namespace LockHolder {
 
   /**
    * What an owner record says about the file, for the record's writer: whether
-   * this system frees it with the process.
-   *
-   * @evidence contracts/common.md#principled-implementation The record states the proof its writer can give, so a reader never expects it from another system or an earlier version.
-   * @evidence contracts/common.md#clear-and-simple-design One optional member, spread into the record.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A system without the capability claims nothing.
-   * @evidence contracts/common.md#meaningful-documentation The summary states who uses the member and what it claims.
-   * @evidence contracts/portability.md#os-neutral-implementation The platforms with libuv's exclusive-open flag are named; all others leave the member out.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms A constant selects no algorithm.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A constant is computed once.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A constant holds no resource.
+   * this system frees it with the process. A reader therefore never expects that
+   * proof from another system or an earlier version.
    */
   export const RECORD: { held?: true } =
     process.platform === "win32" || process.platform === "darwin"
