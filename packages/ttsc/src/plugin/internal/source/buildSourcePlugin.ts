@@ -1302,6 +1302,11 @@ ${importLines}
   fs.writeFileSync(filePath, body, "utf8");
 }
 
+/**
+ * Copy the built binary into its cache entry by one rename. Its contents are
+ * flushed first: a cache hit trusts the published name, and a power loss could
+ * otherwise keep the name of a file whose contents were never written.
+ */
 function publishBuiltBinary(builtBinary: string, binaryPath: string): void {
   OwnedSynchronousProcess.checkpoint();
   const pending = `${binaryPath}.${process.pid}.${Date.now()}-${Math.random()
@@ -1311,6 +1316,12 @@ function publishBuiltBinary(builtBinary: string, binaryPath: string): void {
     fs.copyFileSync(builtBinary, pending);
     if (process.platform !== "win32") {
       fs.chmodSync(pending, 0o755);
+    }
+    const descriptor = fs.openSync(pending, "r+");
+    try {
+      fs.fsyncSync(descriptor);
+    } finally {
+      fs.closeSync(descriptor);
     }
     try {
       OwnedSynchronousProcess.checkpoint();

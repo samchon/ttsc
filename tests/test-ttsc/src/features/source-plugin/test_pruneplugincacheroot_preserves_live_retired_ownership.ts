@@ -19,10 +19,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Release a generation for a payload last used 31 days before supplied now.
  * 2. Release two fresh-entry generations, recording absent and live local PIDs, and
  *    two whose holder belongs to another process table, 31 and 29 days old.
- *    Leave unpublished candidates of the same ages (samchon/ttsc#2245).
+ *    Leave unpublished candidates of the same ages (samchon/ttsc#2245), and one
+ *    generation whose record a machine crash emptied (samchon/ttsc#2297).
  * 3. Prune and require old payload eviction, root retention, fresh payload
  *    retention, absent tombstone deletion and live tombstone retention, and
- *    that only the month-old foreign records and candidates go.
+ *    that of the rest only the month-old ones and the emptied one go.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual collector must evict the old payload without deleting its persistent coordination root, keep the fresh payload, remove the absent holder's retired generation and retain the live holder's generation.
  * @evidence contracts/testing.md#independent-expectations Literal last-used timestamps place one payload 31 days before supplied now. Child status zero plus ESRCH prepare absence independently of the collector; current PID probing establishes the live contrast. Literal path presence and exact newly created tombstone count define expectations independently of random generation order.
@@ -96,6 +97,9 @@ export function test_pruneplugincacheroot_preserves_live_retired_ownership(): vo
   };
   const foreignOld = foreign(31);
   const foreignRecent = foreign(29);
+  // A machine that crashed after a release can lose the record's contents.
+  const emptied = retire(fresh);
+  fs.writeFileSync(path.join(emptied, "generation"), "\0\0");
   // What a process killed during an acquisition leaves.
   const stranded = (parent: string, digit: string, days: number): string => {
     const candidate = `${parent}candidate-${digit.repeat(32)}`;
@@ -119,6 +123,7 @@ export function test_pruneplugincacheroot_preserves_live_retired_ownership(): vo
     ["live retired owner retained", live, true],
     ["month-old foreign owner removed", foreignOld, false],
     ["recent foreign owner retained", foreignRecent, true],
+    ["emptied record removed", emptied, false],
     ["month-old candidate removed", candidateOld, false],
     ["recent candidate retained", candidateRecent, true],
     ["month-old layout candidate removed", layoutOld, false],

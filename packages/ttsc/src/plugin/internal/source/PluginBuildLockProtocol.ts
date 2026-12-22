@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { LockHolder } from "../../../internal/LockHolder";
+import { LockRecord } from "../../../internal/LockRecord";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { retireLockDirectory } from "../../../internal/retireLockDirectory";
 import type { PluginBuildLockFence } from "./PluginBuildLockFence";
@@ -111,7 +112,9 @@ export namespace PluginBuildLockProtocol {
 
   /**
    * Whether `lockDir` is a real directory (not a link) whose protocol marker
-   * has exactly the v3 content at its sequential metadata/read observations.
+   * has exactly the v3 content at its sequential metadata/read observations. A
+   * marker a machine crash emptied counts too, because its name already tells
+   * the version (`LockRecord`); otherwise the key could never be used again.
    * The pathname is not pinned against replacement between them. Read failures
    * remain an unconfirmed layout.
    *
@@ -129,11 +132,10 @@ export namespace PluginBuildLockProtocol {
     try {
       const stats = fs.lstatSync(lockDir);
       if (!stats.isDirectory() || stats.isSymbolicLink()) return false;
+      const marker = path.join(lockDir, PLUGIN_BUILD_LOCK_PROTOCOL_FILE);
       return (
-        fs.readFileSync(
-          path.join(lockDir, PLUGIN_BUILD_LOCK_PROTOCOL_FILE),
-          "utf8",
-        ) === PLUGIN_BUILD_LOCK_PROTOCOL
+        fs.readFileSync(marker, "utf8") === PLUGIN_BUILD_LOCK_PROTOCOL ||
+        LockRecord.emptied(marker)
       );
     } catch {
       return false;

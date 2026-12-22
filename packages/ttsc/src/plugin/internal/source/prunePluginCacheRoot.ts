@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { LockHolder } from "../../../internal/LockHolder";
+import { LockRecord } from "../../../internal/LockRecord";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { removeLockLeftovers } from "../../../internal/removeLockLeftovers";
 import { CachePrunePolicy } from "./CachePrunePolicy";
@@ -210,21 +211,8 @@ function pluginCacheEntryHasLiveV2Build(entry: PluginCacheEntry): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code !== "ENOENT";
   }
-  try {
-    const generation = fs
-      .readFileSync(
-        path.join(
-          current,
-          PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_GENERATION_FILE,
-        ),
-        "utf8",
-      )
-      .trim();
-    const owner = readQualifiedPluginCacheTaskOwner(current, generation);
-    return owner === null || !PluginBuildLockOwner.expired(owner, current);
-  } catch {
-    return true;
-  }
+  const generation = LockRecord.generation(current);
+  return generation === null || !isPluginCacheTaskEnded(current, generation);
 }
 
 /**
@@ -247,9 +235,7 @@ function pluginCacheEntryHasUnfinishedRetiredTask(lockDir: string): boolean {
       const location = path.join(retired, generation);
       if (!isOrdinaryCacheChild(retired, location)) return true;
       if (PluginBuildLockOwner.taskComplete(location, generation)) continue;
-      const owner = readQualifiedPluginCacheTaskOwner(location, generation);
-      if (owner === null || !PluginBuildLockOwner.expired(owner, location))
-        return true;
+      if (!isPluginCacheTaskEnded(location, generation)) return true;
     }
     return false;
   } catch {
@@ -258,34 +244,20 @@ function pluginCacheEntryHasUnfinishedRetiredTask(lockDir: string): boolean {
 }
 
 /**
- * Correlate a holder's absence proof with the generation being reclaimed. A
+ * Whether the holder of the generation being reclaimed can be given up. A
  * syntactically valid but unrelated owner record cannot authorize payload or
  * history deletion; its generation and the immutable generation file must
- * identify this same task.
+ * identify this same task. A record a machine crash emptied proves the end of
+ * its holder by itself (`LockRecord.lost`).
  */
-function readQualifiedPluginCacheTaskOwner(
-  location: string,
-  generation: string,
-): PluginBuildLockOwner.IRecord | null {
-  if (!PluginBuildLockProtocol.isPluginBuildLockGeneration(generation)) {
-    return null;
-  }
-  try {
-    const recorded = fs
-      .readFileSync(
-        path.join(
-          location,
-          PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_GENERATION_FILE,
-        ),
-        "utf8",
-      )
-      .trim();
-    if (recorded !== generation) return null;
-    const owner = PluginBuildLockOwner.read(location);
-    return owner?.generation === generation ? owner : null;
-  } catch {
-    return null;
-  }
+function isPluginCacheTaskEnded(location: string, generation: string): boolean {
+  if (!PluginBuildLockProtocol.isPluginBuildLockGeneration(generation))
+    return false;
+  const owner = PluginBuildLockOwner.read(location);
+  return owner?.generation === generation &&
+    LockRecord.generation(location) === generation
+    ? PluginBuildLockOwner.expired(owner, location)
+    : LockRecord.lost(location);
 }
 
 /** Binary-entry metadata used by one eviction pass. */
@@ -453,9 +425,7 @@ function pruneRetiredLockGenerations(root: string): void {
     for (const tombstone of tombstones) {
       const location = path.join(retired, tombstone);
       if (!isOrdinaryCacheChild(retired, location)) continue;
-      const owner = readQualifiedPluginCacheTaskOwner(location, tombstone);
-      if (owner === null || !PluginBuildLockOwner.expired(owner, location))
-        continue;
+      if (!isPluginCacheTaskEnded(location, tombstone)) continue;
       const observers = path.join(
         location,
         PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OBSERVERS_DIR,
@@ -476,8 +446,9 @@ function pruneRetiredLockGenerations(root: string): void {
           }
           const holder = PluginBuildLockOwner.read(observerDirectory);
           if (
-            holder === null ||
-            !PluginBuildLockOwner.expired(holder, observerDirectory)
+            holder === null
+              ? !LockRecord.lost(observerDirectory)
+              : !PluginBuildLockOwner.expired(holder, observerDirectory)
           ) {
             allObserversGone = false;
             break;

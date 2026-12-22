@@ -327,10 +327,10 @@ function isOutlived(lockDir: string, traces: readonly string[]): boolean {
 
 /**
  * Renew the file's modification time from a thread of its own, at once and then
- * at every interval, until the returned function is called. The thread inherits no preload and no
- * environment of the program, never keeps the process alive, and starts while
- * the main thread is already blocked. `undefined` when no thread may start,
- * which Node reports at once.
+ * at every interval, until the returned function is called. The thread inherits
+ * no preload and no environment of the program, never keeps the process alive,
+ * and starts while the main thread is already blocked. `undefined` when no
+ * thread may start, which Node reports at once.
  */
 function renew(file: string): (() => void) | undefined {
   const control = new SharedArrayBuffer(4);

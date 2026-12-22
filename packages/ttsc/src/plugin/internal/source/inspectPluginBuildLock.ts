@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { LockHolder } from "../../../internal/LockHolder";
+import { LockRecord } from "../../../internal/LockRecord";
 import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { isContendedCandidateRename } from "../../../internal/isContendedCandidateRename";
@@ -20,8 +21,9 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  *
  * A v3 holder is abandoned when its process certainly ended, or when it belongs
  * to another process table and this process watched it show no sign of life for
- * long enough (`LockHolder.ended`). A legacy holder shows no signs and is
- * abandoned only once its process is proven gone here.
+ * long enough (`LockHolder.ended`). A v3 record a machine crash emptied proves
+ * that its holder ended (`LockRecord.lost`). A legacy holder shows no signs and
+ * is abandoned only once its process is proven gone here.
  *
  * An owner record whose generation is missing or mismatched remains active and
  * inconclusive: another generation's absent PID cannot authorize this one.
@@ -85,7 +87,7 @@ function inspectV3PluginBuildLock(
     lockDir,
     PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CURRENT_DIR,
   );
-  const generation = readPluginBuildLockGeneration(generationDir);
+  const generation = LockRecord.generation(generationDir);
   if (generation === null) {
     if (pluginBuildLockPathMissing(generationDir)) {
       return { state: "released" };
@@ -103,11 +105,30 @@ function inspectV3PluginBuildLock(
     observeOutput && owner?.generation === generation
       ? observeBuildOutput(generationDir)
       : undefined;
+  const lost =
+    owner?.generation !== generation && LockRecord.lost(generationDir);
   // Owner and generation are read through a mutable current pathname. A
   // replacement must not inherit an earlier generation's liveness decision.
-  if (readPluginBuildLockGeneration(generationDir) !== generation) {
+  if (LockRecord.generation(generationDir) !== generation) {
     return { state: "released" };
   }
+  /** Hand out the fence unless a native guard still protects the key. */
+  const abandon = (
+    label: string,
+    reason: string,
+  ): PluginBuildLockObservation =>
+    SourceNativeRetirement.isProtected(lockDir)
+      ? {
+          state: "active",
+          owner: `${label} with native retirement pending`,
+          fence,
+        }
+      : { state: "abandoned", reason, fence };
+  if (lost)
+    return abandon(
+      "a crashed machine's process",
+      "a machine crash emptied its record",
+    );
   if (owner !== null) {
     const label = PluginBuildLockOwner.describe(owner);
     if (owner.generation !== generation) {
@@ -130,15 +151,7 @@ function inspectV3PluginBuildLock(
       ],
       now,
     });
-    if (ended !== undefined) {
-      if (SourceNativeRetirement.isProtected(lockDir))
-        return {
-          state: "active",
-          owner: `${label} with native retirement pending`,
-          fence,
-        };
-      return { state: "abandoned", reason: `${label} ${ended}`, fence };
-    }
+    if (ended !== undefined) return abandon(label, `${label} ${ended}`);
     return {
       state: "active",
       owner: label,
@@ -228,7 +241,7 @@ function registerPluginBuildLockObserver(
   }
   // A claim accidentally published into a successor cannot authorize the old
   // fence. Its harmless extra record is collected when this process exits.
-  return readPluginBuildLockGeneration(generationDir) === generation;
+  return LockRecord.generation(generationDir) === generation;
 }
 
 function inspectLegacyPluginBuildLock(
@@ -344,25 +357,6 @@ function captureLegacyPluginBuildLockFence(
     return null;
   }
   return captured;
-}
-
-function readPluginBuildLockGeneration(generationDir: string): string | null {
-  try {
-    const generation = fs
-      .readFileSync(
-        path.join(
-          generationDir,
-          PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_GENERATION_FILE,
-        ),
-        "utf8",
-      )
-      .trim();
-    return PluginBuildLockProtocol.isPluginBuildLockGeneration(generation)
-      ? generation
-      : null;
-  } catch {
-    return null;
-  }
 }
 
 /**

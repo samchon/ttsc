@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { LockRecord } from "../../../internal/LockRecord";
 import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { createFilesystemPathIdentityContext } from "../../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { PluginBuildLockOwner } from "./PluginBuildLockOwner";
@@ -191,8 +192,9 @@ export namespace PluginBinaryUse {
           { throwIfNoEntry: false },
         );
         // Registration runs under the lease held here, so a token without a
-        // record was left by a process that was killed while registering.
-        const unfinished = record === undefined || record.size === 0;
+        // record, or with an empty one, was left by a process that was killed
+        // while registering, or by a machine that crashed.
+        const unfinished = record === undefined || LockRecord.lost(token);
         const owner = unfinished ? null : PluginBuildLockOwner.read(token);
         if (
           !unfinished &&

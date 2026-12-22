@@ -20,7 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Inspect separate local, remote and malformed owner records, then repeat with
  *    a throwing observer and preserve both policy and record bytes.
  * 2. Age remote records, and require only a month-old one that promised renewal to
- *    be abandoned (samchon/ttsc#2245).
+ *    be abandoned (samchon/ttsc#2245), as well as a month-old empty one
+ *    (samchon/ttsc#2297).
  * 3. Publish a live owner while the scan probes an exited one, and require the
  *    scan to find it.
  * 4. Join a run beside a running child, then beside the same child once it was
@@ -105,6 +106,21 @@ export async function test_runtime_owner_observations_preserve_cleanup_policy():
       fs.mkdirSync(directory);
       const file = path.join(directory, record);
       fs.writeFileSync(file, JSON.stringify({ ...remote, renewed }), "utf8");
+      const time = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+      fs.utimesSync(file, time, time);
+      assert.equal(ProcessOwnedDirectory.ownership(directory), state);
+    });
+
+  // A process may be writing an empty record; an old one is from a crash.
+  for (const [days, state] of [
+    [29, "unknown"],
+    [31, "abandoned"],
+  ] as const)
+    check(`empty record of ${days} days`, () => {
+      const directory = path.join(root, `empty ${days}`);
+      fs.mkdirSync(directory);
+      const file = path.join(directory, record);
+      fs.writeFileSync(file, "", "utf8");
       const time = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
       fs.utimesSync(file, time, time);
       assert.equal(ProcessOwnedDirectory.ownership(directory), state);

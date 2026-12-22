@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { LockRecord } from "../../../internal/LockRecord";
 import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 
@@ -259,7 +260,8 @@ export namespace ProcessOwnedDirectory {
    * owner of another process table counts as running until a record it promised
    * to renew is a month old. A recognized running owner takes precedence over
    * malformed evidence; otherwise malformed records yield unknown before an
-   * all-gone or unowned result. These are sequential record/probe observations
+   * all-gone or unowned result. Only a record without contents that is a month
+   * old counts as an ended owner's: a machine crash emptied it. These are sequential record/probe observations
    * under the namespace and coordination premises stated by the namespace. An
    * answer other than live follows a listing taken after the last probe, which
    * is what lets {@link join} own a run without the caller's lock.
@@ -307,7 +309,11 @@ export namespace ProcessOwnedDirectory {
         const file = path.join(directory, name);
         const owner = readRecord(file, observe);
         if (owner === null) {
-          unknown = true;
+          // Another process writes its record in place, so an empty one is only
+          // certain to come from a machine crash once it is old.
+          if (LockRecord.emptied(file) && ProcessIdentity.outlived(file))
+            owned = true;
+          else unknown = true;
           continue;
         }
         const { result, errorCode, state } = ProcessIdentity.observe(owner);

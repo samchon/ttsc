@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { LockHolder } from "../../../internal/LockHolder";
+import { LockRecord } from "../../../internal/LockRecord";
 import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { retireLockDirectory } from "../../../internal/retireLockDirectory";
 import { DependencyBuildGeneration } from "./DependencyBuildGeneration";
@@ -133,36 +134,6 @@ export namespace DependencyBuildLockProtocol {
   }
 
   /**
-   * Read the generation id recorded in a generation directory, or `null` when
-   * it is missing, unreadable or not a well-formed id.
-   *
-   * @evidence contracts/common.md#principled-implementation The id is accepted only after the shared generation grammar validates it, so an unreadable or malformed record never names a tombstone or fence.
-   * @evidence contracts/common.md#clear-and-simple-design One reader serves inspection and collection; every failure collapses into the single null answer both callers treat as unknown identity.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Read failures are reported as unknown identity rather than guessed from the directory name.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states the null cases callers must treat as unknown.
-   * @evidence contracts/portability.md#os-neutral-implementation Node path/fs read the record in its native spelling; trimming removes either line ending.
-   * @evidence contracts/performance.md#efficient-algorithms One record read and an anchored fixed-width grammar check; record bytes are read before validation without a byte cap.
-   *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A generation directory can move between calls, so an earlier read cannot answer a later one.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The synchronous read retains no handle.
-   */
-  export function readGeneration(generationDir: string): string | null {
-    try {
-      const generation = fs
-        .readFileSync(
-          path.join(generationDir, DEP_BUILD_LOCK_GENERATION_FILE),
-          "utf8",
-        )
-        .trim();
-      return DependencyBuildGeneration.isDependencyGeneration(generation)
-        ? generation
-        : null;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
    * Read the holder or observer record in `directory`, or `null` when it is
    * missing, unreadable or lacks a host and a positive integer pid.
    *
@@ -263,7 +234,7 @@ export namespace DependencyBuildLockProtocol {
         fs.rmSync(candidate, { force: true, recursive: true });
       }
     }
-    return readGeneration(generationDir) === generation;
+    return LockRecord.generation(generationDir) === generation;
   }
 
   /**
@@ -274,7 +245,8 @@ export namespace DependencyBuildLockProtocol {
    * own lease; release consumes a lease once, so that holder's fence is spent.
    * Any other holder must have ended, and so must every recorded observer; one
    * of another process table counts as ended after a month
-   * (`ProcessIdentity.expired`). A tombstone is first renamed to a `.collected`
+   * (`ProcessIdentity.expired`), and one whose record a machine crash emptied
+   * at once (`LockRecord.lost`). A tombstone is first renamed to a `.collected`
    * name, so the fence disappears in one step, then removed; a removal that
    * fails is finished by a later collection. Records that cannot be read, live
    * processes, and entries that are not ordinary directories all keep their
@@ -408,7 +380,7 @@ function entomb(lockDir: string, generation: string): boolean {
     if (
       attempt === 2 ||
       fs.existsSync(retiredDir) ||
-      DependencyBuildLockProtocol.readGeneration(currentDir) !== generation
+      LockRecord.generation(currentDir) !== generation
     )
       return false;
   }
@@ -431,10 +403,10 @@ function isOrdinaryChild(
 
 /** Whether the holder recorded in tombstone `name` has ended. */
 function holderGone(location: string, name: string): boolean {
-  if (DependencyBuildLockProtocol.readGeneration(location) !== name)
-    return false;
   const owner = DependencyBuildLockProtocol.readOwner(location);
-  return owner?.generation === name && ownerExpired(owner, location);
+  return owner?.generation === name && LockRecord.generation(location) === name
+    ? ownerExpired(owner, location)
+    : LockRecord.lost(location);
 }
 
 /** {@link ProcessIdentity.expired} for the owner recorded in `directory`. */
@@ -462,7 +434,12 @@ function observersGone(location: string): boolean {
     const observer = path.join(observers, name);
     if (!isOrdinaryChild(physical, observer, name)) return false;
     const owner = DependencyBuildLockProtocol.readOwner(observer);
-    if (owner === null || !ownerExpired(owner, observer)) return false;
+    if (
+      owner === null
+        ? !LockRecord.lost(observer)
+        : !ownerExpired(owner, observer)
+    )
+      return false;
   }
   return true;
 }
