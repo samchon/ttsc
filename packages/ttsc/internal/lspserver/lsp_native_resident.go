@@ -29,19 +29,40 @@ const (
 // serveClientRequest mirrors linthost's serveLSPRequest: the base project
 // options travel as the daemon's argv, only the per-verb fields per request.
 type serveClientRequest struct {
-  Verb          string                 `json:"verb"`
-  URI           string                 `json:"uri,omitempty"`
-  RangeJSON     string                 `json:"rangeJson,omitempty"`
-  ContextJSON   string                 `json:"contextJson,omitempty"`
-  Invalidate    bool                   `json:"invalidate,omitempty"`
-  Changed       []string               `json:"changed,omitempty"`
-  External      []string               `json:"external,omitempty"`
-  Command       string                 `json:"command,omitempty"`
-  ArgumentsJSON string                 `json:"argumentsJson,omitempty"`
-  Content       string                 `json:"content,omitempty"`
-  HasContent    bool                   `json:"hasContent,omitempty"`
-  Overlays      []serveDocumentOverlay `json:"overlays,omitempty"`
-  HeldOverlays  []string               `json:"heldOverlays,omitempty"`
+  Verb           string                 `json:"verb"`
+  URI            string                 `json:"uri,omitempty"`
+  RangeJSON      string                 `json:"rangeJson,omitempty"`
+  ContextJSON    string                 `json:"contextJson,omitempty"`
+  Invalidate     bool                   `json:"invalidate,omitempty"`
+  Changed        []string               `json:"changed,omitempty"`
+  External       []string               `json:"external,omitempty"`
+  Command        string                 `json:"command,omitempty"`
+  ArgumentsJSON  string                 `json:"argumentsJson,omitempty"`
+  Content        string                 `json:"content,omitempty"`
+  HasContent     bool                   `json:"hasContent,omitempty"`
+  ContentOverlay string                 `json:"contentOverlay,omitempty"`
+  Overlays       []serveDocumentOverlay `json:"overlays,omitempty"`
+  HeldOverlays   []string               `json:"heldOverlays,omitempty"`
+}
+
+// nameContent replaces the content of a command by the name of the unsaved
+// document that carries the same text in this request. The document is the one
+// the command's first argument names. A text that differs, because the editor
+// changed the document in between, stays in the request.
+func (req *serveClientRequest) nameContent(buffers []serveDocumentOverlay) {
+  if !req.HasContent {
+    return
+  }
+  var arguments []string
+  if err := json.Unmarshal([]byte(req.ArgumentsJSON), &arguments); err != nil || len(arguments) == 0 {
+    return
+  }
+  for _, buffer := range buffers {
+    if buffer.URI == arguments[0] && buffer.Text == req.Content {
+      req.ContentOverlay, req.Content, req.HasContent = buffer.URI, "", false
+      return
+    }
+  }
 }
 
 // serveDocumentOverlay is one dirty editor buffer sent to the resident daemon.
@@ -91,6 +112,11 @@ type residentSidecar struct {
   // overlays holds the unsaved texts the running child has, by URI. It is empty
   // while the child has not said that it keeps them. mu guards it.
   overlays map[string]string
+
+  // keepsOverlays is what the running child last said about a request that named
+  // unsaved documents: it holds their texts and can be told of one by name.
+  // mu guards it.
+  keepsOverlays bool
 
   // invalidate piggybacks a full "drop the warm Program" onto the next request,
   // set for a change the proxy cannot localize.
@@ -212,6 +238,9 @@ func (sc *residentSidecar) call(request context.Context, s *NativePluginSource, 
   sc.externalSet = nil
   sc.pendingMu.Unlock()
   buffers := req.Overlays
+  if sc.keepsOverlays {
+    req.nameContent(buffers)
+  }
   req.Overlays, req.HeldOverlays = sc.unsentOverlays(buffers)
   line, err := json.Marshal(req)
   if err != nil {
@@ -250,6 +279,9 @@ func (sc *residentSidecar) call(request context.Context, s *NativePluginSource, 
   }
   sc.everServed.Store(true)
   sc.overlays = nil
+  if len(buffers) > 0 {
+    sc.keepsOverlays = response.KeepsOverlays
+  }
   if response.KeepsOverlays {
     sc.overlays = make(map[string]string, len(buffers))
     for _, buffer := range buffers {
@@ -323,6 +355,7 @@ func (sc *residentSidecar) kill() {
   sc.process = nil
   sc.stdout = nil
   sc.overlays = nil
+  sc.keepsOverlays = false
 }
 
 // InvalidateResidentPrograms queues supplied changed URIs for existing residents,

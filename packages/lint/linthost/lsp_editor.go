@@ -294,6 +294,17 @@ func (s *editorLintState) syncOverlays(overlays []serveOverlay, held ...string) 
   return complete
 }
 
+// heldText returns the unsaved text of the document at uri, and false when the
+// daemon holds none.
+func (s *editorLintState) heldText(uri string) (string, bool) {
+  path, err := filePathFromURI(uri)
+  if s == nil || err != nil {
+    return "", false
+  }
+  held, known := s.overlaid[path]
+  return held.text, known
+}
+
 // hold puts text over path and its other spellings, and returns all of them.
 func (s *editorLintState) hold(path, text string, spellings []string) []string {
   paths := slices.Clone(s.overlaid[path].paths)

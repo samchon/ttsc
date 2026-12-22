@@ -191,7 +191,11 @@ type serveLSPRequest struct {
   ArgumentsJSON string         `json:"argumentsJson,omitempty"`
   Content       string         `json:"content,omitempty"`
   HasContent    bool           `json:"hasContent,omitempty"`
-  Overlays      []serveOverlay `json:"overlays,omitempty"`
+  // ContentOverlay names the document of Overlays or HeldOverlays whose text is
+  // the content, instead of Content and HasContent. A client may do so only
+  // after a reply with KeepsOverlays.
+  ContentOverlay string         `json:"contentOverlay,omitempty"`
+  Overlays       []serveOverlay `json:"overlays,omitempty"`
   // HeldOverlays names the dirty buffers whose text is the one an earlier
   // request brought, so the client does not send it again. A client may do so
   // only after a reply with KeepsOverlays.
@@ -463,6 +467,15 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
     opts.contentStdin = req.HasContent
     if req.HasContent {
       content := req.Content
+      opts.inlineContent = &content
+    } else if req.ContentOverlay != "" {
+      content, known := editorLint.heldText(req.ContentOverlay)
+      if !known {
+        // Without the text the command would edit the saved file.
+        fmt.Fprintln(stderr, "@ttsc/lint lsp-serve: the request formats an unsaved document whose text was never sent")
+        return reply.failed(2)
+      }
+      opts.contentStdin = true
       opts.inlineContent = &content
     }
     result, code := executeLSPCommand(&opts, nil)
