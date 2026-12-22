@@ -72,7 +72,7 @@ func TestUtilityEnvironmentReadsShareNativeNameIdentity(t *testing.T) {
       }
     }
   }})
-  code, out, errOut := runUtility(utility.RunTransformWithIO, "--cwd", root, "--plugins-json", `[{"name":"env","stage":"transform","config":{}}]`)
+  code, out, errOut := runRegistered(utility.RunTransformWithIO, "--cwd", root, "--plugins-json", `[{"name":"env","stage":"transform","config":{}}]`)
   if code != 0 || errOut != "" {
     t.Fatalf("transform = %d, %s", code, errOut)
   }

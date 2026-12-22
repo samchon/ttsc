@@ -109,9 +109,10 @@ func writeProjectFile(t *testing.T, root, name, contents string) {
   }
 }
 
-// runUtility runs a utility command with args and returns its status and what it
-// wrote to its two streams.
-func runUtility(run func(args []string, stdout, stderr io.Writer) int, args ...string) (int, string, string) {
+// runRegistered runs an exported utility command with args and returns its
+// status and what it wrote to its two streams. The command takes its plugins
+// from the process registry, unlike one of runUtility.
+func runRegistered(run func(args []string, stdout, stderr io.Writer) int, args ...string) (int, string, string) {
   var out, errOut bytes.Buffer
   code := run(args, &out, &errOut)
   return code, out.String(), errOut.String()

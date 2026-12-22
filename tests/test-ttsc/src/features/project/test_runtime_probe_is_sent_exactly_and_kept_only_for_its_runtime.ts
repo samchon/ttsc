@@ -41,6 +41,8 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
     TestProject.tmpdir("ttsc-runtime-probe-"),
   );
   const cache = path.join(root, "cache");
+  const consumer = path.join(root, "consumer");
+  fs.mkdirSync(consumer);
   const write = (name: string, text: string): string => {
     const file = path.join(root, name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -90,7 +92,7 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
           cwd,
           identities,
           (value) => (proved = value),
-          [path.join(root, "consumer")],
+          [consumer],
         ),
       answer,
     );
@@ -115,9 +117,7 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
   assert.equal(command.args.length, 2);
   assert.equal(command.args[0], "-e");
   assert.equal(command.env.NODE_OPTIONS, undefined);
-  assert.deepEqual(command.options.additionalProjectRoots, [
-    path.join(root, "consumer"),
-  ]);
+  assert.deepEqual(command.options.additionalProjectRoots, [consumer]);
   assert.deepEqual(
     [
       command.options.encoding,
