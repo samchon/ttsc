@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { Worker } from "node:worker_threads";
 
 import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
 import { SourceNativeRetirement } from "../../../../../packages/ttsc/src/internal/SourceNativeRetirement";
+import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
+import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
 import type { PluginBuildLockLease } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockLease";
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { buildUnderPluginLock } from "../../../../../packages/ttsc/src/plugin/internal/source/buildUnderPluginLock";
@@ -13,6 +16,7 @@ import { reclaimPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/
 import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
 import { waitForPluginBinary } from "../../../../../packages/ttsc/src/plugin/internal/source/waitForPluginBinary";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitFor } from "../../../../utils/src/internal/waitFor";
 
 /**
  * Verifies a build that found its key locked continues from exactly what the
@@ -30,6 +34,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    while a command still guards the key.
  * 4. Fail a build and require its own error, also when the release fails too.
  * 5. Count the threads that renew a lock: one for each build.
+ * 6. Release a lock whose signs are renewed: its thread ends at once.
  *
  * @evidence contracts/testing.md#behavioral-verification buildUnderPluginLock runs whole with the production acquisition, wait, reclamation and release on real directories; the holder's step runs inside the wait it is given.
  * @evidence contracts/testing.md#independent-expectations The holder and the waiter write different literal bytes, so the binary shows who built it; the reports are literal patterns, and Node itself reports each thread.
@@ -40,15 +45,38 @@ export async function test_a_waiting_build_continues_from_what_its_holder_left()
   // Node reports a thread one turn after its start, so an earlier case's first.
   const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
   await turn();
-  let threads = 0;
-  const count = () => void ++threads;
-  process.on("worker", count);
+  const threads: Worker[] = [];
+  const record = (thread: Worker) => void threads.push(thread);
+  process.on("worker", record);
   try {
     const builds = playBuilds();
     await turn();
-    assert.equal(threads, builds, "a build, and nothing else, renews its lock");
+    assert.equal(
+      threads.length,
+      builds,
+      "a build, and nothing else, renews its lock",
+    );
+
+    // 6. The thread sleeps for five seconds between two renewals.
+    const lock = path.join(TestProject.tmpdir("ttsc-renewed-lock-"), "lock");
+    const lease = acquireDependencyBuildLock(lock);
+    assert.ok(lease);
+    const signs = path.join(lock, `holder-${lease.generation}`);
+    fs.utimesSync(signs, new Date(0), new Date(0));
+    LockHolder.sustain(lock, lease.generation);
+    await waitFor(() => fs.statSync(signs).mtimeMs > 1_000, "a renewal");
+    const thread = threads.at(-1)!;
+    const exited = new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), 4_000);
+      thread.once("exit", () => {
+        clearTimeout(timer);
+        resolve(true);
+      });
+    });
+    assert.equal(releaseDependencyBuildLock(lock, lease), true);
+    assert.equal(await exited, true, "the release wakes the thread");
   } finally {
-    process.off("worker", count);
+    process.off("worker", record);
   }
 }
 

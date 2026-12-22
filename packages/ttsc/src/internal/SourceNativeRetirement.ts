@@ -763,11 +763,8 @@ export namespace SourceNativeRetirement {
       if (!stats.isDirectory() || stats.isSymbolicLink()) continue;
       assertReleasable(directory);
       for (const entry of fs.readdirSync(directory, { withFileTypes: true }))
-        if (
-          entry.isDirectory() &&
-          !entry.isSymbolicLink() &&
-          entry.name !== GUARD_DIRECTORY
-        )
+        // A link is no directory here, whatever it points at.
+        if (entry.isDirectory() && entry.name !== GUARD_DIRECTORY)
           pending.push(path.join(directory, entry.name));
     }
   }

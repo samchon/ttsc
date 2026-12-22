@@ -24,7 +24,7 @@ import fs from "node:fs";
  * @evidence contracts/portability.md#os-neutral-implementation Node reads and sets modification times alike on every platform, and the mark lies after 1970, where every file system can store it.
  * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace groups the operations; each states its own cost.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Renewals and observations are current effects.
- * @evidence contracts/performance.md#bound-retention-and-release-resources One timer that never keeps the process alive serves all claims and stops with the last of them.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources One timer serves all claims. It starts with the first, never keeps the process alive and costs one empty pass every ten minutes without a claim.
  */
 export namespace RenewedClaim {
   /**
@@ -49,19 +49,16 @@ export namespace RenewedClaim {
    * Stop renewing `file`.
    *
    * @evidence contracts/common.md#principled-implementation A released claim must not look owned any longer.
-   * @evidence contracts/common.md#clear-and-simple-design One entry goes, and the timer with the last one.
+   * @evidence contracts/common.md#clear-and-simple-design One entry goes; the shared timer serves the others and later ones.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The file stays its owner's to delete.
    * @evidence contracts/common.md#meaningful-documentation The summary states the whole effect.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation A map entry and a timer touch no operating system interface.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation A map entry touches no operating system interface.
    * @evidence contracts/performance.md#efficient-algorithms One map deletion.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Removal is an effect.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The timer ends with the last claim.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The entry of the claim is freed.
    */
   export function remove(file: string): void {
     claims.delete(file);
-    if (claims.size !== 0) return;
-    clearInterval(timer);
-    timer = undefined;
   }
 
   /**

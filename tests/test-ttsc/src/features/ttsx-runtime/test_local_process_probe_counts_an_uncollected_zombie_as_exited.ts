@@ -19,8 +19,9 @@ import { PluginBuildLockOwner } from "../../../../../packages/ttsc/src/plugin/in
  *    the Linux process record, and on a system without that record.
  * 2. Name the process table of each platform, also where a namespace or `/proc` is
  *    missing.
- * 3. Observe owners of this table, of another one, of an earlier ttsc version and
- *    behind a reused pid, and require a foreign pid never probed.
+ * 3. Read records with and without a usable identity. Observe owners of this table,
+ *    of another one, of an earlier ttsc version and behind a reused pid, and
+ *    require a foreign pid never probed.
  * 4. Ask the running system about this process and an absent pid.
  *
  * @evidence contracts/testing.md#behavioral-verification The production probe, table name and observation run on supplied kernel answers, then on the running kernel's own.
@@ -173,7 +174,22 @@ export function test_local_process_probe_counts_an_uncollected_zombie_as_exited(
   assert.equal(tableOf("win32", {}), "win32/build-host");
   assert.equal(tableOf("darwin", {}), "darwin/build-host");
 
-  // 3. The recorded owner.
+  // 3. The recorded owner. Signal zero to pid 0 asks the own process group.
+  for (const [record, owner] of [
+    [
+      { hostname: "a", pid: 7, scope: "", start: 8812 },
+      { hostname: "a", pid: 7 },
+    ],
+    [
+      { hostname: "a", pid: 1, scope: linux, start: "8812", more: true },
+      { hostname: "a", pid: 1, scope: linux, start: "8812" },
+    ],
+    ...[0, -7, 1.5, "7"].map((pid) => [{ hostname: "a", pid }, null]),
+    [{ hostname: "", pid: 7 }, null],
+    [{ pid: 7 }, null],
+    [null, null],
+  ])
+    assert.deepEqual(ProcessIdentity.read(record), owner);
   const running = { result: "present", start: "8812" } as const;
   const owner = { hostname: "build-host", pid: 7 };
   for (const [name, recorded, host, answer, expected] of [

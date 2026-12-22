@@ -113,6 +113,10 @@ export namespace LockHolder {
    * that may block this thread for minutes, such as a build or deleting a large
    * tree. Does nothing when they are renewed already or were never shown.
    *
+   * @param lockDir The lock's directory.
+   * @param generation The generation this process holds.
+   * @param start Starts the renewal of a file and returns what ends it, or
+   *   `undefined` when no thread may start.
    * @evidence contracts/common.md#principled-implementation Lasting work keeps the promise its file makes; when no thread can start, the promise is withdrawn before the work begins.
    * @evidence contracts/common.md#clear-and-simple-design The caller that knows its work lasts says so at that place; the renewal replaces the pending timer.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed start withdraws the promise instead of leaving waiters to misread the silence.
@@ -122,12 +126,16 @@ export namespace LockHolder {
    * @evidence contracts/performance.md#reuse-equivalent-work A renewal that runs already is kept.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The unreferenced thread ends with {@link drop} or the process.
    */
-  export function sustain(lockDir: string, generation: string): void {
+  export function sustain(
+    lockDir: string,
+    generation: string,
+    start: (file: string) => (() => void) | undefined = renew,
+  ): void {
     const own = held.get(generation);
     if (own === undefined || own.sustained === true) return;
     own.sustained = true;
     own.stop();
-    const stop = renew(holderFile(lockDir, generation));
+    const stop = start(holderFile(lockDir, generation));
     own.stop = stop ?? (() => undefined);
     if (stop === undefined)
       try {

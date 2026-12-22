@@ -78,8 +78,8 @@ export namespace GoBuildCacheCoordination {
   export function canonicalGoBuildCacheRoot(root: string): string {
     fs.mkdirSync(root, { recursive: true });
     const physicalParent = fs.realpathSync.native(path.dirname(root));
-    const stats = fs.lstatSync(root);
-    if (!stats.isDirectory() || stats.isSymbolicLink()) {
+    // A link is no directory here, whatever it points at.
+    if (!fs.lstatSync(root).isDirectory()) {
       throw new Error(`ttsc: unsafe Go build cache root: ${root}`);
     }
     const physicalRoot = fs.realpathSync.native(root);
@@ -157,6 +157,10 @@ export namespace GoBuildCacheCoordination {
    * Publish an `active` record for this process in the coordination directory
    * `directoryName` of the cache at `root`.
    *
+   * @param root The physical root of the cache.
+   * @param directoryName The coordination directory the record goes into.
+   * @param remove Deletes the finished record; a refusal leaves it marked
+   *   complete.
    * @evidence contracts/common.md#principled-implementation A random process-qualified record distinguishes concurrent tasks, atomic metadata publishes active/complete states and terminal finish prevents restart.
    * @evidence contracts/common.md#clear-and-simple-design Returned callbacks close over exactly one record, heartbeat and terminal flag rather than a global task registry.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Random uniqueness and completion-before-unlink address real concurrent publication and cleanup failures; no consumer identity is privileged.
@@ -171,6 +175,7 @@ export namespace GoBuildCacheCoordination {
   export function createGoBuildCacheCoordinationRecord(
     root: string,
     directoryName: string,
+    remove: (file: string) => void = (file) => fs.rmSync(file, { force: true }),
   ): GoBuildCacheCoordinationRecord {
     const directory = goBuildCacheCoordinationDirectory(
       root,
@@ -211,7 +216,7 @@ export namespace GoBuildCacheCoordination {
             writeGoBuildCacheCoordinationRecord(record, metadata, "complete");
           } catch {}
           try {
-            fs.rmSync(record, { force: true });
+            remove(record);
           } catch {}
           SourceNativeRetirement.forget(root, path.basename(record));
         });
@@ -332,7 +337,8 @@ export namespace GoBuildCacheCoordination {
       }
       throw error;
     }
-    if (!stats.isDirectory() || stats.isSymbolicLink()) {
+    // A link is no directory here, whatever it points at.
+    if (!stats.isDirectory()) {
       throw new Error(
         `ttsc: unsafe Go build cache coordination directory: ${directory}`,
       );

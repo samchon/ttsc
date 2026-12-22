@@ -30,9 +30,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    require the successor. An id that stays invalid is refused. Then let the
  *    generation, or the whole root, vanish while an observer writes its record:
  *    the lock is released, and no candidate stays.
- * 6. In both protocols, let a blocked holder's signs be renewed, then require a
- *    holder whose pid runs again as another process to be abandoned
- *    (samchon/ttsc#2245).
+ * 6. In both protocols, let a blocked holder's signs be renewed by one thread, then
+ *    require a holder whose pid runs again as another process to be abandoned
+ *    (samchon/ttsc#2245), and its file not to stay open. A holder without a
+ *    thread withdraws the promise of signs.
  * 7. In both protocols, empty the records of a held generation as a power loss
  *    does. Two observers must agree on its fence, the key must be free after
  *    one reclamation, and the other must not touch the successor
@@ -232,6 +233,9 @@ export function test_build_locks_deny_a_second_acquisition_until_the_live_holder
       assert.ok(performance.now() < deadline, "no sign of life was renewed");
       Atomics.wait(sleeper, 0, 0, 10);
     }
+    LockHolder.sustain(directory, lease.generation, () =>
+      assert.fail("the signs are renewed already"),
+    );
 
     LockHolder.drop(directory, lease.generation);
     assert.equal(fs.existsSync(signs), false);
@@ -242,6 +246,17 @@ export function test_build_locks_deny_a_second_acquisition_until_the_live_holder
       fs.writeFileSync(file, JSON.stringify({ ...owner, start: "1" }));
     } else fs.writeFileSync(signs, "signs\n");
     assert.equal(inspect(), "abandoned", protocol);
+    // A file the look left open could not be opened exclusively (`O_EXLOCK`).
+    if (process.platform !== "linux")
+      fs.closeSync(
+        fs.openSync(
+          signs,
+          fs.constants.O_RDWR |
+            (process.platform === "win32"
+              ? 0x10000000
+              : 0x20 | fs.constants.O_NONBLOCK),
+        ),
+      );
     assert.equal(
       plugin === null
         ? releaseDependencyBuildLock(lock, lease)
@@ -250,6 +265,17 @@ export function test_build_locks_deny_a_second_acquisition_until_the_live_holder
     );
     assert.equal(fs.existsSync(signs), false);
   }
+
+  // Without a thread nobody renews the signs, so the file promises none.
+  const threadless = path.join(root, "threadless.lock");
+  const unrenewed = acquireDependencyBuildLock(threadless);
+  assert.ok(unrenewed);
+  const promise = (): number =>
+    fs.statSync(path.join(threadless, `holder-${unrenewed.generation}`)).size;
+  assert.notEqual(promise(), 0);
+  LockHolder.sustain(threadless, unrenewed.generation, () => undefined);
+  assert.equal(promise(), 0);
+  assert.equal(releaseDependencyBuildLock(threadless, unrenewed), true);
 
   // A power loss keeps the published names and loses what was in the files.
   for (const protocol of ["plugin", "dependency"] as const)

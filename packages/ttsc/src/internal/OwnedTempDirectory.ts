@@ -83,6 +83,8 @@ export namespace OwnedTempDirectory {
    *
    * @param parent A physical directory.
    * @param limit The most directories one call removes.
+   * @param account The account whose directories may go, `undefined` where
+   *   accounts have no ids.
    * @evidence contracts/common.md#principled-implementation Within this process table only the certain absence of the owner selects a directory. For another table the unanswered suspicion of a silent owner does (`RenewedClaim.abandoned`).
    * @evidence contracts/common.md#clear-and-simple-design One pass checks the name, the owner, the directory and its protection, cheapest first.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts For an owner that can be asked, age only delays a removal and never decides one.
@@ -92,7 +94,11 @@ export namespace OwnedTempDirectory {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Liveness and the listing are current observations.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The pass keeps no handle and no state.
    */
-  export function collect(parent: string, limit: number = 16): void {
+  export function collect(
+    parent: string,
+    limit: number = 16,
+    account: number | undefined = process.getuid?.(),
+  ): void {
     const { scope } = ProcessIdentity.of();
     if (scope === undefined) return;
     let names: string[];
@@ -124,7 +130,7 @@ export namespace OwnedTempDirectory {
         if (
           !stats.isDirectory() ||
           Date.now() - stats.mtimeMs < SETTLED_AGE_MS ||
-          (process.getuid !== undefined && stats.uid !== process.getuid()) ||
+          (account !== undefined && stats.uid !== account) ||
           SourceNativeRetirement.isProtected(directory) ||
           // Last, because its first answer marks the directory.
           (remote && !RenewedClaim.abandoned(directory))

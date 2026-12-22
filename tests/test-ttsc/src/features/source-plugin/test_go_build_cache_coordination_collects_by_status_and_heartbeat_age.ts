@@ -20,6 +20,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Remove completed records immediately and apply age policy to malformed JSON.
  * 5. Keep a record from the future for one ordinary grace period from now, and
  *    leave a file outside the cache that shares its inode as it is.
+ * 6. Refuse a linked cache and a linked coordination directory. Finish a record
+ *    whose removal is refused: it starts no refresher and is collected at once.
+ *    Keep a record whose age cannot be read.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual collector over ordinary owned directories and asserts returned paths, exact retained bytes and deletion of expired or completed records. It never infers object pruning or callback execution from record collection.
  * @evidence contracts/testing.md#independent-expectations Literal one-hour and one-minute coordination policy boundaries define retention, complete status overrides freshness, and PID/hostname are not liveness authority. The supplied clock is the independently observed native mtime plus an authored age, avoiding filesystem timestamp precision assumptions; no product result generates an expectation.
@@ -126,6 +129,84 @@ export function test_go_build_cache_coordination_collects_by_status_and_heartbea
         assert.equal(fs.existsSync(file), false),
       );
     });
+    // The pruning deletes below these directories, so a link leads it astray.
+    check("linked directories", () => {
+      const cache = path.join(root, "linked");
+      const target = path.join(cache, "target");
+      const record = path.join(target, "record.json");
+      fs.mkdirSync(target, { recursive: true });
+      fs.writeFileSync(record, "{}");
+      const type = process.platform === "win32" ? "junction" : "dir";
+      const [, directoryName] = directories[0];
+      fs.symlinkSync(target, path.join(cache, directoryName), type);
+      assert.throws(
+        () =>
+          GoBuildCacheCoordination.collectLiveGoBuildCacheCoordinationRecords(
+            cache,
+            directoryName,
+            Date.now() + 7_200_000,
+          ),
+        /unsafe Go build cache coordination directory/,
+      );
+      assert.ok(fs.existsSync(record));
+      const alias = path.join(root, "linked-alias");
+      fs.symlinkSync(cache, alias, type);
+      assert.throws(
+        () => GoBuildCacheCoordination.canonicalGoBuildCacheRoot(alias),
+        /unsafe Go build cache root/,
+      );
+      assert.equal(
+        GoBuildCacheCoordination.canonicalGoBuildCacheRoot(cache),
+        cache,
+      );
+    });
+    check("a finished record", () => {
+      const cache = path.join(root, "finished");
+      const [, directoryName] = directories[0];
+      const record =
+        GoBuildCacheCoordination.createGoBuildCacheCoordinationRecord(
+          cache,
+          directoryName,
+          () => {
+            throw new Error("held by a scanner");
+          },
+        );
+      const collected = () =>
+        GoBuildCacheCoordination.collectLiveGoBuildCacheCoordinationRecords(
+          cache,
+          directoryName,
+          Date.now(),
+        );
+      assert.deepEqual(collected(), [record.file]);
+      record.finish();
+      assert.equal(record.startHeartbeat(), false, "it starts no refresher");
+      assert.ok(fs.existsSync(record.file), "its removal was refused");
+      assert.deepEqual(collected(), []);
+      assert.equal(fs.existsSync(record.file), false);
+    });
+    // Root reads every directory, and Windows has no such permission.
+    if (process.getuid !== undefined && process.getuid() !== 0)
+      check("an unknown age", () => {
+        const cache = path.join(root, "unreadable");
+        const [, directoryName] = directories[0];
+        const directory = path.join(cache, directoryName);
+        const file = path.join(directory, "record.json");
+        fs.mkdirSync(directory, { recursive: true });
+        fs.writeFileSync(file, "{}");
+        fs.chmodSync(directory, 0o400);
+        try {
+          assert.deepEqual(
+            GoBuildCacheCoordination.collectLiveGoBuildCacheCoordinationRecords(
+              cache,
+              directoryName,
+              Date.now() + 7_200_000,
+            ),
+            [file],
+          );
+        } finally {
+          fs.chmodSync(directory, 0o700);
+        }
+      });
     for (const [kind, directoryName, grace] of directories) {
       // A clock that moved back must neither free the task nor keep it for ever.
       check(`${kind}/future`, () => {

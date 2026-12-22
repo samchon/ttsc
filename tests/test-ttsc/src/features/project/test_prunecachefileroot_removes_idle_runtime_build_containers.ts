@@ -63,6 +63,8 @@ export const test_prunecachefileroot_removes_idle_runtime_build_containers =
     const held = path.join(root, "held.lock");
     const lease = acquireDependencyBuildLock(held);
     assert.ok(lease);
+    const signs = path.join(held, `holder-${lease.generation}`);
+    age(signs);
     age(held);
     const kept = released("kept");
     fs.mkdirSync(path.join(kept, "retired", "f".repeat(32)));
@@ -94,6 +96,7 @@ export const test_prunecachefileroot_removes_idle_runtime_build_containers =
     assert.equal(fs.existsSync(idle), false, "an idle empty lock leaves");
     assert.equal(fs.existsSync(recent), true, "a recent lock stays");
     assert.equal(fs.existsSync(path.join(held, "current")), true);
+    assert.equal(fs.existsSync(signs), true, "a holder keeps its signs of life");
     assert.equal(
       fs.existsSync(path.join(kept, "retired", "f".repeat(32))),
       true,

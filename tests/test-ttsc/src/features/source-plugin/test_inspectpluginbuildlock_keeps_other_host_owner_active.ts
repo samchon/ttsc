@@ -28,8 +28,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    `abandoned`.
  * 4. Name it in another process table of this host name in real v3 leases, and
  *    drive the watching clock: two silent minutes end the owner and free the
- *    key, while a sign, a sleeping waiter and an unsigned holder's recent
- *    record keep it.
+ *    key, while a sign, a sleeping or hasty waiter and an unsigned holder's
+ *    recent or vanished record keep it.
  *
  * @evidence contracts/testing.md#behavioral-verification Authored inspectPluginBuildLock returns active and preserves the deliberately foreign hostname in its owner label, regardless of whether that numeric PID happens to identify a local process.
  * @evidence contracts/testing.md#independent-expectations Literal active and abandoned states follow the host-scoped ownership rule. A native process.kill signal-zero probe independently requires ESRCH for the selected PID before inspection, so the product result does not establish its own input premise.
@@ -152,14 +152,22 @@ export const test_inspectpluginbuildlock_keeps_other_host_owner_active = () => {
   assert.equal(slept.watch(60, 60 * 60 * 1_000), "active");
   assert.equal(releasePluginBuildLock(slept.lock, slept.lease), true);
 
+  // One that looks often saw no more time than passed.
+  const hasty = foreign("hasty");
+  assert.equal(hasty.watch(200, 100), "active");
+  assert.equal(releasePluginBuildLock(hasty.lock, hasty.lease), true);
+
   // A holder without signs, such as an earlier version, is left alone for an
-  // hour after its last trace, however long this process watches.
-  for (const [name, minutes, state] of [
-    ["recent", 50, "active"],
-    ["old", 70, "abandoned"],
+  // hour after its last trace, however long this process watches. An empty file
+  // promises no signs either.
+  for (const [name, minutes, state, empty] of [
+    ["recent", 50, "active", false],
+    ["recent-empty", 50, "active", true],
+    ["old", 70, "abandoned", false],
   ] as const) {
     const unsigned = foreign(`unsigned-${name}`);
     LockHolder.drop(unsigned.protocol, unsigned.lease.generation);
+    if (empty) fs.writeFileSync(unsigned.signs, "");
     const written = new Date(Date.now() - minutes * 60 * 1_000);
     fs.utimesSync(unsigned.record, written, written);
     assert.equal(unsigned.watch(200), state, name);
@@ -169,4 +177,21 @@ export const test_inspectpluginbuildlock_keeps_other_host_owner_active = () => {
     );
     assert.equal(releasePluginBuildLock(unsigned.lock, unsigned.lease), true);
   }
+
+  // A holder whose records vanish during the look left no trace to date.
+  for (let look = 0; look < 2; look++)
+    assert.equal(
+      LockHolder.ended({
+        lockDir: root,
+        generation: "vanished",
+        owner: {
+          hostname: os.hostname(),
+          pid: absentPid,
+          scope: "another container",
+        },
+        traces: [path.join(root, "vanished", "owner.json")],
+        now: look * 1_000,
+      }),
+      undefined,
+    );
 };

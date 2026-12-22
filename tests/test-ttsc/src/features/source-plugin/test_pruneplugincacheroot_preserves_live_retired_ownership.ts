@@ -18,8 +18,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Release a generation for a payload last used 31 days before supplied now.
  * 2. Release two fresh-entry generations, recording absent and live local PIDs,
  *    and two whose holder belongs to another process table, 31 and 29 days old.
- *    Leave unpublished candidates of the same ages (samchon/ttsc#2245), and one
- *    generation whose record a machine crash emptied (samchon/ttsc#2297).
+ *    Leave unpublished candidates and rename probes of the same ages
+ *    (samchon/ttsc#2245), and one generation whose record a machine crash
+ *    emptied (samchon/ttsc#2297).
  * 3. Prune and require old payload eviction, root retention, fresh payload
  *    retention, absent tombstone deletion and live tombstone retention, and
  *    that of the rest only the month-old ones and the emptied one go.
@@ -101,8 +102,13 @@ export function test_pruneplugincacheroot_preserves_live_retired_ownership(): vo
   const emptied = retire(fresh);
   fs.writeFileSync(path.join(emptied, "generation"), "\0\0");
   // What a process killed during an acquisition leaves.
-  const stranded = (parent: string, digit: string, days: number): string => {
-    const candidate = `${parent}candidate-${digit.repeat(32)}`;
+  const stranded = (
+    parent: string,
+    digit: string,
+    days: number,
+    kind: string = "candidate",
+  ): string => {
+    const candidate = `${parent}${kind}-${digit.repeat(32)}`;
     fs.mkdirSync(candidate);
     fs.writeFileSync(path.join(candidate, "generation"), "unpublished\n");
     age(candidate, days);
@@ -112,6 +118,9 @@ export function test_pruneplugincacheroot_preserves_live_retired_ownership(): vo
   const candidateOld = stranded(inside, "a", 31);
   const candidateRecent = stranded(inside, "b", 29);
   const layoutOld = stranded(`${fresh}.lock.v3.`, "a", 31);
+  // What a process killed while it tried a refused rename leaves.
+  const probeOld = stranded(`${inside}current.`, "a", 31, "probe");
+  const probeRecent = stranded(`${inside}current.`, "b", 29, "probe");
 
   prunePluginCacheRoot(root, { force: true, now });
   const failures: Error[] = [];
@@ -127,6 +136,8 @@ export function test_pruneplugincacheroot_preserves_live_retired_ownership(): vo
     ["month-old candidate removed", candidateOld, false],
     ["recent candidate retained", candidateRecent, true],
     ["month-old layout candidate removed", layoutOld, false],
+    ["month-old rename probe removed", probeOld, false],
+    ["recent rename probe retained", probeRecent, true],
   ] as const) {
     try {
       assert.equal(fs.existsSync(file), expected, name);
