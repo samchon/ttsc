@@ -27,7 +27,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Retire a plugin generation, then reject its stale release/reclaim and a
  *    vanished legacy fence while a successor remains active.
  * 5. Let a successor take the lock between the two looks of one observation, and
- *    require the successor. An id that stays invalid is refused.
+ *    require the successor. An id that stays invalid is refused. Then let the
+ *    generation, or the whole root, vanish while an observer writes its record:
+ *    the lock is released, and no candidate stays.
  * 6. In both protocols, let a blocked holder's signs be renewed, then require a
  *    holder whose pid runs again as another process to be abandoned
  *    (samchon/ttsc#2245).
@@ -146,6 +148,26 @@ export function test_build_locks_deny_a_second_acquisition_until_the_live_holder
     () => inspectPluginBuildLock(succeeded),
     /has no valid generation/,
   );
+
+  // The holder releases while an observer stands between making its record's
+  // directory and writing the record. A collector can remove the root as well.
+  for (const collected of [false, true]) {
+    const vanishing = path.join(root, `vanishing-${collected}-plugin.lock`);
+    const holder = acquirePluginBuildLock(vanishing);
+    assert.ok(holder);
+    let steps = 0;
+    const seen = inspectPluginBuildLock(vanishing, false, 0, undefined, () => {
+      ++steps;
+      assert.equal(releasePluginBuildLock(vanishing, holder), true);
+      if (collected) fs.rmSync(`${vanishing}.v3`, { recursive: true });
+      return {};
+    });
+    assert.deepEqual(seen, { state: "released" }, `collected: ${collected}`);
+    assert.equal(steps, 1);
+    const left = fs.readdirSync(collected ? root : `${vanishing}.v3`);
+    for (const name of left)
+      assert.doesNotMatch(name, /^(observer-candidate|vanishing-true)-/);
+  }
 
   const legacyLock = path.join(root, "legacy-plugin.lock");
   fs.mkdirSync(legacyLock);

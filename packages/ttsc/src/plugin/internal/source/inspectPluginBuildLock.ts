@@ -39,6 +39,8 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * @param observeOutput Whether to report the size of the build's diagnostics.
  * @param now The steady clock in milliseconds that measures a holder's silence.
  * @param look Reads the generation id of a directory.
+ * @param identify Reads this process's identity for its observer record, once
+ *   the record's directory stands and before the record is written.
  * @evidence contracts/common.md#principled-implementation An observer is registered under a captured generation before owner classification; generation rechecks prevent a replacement from inheriting the captured fence, whose reserved retirement destination survives the builder's death.
  * @evidence contracts/common.md#clear-and-simple-design Protocol selection, generation observation and legacy fence capture have separate helpers; the public result distinguishes absence from active and abandoned ownership.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A replaced generation causes re-observation or a released handoff; ambiguous process errors are not interpreted as death, and no record's age ends a holder that can be probed.
@@ -53,6 +55,7 @@ export function inspectPluginBuildLock(
   observeOutput: boolean = false,
   now: number = performance.now(),
   look: (directory: string) => string | null = LockRecord.generation,
+  identify: () => object = () => ProcessIdentity.of(),
 ): PluginBuildLockObservation {
   const protocolDir =
     PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir);
@@ -64,6 +67,7 @@ export function inspectPluginBuildLock(
         observeOutput,
         now,
         look,
+        identify,
       );
       if (current.state !== "released") {
         return current;
@@ -93,6 +97,7 @@ function inspectV3PluginBuildLock(
   observeOutput: boolean,
   now: number,
   look: (directory: string) => string | null,
+  identify: () => object,
 ): PluginBuildLockObservation {
   const generationDir = path.join(
     lockDir,
@@ -112,7 +117,14 @@ function inspectV3PluginBuildLock(
     if (attempt !== 0) PluginBuildLockProtocol.sleepSync(5);
     generation = look(generationDir);
   }
-  if (!registerPluginBuildLockObserver(lockDir, generationDir, generation)) {
+  if (
+    !registerPluginBuildLockObserver(
+      lockDir,
+      generationDir,
+      generation,
+      identify,
+    )
+  ) {
     return { state: "released" };
   }
   const fence: PluginBuildLockFence = { protocol: "v3", generation };
@@ -215,6 +227,7 @@ function registerPluginBuildLockObserver(
   protocolDir: string,
   generationDir: string,
   generation: string,
+  identify: () => object,
 ): boolean {
   const observers = path.join(
     generationDir,
@@ -240,7 +253,7 @@ function registerPluginBuildLockObserver(
             candidate,
             PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE,
           ),
-          `${JSON.stringify(ProcessIdentity.of())}\n`,
+          `${JSON.stringify(identify())}\n`,
           { encoding: "utf8", flag: "wx" },
         );
       } catch (error) {
