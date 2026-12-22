@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { createTransformWorker } from "../../../../packages/metro/src/core/TransformWorker";
 import { buildTransformEvidence } from "../../../../packages/metro/src/core/transformEvidence";
 import { resolveCompilerEnvironment } from "../../../../packages/unplugin/src/api";
+import { TRANSFORM_CACHE_SESSIONS } from "../../../../packages/unplugin/src/core/transform/session/TRANSFORM_CACHE_SESSIONS";
+import { TTSC_TRANSFORM_SESSION_ENV } from "../../../../packages/unplugin/src/core/transform/session/TTSC_TRANSFORM_SESSION_ENV";
 import { TestMetroRuntime } from "./metro-runtime";
 
 /**
@@ -197,6 +200,7 @@ export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
     assert.equal(twice.cacheStores[0], wrapped.cacheStores[0]);
 
     const key = Buffer.from("compiler-args");
+    environment.TTSC_TSGO_ARGS = '["--strict"]';
     for (const runExternalCode of [true, false]) {
       const args = resolveCompilerEnvironment(runExternalCode, environment)
         .TTSC_TSGO_ARGS!;
@@ -226,6 +230,17 @@ export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
         "changed permission invalidates reuse",
       );
     }
+    const inherited = {
+      unstable_ttscMetroEvidence: buildTransformEvidence([], {
+        TTSC_TSGO_ARGS: environment.TTSC_TSGO_ARGS,
+      }),
+    };
+    await twice.cacheStores[0].set(key, inherited);
+    assert.deepEqual(
+      await twice.cacheStores[0].get(key),
+      inherited,
+      "the stores compare with the environment the workers inherit",
+    );
 
     const duplicateRoot = tempProjectRoot();
     const duplicateWorker = writeModule(
@@ -266,7 +281,6 @@ export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
 export async function assertWithTtscPublishesWorkerEnv(): Promise<void> {
   await inConfigProcess(
     async ({ environment, published, sessions, withTtsc }) => {
-      const { resolveOptionsFromEnv } = await TestMetroRuntime.loadOptions();
       const projectRoot = tempProjectRoot();
       withTtsc(
         { projectRoot, transformer: {} },
@@ -276,11 +290,26 @@ export async function assertWithTtscPublishesWorkerEnv(): Promise<void> {
       assert.equal(configured.project, "tsconfig.build.json");
       assert.deepEqual(configured.exclude, ["__tests__"]);
       assert.match(String(configured.__snapshotRunId), /^[a-f0-9]{32}$/);
-      assert.equal(
-        resolveOptionsFromEnv(environment).snapshotRunId,
-        configured.__snapshotRunId,
-      );
       assert.equal(sessions(), 1);
+
+      // A worker reads both from the environment it inherits.
+      const worker = createTransformWorker({
+        ...environment,
+        [TTSC_TRANSFORM_SESSION_ENV]: projectRoot,
+      });
+      assert.equal(worker.options().snapshotRunId, configured.__snapshotRunId);
+      assert.equal(worker.options().ttsc.project, "tsconfig.build.json");
+      assert.equal(
+        TRANSFORM_CACHE_SESSIONS.get(worker.generations),
+        projectRoot,
+      );
+      assert.equal(
+        TRANSFORM_CACHE_SESSIONS.has(
+          createTransformWorker(environment).generations,
+        ),
+        false,
+        "without a session a worker compiles for itself",
+      );
 
       // No options still publishes the private run handshake, never undefined.
       withTtsc({ projectRoot, transformer: {} });

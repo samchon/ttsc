@@ -122,9 +122,10 @@ export async function assertMissingUpstreamThrows(): Promise<void> {
 
 /**
  * Asserts `getCacheKey` is a stable 64-char hex digest, equal across calls for
- * the same options and different when the options differ. The project carries a
- * prepared snapshot: key stability is only guaranteed on the `withTtsc` setup
- * path (without a snapshot the key soundly folds a per-run nonce).
+ * the same options and different when the options or the compiler arguments the
+ * worker inherited differ. The project carries a prepared snapshot: key
+ * stability is only guaranteed on the `withTtsc` setup path (without a snapshot
+ * the key soundly folds a per-run nonce).
  */
 export async function assertCacheKeyIsDeterministicAndOptionSensitive(): Promise<void> {
   const root = createBareProject();
@@ -142,11 +143,19 @@ export async function assertCacheKeyIsDeterministicAndOptionSensitive(): Promise
     { upstreamTransformer: fake, exclude: ["b"] },
     (mod) => mod.getCacheKey({ projectRoot: root }),
   );
+  const inherited = await TestMetroRuntime.withTransformerEnv(
+    { upstreamTransformer: fake, exclude: ["a"] },
+    (mod) => mod.getCacheKey({ projectRoot: root }),
+    undefined,
+    { environment: { TTSC_TSGO_ARGS: '["--strict"]' } },
+  );
   assert.equal(typeof first, "string");
   assert.equal(first.length, 64);
   assert.match(first, /^[0-9a-f]{64}$/);
   assert.equal(first, repeat);
   assert.notEqual(first, other);
+  assert.match(inherited, /^[0-9a-f]{64}$/);
+  assert.notEqual(first, inherited);
 }
 
 /**

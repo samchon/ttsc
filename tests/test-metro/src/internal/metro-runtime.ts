@@ -200,15 +200,19 @@ export namespace TestMetroRuntime {
 
   /**
    * Run `body` with the callbacks of a worker of its own, which was started
-   * with these options published and with nothing else in its environment.
+   * with these options published.
    *
-   * @param generations The compiled projects its deliveries share.
+   * @param worker What else its environment holds, which is nothing by default,
+   *   and the compiled projects its deliveries share.
    */
   export async function withTransformerEnv(
     options: Record<string, unknown>,
     body: (mod: any) => unknown,
     snapshotRunId?: string,
-    generations?: unknown,
+    {
+      environment,
+      generations,
+    }: { environment?: NodeJS.ProcessEnv; generations?: unknown } = {},
   ): Promise<any> {
     const { ENV_KEY, serializeOptions } = await loadOptions();
     const { createTransformWorker } = await import(
@@ -216,7 +220,7 @@ export namespace TestMetroRuntime {
     );
     const { transform, transformKey } = await import(runtimeUrl("transformer"));
     const worker = createTransformWorker(
-      { [ENV_KEY]: serializeOptions(options, snapshotRunId) },
+      { ...environment, [ENV_KEY]: serializeOptions(options, snapshotRunId) },
       generations,
     );
     return await body({

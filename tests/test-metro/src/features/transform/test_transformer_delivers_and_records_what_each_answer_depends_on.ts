@@ -106,7 +106,7 @@ function createRun() {
             };
           }),
         runId,
-        project.cache,
+        { generations: project.cache },
       ),
     /** Documents the workers of this run published. */
     documents: () =>
