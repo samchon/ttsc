@@ -451,7 +451,8 @@ async function runPreparedEntry(
 ): Promise<number> {
   let cleaned = false;
   // Earlier runs' retired directories are deleted while this program runs,
-  // time the launcher only waits; the deletion stops when the program ends.
+  // time the launcher only waits; the deletion stops when the program ends,
+  // unless too many are left.
   let stopDrain: (() => void) | undefined;
   const cleanup = (): void => {
     stopDrain?.();
@@ -513,7 +514,7 @@ async function runPreparedEntry(
       .map((parent) =>
         RuntimeTrash.drain(parent, execution.canChangeRuntimeRun),
       );
-    stopDrain = () => drains.forEach((stop) => stop());
+    stopDrain = () => drains.forEach((stop) => void stop());
     // Fresh entry builds are stored while the program runs, one bounded step
     // per turn of the event loop and one build after another, so a cache miss
     // starts the program as soon as an uncached run would
@@ -543,6 +544,10 @@ async function runPreparedEntry(
         // before the run directory goes, and this run's list is kept.
         await dependencies.prebuild?.();
         dependencies.remember?.(completed);
+        // Short programs leave little time for the deletion, so a trash past
+        // its limit shrinks here. A run that was ended waits for nothing.
+        if (completed)
+          await Promise.all(drains.map((stop) => stop(RuntimeTrash.LIMIT)));
         cleanup();
       },
     });

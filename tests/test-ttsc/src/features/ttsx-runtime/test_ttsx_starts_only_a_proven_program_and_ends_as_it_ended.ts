@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle";
+import { RuntimeTrash } from "../../../../../packages/ttsc/src/internal/RuntimeTrash";
 import { TtsxNodeOptions } from "../../../../../packages/ttsc/src/internal/TtsxNodeOptions";
 import { runTtsx } from "../../../../../packages/ttsc/src/launcher/internal/runTtsx";
 import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessOwnedDirectory";
@@ -184,6 +185,17 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
   });
   assert.deepEqual(await run(same), { code: 0, compiles: 0 });
   assert.ok(code.includes(expected), code);
+  // A program this short leaves no time to delete what earlier runs retired, so
+  // the launcher brings the trash to its limit and then adds its own run
+  // (samchon/ttsc#2863).
+  const trash = path.join(env.TTSX_RUNTIME_CACHE_DIR!, RuntimeTrash.DIRNAME);
+  for (let time = 10; time < 12 + RuntimeTrash.LIMIT; ++time) {
+    fs.mkdirSync(path.join(trash, `${time}-1-run`), { recursive: true });
+    fs.writeFileSync(path.join(trash, `${time}-1-run`, "a.js"), "");
+  }
+  assert.deepEqual(await run(same), { code: 0, compiles: 0 });
+  const waiting = fs.readdirSync(trash);
+  assert.ok(waiting.length <= RuntimeTrash.LIMIT + 1, waiting.join(" "));
   edit();
   assert.deepEqual(await run(same), { code: 0, compiles: 1 });
   assert.deepEqual(await run(same), { code: 0, compiles: 0 });

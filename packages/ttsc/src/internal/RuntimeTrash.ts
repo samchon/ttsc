@@ -15,7 +15,10 @@ import path from "node:path";
  * directory tree and never copies; one that would cross a volume fails, and the
  * caller removes the directory as before. The files are deleted by a launcher
  * whose own program is running, a time it otherwise spends waiting, and the
- * deletion stops when that program ends, so it never delays an exit either.
+ * deletion stops when that program ends, so it delays no exit either while the
+ * trash is small. Short programs would let it grow for good, so a launcher that
+ * finds more than `LIMIT` trees left deletes a few more before it exits
+ * (samchon/ttsc#2863).
  *
  * @evidence contracts/common.md#principled-implementation A rename within one volume is an atomic metadata change on every supported filesystem, so a retired tree leaves the run index or the store at once; deletion is ordinary unlinking of a tree no run owns any more.
  * @evidence contracts/common.md#clear-and-simple-design One namespace owns the trash location, retirement and draining; callers keep their ownership decisions and call retire where they used to remove.
@@ -32,6 +35,9 @@ export namespace RuntimeTrash {
    * store. Neither holds anything else under a name starting with a dot.
    */
   export const DIRNAME = ".trash";
+
+  /** How many retired trees may wait for a program that runs long enough. */
+  export const LIMIT = 16;
 
   /**
    * Move `directory` into the trash of `parent`.
@@ -77,8 +83,8 @@ export namespace RuntimeTrash {
   }
 
   /**
-   * Delete the trash of `parent` asynchronously until the returned function is
-   * called.
+   * Delete the trash of `parent` asynchronously, the oldest trees first, until
+   * the returned function is called.
    *
    * Files are unlinked a few at a time and directories removed once empty.
    * Stopping lets the operations already started finish, a handful of single
@@ -88,25 +94,35 @@ export namespace RuntimeTrash {
    *
    * @param parent The directory whose trash is deleted.
    * @param canChange Current system-cache ownership check for every directory.
-   * @returns A function that stops the deletion.
+   * @returns A function that stops the deletion, and resolves once it stopped.
+   *   Given a number, it lets the deletion go on while more trees than that are
+   *   left, for a few trees at most; called again without one, it stops at
+   *   once.
    * @evidence contracts/common.md#principled-implementation System callers requalify each directory before traversal and deletion, while an explicit cache delegates authority over the trash to its caller.
-   * @evidence contracts/common.md#clear-and-simple-design A depth-first walk with a small concurrency limit and one stop flag.
+   * @evidence contracts/common.md#clear-and-simple-design A depth-first walk with a small concurrency limit and one stop condition.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed removal is skipped, not retried in a loop, and recursive removal is not handed to one native call that could not be stopped.
    * @evidence contracts/common.md#meaningful-documentation The prose states the batching, what stopping does and how failures are left.
    * @evidence contracts/portability.md#os-neutral-implementation Directory entry kinds from the native listing do not follow links, so a link is unlinked and its target never visited.
    * @evidence contracts/performance.md#efficient-algorithms One listing per directory and one unlink per file, eight at a time on the thread pool. System callers also recheck native identity and marker ancestry before each batch.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Deletion is an effect.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources At most eight removals are in flight; a directory's names are held while it is walked; stopping releases the walk after those removals settle.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources At most eight removals are in flight; a directory's names are held while it is walked; stopping releases the walk after those removals settle. A caller that stops at `LIMIT` keeps the trash near that many trees, since it deletes more of them than one run retires.
    */
   export function drain(
     parent: string,
     canChange?: (directory: string) => boolean,
-  ): () => void {
-    let stopped = false;
+  ): (limit?: number) => Promise<void> {
+    // How many trees may stay, once the caller asked for the end.
+    let kept: number | undefined;
+    // How many trees are left, unknown until the trash is listed.
+    let remaining = Infinity;
+    let deletedSinceStop = 0;
+    const stopped = (): boolean =>
+      kept !== undefined &&
+      (remaining <= kept || deletedSinceStop >= DELETED_AT_END);
     // Files of one directory are unlinked eight at a time; subdirectories are
     // walked one after another, so no more than eight removals are in flight.
     const removeDirectory = async (directory: string): Promise<void> => {
-      if (stopped || canChange?.(directory) === false) return;
+      if (stopped() || canChange?.(directory) === false) return;
       let entries: fs.Dirent[];
       try {
         entries = await fs.promises.readdir(directory, { withFileTypes: true });
@@ -114,7 +130,7 @@ export namespace RuntimeTrash {
         return;
       }
       const files = entries.filter((entry) => !entry.isDirectory());
-      for (let index = 0; index < files.length && !stopped; index += 8) {
+      for (let index = 0; index < files.length && !stopped(); index += 8) {
         if (canChange?.(directory) === false) return;
         await Promise.all(
           files
@@ -127,22 +143,45 @@ export namespace RuntimeTrash {
         );
       }
       for (const entry of entries) {
-        if (stopped) return;
+        if (stopped()) return;
         if (entry.isDirectory())
           await removeDirectory(path.join(directory, entry.name));
       }
-      if (!stopped && canChange?.(directory) !== false)
+      if (!stopped() && canChange?.(directory) !== false)
         await fs.promises.rmdir(directory).catch(() => undefined);
     };
     const trash = path.join(parent, DIRNAME);
-    void fs.promises
-      .lstat(trash)
-      .then(async (entry) => {
-        if (entry.isDirectory() && !stopped) await removeDirectory(trash);
-      })
-      .catch(() => undefined);
-    return () => {
-      stopped = true;
+    const removeTrees = async (): Promise<void> => {
+      const entry = await fs.promises.lstat(trash);
+      if (!entry.isDirectory() || stopped() || canChange?.(trash) === false)
+        return;
+      // A name starts with the time of its retirement, so the oldest go first.
+      const names = (await fs.promises.readdir(trash)).sort();
+      remaining = names.length;
+      for (const name of names) {
+        if (stopped()) return;
+        const tree = path.join(trash, name);
+        const kind = await fs.promises.lstat(tree).catch(() => undefined);
+        if (kind?.isDirectory()) await removeDirectory(tree);
+        else if (kind !== undefined && canChange?.(trash) !== false)
+          await fs.promises.unlink(tree).catch(() => undefined);
+        --remaining;
+        if (kept !== undefined) ++deletedSinceStop;
+      }
+      if (!stopped() && canChange?.(trash) !== false)
+        await fs.promises.rmdir(trash);
+    };
+    const drained = removeTrees().catch(() => undefined);
+    return (limit = Infinity) => {
+      kept = Math.max(kept ?? 0, limit);
+      return drained;
     };
   }
+
+  /**
+   * How many trees one drain still deletes after it was asked to end: more than
+   * one run retires, so a trash past its limit shrinks with every run, and few
+   * enough that a large one does not hold an exit for its whole size.
+   */
+  const DELETED_AT_END = 4;
 }
