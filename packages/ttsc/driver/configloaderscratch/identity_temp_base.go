@@ -141,7 +141,7 @@ func SystemTempBase(location, systemTemp string) string {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Missing or unusable TEMP cannot be created by optional cache writers using this policy.
 // @evidence contracts/common.md#meaningful-documentation The comment identifies the optional state, its volume independence and the account-home exemption.
 // @evidence contracts/portability.md#os-neutral-implementation Native canonical paths support junction and symlink identities, and different Windows volumes cannot contain one another.
-// @evidence contracts/performance.md#efficient-algorithms The candidate and project ancestry walks check a fixed set of markers per ancestor without reading a directory listing.
+// @evidence contracts/performance.md#efficient-algorithms One walk above the candidate checks a fixed set of markers per ancestor without reading a directory listing, and one containment check compares it with the config directory.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes current pathname ownership.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The read-only selector acquires no retained state.
 func PrivateTempBase(location, systemTemp string) string {
@@ -178,19 +178,13 @@ func privateTempBase(location, systemTemp, home string) string {
   if !strings.EqualFold(filepath.VolumeName(base), filepath.VolumeName(config)) {
     return base
   }
-  for directory := config; ; directory = filepath.Dir(directory) {
-    _, git := os.Lstat(filepath.Join(directory, ".git"))
-    _, workspace := os.Lstat(filepath.Join(directory, "pnpm-workspace.yaml"))
-    if directory == config || ((git == nil || workspace == nil) && !samePath(directory, home)) {
-      inside, err := containsDirectory(directory, base)
-      if err != nil || inside {
-        return ""
-      }
-    }
-    if filepath.Dir(directory) == directory {
-      return base
-    }
+  // A marked directory above the config that also holds the base was refused
+  // above, so only the config directory itself is left to compare.
+  inside, err := containsDirectory(config, base)
+  if err != nil || inside {
+    return ""
   }
+  return base
 }
 
 // HoldsProjectMarker reports whether a directory itself holds a file or

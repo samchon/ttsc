@@ -24,7 +24,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The naming function answers for supplied platforms and /proc contents, and the allocator creates a real directory.
 // @evidence contracts/testing.md#independent-expectations The process tables are written out as the JavaScript side's ProcessIdentity spells them, and the pattern is the one its collector uses.
-// @evidence contracts/testing.md#distinguishing-cases Three platforms, a command name with spaces and parentheses, a kernel without time namespaces, a hidden stat record, a hidden boot id and a hidden pid namespace each decide a different name.
+// @evidence contracts/testing.md#distinguishing-cases Three platforms, a command name with spaces and parentheses, a kernel without time namespaces, a hidden and a short stat record, a hidden boot id and a hidden pid namespace each decide a different name.
 // @evidence contracts/testing.md#execution-ownership The unit runs in process, supplies every platform fact as a value and creates one directory in its own fixture folder.
 func TestCreateOwnedTempDirNamesItsProcess(t *testing.T) {
   const boot, pids, times, stat = "/proc/sys/kernel/random/boot_id", "/proc/self/ns/pid", "/proc/self/ns/time", "/proc/self/stat"
@@ -64,6 +64,13 @@ func TestCreateOwnedTempDirNamesItsProcess(t *testing.T) {
     if got := ownerName(row.goos, "Host", 7, answer, answer); got != row.want {
       t.Errorf("%s: the owner is named %q, want %q", row.name, got, row.want)
     }
+  }
+
+  // A record that ends right before the start names none.
+  proc[stat] = "7 (a) S 1 7 7 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 9 0\n"
+  short := func(file string) (string, error) { return proc[file], nil }
+  if got, want := ownerName("linux", "Host", 7, short, short), "p7-"+table("linux/b007/pid:[1]/time:[2]")+"-"; got != want {
+    t.Errorf("a short stat record: the owner is named %q, want %q", got, want)
   }
 
   base := t.TempDir()
