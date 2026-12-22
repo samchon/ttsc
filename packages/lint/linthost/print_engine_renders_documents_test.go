@@ -38,7 +38,7 @@ func TestPrintEngineRendersDocuments(t *testing.T) {
     {name: "forced group", doc: forced, want: "a\nb"},
     {name: "hardline", doc: Group(Text("foo"), Hardline(), Text("bar")), want: "foo\nbar"},
     {name: "text of several lines", doc: Group(Text("a\nb"), Line(), Text("c")), want: "a\nb\nc"},
-    {name: "column behind a text of several lines", doc: Concat(Text("aaaa\nb"), pair), options: PrintOptions{PrintWidth: 8}, want: "aaaa\nbfoo bar"},
+    {name: "column behind a text of several lines", doc: Concat(Text("cc"), Text("aaaa\nb"), pair), options: PrintOptions{PrintWidth: 8}, want: "ccaaaa\nbfoo bar"},
 
     {name: "flat alternative", doc: Group(Text("a"), Line(), Text("b"), IfBreak(Text("!"), Text("~"))), want: "a b~"},
     {name: "broken alternative", doc: Group(Text("a"), Line(), Text("b"), IfBreak(Text("!"), Text("~"))), options: PrintOptions{PrintWidth: 3}, want: "a\nb!"},
@@ -47,6 +47,7 @@ func TestPrintEngineRendersDocuments(t *testing.T) {
     {name: "last option", doc: ConditionalGroup(Text("too-wide"), Text("wider-still")), options: PrintOptions{PrintWidth: 5}, want: "wider-still"},
     {name: "packed fill", doc: Fill(Text("1,"), Line(), Text("2,"), Line(), Text("3")), options: PrintOptions{PrintWidth: 5}, want: "1, 2,\n3"},
     {name: "fill over the width", doc: Fill(Text("aaaaaa,"), Line(), Text("b,"), Line(), Text("c")), options: PrintOptions{PrintWidth: 5}, want: "aaaaaa,\nb, c"},
+    {name: "flat content before a broken separator", doc: Fill(IfBreak(Text("!"), Text("~")), Line(), Text("bbbb")), options: PrintOptions{PrintWidth: 5}, want: "~\nbbbb"},
 
     {name: "indentation", doc: Indent(2, Hardline(), Text("a"), Indent(3, Hardline(), Text("b")), Hardline(), Text("c")), want: "\n  a\n     b\n  c"},
     {name: "line without indentation", doc: Indent(4, Text("a"), Literalline(), Text("b")), want: "a\nb"},
