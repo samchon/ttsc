@@ -1,0 +1,214 @@
+// Package compileserve answers one `tsc -p <config>` command again after each
+// edit of a watch, from a Program that stays loaded (samchon/ttsc#2601).
+package compileserve
+
+import (
+  "bufio"
+  "encoding/json"
+  "fmt"
+  "io"
+  "os"
+  "runtime/debug"
+  "strings"
+
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  shimvfs "github.com/microsoft/typescript-go/shim/vfs"
+  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
+)
+
+// request is one watch cycle: what changed since the cycle before.
+type request struct {
+  Invalidate bool     `json:"invalidate,omitempty"`
+  Changed    []string `json:"changed,omitempty"`
+  External   []string `json:"external,omitempty"`
+  Complete   bool     `json:"complete,omitempty"`
+}
+
+// telemetry says how the resident Program served the cycle.
+type telemetry struct {
+  PID            int  `json:"pid"`
+  ProgramLoads   int  `json:"programLoads"`
+  ProgramUpdates int  `json:"programUpdates"`
+  Reused         bool `json:"reused"`
+  ParsedFiles    int  `json:"parsedFiles"`
+  CheckedFiles   int  `json:"checkedFiles"`
+}
+
+// response has the shape every resident host answers with, so that the launcher
+// drives them through one transport.
+type response struct {
+  // Declined says that nothing was compiled or written, and that the launcher
+  // has to start the compiler for this cycle.
+  Declined     bool      `json:"declined,omitempty"`
+  Status       int       `json:"status"`
+  Stdout       string    `json:"stdout"`
+  Stderr       string    `json:"stderr"`
+  Telemetry    telemetry `json:"telemetry"`
+  ProgramFiles []string  `json:"programFiles,omitempty"`
+}
+
+// state holds the compilation and counts how it was served.
+type state struct {
+  // foreign is true when the installed compiler is not the one linked here.
+  foreign     bool
+  options     shimcompiler.ResidentCompilationOptions
+  compilation *shimcompiler.ResidentCompilation
+  loads       int
+  updates     int
+}
+
+// Run serves the command until in ends. args are the installed compiler's
+// executable, its version, the upstream commit it was built from and the
+// arguments it would be started with. The executable is not started: its
+// directory holds the default libraries.
+//
+// It reads one JSON request per line and writes one JSON answer per request.
+// Every request is declined when this program holds the compiler of another
+// commit, and so is a command it cannot answer as the compiler would. Exit
+// status 2 reports wrong arguments or a failed stream; a failed compile travels
+// in its answer.
+//
+// @evidence contracts/common.md#principled-implementation The compile runs through upstream's own command functions with the installed compiler's version and libraries; this package only carries requests and answers.
+// @evidence contracts/common.md#clear-and-simple-design Run reads what the process has, serve owns the stream and state owns the one compilation.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The commit linked here decides whether it is the installed compiler, not a version that looks alike. A panic is answered by declining, so the launcher's own compiler run reports the truth, and the state that panicked is dropped.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the arguments, the protocol, the declined command and the exit statuses.
+// @evidence contracts/portability.md#os-neutral-implementation The executable's links are resolved by the compiler's own filesystem, as the compiler does to find its libraries.
+// @evidence contracts/performance.md#efficient-algorithms Beside the compile, a cycle decodes and encodes one line.
+// @evidence contracts/performance.md#reuse-equivalent-work One compilation serves every cycle of a watch.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation and returns an answer's garbage to the system once it idles.
+func Run(args []string, in io.Reader, out io.Writer, stderr io.Writer) int {
+  if len(args) < 4 {
+    fmt.Fprintln(stderr, "ttsc compile-serve: needs the compiler's executable, version, commit and arguments")
+    return 2
+  }
+  directory, err := os.Getwd()
+  if err != nil {
+    fmt.Fprintf(stderr, "ttsc compile-serve: %v\n", err)
+    return 2
+  }
+  disk := osvfs.FS()
+  executable, ok := shimtspath.TryRootedPathFromAbsolute(args[0])
+  if !ok {
+    fmt.Fprintf(stderr, "ttsc compile-serve: %q is not an absolute path\n", args[0])
+    return 2
+  }
+  build, _ := debug.ReadBuildInfo()
+  return serve(&state{
+    foreign: !holdsCompiler(build, args[2]),
+    options: shimcompiler.ResidentCompilationOptions{
+      Args:             args[3:],
+      CurrentDirectory: directory,
+      LibraryDirectory: libraryDirectory(disk, executable),
+      Version:          args[1],
+      FS:               disk,
+      Environment:      os.LookupEnv,
+    },
+  }, in, out, stderr)
+}
+
+// compilerModule is upstream's Go module.
+const compilerModule = "github.com/microsoft/TypeScript/tsc"
+
+// commitDigits is how much of a commit a Go pseudo-version ends with.
+const commitDigits = 12
+
+// holdsCompiler reports whether build was linked with upstream's module as it is
+// at commit. Go records the module's version in every program, and upstream has
+// no release tags for it, so the version names the commit.
+func holdsCompiler(build *debug.BuildInfo, commit string) bool {
+  if build == nil {
+    return false
+  }
+  for _, module := range build.Deps {
+    if module.Path != compilerModule {
+      continue
+    }
+    digits := module.Version[strings.LastIndexByte(module.Version, '-')+1:]
+    return module.Replace == nil && len(digits) == commitDigits && strings.HasPrefix(commit, digits)
+  }
+  return false
+}
+
+// libraryDirectory is where the compiler looks for lib.*.d.ts: beside its
+// executable, after every link to it is followed.
+func libraryDirectory(disk shimvfs.FS, executable shimtspath.RootedPath) string {
+  return disk.Realpath(executable).Directory().AsString()
+}
+
+// serve runs the request loop for one command.
+func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
+  // A running release is not joined on return: exit returns the memory anyway.
+  memory := residentmemory.New(nil, residentmemory.IdlePeriod)
+  encoder := json.NewEncoder(out)
+  reader := bufio.NewReader(in)
+  for {
+    raw, readErr := reader.ReadString('\n')
+    if line := strings.TrimSpace(raw); line != "" {
+      memory.BeforeRequest()
+      if err := encoder.Encode(held.handle(line, stderr)); err != nil {
+        fmt.Fprintf(stderr, "ttsc compile-serve: write error: %v\n", err)
+        return 2
+      }
+      memory.AfterAnswer()
+    }
+    if readErr == io.EOF {
+      return 0
+    }
+    if readErr != nil {
+      fmt.Fprintf(stderr, "ttsc compile-serve: read error: %v\n", readErr)
+      return 2
+    }
+  }
+}
+
+// handle answers one request line. A line that is no request, or a compile that
+// panics, is declined and leaves nothing loaded.
+func (s *state) handle(line string, stderr io.Writer) (answer response) {
+  defer func() {
+    if recovered := recover(); recovered != nil {
+      fmt.Fprintf(stderr, "ttsc compile-serve: request panicked: %v\n", recovered)
+      s.compilation, answer = nil, response{Declined: true}
+    }
+    answer.Telemetry.PID = os.Getpid()
+    answer.Telemetry.ProgramLoads = s.loads
+    answer.Telemetry.ProgramUpdates = s.updates
+  }()
+  var asked request
+  if err := json.Unmarshal([]byte(line), &asked); err != nil {
+    fmt.Fprintf(stderr, "ttsc compile-serve: invalid request: %v\n", err)
+    s.compilation = nil
+    return response{Declined: true}
+  }
+  if s.foreign {
+    return response{Declined: true}
+  }
+  if s.compilation == nil {
+    s.compilation = shimcompiler.NewResidentCompilation(s.options)
+  }
+  result := s.compilation.Compile(shimcompiler.ResidentChange{
+    Paths:      asked.Changed,
+    External:   asked.External,
+    Complete:   asked.Complete,
+    Invalidate: asked.Invalidate,
+  })
+  if result.Declined {
+    return response{Declined: true}
+  }
+  if result.Loaded {
+    s.loads++
+  } else {
+    s.updates++
+  }
+  return response{
+    Status:       result.Status,
+    Stdout:       result.Output,
+    ProgramFiles: result.ProgramFiles,
+    Telemetry: telemetry{
+      Reused:       !result.Loaded,
+      ParsedFiles:  result.Parsed,
+      CheckedFiles: result.Checked,
+    },
+  }
+}

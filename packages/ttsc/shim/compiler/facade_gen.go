@@ -143,6 +143,10 @@ func NewProjectHosts(p0 *tsctsoptions.ParsedCommandLine) *tsccompiler.ProjectHos
   return tsccompiler.NewProjectHosts(p0)
 }
 
+func NewResidentCompilation(p0 tsccompiler.ResidentCompilationOptions) *tsccompiler.ResidentCompilation {
+  return tsccompiler.NewResidentCompilation(p0)
+}
+
 type OutputPaths = tsccompiler.OutputPaths
 
 // OutputPathsFor holds the bridge function: its signature uses a type no bridge
@@ -200,6 +204,14 @@ func ReplayAutomaticTypeDirectiveDiscovery(p0 *tsccompiler.Program, p1 tscvfs.FS
 func ReplayProgramResolutions(p0 []tsccompiler.ProgramResolutionTask, p1 tscvfs.FS) bool {
   return tsccompiler.ReplayProgramResolutions(p0, p1)
 }
+
+type ResidentChange = tsccompiler.ResidentChange
+
+type ResidentCompilation = tsccompiler.ResidentCompilation
+
+type ResidentCompilationOptions = tsccompiler.ResidentCompilationOptions
+
+type ResidentCompilationResult = tsccompiler.ResidentCompilationResult
 
 type ResidentDiagnostics = tsccompiler.ResidentDiagnostics
 

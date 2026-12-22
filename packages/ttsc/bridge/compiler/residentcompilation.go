@@ -1,0 +1,505 @@
+// gen_shims:hand-maintained
+//
+// A resident `tsc -p <config>`: the compile, report and emit of upstream's
+// command, answered from a Program that stays loaded between two edits.
+package compiler
+
+import (
+  "bytes"
+  "context"
+  "errors"
+  "io"
+  "strings"
+  "sync/atomic"
+  "time"
+  _ "unsafe"
+
+  innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
+  "github.com/microsoft/TypeScript/tsc/internal/collections"
+  innercompiler "github.com/microsoft/TypeScript/tsc/internal/compiler"
+  innercore "github.com/microsoft/TypeScript/tsc/internal/core"
+  "github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
+  "github.com/microsoft/TypeScript/tsc/internal/execute/tsc"
+  innertsoptions "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
+  "github.com/microsoft/TypeScript/tsc/internal/tspath"
+  innervfs "github.com/microsoft/TypeScript/tsc/internal/vfs"
+  "github.com/microsoft/TypeScript/tsc/internal/vfs/cachedvfs"
+)
+
+// ResidentCompilationOptions is one `tsc` command that is run again and again.
+//
+// @evidence contracts/common.md#principled-implementation The fields are what a tsc process takes from its surroundings: arguments, working directory, library directory, version, filesystem and environment.
+// @evidence contracts/common.md#clear-and-simple-design One value carries the command; nothing else about the caller reaches the compiler.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No compiler option is restated here, since the arguments alone decide them.
+// @evidence contracts/common.md#meaningful-documentation Each field says what it stands for in a tsc process.
+// @evidence contracts/portability.md#os-neutral-implementation The filesystem and environment are passed in, so a caller can state any platform's.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The type holds data.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work ResidentCompilation owns reuse.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The type acquires nothing.
+type ResidentCompilationOptions struct {
+  // Args are the arguments of tsc, `-p <config>` among them.
+  Args []string
+  // CurrentDirectory is the absolute directory tsc runs in.
+  CurrentDirectory string
+  // LibraryDirectory is the absolute directory of the compiler's lib.*.d.ts.
+  LibraryDirectory string
+  // Version is the compiler's version, which build information records. Empty
+  // keeps the version this source was built with.
+  Version string
+  // FS is the disk, without a cache. Each compile caches what it asks.
+  FS innervfs.FS
+  // Environment reads one environment variable of the tsc process.
+  Environment func(name string) (string, bool)
+}
+
+// ResidentChange names what changed since the previous compile.
+//
+// @evidence contracts/common.md#principled-implementation Only a complete list of changes proves that every other file is as it was.
+// @evidence contracts/common.md#clear-and-simple-design Four fields, one per fact a watch knows about its events.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The zero value claims nothing, so a caller that knows nothing gets a full load.
+// @evidence contracts/common.md#meaningful-documentation Each field says what it promises.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The type holds data.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The type holds data.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work ResidentCompilation owns reuse.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The type acquires nothing.
+type ResidentChange struct {
+  // Paths are the absolute paths that changed, appeared or left.
+  Paths []string
+  // External are those of Paths that somebody other than the compiler reads.
+  // One that the Program does not hold needs no load.
+  External []string
+  // Complete says that Paths misses no change.
+  Complete bool
+  // Invalidate asks for a load whatever Paths says.
+  Invalidate bool
+}
+
+// ResidentCompilationResult is the answer of one compile.
+//
+// @evidence contracts/common.md#principled-implementation Status and Output are what the tsc process would have ended with and printed.
+// @evidence contracts/common.md#clear-and-simple-design One flat record, with the counts beside the answer.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A command this host does not serve is declined instead of answered in part.
+// @evidence contracts/common.md#meaningful-documentation Each field states its meaning and when it is empty.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The type holds data.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The type holds data.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work ResidentCompilation owns reuse.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The record belongs to the caller and holds no Program.
+type ResidentCompilationResult struct {
+  // Declined says that nothing was compiled, reported or written, and that the
+  // caller has to run tsc itself.
+  Declined bool
+  // Status is tsc's exit status.
+  Status int
+  // Output is what tsc prints to its standard output.
+  Output string
+  // ProgramFiles names the Program's files in its own order.
+  ProgramFiles []string
+  // Loaded says that a Program was built instead of updated in place.
+  Loaded bool
+  // Parsed counts the files this compile parsed and Checked those it checked.
+  Parsed, Checked int
+}
+
+// ResidentCompilation answers one `tsc -p <config>` command again after each
+// edit. It holds the Program and upstream's incremental state between compiles,
+// as `tsc --watch` does, and reports and emits through the same upstream
+// functions the command itself calls. So an edit costs the files it affects.
+//
+// A compile that knows every change updates the Program in place. Any other one
+// reads the config again and builds a Program, which takes every file that
+// still reads the same from the previous one.
+//
+// The incremental state also serves a project that keeps no build information.
+// Only affected files are written then, as with `tsc --watch`: an output that
+// somebody else deleted returns with the next change of its source.
+//
+// Commands that print something other than a build, that trace, or that run
+// code of the project's packages are declined, and so is a config that cannot
+// be read. A value is not safe for concurrent use.
+//
+// @evidence contracts/common.md#principled-implementation Parsing, Program construction, incremental state, report and emit are the calls upstream's command and watch make; the host only decides whether the held Program still stands.
+// @evidence contracts/common.md#clear-and-simple-design One value owns the parsed config, the Program and its incremental state, and one method answers a cycle.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing upstream prints or writes is imitated: a command without an equal answer here is declined.
+// @evidence contracts/common.md#meaningful-documentation Native prose states what is held, both kinds of compile, the deleted output and the declined commands.
+// @evidence contracts/portability.md#os-neutral-implementation Every file operation goes through the given filesystem and path identity through its case policy.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Compile owns the processing strategy.
+// @evidence contracts/performance.md#reuse-equivalent-work Program structure, parsed files, diagnostics and emit state move from one compile to the next under upstream's own proofs.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The host holds one parsed config and one Program with its incremental state, as tsc --watch does; each compile's filesystem cache ends with it.
+type ResidentCompilation struct {
+  options ResidentCompilationOptions
+  command *innertsoptions.ParsedCommandLine
+  config  *innertsoptions.ParsedCommandLine
+  program *Program
+  state   ResidentDiagnostics
+  // broken is true after a config that could not be read. The held Program then
+  // belongs to the config before it.
+  broken bool
+  // recorded is the project's own build information as the last compile left it.
+  recorded fileStamp
+}
+
+// NewResidentCompilation returns a host that has compiled nothing yet.
+//
+// @evidence contracts/common.md#principled-implementation The version is set before any Program exists, because build information is accepted and written under it.
+// @evidence contracts/common.md#clear-and-simple-design One constructor stores the command.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is loaded ahead of a request.
+// @evidence contracts/common.md#meaningful-documentation Native prose states that no work was done.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Construction performs no native operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Construction assigns fields.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Construction shares nothing.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources ResidentCompilation states what it holds.
+func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompilation {
+  if options.Version != "" {
+    compilerVersion = options.Version
+  }
+  return &ResidentCompilation{options: options}
+}
+
+// Compile answers the command for the disk as it is now. change names what
+// moved since the previous call; the first call loads whatever it says.
+//
+// @evidence contracts/common.md#principled-implementation The held Program is updated only when every change is known and is the text of one of its sources; the report and the emit then run over upstream's incremental state.
+// @evidence contracts/common.md#clear-and-simple-design Follow or load, take the generation over, report and emit: four steps in one place.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Build information that another process wrote or deleted meanwhile replaces the held state instead of being overwritten.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
+// @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
+// @evidence contracts/performance.md#efficient-algorithms An edit of a source costs its parse, one hash and reference pass over the Program, and the check and emit of the files upstream marks; a load adds the config, every resolution and one read per file.
+// @evidence contracts/performance.md#reuse-equivalent-work Files whose text did not change are neither parsed nor checked nor written again.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked, and the cached answers of the disk are dropped on return.
+func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
+  ctx := context.Background()
+  var output bytes.Buffer
+  disk := cachedvfs.From(c.options.FS)
+  defer disk.DisableAndClearCache()
+  system := &residentSystem{
+    options: &c.options,
+    fs:      disk,
+    output:  &output,
+    started: time.Now(),
+  }
+  configs := &tsc.ExtendedConfigCache{}
+  host := &parsingHost{CompilerHost: innercompiler.NewCompilerHost(disk, system.DefaultLibraryPath(), configs, nil, nil)}
+
+  program, loaded := c.follow(ctx, change, host)
+  if program == nil {
+    if !c.configure(system, configs) {
+      return ResidentCompilationResult{Declined: true}
+    }
+    program, loaded = loadOver(ctx, c.config, c.program, host), true
+  }
+  times := &tsc.CompileTimes{ParseTime: system.SinceStart()}
+
+  if recorded := c.buildInfo(); recorded != c.recorded {
+    c.state.restore(incremental.ReadBuildInfoProgram(c.config, incremental.NewBuildInfoReader(host), host))
+    c.state.plain = true
+  }
+  c.program = program
+  compared := system.Now()
+  c.state.begin(ctx, program)
+  times.ChangesComputeTime = system.Now().Sub(compared)
+
+  locale := c.command.Locale()
+  result, _ := tsc.EmitAndReportStatistics(ctx, tsc.EmitInput{
+    Sys:                system,
+    ProgramLike:        &residentProgram{incrementalProgram: c.state.wrapper, state: &c.state},
+    Program:            program,
+    Config:             c.config,
+    ReportDiagnostic:   tsc.CreateDiagnosticReporter(system, &output, locale, c.command.CompilerOptions()),
+    ReportErrorSummary: tsc.CreateReportErrorSummary(system, locale, c.config.CompilerOptions()),
+    Writer:             &output,
+    CompileTimes:       times,
+  })
+  c.recorded = c.buildInfo()
+
+  files := program.GetSourceFiles()
+  names := make([]string, len(files))
+  for index, file := range files {
+    names[index] = file.FileName().AsString()
+  }
+  return ResidentCompilationResult{
+    Status:       int(result.Status),
+    Output:       output.String(),
+    ProgramFiles: names,
+    Loaded:       loaded,
+    Parsed:       int(host.parsed.Load()),
+    Checked:      c.state.Checked(),
+  }
+}
+
+// follow moves the held Program to change, or returns nil when only the config
+// can say what the Program is now. loaded reports that it had to be built,
+// which an edit of the imports asks for.
+func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange, host *parsingHost) (next *Program, loaded bool) {
+  if c.program == nil || c.broken || change.Invalidate || !change.Complete {
+    return nil, false
+  }
+  external := make(map[string]struct{}, len(change.External))
+  for _, path := range change.External {
+    external[path] = struct{}{}
+  }
+  var edited []*innerast.SourceFile
+  for _, path := range change.Paths {
+    name, ok := tspath.TryRootedFilePathFromAbsolute(path)
+    if !ok {
+      return nil, false
+    }
+    file := c.program.GetSourceFileByPath(c.program.PathKeyForFileName(name))
+    if file == nil {
+      if _, foreign := external[path]; foreign && !tspath.FileExtensionIs(name.AsString(), ".json") {
+        continue
+      }
+      return nil, false
+    }
+    if c.configures(file) {
+      return nil, false
+    }
+    text, ok := host.FS().ReadFile(file.FileName())
+    if !ok {
+      return nil, false
+    }
+    if text != file.Text() {
+      edited = append(edited, file)
+    }
+  }
+  next = c.program
+  for _, file := range edited {
+    parsed := host.GetSourceFile(file.ParseOptions())
+    if parsed == nil {
+      return nil, false
+    }
+    // The next Program takes this parse instead of making it again.
+    parsedHost := &parsedFileHost{CompilerHost: host, file: parsed}
+    if sameJSXImport(next.Options(), file, parsed) {
+      if reused, _, ok := next.ReuseProgram(file.PathKey(), parsedHost, nil, nil); ok {
+        next = reused
+        continue
+      }
+    }
+    // A Program built now reads every later edit of this change as well.
+    return loadOver(ctx, c.config, next, parsedHost), true
+  }
+  return next, false
+}
+
+// configures reports whether file, a member of the Program, also decides what
+// the Program is: a package.json, or a config the project was parsed from. An
+// update in place would keep what it decided.
+func (c *ResidentCompilation) configures(file *innerast.SourceFile) bool {
+  name := file.FileName()
+  if !tspath.FileExtensionIs(name.AsString(), ".json") {
+    return false
+  }
+  if strings.EqualFold(name.BaseName(), "package.json") {
+    return true
+  }
+  identity := func(path tspath.RootedFilePath) tspath.PathKey {
+    return c.program.PathKeyForFileName(tspath.RootedFilePathFromPath(c.options.FS.Realpath(path.AsPath())))
+  }
+  member, found := identity(name), false
+  visit := func(config *innertsoptions.ParsedCommandLine) {
+    if config == nil || config.ConfigFile == nil {
+      return
+    }
+    found = found || identity(config.ConfigName()) == member
+    for _, path := range config.ExtendedSourceFiles() {
+      found = found || identity(path) == member
+    }
+  }
+  visit(c.config)
+  c.program.RangeResolvedProjectReference(func(_ tspath.PathKey, config *innertsoptions.ParsedCommandLine, _ *innertsoptions.ParsedCommandLine, _ int) bool {
+    visit(config)
+    return true
+  })
+  return found
+}
+
+// configure parses the command and its config as upstream's command does. It
+// returns false for a command that is declined.
+func (c *ResidentCompilation) configure(system *residentSystem, configs *tsc.ExtendedConfigCache) bool {
+  command := innertsoptions.ParseCommandLine(c.options.Args, system.FS(), system.GetCurrentDirectory())
+  options := command.CompilerOptions()
+  if len(command.Errors) != 0 || options.Project == "" || len(command.FileNames()) != 0 || !servesOptions(options) {
+    return c.decline()
+  }
+  config := tspath.RootedFilePathFromPath(options.Project)
+  if directory := tspath.RootedDirectoryPathFromPath(options.Project); system.FS().DirectoryExists(directory) {
+    config = directory.ResolveFile("tsconfig.json")
+  }
+  // A config that cannot be read compiles nothing, so what the outputs were
+  // written from still stands, and so does the held Program.
+  c.broken = true
+  if !system.FS().FileExists(config) {
+    return false
+  }
+  var raw *collections.OrderedMap[string, any]
+  if given, ok := command.Raw.(*collections.OrderedMap[string, any]); ok {
+    raw = &collections.OrderedMap[string, any]{}
+    raw.Set("compilerOptions", given)
+  }
+  key := system.FS().CaseSensitivity().PathKey(config.AsPath())
+  parsed, fatal := innertsoptions.GetParsedCommandLineOfConfigFilePath(config, key, options, raw, innertsoptions.NewDefaultParseConfigHost(system.FS()), configs)
+  if len(fatal) != 0 {
+    return false
+  }
+  if !servesOptions(parsed.CompilerOptions()) {
+    return c.decline()
+  }
+  c.command, c.config, c.broken = command, parsed, false
+  return true
+}
+
+// decline forgets what is held. The caller's tsc writes the outputs now, and
+// the held state would not know what they were written from.
+func (c *ResidentCompilation) decline() bool {
+  *c = ResidentCompilation{options: c.options}
+  return false
+}
+
+// servesOptions reports whether a compile with options is an ordinary build
+// whose whole effect this host has.
+func servesOptions(options *innercore.CompilerOptions) bool {
+  for _, other := range []innercore.Tristate{
+    options.All,
+    options.Build,
+    options.Help,
+    options.Init,
+    options.ListFilesOnly,
+    options.RunExternalCode,
+    options.ShowConfig,
+    options.TraceResolution,
+    options.Version,
+    options.Watch,
+  } {
+    if other.IsTrue() {
+      return false
+    }
+  }
+  return options.GenerateTrace == "" && options.PprofDir == ""
+}
+
+// loadOver builds the Program of config, taking every file previous parsed that
+// still reads the same.
+func loadOver(ctx context.Context, config *innertsoptions.ParsedCommandLine, previous *Program, host innercompiler.CompilerHost) *Program {
+  lending, release := LendParsedFiles(previous, host)
+  defer release()
+  // The context is never cancelled, the only error this call reports.
+  program, _ := innercompiler.NewProgram(ctx, NewProgramOptions(config, lending, false))
+  return program
+}
+
+// sameJSXImport reports whether both parses of a JSX file name one runtime
+// module, which a pragma can change although no import did.
+func sameJSXImport(options *innercore.CompilerOptions, before, after *innerast.SourceFile) bool {
+  if before.ScriptKind != innercore.ScriptKindJSX && before.ScriptKind != innercore.ScriptKindTSX {
+    return true
+  }
+  runtime := func(file *innerast.SourceFile) string {
+    return innerast.GetJSXRuntimeImport(innerast.GetJSXImplicitImportBase(options, file), options)
+  }
+  return runtime(before) == runtime(after)
+}
+
+// fileStamp tells two states of one file apart. The zero value is no file.
+type fileStamp struct {
+  size, modified int64
+}
+
+// buildInfo stamps the build information the project keeps for itself, asking
+// the disk and not a compile's cache.
+func (c *ResidentCompilation) buildInfo() fileStamp {
+  name := c.config.GetBuildInfoFileName()
+  if name == "" {
+    return fileStamp{}
+  }
+  info := c.options.FS.Stat(name.AsPath())
+  if info == nil {
+    return fileStamp{}
+  }
+  return fileStamp{size: info.Size(), modified: info.ModTime().UnixNano()}
+}
+
+// incrementalProgram names the embedded field below. Under its own name it
+// would hide the Program method compiler.ProgramLike asks for.
+type incrementalProgram = incremental.Program
+
+// residentProgram is upstream's incremental Program with the two stages that
+// read the held state replaced by the state's own.
+type residentProgram struct {
+  *incrementalProgram
+  state *ResidentDiagnostics
+}
+
+func (p *residentProgram) GetSemanticDiagnostics(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
+  return p.state.semantic(ctx, file)
+}
+
+func (p *residentProgram) Emit(ctx context.Context, options innercompiler.EmitOptions) *innercompiler.EmitResult {
+  p.state.settleChanges(ctx)
+  return p.incrementalProgram.Emit(ctx, options)
+}
+
+// parsingHost counts the files its host parses.
+type parsingHost struct {
+  innercompiler.CompilerHost
+  parsed atomic.Int64
+}
+
+func (h *parsingHost) GetSourceFile(options innerast.SourceFileParseOptions) *innerast.SourceFile {
+  h.parsed.Add(1)
+  return h.CompilerHost.GetSourceFile(options)
+}
+
+// parsedFileHost answers one file with the parse that was already made of it.
+type parsedFileHost struct {
+  innercompiler.CompilerHost
+  file *innerast.SourceFile
+}
+
+func (h *parsedFileHost) GetSourceFile(options innerast.SourceFileParseOptions) *innerast.SourceFile {
+  if options == h.file.ParseOptions() {
+    return h.file
+  }
+  return h.CompilerHost.GetSourceFile(options)
+}
+
+// residentSystem is the tsc process a compile stands for. Its output is no
+// terminal, like that of a tsc whose output a launcher reads.
+type residentSystem struct {
+  options *ResidentCompilationOptions
+  fs      innervfs.FS
+  output  io.Writer
+  started time.Time
+}
+
+var _ tsc.System = (*residentSystem)(nil)
+
+func (s *residentSystem) Writer() io.Writer      { return s.output }
+func (s *residentSystem) ErrorWriter() io.Writer { return s.output }
+func (s *residentSystem) FS() innervfs.FS        { return s.fs }
+func (s *residentSystem) WriteOutputIsTTY() bool { return false }
+func (s *residentSystem) GetWidthOfTerminal() int {
+  return 0
+}
+func (s *residentSystem) DefaultLibraryPath() tspath.RootedDirectoryPath {
+  return tspath.RootedDirectoryPathFromAbsolute(s.options.LibraryDirectory)
+}
+func (s *residentSystem) GetCurrentDirectory() tspath.RootedDirectoryPath {
+  return tspath.RootedDirectoryPathFromAbsolute(s.options.CurrentDirectory)
+}
+func (s *residentSystem) GetEnvironmentVariable(name string) (string, bool) {
+  if s.options.Environment == nil {
+    return "", false
+  }
+  return s.options.Environment(name)
+}
+func (s *residentSystem) Spawn([]string, string, io.Writer) (io.ReadWriteCloser, error) {
+  return nil, errors.New("ttsc: a resident compile starts no process")
+}
+func (s *residentSystem) Now() time.Time            { return time.Now() }
+func (s *residentSystem) SinceStart() time.Duration { return time.Since(s.started) }
+
+// compilerVersion is the version upstream's release build sets with a linker
+// flag. Build information of another version is not read.
+//
+//go:linkname compilerVersion github.com/microsoft/TypeScript/tsc/internal/core.version
+var compilerVersion string

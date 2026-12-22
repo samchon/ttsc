@@ -2,9 +2,11 @@
 //
 // The real compiler and runner commands live in the JavaScript launchers so
 // they can resolve the consuming project's `typescript` and
-// plugin descriptors. This binary supplies version/platform metadata, and the
-// hidden `__watch` command: the native Linux and Windows directory notification
-// helper the unplugin adapter runs.
+// plugin descriptors. This binary supplies version/platform metadata and the
+// hidden commands the launchers start. `__watch` is the native Linux and Windows
+// directory notification helper, `__source-process` owns the processes that
+// build a plugin, and `__compile-serve` answers a watch's compiler runs from a
+// Program that stays loaded.
 package main
 
 import (
@@ -14,6 +16,7 @@ import (
   "runtime"
   "strings"
 
+  "github.com/samchon/ttsc/packages/ttsc/internal/compileserve"
   "github.com/samchon/ttsc/packages/ttsc/internal/sourceprocess"
   "github.com/samchon/ttsc/packages/ttsc/internal/watchhelper"
 )
@@ -59,6 +62,8 @@ func run(args []string) int {
     return watchhelper.Run(stdin, stdout, stderr)
   case "__source-process":
     return sourceprocess.Run(args[1:], stdin, stdout, stderr)
+  case "__compile-serve":
+    return compileserve.Run(args[1:], stdin, stdout, stderr)
   case "build", "check":
     fmt.Fprintf(
       stderr,

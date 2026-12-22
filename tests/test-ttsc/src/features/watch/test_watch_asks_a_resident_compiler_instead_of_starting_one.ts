@@ -1,0 +1,469 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import type { ResidentCheckProcessOptions } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessOptions";
+import type { ResidentCheckRequest } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckRequest";
+import type { ResidentCheckResult } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckResult";
+import type { ResidentCheckWatchChange } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchChange";
+import { ResidentCheckWatchSession } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchSession";
+import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
+import type { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
+import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies that a watch asks one resident host for every run of the installed
+ * compiler, and starts the compiler only where no host can stand for it.
+ *
+ * Such a project loaded its whole Program again for an edit of one line, while
+ * `tsc --watch` answers from the Program it holds (samchon/ttsc#2601). The host
+ * writes outputs from what it was told, so a change it never heard of, or a
+ * second writer it does not know, leaves a stale output.
+ *
+ * 1. Emit and check without a plugin: one host, started with the compiler's own
+ *    arguments, hears every edit. Its errors, files and emitted files are
+ *    reported as the compiler's, and a delegated change asks nothing.
+ * 2. Emit behind a check plugin: the host also hears the edits of a cycle whose
+ *    check failed.
+ * 3. Emit a workspace project without transforms: the host answers until a source
+ *    of a package with a transform joins. That package's host writes then, so
+ *    the compiler's ends, and a new one starts after the source left.
+ * 4. Select other arguments: the former host ends before the next one starts.
+ * 5. Let the host decline, or end before its first answer: the compiler runs in
+ *    that cycle and the next ones, until a reload. A host that ends later is
+ *    replaced in the next cycle, and the compiler's own state is dropped once a
+ *    host writes.
+ * 6. Select a compiler without a package or a declared commit, or list emitted
+ *    files: no host starts.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production session, plan and build policy run whole cycles over an installed package; processes, the plugin load and their answers are supplied and recorded.
+ * @evidence contracts/testing.md#independent-expectations Each start, request and compiler run follows from the authored edits and answers, and the arguments are the compiler's command line.
+ * @evidence contracts/testing.md#distinguishing-cases Emit and check, no plugin, a check plugin and a workspace, a failed check, a joined source, four ways a host cannot serve and three selections it must not.
+ * @evidence contracts/testing.md#execution-ownership One in-process unit over test-owned projects; no compiler, host or plugin build starts.
+ */
+export async function test_watch_asks_a_resident_compiler_instead_of_starting_one(): Promise<void> {
+  type Reply = Partial<ResidentCheckResult> | Error;
+  const broken =
+    "src/index.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.\n";
+  const platform = `typescript-${process.platform}-${process.arch}`;
+  const executable = process.platform === "win32" ? "tsc.exe" : "tsc";
+  const edited = 'tsc {"changed":["index.ts"]}';
+
+  const open = (
+    props: {
+      compilerOptions?: Record<string, unknown>;
+      manifest?: Record<string, unknown>;
+      plugins?: "lint";
+      workspace?: true;
+    } = {},
+  ) => {
+    const root = TestProject.physicalPath(
+      TestProject.createProject({
+        "package.json": "{}",
+        "tsconfig.json": JSON.stringify({
+          compilerOptions: {
+            outDir: "dist",
+            rootDir: ".",
+            ...props.compilerOptions,
+          },
+          include: ["src"],
+        }),
+        "src/index.ts": "export {};",
+        "src/helper.ts": "export {};",
+        "bin/custom": "",
+        "bin/lint": "",
+        "bin/engine": "",
+        "node_modules/typescript/package.json": JSON.stringify({
+          name: "typescript",
+          version: "7.1.2",
+          gitHead: "0123456789abcdef",
+          ...props.manifest,
+        }),
+        [`node_modules/@typescript/${platform}/package.json`]: "{}",
+        [`node_modules/@typescript/${platform}/lib/${executable}`]: "",
+        ...(props.workspace === true
+          ? {
+              "pnpm-workspace.yaml": "packages:\n  - packages/*\n",
+              "packages/engine/package.json": "{}",
+              "packages/engine/tsconfig.json": "{}",
+              "packages/engine/index.ts": "export {};",
+            }
+          : {}),
+      }),
+    );
+    const at = (...parts: string[]): string => path.join(root, ...parts);
+    const compiler = path.join(
+      at("node_modules", "@typescript", platform, "lib"),
+      executable,
+    );
+    const helper = at("bin", "ttsc");
+    const [index, other] = [at("src", "index.ts"), at("src", "helper.ts")];
+    const plugin = (
+      name: string,
+      stage: ITtscLoadedNativePlugin["stage"],
+      capabilities: ITtscLoadedNativePlugin["capabilities"],
+    ): ITtscLoadedNativePlugin => ({
+      binary: at("bin", name),
+      capabilities,
+      config: { transform: name },
+      kind: "linked",
+      name,
+      reportsTypeScriptDiagnostics: stage === "check",
+      source: name,
+      stage,
+    });
+    const own =
+      props.plugins === "lint"
+        ? [plugin("lint", "check", { residentCheck: true })]
+        : [];
+    const engine = plugin("engine", "transform", {
+      fileTransformProjects: true,
+      residentBuild: true,
+    });
+
+    const log: string[] = [];
+    const replies = new Map<string, Reply[]>();
+    const starts: ResidentCheckProcessOptions[] = [];
+    let program: readonly string[] = [index, other];
+    let state: string | undefined;
+    const text = (request: ResidentCheckRequest): string =>
+      JSON.stringify(request, (_key, value: unknown) =>
+        typeof value === "string" ? path.basename(value) : value,
+      );
+    const session = new ResidentCheckWatchSession(undefined, {
+      node: () => process.execPath,
+      plugins: function* ({ tsconfig, workspaceOwner }) {
+        if (workspaceOwner !== true)
+          return { nativePlugins: own } as unknown as ReturnType<
+            typeof loadProjectPlugins
+          >;
+        return {
+          descriptorReadsDeclared: true,
+          discoveryInputsComplete: true,
+          hostInputHashes: {},
+          hostInputRealpaths: {},
+          hostInputs: [],
+          project: { root: path.dirname(tsconfig!) },
+          workspace: {
+            environment: () => undefined,
+            link: () => engine.binary,
+            plugins: [engine],
+          },
+        } as unknown as ReturnType<typeof loadProjectPlugins>;
+      },
+      resident: (options) => {
+        const compiles = options.binary === helper;
+        const name = compiles ? "tsc" : path.basename(options.binary);
+        if (compiles) starts.push(options);
+        log.push(`${name} starts`);
+        let ended = false;
+        const end = (): void => {
+          if (!ended) log.push(`${name} ends`);
+          ended = true;
+        };
+        return {
+          close: async () => end(),
+          dispose: end,
+          request: async (request) => {
+            log.push(`${name} ${text(request)}`);
+            const reply = replies.get(name)?.shift() ?? {};
+            if (reply instanceof Error) throw reply;
+            return {
+              diagnostics: [],
+              programFiles: [...program],
+              status: 0,
+              stderr: "",
+              stdout: "",
+              telemetry: {
+                pid: 1,
+                programLoads: 1,
+                programUpdates: 0,
+                reused: true,
+              },
+              ...(name === "lint"
+                ? { typeScriptDiagnosticsReported: true as const }
+                : {}),
+              ...reply,
+            };
+          },
+          waitForExit: async () => {},
+        };
+      },
+      spawn: (_binary, args) => {
+        log.push(args.includes("--listFilesOnly") ? "list" : "compile");
+        const position = args.indexOf("--tsBuildInfoFile");
+        if (position !== -1) {
+          state = args[position + 1]!;
+          fs.writeFileSync(state, "{}");
+        }
+        return {
+          output: [],
+          pid: 1,
+          signal: null,
+          status: 0,
+          stderr: "",
+          stdout: program.map((file) => `${file}\n`).join(""),
+        };
+      },
+    });
+    const run = async (
+      change: ResidentCheckWatchChange,
+      options: RunBuildOptions = {},
+    ) => {
+      log.length = 0;
+      return session.run(
+        {
+          binary: compiler,
+          cwd: root,
+          emit: true,
+          env: { TTSC_BINARY: helper },
+          ...(own.length === 0
+            ? {}
+            : { plugins: own.map(({ config }) => config) }),
+          quiet: true,
+          tsconfig: at("tsconfig.json"),
+          ...options,
+        },
+        change,
+      );
+    };
+    return {
+      answer: (name: string, ...next: Reply[]) => replies.set(name, next),
+      at,
+      close: () => session.close(),
+      compiler,
+      index,
+      log,
+      other,
+      run,
+      setProgram: (files: readonly string[]) => (program = files),
+      starts,
+      state: () => state,
+      /** What one cycle asked and started, in order. */
+      steps: async (
+        change: ResidentCheckWatchChange,
+        options?: RunBuildOptions,
+      ): Promise<string[]> => {
+        await run(change, options);
+        return [...log];
+      },
+    };
+  };
+
+  // 1. No plugin: one start and one load for the whole watch.
+  for (const [emit, flags] of [
+    [
+      true,
+      [
+        "--noEmit",
+        "false",
+        "--emitDeclarationOnly",
+        "false",
+        "--noEmitOnError",
+      ],
+    ],
+    [false, ["--noEmit"]],
+  ] as const) {
+    const plain = open();
+    const { at, index, log, other } = plain;
+    try {
+      const first = await plain.run({}, { emit });
+      assert.deepEqual(log, ["tsc starts", "tsc {}"]);
+      assert.equal(first.status, 0);
+      assert.deepEqual(first.programFiles, [index, other]);
+      const { args, cwd } = plain.starts[0]!;
+      assert.equal(cwd, at());
+      assert.deepEqual(args, [
+        "__compile-serve",
+        plain.compiler,
+        "7.1.2",
+        "0123456789abcdef",
+        "-p",
+        at("tsconfig.json"),
+        ...flags,
+      ]);
+      for (const [change, asked] of [
+        [{ changed: [index] }, edited],
+        [
+          { changed: [index, other], complete: true },
+          'tsc {"changed":["helper.ts","index.ts"],"complete":true}',
+        ],
+        [
+          { external: [at("types.d.ts")], invalidate: true },
+          'tsc {"external":["types.d.ts"],"invalidate":true}',
+        ],
+      ] satisfies [ResidentCheckWatchChange, string][])
+        assert.deepEqual(await plain.steps(change, { emit }), [asked]);
+
+      plain.answer("tsc", { status: 1, stdout: broken });
+      const failed = await plain.run({ changed: [index] }, { emit });
+      assert.equal(failed.status, 1);
+      assert.equal(failed.stderr, broken);
+      assert.deepEqual(failed.programFiles, [index, other]);
+      assert.deepEqual(
+        failed.diagnostics.map(({ code, file, line }) => [code, file, line]),
+        [[2322, index, 1]],
+      );
+      assert.deepEqual(log, [edited]);
+      assert.deepEqual(await plain.steps({ changed: [index] }, { emit }), [
+        edited,
+      ]);
+      assert.deepEqual(await plain.steps({ delegated: true }, { emit }), []);
+    } finally {
+      await plain.close();
+    }
+    assert.equal(log.at(-1), "tsc ends");
+  }
+  const verbose = open();
+  try {
+    const output = verbose.at("dist", "src", "index.js");
+    verbose.answer("tsc", { stdout: `TSFILE: ${output}\n` });
+    const { emittedFiles, stdout } = await verbose.run({}, { quiet: false });
+    assert.ok(verbose.starts[0]!.args.includes("--listEmittedFiles"));
+    assert.deepEqual(emittedFiles, [output]);
+    assert.doesNotMatch(stdout, /TSFILE:/);
+  } finally {
+    await verbose.close();
+  }
+
+  // 2. A check that fails keeps no edit from the emit.
+  const linted = open({ plugins: "lint" });
+  try {
+    assert.deepEqual(await linted.steps({}), [
+      "lint starts",
+      "lint {}",
+      "tsc starts",
+      "tsc {}",
+    ]);
+    assert.deepEqual(await linted.steps({ changed: [linted.index] }), [
+      'lint {"changed":["index.ts"]}',
+      edited,
+    ]);
+    linted.answer("lint", { status: 1, stderr: "lint error\n" });
+    assert.deepEqual(await linted.steps({ changed: [linted.index] }), [
+      'lint {"changed":["index.ts"]}',
+    ]);
+    assert.deepEqual(await linted.steps({ changed: [linted.other] }), [
+      'lint {"changed":["helper.ts"]}',
+      'tsc {"changed":["helper.ts","index.ts"]}',
+    ]);
+  } finally {
+    await linted.close();
+  }
+
+  // 3. Two hosts never write the same outputs.
+  const member = open({ workspace: true });
+  try {
+    const options: RunBuildOptions = {
+      onProjectInputs: () => {},
+      onStaleWatchInputs: () => {},
+      onWatchInputs: () => {},
+    };
+    const save = async (): Promise<string[]> =>
+      (await member.steps({ changed: [member.index] }, options)).filter(
+        (step) => !step.startsWith("engine "),
+      );
+    assert.deepEqual(await member.steps({}, options), [
+      "list",
+      "tsc starts",
+      "tsc {}",
+    ]);
+    assert.deepEqual(await save(), [edited]);
+    const joined = member.at("packages", "engine", "index.ts");
+    member.setProgram([joined, member.index]);
+    assert.deepEqual(await save(), [edited, "tsc ends"]);
+    assert.ok(member.log.includes("engine starts"));
+    assert.deepEqual(await save(), []);
+    member.setProgram([member.index]);
+    assert.deepEqual(await save(), []);
+    assert.deepEqual(await save(), ["tsc starts", "tsc {}"]);
+    assert.deepEqual(await save(), [edited]);
+  } finally {
+    await member.close();
+  }
+
+  // 4. Other arguments are another command.
+  const moved = open();
+  try {
+    await moved.run({});
+    assert.deepEqual(
+      await moved.steps({ changed: [moved.index] }, { outDir: "other" }),
+      ["tsc ends", "tsc starts", "tsc {}"],
+    );
+  } finally {
+    await moved.close();
+  }
+
+  // 5. The compiler answers whatever its host does not.
+  for (const [name, reply] of [
+    ["a declined command", { declined: true, programFiles: undefined }],
+    ["a host that cannot start", new Error("pipe closed")],
+  ] satisfies [string, Reply][]) {
+    const refused = open();
+    const change = { changed: [refused.index] };
+    try {
+      refused.answer("tsc", reply);
+      const first = await refused.run({});
+      const turned = ["tsc starts", "tsc {}", "tsc ends", "compile"];
+      assert.deepEqual(refused.log, turned, name);
+      assert.deepEqual(first.programFiles, [refused.index, refused.other]);
+      assert.deepEqual(await refused.steps(change), ["compile"], name);
+      assert.ok(fs.existsSync(refused.state()!), name);
+
+      // A reload may have installed another compiler.
+      assert.deepEqual(
+        await refused.steps({ reload: true }),
+        ["tsc starts", "tsc {}"],
+        name,
+      );
+      assert.equal(fs.existsSync(refused.state()!), false, name);
+      refused.answer("tsc", new Error("pipe closed"));
+      assert.deepEqual(
+        await refused.steps(change),
+        [edited, "tsc ends", "compile"],
+        name,
+      );
+      assert.deepEqual(
+        await refused.steps(change),
+        ["tsc starts", "tsc {}"],
+        name,
+      );
+      assert.deepEqual(await refused.steps(change), [edited], name);
+    } finally {
+      await refused.close();
+    }
+  }
+
+  // 6. A host stands only for the compiler it holds and for a whole answer.
+  for (const [name, props, options] of [
+    ["no declared commit", { manifest: { gitHead: undefined } }, () => ({})],
+    [
+      "a custom compiler",
+      {},
+      (at: (...parts: string[]) => string) => ({ binary: at("bin", "custom") }),
+    ],
+    [
+      "a listing of emitted files",
+      { compilerOptions: { listEmittedFiles: true } },
+      () => ({}),
+    ],
+  ] satisfies [
+    string,
+    Parameters<typeof open>[0],
+    (at: (...parts: string[]) => string) => RunBuildOptions,
+  ][]) {
+    const alone = open(props);
+    try {
+      for (const change of [{}, { changed: [alone.index] }])
+        assert.deepEqual(
+          await alone.steps(change, options(alone.at)),
+          ["compile"],
+          name,
+        );
+      assert.deepEqual(alone.starts, [], name);
+    } finally {
+      await alone.close();
+    }
+  }
+}

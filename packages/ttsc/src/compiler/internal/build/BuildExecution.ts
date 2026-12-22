@@ -840,7 +840,20 @@ export namespace BuildExecution {
         buildOptions.skipDiagnosticsCheck !== true &&
         !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions),
     });
-    const emitted = runTsgoBuild(execution, reportedOptions, args);
+    const answer: { reply?: ResidentCompileReply } = {};
+    if (residentCompileServes(execution, reportedOptions))
+      yield reportedOptions.residentCompile!(
+        compilerCommand(execution, reportedOptions, args),
+        execution,
+      ).then((reply) => {
+        answer.reply = reply;
+      });
+    const emitted = runTsgoBuild(
+      execution,
+      reportedOptions,
+      args,
+      answer.reply,
+    );
     // A source joined that the transform plan did not know. If it belongs to
     // another package, that package's transforms write its output again. After
     // a failure, the next cycle plans over the reported files.
@@ -1487,19 +1500,7 @@ export namespace BuildExecution {
     CompilerProjectSelection.assertCurrent(execution.compilerSelection);
     const res = (options.edges?.spawn ?? spawnNative)(
       execution.tsgo.binary,
-      [
-        "-p",
-        execution.tsconfig,
-        ...TsgoArguments.createTsgoDiagnosticArgs(options),
-        ...TsgoArguments.createTsgoThreadingArgs(options),
-        ...(options.passthrough ?? []),
-        ...extraArgs,
-        ...TsgoArguments.isolatedTsgoOutputArgs(options, true),
-        ...CompilerProjectSelection.readGuard(
-          execution.compilerSelection,
-          options.passthrough,
-        ),
-      ],
+      checkArgs(execution, extraArgs, options),
       {
         cwd: execution.compilerSelection.compilerArgsCwd,
         additionalProjectRoots: [
@@ -1544,6 +1545,120 @@ export namespace BuildExecution {
       },
       execution.projectRoot,
     );
+  }
+
+  /** The arguments of one compiler run that emits nothing. */
+  function checkArgs(
+    execution: ReturnType<typeof resolveExecutionContext>,
+    extraArgs: readonly string[],
+    options: RunBuildOptions,
+  ): string[] {
+    return [
+      "-p",
+      execution.tsconfig,
+      ...TsgoArguments.createTsgoDiagnosticArgs(options),
+      ...TsgoArguments.createTsgoThreadingArgs(options),
+      ...(options.passthrough ?? []),
+      ...extraArgs,
+      ...TsgoArguments.isolatedTsgoOutputArgs(options, true),
+      ...CompilerProjectSelection.readGuard(
+        execution.compilerSelection,
+        options.passthrough,
+      ),
+    ];
+  }
+
+  /** One compiler run as a process starts it, for a host that answers it. */
+  function compilerCommand(
+    execution: ReturnType<typeof resolveExecutionContext>,
+    options: RunBuildOptions,
+    args: readonly string[],
+  ): Parameters<NonNullable<RunBuildOptions["residentCompile"]>>[0] {
+    CompilerProjectSelection.assertCurrent(execution.compilerSelection);
+    return {
+      args,
+      cwd: execution.compilerSelection.compilerArgsCwd,
+      env: compilerEnv(options.env),
+    };
+  }
+
+  /**
+   * Whether the watch's resident compiler host may answer this selection's
+   * compiler runs (samchon/ttsc#2601).
+   *
+   * Its state covers the outputs of an ordinary build. A runtime proof belongs to
+   * one process, a private output place and a printed trace too, a print request
+   * is no build, and a user's list of emitted files has to be that of a full run.
+   */
+  function residentCompileServes(
+    execution: ReturnType<typeof resolveExecutionContext>,
+    options: RunBuildOptions,
+  ): boolean {
+    if (
+      options.residentCompile === undefined ||
+      options.forceEmitProvenance === true ||
+      options.runtimeCacheDir !== undefined ||
+      options.onResolutionTrace !== undefined ||
+      options.isolateOutputsTo !== undefined ||
+      options.privateOutputDestinations !== undefined ||
+      PassthroughFlags.forwardsTerminalTsgoFlag(options)
+    )
+      return false;
+    const effective = effectiveOptions(execution, options);
+    return effective !== null && effective("listEmittedFiles") !== true;
+  }
+
+  /** A host's answer in the shape of a finished compiler process. */
+  function residentCompileResult(
+    options: RunBuildOptions,
+    reply: ResidentCompileReply,
+  ): Parameters<typeof normalizeBuildOutput>[0] {
+    const last = reply.programFiles?.at(-1);
+    if (options.lastProgramFile !== undefined && last !== undefined)
+      options.lastProgramFile.file = last;
+    return {
+      ...(reply.programFiles === undefined
+        ? {}
+        : { programFiles: reply.programFiles }),
+      status: reply.status,
+      stderr: reply.stderr,
+      stdout: reply.stdout,
+    };
+  }
+
+  /**
+   * Answer one watch cycle's no-emit check from the resident compiler host.
+   *
+   * @returns Undefined when no host serves the selection or none answered. The
+   *   caller then runs {@link runWatchTypeCheck}.
+   * @evidence contracts/common.md#principled-implementation The host gets the arguments the compiler process would get, without the flags that only serve a process: a file list to read and a private place for its state.
+   * @evidence contracts/common.md#clear-and-simple-design The session owns the host, and this operation only the command and the shape of its answer.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing answer is returned as missing, so the compiler itself reports the cycle.
+   * @evidence contracts/common.md#meaningful-documentation The result states when nothing is answered and who runs instead.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The paths are those of the selected execution and cross unchanged.
+   * @evidence contracts/performance.md#efficient-algorithms One request; the host updates its Program for the changed files.
+   * @evidence contracts/performance.md#reuse-equivalent-work The host's Program and file list stand for a new load and a listing.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The session owns the host, and the result transfers to the caller.
+   */
+  export async function residentWatchTypeCheck(
+    execution: ReturnType<typeof resolveExecutionContext>,
+    options: RunBuildOptions,
+  ): Promise<TtscBuildResult | undefined> {
+    if (!residentCompileServes(execution, options)) return undefined;
+    const reply = await options.residentCompile!(
+      compilerCommand(
+        execution,
+        options,
+        checkArgs(execution, ["--noEmit"], options),
+      ),
+      execution,
+    );
+    return reply === undefined
+      ? undefined
+      : normalizeBuildOutput(
+          residentCompileResult(options, reply),
+          execution.projectRoot,
+        );
   }
 
   /**
@@ -1860,12 +1975,14 @@ export namespace BuildExecution {
    * watch cycle's run also answers `--listFiles`, reported as the result's
    * `programFiles` and hidden unless the user's own options list files (#1865);
    * a provenance run lists its sources anyway, and reports them when the caller
-   * asked for the Program's files.
+   * asked for the Program's files. A resident host's `answered` stands for the
+   * run, and no process starts.
    */
   function runTsgoBuild(
     execution: ReturnType<typeof resolveExecutionContext>,
     options: RunBuildOptions,
     args: readonly string[],
+    answered?: ResidentCompileReply,
   ): TtscBuildResult {
     const env = compilerEnv(options.env);
     const userOptions = effectiveOptions(execution, options);
@@ -1996,17 +2113,20 @@ export namespace BuildExecution {
               : output,
         stderr: outputText(res.stderr),
       };
-      // Collect structured diagnostics now, but keep captured streams in their
-      // producer channels until listing/provenance and display handling finish.
       return {
         completedNormally: res.status !== null && res.signal === null,
-        result: {
-          ...normalizeBuildOutput(captured, execution.projectRoot),
-          stdout: captured.stdout,
-          stderr: captured.stderr,
-        },
+        result: collect(captured),
       };
     };
+    // Collect structured diagnostics now, but keep captured streams in their
+    // producer channels until listing/provenance and display handling finish.
+    const collect = (
+      captured: Parameters<typeof normalizeBuildOutput>[0],
+    ): TtscBuildResult => ({
+      ...normalizeBuildOutput(captured, execution.projectRoot),
+      stdout: captured.stdout,
+      stderr: captured.stderr,
+    });
     let seedVerificationFailed = false;
     // Only an installed compiler reads options by the grammar ttsc knows; a
     // custom executable answers for its own.
@@ -2034,7 +2154,9 @@ export namespace BuildExecution {
             },
             run,
           })
-        : run(args).result;
+        : answered !== undefined
+          ? collect(residentCompileResult(options, answered))
+          : run(args).result;
     if (
       seedVerificationFailed &&
       runtimeSeed !== undefined &&
@@ -2756,6 +2878,11 @@ export namespace BuildExecution {
     };
   }
 }
+
+/** What a resident compiler host answered in place of a process. */
+type ResidentCompileReply = NonNullable<
+  Awaited<ReturnType<NonNullable<RunBuildOptions["residentCompile"]>>>
+>;
 
 /** The report path a native host writes its Program's files to. */
 const PROGRAM_FILES_ENV = "TTSC_PROGRAM_FILES";

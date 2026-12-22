@@ -279,6 +279,25 @@ export type RunBuildOptions = TtscBuildOptions & {
   residentPlanFile?: (name: `plan-${string}.json`) => string | undefined;
 
   /**
+   * Ask the watch's resident compiler host for one run of the installed
+   * compiler (samchon/ttsc#2601). The command is that of the process the host
+   * stands for. Undefined means that no host answered and the process must run.
+   * A rejection fails the build, as with `residentBuild`. Only the watch
+   * coordinator sets this.
+   */
+  residentCompile?: (
+    command: {
+      args: readonly string[];
+      cwd: string;
+      env: NodeJS.ProcessEnv;
+    },
+    execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
+  ) => Promise<
+    | Pick<TtscBuildResult, "programFiles" | "status" | "stderr" | "stdout">
+    | undefined
+  >;
+
+  /**
    * Whether what changed since the last emit may bring in a source that the
    * given files of its Program lack. The transform plan then lists the Program
    * before it lets the upstream compiler emit, whose own report comes after its

@@ -1,0 +1,166 @@
+package compileserve
+
+import (
+  "bytes"
+  "encoding/json"
+  "errors"
+  "io"
+  "os"
+  "path/filepath"
+  "runtime/debug"
+  "strings"
+  "testing"
+
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
+)
+
+// TestServeAnswersEveryRequestLine verifies each request line gets one answer,
+// that a request the host cannot serve is declined without an effect, and that
+// the host goes on after it.
+//
+//  1. Send a build, an edit, a line that is no request and a build: the edit
+//     updates the Program, and the build after the bad line loads it again.
+//  2. Send a request to a host of another compiler and to one that panics: both
+//     decline, and only the panic is told on the error stream.
+//  3. Break the output and the input: the host ends with status two.
+//
+// @evidence contracts/testing.md#behavioral-verification The actual request loop reads lines and writes the answers this case decodes; the build's output file is read from disk.
+// @evidence contracts/testing.md#independent-expectations The protocol gives one answer per line, and the project holds one source, so the counts are zero or one.
+// @evidence contracts/testing.md#distinguishing-cases A load, an update, a bad line, a foreign compiler, a panic and both broken streams each have their own answer.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project; no process starts.
+func TestServeAnswersEveryRequestLine(t *testing.T) {
+  root := t.TempDir()
+  write := func(name, text string) string {
+    file := filepath.Join(root, name)
+    if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+      t.Fatal(err)
+    }
+    return file
+  }
+  config := write("tsconfig.json", `{"compilerOptions":{"noLib":true,"types":[],"outDir":"dist","rootDir":"."},"files":["main.ts"]}`)
+  library := "interface Array<T> {}\ninterface Boolean {}\ninterface Function {}\ninterface CallableFunction {}\ninterface NewableFunction {}\ninterface IArguments {}\ninterface Number {}\ninterface Object {}\ninterface RegExp {}\ninterface String {}\n"
+  source := write("main.ts", library+"var main = 1;\n")
+  options := shimcompiler.ResidentCompilationOptions{
+    Args:             []string{"-p", config},
+    CurrentDirectory: root,
+    LibraryDirectory: root,
+    FS:               osvfs.FS(),
+  }
+  ask := func(held *state, lines ...string) ([]response, string) {
+    t.Helper()
+    var out, stderr bytes.Buffer
+    if code := serve(held, strings.NewReader(strings.Join(lines, "\n")), &out, &stderr); code != 0 {
+      t.Fatalf("exit status %d: %s", code, stderr.String())
+    }
+    var answers []response
+    decoder := json.NewDecoder(&out)
+    for decoder.More() {
+      var answer response
+      if err := decoder.Decode(&answer); err != nil {
+        t.Fatal(err)
+      }
+      if answer.Telemetry.PID != os.Getpid() {
+        t.Fatalf("an answer without its process: %+v", answer)
+      }
+      answers = append(answers, answer)
+    }
+    return answers, stderr.String()
+  }
+
+  held := &state{options: options}
+  first, _ := ask(held, "{}", "", `{"complete":true}`)
+  if len(first) != 2 || first[0].Declined || first[0].Status != 0 || first[0].Telemetry.Reused || len(first[0].ProgramFiles) != 1 {
+    t.Fatalf("the first build: %+v", first)
+  }
+  if !first[1].Telemetry.Reused || first[1].Telemetry.ParsedFiles != 0 {
+    t.Fatalf("nothing changed: %+v", first[1])
+  }
+  write("main.ts", library+"var main = 2;\n")
+  edit, err := json.Marshal(request{Changed: []string{source}, Complete: true})
+  if err != nil {
+    t.Fatal(err)
+  }
+  next, told := ask(held, string(edit), "no request", string(edit))
+  if len(next) != 3 {
+    t.Fatalf("answers: %+v", next)
+  }
+  if !next[0].Telemetry.Reused || next[0].Telemetry.ParsedFiles != 1 || next[0].Telemetry.ProgramLoads != 1 || next[0].Telemetry.ProgramUpdates != 2 {
+    t.Errorf("the edit: %+v", next[0])
+  }
+  if !next[1].Declined || !strings.Contains(told, "invalid request") {
+    t.Errorf("the bad line: %+v %q", next[1], told)
+  }
+  if next[2].Declined || next[2].Telemetry.Reused || next[2].Telemetry.ProgramLoads != 2 {
+    t.Errorf("after the bad line: %+v", next[2])
+  }
+  if text, err := os.ReadFile(filepath.Join(root, "dist", "main.js")); err != nil || !strings.Contains(string(text), "main = 2") {
+    t.Errorf("the output: %q %v", text, err)
+  }
+
+  foreign, told := ask(&state{foreign: true, options: options}, "{}")
+  if len(foreign) != 1 || !foreign[0].Declined || told != "" {
+    t.Errorf("another compiler: %+v %q", foreign, told)
+  }
+  broken := options
+  broken.FS = nil
+  panicked, told := ask(&state{options: broken}, "{}")
+  if len(panicked) != 1 || !panicked[0].Declined || !strings.Contains(told, "request panicked") {
+    t.Errorf("a panic: %+v %q", panicked, told)
+  }
+
+  var stderr bytes.Buffer
+  if code := serve(&state{foreign: true}, strings.NewReader("{}\n"), brokenStream{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "write error") {
+    t.Errorf("a closed output: %d %q", code, stderr.String())
+  }
+  stderr.Reset()
+  if code := serve(&state{foreign: true}, brokenStream{}, io.Discard, &stderr); code != 2 || !strings.Contains(stderr.String(), "read error") {
+    t.Errorf("a broken input: %d %q", code, stderr.String())
+  }
+}
+
+// TestRunServesOnlyTheInstalledCompiler verifies the host answers for the
+// compiler whose commit it was linked with and for no other one.
+//
+//  1. Compare the module record of a build with the commit a package declares.
+//  2. Start the command with too few arguments and with a relative executable.
+//
+// @evidence contracts/testing.md#behavioral-verification The comparison and the command's own argument checks are called as Run calls them.
+// @evidence contracts/testing.md#independent-expectations Go's module reference defines the twelve digits a pseudo-version ends with.
+// @evidence contracts/testing.md#distinguishing-cases The same commit, another one, a replaced module, a release version, no module and no record.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over literal records; no process starts.
+func TestRunServesOnlyTheInstalledCompiler(t *testing.T) {
+  const commit = "715a8bf8d11b6ffac48be74167ea8caefa09e7a7"
+  record := func(modules ...*debug.Module) *debug.BuildInfo { return &debug.BuildInfo{Deps: modules} }
+  linked := &debug.Module{Path: compilerModule, Version: "v0.0.0-20261217180605-715a8bf8d11b"}
+  for _, c := range []struct {
+    name   string
+    build  *debug.BuildInfo
+    commit string
+    want   bool
+  }{
+    {"the same", record(&debug.Module{Path: "example.com/other", Version: "v1.0.0"}, linked), commit, true},
+    {"another", record(linked), "815a8bf8d11b6ffac48be74167ea8caefa09e7a7", false},
+    {"undeclared", record(linked), "", false},
+    {"replaced", record(&debug.Module{Path: linked.Path, Version: linked.Version, Replace: linked}), commit, false},
+    {"a release", record(&debug.Module{Path: compilerModule, Version: "v7.1.2"}), "v7.1.2", false},
+    {"not linked", record(), commit, false},
+    {"no record", nil, commit, false},
+  } {
+    if got := holdsCompiler(c.build, c.commit); got != c.want {
+      t.Errorf("%s: %v, want %v", c.name, got, c.want)
+    }
+  }
+  for _, args := range [][]string{{}, {"/tsc", "7.1.2", commit}, {"tsc", "7.1.2", commit, "-p"}} {
+    var out, stderr bytes.Buffer
+    if code := Run(args, strings.NewReader("{}\n"), &out, &stderr); code != 2 || out.Len() != 0 || stderr.Len() == 0 {
+      t.Errorf("%v: %d %q %q", args, code, out.String(), stderr.String())
+    }
+  }
+}
+
+// brokenStream refuses every read and write.
+type brokenStream struct{}
+
+func (brokenStream) Read([]byte) (int, error)  { return 0, errors.New("broken") }
+func (brokenStream) Write([]byte) (int, error) { return 0, errors.New("broken") }

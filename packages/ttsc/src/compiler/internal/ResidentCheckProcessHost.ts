@@ -487,6 +487,7 @@ function parseResidentCheckResult(
       : {};
   return {
     diagnostics: [],
+    ...(value.declined === true ? { declined: true as const } : {}),
     ...(value.membership === "moved" ||
     value.membership === "same" ||
     value.membership === "unknown"

@@ -10,6 +10,8 @@ import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResu
 import { ResidentCheckProcess } from "../ResidentCheckProcess";
 import { ResidentCheckProcessPool } from "../ResidentCheckProcessPool";
 import { type ResidentCheckRequest } from "../ResidentCheckRequest";
+import type { ResidentCheckResult } from "../ResidentCheckResult";
+import { resolveBinary } from "../resolveBinary";
 import { runNativeCheckWithObservations } from "../runNativeCheckWithObservations";
 import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
 import { assertSharedHostCompatibility } from "../sharedHost/assertSharedHostCompatibility";
@@ -59,6 +61,11 @@ import { withWorkspaceInputFiles } from "./withWorkspaceInputFiles";
  * resident process, also when it combines several workspace projects'
  * transforms; any other one runs its `build` once per cycle.
  *
+ * Where the installed compiler checks or emits by itself, ttsc's helper binary
+ * answers from a Program it keeps, if it holds the same compiler. An edit then
+ * starts no process and costs the files it affects (samchon/ttsc#2601).
+ * Otherwise the compiler starts once per cycle with upstream incremental state.
+ *
  * The watch launcher must serialize cycles and use reload when invocation
  * selection or startup environment changes. A session does not independently
  * compare every option/environment field before reusing its cached context.
@@ -89,6 +96,12 @@ export class ResidentCheckWatchSession {
 
   /** Resident identity of the one host that serves this session's emits. */
   private emitHostKey: string | undefined;
+
+  /** Resident identity of the host that stands for the installed compiler. */
+  private compilerHostKey: string | undefined;
+
+  /** False once a compiler host declined, or ended before its first answer. */
+  private compilerHostServes = true;
 
   /** Latest normalized dependency population, plus declared watch aliases. */
   private projectInputs: ITtscProjectInputSnapshot | undefined;
@@ -372,6 +385,18 @@ export class ResidentCheckWatchSession {
       path.dirname(execution.tsconfig),
       ...systemTempOutsideProject.invocationRoot(options.cwd ?? process.cwd()),
     ];
+    // A cycle whose checks fail asks the compiler nothing, and its host still
+    // has to hear of the changes. A host that starts later loads the disk.
+    if (this.compilerHostKey !== undefined)
+      bufferResidentCheckEntryRequests(
+        this.pendingChanges,
+        [{ entryIndex: COMPILER_HOST_ENTRY, key: this.compilerHostKey }],
+        residentCheckRequest(change, execution.projectRoot),
+      );
+    const residentCompile: RunBuildOptions["residentCompile"] = (
+      command,
+      selected,
+    ) => this.runResidentCompile(command, selected, generation);
 
     if (buildOptions.emit !== false) {
       if (execution.compilerSelection.inspectionError !== undefined) {
@@ -446,7 +471,11 @@ export class ResidentCheckWatchSession {
 
       // The upstream emit state describes outputs only its own emit wrote, so
       // a transforming emitter that rewrites them retires it.
-      if (compilers.length !== 0) this.buildInfo.discard("emit.tsbuildinfo");
+      const retireCompilerState = (): void => {
+        this.buildInfo.discard("emit.tsbuildinfo");
+        this.retireCompilerHost();
+      };
+      if (compilers.length !== 0) retireCompilerState();
       const emitBuildInfo =
         compilers.length === 0
           ? this.buildInfo.file(
@@ -462,7 +491,8 @@ export class ResidentCheckWatchSession {
             ...buildOptions,
             watchWriteIfChanged: true,
             watchBuildInfoFile: emitBuildInfo,
-            onWorkspaceEmit: () => this.buildInfo.discard("emit.tsbuildinfo"),
+            onWorkspaceEmit: retireCompilerState,
+            residentCompile,
             sourcesMayJoin: (files) =>
               this.joining.joins(
                 this.pendingChanges.get(EMIT_HOST_ENTRY),
@@ -579,8 +609,11 @@ export class ResidentCheckWatchSession {
     ) {
       result = checked;
     } else {
-      result = appendBuildOutput(
-        checked,
+      const typechecked =
+        (await BuildExecution.residentWatchTypeCheck(execution, {
+          ...buildOptions,
+          residentCompile,
+        })) ??
         BuildExecution.runWatchTypeCheck(
           execution,
           buildOptions,
@@ -589,8 +622,9 @@ export class ResidentCheckWatchSession {
             additionalProjectRoots,
             "check.tsbuildinfo",
           ),
-        ),
-      );
+        );
+      this.assertOpen(generation);
+      result = appendBuildOutput(checked, typechecked);
     }
     this.root = { checked, emitted: false, generation, result };
     // Delegated workspace projects follow the consumer's report, as in a
@@ -736,6 +770,8 @@ export class ResidentCheckWatchSession {
     this.pendingChanges.clear();
     this.joining.forget();
     this.emitHostKey = undefined;
+    this.compilerHostKey = undefined;
+    this.compilerHostServes = true;
     this.execution = undefined;
     this.binaries.clear();
     this.root = undefined;
@@ -1122,6 +1158,123 @@ export class ResidentCheckWatchSession {
   }
 
   /**
+   * Answer one run of the installed compiler from a host that keeps its Program
+   * (samchon/ttsc#2601), or return undefined when the compiler itself must run.
+   *
+   * The host is ttsc's helper binary, which holds the same compiler source. It
+   * compares the commit it was built from with the one the installed package
+   * declares, so a compiler without a package or a declared commit is not asked
+   * about. A host that declined, or that ended before its first answer, would do
+   * so again, so no other one starts before the next reset. One that ended later
+   * is replaced in the next cycle.
+   */
+  private async runResidentCompile(
+    command: Parameters<NonNullable<RunBuildOptions["residentCompile"]>>[0],
+    execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
+    generation: number,
+  ): Promise<ResidentCheckResult | undefined> {
+    const { binary, gitHead, packageJson, version } = execution.tsgo;
+    if (
+      !this.compilerHostServes ||
+      packageJson.length === 0 ||
+      gitHead === undefined
+    )
+      return undefined;
+    const key = `compile\0${JSON.stringify(command.args)}\0${command.cwd}`;
+    if (key !== this.compilerHostKey) this.retireCompilerHost();
+    let host = this.processes.get(key);
+    const first = host === undefined;
+    if (host === undefined) {
+      const helper = resolveBinary({ env: command.env });
+      if (helper === null) return undefined;
+      const options = {
+        args: ["__compile-serve", binary, version, gitHead, ...command.args],
+        binary: helper,
+        cwd: command.cwd,
+        env: command.env,
+      };
+      host =
+        this.edges?.resident?.(options) ?? new ResidentCheckProcess(options);
+      this.processes.set(key, host);
+      this.compilerHostKey = key;
+    }
+    let reply: ResidentCheckResult;
+    try {
+      reply = await host.request(
+        this.pendingChanges.has(COMPILER_HOST_ENTRY)
+          ? takeResidentCheckEntryRequest(
+              this.pendingChanges,
+              COMPILER_HOST_ENTRY,
+            )
+          : {},
+      );
+    } catch {
+      if (process.env.TTSC_WATCH_DEBUG_INPUTS)
+        process.stdout.write(
+          `[ttsc:debug] resident transport failed ${JSON.stringify({
+            entryIndex: COMPILER_HOST_ENTRY,
+          })}\n`,
+        );
+      await this.replaceFailedHost(key, host, generation);
+      this.compilerHostKey = undefined;
+      this.compilerHostServes = !first;
+      // It may have written some outputs, which no other state knows.
+      this.buildInfo.discard("emit.tsbuildinfo");
+      return undefined;
+    }
+    this.assertOpen(generation);
+    if (process.env.TTSC_WATCH_DEBUG_INPUTS)
+      process.stdout.write(
+        `[ttsc:debug] resident reply ${JSON.stringify({
+          compiler: version,
+          declined: reply.declined === true,
+          tsconfig: execution.tsconfig,
+          ...reply.telemetry,
+        })}\n`,
+      );
+    if (reply.declined === true) {
+      this.compilerHostServes = false;
+      this.retireCompilerHost();
+      return undefined;
+    }
+    this.buildInfo.discard("emit.tsbuildinfo");
+    return reply;
+  }
+
+  /** End the compiler host, whose state no longer describes the outputs. */
+  private retireCompilerHost(): void {
+    const key = this.compilerHostKey;
+    this.compilerHostKey = undefined;
+    this.pendingChanges.delete(COMPILER_HOST_ENTRY);
+    const host = key === undefined ? undefined : this.processes.get(key);
+    if (host === undefined) return;
+    this.processes.delete(key!);
+    void this.trackRetirement(host);
+  }
+
+  /** Dispose a host whose transport failed and wait until it is gone. */
+  private async replaceFailedHost(
+    key: string,
+    host: ResidentCheckProcessPool.Process,
+    generation: number,
+  ): Promise<void> {
+    host.dispose();
+    this.processes.delete(key);
+    if (this.membershipHost === host) this.membershipHost = undefined;
+    const previousRetirement = this.retirement;
+    this.retirement = Promise.allSettled([
+      previousRetirement,
+      this.trackRetirement(host),
+    ]).then((results) => {
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed?.status === "rejected") throw failed.reason;
+    });
+    void this.retirement.catch(() => {});
+    await this.retirement;
+    this.assertOpen(generation);
+  }
+
+  /**
    * Deliver one entry's request to its resident host, starting the host on
    * first use. A failed transport retires the host, waits for its actual close
    * and runs the entry's one-shot fallback for this cycle; the next cycle gets
@@ -1230,20 +1383,7 @@ export class ResidentCheckWatchSession {
           })}\n`,
         );
       }
-      resident.dispose();
-      this.processes.delete(key);
-      if (this.membershipHost === resident) this.membershipHost = undefined;
-      const previousRetirement = this.retirement;
-      this.retirement = Promise.allSettled([
-        previousRetirement,
-        this.trackRetirement(resident),
-      ]).then((results) => {
-        const failed = results.find((result) => result.status === "rejected");
-        if (failed?.status === "rejected") throw failed.reason;
-      });
-      void this.retirement.catch(() => {});
-      await this.retirement;
-      this.assertOpen(props.generation);
+      await this.replaceFailedHost(key, resident, props.generation);
       // The one-shot fallback observes the complete current filesystem, and a
       // later sidecar starts cold, so neither needs old deltas. A
       // capability-aware host may still disappear or violate framing; the
@@ -1261,6 +1401,9 @@ const TRANSFORM_HOST_ENTRY = -1;
 
 /** Pending-change slot of the emitting transform host. */
 const EMIT_HOST_ENTRY = -2;
+
+/** Pending-change slot of the host that stands for the installed compiler. */
+const COMPILER_HOST_ENTRY = -3;
 
 /** How a cycle runs its shared transform host. */
 type TransformHostPlan = {

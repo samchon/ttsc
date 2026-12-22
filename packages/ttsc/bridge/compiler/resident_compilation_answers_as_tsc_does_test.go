@@ -1,0 +1,486 @@
+package compiler
+
+import (
+  "bytes"
+  "context"
+  "fmt"
+  "io/fs"
+  "maps"
+  "math/rand/v2"
+  "path"
+  "slices"
+  "strings"
+  "sync"
+  "testing"
+  "time"
+
+  "github.com/microsoft/TypeScript/tsc/internal/execute"
+  "github.com/microsoft/TypeScript/tsc/internal/tspath"
+  innervfs "github.com/microsoft/TypeScript/tsc/internal/vfs"
+)
+
+// residentLibrary declares the global types a checker requires. The default
+// libraries would be nearly all that each of the many compiles below parses.
+const residentLibrary = `interface Array<T> { length: number; [index: number]: T }
+interface Boolean {}
+interface Function {}
+interface CallableFunction extends Function {}
+interface NewableFunction extends Function {}
+interface IArguments {}
+interface Number {}
+interface Object {}
+interface RegExp {}
+interface String {}
+`
+
+// residentSources are the files the histories edit, with the texts each can
+// hold. The first text is what the project starts with, and an empty one leaves
+// the file out.
+var residentSources = map[string][]string{
+  "src/value.ts": {
+    "export const value: number = 1;\n",
+    "export const value: number = 2;\n",
+    "export const value: string = \"a\";\n",
+    "export const value: number = ;\n",
+  },
+  "src/reader.ts": {
+    "import { value } from \"./value\";\nexport const read: number = value;\n",
+    "import { value } from \"./value\";\nimport { other } from \"./other\";\nexport const read: number = value + other;\n",
+    "export const read = 1;\n",
+  },
+  "src/other.ts": {
+    "export const other = 1;\n",
+    "// Moved.\n\nexport const other = 1;\n",
+    "export const other: number = \"other\";\n",
+  },
+  "src/barrel.ts": {
+    "export * from \"./value\";\n",
+    "export * from \"./other\";\n",
+  },
+  "src/added.ts": {
+    "",
+    "import { value } from \"./barrel\";\nexport const added: number = value;\n",
+  },
+  "src/globals.d.ts": {
+    "declare const shared: number;\n",
+    "declare const shared: string;\n",
+  },
+  "src/uses.ts": {
+    "export const uses: number = shared;\n",
+  },
+}
+
+// TestResidentCompilationAnswersAsTscDoes verifies a resident compile prints,
+// returns and writes after every edit what a new tsc process does, and parses
+// and checks only what the edit reaches (samchon/ttsc#2601).
+//
+//  1. Compile a project, then move it one step at a time: a body, a signature, a
+//     syntax error, an import, a new and a deleted file, an option, nothing.
+//  2. Before each compile copy the disk and run upstream's own command on the
+//     copy. Require one status, one output, one file list and equal files.
+//  3. For the steps in place require how many files were parsed and checked.
+//  4. Take further steps at random over the same files.
+//  5. Repeat under each kind of build: emitting, checking only, incremental,
+//     without outputs after an error, and with a coloured report.
+//
+// @evidence contracts/testing.md#behavioral-verification The actual ResidentCompilation runs whole histories on a disk it also writes to; status, text, files and counts are its own answers.
+// @evidence contracts/testing.md#independent-expectations Upstream's execute.CommandLine, the function its executable calls, is the oracle for each step. The counts are the edited files and their importers, read off the sources.
+// @evidence contracts/testing.md#distinguishing-cases In-place and structural edits, broken and repaired files, five kinds of build and a random order separate a stale result, a missed output and a load where an update would do.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory disk; no process starts.
+func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
+  type step struct {
+    name string
+    // edits holds the variant each file takes; -1 deletes the file.
+    edits map[string]int
+    // options replaces the config's own options.
+    options string
+    loaded  bool
+    // parsed and checked are not required when negative.
+    parsed, checked int
+  }
+  steps := []step{
+    {name: "nothing", parsed: 0, checked: 0},
+    {name: "body", edits: map[string]int{"src/value.ts": 1}, parsed: 1, checked: 1},
+    {name: "signature", edits: map[string]int{"src/value.ts": 2}, parsed: 1, checked: 3},
+    {name: "syntax", edits: map[string]int{"src/value.ts": 3}, parsed: 1, checked: -1},
+    {name: "repaired", edits: map[string]int{"src/value.ts": 0}, parsed: 1, checked: -1},
+    {name: "two files", edits: map[string]int{"src/value.ts": 1, "src/other.ts": 2}, parsed: 2, checked: 2},
+    {name: "import", edits: map[string]int{"src/reader.ts": 1, "src/other.ts": 0}, loaded: true, parsed: 2, checked: -1},
+    {name: "global", edits: map[string]int{"src/globals.d.ts": 1}, parsed: 1, checked: -1},
+    {name: "created", edits: map[string]int{"src/added.ts": 1}, loaded: true, parsed: 1, checked: 1},
+    {name: "deleted", edits: map[string]int{"src/added.ts": -1}, loaded: true, parsed: 0, checked: 0},
+    {name: "option", options: `"strict":false,"removeComments":true`, loaded: true, parsed: 0, checked: -1},
+  }
+  for _, c := range []struct {
+    name    string
+    args    []string
+    options string
+  }{
+    {name: "emit", args: []string{"--noEmit", "false"}, options: `"strict":true`},
+    {name: "no emit", args: []string{"--noEmit"}, options: `"strict":true`},
+    {name: "incremental", options: `"strict":true,"incremental":true`},
+    {name: "no emit on error", args: []string{"--noEmitOnError"}, options: `"strict":true`},
+    {name: "pretty", args: []string{"--pretty"}, options: `"strict":true`},
+  } {
+    t.Run(c.name, func(t *testing.T) {
+      t.Parallel()
+      project := newResidentProject(t, c.args)
+      project.configure(c.options)
+      for name, variants := range residentSources {
+        if variants[0] != "" {
+          project.disk.write("/project/"+name, variants[0])
+        }
+      }
+      first := project.compile("first", ResidentChange{})
+      if !first.Loaded || first.Parsed != len(first.ProgramFiles) {
+        t.Fatalf("the first compile loads the Program: %+v", first)
+      }
+      for _, s := range steps {
+        change := ResidentChange{Complete: true}
+        for name, variant := range s.edits {
+          change.Paths = append(change.Paths, project.edit(name, variant))
+        }
+        if s.options != "" {
+          options := s.options
+          if strings.Contains(c.options, "incremental") {
+            options += `,"incremental":true`
+          }
+          change.Paths = append(change.Paths, project.configure(options))
+        }
+        result := project.compile(s.name, change)
+        if result.Loaded != s.loaded || result.Parsed != s.parsed {
+          t.Errorf("%s: loaded=%v parsed=%d, want %v and %d", s.name, result.Loaded, result.Parsed, s.loaded, s.parsed)
+        }
+        if s.checked >= 0 && result.Checked != s.checked {
+          t.Errorf("%s: checked %d files, want %d", s.name, result.Checked, s.checked)
+        }
+      }
+      names := slices.Sorted(maps.Keys(residentSources))
+      random := rand.New(rand.NewPCG(1, uint64(len(c.name))))
+      for index := range 25 {
+        change := ResidentChange{Complete: random.IntN(5) != 0}
+        for range 1 + random.IntN(3) {
+          name := names[random.IntN(len(names))]
+          change.Paths = append(change.Paths, project.edit(name, random.IntN(len(residentSources[name])+1)-1))
+        }
+        project.compile(fmt.Sprintf("random %d", index), change)
+      }
+    })
+  }
+}
+
+// TestResidentCompilationFollowsWhatOthersWrote verifies the resident compile
+// starts over from the disk where somebody else moved what its state describes,
+// and declines what is not an ordinary build.
+//
+//  1. Delete the project's build information, and let another tsc build an edit
+//     first. After each, the resident answer and files equal a new process's.
+//  2. Edit the output of a referenced project, which the Program reads.
+//  3. Name an edited file as somebody else's input: the Program does not move.
+//  4. Give commands that print, trace or name no config. Each is declined and
+//     writes nothing, and a broken config does not end the host.
+//
+// @evidence contracts/testing.md#behavioral-verification The actual ResidentCompilation meets a disk that moved without it; its answers, files and refusals are observed.
+// @evidence contracts/testing.md#independent-expectations Upstream's execute.CommandLine on a copy of the disk is the oracle. The declined commands are those whose effect is no build.
+// @evidence contracts/testing.md#distinguishing-cases Deleted and foreign build information, a referenced output, a foreign input and each declined command differ in who moved what.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory disk; no process starts.
+func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
+  open := func(t *testing.T, args []string, options string) *residentProject {
+    project := newResidentProject(t, args)
+    project.configure(options)
+    for _, name := range []string{"src/value.ts", "src/reader.ts", "src/other.ts"} {
+      project.edit(name, 0)
+    }
+    return project
+  }
+  t.Run("build information", func(t *testing.T) {
+    project := open(t, nil, `"strict":true,"incremental":true`)
+    project.compile("first", ResidentChange{})
+    information := ""
+    for name := range project.disk.files {
+      if strings.HasSuffix(name, ".tsbuildinfo") {
+        information = name
+      }
+    }
+    if information == "" {
+      t.Fatalf("no build information in %v", slices.Sorted(maps.Keys(project.disk.files)))
+    }
+    delete(project.disk.files, information)
+    project.compile("deleted", ResidentChange{Complete: true})
+    changed := project.edit("src/value.ts", 2)
+    project.tsc(project.disk, project.options.Args)
+    project.compile("built by another", ResidentChange{Complete: true, Paths: []string{changed}})
+    project.compile("edited after it", ResidentChange{Complete: true, Paths: []string{project.edit("src/value.ts", 0)}})
+  })
+  t.Run("reference", func(t *testing.T) {
+    project := newResidentProject(t, nil)
+    project.disk.write("/upstream/tsconfig.json", `{"compilerOptions":{"composite":true,"noLib":true,"types":[],"rootDir":"src","outDir":"dist"},"include":["src"]}`)
+    project.disk.write("/upstream/src/index.ts", "export const up: number = 1;\n")
+    declaration := "/upstream/dist/index.d.ts"
+    project.disk.write(declaration, "export declare const up: number;\n")
+    project.disk.write("/project/src/index.ts", "import { up } from \"../../upstream/src/index\";\nexport const down: number = up;\n")
+    project.disk.write("/project/tsconfig.json", `{"compilerOptions":{"strict":true,"noLib":true,"types":[],"rootDir":"src","outDir":"dist"},"include":["src"],"references":[{"path":"../upstream"}]}`)
+    project.compile("first", ResidentChange{})
+    project.disk.write(declaration, "export declare const up: string;\n")
+    broken := project.compile("another type", ResidentChange{Complete: true, Paths: []string{declaration}})
+    if broken.Status == 0 {
+      t.Errorf("the referenced type did not reach the project: %+v", broken)
+    }
+  })
+  t.Run("foreign input", func(t *testing.T) {
+    project := open(t, nil, `"strict":true`)
+    project.compile("first", ResidentChange{})
+    note := "/project/note.txt"
+    project.disk.write(note, "text\n")
+    for _, c := range []struct {
+      name     string
+      external []string
+      loaded   bool
+    }{{"declared", []string{note}, false}, {"unknown", nil, true}} {
+      result := project.compile(c.name, ResidentChange{Complete: true, Paths: []string{note}, External: c.external})
+      if result.Loaded != c.loaded || result.Parsed != 0 {
+        t.Errorf("%s: loaded=%v parsed=%d", c.name, result.Loaded, result.Parsed)
+      }
+    }
+  })
+  t.Run("declined", func(t *testing.T) {
+    for _, args := range [][]string{
+      {"--showConfig"},
+      {"--listFilesOnly"},
+      {"--traceResolution"},
+      {"--generateTrace", "trace"},
+      {"--version"},
+      {"--help"},
+      {"--init"},
+      {"--watch"},
+      {"--noSuchOption"},
+      {"src/value.ts"},
+      {"-p", "missing.json"},
+    } {
+      project := open(t, args, `"strict":true`)
+      before := maps.Clone(project.disk.files)
+      result := NewResidentCompilation(project.options).Compile(ResidentChange{})
+      if !result.Declined || result.Output != "" || !maps.Equal(before, project.disk.files) {
+        t.Errorf("%v: %+v", args, result)
+      }
+    }
+    project := open(t, nil, `"strict":true`)
+    project.compile("first", ResidentChange{})
+    config := "/project/tsconfig.json"
+    text := project.disk.files[config].text
+    delete(project.disk.files, config)
+    if result := project.host.Compile(ResidentChange{Complete: true, Paths: []string{config}}); !result.Declined {
+      t.Errorf("a missing config: %+v", result)
+    }
+    project.disk.write(config, text)
+    project.compile("restored", ResidentChange{Complete: true, Paths: []string{config, project.edit("src/value.ts", 2)}})
+  })
+}
+
+// residentProject is one resident compile, and the disk it shares with nobody
+// but the test.
+type residentProject struct {
+  t       *testing.T
+  disk    *residentDisk
+  options ResidentCompilationOptions
+  host    *ResidentCompilation
+}
+
+func newResidentProject(t *testing.T, args []string) *residentProject {
+  t.Helper()
+  disk := &residentDisk{files: map[string]residentFile{}}
+  disk.write("/project/src/library.d.ts", residentLibrary)
+  options := ResidentCompilationOptions{
+    Args:             append([]string{"-p", "/project/tsconfig.json"}, args...),
+    CurrentDirectory: "/project",
+    LibraryDirectory: "/compiler",
+    FS:               disk,
+  }
+  return &residentProject{t: t, disk: disk, options: options, host: NewResidentCompilation(options)}
+}
+
+// configure writes the config and returns its path.
+func (p *residentProject) configure(options string) string {
+  const file = "/project/tsconfig.json"
+  p.disk.write(file, fmt.Sprintf(`{"compilerOptions":{"noLib":true,"types":[],"module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist","declaration":true,%s},"include":["src"]}`, options))
+  return file
+}
+
+// edit gives one source a variant, or removes it, and returns its path.
+func (p *residentProject) edit(name string, variant int) string {
+  file := "/project/" + name
+  if variant < 0 || residentSources[name][variant] == "" {
+    delete(p.disk.files, file)
+  } else {
+    p.disk.write(file, residentSources[name][variant])
+  }
+  return file
+}
+
+// tsc runs upstream's command on disk.
+func (p *residentProject) tsc(disk *residentDisk, args []string) (int, string) {
+  options := p.options
+  options.FS = disk
+  var output bytes.Buffer
+  system := &residentSystem{options: &options, fs: disk, output: &output, started: time.Now()}
+  result := execute.CommandLine(context.Background(), system, args, nil)
+  return int(result.Status), output.String()
+}
+
+// compile answers change and requires what a new process does with the disk as
+// it was before.
+func (p *residentProject) compile(name string, change ResidentChange) ResidentCompilationResult {
+  p.t.Helper()
+  copied := func() *residentDisk {
+    return &residentDisk{files: maps.Clone(p.disk.files), clock: p.disk.clock}
+  }
+  _, listing := p.tsc(copied(), append(slices.Clone(p.options.Args), "--listFilesOnly", "--pretty", "false"))
+  disk := copied()
+  status, output := p.tsc(disk, p.options.Args)
+  result := p.host.Compile(change)
+  if result.Declined || result.Status != status || result.Output != output {
+    p.t.Fatalf("%s: declined=%v status=%d output=%q\ntsc status=%d output=%q", name, result.Declined, result.Status, result.Output, status, output)
+  }
+  var listed []string
+  for line := range strings.Lines(listing) {
+    if strings.HasPrefix(line, "/") {
+      listed = append(listed, strings.TrimSpace(line))
+    }
+  }
+  if !slices.Equal(result.ProgramFiles, listed) {
+    p.t.Errorf("%s: Program files %v, tsc lists %v", name, result.ProgramFiles, listed)
+  }
+  for _, file := range slices.Sorted(maps.Keys(disk.files)) {
+    if own, ok := p.disk.files[file]; !ok || own.text != disk.files[file].text {
+      p.t.Errorf("%s: %s exists=%v\nresident=%q\ntsc=%q", name, file, ok, own.text, disk.files[file].text)
+    }
+  }
+  if len(p.disk.files) != len(disk.files) {
+    p.t.Errorf("%s: the resident compile left other files than tsc", name)
+  }
+  return result
+}
+
+// residentFile is one text with the time it was written.
+type residentFile struct {
+  text     string
+  modified time.Time
+}
+
+// residentDisk is a case-sensitive disk of text files held in memory.
+// Directories exist while a file lies below them, and each write has a time of
+// its own. The compiler reads and writes from several goroutines.
+type residentDisk struct {
+  mutex sync.RWMutex
+  files map[string]residentFile
+  clock int64
+}
+
+var _ innervfs.FS = (*residentDisk)(nil)
+
+func (d *residentDisk) find(file string) (residentFile, bool) {
+  d.mutex.RLock()
+  defer d.mutex.RUnlock()
+  found, ok := d.files[file]
+  return found, ok
+}
+
+func (d *residentDisk) write(file, text string) {
+  d.mutex.Lock()
+  defer d.mutex.Unlock()
+  d.clock++
+  d.files[file] = residentFile{text: text, modified: time.Unix(d.clock, 0)}
+}
+
+func (d *residentDisk) CaseSensitivity() tspath.CaseSensitivity { return tspath.CaseSensitive }
+
+func (d *residentDisk) FileExists(file tspath.RootedFilePath) bool {
+  _, ok := d.find(file.AsString())
+  return ok
+}
+
+func (d *residentDisk) ReadFile(file tspath.RootedFilePath) (string, bool) {
+  found, ok := d.find(file.AsString())
+  return found.text, ok
+}
+
+func (d *residentDisk) WriteFile(file tspath.RootedFilePath, text string) error {
+  d.write(file.AsString(), text)
+  return nil
+}
+
+func (d *residentDisk) AppendFile(file tspath.RootedFilePath, text string) error {
+  found, _ := d.find(file.AsString())
+  d.write(file.AsString(), found.text+text)
+  return nil
+}
+
+func (d *residentDisk) Remove(name tspath.RootedPath) error {
+  d.mutex.Lock()
+  defer d.mutex.Unlock()
+  for file := range d.files {
+    if file == name.AsString() || strings.HasPrefix(file, name.AsString()+"/") {
+      delete(d.files, file)
+    }
+  }
+  return nil
+}
+
+func (d *residentDisk) Chtimes(name tspath.RootedPath, _ time.Time, modified time.Time) error {
+  d.mutex.Lock()
+  defer d.mutex.Unlock()
+  found, ok := d.files[name.AsString()]
+  if !ok {
+    return fs.ErrNotExist
+  }
+  found.modified = modified
+  d.files[name.AsString()] = found
+  return nil
+}
+
+func (d *residentDisk) DirectoryExists(directory tspath.RootedDirectoryPath) bool {
+  entries := d.GetAccessibleEntries(directory)
+  return len(entries.Files)+len(entries.Directories) != 0
+}
+
+func (d *residentDisk) GetAccessibleEntries(directory tspath.RootedDirectoryPath) innervfs.Entries {
+  prefix := strings.TrimSuffix(directory.AsString(), "/") + "/"
+  var entries innervfs.Entries
+  d.mutex.RLock()
+  defer d.mutex.RUnlock()
+  for file := range d.files {
+    below, inside := strings.CutPrefix(file, prefix)
+    if !inside {
+      continue
+    }
+    if child, _, nested := strings.Cut(below, "/"); !nested {
+      entries.Files = append(entries.Files, below)
+    } else if !slices.Contains(entries.Directories, child) {
+      entries.Directories = append(entries.Directories, child)
+    }
+  }
+  slices.Sort(entries.Files)
+  slices.Sort(entries.Directories)
+  return entries
+}
+
+func (d *residentDisk) Stat(name tspath.RootedPath) innervfs.FileInfo {
+  if found, ok := d.find(name.AsString()); ok {
+    return residentFileInfo{residentFile: found, name: path.Base(name.AsString())}
+  }
+  return nil
+}
+
+func (d *residentDisk) Realpath(name tspath.RootedPath) tspath.RootedPath { return name }
+
+type residentFileInfo struct {
+  residentFile
+  name string
+}
+
+func (i residentFileInfo) Name() string       { return i.name }
+func (i residentFileInfo) Size() int64        { return int64(len(i.text)) }
+func (i residentFileInfo) Mode() fs.FileMode  { return 0o644 }
+func (i residentFileInfo) ModTime() time.Time { return i.modified }
+func (i residentFileInfo) IsDir() bool        { return false }
+func (i residentFileInfo) Sys() any           { return nil }
