@@ -60,6 +60,13 @@ export function test_compiler_host_is_keyed_by_its_package_and_modules(): void {
   const { overlayDirs, ...request } = requested({ cacheDir: at("cache") });
   assert.deepEqual({ ...request, env: { ...request.env } }, {
     baseDir: root,
+    // The code that composes the build is this checkout's, not the package's.
+    buildLabel: JSON.parse(
+      fs.readFileSync(
+        path.join(TestProject.WORKSPACE_ROOT, "packages/ttsc/package.json"),
+        "utf8",
+      ),
+    ).version,
     cacheDir: at("cache"),
     env: { GOFLAGS: "-mod=mod" },
     label: "compiler host",

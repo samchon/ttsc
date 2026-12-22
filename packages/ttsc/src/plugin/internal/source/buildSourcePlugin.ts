@@ -164,6 +164,13 @@ export function buildSourcePlugin(opts: {
   /** Pinned-tool manifest readers shared only by this loader request. */
   goModReaders?: Map<string, SourcePluginWorkspace.GoModReader>;
 
+  /**
+   * What names the ttsc code that composes this build, `ttscVersion` by
+   * default. A patch of the installation moves it, so the key takes it (#2707).
+   */
+  buildLabel?: string;
+
+  /** Published version of this ttsc, which its package artifacts state. */
   ttscVersion: string;
   tsgoVersion: string;
 
@@ -319,7 +326,7 @@ function buildSourcePluginAttempt(
     environmentDigests,
     environmentWitnesses: opts.environmentWitnesses,
     sourceDigests,
-    ttscVersion: opts.ttscVersion,
+    ttscVersion: opts.buildLabel ?? opts.ttscVersion,
     tsgoVersion: opts.tsgoVersion,
   });
   OwnedSynchronousProcess.checkpoint();
@@ -1398,8 +1405,8 @@ function touchCacheEntry(cacheDir: string): void {
 function canonicalPluginCacheEntry(root: string, key: string): string {
   const directory = path.join(root, key);
   fs.mkdirSync(directory, { recursive: true });
-  const stats = fs.lstatSync(directory);
-  if (!stats.isDirectory() || stats.isSymbolicLink()) {
+  // The entry itself, which is no directory when it is a link to one.
+  if (!fs.lstatSync(directory).isDirectory()) {
     throw new Error(`ttsc: unsafe plugin cache entry: ${directory}`);
   }
   const physicalDirectory = fs.realpathSync.native(directory);

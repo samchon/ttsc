@@ -5,6 +5,7 @@ import { ConfigJsonText } from "../../internal/ConfigJsonText";
 import { CompilerTarget } from "../../plugin/internal/source/CompilerTarget";
 import { SourcePluginWorkspace } from "../../plugin/internal/source/SourcePluginWorkspace";
 import { buildSourcePlugin } from "../../plugin/internal/source/buildSourcePlugin";
+import { ttscBuildLabel } from "../../plugin/internal/source/ttscBuildLabel";
 import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
 
 /**
@@ -15,8 +16,9 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * The host is the `cmd/ttsc` Go entrypoint compiled with `buildSourcePlugin`
  * with the TypeScript 7.1 bridges and public shim facades. A declared
  * `TTSC_TSGO_SOURCE` selects the project's compiler module for those bridges.
- * The cache key incorporates the ttsc package version and the full `go.mod`
- * contents as supplemental cache tokens. Actual source and selected toolchain
+ * The cache key incorporates the build label of the running ttsc, which a patch
+ * of its JavaScript moves (#2707), and the full `go.mod` contents as
+ * supplemental cache tokens. Actual source and selected toolchain
  * identity are established by the owning builder; metadata labels alone do not
  * certify every toolchain upgrade.
  *
@@ -73,6 +75,7 @@ export function buildNativeCompiler(
     pluginName: "ttsc",
     quiet: true,
     source: path.join(options.packageRoot, "cmd", "ttsc"),
+    buildLabel: ttscBuildLabel(),
     ttscVersion: readOwnPackageVersion(options.packageRoot),
     tsgoVersion: readGoModuleVersion(options.packageRoot),
   });

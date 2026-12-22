@@ -627,9 +627,12 @@ export namespace loadProjectPlugins {
     const loadedEntries = admitted.map(({ loaded }) => loaded);
     const plugins = admitted.map(({ plugin }) => plugin);
 
-    const { ttsc: ttscVersion, tsgo: tsgoVersion } = pluginBuildVersions(
-      context.projectRoot,
-    );
+    const versions = pluginBuildVersions(context.projectRoot);
+    const buildVersions = {
+      buildLabel: versions.build,
+      ttscVersion: versions.ttsc,
+      tsgoVersion: versions.tsgo,
+    };
     const sourceAliases = new Map<string, string>();
     const keepSourceAlias = (declared: string, physical: string): void => {
       const lexical = path.resolve(context.projectRoot, declared);
@@ -1116,8 +1119,7 @@ export namespace loadProjectPlugins {
         onWorkspaceFailure,
         overlayDirs: hostOverlays(utilityModule.moduleRoot),
         sourceDigests,
-        ttscVersion,
-        tsgoVersion,
+        ...buildVersions,
       });
     };
     const describe = (
@@ -1193,8 +1195,7 @@ export namespace loadProjectPlugins {
                 ? hostOverlays(record.moduleRoot)
                 : overlayDirs,
             sourceDigests,
-            ttscVersion,
-            tsgoVersion,
+            ...buildVersions,
           }),
         );
       }
@@ -1239,8 +1240,7 @@ export namespace loadProjectPlugins {
                     onWorkspaceFailure,
                     overlayDirs,
                     sourceDigests,
-                    ttscVersion,
-                    tsgoVersion,
+                    ...buildVersions,
                   });
           if (binary === undefined) {
             throw new Error(

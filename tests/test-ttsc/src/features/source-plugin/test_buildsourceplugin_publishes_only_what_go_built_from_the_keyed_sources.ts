@@ -243,6 +243,11 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
     `${observed} observations of ${witnessed} toolchain inputs`,
   );
 
+  // A patch of ttsc moves its label alone, and may compose another build.
+  assert.equal(build("cache", { buildLabel: "unit" }).binary, first.binary);
+  const patched = build("cache", { buildLabel: "unit+patched" }).binary;
+  assert.deepEqual([builds().length, patched === first.binary], [1, false]);
+
   // 2. An unfinished build publishes nothing and blocks no later one.
   const failed = "failed";
   const stopped = Object.assign(new Error("spawnSync go ETIMEDOUT"), {
