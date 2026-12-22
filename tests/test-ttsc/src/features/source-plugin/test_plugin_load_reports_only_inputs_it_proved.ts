@@ -352,9 +352,11 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
     );
     return { ...selected, observations };
   };
-  const once = (move: () => void) => (observation: number) => {
-    if (observation === 1) move();
-  };
+  const once =
+    (move: () => void, at = 1) =>
+    (observation: number) => {
+      if (observation === at) move();
+    };
   const edit = () => fs.appendFileSync(nested.tsconfig, "\n");
   assert.equal(select(() => undefined).observations, 2);
   const edited = select(once(edit));
@@ -369,15 +371,17 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
   fs.rmSync(nearer);
   const way = file("way");
   fs.symlinkSync(file("held"), way, junction);
+  // The file keeps its metadata, so only its path tells, after it was read.
   const renamed = select(
     once(() => {
       fs.renameSync(file("held"), file("elsewhere"));
       if (process.platform === "win32") fs.rmdirSync(way);
       else fs.unlinkSync(way);
       fs.symlinkSync(file("elsewhere"), way, junction);
-    }),
+    }, 2),
     way,
   );
+  assert.equal(renamed.observations, 4);
   assert.equal(
     renamed.hostInputRealpaths[path.join(way, "package.json")],
     file("elsewhere/package.json"),
