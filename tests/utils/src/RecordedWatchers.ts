@@ -123,7 +123,12 @@ export interface IRecordedWatcher {
  * @evidence contracts/performance.md#bound-retention-and-release-resources The test owns the returned array; topology close marks every acquired handle inactive and subsequent delivery respects that state.
  */
 export function recordWatchers(adapter: RecordedDirectoryAdapter): {
-  openDirectoryWatch: RecordedDirectoryAdapter;
+  /** Opens through the adapter; its native watch is already the recorded one. */
+  openDirectoryWatch: (
+    location: string,
+    recursive: boolean,
+    listener: Parameters<RecordedDirectoryAdapter>[2],
+  ) => ReturnType<RecordedDirectoryAdapter>;
   openFileWatch: typeof fs.watch;
   watchers: IRecordedWatcher[];
 } {
@@ -151,12 +156,12 @@ export function recordWatchers(adapter: RecordedDirectoryAdapter): {
     watchers.push(watcher);
     return watcher as unknown as fs.FSWatcher;
   }) as typeof fs.watch;
-  const openDirectoryWatch: RecordedDirectoryAdapter = (
-    location,
-    recursive,
-    listener,
-  ) => adapter(location, recursive, listener, openFileWatch);
-  return { openDirectoryWatch, openFileWatch, watchers };
+  return {
+    openDirectoryWatch: (location, recursive, listener) =>
+      adapter(location, recursive, listener, openFileWatch),
+    openFileWatch,
+    watchers,
+  };
 }
 
 /**
