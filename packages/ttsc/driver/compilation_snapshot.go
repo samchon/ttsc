@@ -3,6 +3,7 @@ package driver
 import (
   "encoding/base64"
   "encoding/json"
+  "errors"
   "fmt"
   "maps"
   "os"
@@ -66,46 +67,46 @@ func (i *compilationSnapshotInfo) ModTime() time.Time { return i.Modified }
 func (i *compilationSnapshotInfo) IsDir() bool        { return i.Bits.IsDir() }
 func (i *compilationSnapshotInfo) Sys() any           { return nil }
 
+// compilationSnapshotRead has no JSON method, because the encoder scans and
+// copies the result of one again (samchon/ttsc#2795). Encoding is set only in a
+// document, for a text that is not UTF-8 and that JSON cannot hold.
 type compilationSnapshotRead struct {
-  Text string `json:"text"`
-  OK   bool   `json:"ok"`
-}
-
-// compilationSnapshotReadWire keeps normal UTF-8 readable and encodes only
-// text JSON cannot represent losslessly. Decoding happens once when opening a
-// stage, not on each cached compiler read.
-type compilationSnapshotReadWire struct {
   Text     string `json:"text"`
   OK       bool   `json:"ok"`
   Encoding string `json:"encoding,omitempty"`
 }
 
-func (r compilationSnapshotRead) MarshalJSON() ([]byte, error) {
-  value := compilationSnapshotReadWire{Text: r.Text, OK: r.OK}
-  if !utf8.ValidString(value.Text) {
-    value.Text = base64.StdEncoding.EncodeToString([]byte(value.Text))
-    value.Encoding = "base64"
+// encodeSnapshotReads returns reads as a document holds them.
+func encodeSnapshotReads(reads map[string]compilationSnapshotRead) map[string]compilationSnapshotRead {
+  encoded, copied := reads, false
+  for key, read := range reads {
+    if utf8.ValidString(read.Text) {
+      continue
+    }
+    if !copied {
+      encoded, copied = maps.Clone(reads), true
+    }
+    read.Text, read.Encoding = base64.StdEncoding.EncodeToString([]byte(read.Text)), "base64"
+    encoded[key] = read
   }
-  return json.Marshal(value)
+  return encoded
 }
 
-func (r *compilationSnapshotRead) UnmarshalJSON(bytes []byte) error {
-  var value compilationSnapshotReadWire
-  if err := json.Unmarshal(bytes, &value); err != nil {
-    return err
-  }
-  switch value.Encoding {
-  case "":
-  case "base64":
-    decoded, err := base64.StdEncoding.DecodeString(value.Text)
-    if err != nil {
-      return fmt.Errorf("invalid compilation snapshot text: %w", err)
+// decodeSnapshotReads turns the reads of a document back into their texts.
+func decodeSnapshotReads(reads map[string]compilationSnapshotRead) error {
+  for key, read := range reads {
+    switch read.Encoding {
+    case "":
+    case "base64":
+      text, err := base64.StdEncoding.DecodeString(read.Text)
+      if err != nil {
+        return fmt.Errorf("invalid compilation snapshot text: %w", err)
+      }
+      reads[key] = compilationSnapshotRead{Text: string(text), OK: read.OK}
+    default:
+      return fmt.Errorf("unknown compilation snapshot text encoding %q", read.Encoding)
     }
-    value.Text = string(decoded)
-  default:
-    return fmt.Errorf("unknown compilation snapshot text encoding %q", value.Encoding)
   }
-  r.Text, r.OK = value.Text, value.OK
   return nil
 }
 
@@ -123,6 +124,9 @@ func openCompilationSnapshot(inner vfs.FS, path string) (*compilationSnapshotFS,
   }
   if data.Version != 1 || data.ID == "" || data.Reads == nil || data.Files == nil || data.Directories == nil || data.Entries == nil || data.Realpaths == nil || data.Stats == nil {
     return nil, fmt.Errorf("invalid compilation snapshot %q", path)
+  }
+  if err := decodeSnapshotReads(data.Reads); err != nil {
+    return nil, err
   }
   return &compilationSnapshotFS{
     FS:              inner,
@@ -425,12 +429,16 @@ func (s *compilationSnapshotFS) save() error {
   if !s.dirty || !s.publish {
     return nil
   }
-  bytes, err := json.Marshal(s.data)
+  document := s.data
+  document.Reads = encodeSnapshotReads(s.data.Reads)
+  staging := s.path + ".next"
+  file, err := os.OpenFile(staging, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
   if err != nil {
     return err
   }
-  staging := s.path + ".next"
-  if err := os.WriteFile(staging, bytes, 0600); err != nil {
+  // The document holds all source text, so it is written from the encoder's
+  // buffer and not from a copy of it.
+  if err := errors.Join(json.NewEncoder(file).Encode(document), file.Close()); err != nil {
     return err
   }
   if err := os.Rename(staging, s.path); err != nil {
