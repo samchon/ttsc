@@ -248,10 +248,11 @@ export namespace UnitWorkerPool {
     "../../../../config/register-unit-loader.mjs",
     import.meta.url,
   ).href;
-  const GUARD = new URL("./installUnitProcessGuard.ts", import.meta.url)
-    .href;
+  const GUARD = fileURLToPath(
+    new URL("./installUnitProcessGuard.cjs", import.meta.url),
+  );
   const ENTRY = fileURLToPath(new URL("./unitWorker.ts", import.meta.url));
-  const ARGUMENTS = ["--import", LOADER, "--import", GUARD, ENTRY];
+  const ARGUMENTS = ["--require", GUARD, "--import", LOADER, ENTRY];
   const TEMPORARY = ["TEMP", "TMP", "TMPDIR"];
 
   /** One worker process, its pipe and the log that holds its output. */

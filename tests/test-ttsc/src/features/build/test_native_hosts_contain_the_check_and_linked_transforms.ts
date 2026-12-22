@@ -24,7 +24,7 @@ import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/s
  * @evidence contracts/testing.md#execution-ownership In-process decisions without a file, a process or Go. `test_transform_async_shares_the_linked_lint_program` builds and runs the utility host, and the Go unit `TestTransformReturnsCheckOnlySourceVerbatim` proves its answer to a check alone.
  */
 export function test_native_hosts_contain_the_check_and_linked_transforms(): void {
-  const capabilities = { preservesCheckSources: true };
+  const capabilities = { preservesCheckSources: true as const };
   const check = {
     contributors: [{ name: "evidence", source: "rules" }],
     kind: "executable" as const,

@@ -51,7 +51,7 @@ export async function serveUnitCases(host: IHost): Promise<void> {
   }
 }
 
-/** Import one file and invoke each test it exports, in order. */
+/** Import one file and invoke each test it exports, in the order of names. */
 async function runFile(
   host: IHost,
   file: string,

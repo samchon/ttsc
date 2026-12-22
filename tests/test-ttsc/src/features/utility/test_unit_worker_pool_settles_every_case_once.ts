@@ -156,13 +156,13 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
   } of ends.workers) {
     assert.equal(command, process.execPath);
     assert.deepEqual(args, [
+      "--require",
+      fileURLToPath(utils("installUnitProcessGuard.cjs")),
       "--import",
       new URL(
         "../../../../../config/register-unit-loader.mjs",
         import.meta.url,
       ).href,
-      "--import",
-      utils("installUnitProcessGuard.ts").href,
       fileURLToPath(utils("unitWorker.ts")),
     ]);
     const { env, stdio, ...rest } = options;

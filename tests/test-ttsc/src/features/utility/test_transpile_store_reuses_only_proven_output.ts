@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -138,7 +139,7 @@ export async function test_transpile_store_reuses_only_proven_output(): Promise<
   const { load } = (await import(
     pathToFileURL(path.join(config, "typescript-loader.mjs")).href
   )) as { load: (url: string, context: object, next: unknown) => object };
-  const { version } = TestProject.REQUIRE_FROM_TEST(
+  const { version } = createRequire(path.join(config, "package.json"))(
     "typescript/package.json",
   ) as { version: string };
   const second = createTranspileStore({

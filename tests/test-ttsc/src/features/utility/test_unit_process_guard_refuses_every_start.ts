@@ -1,5 +1,8 @@
+import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import type childProcess from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { guardUnitProcesses } from "../../../../utils/src/internal/guardUnitProcesses";
@@ -11,13 +14,14 @@ import { guardUnitProcesses } from "../../../../utils/src/internal/guardUnitProc
  * 1. Guard a module object of its own, call each start with and without arguments,
  *    and require a refusal that names the case and the command.
  * 2. Require the refusals of the open case only, and nothing of an earlier one.
- * 3. Start a program in a worker thread through both module systems, and require
- *    the same refusal there.
+ * 3. Start a program through both module systems in a thread that evaluates its
+ *    source, which skips `--import`, in one that loads a file, and in one with
+ *    flags of its own.
  *
  * @evidence contracts/testing.md#behavioral-verification The guard replaces the functions of an object the case supplies, and the case calls them as a product would.
  * @evidence contracts/testing.md#independent-expectations Node's documentation names the seven functions; its asynchronous ones build a ChildProcess and call its spawn method with the file and argv, whose first entry is the program itself.
  * @evidence contracts/testing.md#distinguishing-cases Four entry points, options in place of arguments, a second case and a thread that inherits the guard differ. The installation in this thread proves itself before the first case.
- * @evidence contracts/testing.md#execution-ownership An in-process unit. Its one worker thread is no process and starts none.
+ * @evidence contracts/testing.md#execution-ownership An in-process unit. Its worker threads are no processes and start none.
  */
 export async function test_unit_process_guard_refuses_every_start(): Promise<void> {
   class ChildProcess {
@@ -66,8 +70,7 @@ export async function test_unit_process_guard_refuses_every_start(): Promise<voi
   assert.deepEqual(second(), ["go"]);
   assert.deepEqual(first(), commands);
 
-  const thread = new Worker(
-    `(async () => {
+  const source = `(async () => {
       const refusals = [];
       for (const owner of [require("node:child_process"), await import("node:child_process")])
         for (const start of ["exec", "execFile", "execFileSync", "execSync", "fork", "spawn", "spawnSync"])
@@ -77,15 +80,22 @@ export async function test_unit_process_guard_refuses_every_start(): Promise<voi
             refusals.push(error.message.startsWith("A unit case must not start a process"));
           }
       require("node:worker_threads").parentPort.postMessage(refusals);
-    })()`,
-    { eval: true },
-  );
-  assert.deepEqual(
-    await new Promise((resolve, reject) => {
-      thread.once("message", resolve);
-      thread.once("error", reject);
-    }),
-    Array(14).fill(true),
-  );
-  await thread.terminate();
+    })()`;
+  const file = path.join(TestProject.tmpdir("ttsc-unit-guard-"), "thread.cjs");
+  fs.writeFileSync(file, source);
+  for (const start of [
+    () => new Worker(source, { eval: true }),
+    () => new Worker(file),
+    () => new Worker(file, { execArgv: [] }),
+  ]) {
+    const thread = start();
+    assert.deepEqual(
+      await new Promise((resolve, reject) => {
+        thread.once("message", resolve);
+        thread.once("error", reject);
+      }),
+      Array(14).fill(true),
+    );
+    await thread.terminate();
+  }
 }

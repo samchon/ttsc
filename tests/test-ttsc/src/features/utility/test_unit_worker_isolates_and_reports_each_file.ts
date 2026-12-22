@@ -43,7 +43,7 @@ export const test_second = () => { host.ran.push("second"); return true; };`,
     test_throws: `export const test_throws = async () => {
   throw new Error("AUTHORED_FAILURE", { cause: new Error("AUTHORED_CAUSE") });
 };
-export const test_after_throw = () => { host.ran.push("after_throw"); };`,
+export const test_throws_then_returns = () => { host.ran.push("then_returns"); };`,
     test_swallows: `export const test_swallows = () => {
   host.start("go env");
   host.start("git");
@@ -174,7 +174,7 @@ export const test_after_throw = () => { host.ran.push("after_throw"); };`,
       ["test_import_starts failed"],
       ["test_healthy returned", "test_second returned"],
       ["test_skips skipped"],
-      ["test_throws failed", "test_after_throw returned"],
+      ["test_throws failed", "test_throws_then_returns returned"],
       ["test_swallows failed"],
       ["test_exit_code returned", "test_exit_code failed"],
       ["test_changes returned"],
@@ -184,7 +184,7 @@ export const test_after_throw = () => { host.ran.push("after_throw"); };`,
   assert.deepEqual(all.ran, [
     "healthy",
     "second",
-    "after_throw",
+    "then_returns",
     JSON.stringify([
       { KEPT: "1", CHANGED: "before", REMOVED: "1" },
       "package",
@@ -244,8 +244,8 @@ export const test_after_throw = () => { host.ran.push("after_throw"); };`,
     "7 test-import returned",
     "8 test-invocation test_throws",
     "8 test-result test_throws threw",
-    "9 test-invocation test_after_throw",
-    "9 test-result test_after_throw returned",
+    "9 test-invocation test_throws_then_returns",
+    "9 test-result test_throws_then_returns returned",
   ]);
 
   const closing = (code: string) => (): number => {
