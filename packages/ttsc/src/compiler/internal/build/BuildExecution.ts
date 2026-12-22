@@ -2057,12 +2057,11 @@ export namespace BuildExecution {
       );
       if (
         args[0] === "check" &&
-        plugin.capabilities?.checkIncrementalState === true &&
-        options.runtimeIncrementalCheckDir !== undefined
+        plugin.capabilities?.checkIncrementalState === true
       ) {
-        args.push(
-          `--check-incremental-dir=${options.runtimeIncrementalCheckDir}`,
-        );
+        const incrementalDir = options.runtimeIncrementalCheckDir?.();
+        if (incrementalDir !== undefined)
+          args.push(`--check-incremental-dir=${incrementalDir}`);
       }
       const result = runNativeCheckWithObservations(
         plugin,

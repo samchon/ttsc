@@ -287,11 +287,12 @@ export type RunBuildOptions = TtscBuildOptions & {
   resolvedProject?: ITtscParsedProjectConfig;
 
   /**
-   * Run-private directory holding persisted check-phase incremental state
-   * (`check.tsbuildinfo` and `lint-state.json`) passed to check hosts declaring
-   * `checkIncrementalState`.
+   * Open the run-private directory holding persisted check-phase incremental
+   * state (`check.tsbuildinfo` and `lint-state.json`), passed to check hosts
+   * declaring `checkIncrementalState`. The first call creates it; undefined
+   * when it cannot be created.
    */
-  runtimeIncrementalCheckDir?: string;
+  runtimeIncrementalCheckDir?: () => string | undefined;
 
   /**
    * Enable upstream `--incremental true` into

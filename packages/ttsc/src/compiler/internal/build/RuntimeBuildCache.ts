@@ -51,7 +51,7 @@ import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
  * @evidence contracts/portability.md#os-neutral-implementation Native paths, lstat, relative/join and rename own storage and containment, including Windows drive-relative rejection. Source coordinates remain unchanged; transported symlinks are refused rather than followed.
  * @evidence contracts/performance.md#efficient-algorithms Lookup hashes snapshot text, lists the identity's registered variable sets and probes one document per set, parses the found record and reads only the bundle's index. Runtime restoration copies the bundle as the run's own, verifies its bodies once and reserves each distinct output directory; ordinary SDK restoration writes each verified output. Parking and adoption are renames independent of output count. Publication scales with output bytes and entries, read eight at a time on the thread pool when deferred; relocation scans producer paths and streams.
  * @evidence contracts/performance.md#reuse-equivalent-work Equal snapshots reuse completed emits only after independent producer admission; a hit proves its inputs once, a publication brackets its build with a second proof, and an adopted parked build, proven by its adoption, is stored without a third. A restored run owns its copied bytes and rebased output ledger; an adopting run owns the moved outputs; one run at a time produces a request (RuntimeBuildAdmission) and the others wait once for its build to be stored or parked and reuse it, or build at once when it was not, publishers cannot expose partial documents, and only one adopter can take a parked build.
- * @evidence contracts/performance.md#bound-retention-and-release-resources A record and its bundle are each capped at 128 MiB, and both join the existing collected single-file cache population; a collected half makes the pair a miss. Each variable set an identity registered is one immutable file of variable names in the same population, touched by every hit it selects; collecting a set leaves its builds unreachable until a build of those values registers it again. Parked builds are discarded by the next request that cannot adopt them and otherwise age out with the collection policy. Snapshots and output buffers are invocation-owned; staging removal is attempted in finally and run owners release output. Cleanup or collector failures can retain files; helpers retain no handles or history.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources A record and its bundle are each capped at 128 MiB, and both join the existing collected single-file cache population; a collected half makes the pair a miss. Each variable set an identity registered is one immutable file of variable names in the same population, touched by every hit it selects; collecting a set leaves its builds unreachable until a build of those values registers it again. Parked builds are discarded by the next request that cannot adopt them and otherwise age out with the collection policy. Snapshots, documents held for the seed search and output buffers are invocation-owned, the documents only until the build returns; staging removal is attempted in finally and run owners release output. Cleanup or collector failures can retain files; helpers retain no handles or history.
  */
 export namespace RuntimeBuildCache {
   const FORMAT = "ttsx-runtime-build-v3";
@@ -102,13 +102,15 @@ export namespace RuntimeBuildCache {
      */
     maxBytes?: number;
     /**
-     * Told each publication decision and how many output bodies it read before
-     * it, for a caller that measures the store's work.
+     * Told each decision, how many output bodies its publication read and how
+     * many stored or parked documents the request has read, for a caller that
+     * measures the store's work.
      */
     onDecision?: (decision: {
       outcome: string;
       reason?: string;
       outputReads: number;
+      documentReads: number;
     }) => void;
     /**
      * Whether a finished build may be kept and restored. Absent, only a build
@@ -121,7 +123,8 @@ export namespace RuntimeBuildCache {
     admit: (result: TtscBuildResult, emitDir: string) => boolean;
     /** Original build operation, including its diagnostic policy. */
     build: (incremental?: {
-      checkDir?: string;
+      /** Open the run-private check state; only a build that asks creates it. */
+      checkDir?: () => string | undefined;
       incrementalEmit?: boolean;
       seedEmit?: () => RuntimeIncrementalState.EmitSeed | undefined;
       seedCheckOnly?: () => boolean;
@@ -213,6 +216,30 @@ export namespace RuntimeBuildCache {
     const maxBytes = props.maxBytes ?? MAX_BYTES;
     // Output bodies the current publication has read, for onDecision.
     let outputReads = 0;
+    // The documents this request has read, by file, under the native identity
+    // each had. The seed search after a refused lookup uses the same document
+    // and reads it again only when another publisher replaced the file.
+    const documents = new Map<string, { identity: string; value: unknown }>();
+    let documentReads = 0;
+    const readDocument = <T>(
+      file: string,
+      stat: fs.Stats,
+      parse: (text: string) => T,
+    ): T => {
+      const identity = [
+        stat.dev,
+        stat.ino,
+        stat.size,
+        stat.mtimeMs,
+        stat.ctimeMs,
+      ].join(":");
+      const held = documents.get(file);
+      if (held?.identity === identity) return held.value as T;
+      documentReads++;
+      const value = parse(fs.readFileSync(file, "utf8"));
+      documents.set(file, { identity, value });
+      return value;
+    };
     const report = (
       outcome: string,
       reason?: string,
@@ -230,7 +257,7 @@ export namespace RuntimeBuildCache {
         materialized,
         detail,
       });
-      props.onDecision?.({ outcome, reason, outputReads });
+      props.onDecision?.({ outcome, reason, outputReads, documentReads });
     };
     if (props.directory === undefined) {
       report("bypassed", "persistence-disabled");
@@ -482,14 +509,7 @@ export namespace RuntimeBuildCache {
         operation = "document-validation";
         if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maxBytes)
           throw new Error("unusable runtime cache document");
-        const text = fs.readFileSync(file, "utf8");
-        const headerEnd = text.indexOf("\n");
-        if (headerEnd === -1) throw new Error("invalid runtime cache checksum");
-        const record = JSON.parse(text.slice(0, headerEnd));
-        const payload = text.slice(headerEnd + 1);
-        if (record?.format !== FORMAT || record.hash !== digest(payload))
-          throw new Error("invalid runtime cache checksum");
-        const entry = JSON.parse(payload);
+        const { record, entry } = readDocument(file, stat, parseRecord);
         if (props.canChange !== undefined && !fs.lstatSync(bodies).isFile())
           throw new Error("aliased runtime cache outputs");
         const document = RuntimeEmitBundle.inspect(bodies);
@@ -1156,12 +1176,10 @@ export namespace RuntimeBuildCache {
           const job = (() => {
             try {
               const jobFile = path.join(parked, "job.json");
-              if (
-                props.canChange !== undefined &&
-                !fs.lstatSync(jobFile).isFile()
-              )
+              const stat = fs.lstatSync(jobFile);
+              if (props.canChange !== undefined && !stat.isFile())
                 return undefined;
-              return JSON.parse(fs.readFileSync(jobFile, "utf8"));
+              return readDocument(jobFile, stat, JSON.parse);
             } catch {
               return undefined;
             }
@@ -1309,6 +1327,8 @@ export namespace RuntimeBuildCache {
       }
       if (receiptRefused) return props.build();
       if (adopted !== undefined) {
+        // The deferred publication must not retain documents it never reads.
+        documents.clear();
         // The adopted build left the store; a run that misses it meanwhile
         // waits until it is stored or parked again rather than compiling.
         if (props.parkIn === undefined || props.defer !== undefined)
@@ -1357,6 +1377,7 @@ export namespace RuntimeBuildCache {
     }
     let handed = false;
     try {
+      admission?.compiling();
       const previousParked =
         props.canChange === undefined ||
         (props.defer === undefined && props.parkIn === undefined)
@@ -1387,7 +1408,7 @@ export namespace RuntimeBuildCache {
                 stat.size > maxBytes
               )
                 continue;
-              const job = JSON.parse(fs.readFileSync(jobFile, "utf8"));
+              const job = readDocument(jobFile, stat, JSON.parse);
               if (
                 job?.format !== PARKED_FORMAT ||
                 job[proof!.field] !== proof!.value ||
@@ -1425,14 +1446,7 @@ export namespace RuntimeBuildCache {
             const stat = fs.lstatSync(file);
             if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maxBytes)
               continue;
-            const text = fs.readFileSync(file, "utf8");
-            const headerEnd = text.indexOf("\n");
-            if (headerEnd === -1) continue;
-            const record = JSON.parse(text.slice(0, headerEnd));
-            const payload = text.slice(headerEnd + 1);
-            if (record?.format !== FORMAT || record.hash !== digest(payload))
-              continue;
-            const entry = JSON.parse(payload);
+            const { record, entry } = readDocument(file, stat, parseRecord);
             if (props.canChange !== undefined && !fs.lstatSync(bodies).isFile())
               continue;
             if (
@@ -1465,27 +1479,35 @@ export namespace RuntimeBuildCache {
       const useIncremental =
         props.incremental === true && proof!.field === "identity";
       const candidateKeys = candidates.map((entry) => entry.key);
-      const checkSession = useIncremental
-        ? RuntimeIncrementalState.prepareCheckSession({
-            directory,
-            key,
-            candidateKeys,
-            identity,
-            projectRoot: props.projectRoot ?? path.dirname(props.emitDir),
-            additionalProjectRoots: props.additionalProjectRoots,
-            canChange: props.canChange,
-          })
-        : undefined;
+      let checkSession: RuntimeIncrementalState.CheckSession | undefined;
       let seededEmit: RuntimeIncrementalState.EmitSeed | undefined;
       let result: TtscBuildResult | undefined;
       try {
         result = props.build(
           useIncremental
             ? {
-                checkDir: checkSession?.dir,
+                // Opened by the first check host that accepts it: a build
+                // without one creates no directory and copies no state.
+                checkDir: () =>
+                  (checkSession ??= RuntimeIncrementalState.prepareCheckSession(
+                    {
+                      directory,
+                      key,
+                      candidateKeys,
+                      identity,
+                      projectRoot:
+                        props.projectRoot ?? path.dirname(props.emitDir),
+                      additionalProjectRoots: props.additionalProjectRoots,
+                      runDir: props.runDir,
+                      canChange: props.canChange,
+                    },
+                  ))?.dir,
                 incrementalEmit: true,
                 seedEmit: () => {
                   seededEmit = findIncrementalEmitSeed();
+                  // Nothing reads an earlier document after this, and a
+                  // deferred publication outlives the build.
+                  documents.clear();
                   return seededEmit;
                 },
                 seedCheckOnly: () =>
@@ -1501,6 +1523,7 @@ export namespace RuntimeBuildCache {
             : undefined,
         );
       } finally {
+        documents.clear();
         const publishKey =
           result === undefined ? key : keyOf(readNames(result));
         checkSession?.persist(publishKey);
@@ -2303,6 +2326,17 @@ export namespace RuntimeBuildCache {
   /** Hash encoded input or document bytes with SHA-256. */
   function digest(text: string | Buffer): string {
     return crypto.createHash("sha256").update(text).digest("hex");
+  }
+
+  /** Verify a stored record's format and checksum, and parse it once. */
+  function parseRecord(text: string): { record: any; entry: any } {
+    const headerEnd = text.indexOf("\n");
+    if (headerEnd === -1) throw new Error("invalid runtime cache checksum");
+    const record = JSON.parse(text.slice(0, headerEnd));
+    const payload = text.slice(headerEnd + 1);
+    if (record?.format !== FORMAT || record.hash !== digest(payload))
+      throw new Error("invalid runtime cache checksum");
+    return { record, entry: JSON.parse(payload) };
   }
 
   /** Admit only a nonempty relative descendant coordinate. */

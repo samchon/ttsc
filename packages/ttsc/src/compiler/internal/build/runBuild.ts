@@ -91,7 +91,7 @@ export namespace runBuild {
         ? RuntimeBuildInputs.create(prepared.buildOptions, execution)
         : undefined;
     const build = (incremental?: {
-      checkDir?: string;
+      checkDir?: () => string | undefined;
       incrementalEmit?: boolean;
       seedEmit?: () =>
         | import("./RuntimeIncrementalState").RuntimeIncrementalState.EmitSeed
