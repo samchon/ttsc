@@ -2,6 +2,7 @@ package strip_test
 
 import (
   "path/filepath"
+  "slices"
   "testing"
 
   shared "github.com/samchon/ttsc/packages/strip/test/internal/shared"
@@ -19,9 +20,11 @@ import (
 //  1. Pin both tool variables at paths that do not exist.
 //  2. Load a `.json` and a `.js` config through the dispatcher.
 //  3. Assert both return their statement list with no spawn failure.
+//  4. Assert the script's inputs hold the module it requires and no name Node
+//     does not probe.
 //
-// @evidence contracts/testing.md#behavioral-verification The strip loader reads JSON and evaluates script config successfully while compiler and ttsx variables name nonexistent files; returned values must match the authored exports.
-// @evidence contracts/testing.md#independent-expectations The literal config data is the expectation, and nonexistent pinned TS tools make erroneous routing through ttsx fail.
+// @evidence contracts/testing.md#behavioral-verification The strip loader reads JSON and evaluates script config successfully while compiler and ttsx variables name nonexistent files; returned values must match the authored exports. The script's inputs contain the required statements.js and no .tsx candidate.
+// @evidence contracts/testing.md#independent-expectations The literal config data is the expectation, and nonexistent pinned TS tools make erroneous routing through ttsx fail. Node's CommonJS resolver tries only the extensions it has registered, and .tsx is none of them.
 // @evidence contracts/testing.md#distinguishing-cases JSON loads directly, whereas script uses actual Node import. The case tests TS-tool avoidance, not absence of Node or TypeScript source evaluation.
 // @evidence contracts/testing.md#execution-ownership This named entry mixes direct JSON parsing with a real Node script child; no native utility producer or consumer compiler executes.
 func TestJSONAndScriptConfigPathsNeverSpawnTheLauncher(t *testing.T) {
@@ -38,12 +41,22 @@ func TestJSONAndScriptConfigPathsNeverSpawnTheLauncher(t *testing.T) {
   assertStripsDebuggerOnly(t, "json", raw)
 
   scriptConfig := filepath.Join(root, "script", "strip.config.js")
-  shared.WriteFile(t, scriptConfig, "module.exports = { calls: [], statements: [\"debugger\"] };\n")
-  raw, err = stripLoadStripConfigFile(scriptConfig, root)
+  shared.WriteFile(t, scriptConfig, "module.exports = { calls: [], statements: require(\"./statements\") };\n")
+  statements := filepath.Join(filepath.Dir(scriptConfig), "statements.js")
+  shared.WriteFile(t, statements, "module.exports = [\"debugger\"];\n")
+  loaded, err := stripLoadStripConfigFileWithInputs(scriptConfig, root)
   if err != nil {
     t.Fatalf("js config load failed with an unspawnable launcher pinned: %v", err)
   }
-  assertStripsDebuggerOnly(t, "js", raw)
+  assertStripsDebuggerOnly(t, "js", loaded.value)
+  if !slices.Contains(loaded.inputs, statements) {
+    t.Errorf("inputs %v miss the required %s", loaded.inputs, statements)
+  }
+  for _, input := range loaded.inputs {
+    if filepath.Ext(input) == ".tsx" {
+      t.Errorf("%s is an input, but Node never probes it", input)
+    }
+  }
 }
 
 // assertStripsDebuggerOnly checks a loaded config carries the fixture's own

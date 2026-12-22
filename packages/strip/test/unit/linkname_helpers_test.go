@@ -7,6 +7,7 @@ package strip_test
 import (
   "context"
   "os/exec"
+  "strings"
   _ "unsafe"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -37,8 +38,17 @@ func stripParseStrip(config map[string]any) (*stripRewriter, error)
 //go:linkname stripApply github.com/samchon/ttsc/packages/strip/driver.(*stripRewriter).apply
 func stripApply(s *stripRewriter, file *shimast.SourceFile)
 
-//go:linkname stripMatchesCall github.com/samchon/ttsc/packages/strip/driver.(*stripRewriter).matchesCall
-func stripMatchesCall(s *stripRewriter, name string) bool
+// stripMatchesCall reports whether the driver removes the statement `name()`.
+func stripMatchesCall(s *stripRewriter, name string) bool {
+  factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
+  parts := strings.Split(name, ".")
+  callee := factory.NewIdentifier(parts[0])
+  for _, part := range parts[1:] {
+    callee = factory.NewPropertyAccessExpression(callee, nil, factory.NewIdentifier(part), shimast.NodeFlagsNone)
+  }
+  call := factory.NewCallExpression(callee, nil, nil, factory.NewNodeList(nil), shimast.NodeFlagsNone)
+  return stripShouldStripStatement(factory.NewExpressionStatement(call), s)
+}
 
 //go:linkname stripParseCallPattern github.com/samchon/ttsc/packages/strip/driver.parseCallPattern
 func stripParseCallPattern(text string) (stripCallPattern, error)
@@ -49,11 +59,11 @@ func stripShouldStripStatement(node *shimast.Node, strip *stripRewriter) bool
 //go:linkname stripFilterChildStatements github.com/samchon/ttsc/packages/strip/driver.filterChildStatements
 func stripFilterChildStatements(node *shimast.Node, strip *stripRewriter)
 
-//go:linkname stripCallExpressionName github.com/samchon/ttsc/packages/strip/driver.callExpressionName
-func stripCallExpressionName(expr *shimast.Node) (string, bool)
-
-//go:linkname stripDottedName github.com/samchon/ttsc/packages/strip/driver.dottedName
-func stripDottedName(expr *shimast.Node) (string, bool)
+// registeredPlugin reads one registration of this test process. The strip
+// driver is the first, because this package imports it.
+//
+//go:linkname registeredPlugin github.com/samchon/ttsc/packages/ttsc/driver.registeredPlugin
+func registeredPlugin(index int) (any, bool)
 
 //go:linkname stripStringArrayConfig github.com/samchon/ttsc/packages/strip/driver.stringArrayConfig
 func stripStringArrayConfig(config map[string]any, key string) ([]string, error)

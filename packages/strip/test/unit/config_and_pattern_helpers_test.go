@@ -19,7 +19,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Calls strip parsers, pattern/array/slice helpers and nil AST adapters to assert defaults, explicit trace options, invalid inputs and safe nil guards.
 // @evidence contracts/testing.md#independent-expectations The default policy strips console.log, assert.* and debugger statements but not console.info, which the literal default assertions check; literal exact/wildcard expectations distinguish segment matching, and the explicit trace config proves an empty statements list disables the debugger default.
 // @evidence contracts/testing.md#distinguishing-cases Owns default/explicit options, missing/nil/wrong-type/blank/non-string arrays, malformed call parts/middle wildcard, unsupported return statement, exact/wildcard matching, unequal slices and nil guards. Nonnil AST transforms stay in boundary cases.
-// @evidence contracts/testing.md#execution-ownership Unit entry TestConfigAndPatternHelpers is discovered in test/unit by `go test ./packages/strip/...`, the root `test:go` command. Runs stripParseStrip, stripParseCallPattern, matching/config helpers and nil traversal adapters in the Go process; no Program, parser session or subprocess is prepared.
+// @evidence contracts/testing.md#execution-ownership Unit entry TestConfigAndPatternHelpers is discovered in test/unit by `go test ./packages/strip/...`, the root `test:go` command. Runs stripParseStrip, stripParseCallPattern, the config helpers, the nil traversal adapters and the driver's own statement predicate over factory-built call statements in the Go process; no Program, parser session or subprocess is prepared.
 func TestConfigAndPatternHelpers(t *testing.T) {
   defaults, err := stripParseStrip(map[string]any{})
   if err != nil {
@@ -102,10 +102,4 @@ func TestConfigAndPatternHelpers(t *testing.T) {
     t.Fatal("nil statement should not strip")
   }
   stripFilterChildStatements(nil, defaults)
-  if name, ok := stripCallExpressionName(nil); ok || name != "" {
-    t.Fatalf("nil call expression mismatch: name=%q ok=%v", name, ok)
-  }
-  if name, ok := stripDottedName(nil); ok || name != "" {
-    t.Fatalf("nil dotted name mismatch: name=%q ok=%v", name, ok)
-  }
 }

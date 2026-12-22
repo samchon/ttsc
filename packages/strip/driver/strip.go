@@ -69,7 +69,10 @@ func prepareStrip(ctx driver.PluginContext) (*stripRewriter, error) {
 
 // SourceTransform projects strip's statements for the resident source printer.
 // The native visitor copies changed ancestors and shares unchanged nodes.
-// Required body positions keep an empty statement, as in ApplyProgram.
+//
+// The position being visited decides what a removal leaves, as in ApplyProgram:
+// nothing in a statement list, an empty statement in a required body. A node's
+// Parent cannot decide it, because an earlier projection's copies have none.
 func (plugin) SourceTransform(ctx driver.PluginContext) (func(*shimast.SourceFile) *shimast.SourceFile, error) {
   rewriter, err := prepareStrip(ctx)
   if err != nil {
@@ -82,13 +85,18 @@ func (plugin) SourceTransform(ctx driver.PluginContext) (func(*shimast.SourceFil
   var visitor *shimast.NodeVisitor
   visitor = shimast.NewNodeVisitor(func(node *shimast.Node) *shimast.Node {
     if shouldStripStatement(node, rewriter) {
-      if node.Parent != nil && node.Parent.CanHaveStatements() {
-        return nil
-      }
-      return emptyStatement(node)
+      return nil
     }
     return visitor.VisitEachChild(node)
-  }, shimast.NewNodeFactory(shimast.NodeFactoryHooks{}), shimast.NodeVisitorHooks{})
+  }, shimast.NewNodeFactory(shimast.NodeFactoryHooks{}), shimast.NodeVisitorHooks{
+    VisitEmbeddedStatement: func(body *shimast.Statement, v *shimast.NodeVisitor) *shimast.Statement {
+      visited := v.VisitEmbeddedStatement(body)
+      if visited == nil && body != nil {
+        return emptyStatement(body)
+      }
+      return visited
+    },
+  })
   return visitor.VisitSourceFile, nil
 }
 
@@ -300,21 +308,6 @@ func (s *stripRewriter) matchesCallExpression(expr *shimast.Node) bool {
   return false
 }
 
-// matchesCall reports whether name matches any configured call pattern.
-// All patterns share one segmentation of this call's name.
-func (s *stripRewriter) matchesCall(name string) bool {
-  if len(s.calls) == 0 {
-    return false
-  }
-  parts := strings.Split(name, ".")
-  for _, pattern := range s.calls {
-    if pattern.matchesParts(parts) {
-      return true
-    }
-  }
-  return false
-}
-
 // parseCallPattern parses a dot-separated call pattern string such as
 // "console.log" or "assert.*". A wildcard ("*") requires a dotted prefix
 // and must be the whole final segment; embedded stars and empty segments are
@@ -349,46 +342,6 @@ func (p callPattern) matchesParts(parts []string) bool {
     return equalStringSlices(parts[:len(p.parts)], p.parts)
   }
   return equalStringSlices(parts, p.parts)
-}
-
-// callExpressionName extracts the dotted callee name from a call expression
-// node, e.g. "console.log" from `console.log(...)`. Returns ("", false) when
-// expr is not a call expression or the callee is not a dotted identifier chain.
-func callExpressionName(expr *shimast.Node) (string, bool) {
-  if expr == nil || expr.Kind != shimast.KindCallExpression {
-    return "", false
-  }
-  call := expr.AsCallExpression()
-  return dottedName(call.Expression)
-}
-
-// dottedName extracts a dot-joined identifier chain from an
-// expression node. Returns ("", false) for any non-identifier, non-property-
-// access node. Segments are collected from right to left, then emitted once
-// in source order without recursively copying a growing dotted prefix.
-func dottedName(expr *shimast.Node) (string, bool) {
-  var suffix []string
-  for expr != nil && expr.Kind == shimast.KindPropertyAccessExpression {
-    prop := expr.AsPropertyAccessExpression()
-    if prop.Name() == nil {
-      return "", false
-    }
-    suffix = append(suffix, prop.Name().Text())
-    expr = prop.Expression
-  }
-  if expr == nil || expr.Kind != shimast.KindIdentifier {
-    return "", false
-  }
-  if len(suffix) == 0 {
-    return expr.Text(), true
-  }
-  var name strings.Builder
-  name.WriteString(expr.Text())
-  for i := len(suffix) - 1; i >= 0; i-- {
-    name.WriteByte('.')
-    name.WriteString(suffix[i])
-  }
-  return name.String(), true
 }
 
 // stringArrayConfig reads a string array from config[key]. Returns nil when the

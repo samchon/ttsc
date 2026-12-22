@@ -29,7 +29,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership Unit entry TestCommandStripsEmbeddedStatementForms is discovered in test/unit by `go test ./packages/strip/...`, the root `test:go` command. It dispatches through utility.RunCommandWithIO, the same entry the standalone sidecar's main delegates to, with invocation-owned buffers and a t.TempDir fixture; no producer binary or child process is built or started. The real compiler-plus-installed-package connection is owned by the strip scenes of tests/test-e2e.
 func TestCommandStripsEmbeddedStatementForms(t *testing.T) {
   root := shared.SeedProject(t, map[string]string{
-    "tsconfig.json":     `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":false},"include":["src"]}`,
+    "tsconfig.json":     `{"compilerOptions":{"target":"ES2022","lib":["ES5"],"skipLibCheck":true,"module":"commonjs","strict":false},"include":["src"]}`,
     "strip.config.json": `{"calls":["console.log","console.debug","assert.*","drop"],"statements":["debugger"]}`,
     "src/main.ts": `// @ts-nocheck
 let flag = true;
