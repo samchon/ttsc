@@ -73,7 +73,7 @@ func TestCheckIncrementalReusesUnaffectedFilesAcrossInvocations(t *testing.T) {
   })
 
   write("tsconfig.json", `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"strict":true,"noEmit":true,"target":"es2022","module":"esnext","types":[]},"include":["src"]}`)
-  write("lint.config.json", `{"rules":{"no-var":"error","@typescript-eslint/no-floating-promises":"error","test/incremental-project-counter":"error"}}`)
+  write("lint.config.json", `{"rules":{"no-var":"error","typescript/no-floating-promises":"error","test/incremental-project-counter":"error"}}`)
   write("src/model.ts", "export interface Shape { value: number; }\n")
   write("src/consumer.ts", "import type { Shape } from './model';\nimport { leaf } from './leaf';\nexport const item: Shape = { value: 1 };\nexport const leafValue = leaf();\n")
   write("src/leaf.ts", "export function leaf(): number { const x = 1; return x; }\n")
@@ -176,7 +176,7 @@ func TestCheckIncrementalReusesUnaffectedFilesAcrossInvocations(t *testing.T) {
   }
 
   // 6. Lint config change relints all 5 user files.
-  write("lint.config.json", `{"rules":{"no-var":"warn","@typescript-eslint/no-floating-promises":"error","test/incremental-project-counter":"error"}}`)
+  write("lint.config.json", `{"rules":{"no-var":"warn","typescript/no-floating-promises":"error","test/incremental-project-counter":"error"}}`)
   configEdit := run("config-edit")
   if configEdit.status != 0 || configEdit.lintedFiles != 5 {
     t.Fatalf("lint config edit expected linted=5, got status=%d linted=%d", configEdit.status, configEdit.lintedFiles)

@@ -40,11 +40,11 @@ func (r pendingGraphRule) PendingGraphInputs(*publicrule.GraphContext) []publicr
 //
 //  1. Ask for a complete set, and require a reply without the field.
 //  2. Let the rule name a relative glob, and require its absolute spelling once.
-//  3. Reject the Program, then break the source, and require an empty list.
+//  3. Reject the Program, then break the project file, and require an empty list.
 //
 // @evidence contracts/testing.md#behavioral-verification A registered publisher answers through the resident request loop over a real project.
 // @evidence contracts/testing.md#independent-expectations The authored pending inputs and the project root fix each expected list; presence is read from the raw reply, not from the decoded type.
-// @evidence contracts/testing.md#distinguishing-cases A complete set, a partial one, a rejected Program and a broken source differ in the field while the artifact and exit codes tell them apart from a failure.
+// @evidence contracts/testing.md#distinguishing-cases A complete set, a partial one, a rejected Program and a broken project file differ in the field while the artifact and exit codes tell them apart from a failure.
 // @evidence contracts/testing.md#execution-ownership The request loop runs in process over one temporary project, and the registration is removed afterwards.
 func TestLSPServeNamesPendingGraphSources(t *testing.T) {
   pending, fail := []publicrule.ProjectInput(nil), false
@@ -95,6 +95,6 @@ func TestLSPServeNamesPendingGraphSources(t *testing.T) {
   fail = true
   ask("rejected", []string{}, 0)
   fail = false
-  writeFile(t, filepath.Join(root, "src", "main.ts"), "export const = ;\n")
+  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"target":"unknown"},"include":["src"]}`)
   ask("broken", []string{}, 0)
 }
