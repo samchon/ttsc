@@ -43,15 +43,30 @@ func TestCommandFormatPublishesOverWhatItRead(t *testing.T) {
     want   string
     writes int
     edits  int
+    // work sums both files: an edited text costs two walks and one parse, a
+    // settled one a walk, and a text read again one more parse.
+    work   formatWork
     failed string
     broken bool
   }{
-    {name: "written", src: read, want: settled, writes: 1, edits: 2},
-    {name: "already settled", src: settled, want: settled},
-    {name: "saved meanwhile", src: read, saves: []string{"let b = 'y'\n"}, want: "let b = \"y\";\n", writes: 2, edits: 2},
-    {name: "saved twice", src: read, saves: []string{"b\n", "c\n"}, want: "c;\n", writes: 3, edits: 1},
-    {name: "saved settled", src: read, saves: []string{"b;\n"}, want: "b;\n", writes: 1},
-    {name: "saved with a syntax error", src: read, saves: []string{"let = = 'y'\n"}, want: "let = = 'y'\n", writes: 1, broken: true},
+    {name: "written", src: read, want: settled, writes: 1, edits: 2, work: formatWork{Walks: 4, Parsed: 2, Written: 2}},
+    {name: "already settled", src: settled, want: settled, work: formatWork{Walks: 3, Parsed: 1, Written: 1}},
+    {
+      name: "saved meanwhile", src: read, saves: []string{"let b = 'y'\n"}, want: "let b = \"y\";\n",
+      writes: 2, edits: 2, work: formatWork{Walks: 6, Parsed: 4, Written: 2},
+    },
+    {
+      name: "saved twice", src: read, saves: []string{"b\n", "c\n"}, want: "c;\n",
+      writes: 3, edits: 1, work: formatWork{Walks: 8, Parsed: 6, Written: 2},
+    },
+    {
+      name: "saved settled", src: read, saves: []string{"b;\n"}, want: "b;\n",
+      writes: 1, work: formatWork{Walks: 5, Parsed: 3, Written: 1},
+    },
+    {
+      name: "saved with a syntax error", src: read, saves: []string{"let = = 'y'\n"}, want: "let = = 'y'\n",
+      writes: 1, work: formatWork{Walks: 4, Parsed: 3, Written: 1}, broken: true,
+    },
     {name: "removed meanwhile", src: read, gone: true, writes: 1, failed: "cannot read"},
     {name: "refused", src: read, refuse: refused, want: read, writes: 1, failed: "refused"},
     {
@@ -88,7 +103,7 @@ func TestCommandFormatPublishesOverWhatItRead(t *testing.T) {
           return text, ok
         },
       }
-      outcome, _ := formatter.publish(store, []formattedSource{
+      outcome, work := formatter.publish(store, []formattedSource{
         formatter.format(parseSourceText(t, "/project/main.ts", c.src)),
         formatter.format(parseSourceText(t, "/project/next.ts", read)),
       })
@@ -108,6 +123,9 @@ func TestCommandFormatPublishesOverWhatItRead(t *testing.T) {
           t.Errorf("the file behind the failure became %q", stored["next.ts"])
         }
         return
+      }
+      if work != c.work {
+        t.Errorf("work %+v, want %+v", work, c.work)
       }
       wantCode, wantOut := 0, fmt.Sprintf("@ttsc/lint: formatted=%d edits\n", c.edits+2)
       if c.broken {

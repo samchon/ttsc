@@ -65,4 +65,12 @@ func TestFormatCommandResolverReusesConfiguredRuleNames(t *testing.T) {
   }); work > 1 {
     t.Fatalf("a later pass resolved the file again with %v allocations", work)
   }
+  // Another engine of the same cycle keeps its own policy for the file.
+  other := newConfiguredFormatCommandResolver(&ConfigStore{entries: []ConfigEntry{{
+    Rules: RuleConfig{"no-var": SeverityError},
+  }}})
+  own, _ := other.resolveRulesShared("/project/src/main.ts", memo)
+  if own.Rules.Severity("format/semi") != SeverityOff || own.Rules.Severity("no-var") != SeverityError {
+    t.Fatalf("a second resolver got the first one's policy: %+v", own)
+  }
 }

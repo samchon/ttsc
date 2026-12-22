@@ -27,6 +27,10 @@ func (alternatingFormatRule) Check(ctx *publicrule.Context, node *shimast.Node) 
     ctx.ReportRangeFix(pos, pos, "grow", publicrule.TextEdit{Pos: pos, End: pos, Text: "1"})
     return
   }
+  if strings.HasPrefix(ctx.File.Text(), "const z = ") {
+    ctx.ReportRangeFix(0, 5, "restate", publicrule.TextEdit{Pos: 0, End: 5, Text: "const"})
+    return
+  }
   const pos = len("const x = ")
   if len(ctx.File.Text()) <= pos || !strings.HasPrefix(ctx.File.Text(), "const x = ") {
     return
@@ -105,6 +109,12 @@ func TestCommandFormatPassLimit(t *testing.T) {
     alone.unsettled = append(alone.unsettled, *result.unsettled)
   }
   report(alone)
+
+  // An edit that restates the text settles it.
+  const restated = "const z = 1;\n"
+  if result := formatter.format(parseSourceText(t, filepath.Join(root, "restated.ts"), restated)); result.text != restated || result.walks != 1 || result.edits != 0 || result.unsettled != nil {
+    t.Fatalf("an edit without a change: %+v, want the same text after one walk", result)
+  }
 
   for _, file := range files {
     writeFile(t, file.path, file.src)

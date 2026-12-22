@@ -2,6 +2,7 @@ package linthost
 
 import (
   "bytes"
+  "io"
   "strings"
   "testing"
 
@@ -129,6 +130,12 @@ func TestCommandFormatLeavesUnparsableFilesUntouched(t *testing.T) {
   result.corrupted.path = "/project/broken.ts"
   outcome.corrupted = append(outcome.corrupted, *result.corrupted)
 
+  // Either kind of file alone fails the command.
+  for _, alone := range []formatOutcome{{unparsed: outcome.unparsed}, {corrupted: outcome.corrupted}} {
+    if code := alone.report(&subcommandOpts{cwd: "/project"}, io.Discard, io.Discard); code != 2 {
+      t.Errorf("code=%d, want 2 for %+v", code, alone)
+    }
+  }
   var stdout, stderr bytes.Buffer
   if code := outcome.report(&subcommandOpts{cwd: "/project", verbose: true}, &stdout, &stderr); code != 2 || stdout.Len() != 0 {
     t.Errorf("code=%d stdout=%q, want 2 and no output", code, stdout.String())
