@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
+import { LockHolder } from "../../../internal/LockHolder";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { retireLockDirectory } from "../../../internal/retireLockDirectory";
 import type { PluginBuildLockFence } from "./PluginBuildLockFence";
@@ -19,9 +20,10 @@ import type { PluginBuildLockFence } from "./PluginBuildLockFence";
  * this does not serialize old-protocol clients.
  *
  * V3 lives in `<lockDir>.v3`. A complete generation is published at `current/`
- * and retired by renaming it to `retired/<generation>`. Holder and observer
- * records keep that destination reserved while a process can still use its
- * lease or fence. Persistent roots are not deleted with binary cache entries.
+ * and retired by renaming it to `retired/<generation>`. Its holder shows signs of
+ * life beside it (`LockHolder`). Holder and observer records keep that
+ * destination reserved while a process can still use its lease or fence.
+ * Persistent roots are not deleted with binary cache entries.
  * Release alone records task completion in the exact retired generation after
  * the payload callback ends; timeout retirement cannot supply that witness.
  *
@@ -141,7 +143,8 @@ export namespace PluginBuildLockProtocol {
   /**
    * Retire `generation` if it is still the held v3 one, by renaming `current/`
    * onto its tombstone. Returns `false` when the lock is already free or held
-   * by another generation; throws only on an unexpected filesystem error.
+   * by another generation; throws only on an unexpected filesystem error. Either
+   * answer ends the generation's signs of life; an error keeps them.
    *
    * Native guards independently prohibit retirement of an unresolved exact
    * generation, even when its recorded Node owner is absent.
@@ -171,20 +174,24 @@ export namespace PluginBuildLockProtocol {
     if (!isPluginBuildLockGeneration(generation)) return false;
     SourceNativeRetirement.assertReleasable(lockDir, generation);
     const retiredDir = path.join(lockDir, PLUGIN_BUILD_LOCK_RETIRED_DIR);
+    let present = true;
     try {
       fs.mkdirSync(retiredDir);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-        if (isMissingPathError(error)) return false;
-        throw error;
+        if (!isMissingPathError(error)) throw error;
+        present = false;
       }
     }
-
-    return retireLockDirectory(
-      path.join(lockDir, PLUGIN_BUILD_LOCK_CURRENT_DIR),
-      path.join(retiredDir, generation),
-      () => sleepSync(PLUGIN_BUILD_LOCK_POLL_MS),
-    );
+    const retired =
+      present &&
+      retireLockDirectory(
+        path.join(lockDir, PLUGIN_BUILD_LOCK_CURRENT_DIR),
+        path.join(retiredDir, generation),
+        () => sleepSync(PLUGIN_BUILD_LOCK_POLL_MS),
+      );
+    LockHolder.drop(lockDir, generation);
+    return retired;
   }
 
   /**

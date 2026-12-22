@@ -1,9 +1,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { LockHolder } from "../../../internal/LockHolder";
+import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { isContendedCandidateRename } from "../../../internal/isContendedCandidateRename";
 import type { PluginBuildLockLease } from "./PluginBuildLockLease";
@@ -20,6 +21,9 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  *
  * The caller releases the returned lease in finally after its actual payload
  * callback ends. Its independent completion nonce qualifies that task's marker.
+ * The holder shows a first sign of life; a caller whose work may block it for
+ * minutes, such as a build, calls `LockHolder.sustain` before that work, so that
+ * waiters on another process table do not take the lock from it.
  * The persistent protocol root and retired identities outlive the binary cache
  * entry. Old v2 clients use another namespace and do not share this version's
  * build serialization. Legacy clients also cannot provide a cross-path
@@ -40,7 +44,7 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * @evidence contracts/portability.md#os-neutral-implementation Node paths and directory operations preserve native naming, reject symlink legacy lock paths and distinguish rename contention through the platform error adapter.
  * @evidence contracts/performance.md#efficient-algorithms Acquisition scans native guard metadata before a fixed set of lock operations; it neither scans sibling generations nor enumerates processes. Work includes native path construction/resolution, protocol marker bytes and host/PID/generation JSON construction and writes; initialization and attempt cleanup recursively remove their candidate contents.
  * @evidence contracts/performance.md#reuse-equivalent-work A cache-key lock selects one producer among v3 consumers; binary identity and under-lock publication rechecking remain the build caller's responsibility, not assumptions made by a matching lock path.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Candidates have finally-based removal, which can fail or override the result. Successful return transfers a winning generation to the caller; cleanup failure after publication can leave ownership without a returned lease. Persistent roots remain per historical key for fencing, with no constant historical-key bound here.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Candidates have finally-based removal, which can fail or override the result. Successful return transfers a winning generation to the caller, whose signs of life end with its retirement; cleanup failure after publication can leave ownership without a returned lease. Persistent roots remain per historical key for fencing, with no constant historical-key bound here.
  */
 export function acquirePluginBuildLock(
   lockDir: string,
@@ -100,6 +104,7 @@ export function acquirePluginBuildLock(
       generation,
       completionNonce,
     });
+    LockHolder.hold(protocolDir, generation);
     return { protocol: "v3", generation, completionNonce };
   } finally {
     // The candidate name contains this process's random generation and can
@@ -197,8 +202,8 @@ function writePluginBuildLockOwner(
       {
         generation,
         completionNonce,
-        hostname: os.hostname(),
-        pid: process.pid,
+        ...ProcessIdentity.of(),
+        ...LockHolder.RECORD,
         startedAt: new Date().toISOString(),
       },
       null,

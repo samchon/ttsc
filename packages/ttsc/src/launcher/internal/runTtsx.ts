@@ -710,7 +710,7 @@ function removeRuntimeOutput(
   let stage = "lock";
   try {
     if (canChange?.(directory) === false) return;
-    const remove = () => {
+    const remove = (sustain: () => void) => {
       observe?.("lock-entered");
       if (canChange?.(directory) === false) return;
       stage = "relinquish";
@@ -745,8 +745,10 @@ function removeRuntimeOutput(
         if (
           tree === "emitted-marker" ||
           !RuntimeTrash.retire(directory, runtimeCacheDir, canChange)
-        )
+        ) {
+          sustain();
           fs.rmSync(directory, { force: true, recursive: true });
+        }
         observe?.("removed", ownership);
       } else {
         observe?.("retained", ownership);

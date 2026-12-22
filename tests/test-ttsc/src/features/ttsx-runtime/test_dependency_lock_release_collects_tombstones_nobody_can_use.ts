@@ -17,8 +17,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Every tombstone is produced by a real acquisition and retirement, with its
  * holder and observer records rewritten to name an exited child, this live
  * process or another host. A later release must collect exactly the tombstones
- * whose holder and recorded observers are provably gone, keep the rest, and
- * leave aliases and unknown entries alone.
+ * whose holder and recorded observers are provably gone, or a month old on
+ * another host (samchon/ttsc#2245), keep the rest, and leave aliases and unknown
+ * entries alone.
  *
  * 1. Retire generations whose holder or observers are gone, alive, remote,
  *    unreadable or mismatched, plus an aliasing and a leftover collected
@@ -30,7 +31,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Actual acquire, inspect, reclaim, release and retire operations produce and collect the tombstones; the verdict is read from the native directory listing.
  * @evidence contracts/testing.md#independent-expectations An exited child's ESRCH establishes absence and this process establishes liveness independently of the collector; each expected verdict follows from those records, not from the collector's code.
- * @evidence contracts/testing.md#distinguishing-cases Gone and live holders, gone, live and unreadable observers, a remote host, a holder record naming another generation, a released lease with and without a live observer, an alias to an outside directory, a leftover collected entry and an unknown name each take a different branch of the proof.
+ * @evidence contracts/testing.md#distinguishing-cases Gone and live holders, gone, live and unreadable observers, a remote host and a live holder on both sides of a month, a holder record naming another generation, a released lease with and without a live observer, an alias to an outside directory, a leftover collected entry and an unknown name each take a different branch of the proof.
  * @evidence contracts/testing.md#execution-ownership This source unit drives authored lock owners on a private TestProject root; at most eight inert children prepare an absent pid, and pid reuse after preparation remains possible.
  */
 export function test_dependency_lock_release_collects_tombstones_nobody_can_use(): void {
@@ -58,6 +59,7 @@ export function test_dependency_lock_release_collects_tombstones_nobody_can_use(
     holder: { hostname: string; pid: number },
     observers: readonly unknown[],
     holderGeneration?: string,
+    days = 0,
   ): string => {
     const lease = acquireDependencyBuildLock(lock);
     assert.ok(lease, "fixture failed to acquire a generation");
@@ -65,6 +67,8 @@ export function test_dependency_lock_release_collects_tombstones_nobody_can_use(
       ...holder,
       generation: holderGeneration ?? lease.generation,
     });
+    const written = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+    fs.utimesSync(path.join(current, "owner.json"), written, written);
     observers.forEach((observer, index) =>
       record(path.join(current, "observers", `fixture-${index}`), observer),
     );
@@ -82,7 +86,10 @@ export function test_dependency_lock_release_collects_tombstones_nobody_can_use(
     ["gone holder without observers", tombstone(dead, []), false],
     ["gone holder and gone observer", tombstone(dead, [dead]), false],
     ["live holder", tombstone(live, []), true],
-    ["remote holder", tombstone(remote, []), true],
+    // Age counts only for a holder this host cannot ask.
+    ["remote holder", tombstone(remote, [], undefined, 29), true],
+    ["month-old remote holder", tombstone(remote, [], undefined, 31), false],
+    ["month-old live holder", tombstone(live, [], undefined, 31), true],
     ["live observer", tombstone(dead, [dead, live]), true],
     ["unreadable observer", tombstone(dead, ["{"]), true],
     [
@@ -183,6 +190,7 @@ export function test_dependency_lock_release_collects_tombstones_nobody_can_use(
       assert.equal(releaseDependencyBuildLock(lock, lease), true);
     }
     assert.equal(fs.readdirSync(retired).length, before);
+    assert.deepEqual(fs.readdirSync(lock), ["retired"]);
   });
   if (failures.length !== 0)
     throw new AggregateError(failures, "tombstone collection verdicts failed");

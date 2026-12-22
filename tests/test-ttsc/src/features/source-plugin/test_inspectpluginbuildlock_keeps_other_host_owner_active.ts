@@ -3,7 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
+import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
+import { reclaimPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/reclaimPluginBuildLock";
+import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -12,8 +16,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Negative twin of the dead-owner abandonment along the hostname axis: pid
  * liveness can only be probed on the local machine, so a lock owned by a
  * different host must stay `active` even when that pid identifies a process
- * locally (a shared cache on a network filesystem). Only the wait budget may
- * end that wait.
+ * locally (a shared cache on a network filesystem). Only silence this process
+ * watched itself may end such an owner (samchon/ttsc#2245).
  *
  * 1. Write a lock directory whose `owner.json` names this process's PID on a
  *    hostname that is not this machine's, and require `active`.
@@ -22,11 +26,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    `active`.
  * 3. Name that same absent PID under this machine's own hostname and require
  *    `abandoned`.
+ * 4. Name it in another process table of this host name in real v3 leases, and
+ *    drive the watching clock: two silent minutes end the owner and free the
+ *    key, while a sign, a sleeping waiter and an unsigned holder's recent
+ *    record keep it.
  *
  * @evidence contracts/testing.md#behavioral-verification Authored inspectPluginBuildLock returns active and preserves the deliberately foreign hostname in its owner label, regardless of whether that numeric PID happens to identify a local process.
  * @evidence contracts/testing.md#independent-expectations Literal active and abandoned states follow the host-scoped ownership rule. A native process.kill signal-zero probe independently requires ESRCH for the selected PID before inspection, so the product result does not establish its own input premise.
- * @evidence contracts/testing.md#distinguishing-cases Foreign-host records use both this live process and the independently observed absent PID; the same absent PID under the local hostname is the positive abandonment control.
- * @evidence contracts/testing.md#execution-ownership A unit test calling inspectPluginBuildLock directly on three legacy-layout lock directories with owner.json files in a private temp directory; it starts no process, build or host.
+ * @evidence contracts/testing.md#distinguishing-cases Foreign-host records use both this live process and the independently observed absent PID; the same absent PID under the local hostname is the positive abandonment control. The v3 rows differ in one sign, in the gap between looks and in the record's age around an hour.
+ * @evidence contracts/testing.md#execution-ownership A unit test calling the plugin lock's owners directly on three legacy-layout lock directories and four leases of its own in a private temp directory; the watching clock is a parameter, so no wait is real, and it starts no process, build or host.
  */
 export const test_inspectpluginbuildlock_keeps_other_host_owner_active = () => {
   const absentPid = 2_147_483_646;
@@ -85,4 +93,80 @@ export const test_inspectpluginbuildlock_keeps_other_host_owner_active = () => {
     "abandoned",
     "local ownership may use the independently observed absence",
   );
+
+  /** A real v3 lease whose record names a process of another container. */
+  const foreign = (name: string) => {
+    const lock = path.join(root, `${name}.lock`);
+    const lease = acquirePluginBuildLock(lock);
+    assert.ok(lease);
+    const protocol = `${lock}.v3`;
+    const record = path.join(protocol, "current", "owner.json");
+    fs.writeFileSync(
+      record,
+      JSON.stringify({
+        ...(JSON.parse(fs.readFileSync(record, "utf8")) as object),
+        pid: absentPid,
+        scope: "another container",
+      }),
+    );
+    let now = 0;
+    return {
+      lock,
+      lease,
+      record,
+      protocol,
+      signs: path.join(protocol, `holder-${lease.generation}`),
+      /** The state after `looks` more observations, `gap` ms apart. */
+      watch: (looks: number, gap = 1_000): string => {
+        let state = "";
+        for (let look = 0; look < looks; look++)
+          state = inspectPluginBuildLock(lock, false, (now += gap)).state;
+        return state;
+      },
+    };
+  };
+
+  // The holder's signs are watched for two minutes, and each change starts the
+  // watch anew. The first look only learns the last sign.
+  const silent = foreign("silent");
+  assert.equal(silent.watch(120), "active");
+  const sign = new Date(Date.now() - 60_000);
+  fs.utimesSync(silent.signs, sign, sign);
+  assert.equal(silent.watch(120), "active", "a sign keeps the holder");
+  assert.equal(silent.watch(1), "abandoned");
+  assert.equal(
+    reclaimPluginBuildLock(silent.lock, {
+      protocol: "v3",
+      generation: silent.lease.generation,
+    }),
+    true,
+  );
+  assert.equal(fs.existsSync(silent.signs), false);
+  const successor = acquirePluginBuildLock(silent.lock);
+  assert.ok(successor, "the key is free again");
+  assert.equal(releasePluginBuildLock(silent.lock, silent.lease), false);
+  assert.equal(releasePluginBuildLock(silent.lock, successor), true);
+
+  // A waiter that slept saw nothing of the time between.
+  const slept = foreign("slept");
+  assert.equal(slept.watch(60, 60 * 60 * 1_000), "active");
+  assert.equal(releasePluginBuildLock(slept.lock, slept.lease), true);
+
+  // A holder without signs, such as an earlier version, is left alone for an
+  // hour after its last trace, however long this process watches.
+  for (const [name, minutes, state] of [
+    ["recent", 50, "active"],
+    ["old", 70, "abandoned"],
+  ] as const) {
+    const unsigned = foreign(`unsigned-${name}`);
+    LockHolder.drop(unsigned.protocol, unsigned.lease.generation);
+    const written = new Date(Date.now() - minutes * 60 * 1_000);
+    fs.utimesSync(unsigned.record, written, written);
+    assert.equal(unsigned.watch(200), state, name);
+    assert.deepEqual(
+      fs.readdirSync(unsigned.protocol).filter((file) => /^clock/.test(file)),
+      [],
+    );
+    assert.equal(releasePluginBuildLock(unsigned.lock, unsigned.lease), true);
+  }
 };

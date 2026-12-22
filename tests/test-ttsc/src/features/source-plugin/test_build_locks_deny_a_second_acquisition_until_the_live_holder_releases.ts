@@ -3,7 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
 import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
+import { inspectDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/inspectDependencyBuildLock";
 import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
@@ -22,10 +24,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Assert each protocol admits a new lease and release those controls.
  * 4. Retire a plugin generation, then reject its stale release/reclaim and a
  *    vanished legacy fence while a successor remains active.
+ * 5. In both protocols, let a blocked holder's signs be renewed, then require a
+ *    holder whose pid runs again as another process to be abandoned
+ *    (samchon/ttsc#2245).
  *
  * @evidence contracts/testing.md#behavioral-verification Actual plugin and dependency lock admission return null while a live generation occupies current, then admit post-release leases. Plugin-only reclamation retires one observed generation; its delayed release and second captured fence cannot retire the successor. A removed legacy path's fence likewise leaves a v3 successor active.
  * @evidence contracts/testing.md#independent-expectations Owning leases establish current occupancy. Literal true/false retirement results, exact successor fence, released classification and both retained generation paths distinguish ownership from pathname reuse. A real current-PID legacy record establishes the separate namespace input; no filesystem errors are injected.
- * @evidence contracts/testing.md#distinguishing-cases Both protocols cover occupied and released current. Plugin-only rows cover two captured fences, stale finalizer/reclaimer denial, normal successor release and legacy disappearance before v3 acquisition. These ordered same-process rows do not prove two-process contention, departed-owner classification, worker barriers/close or single artifact publication/reuse. The source classifier unit separately owns errno distinctions.
+ * @evidence contracts/testing.md#distinguishing-cases Both protocols cover occupied and released current. Plugin-only rows cover two captured fences, stale finalizer/reclaimer denial, normal successor release and legacy disappearance before v3 acquisition. A holder file that is held, missing or free, with one live pid, separates the holder from a later process. These ordered same-process rows do not prove two-process contention, departed-owner classification, worker barriers/close or single artifact publication/reuse. The source classifier unit separately owns errno distinctions.
  * @evidence contracts/testing.md#execution-ownership This named source unit imports the authored plugin/dependency lock owners and exercises admission/release directly over distinct temporary paths. No child process, native producer or consumer installation runs; both initial and control leases are released in finally.
  */
 export function test_build_locks_deny_a_second_acquisition_until_the_live_holder_releases(): void {
@@ -141,5 +146,52 @@ export function test_build_locks_deny_a_second_acquisition_until_the_live_holder
     assert.deepEqual(inspectPluginBuildLock(legacyLock), { state: "released" });
   } finally {
     releasePluginBuildLock(legacyLock, legacySuccessor);
+  }
+
+  // Here this process stands for a later one that received the holder's pid.
+  // Linux tells them apart by the start time, the others by the file only the
+  // holder kept open.
+  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  for (const protocol of ["plugin", "dependency"] as const) {
+    const lock = path.join(root, `reused-${protocol}.lock`);
+    const plugin = protocol === "plugin" ? acquirePluginBuildLock(lock) : null;
+    const lease = plugin ?? acquireDependencyBuildLock(lock);
+    assert.ok(lease);
+    const directory = plugin === null ? lock : `${lock}.v3`;
+    const inspect = (): string =>
+      (plugin === null
+        ? inspectDependencyBuildLock(lock, Date.now())
+        : inspectPluginBuildLock(lock)
+      ).state;
+    assert.equal(inspect(), "active");
+
+    // A holder about to block this thread is kept alive by another one.
+    const signs = path.join(directory, `holder-${lease.generation}`);
+    const past = new Date(Date.now() - 60_000);
+    fs.utimesSync(signs, past, past);
+    const before = fs.statSync(signs).mtimeMs;
+    const deadline = performance.now() + 30_000;
+    LockHolder.sustain(directory, lease.generation);
+    while (fs.statSync(signs).mtimeMs === before) {
+      assert.ok(performance.now() < deadline, "no sign of life was renewed");
+      Atomics.wait(sleeper, 0, 0, 10);
+    }
+
+    LockHolder.drop(directory, lease.generation);
+    assert.equal(fs.existsSync(signs), false);
+    assert.equal(inspect(), "active", "a missing file proves nothing");
+    if (process.platform === "linux") {
+      const file = path.join(directory, "current", "owner.json");
+      const owner = JSON.parse(fs.readFileSync(file, "utf8")) as object;
+      fs.writeFileSync(file, JSON.stringify({ ...owner, start: "1" }));
+    } else fs.writeFileSync(signs, "signs\n");
+    assert.equal(inspect(), "abandoned", protocol);
+    assert.equal(
+      plugin === null
+        ? releaseDependencyBuildLock(lock, lease)
+        : releasePluginBuildLock(lock, plugin),
+      true,
+    );
+    assert.equal(fs.existsSync(signs), false);
   }
 }

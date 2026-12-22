@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
+import { LockHolder } from "../../../internal/LockHolder";
+import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { isContendedCandidateRename } from "../../../internal/isContendedCandidateRename";
 import type { PluginBuildLockFence } from "./PluginBuildLockFence";
@@ -15,8 +16,12 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  *
  * Occupied v3 observations register this process as a fence holder and confirm
  * the generation before returning. These records move into its tombstone and
- * remain until the observer is provably gone. No heartbeat or timeout
- * establishes that a live observer cannot act.
+ * remain until the observer ended.
+ *
+ * A v3 holder is abandoned when its process certainly ended, or when it belongs
+ * to another process table and this process watched it show no sign of life for
+ * long enough (`LockHolder.ended`). A legacy holder shows no signs and is
+ * abandoned only once its process is proven gone here.
  *
  * An owner record whose generation is missing or mismatched remains active and
  * inconclusive: another generation's absent PID cannot authorize this one.
@@ -28,11 +33,14 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * guards preserve active ownership even when the Node holder is absent, so
  * bounded wait cannot turn PID or age into native reclamation authority.
  *
+ * @param lockDir The legacy path of the lock.
+ * @param observeOutput Whether to report the size of the build's diagnostics.
+ * @param now The steady clock in milliseconds that measures a holder's silence.
  * @evidence contracts/common.md#principled-implementation An observer is registered under a captured generation before owner classification; generation rechecks prevent a replacement from inheriting the captured fence, whose reserved retirement destination survives the builder's death.
  * @evidence contracts/common.md#clear-and-simple-design Protocol selection, generation observation and legacy fence capture have separate helpers; the public result distinguishes absence from active and abandoned ownership.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A replaced generation causes re-observation or a released handoff; ambiguous process errors are not interpreted as death, and observer age cannot replace liveness proof.
- * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe observer registration, token retention and inconclusive owner metadata before the tags; private comments explain generation races and legacy record compatibility.
- * @evidence contracts/portability.md#os-neutral-implementation Node filesystem and path APIs carry native access, while ESRCH-only local probing distinguishes absent processes from permission failure or remote identity.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A replaced generation causes re-observation or a released handoff; ambiguous process errors are not interpreted as death, and no record's age ends a holder that can be probed.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe observer registration, token retention, both abandonment proofs and inconclusive owner metadata before the tags; private comments explain generation races and legacy record compatibility.
+ * @evidence contracts/portability.md#os-neutral-implementation Node filesystem and path APIs carry native access, while the shared process identity distinguishes absent processes from permission failure or another process table.
  * @evidence contracts/performance.md#efficient-algorithms Each observation scans native guards before direct generation paths; it does not scan generation directories; costs include native path resolution and protocol/generation/owner/fence JSON bytes, hostname checks and optional liveness probes. Publication adds candidate writes/rename/recursive cleanup. Failed v3 registration or changing legacy capture can re-enter the synchronous loop, which has no attempt or elapsed-time bound here.
  * @evidence contracts/performance.md#reuse-equivalent-work A module's nonce shares one observer registration across polls of the same generation; liveness and current identity remain freshly observed because they can change between requests.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Candidate records have finally cleanup that can fail, including after publication. Published records remain under the cooperating collector policy until observer absence is proven; distinct generations observed by live/unknown processes have no count or age bound here. Continued pathname churn may retain this synchronous observation without a deadline; it starts no asynchronous task.
@@ -40,13 +48,14 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
 export function inspectPluginBuildLock(
   lockDir: string,
   observeOutput: boolean = false,
+  now: number = performance.now(),
 ): PluginBuildLockObservation {
   const protocolDir =
     PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir);
   SourceNativeRetirement.assertAvailable(protocolDir);
   for (;;) {
     if (PluginBuildLockProtocol.isPluginBuildLockProtocolV3(protocolDir)) {
-      const current = inspectV3PluginBuildLock(protocolDir, observeOutput);
+      const current = inspectV3PluginBuildLock(protocolDir, observeOutput, now);
       if (current.state !== "released") {
         return current;
       }
@@ -70,6 +79,7 @@ const PLUGIN_BUILD_LOCK_OBSERVER = crypto.randomBytes(16).toString("hex");
 function inspectV3PluginBuildLock(
   lockDir: string,
   observeOutput: boolean,
+  now: number,
 ): PluginBuildLockObservation {
   const generationDir = path.join(
     lockDir,
@@ -107,18 +117,27 @@ function inspectV3PluginBuildLock(
         fence,
       };
     }
-    if (PluginBuildLockOwner.gone(owner)) {
+    const ended = LockHolder.ended({
+      lockDir,
+      generation,
+      owner,
+      traces: [
+        path.join(
+          generationDir,
+          PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE,
+        ),
+        buildOutputFile(generationDir),
+      ],
+      now,
+    });
+    if (ended !== undefined) {
       if (SourceNativeRetirement.isProtected(lockDir))
         return {
           state: "active",
           owner: `${label} with native retirement pending`,
           fence,
         };
-      return {
-        state: "abandoned",
-        reason: `${label} is no longer running`,
-        fence,
-      };
+      return { state: "abandoned", reason: `${label} ${ended}`, fence };
     }
     return {
       state: "active",
@@ -140,16 +159,22 @@ function inspectV3PluginBuildLock(
 /** Observe only the size of the running build's ordinary diagnostics file. */
 function observeBuildOutput(generationDir: string): number | undefined {
   try {
-    const directory = path.join(
-      generationDir,
-      PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CAPTURE_DIR,
-    );
-    if (!fs.lstatSync(directory).isDirectory()) return undefined;
-    const output = fs.lstatSync(path.join(directory, "stderr"));
+    const file = buildOutputFile(generationDir);
+    if (!fs.lstatSync(path.dirname(file)).isDirectory()) return undefined;
+    const output = fs.lstatSync(file);
     return output.isFile() ? output.size : undefined;
   } catch {
     return undefined;
   }
+}
+
+/** Where the running build of a generation writes its diagnostics. */
+function buildOutputFile(generationDir: string): string {
+  return path.join(
+    generationDir,
+    PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CAPTURE_DIR,
+    "stderr",
+  );
 }
 
 /**
@@ -185,7 +210,7 @@ function registerPluginBuildLockObserver(
           candidate,
           PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE,
         ),
-        `${JSON.stringify({ hostname: os.hostname(), pid: process.pid })}\n`,
+        `${JSON.stringify(ProcessIdentity.of())}\n`,
         { encoding: "utf8", flag: "wx" },
       );
       try {

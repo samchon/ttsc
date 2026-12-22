@@ -17,13 +17,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * observer or unfinished-task population is introduced by this case.
  *
  * 1. Release a generation for a payload last used 31 days before supplied now.
- * 2. Release two fresh-entry generations, recording absent and live local PIDs.
+ * 2. Release two fresh-entry generations, recording absent and live local PIDs, and
+ *    two whose holder belongs to another process table, 31 and 29 days old.
+ *    Leave unpublished candidates of the same ages (samchon/ttsc#2245).
  * 3. Prune and require old payload eviction, root retention, fresh payload
- *    retention, absent tombstone deletion and live tombstone retention.
+ *    retention, absent tombstone deletion and live tombstone retention, and
+ *    that only the month-old foreign records and candidates go.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual collector must evict the old payload without deleting its persistent coordination root, keep the fresh payload, remove the absent holder's retired generation and retain the live holder's generation.
  * @evidence contracts/testing.md#independent-expectations Literal last-used timestamps place one payload 31 days before supplied now. Child status zero plus ESRCH prepare absence independently of the collector; current PID probing establishes the live contrast. Literal path presence and exact newly created tombstone count define expectations independently of random generation order.
- * @evidence contracts/testing.md#distinguishing-cases Old and fresh payloads differ in age while absent and current local retired owners differ in native process existence. Each newly retired generation is located by set difference and must be unique. Observer population and unfinished-task protection retain their separate owners.
+ * @evidence contracts/testing.md#distinguishing-cases Old and fresh payloads differ in age while absent and current local retired owners differ in native process existence; foreign owners and unpublished candidates differ only in age around a month. Each newly retired generation is located by set difference and must be unique. Observer population and unfinished-task protection retain their separate owners.
  * @evidence contracts/testing.md#execution-ownership This source-unit directly imports authored acquire/release/prune owners and uses private native records, with each acquired empty fixture task released before inspection or pruning. At most eight inert completed children prepare ESRCH; no Go build, installation or product host is needed. Preparation failure is not skipped, and numeric PID reuse after preparation remains possible. TestProject owns temporary cleanup.
  */
 export function test_pruneplugincacheroot_preserves_live_retired_ownership(): void {
@@ -78,6 +81,33 @@ export function test_pruneplugincacheroot_preserves_live_retired_ownership(): vo
   );
   const live = retire(fresh);
   assert.notEqual(live, dead);
+  const age = (file: string, days: number): void => {
+    const time = new Date(now - days * 24 * 60 * 60 * 1000);
+    fs.utimesSync(file, time, time);
+  };
+  // Nobody here can ask a process of a removed container.
+  const foreign = (days: number): string => {
+    const tombstone = retire(fresh);
+    const file = path.join(tombstone, "owner.json");
+    const record = JSON.parse(fs.readFileSync(file, "utf8")) as object;
+    fs.writeFileSync(file, JSON.stringify({ ...record, scope: "elsewhere" }));
+    age(file, days);
+    return tombstone;
+  };
+  const foreignOld = foreign(31);
+  const foreignRecent = foreign(29);
+  // What a process killed during an acquisition leaves.
+  const stranded = (parent: string, digit: string, days: number): string => {
+    const candidate = `${parent}candidate-${digit.repeat(32)}`;
+    fs.mkdirSync(candidate);
+    fs.writeFileSync(path.join(candidate, "generation"), "unpublished\n");
+    age(candidate, days);
+    return candidate;
+  };
+  const inside = path.join(`${fresh}.lock.v3`, path.sep);
+  const candidateOld = stranded(inside, "a", 31);
+  const candidateRecent = stranded(inside, "b", 29);
+  const layoutOld = stranded(`${fresh}.lock.v3.`, "a", 31);
 
   prunePluginCacheRoot(root, { force: true, now });
   const failures: Error[] = [];
@@ -87,6 +117,11 @@ export function test_pruneplugincacheroot_preserves_live_retired_ownership(): vo
     ["fresh payload retained", fresh, true],
     ["absent retired owner removed", dead, false],
     ["live retired owner retained", live, true],
+    ["month-old foreign owner removed", foreignOld, false],
+    ["recent foreign owner retained", foreignRecent, true],
+    ["month-old candidate removed", candidateOld, false],
+    ["recent candidate retained", candidateRecent, true],
+    ["month-old layout candidate removed", layoutOld, false],
   ] as const) {
     try {
       assert.equal(fs.existsSync(file), expected, name);

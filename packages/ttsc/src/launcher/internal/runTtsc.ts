@@ -208,9 +208,10 @@ function runClean(argv: readonly string[]): number {
     SourceBuildCacheLayout.RUNTIME_CACHE_DIRNAME,
   );
   return cacheEntryExists(runtimeRoot)
-    ? withRuntimeDirectoryLock(runtimeRoot, () =>
-        runCleanWithContext(cwd, projectRoot, undefined, true),
-      )
+    ? withRuntimeDirectoryLock(runtimeRoot, (sustain) => {
+        sustain();
+        return runCleanWithContext(cwd, projectRoot, undefined, true);
+      })
     : runCleanWithContext(cwd, projectRoot, undefined, false);
 }
 

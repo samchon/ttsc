@@ -191,14 +191,15 @@ export class TtscCompiler {
         SourceBuildCacheLayout.RUNTIME_CACHE_DIRNAME,
       );
       if (cacheEntryExists(runtimeRoot)) {
-        return withRuntimeDirectoryLock(runtimeRoot, () =>
-          this.cleanResolved(
+        return withRuntimeDirectoryLock(runtimeRoot, (sustain) => {
+          sustain();
+          return this.cleanResolved(
             projectRoot,
             legacyTargets,
             explicitCacheDir,
             true,
-          ),
-        );
+          );
+        });
       }
     }
     return this.cleanResolved(

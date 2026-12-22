@@ -1011,7 +1011,7 @@ function removeRuntimeOutput(
 ): void {
   try {
     if (canChange?.(directory) === false) return;
-    const remove = () => {
+    const remove = (sustain: () => void) => {
       if (canChange?.(directory) === false) return;
       ProcessOwnedDirectory.relinquish(directory);
       const ownership = ProcessOwnedDirectory.ownership(directory, false);
@@ -1030,8 +1030,10 @@ function removeRuntimeOutput(
       if (
         tree === "emitted-marker" ||
         !RuntimeTrash.retire(directory, runtimeCacheDir, canChange)
-      )
+      ) {
+        sustain();
         fs.rmSync(directory, { recursive: true, force: true });
+      }
     };
     withRuntimeDirectoryLock(runtimeCacheDir, remove, systemProjectRoots);
   } catch {

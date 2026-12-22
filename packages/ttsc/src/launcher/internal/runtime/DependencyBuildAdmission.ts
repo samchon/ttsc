@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
+import { LockHolder } from "../../../internal/LockHolder";
 import { runHoldingLock } from "../../../internal/runHoldingLock";
 import { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import type { DependencyBuildLockFence } from "./DependencyBuildLockFence";
@@ -95,7 +96,12 @@ export namespace DependencyBuildAdmission {
       }
       const held = lease;
       return runHoldingLock(
-        () => readDependencyCache(cacheDir, metaPath, canChange) ?? build(),
+        () => {
+          const built = readDependencyCache(cacheDir, metaPath, canChange);
+          if (built !== null) return built;
+          LockHolder.sustain(lockDir, held.generation);
+          return build();
+        },
         () =>
           lockCanChange(lockDir, canChange) &&
           releaseDependencyBuildLock(lockDir, held),

@@ -19,14 +19,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Inspect separate local, remote and malformed owner records, then repeat with
  *    a throwing observer and preserve both policy and record bytes.
- * 2. Publish a live owner while the scan probes an exited one, and require the
+ * 2. Age remote records, and require only a month-old one that promised renewal to
+ *    be abandoned (samchon/ttsc#2245).
+ * 3. Publish a live owner while the scan probes an exited one, and require the
  *    scan to find it.
- * 3. Join a run beside a running child, then beside the same child once it was
- *    killed, a remote owner, an unrecorded one, and in an absent directory.
+ * 4. Join a run beside a running child, then beside the same child once it was
+ *    killed, a remote owner, an unrecorded one, and in an absent directory. A
+ *    refused join writes nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual ProcessOwnedDirectory.ownership and join with real records and native process probes, asserting classification, diagnostic provenance, unchanged bytes, the join answers and what a later cleanup scan sees.
  * @evidence contracts/testing.md#independent-expectations The current process is alive, another hostname cannot establish local absence, and malformed JSON establishes no owner; signal zero separately reports the chosen pid absent, and the owned child is running until this case kills it and observes its exit.
- * @evidence contracts/testing.md#distinguishing-cases A valid local owner contrasts with a remote same-pid owner and malformed evidence; enabled, disabled and throwing observers must preserve the same classifications. An abandoned run contrasts with the same run joined during the scan, and one running owner with ended, remote, unrecorded and own ones.
+ * @evidence contracts/testing.md#distinguishing-cases A valid local owner contrasts with a remote same-pid owner and malformed evidence; enabled, disabled and throwing observers must preserve the same classifications. Remote records on both sides of a month contrast with an older one that promised nothing. An abandoned run contrasts with the same run joined during the scan, and one running owner with ended, remote, unrecorded and own ones.
  * @evidence contracts/testing.md#execution-ownership One discoverable unit entry uses its tracked physical scratch and direct maintained source operations; it owns one idle Node child and awaits its exit, without a compiler, installed consumer or global replacement.
  */
 export async function test_runtime_owner_observations_preserve_cleanup_policy(): Promise<void> {
@@ -90,6 +93,23 @@ export async function test_runtime_owner_observations_preserve_cleanup_policy():
       assert.equal(fs.readFileSync(file, "utf8"), scenario.bytes);
     });
 
+  // A remote owner cannot be asked. Only one that promised to renew its record
+  // and did not for a month has ended.
+  for (const [name, renewed, days, state] of [
+    ["renewed lately", true, 29, "live"],
+    ["renewed long ago", true, 31, "abandoned"],
+    ["earlier version", undefined, 365, "live"],
+  ] as const)
+    check(`remote owner, ${name}`, () => {
+      const directory = path.join(root, `remote ${name}`);
+      fs.mkdirSync(directory);
+      const file = path.join(directory, record);
+      fs.writeFileSync(file, JSON.stringify({ ...remote, renewed }), "utf8");
+      const time = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+      fs.utimesSync(file, time, time);
+      assert.equal(ProcessOwnedDirectory.ownership(directory), state);
+    });
+
   const recordOwner = (
     directory: string,
     pid: number,
@@ -142,16 +162,17 @@ export async function test_runtime_owner_observations_preserve_cleanup_policy():
     check("cleanup after the relied-on owner ended", () =>
       assert.equal(ProcessOwnedDirectory.ownership(run), "live"),
     );
-    check("join beside an ended owner", () => {
-      const directory = joinable("beside-ended");
-      recordOwner(directory, pid);
-      assert.equal(ProcessOwnedDirectory.join(directory, [pid]), false);
-    });
-    check("join beside a remote owner", () => {
-      const directory = joinable("beside-remote");
-      recordOwner(directory, pid, `${os.hostname()}-elsewhere`);
-      assert.equal(ProcessOwnedDirectory.join(directory, [pid]), false);
-    });
+    // A refused join writes nothing: a cleanup may be removing the directory.
+    for (const [name, hostname] of [
+      ["ended", os.hostname()],
+      ["remote", `${os.hostname()}-elsewhere`],
+    ] as const)
+      check(`join beside an owner that is ${name}`, () => {
+        const directory = joinable(`beside-${name}`);
+        recordOwner(directory, pid, hostname);
+        assert.equal(ProcessOwnedDirectory.join(directory, [pid]), false);
+        assert.deepEqual(fs.readdirSync(directory), [`owner-${pid}.json`]);
+      });
     // The own record proves no other owner, and neither does a missing one.
     check("join beside nobody", () =>
       assert.equal(

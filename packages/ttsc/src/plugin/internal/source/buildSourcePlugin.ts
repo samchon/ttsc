@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { LockHolder } from "../../../internal/LockHolder";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
@@ -1019,8 +1020,10 @@ function releaseSourceWorkspace(
  * - `released`: the holder retired `current` itself — it published, or its build
  *   threw and its `finally` freed the key. The loser simply retries the
  *   ordinary acquisition; nothing is stale and nothing is reported.
- * - `abandoned`: `current` still exists but its qualified same-host owner is
- *   provably absent. Unknown metadata is inconclusive regardless of its age.
+ * - `abandoned`: `current` still exists but its owner is provably absent or, in
+ *   another process table such as another container, showed no sign of life
+ *   while this loser watched (`LockHolder`). Unknown metadata is inconclusive
+ *   regardless of its age.
  *   Only an actual abandonment observation permits retirement of that
  *   generation. One monotonic admission budget covers every retry; expiration
  *   throws without retiring a live or inconclusive owner.
@@ -1121,6 +1124,8 @@ function buildUnderPluginLock(
             touchCacheEntry(cacheDir);
             return binaryPath;
           }
+          // A build blocks this thread for minutes.
+          LockHolder.sustain(retirementRoot, held.generation);
           const binary = build(
             path.join(
               retirementRoot,

@@ -19,13 +19,15 @@ import {
  * 1. Seed four old cache entries: one under a young metadata-less legacy lock, one
  *    under a live current-protocol (v3) lease, the returned binary and an
  *    unowned one.
- * 2. Prune with a one-byte budget, a zero target and the returned entry protected.
- * 3. Require the locked and returned entries to remain and the unowned one to be
- *    removed.
+ * 2. Seed two more that a reader of another process table reserved, one 29 and one
+ *    31 days ago, and one whose reader left no record (samchon/ttsc#2245).
+ * 3. Prune with a one-byte budget, a zero target and the returned entry protected.
+ * 4. Require the locked, the returned and the lately read entries to remain and the
+ *    others to be removed.
  *
  * @evidence contracts/testing.md#behavioral-verification Forces a zero-target collector pass over legacy, active generation, protected returned and unowned old entries.
- * @evidence contracts/testing.md#independent-expectations Authored directory contents and independently acquired ownership determine three survivors and one eviction.
- * @evidence contracts/testing.md#distinguishing-cases Four entries, all 31 days old and pruned with a one-byte budget and zero target: one under a young ownerless legacy lock directory, one under a live lease this process acquired with acquirePluginBuildLock (current v3 protocol), the entry passed in protectedEntries, and an unowned entry; only the unowned entry is removed. A held old-protocol (v2) lock is not exercised.
+ * @evidence contracts/testing.md#independent-expectations Authored directory contents and independently acquired ownership determine four survivors and three evictions.
+ * @evidence contracts/testing.md#distinguishing-cases Seven entries, all 31 days old and pruned with a one-byte budget and zero target: one under a young ownerless legacy lock directory, one under a live lease this process acquired with acquirePluginBuildLock (current v3 protocol), the entry passed in protectedEntries, an unowned entry, two whose foreign reader records differ only in age around a month, and one whose reader token has no record; only the unowned entry and the ones with the older or without a record are removed. A held old-protocol (v2) lock is not exercised.
  * @evidence contracts/testing.md#execution-ownership A unit test calling prunePluginCacheRoot and acquirePluginBuildLock over directories in a private temp tree; the one lease it takes is released in finally, and no consumer is installed, no native artifact is built and no host is started.
  */
 export const test_pruneplugincacheroot_preserves_owned_entries = (): void => {
@@ -47,6 +49,26 @@ export const test_pruneplugincacheroot_preserves_owned_entries = (): void => {
   const activeV3 = seed("active-v3");
   const returned = seed("returned");
   const evictable = seed("evictable");
+  // A reader of another process table, such as another container.
+  const read = (entry: string, days: number): string => {
+    const token = path.join(entry, ".binary-users", "a".repeat(64));
+    fs.mkdirSync(token, { recursive: true });
+    const record = path.join(token, "owner.json");
+    fs.writeFileSync(
+      record,
+      JSON.stringify({ hostname: "any", pid: process.pid, scope: "elsewhere" }),
+    );
+    const used = new Date(now - days * 24 * 60 * 60 * 1000);
+    fs.utimesSync(record, used, used);
+    return entry;
+  };
+  const readLately = read(seed("read-lately"), 29);
+  const readLongAgo = read(seed("read-long-ago"), 31);
+  // A reader killed between creating its token and writing its record.
+  const unread = seed("unread");
+  fs.mkdirSync(path.join(unread, ".binary-users", "b".repeat(64)), {
+    recursive: true,
+  });
 
   // Missing legacy ownership metadata cannot establish that its task ended.
   fs.mkdirSync(`${activeLegacy}.lock`);
@@ -67,6 +89,9 @@ export const test_pruneplugincacheroot_preserves_owned_entries = (): void => {
     assert.equal(fs.existsSync(activeV3), true);
     assert.equal(fs.existsSync(returned), true);
     assert.equal(fs.existsSync(evictable), false);
+    assert.equal(fs.existsSync(readLately), true);
+    assert.equal(fs.existsSync(readLongAgo), false);
+    assert.equal(fs.existsSync(unread), false);
   } finally {
     releasePluginBuildLock(`${activeV3}.lock`, lease);
   }

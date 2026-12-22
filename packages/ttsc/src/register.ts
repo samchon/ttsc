@@ -231,10 +231,11 @@ function cleanupRuntimeOutputs(code: number): void {
     try {
       prebuild?.sync();
       rememberDependencies?.(completed);
-      const remove = () => {
+      const remove = (sustain?: () => void) => {
         if (systemRuntimeRunTree(directory, canChange) === "protected") return;
         if (buildStore !== undefined)
           RuntimeBuildCache.parkRequested(directory, buildStore, canChange);
+        sustain?.();
         fs.rmSync(directory, { force: true, recursive: true });
       };
       if (canChange !== undefined) {
