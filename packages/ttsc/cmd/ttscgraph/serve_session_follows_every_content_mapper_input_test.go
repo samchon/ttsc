@@ -1,6 +1,7 @@
 package main
 
 import (
+  "errors"
   "os"
   "path/filepath"
   "slices"
@@ -23,7 +24,8 @@ import (
 //  1. Load a project with a mapped file without permission.
 //  2. Load it with permission and ask again without a change.
 //  3. Edit the mapped file, the configuration and the mapper's schema, and ask
-//     twice after each.
+//     twice after each. Every reload closes the Program it replaces, and one that
+//     fails closes its own.
 //
 // @evidence contracts/testing.md#behavioral-verification The real resident session loads the project through TypeScript-Go's content mappers; the published literal types, the reported diagnostics and the requests the mapper received are read.
 // @evidence contracts/testing.md#independent-expectations The mapped number and the schema are authored, so the literal of the type alias follows from them; TS18068 is TypeScript's diagnostic for a mapper without permission.
@@ -91,20 +93,67 @@ func TestServeSessionFollowsEveryContentMapperInput(t *testing.T) {
     t.Fatal(err)
   }
   defer session.Close()
+  // A closed Program has let its mapper go.
+  open := func(compiler *driver.Session) bool {
+    dependencies, err := compiler.Program().ContentMapperDependencies()
+    return err == nil && len(dependencies) != 0
+  }
   for _, stage := range []struct {
     name     string
     move     func()
     literals []string
   }{
     {"the first load", func() {}, []string{"42"}},
-    {"an edited source", func() { writeGraphFile(t, data, "43\n") }, []string{"43"}},
-    {"an edited configuration", func() { writeGraphFile(t, settings, config+"\n") }, []string{"43"}},
+    {"an edited source", func() {
+      // As if only the place of the schema had mattered until this edit. The
+      // edited file's mapping depends on its content again.
+      held := false
+      for path, state := range session.auxStates {
+        if filepath.Base(path) == "schema.txt" {
+          state.IdentityOnly, state.Hash = true, [32]byte{}
+          session.auxStates[path], held = state, true
+        }
+      }
+      if !held {
+        t.Fatal("the session does not observe the schema")
+      }
+      writeGraphFile(t, data, "43\n")
+    }, []string{"43"}},
+    {"an edited configuration", func() {
+      writeGraphFile(t, settings, config+"\n")
+      // The first reload cannot record its state. The session keeps the Program
+      // it had, and closes the one it gave up.
+      held := session.compiler
+      var refused *driver.Session
+      session.disk.metadata = func(path string) diskMetadata {
+        if filepath.Base(path) == "tsconfig.json" {
+          return diskMetadata{}
+        }
+        return readDiskMetadata(path)
+      }
+      session.disk.read = func(path string) ([]byte, error) {
+        if filepath.Base(path) == "tsconfig.json" && session.compiler != held {
+          refused = session.compiler
+          return nil, os.ErrPermission
+        }
+        return os.ReadFile(path)
+      }
+      _, _, _, err := snapshotGraphState(session)
+      session.disk.metadata, session.disk.read = readDiskMetadata, os.ReadFile
+      if !errors.Is(err, os.ErrPermission) || refused == nil || session.compiler != held || !open(held) || open(refused) {
+        t.Fatalf("a refused reload: error=%v refused=%v kept=%v", err, refused != nil, session.compiler == held)
+      }
+    }, []string{"43"}},
     {"an edited schema", func() { writeGraphFile(t, schema, "number") }, nil},
   } {
     stage.move()
-    dump, _, changed, err := snapshotGraphState(session)
+    previous := session.compiler
+    dump, mode, changed, err := snapshotGraphState(session)
     if err != nil || dump == nil || !changed {
       t.Fatalf("%s was not published: changed=%v error=%v", stage.name, changed, err)
+    }
+    if mode == serveModeReload && (session.compiler == previous || open(previous)) {
+      t.Fatalf("%s left the replaced Program open", stage.name)
     }
     node := mapped(dump)
     if node == nil || !slices.Equal(node.Literals, stage.literals) {

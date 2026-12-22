@@ -1,0 +1,76 @@
+package main
+
+import (
+  "path/filepath"
+  "testing"
+
+  shimvfs "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver"
+)
+
+// TestLoadedInputsContradictOnlyMovedAnswers verifies a directory's captured
+// state contradicts the load only when the disk answers the compiler's own
+// question differently now.
+//
+// A missed contradiction confirms a graph of older inputs, and an invented one
+// reloads the project on every request.
+//
+//  1. Give one directory with a file and a folder the answers a load could have
+//     got about its members and its physical place.
+//  2. Ask about a path the load never asked about, and one missing both times.
+//
+// @evidence contracts/testing.md#behavioral-verification The real decision asks the compiler's filesystem about an authored directory and compares it with each supplied answer.
+// @evidence contracts/testing.md#independent-expectations The members are the ones the test creates, and the physical place comes from the standard library.
+// @evidence contracts/testing.md#distinguishing-cases Files and folders move alone, and an answer about members counts only where the state depends on them. A moved place differs from both the captured and the current one, while a difference from one of them is a spelling.
+// @evidence contracts/testing.md#execution-ownership One temporary directory and in-process values; no compiler session or program.
+func TestLoadedInputsContradictOnlyMovedAnswers(t *testing.T) {
+  directory, err := filepath.EvalSymlinks(t.TempDir())
+  if err != nil {
+    t.Fatal(err)
+  }
+  writeGraphFile(t, filepath.Join(directory, "a.txt"), "")
+  writeGraphFile(t, filepath.Join(directory, "folder", "b.txt"), "")
+  members := func(files, directories string) driver.TransformInputObservation {
+    return driver.TransformInputObservation{AccessibleEntries: &driver.TransformInputEntriesObservation{
+      Files: []string{files}, Directories: []string{directories},
+    }}
+  }
+  place := func(ok bool, path string) driver.TransformInputObservation {
+    return driver.TransformInputObservation{Realpath: &driver.TransformInputRealpathObservation{OK: ok, Path: path}}
+  }
+  listed := diskState{Exists: true, DirectoryEntries: true, Realpath: directory}
+  elsewhere := filepath.Join(directory, "elsewhere")
+  absent := false
+
+  for _, row := range []struct {
+    name   string
+    answer driver.TransformInputObservation
+    state  diskState
+    want   bool
+  }{
+    {"the same members", members("a.txt", "folder"), listed, false},
+    {"another file", members("b.txt", "folder"), listed, true},
+    {"another folder", members("a.txt", "other"), listed, true},
+    {"members nothing depends on", members("b.txt", "other"), diskState{Exists: true, Realpath: directory}, false},
+    {"the same place", place(true, directory), listed, false},
+    {"another place", place(true, elsewhere), listed, true},
+    {"a place captured under another spelling", place(true, directory), diskState{Exists: true, Realpath: elsewhere}, false},
+    {"a place only the capture still finds", place(true, elsewhere), diskState{Exists: true, Realpath: elsewhere}, false},
+    {"an unknown place", place(false, ""), listed, false},
+    {"missing both times", driver.TransformInputObservation{FileExists: &absent}, diskState{}, false},
+  } {
+    loaded := &loadedInputs{
+      fs:              driver.DefaultFS(),
+      caseSensitivity: shimvfs.CaseSensitivityOf(driver.DefaultFS()),
+      answers:         map[string]driver.TransformInputObservation{},
+    }
+    loaded.answers[loaded.key(directory)] = row.answer
+    if loaded.contradicts(directory, row.state) != row.want {
+      t.Errorf("%s: contradiction is not %v", row.name, row.want)
+    }
+    if loaded.contradicts(elsewhere, listed) {
+      t.Errorf("%s: a path nobody asked about contradicted the load", row.name)
+    }
+  }
+}

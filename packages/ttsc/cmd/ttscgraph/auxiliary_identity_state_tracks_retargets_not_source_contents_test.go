@@ -72,12 +72,19 @@ func TestAuxiliaryIdentityStateTracksRetargetsNotSourceContents(t *testing.T) {
     t.Fatal("same-byte lexical link retarget did not invalidate its physical identity")
   }
 
-  merged := compactAuxiliaryInputs([]auxiliaryInput{
-    {path: selected, identityOnly: true},
-    {path: selected},
-  })
-  if len(merged) != 1 || merged[0].identityOnly {
-    t.Fatalf("content-sensitive duplicate did not win: %+v", merged)
+  identity, content := auxiliaryInput{path: selected, identityOnly: true, directoryEntries: true}, auxiliaryInput{path: selected}
+  stronger := auxiliaryInput{path: selected, directoryEntries: true}
+  for _, row := range []struct {
+    inputs []auxiliaryInput
+    want   auxiliaryInput
+  }{
+    {[]auxiliaryInput{identity, content}, stronger},
+    {[]auxiliaryInput{content, identity}, stronger},
+    {[]auxiliaryInput{identity, identity}, identity},
+  } {
+    if merged := compactAuxiliaryInputs(row.inputs); len(merged) != 1 || merged[0] != row.want {
+      t.Fatalf("%+v became %+v, want %+v", row.inputs, merged, row.want)
+    }
   }
 }
 

@@ -18,6 +18,7 @@ import (
 // 3. Require the pending first change and new second change to commit together on the incremental lane, clear pending state and match a full projection.
 // 4. Change a return type, let the compiler take the edit, and refuse the read that records it. The next request would compare the edited shape with itself, so only a reload can still reach the unchanged consumer.
 // 5. Drop an import, save the dropped file too, and refuse the reload this needs. Restore the dropped file, so the next request sees the one edit the Program already holds, and require a reload again.
+// 6. Remove a file right after its edit was read. The answer states no digest for it, and the next request reloads.
 //
 // @evidence contracts/testing.md#behavioral-verification An accepted edit that could not be recorded reports the read error, keeps the committed store and makes the next request reload, whether the capture or the reload failed. Require the pending first change and new second change to commit together on the incremental lane, clear pending state and match a full projection.
 // @evidence contracts/testing.md#independent-expectations The expectations are literal states over index.ts and other.ts: a first edit that fails projection with a relative root must leave pending set and the committed generation/sequence unchanged. Recovery after the second edit must be incremental and changed, clear pending, advance the original base once, and contain FirstAfter and OtherAfter without BeforeEdit or OtherBefore. Committed shards also equal a full projection over the same compiler and extraction helpers; that differential comparison cannot independently detect a shared checker or extraction defect.
@@ -141,4 +142,26 @@ func TestServeShardsMergePendingAndNewEdits(t *testing.T) {
   refuse("reload", "new One")
   writeGraphFile(t, dropped, "export const dropped = 1;\n")
   reloads("reload")
+
+  // The file goes once its edit was read. The generation holds the edit, but no
+  // digest of bytes a consumer could still read.
+  writeGraphFile(t, other, pick("Two"))
+  session.disk.read = func(path string) ([]byte, error) {
+    content, err := os.ReadFile(path)
+    if filepath.Base(path) == "other.ts" {
+      _ = os.Remove(path)
+    }
+    return content, err
+  }
+  snapshot, mode, _, err := snapshotGraphShardState(session)
+  session.disk.read = os.ReadFile
+  if err != nil || snapshot == nil || mode != serveModeIncremental {
+    t.Fatalf("an edit whose file is gone = snapshot:%v mode:%q error:%v", snapshot != nil, mode, err)
+  }
+  for path := range session.diskDigests {
+    if filepath.Base(path) == "other.ts" {
+      t.Errorf("a digest stands for the removed %s", path)
+    }
+  }
+  reloads("vanished")
 }

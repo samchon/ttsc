@@ -2,6 +2,7 @@ package main
 
 import (
   "path/filepath"
+  "reflect"
   "slices"
   "strings"
   "testing"
@@ -19,7 +20,8 @@ import (
 //  1. Break one rule at a time in a first generation of four shards.
 //  2. Break one rule at a time in the delta over that generation, where only the
 //     shards marked dirty are read again.
-//  3. Commit the valid deltas: nothing moved, a withdrawn shard, a moved finding.
+//  3. Commit the valid deltas: nothing moved, withdrawn shards, a moved finding.
+//     Every list of an answer has one order, whatever order its rows came in.
 //  4. Hand the partition facts and findings whose file no source owns, and two
 //     spellings of one file that disagree.
 //
@@ -109,6 +111,11 @@ func TestServeShardsRefuseAGenerationThatBreaksARule(t *testing.T) {
   if first.Sequence != 1 || first.BaseSequence != 0 || first.BaseGeneration != "" || len(first.Upserts) != 4 || len(first.Manifest) != 4 || len(first.Deletes) != 0 {
     t.Fatalf("first generation: %+v", first)
   }
+  for index, key := range []string{"a", "b", "config", "meta"} {
+    if first.Manifest[index].Key != key || first.Upserts[index].Shard.Key != key {
+      t.Errorf("place %d of the first generation has %s and %s, want %s", index, first.Manifest[index].Key, first.Upserts[index].Shard.Key, key)
+    }
+  }
   prior := &serveGraphStore{sequence: first.Sequence, generation: first.Generation, shards: committed, nodeOwners: owners, incomingEdges: incoming}
 
   // 2 and 3. A delta over it.
@@ -134,6 +141,11 @@ func TestServeShardsRefuseAGenerationThatBreaksARule(t *testing.T) {
 
     {name: "marked but the same", dirty: []string{"a", "b"}},
     {name: "a withdrawn shard", edit: func(all shards) { delete(all, "a") }, delta: delta{deletes: []string{"a"}}},
+    {name: "several withdrawn shards", edit: func(all shards) {
+      delete(all, "a")
+      delete(all, "b")
+      delete(all, "meta")
+    }, delta: delta{deletes: []string{"a", "b", "meta"}}},
     {name: "a moved finding", edit: change("b", func(s *serveGraphShard) { s.Diagnostics = []graph.Diagnostic{{File: "b.ts", Code: 1}} }), dirty: []string{"b"}, delta: delta{upserts: []string{"b"}}},
   } {
     all := generation()
@@ -162,6 +174,27 @@ func TestServeShardsRefuseAGenerationThatBreaksARule(t *testing.T) {
       (snapshot.Generation == first.Generation) != (step.name == "marked but the same") {
       t.Errorf("delta: %s: %+v", step.name, snapshot)
     }
+  }
+
+  // The digest covers the rows, so their order may not depend on who found them.
+  ordered := serveGraphShard{
+    Nodes:       []graph.DumpNode{{ID: "a"}, {ID: "b"}},
+    Edges:       []graph.DumpEdge{{From: "a", To: "a", Kind: "x"}, {From: "a", To: "a", Kind: "y"}, {From: "a", To: "b", Kind: "a"}, {From: "b", To: "a", Kind: "a"}},
+    Diagnostics: []graph.Diagnostic{{Code: 1, Message: "x"}, {Code: 1, Message: "y"}},
+  }
+  found := serveGraphShard{Nodes: slices.Clone(ordered.Nodes), Edges: slices.Clone(ordered.Edges), Diagnostics: slices.Clone(ordered.Diagnostics)}
+  slices.Reverse(found.Nodes)
+  slices.Reverse(found.Edges)
+  slices.Reverse(found.Diagnostics)
+  normalizeServeGraphShard(&found)
+  if !reflect.DeepEqual(found, ordered) {
+    t.Errorf("normalized rows: %+v", found)
+  }
+  // The client reads each list, so an empty one is no null.
+  var empty serveGraphShard
+  normalizeServeGraphShard(&empty)
+  if empty.Nodes == nil || empty.Edges == nil || empty.Diagnostics == nil {
+    t.Errorf("normalized empty shard: %#v", empty)
   }
 
   // 4. Facts that name no owner.

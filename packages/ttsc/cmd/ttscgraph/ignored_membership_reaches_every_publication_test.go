@@ -352,6 +352,15 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
     }
   })
 
+  t.Run("unreadable metadata", func(t *testing.T) {
+    // Two failures to read a rule file are equal and prove nothing about it.
+    unknown, missing := diskMetadata{}, diskMetadata{status: diskMissing}
+    membership := ignoredMembership{rules: map[string]ignoreRule{"unknown": {metadata: unknown}, "missing": {metadata: missing}}}
+    if membership.stands("unknown", unknown, nil) || !membership.stands("missing", missing, nil) {
+      t.Error("an unreadable rule file stands, or an absent one does not")
+    }
+  })
+
   t.Run("folder replaced by a link", func(t *testing.T) {
     // macOS links its temporary directory, which would be observed itself.
     owner, err := filepath.EvalSymlinks(t.TempDir())

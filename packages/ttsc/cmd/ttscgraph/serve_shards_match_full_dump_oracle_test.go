@@ -10,6 +10,7 @@ import (
   "strings"
   "testing"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
 
@@ -20,8 +21,9 @@ import (
 //
 //  1. Load Base, Impl, a consumer and the user of a linked package, then publish
 //     an initial shard generation.
-//  2. Change a private implementation body and publish incrementally. Compare both
-//     with a full projection of the same session.
+//  2. Change a private implementation body, which now cites a published document,
+//     and publish incrementally. Compare both with a full projection of the same
+//     session.
 //  3. Edit a module augmentation and a global script whose readers import
 //     neither, and turn the script into a module. A body edit of the script
 //     extracts that file alone. Replace the private object and class behind an
@@ -110,13 +112,31 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   requireStandingFindings("one-shot dump", command.origin.Diagnostics, false)
   _ = command.program.Close()
 
-  session, err := newGraphSession(root, "tsconfig.json")
+  // A partial generation has to keep what a plugin published, and the edge of
+  // the edited file into it.
+  artifacts := []graph.Artifact{{Address: "docs/sale.md#pricing", Kind: "markdown_section", File: "docs/sale.md", Line: 7}}
+  open := func() (*graphSession, error) {
+    return newGraphSessionWithArtifacts(root, "tsconfig.json", artifacts, driver.LoadProgramOptions{})
+  }
+  session, err := open()
   if err != nil {
     t.Fatal(err)
   }
   defer session.Close()
   if snapshot, _, _, err := snapshotGraphShardState(session); err != nil || snapshot == nil {
     t.Fatalf("initial shard snapshot = snapshot:%v error:%v", snapshot != nil, err)
+  }
+  // A file edited beside its dependency still leads to its own consumers.
+  names := map[string]string{}
+  for file := range authoredGraphFiles(session.compiler.Program()) {
+    names[filepath.Base(file)] = file
+  }
+  reached := []string{}
+  for file := range invalidatedGraphFiles(session.compiler.Program(), session.graphStore.reverseDependencies, []string{names["base.ts"], names["impl.ts"]}, []string{names["base.ts"]}) {
+    reached = append(reached, filepath.Base(file))
+  }
+  if sort.Strings(reached); !slices.Equal(reached, []string{"base.ts", "consumer.ts", "impl.ts"}) {
+    t.Fatalf("an edited dependency and its edited user reach %v", reached)
   }
   if !session.compiler.Program().IncrementalDiagnostics() {
     t.Fatal("the session checks every file again after each edit")
@@ -125,7 +145,10 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   assertServeShardFactsMatchFullDump(t, session)
 
   impl := filepath.Join(root, "src", "impl.ts")
-  if err := os.WriteFile(impl, []byte("import { Base } from './base';\nexport class Impl implements Base { run(): void { const touched = true; void touched; } }\n"), 0o644); err != nil {
+  implement := func(body string) error {
+    return os.WriteFile(impl, []byte("import { Base } from './base';\n/** @evidence docs/sale.md#pricing States the rule. */\nexport class Impl implements Base { run(): void { "+body+" } }\n"), 0o644)
+  }
+  if err := implement("const touched = true; void touched;"); err != nil {
     t.Fatal(err)
   }
   snapshot, mode, changed, err := snapshotGraphShardState(session)
@@ -137,6 +160,17 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   }
   requireStandingFindings("a body edit", committedServeDiagnostics(session), false)
   assertServeShardFactsMatchFullDump(t, session)
+  citations := 0
+  for _, committed := range session.graphStore.shards {
+    for _, edge := range committed.shard.Edges {
+      if edge.Kind == "doc_ref" && edge.To == artifacts[0].Address {
+        citations++
+      }
+    }
+  }
+  if citations != 1 {
+    t.Fatalf("the edited declaration cites its document %d times, want 1", citations)
+  }
 
   // A session opened on the same disk owes nothing to the resident one.
   dependency := filepath.Join(root, "packages", "dep")
@@ -178,10 +212,10 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
       return os.WriteFile(private, []byte(hidden("renamed", "Moved", "renamed", "return 1;")), 0o644)
     }, serveModeIncremental},
     {"a syntax error", func() error {
-      return os.WriteFile(impl, []byte("import { Base } from './base';\nexport class Impl implements Base { run(): void { const touched = ; } }\n"), 0o644)
+      return implement("const touched = ;")
     }, serveModeIncremental},
     {"a repaired syntax error", func() error {
-      return os.WriteFile(impl, []byte("import { Base } from './base';\nexport class Impl implements Base { run(): void { const touched = 1; void touched; } }\n"), 0o644)
+      return implement("const touched = 1; void touched;")
     }, serveModeIncremental},
     {"a new file", func() error {
       return os.WriteFile(added, []byte("import { consume } from './consumer';\nexport const added = consume;\n"), 0o644)
@@ -204,7 +238,7 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
       t.Fatalf("%s extracted %v, want the edited file alone", stage.name, extracted)
     }
     requireStandingFindings(stage.name, committedServeDiagnostics(session), stage.name == "a syntax error")
-    fresh, err := newGraphSession(root, "tsconfig.json")
+    fresh, err := open()
     if err != nil {
       t.Fatal(err)
     }

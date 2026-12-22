@@ -127,8 +127,13 @@ func TestServeSpeaksTheSharedContract(t *testing.T) {
   var diagnostics bytes.Buffer
   stdout, stderr = output, &diagnostics
   exited := make(chan int, 1)
+  consulted := false
+  environment := func(string) string {
+    consulted = true
+    return ""
+  }
   go func() {
-    exited <- runServe(arguments(contract.Serve), input, serveHost{git: git, producer: contract.Producer})
+    exited <- runServe(arguments(contract.Serve), input, serveHost{git: git, environment: environment, producer: contract.Producer})
     _ = output.Close()
   }()
   lines := bufio.NewReader(answers)
@@ -178,6 +183,9 @@ func TestServeSpeaksTheSharedContract(t *testing.T) {
   _ = requests.Close()
   if code := <-exited; code != 0 || diagnostics.Len() != 0 {
     t.Errorf("the server exited with %d: %s", code, diagnostics.String())
+  }
+  if !consulted {
+    t.Error("the server looked for the user's Git files in another environment than its host's")
   }
   if !same {
     var updated bytes.Buffer

@@ -30,8 +30,12 @@ import (
 func TestServeSessionReloadsInputsChangedDuringLoad(t *testing.T) {
   // Every changed file but the edited source lies outside `include`, since the
   // root file comparison alone would report a new or deleted root.
+  //
+  // The compiler reads the config and the manifest without the byte order mark
+  // they start with, which is no change of either.
+  const mark = "\ufeff"
   config := func(strict string) string {
-    return `{
+    return mark + `{
   "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "target": "ES2022", "module": "commonjs", "strict": ` + strict + ` },
   "include": ["src"]
 }`
@@ -45,7 +49,7 @@ export function main(): unknown { return [selected, helper, late]; }
 `
   }
   manifest := func(types string) string {
-    return `{ "name": "dep", "version": "1.0.0", "types": "` + types + `" }`
+    return mark + `{ "name": "dep", "version": "1.0.0", "types": "` + types + `" }`
   }
 
   cases := []struct {
