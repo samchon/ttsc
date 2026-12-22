@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/internal/ProcessIdentity";
 import { DependencyBuildAdmission } from "../../../../../packages/ttsc/src/launcher/internal/runtime/DependencyBuildAdmission";
 import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
 import { inspectDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/inspectDependencyBuildLock";
@@ -21,10 +23,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    unchanged lock state.
  * 3. Require negative, NaN and infinite budgets to throw RangeError, then release
  *    the lease and require the next wait to report it released.
+ * 4. Publish the build before the lock is taken, while a waiter pauses and with
+ *    the release itself: nobody builds it again.
+ * 5. Let a builder succeed and fail: it holds the lock only while it works.
+ * 6. Leave the lock of an ended holder: a waiter names its generation, and a
+ *    builder takes it over.
+ * 7. Refuse and break the lock's place: the build still runs.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual DependencyBuildAdmission.wait and run throw for a live held generation; inspection afterward retains its exact generation and no build callback executes. Normal release then produces the distinct released observation.
  * @evidence contracts/testing.md#independent-expectations Ownership is supplied by a successfully acquired lease of this live test process, independently of the contender's elapsed budget. A deadline restricts waiting rather than proving death; the acquired generation must remain unchanged until its owner releases it.
- * @evidence contracts/testing.md#distinguishing-cases Passive wait and full acquisition both expire with a positive short budget; zero-budget acquisition cannot invoke its builder; negative and nonfinite budgets reject. Explicit normal release changes the observation to released. Dead-owner (abandoned) handling is not exercised by this test.
+ * @evidence contracts/testing.md#distinguishing-cases Passive wait and full acquisition both expire with a positive short budget; zero-budget acquisition cannot invoke its builder; negative and nonfinite budgets reject. Explicit normal release changes the observation to released. A publication appears at each of the three moments a contender reads the cache, and an ended holder stands beside the live ones.
  * @evidence contracts/testing.md#execution-ownership This named source-unit entry directly invokes authored admission and lease operations over an isolated temporary filesystem. It builds no artifact, installs no consumer and starts no product host; its current PID is already alive rather than a fabricated liveness stub.
  */
 export function test_dependency_build_admission_preserves_live_ownership_when_the_contender_expires(): void {
@@ -104,4 +112,172 @@ export function test_dependency_build_admission_preserves_live_ownership_when_th
       outcome: "released",
     },
   );
+
+  // 4. A build that another process published is used, whenever it appears.
+  const base = TestProject.physicalPath(root);
+  let place = 0;
+  const open = () => {
+    const directory = path.join(base, `case-${++place}`);
+    const cache = path.join(directory, "cache");
+    const marker = path.join(directory, "cache.json");
+    const lock = path.join(directory, "lock");
+    fs.mkdirSync(cache, { recursive: true });
+    const generation = String(place).padStart(32, "0");
+    const emitDir = path.join(cache, `gen-${generation}`);
+    const output = path.join(emitDir, "index.js");
+    const built = {
+      emitDir,
+      outputs: ["index.js"],
+      emittedSources: { [output]: [path.join(directory, "index.ts")] },
+      emittedProjectMarkers: undefined,
+      emittedSourceProofFailures: undefined,
+      moduleOptions: { module: "commonjs" },
+      rootDir: directory,
+    };
+    const publish = (): typeof built => {
+      fs.mkdirSync(emitDir);
+      fs.writeFileSync(output, "exports.value = 1;\n");
+      fs.writeFileSync(marker, JSON.stringify({ ...built, generation }));
+      return built;
+    };
+    const run = (
+      build: () => typeof built,
+      canChange?: (directory: string) => boolean,
+    ) =>
+      DependencyBuildAdmission.run(
+        cache,
+        marker,
+        lock,
+        build,
+        1_000,
+        canChange,
+      );
+    const state = () => inspectDependencyBuildLock(lock, Date.now()).state;
+    /** Calls `act` once, between the read of the cache and that of the lock. */
+    const between = (act: () => void) => {
+      let acted = false;
+      return (location: string): boolean => {
+        if (!acted && location === path.join(lock, "current")) {
+          acted = true;
+          act();
+        }
+        return true;
+      };
+    };
+    return { between, built, cache, lock, marker, publish, run, state };
+  };
+  const unneeded = (): never => {
+    throw new Error("the published build is enough");
+  };
+
+  const ready = open();
+  ready.publish();
+  assert.deepEqual(ready.run(unneeded), ready.built);
+  assert.equal(fs.existsSync(ready.lock), false, "a hit takes no lock");
+
+  const raced = open();
+  assert.deepEqual(
+    raced.run(unneeded, raced.between(raced.publish)),
+    raced.built,
+    "published just before the lock was taken",
+  );
+  assert.equal(raced.state(), "released");
+
+  const awaited = open();
+  const peer = acquireDependencyBuildLock(awaited.lock)!;
+  let pauses = 0;
+  assert.deepEqual(
+    DependencyBuildAdmission.wait(
+      awaited.cache,
+      awaited.marker,
+      awaited.lock,
+      1_000,
+      undefined,
+      () => {
+        if (++pauses === 2) awaited.publish();
+      },
+    ),
+    { outcome: "built", built: awaited.built },
+  );
+  assert.equal(pauses, 2);
+  assert.equal(awaited.state(), "active", "a waiter ends no peer");
+  assert.equal(releaseDependencyBuildLock(awaited.lock, peer), true);
+
+  const finished = open();
+  const last = acquireDependencyBuildLock(finished.lock)!;
+  assert.deepEqual(
+    DependencyBuildAdmission.wait(
+      finished.cache,
+      finished.marker,
+      finished.lock,
+      1_000,
+      finished.between(() => {
+        finished.publish();
+        releaseDependencyBuildLock(finished.lock, last);
+      }),
+    ),
+    { outcome: "built", built: finished.built },
+    "published and released after the cache was read",
+  );
+
+  // 5. The builder holds the lock while it works, and never after it.
+  const fresh = open();
+  assert.deepEqual(
+    fresh.run(() => {
+      assert.equal(fresh.state(), "active");
+      return fresh.publish();
+    }),
+    fresh.built,
+  );
+  assert.equal(fresh.state(), "released");
+  const failing = open();
+  const failure = new Error("the build failed");
+  assert.throws(
+    () =>
+      failing.run(() => {
+        assert.equal(failing.state(), "active");
+        throw failure;
+      }),
+    failure,
+  );
+  assert.equal(failing.state(), "released");
+
+  // 6. The lock of an ended holder is taken over by its exact generation.
+  const orphaned = open();
+  const lost = "f".repeat(32);
+  const current = path.join(orphaned.lock, "current");
+  fs.mkdirSync(current, { recursive: true });
+  fs.writeFileSync(path.join(current, "generation"), `${lost}\n`);
+  fs.writeFileSync(
+    path.join(current, "owner.json"),
+    JSON.stringify({
+      ...ProcessIdentity.of(),
+      generation: lost,
+      pid: 2_147_483_646,
+    }),
+  );
+  const observed = DependencyBuildAdmission.wait(
+    orphaned.cache,
+    orphaned.marker,
+    orphaned.lock,
+    1_000,
+  );
+  assert.ok(observed.outcome === "abandoned", observed.outcome);
+  assert.deepEqual(observed.fence, { generation: lost });
+  assert.match(observed.reason, /^pid 2147483646 on .* is no longer running$/);
+  assert.equal(orphaned.state(), "abandoned", "a waiter retires nothing");
+  assert.deepEqual(orphaned.run(orphaned.publish), orphaned.built);
+  assert.equal(orphaned.state(), "released");
+
+  // 7. A lock that cannot be used costs coordination, never the build.
+  const refused = open();
+  assert.deepEqual(
+    refused.run(refused.publish, (location) => location === refused.cache),
+    refused.built,
+  );
+  assert.equal(fs.existsSync(refused.lock), false);
+  const blocked = open();
+  fs.writeFileSync(blocked.lock, "no directory");
+  assert.deepEqual(blocked.run(blocked.publish), blocked.built);
+  assert.equal(fs.readFileSync(blocked.lock, "utf8"), "no directory");
 }
