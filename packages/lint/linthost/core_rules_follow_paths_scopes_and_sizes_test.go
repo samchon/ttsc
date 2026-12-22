@@ -116,6 +116,7 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"no-magic-numbers", "a[4294967294]; a[+2]; a[5n]; a[-5]; a[2.5]; a[4294967295]; f(5n, -6n);", []string{"-5", "2.5", "4294967295", "5n", "-6n"}},
     {"typescript/no-magic-numbers", "const a = 60, b = -5; a[2]; parseInt(a, 10); enum E { A = -5 } f({ a: 5 }); a.b = 5; f(1n, 0n, -1n);", nil},
     {"typescript/no-magic-numbers", "let a = -5; f(5); f(5n);", []string{"-5", "5", "5n"}},
+    {"typescript/no-magic-numbers", "type A = 5 | -6; let b: B<7>; let c: D[8]; f<9n>(b as 10);", nil},
     {"prefer-destructuring", "const a = b?.a; const c = b?.d.c; const e = f?.[0]; { using a = b.a; }", nil},
     {"prefer-destructuring", "const a = b.a; const c = b[0];", []string{"a = b.a", "c = b[0]"}},
     {"prefer-destructuring", "a = b.a; (c) = b[0]; d.e = b[1];", []string{"a = b.a", "(c) = b[0]", "d.e = b[1]"}},

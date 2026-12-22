@@ -28,16 +28,12 @@ func (tsNoMagicNumbers) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNumericLiteral, shimast.KindBigIntLiteral}
 }
 func (tsNoMagicNumbers) Check(ctx *Context, node *shimast.Node) {
-  if node == nil {
-    return
-  }
   // Identify the surface node that represents the numeric value:
   // either the literal itself or the wrapping `+lit` / `-lit` unary.
   surface := signedNumber(node)
-  // Skip when the literal lives inside a type position. A literal type
-  // (`type N = 5`, `Array<10>`) is not a runtime constant — the
+  // A literal type (`type N = 5`, `A<10>`) is not a runtime constant — the
   // rule's concern is unexplained runtime values.
-  if isInsideTypePosition(surface) {
+  if surface.Parent.Kind == shimast.KindLiteralType {
     return
   }
   // `const OK = 200` and `enum S { OK = 200 }` are themselves the named
@@ -54,33 +50,6 @@ func (tsNoMagicNumbers) Check(ctx *Context, node *shimast.Node) {
     return
   }
   ctx.Report(surface, "No magic number: extract into a named constant or enum member.")
-}
-
-// isInsideTypePosition reports whether `surface` is reached only
-// through type-syntax ancestors before hitting a value-bearing node.
-// Literal types, type arguments, and type aliases are type positions;
-// the rule has nothing to say about literals that never reach runtime.
-func isInsideTypePosition(surface *shimast.Node) bool {
-  for p := surface.Parent; p != nil; p = p.Parent {
-    switch p.Kind {
-    case shimast.KindLiteralType,
-      shimast.KindTypeReference,
-      shimast.KindTypeAliasDeclaration,
-      shimast.KindUnionType,
-      shimast.KindIntersectionType,
-      shimast.KindTypeOperator,
-      shimast.KindIndexedAccessType,
-      shimast.KindMappedType,
-      shimast.KindConditionalType,
-      shimast.KindTypeParameter:
-      return true
-    case shimast.KindPrefixUnaryExpression,
-      shimast.KindParenthesizedExpression:
-      continue
-    }
-    return false
-  }
-  return false
 }
 
 // isWellKnownUnitNumber reports whether `surface` is the literal `0`,
