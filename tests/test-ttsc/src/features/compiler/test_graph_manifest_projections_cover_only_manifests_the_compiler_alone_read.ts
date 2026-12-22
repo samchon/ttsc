@@ -22,7 +22,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Write manifests the compiler read as package metadata, one it imported as a
  *    JSON module, one in the configuration chain, a content mapper's, one
  *    edited after its read, one whose read failed, and a source file.
- * 2. Project a graph recording each read, under 7.0 and under 7.1.
+ * 2. Project a graph recording each read.
  * 3. Only the metadata manifests carry the projection of the line's members; a
  *    differently cased member spelling counts as the member under a
  *    case-insensitive graph, and a graph with nothing to project is returned as
@@ -30,7 +30,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The producer step runs on real manifests on disk and a graph shaped as the built-in host reports it.
  * @evidence contracts/testing.md#independent-expectations Each expected projection is the line's projection of the bytes the test wrote; the excluded reads follow from who else reads each file, written literally.
- * @evidence contracts/testing.md#distinguishing-cases A metadata read, an imported module, a config, a mapper manifest, a moved file, a failed read, a non-manifest, a case-variant member spelling, both lines and an empty graph each exercise one decision.
+ * @evidence contracts/testing.md#distinguishing-cases A metadata read, an imported module, a config, a mapper manifest, a moved file, a failed read, a non-manifest, a case-variant member spelling and an empty graph each exercise one decision.
  * @evidence contracts/testing.md#execution-ownership Unit test over a temporary directory; no compiler, host or Go build runs.
  */
 export function test_graph_manifest_projections_cover_only_manifests_the_compiler_alone_read(): void {
