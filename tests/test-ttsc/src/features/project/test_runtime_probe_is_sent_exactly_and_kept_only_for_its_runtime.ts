@@ -51,12 +51,23 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
     TTSC_NODE_BINARY: undefined,
     [TtsxNodeOptions.RECORD]: undefined,
   };
-  const identities = PluginContentIdentities.open({
+  const opened = PluginContentIdentities.open({
     projectRoot: root,
     cacheDir: cache,
     env: SidecarEnvironment.merge(process.env, clean),
   });
-  assert.ok(identities);
+  assert.ok(opened);
+  // Node can lie on a drive this store has no clock for, and each proof would
+  // then read its hundred megabytes again. The case supplies that clock.
+  const installed = fs.statSync(process.execPath, { bigint: true });
+  const { ctimeNs, mtimeNs } = installed;
+  const identities: PluginContentIdentities.Store = {
+    ...opened,
+    references: new Map([
+      [installed.dev, (ctimeNs > mtimeNs ? ctimeNs : mtimeNs) + 1n],
+      ...opened.references,
+    ]),
+  };
   const node = { bun: false, registerHooks: true };
   const healthy = ({ binary }: { binary: string }) =>
     AuthoredDescriptorEvaluator.runtime(binary);
