@@ -857,13 +857,13 @@ function pathIsWithin(child: string, parent: string): boolean {
  * complete observation of routed projects, config sources and recorded inputs,
  * and retains the full baseline consumed by full-key snapshot comparisons.
  *
- * A successful call makes two equal observations of everything the selected mode
- * hashes, at Metro's static-key boundary and not once per delivered module. A
- * full observation reads the bytes of every project file and recorded input,
- * and its run baseline retains their hashes so a worker can prove that its
- * generation matches the state keyed here. A static observation reads config
- * text, names and native identities only. Its baseline says which files the key
- * already covers, and holds no content a worker could compare.
+ * A successful call makes two equal observations of everything the selected
+ * mode hashes, at Metro's static-key boundary and not once per delivered
+ * module. A full observation reads the bytes of every project file and recorded
+ * input, and its run baseline retains their hashes so a worker can prove that
+ * its generation matches the state keyed here. A static observation reads
+ * config text, names and native identities only. Its baseline says which files
+ * the key already covers, and holds no content a worker could compare.
  *
  * @evidence contracts/common.md#principled-implementation
  *   The shared project walker/policy and input-state APIs supply real file,
@@ -1820,10 +1820,11 @@ function listExpiredKeyBaselines(directory: string): string[] {
  *
  * `operations` is the read boundary (existence, listing, file text and the
  * pause between passes); the default reads the real filesystem, and a test
- * passes its own to interleave a compaction with a listing. A pass is retried at most
- * {@link SNAPSHOT_LISTING_ATTEMPTS} (8) times with a 5 ms pause between passes,
- * so a held lock costs a call at most about 40 ms before the state is reported
- * untrusted; the retry is bounded and holds no resource between passes.
+ * passes its own to interleave a compaction with a listing. A pass is retried
+ * at most {@link SNAPSHOT_LISTING_ATTEMPTS} (8) times with a 5 ms pause between
+ * passes, so a held lock costs a call at most about 40 ms before the state is
+ * reported untrusted; the retry is bounded and holds no resource between
+ * passes.
  *
  * The result contains sorted absolute file and tree paths, the epoch identity,
  * and tainted/volatile flags. It reads persisted evidence without revalidating

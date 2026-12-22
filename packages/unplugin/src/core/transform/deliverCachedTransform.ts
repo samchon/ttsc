@@ -27,7 +27,8 @@ import { notifyWatchInputs } from "./watch/notifyWatchInputs";
  * inputs and return control to the host. Compile failure retains its existing
  * terminal policy through selectOrEvict and reports repair inputs. An adopted
  * generation whose shared payload is gone throws `TtscSharedPayloadError` after
- * its eviction, and the caller delivers from a replacement (samchon/ttsc#2313).
+ * its eviction, and the caller delivers from a replacement
+ * (samchon/ttsc#2313).
  *
  * @evidence contracts/common.md#principled-implementation Captured and reused results share lifecycle admission, output selection, diagnostics and host handoff; incomplete ownership is evicted on any failed delivery effect, while missing output remains a host fallthrough.
  * @evidence contracts/common.md#clear-and-simple-design One synchronous boundary removes duplicate initial/cache-hit delivery paths and their divergent callback and cleanup rules.

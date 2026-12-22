@@ -87,7 +87,8 @@ export class TransformFactStore {
     const inputs: TransformEvidenceInput[] = [];
     const packs = await Promise.all(
       Object.entries(stored.facts).map(
-        async ([digest, indexes]) => [await this.pack(digest), indexes] as const,
+        async ([digest, indexes]) =>
+          [await this.pack(digest), indexes] as const,
       ),
     );
     for (const [pack, indexes] of packs) {
@@ -177,7 +178,8 @@ export class TransformFactStore {
       if (packDigest(texts) !== digest) return undefined;
       const pack = Promise.resolve(digest);
       for (const [index, text] of texts.entries())
-        if (!this.locations.has(text)) this.locations.set(text, { index, pack });
+        if (!this.locations.has(text))
+          this.locations.set(text, { index, pack });
       return facts;
     } catch {
       // A store that cannot answer holds no usable pack.

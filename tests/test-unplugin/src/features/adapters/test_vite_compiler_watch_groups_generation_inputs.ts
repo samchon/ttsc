@@ -170,10 +170,7 @@ function assertAffectedFilesMatchTheirWatchLists(root: string): void {
     temporaryTsconfig: path.join(root, "generated.json"),
   };
   const prepare = (
-    result: Extract<
-      TtscCachedProjectTransform["result"],
-      { type: "success" }
-    >,
+    result: Extract<TtscCachedProjectTransform["result"], { type: "success" }>,
   ) => {
     const props = { projectRoot: root, result };
     const state = envelopeDerivation(props);

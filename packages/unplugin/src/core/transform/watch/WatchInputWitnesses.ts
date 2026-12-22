@@ -13,8 +13,8 @@ import { createWatchInputObservation } from "./captureWatchInputBaselines";
  * records against the same inputs (samchon/ttsc#2273).
  *
  * The process keeps the last proven baseline of each input with the metadata it
- * was read under. A round answers each input once. An input whose metadata still
- * holds is answered without reading its content, by the rule of the other
+ * was read under. A round answers each input once. An input whose metadata
+ * still holds is answered without reading its content, by the rule of the other
  * validators: the signature is separable against a clock reference minted
  * before the round's first observation (`stampSeparable`), and the input still
  * lies in the directory it was proven in. An input whose own name is a link or
@@ -49,8 +49,8 @@ export class WatchInputWitnesses {
    * Use a round only within one synchronous stretch: an answer states the input
    * at the time of its first question.
    *
-   * The returned function answers one absolute input spelling with the facts the
-   * options ask for, or `undefined` when the input did not hold still.
+   * The returned function answers one absolute input spelling with the facts
+   * the options ask for, or `undefined` when the input did not hold still.
    *
    * @evidence contracts/common.md#principled-implementation The clock reference is minted before the first metadata read of the round, as the separability rule requires.
    * @evidence contracts/common.md#clear-and-simple-design The closure holds the round's identity context and answers, so ending the round drops both.

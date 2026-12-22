@@ -53,7 +53,10 @@ export function test_input_observer_event_burst_visits_each_input_once(): void {
   pending.remove(removed);
   scope.entries.add(late);
   pending.release(closed);
-  assert.deepEqual(new Set(pending.take()), new Set([...inputs.slice(1), late]));
+  assert.deepEqual(
+    new Set(pending.take()),
+    new Set([...inputs.slice(1), late]),
+  );
   pending.mark(scopeOf([]));
   assert.equal(pending.empty(), true, "a scope without inputs owes nothing");
   pending.mark(scope);

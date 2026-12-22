@@ -23,8 +23,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    read. Require the same key after both files change.
  * 2. Add a member between the two observations and require a nonce, then compare
  *    the settled membership and its restoration.
- * 3. In the full key, count two reads of a source reached through two roots and
- *    of the recorded input. Change the source between observations and require a
+ * 3. In the full key, count two reads of a source reached through two roots and of
+ *    the recorded input. Change the source between observations and require a
  *    nonce, then compare its settled content and a new member.
  *
  * @evidence contracts/testing.md#behavioral-verification The real fingerprint runs over a real project through operations that count each read and listing and delegate to the native filesystem.
@@ -93,7 +93,11 @@ export function test_cache_key_reads_each_source_once_per_observation(): void {
   // 1. The static key.
   const initial = key(true);
   assert.match(initial, digest);
-  assert.deepEqual([...reads], [], "the static key reads no file it only names");
+  assert.deepEqual(
+    [...reads],
+    [],
+    "the static key reads no file it only names",
+  );
   const observation = listings / 2;
   assert.ok(Number.isInteger(observation) && observation > 0);
   fs.writeFileSync(source, "export const a=2;");

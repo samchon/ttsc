@@ -39,9 +39,9 @@ const MAX_HOST_INPUT_WATCH_SCOPES = 16;
  *
  * Linked components, symlink or hard-linked files and uncertain identities keep
  * metadata validation. Past the watch root limit, directories of one install or
- * package share one recursive watch on it (samchon/ttsc#2331). Too many unrelated
- * roots even then disable notification authority rather than dropping inputs
- * from validation.
+ * package share one recursive watch on it (samchon/ttsc#2331). Too many
+ * unrelated roots even then disable notification authority rather than dropping
+ * inputs from validation.
  *
  * Path parsing follows the supplied filesystem's platform. An unknown case
  * policy keeps input metadata validation; a foreign view supplies its own watch
@@ -370,7 +370,10 @@ export async function createHostInputMutationTracker(
       { key: string; directory: string; uncertainNames?: true }[]
     >();
     for (const [key, location] of locationsByDirectory) {
-      if (location.aliased === true || location.directory === internal?.physical)
+      if (
+        location.aliased === true ||
+        location.directory === internal?.physical
+      )
         continue;
       const covering = coveringWatchRoot(
         location.directory,
