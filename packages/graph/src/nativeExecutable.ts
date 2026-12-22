@@ -71,6 +71,7 @@ export function ensureExecutable(
 export function captureProcessOutput(
   projectRoot: string,
   temporary: IGraphHost["temporary"] = GraphHost.NATIVE.temporary,
+  open: (file: string) => number = (file) => fs.openSync(file, "w+"),
 ): CapturedProcessOutput {
   const directory = OwnedTempDirectory.create(
     "ttsc-graph-spawn-",
@@ -78,32 +79,25 @@ export function captureProcessOutput(
   );
   const stdoutPath = path.join(directory, "stdout");
   const stderrPath = path.join(directory, "stderr");
-  let stdoutFd: number;
-  try {
-    stdoutFd = fs.openSync(stdoutPath, "w+");
-  } catch (error) {
+  const descriptors: number[] = [];
+  // A closed descriptor's number is given to the next file this process opens,
+  // so each is forgotten as it is closed.
+  const dispose = (): void => {
+    for (const descriptor of descriptors.splice(0)) closeQuietly(descriptor);
     removeQuietly(directory);
-    throw error;
-  }
+  };
+  let stdoutFd: number;
   let stderrFd: number;
   try {
-    stderrFd = fs.openSync(stderrPath, "w+");
+    descriptors.push((stdoutFd = open(stdoutPath)));
+    descriptors.push((stderrFd = open(stderrPath)));
   } catch (error) {
-    // The first descriptor and the directory are already live, and no caller
-    // ever received a handle to dispose of them.
-    closeQuietly(stdoutFd);
-    removeQuietly(directory);
+    // No caller received a handle to dispose of what is already live.
+    dispose();
     throw error;
   }
-  let disposed = false;
   return {
-    dispose(): void {
-      if (disposed) return;
-      disposed = true;
-      closeQuietly(stdoutFd);
-      closeQuietly(stderrFd);
-      removeQuietly(directory);
-    },
+    dispose,
     read(stream): string {
       const location = stream === "stdout" ? stdoutPath : stderrPath;
       return fs.readFileSync(location, "utf8");

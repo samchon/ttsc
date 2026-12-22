@@ -5,15 +5,15 @@ import { TtscGraphLauncherArguments } from "../../../../packages/graph/src/TtscG
 import { GraphArgumentError } from "../../../../packages/graph/src/launcherArgs";
 
 /**
- * Verifies the launcher parsers reject twenty-eight malformed argument vectors
- * and forward valid dump argv unchanged.
+ * Verifies the launcher parsers reject malformed argument vectors and forward
+ * valid dump argv unchanged.
  *
  * The view, dump and project-level parsers must throw GraphArgumentError on
  * missing, empty, unknown and out-of-domain values, while valid dump arguments
  * must pass validation and be forwarded as written.
  *
- * 1. Run each of the twenty-eight malformed vectors through the matching parser
- *    (view, dump or project) and require GraphArgumentError.
+ * 1. Run each malformed vector through the matching parser (view, dump or project)
+ *    and require GraphArgumentError.
  * 2. Accept three valid dump vectors (separate flags, equals flags with
  *    --pretty=false, and --help) and require dumpVector to return them
  *    unchanged.
@@ -21,9 +21,9 @@ import { GraphArgumentError } from "../../../../packages/graph/src/launcherArgs"
  *    and a spawn error to code 1 with an owned diagnostic, and require
  *    dumpVector to append an artifacts path containing a space as one element.
  *
- * @evidence contracts/testing.md#behavioral-verification TtscGraphLauncherArguments.view, dump and project must each throw GraphArgumentError for the twenty-eight listed vectors; dump must accept and dumpVector must echo the three valid dump vectors; dumpCompletion must map status 23 to { code: 23 }, a null status to { code: 1 } and a spawn error to { code: 1, diagnostic: "@ttsc/graph: native write failure\n" }; dumpVector must append ["--artifacts", "artifact file.json"] after --pretty.
+ * @evidence contracts/testing.md#behavioral-verification TtscGraphLauncherArguments.view, dump and project must each throw GraphArgumentError for the listed vectors; view must keep the last of repeated options; dump must accept and dumpVector must echo the three valid dump vectors; dumpCompletion must map status 23 to { code: 23 }, a null status to { code: 1 } and a spawn error to { code: 1, diagnostic: "@ttsc/graph: native write failure\n" }; dumpVector must append ["--artifacts", "artifact file.json"] after --pretty.
  * @evidence contracts/testing.md#independent-expectations The malformed vectors, the complete expected argv arrays, the status 23 and the diagnostic text are literals written in the test; no executable or product serializer produces them. The status-23 completion is asserted once per valid vector, so it is repeated rather than varied.
- * @evidence contracts/testing.md#distinguishing-cases Malformed inputs span missing values, empty equals values, unknown flags, non-numeric, negative, fractional, zero, unsafe and out-of-range numbers, and a value on a bare flag, contrasted with valid separate, equals and help spellings. Numeric status contrasts null status and a spawn error. Port 0 and 65535 pair with maxNodes 1 and 9007199254740991 to assert both accepted domain boundaries with literal full viewer coordinates.
+ * @evidence contracts/testing.md#distinguishing-cases Malformed inputs span missing values, another option in the place of a value, empty and blank values, unknown flags, non-numeric, negative, fractional, zero, unsafe and out-of-range numbers, and a value on a bare flag, contrasted with valid separate, equals and help spellings. Numeric status contrasts null status and a spawn error. Port 0 and 65535 pair with maxNodes 1 and 9007199254740991 to assert both accepted domain boundaries with literal full viewer coordinates.
  * @evidence contracts/testing.md#execution-ownership Calls the pure TtscGraphLauncherArguments operations and the GraphArgumentError type in the test process; no child process, native artifact or installed consumer is involved.
  */
 export async function test_ttscgraph_launcher_rejects_malformed_arguments(): Promise<void> {
@@ -48,6 +48,9 @@ export async function test_ttscgraph_launcher_rejects_malformed_arguments(): Pro
     ["view", "-p"],
     ["view", "--no-open=true"],
     ["view", "--unknown-flag"],
+    ["view", "--cwd", "--no-open"],
+    ["view", "--cwd", " "],
+    ["view", "--cwd=\t"],
     ["--cxd", root],
     ["--cwd"],
     ["--tsconfig"],
@@ -113,6 +116,18 @@ export async function test_ttscgraph_launcher_rejects_malformed_arguments(): Pro
         { cwd: root, tsconfig: "tsconfig.json", port, maxNodes, open: false },
       );
     }
+    // An option given again replaces the earlier value, under either name.
+    assert.deepEqual(
+      TtscGraphLauncherArguments.view([
+        "--cwd=elsewhere",
+        "--tsconfig",
+        "first.json",
+        `--cwd=${root}`,
+        "-p",
+        "last.json",
+      ]),
+      { cwd: root, tsconfig: "last.json", port: 0, maxNodes: 1200, open: true },
+    );
     assert.deepEqual(
       TtscGraphLauncherArguments.dumpCompletion({ status: null }),
       { code: 1 },

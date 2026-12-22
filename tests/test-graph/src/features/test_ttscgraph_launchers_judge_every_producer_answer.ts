@@ -7,6 +7,7 @@ import { launchGraph } from "../../../../packages/graph/src/internal/launchGraph
 import { TtscGraphSession } from "../../../../packages/graph/src/model/TtscGraphSession";
 import { loadGraph } from "../../../../packages/graph/src/model/loadGraph";
 import { publishArtifactsResident } from "../../../../packages/graph/src/model/publishedArtifacts";
+import { captureProcessOutput } from "../../../../packages/graph/src/nativeExecutable";
 import { TestProject } from "../../../utils/src/TestProject";
 import { abandonTempDirectory } from "../../../utils/src/abandonTempDirectory";
 import { serveContract } from "./internal/graphContract";
@@ -28,7 +29,8 @@ const PRODUCER = path.resolve("/producer/ttscgraph");
  *
  * 1. Let the producer fail to start, refuse, end by a signal, print half a dump,
  *    nothing, another schema or another shape, and compare what each path
- *    reports. A capture a killed launcher left there is gone.
+ *    reports. A capture a killed launcher left there is gone, and one that opens
+ *    halfway or is let go twice takes no file of another owner with it.
  * 2. Let a publisher answer every way it can, over the one-shot and the resident
  *    path, and compare the requests and the artifacts the producer is given.
  * 3. Run without a producer installed, with a malformed command line and with a
@@ -140,6 +142,48 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
       ]);
     }
     assert.deepEqual(fs.readdirSync(temporary), ["project"], "left a capture");
+
+    // A capture that cannot open its second file leaves nothing of the first.
+    const isOpen = (descriptor: number): boolean => {
+      try {
+        fs.fstatSync(descriptor);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const full = new Error("EMFILE: too many open files");
+    const opened: number[] = [];
+    assert.throws(
+      () =>
+        captureProcessOutput(
+          cwd,
+          () => temporary,
+          (file) => {
+            if (opened.length === 1) throw full;
+            opened.push(fs.openSync(file, "w+"));
+            return opened[0]!;
+          },
+        ),
+      (error) => error === full,
+    );
+    assert.deepEqual(
+      [opened.map(isOpen), fs.readdirSync(temporary)],
+      [[false], ["project"]],
+    );
+    // Its numbers belong to whoever opens a file next, once it let them go.
+    const capture = captureProcessOutput(cwd, () => temporary);
+    capture.dispose();
+    assert.deepEqual(
+      [capture.stdoutFd, capture.stderrFd].map(isOpen),
+      [false, false],
+    );
+    const later = ["dump", "log"].map((name) =>
+      fs.openSync(path.join(cwd, name), "w"),
+    );
+    capture.dispose();
+    assert.deepEqual(later.map(isOpen), [true, true]);
+    for (const descriptor of later) fs.closeSync(descriptor);
 
     // 2. Every way a publisher can answer.
     const publisher = { binary: "/plugin/lint", manifest: "[]" };

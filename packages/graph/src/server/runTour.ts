@@ -8,7 +8,7 @@ import { ITtscGraphNext } from "../structures/ITtscGraphNext";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { ITtscGraphTour } from "../structures/ITtscGraphTour";
 import { ITtscGraphTrace } from "../structures/ITtscGraphTrace";
-import { exportFanIn, hasExportSurface } from "./exportSurface";
+import { exportFanIn } from "./exportSurface";
 import { isSupportPath, isTestPath } from "./pathPolicy";
 import { resolveGraphHandle } from "./resolveHandle";
 import { IRunnerOutput, resultNext } from "./resultNext";

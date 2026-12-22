@@ -16,7 +16,7 @@ import { TtscGraphNativeArguments } from "../../../../packages/graph/src/model/T
  *
  * @evidence contracts/testing.md#behavioral-verification Calls real launcher parsers and native argv builders, asserting optional-state preservation, true/false forwarding, last-option precedence and rejected input.
  * @evidence contracts/testing.md#independent-expectations Literal boolean values and native flag assignments define expected permission without deriving it from parser output.
- * @evidence contracts/testing.md#distinguishing-cases Covers omission, true, false, repetition, equals syntax and invalid values across MCP, viewer and dump grammar.
+ * @evidence contracts/testing.md#distinguishing-cases Covers omission, every spelling of true and false that Go's flag package reads, repetition, equals syntax and invalid values across MCP, viewer and dump grammar.
  * @evidence contracts/testing.md#execution-ownership The graph unit runner executes portable parsers and argv construction without a native process or consumer installation.
  */
 export function test_graph_entrypoints_forward_explicit_external_code_permission(): void {
@@ -29,8 +29,12 @@ export function test_graph_entrypoints_forward_explicit_external_code_permission
     for (const [args, expected] of [
       [[], undefined],
       [["--runExternalCode"], true],
-      [["--runExternalCode=true"], true],
-      [["--runExternalCode=false"], false],
+      ...["1", "t", "T", "true", "TRUE", "True"].map(
+        (spelling) => [[`--runExternalCode=${spelling}`], true] as const,
+      ),
+      ...["0", "f", "F", "false", "FALSE", "False"].map(
+        (spelling) => [[`--runExternalCode=${spelling}`], false] as const,
+      ),
       [["--runExternalCode", "--runExternalCode=false"], false],
     ] as const) {
       try {
@@ -44,7 +48,11 @@ export function test_graph_entrypoints_forward_explicit_external_code_permission
         errors.push(error);
       }
     }
-    assert.throws(() => parse(["--runExternalCode=maybe"]), GraphArgumentError);
+    for (const spelling of ["maybe", "tRUE", "yes", ""])
+      assert.throws(
+        () => parse([`--runExternalCode=${spelling}`]),
+        GraphArgumentError,
+      );
   }
   if (errors.length !== 0)
     throw new AggregateError(errors, "permission parser cases failed");

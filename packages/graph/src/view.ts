@@ -9,6 +9,7 @@ import { TtscGraphViewSnapshot } from "./TtscGraphViewSnapshot";
 import { GraphHost } from "./internal/GraphHost";
 import type { IGraphHost } from "./internal/IGraphHost";
 import { InstalledGraphBinary } from "./internal/InstalledGraphBinary";
+import { viewResponse } from "./internal/viewResponse";
 import { TtscGraphNativeArguments } from "./model/TtscGraphNativeArguments";
 import { publishArtifacts } from "./model/publishedArtifacts";
 import { captureProcessOutput, ensureExecutable } from "./nativeExecutable";
@@ -54,39 +55,16 @@ export function runView(
   let endpoint = `127.0.0.1:${opts.port}`;
   const connections = new Set<Socket>();
   const server = http.createServer((req, res) => {
-    if (state !== "ready" || prepared === undefined) {
-      res.writeHead(503, {
-        "content-type": "text/plain; charset=utf-8",
-        connection: "close",
-      });
-      res.end("The graph viewer is not ready.\n");
-      return;
-    }
-    const url = (req.url ?? "/").split("?")[0];
-    if (url === "/graph.json") {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(prepared.graphJson);
-    } else if (url === "/viewer.js") {
-      res.writeHead(200, {
-        "content-type": "application/javascript; charset=utf-8",
-      });
-      res.end(prepared.viewerJs);
-    } else {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(prepared.indexHtml);
-    }
+    const { status, headers, body } = viewResponse(prepared, req.url);
+    res.writeHead(status, headers);
+    res.end(body);
   });
   const signalReleases: (() => void)[] = [];
   const releaseSignals = (): void => {
     for (const release of signalReleases.splice(0)) release();
   };
-  const reportCloseFailure = (error: Error): void => {
-    host.complete(1);
-    host.write(
-      "stderr",
-      `@ttsc/graph: could not close the 3D viewer at ${endpoint} (${error.message}).\n`,
-    );
-  };
+  // The one way out of preparation: a scheduled step runs only while nothing
+  // stopped the viewer, so no step has to ask.
   const stop = (): void => {
     if (state === "closed") return;
     state = "closing";
@@ -97,17 +75,10 @@ export function runView(
     prepared = undefined;
     for (const connection of connections) connection.destroy();
     // If cancellation preceded the listening event, that event owns closure.
-    if (!server.listening || closeRequested) return;
+    // Closing fails only for a server that is not listening.
+    if (!server.listening) return;
     closeRequested = true;
-    try {
-      server.close((error) => {
-        if (error) reportCloseFailure(error);
-      });
-    } catch (error) {
-      reportCloseFailure(
-        error instanceof Error ? error : new Error(String(error)),
-      );
-    }
+    server.close();
   };
   const interrupt = (): void => {
     host.complete(130);
@@ -123,12 +94,7 @@ export function runView(
     if (state === "closing" || state === "closed") connection.destroy();
   });
   server.once("close", () => {
-    if (pending !== undefined) {
-      clearImmediate(pending);
-      pending = undefined;
-    }
     state = "closed";
-    prepared = undefined;
     releaseSignals();
   });
   server.on("error", (error: NodeJS.ErrnoException) => {
@@ -143,11 +109,6 @@ export function runView(
     host.complete(1);
     if (!server.listening && !closeRequested) {
       state = "closed";
-      if (pending !== undefined) {
-        clearImmediate(pending);
-        pending = undefined;
-      }
-      prepared = undefined;
       releaseSignals();
     } else stop();
   });
@@ -164,7 +125,6 @@ export function runView(
         stop();
         return;
       }
-      if (state !== "binding") return;
       const address = server.address();
       const port =
         typeof address === "object" && address ? address.port : opts.port;
@@ -172,7 +132,6 @@ export function runView(
       state = "preparing";
       pending = setImmediate(() => {
         pending = undefined;
-        if (state !== "preparing") return;
         try {
           const result = prepareView(opts, binary, host);
           if (typeof result === "number") {
@@ -184,7 +143,6 @@ export function runView(
           // and transport events are handled before publishing readiness.
           pending = setImmediate(() => {
             pending = undefined;
-            if (state !== "preparing") return;
             prepared = result;
             state = "ready";
             const counts = result.payload.counts;

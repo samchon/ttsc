@@ -36,27 +36,3 @@ export function exportFanIn(graph: TtscGraphMemory, id: string): number {
   for (const edge of graph.incoming(id)) if (edge.kind === "exports") count++;
   return count;
 }
-
-/**
- * True when the graph carries an exports edge at all.
- *
- * The answer is cached by immutable graph generation, including false.
- *
- * @evidence contracts/common.md#principled-implementation Existence of an exports edge establishes collection of at least one module surface without guessing from local declaration flags.
- * @evidence contracts/common.md#clear-and-simple-design A WeakMap holds the generation-wide predicate result for all rankers.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A false cached answer is retained as a real result rather than mistaken for a cache miss.
- * @evidence contracts/common.md#meaningful-documentation Native prose states the edge criterion and generation-scoped caching.
- * @evidence contracts/performance.md#efficient-algorithms The first check scans edges until a match; later lookups are map accesses.
- * @evidence contracts/performance.md#reuse-equivalent-work The model's owned frozen facts make graph identity a stable generation key; a new generation is a different key and does not inherit the result.
- * @evidence contracts/performance.md#bound-retention-and-release-resources WeakMap entries follow graph reachability and do not retain historical graph generations.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation scans in-memory edges and caches the answer per graph object.
- */
-export function hasExportSurface(graph: TtscGraphMemory): boolean {
-  const known = cache.get(graph);
-  if (known !== undefined) return known;
-  const found = graph.edges.some((edge) => edge.kind === "exports");
-  cache.set(graph, found);
-  return found;
-}
-
-const cache = new WeakMap<TtscGraphMemory, boolean>();

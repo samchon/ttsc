@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
+import { setTimeout } from "node:timers/promises";
 
 import { launchGraph } from "../../../../packages/graph/src/internal/launchGraph";
+import { viewResponse } from "../../../../packages/graph/src/internal/viewResponse";
 import { OwnedSynchronousProcess } from "../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
 import { TestProject } from "../../../utils/src/TestProject";
 import { serveContract } from "./internal/graphContract";
@@ -26,13 +29,15 @@ const SIGNALS = ["SIGINT", "SIGTERM"] as const;
  * 1. View on every platform, with a browser that starts, fails later or cannot be
  *    started, and fetch each address.
  * 2. Ask for the port in use, and run without the bundled page.
- * 3. Interrupt and terminate the running viewers.
+ * 3. Interrupt and terminate the running viewers, each while it reads a request.
  * 4. Run the shared wait of a plugin build in a starting viewer and count its
  *    listeners around it, then interrupt it before it prepared anything.
+ * 5. Interrupt a viewer whose graph was just built.
+ * 6. Ask for every address without a graph.
  *
  * @evidence contracts/testing.md#behavioral-verification The launcher builds the page from a supplied dump and serves it on a real loopback port; the responses, the opener request, the status and Node's own list of signal listeners are read.
  * @evidence contracts/testing.md#independent-expectations Each opener command is its platform's documented one, and 130 and 143 are the statuses of a process ended by SIGINT and SIGTERM.
- * @evidence contracts/testing.md#distinguishing-cases Three platforms and three ways a browser start ends all keep the page served, while a taken port and a missing page end the viewer; the listeners are counted before, during and after the wait and after the end.
+ * @evidence contracts/testing.md#distinguishing-cases Three platforms and three ways a browser start ends all keep the page served, while a taken port and a missing page end the viewer; the listeners are counted before, during and after the wait and after the end. A stop comes before the preparation, right after it and while a visitor's request is half sent.
  * @evidence contracts/testing.md#execution-ownership In process, with supplied programs and no signal sent; the listeners the viewer installed are called directly. Every server is joined before the temporary directory is removed.
  */
 export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Promise<void> {
@@ -54,14 +59,17 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
   const view = (
     platform: NodeJS.Platform,
     child: SuppliedChild | undefined,
-    options: { argv?: string[]; viewer?: string } = {},
+    options: { argv?: string[]; viewer?: string; building?: () => void } = {},
   ) => {
     const supplied = suppliedGraphHost({
       temporary,
       viewer: options.viewer,
       platform,
       env: { TTSC_GRAPH_BINARY: PRODUCER },
-      run: () => ({ stdout: dump }),
+      run: () => {
+        options.building?.();
+        return { stdout: dump };
+      },
       spawn: () => {
         if (child === undefined) throw new Error("spawn EACCES");
         return child;
@@ -149,13 +157,36 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
       assert.deepEqual(pageless.statuses, [1]);
       assert.match(pageless.written.stderr, /bundled viewer is missing/u);
 
-      // 3. A stopped viewer releases its port and its listeners.
+      // 3. A stopped viewer ends a request it is still reading, and releases its
+      // port and its listeners.
       while (count().some((length) => length > 1)) await settle(1);
       const [signal, ended] =
         platform === "darwin"
           ? (["SIGTERM", 143] as const)
           : (["SIGINT", 130] as const);
-      held(signal)[0]!();
+      const visitor = net.connect(Number(new URL(url).port), "127.0.0.1");
+      visitor.on("error", () => undefined);
+      try {
+        const left = new Promise<string>((resolve) =>
+          visitor.once("close", () => resolve("ended")),
+        );
+        // The answer to the first request proves the second one arrived.
+        const answered = new Promise((resolve) =>
+          visitor.once("data", resolve),
+        );
+        visitor.write("GET / HTTP/1.1\r\nHost: local\r\n\r\nGET / HTTP/1.1\r\n");
+        await answered;
+        held(signal)[0]!();
+        assert.equal(
+          await Promise.race([
+            left,
+            setTimeout(5_000, "still open", { ref: false }),
+          ]),
+          "ended",
+        );
+      } finally {
+        visitor.destroy();
+      }
       while (count().some((length) => length > 0)) await settle(1);
       assert.deepEqual(supplied.statuses, [ended]);
       await assert.rejects(fetch(url));
@@ -177,6 +208,33 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
     assert.deepEqual([installed, aside, turned], [[1, 1], [0, 0], [1, 1]]);
     while (count().some((length) => length > 0)) await settle(1);
     assert.deepEqual([waiting.statuses, waiting.ran], [[130], []]);
+
+    // 5. A signal that arrives while the graph is built is handled in the turn
+    // after it, before the viewer would announce itself.
+    const late = view("linux", new SuppliedChild(), {
+      building: () => {
+        setImmediate(stop!);
+      },
+    });
+    const [stop] = held("SIGINT");
+    while (count().some((length) => length > 0)) await settle(1);
+    await settle();
+    assert.deepEqual(
+      [late.statuses, late.ran.length, late.started],
+      [[130], 1, []],
+    );
+    assert.doesNotMatch(late.written.stderr, /serving/u);
+
+    // 6. Whoever asks a viewer that has no graph is told to come back.
+    for (const address of ["/", "/graph.json", "/viewer.js", undefined])
+      assert.deepEqual(viewResponse(undefined, address), {
+        status: 503,
+        headers: {
+          "content-type": "text/plain; charset=utf-8",
+          connection: "close",
+        },
+        body: "The graph viewer is not ready.\n",
+      });
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });
   }

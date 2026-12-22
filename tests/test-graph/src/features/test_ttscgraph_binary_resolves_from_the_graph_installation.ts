@@ -16,7 +16,7 @@ import { suppliedGraphHost } from "./internal/suppliedGraphHost";
  * 3. Contrast absolute and relative overrides and an unrelated legacy binary.
  * 4. Open a session over a producer that lost its executable bits.
  *
- * @evidence contracts/testing.md#behavioral-verification InstalledGraphBinary.resolve must return the fixture platform binary (compared by realpath) for an anchor inside the installed package and null for the installation without the platform package; 7.0 is rejected and supported or unknown versions select ttscgraph-7.1; an absolute TTSC_GRAPH_BINARY wins even there, and a relative one falls back to installation lookup. resolveGraphBinary must give the same answer for a cwd holding the old ttsc-platform layout and for an empty cwd, never the old-layout binary. TtscGraphSession must construct and close for a project without ttsc when an absolute override names the producer, and make that producer executable except on Windows.
+ * @evidence contracts/testing.md#behavioral-verification InstalledGraphBinary.resolve must return the fixture platform binary (compared by realpath) for an anchor inside the installed package and null for the installation without the platform package; 7.0 is rejected and supported or unknown versions select ttscgraph-7.1; an absolute TTSC_GRAPH_BINARY wins even there, and a relative one falls back to installation lookup. resolveGraphBinary must give the same answer for a cwd holding the old ttsc-platform layout and for an empty cwd, never the old-layout binary. TtscGraphSession must construct and close for a project without ttsc when an absolute override names the producer, and add the executable bits to that producer's other permissions except on Windows.
  * @evidence contracts/testing.md#independent-expectations Expected paths are the files the test itself created and the override values are literals; the old-layout path is the location earlier releases resolved, so returning it is the regression this test distinguishes.
  * @evidence contracts/testing.md#distinguishing-cases Windows, 32-bit ARM Linux and macOS names; installed versus missing platform package, 7.0 versus 7.1 versus unresolvable project TypeScript, absolute versus relative override (the override wins over a 7.1 project), and old-layout versus empty target cwd. The public resolver's own installation is not asserted to exist, because the platform binary is only present after a native build.
  * @evidence contracts/testing.md#execution-ownership Runs InstalledGraphBinary.resolve, resolveGraphBinary and the TtscGraphSession constructor in the test process over temporary node_modules layouts. The session gets a supplied host, graph() is never called and no native process starts.
@@ -116,9 +116,9 @@ async function assertInstallation(target: {
   assert.equal(fromLegacy, resolveGraphBinary({}, empty, target));
 
   // A package manager can unpack the producer without its executable bits.
-  // The session repairs them where the platform has any.
-  fs.chmodSync(binary, 0o644);
-  const { mode } = fs.statSync(binary);
+  // The session adds them where the platform has any, and takes none away.
+  fs.chmodSync(binary, 0o664);
+  const mode = fs.statSync(binary).mode & 0o777;
   const session = new TtscGraphSession(
     { cwd: empty, tsconfig: "tsconfig.json" },
     suppliedGraphHost({
@@ -128,9 +128,11 @@ async function assertInstallation(target: {
     }).host,
   );
   await session.close();
-  if (target.platform === "win32")
-    assert.equal(fs.statSync(binary).mode, mode);
-  else fs.accessSync(binary, fs.constants.X_OK);
+  // A test on Windows has no such bits to add, whichever platform it names.
+  assert.equal(
+    fs.statSync(binary).mode & 0o777,
+    target.platform === "win32" || process.platform === "win32" ? mode : 0o775,
+  );
 }
 
 /**
