@@ -42,10 +42,11 @@ import { selectListedFiles } from "./selectListedFiles";
  * @evidence contracts/performance.md#efficient-algorithms
  *   Multiple linear passes collect edges, realized members, candidates and
  *   proofs so later candidate sources cannot be misclassified as speculative.
- *   Path resolution and memoized native identity add spelling/ancestor costs;
+ *   Edges and candidates resolve each distinct text once, and a repeated one
+ *   pays a map lookup. Memoized native identity adds spelling/ancestor costs;
  *   normalization copies each reported list and duplicate merges serialize
  *   overlapping predicates, retaining their entry/text cost. Object.entries,
- *   filtered candidates, target arrays and selected sets allocate temporary
+ *   filtered candidates, resolved members and selected sets allocate temporary
  *   population-sized storage. Maps and sets support keyed lookup; no per-module
  *   rebuild is needed for the immutable generation.
  * @evidence contracts/performance.md#reuse-equivalent-work state.graph stores the completed index once for an immutable envelope, root and membership snapshot; every delivery shares it without repeating producer parsing or filesystem identity resolution.
@@ -81,30 +82,34 @@ export function envelopeGraphIndexes(
   const graph =
     props.result.type === "exception" ? undefined : props.result.graph;
   if (graph !== undefined) {
+    // Every edge to a file names it again, so each text is resolved once.
+    const members = new Map<string, { absolute: string; identity: string }>();
+    const memberOf = (text: string) => {
+      let member = members.get(text);
+      if (member === undefined) {
+        const absolute = path.resolve(props.projectRoot, text);
+        member = { absolute, identity: derivationIdentity(state, absolute) };
+        members.set(text, member);
+      }
+      return member;
+    };
     for (const [source, targets] of Object.entries(graph.edges ?? {})) {
       if (!Array.isArray(targets)) {
         continue;
       }
-      const absolute = path.resolve(props.projectRoot, source);
-      const identity = derivationIdentity(state, absolute);
+      const { absolute, identity } = memberOf(source);
       built.memberSpellings.add(absolute);
       built.spellings.set(identity, absolute);
       const entries = built.edges.get(identity) ?? [];
-      for (const entryToAppend of targets
-        .filter(
-          (target): target is string =>
-            typeof target === "string" && target.length !== 0,
-        )
-        .map((target) => {
-          const absoluteTarget = path.resolve(props.projectRoot, target);
-          const targetIdentity = derivationIdentity(state, absoluteTarget);
-          built.memberSpellings.add(absoluteTarget);
-          if (!built.spellings.has(targetIdentity)) {
-            built.spellings.set(targetIdentity, absoluteTarget);
-          }
-          return absoluteTarget;
-        }))
-        entries.push(entryToAppend);
+      for (const text of targets) {
+        if (typeof text !== "string" || text.length === 0) continue;
+        const target = memberOf(text);
+        built.memberSpellings.add(target.absolute);
+        if (!built.spellings.has(target.identity)) {
+          built.spellings.set(target.identity, target.absolute);
+        }
+        entries.push(target.absolute);
+      }
       built.edges.set(identity, entries);
     }
     for (const entryToAppend of selectListedFiles(
@@ -130,11 +135,10 @@ export function envelopeGraphIndexes(
     // candidate could be classified speculative before a later entry proves
     // the same path is a realized source.
     for (const [source] of candidateEntries) {
-      const absoluteSource = path.resolve(props.projectRoot, source);
-      const identity = derivationIdentity(state, absoluteSource);
-      built.memberSpellings.add(absoluteSource);
+      const { absolute, identity } = memberOf(source);
+      built.memberSpellings.add(absolute);
       if (!built.spellings.has(identity)) {
-        built.spellings.set(identity, absoluteSource);
+        built.spellings.set(identity, absolute);
       }
     }
     const realized = new Set(built.memberSpellings);
@@ -151,10 +155,7 @@ export function envelopeGraphIndexes(
       if (!built.spellings.has(identity)) built.spellings.set(identity, input);
     }
     for (const [source, candidates] of candidateEntries) {
-      const identity = derivationIdentity(
-        state,
-        path.resolve(props.projectRoot, source),
-      );
+      const { identity } = memberOf(source);
       const positions = built.candidatePositions.get(identity);
       if (positions === undefined)
         built.candidatePositions.set(identity, [built.candidates.length]);
@@ -165,17 +166,16 @@ export function envelopeGraphIndexes(
       });
       for (const candidate of candidates) {
         if (typeof candidate !== "string" || candidate.length === 0) continue;
-        const absoluteCandidate = path.resolve(props.projectRoot, candidate);
-        const identity = derivationIdentity(state, absoluteCandidate);
+        const { absolute, identity } = memberOf(candidate);
         // Edges, globals, configs, and every candidate source are folded in
         // above, so a path absent from that set is one the envelope reported
         // only as a candidate.
-        if (!realized.has(absoluteCandidate)) {
-          built.speculative.add(absoluteCandidate);
+        if (!realized.has(absolute)) {
+          built.speculative.add(absolute);
         }
-        built.memberSpellings.add(absoluteCandidate);
+        built.memberSpellings.add(absolute);
         if (!built.spellings.has(identity)) {
-          built.spellings.set(identity, absoluteCandidate);
+          built.spellings.set(identity, absolute);
         }
       }
     }
