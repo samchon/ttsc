@@ -898,14 +898,16 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-logical-operator-over-ternary"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Math.min` / `Math.max` over ternaries computing the same value.
+   * Prefer `Math.min` / `Math.max` over ternaries computing the same value. A
+   * BigInt literal is ignored, since the functions throw for it.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-math-min-max.md
    */
   "unicorn/prefer-math-min-max"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Math.trunc` over `~~x` / `x | 0` for integer truncation.
+   * Prefer `Math.trunc` over `~~x`, `x | 0`, `x ^ 0`, `x >> 0`, `x << 0` and
+   * their assignments for integer truncation.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-math-trunc.md
    */
@@ -913,15 +915,16 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `before` / `after` / `replaceWith` over `insertBefore` /
-   * `replaceChild` / `insertAdjacentText`.
+   * `replaceChild` / `insertAdjacentText` / `insertAdjacentElement`.
+   * `insertBefore(node, null)` appends and is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-modern-dom-apis.md
    */
   "unicorn/prefer-modern-dom-apis"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Math.log10` / `Math.hypot` / `Math.log2` / `Math.cbrt` over their
-   * legacy approximations.
+   * Prefer `Math.log10` / `Math.log2` over a scaled `Math.log(x)`, `Math.hypot`
+   * over `Math.sqrt(a ** 2 + b ** 2)` and `Math.abs` over `Math.sqrt(a ** 2)`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-modern-math-apis.md
    */
@@ -947,11 +950,10 @@ export interface ITtscLintUnicornRules {
    * Prefer negative-index lookups (`arr.at(-1)`, `arr.slice(-2)`) over
    * `arr.length - 1` / `arr.length - 2` arithmetic.
    *
-   * The length must belong to the same structural receiver. Only first index
-   * arguments of slice/splice/toSpliced/at are considered, excluding
-   * lastIndexOf search values. For offsets larger than length, authors must
-   * check their intended bounds because the two spellings can select different
-   * positions.
+   * The length must belong to the same structural receiver. The indexes are both
+   * arguments of slice/subarray and the first one of splice/toSpliced/at/with.
+   * For offsets larger than length, authors must check their intended bounds
+   * because the two spellings can select different positions.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-negative-index.md
    */
@@ -973,17 +975,19 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-number-properties"?: TtscLintRuleOptionsSetting<ITtscLintUnicornPreferNumberPropertiesRuleOptions>;
 
   /**
-   * Suggest reviewing two-argument reduce calls with an empty object seed. The
-   * reducer and input pair shape are not inspected. Use Object.fromEntries only
-   * when key/value entry construction preserves the intended behavior. No edit
-   * is supplied.
+   * Prefer `Object.fromEntries` over a reducer that starts from `{}` or
+   * `Object.create(null)` and only adds one property per element, by
+   * `({ ...object, [key]: value })` or `Object.assign(object, { [key]: value })`,
+   * and over `_.fromPairs(pairs)`. A property that reads the object, as a
+   * counter does, is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-object-from-entries.md
    */
   "unicorn/prefer-object-from-entries"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `catch { ... }` over `catch (e) { ... }` when `e` is unused.
+   * Prefer `catch { ... }` over `catch (e) { ... }` when `e`, or every name of a
+   * pattern in its place, is unused.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-optional-catch-binding.md
    */
@@ -1007,7 +1011,9 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `Reflect.apply(fn, thisArg, args)` over
-   * `Function.prototype.apply.call(fn, thisArg, args)`.
+   * `Function.prototype.apply.call(fn, thisArg, args)` and over
+   * `fn.apply(thisArg, args)`, where `thisArg` is `null` or `this` and `args` an
+   * array literal or `arguments`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-reflect-apply.md
    */
@@ -1030,8 +1036,9 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-response-static-json"?: TtscLintRuleSetting;
 
   /**
-   * Suggest considering Set membership for `.includes(...)` calls on array
-   * literals. Repetition frequency and runtime performance are not measured.
+   * Prefer a `Set` over an array whose every use is `items.includes(x)`, when
+   * there is more than one such call or one inside a function or a loop. An
+   * exported array is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-set-has.md
    */
@@ -1062,9 +1069,9 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-single-call"?: TtscLintRuleSetting;
 
   /**
-   * Suggest spread for single-argument Array.from calls. This AST baseline does
-   * not prove iterable input or builtin identity; non-iterable array-like input
-   * needs Array.from. Mapper calls are excluded and no edit is supplied.
+   * Suggest spread for single-argument `Array.from` calls. An object literal such
+   * as `{ length: 3 }` is ignored, since a spread needs an iterable value. The
+   * type of any other argument is not read, so check that it is iterable.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-spread.md
    */

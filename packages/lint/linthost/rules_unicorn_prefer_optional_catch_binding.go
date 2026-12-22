@@ -5,8 +5,8 @@
 // and signals that the catch body still cares about the error when in
 // fact it doesn't.
 //
-// Report any identifier catch binding whose declared variable is never
-// referenced, matching upstream's `getDeclaredVariables(node).some(v =>
+// Report any catch binding, a name or a pattern, whose declared variables are
+// never referenced, matching upstream's `getDeclaredVariables(node).some(v =>
 // v.references.length > 0)` check. Binding identity comes from the
 // TypeScript checker: the block is walked for identifiers that resolve to
 // the binding's symbol, so a comment or string literal that merely spells
@@ -15,7 +15,11 @@
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-optional-catch-binding.md
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "slices"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 type unicornPreferOptionalCatchBinding struct{}
 
@@ -35,21 +39,25 @@ func (unicornPreferOptionalCatchBinding) Check(ctx *Context, node *shimast.Node)
     return
   }
   binding := catch.VariableDeclaration.Name()
-  if binding == nil || binding.Kind != shimast.KindIdentifier {
+  if binding == nil {
     return
   }
-  symbol := ctx.Checker.GetSymbolAtLocation(binding)
-  if symbol == nil {
-    return
-  }
-  used := false
-  walkDescendants(catch.Block, func(child *shimast.Node) {
-    if used || child.Kind != shimast.KindIdentifier {
+  names := bindingIdentifierNodes(binding)
+  symbols := make([]*shimast.Symbol, 0, len(names))
+  for _, name := range names {
+    symbol := ctx.Checker.GetSymbolAtLocation(name)
+    if symbol == nil {
       return
     }
-    if valueSymbolAtIdentifier(ctx, child) == symbol {
-      used = true
+    symbols = append(symbols, symbol)
+  }
+  used := false
+  // A default value in the pattern may read another of its names.
+  walkDescendants(node, func(child *shimast.Node) {
+    if used || child.Kind != shimast.KindIdentifier || slices.Contains(names, child) {
+      return
     }
+    used = slices.Contains(symbols, valueSymbolAtIdentifier(ctx, child))
   })
   if used {
     return

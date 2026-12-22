@@ -58,9 +58,24 @@ try {
   }
 }
 
+// A pattern whose names are all unused binds nothing the clause needs.
+try {
+  f();
+  // expect: unicorn/prefer-optional-catch-binding error
+} catch ({ message, name: label }: any) {
+  g();
+}
+
 // Genuine use: `log(err)` references the binding, so nothing is reported.
 try {
   f();
 } catch (err) {
   log(err);
+}
+
+// One used name of a pattern keeps the whole pattern.
+try {
+  f();
+} catch ({ message, name: label }: any) {
+  log(label);
 }

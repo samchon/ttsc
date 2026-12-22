@@ -107,7 +107,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/prefer-math-min-max`](#rule-unicorn-prefer-math-min-max): Prefer `Math.min` / `Math.max` over ternaries computing the same value.
 - [`unicorn/prefer-math-trunc`](#rule-unicorn-prefer-math-trunc): Prefer `Math.trunc` over `~~x` / `x | 0` for integer truncation.
 - [`unicorn/prefer-modern-dom-apis`](#rule-unicorn-prefer-modern-dom-apis): Prefer `before` / `after` / `replaceWith` over `insertBefore` / `replaceChild` / `insertAdjacentText`.
-- [`unicorn/prefer-modern-math-apis`](#rule-unicorn-prefer-modern-math-apis): Prefer `Math.log10` / `Math.hypot` / `Math.log2` / `Math.cbrt` over their legacy approximations.
+- [`unicorn/prefer-modern-math-apis`](#rule-unicorn-prefer-modern-math-apis): Prefer `Math.log10` / `Math.log2` / `Math.hypot` / `Math.abs` over their legacy approximations.
 - [`unicorn/prefer-module`](#rule-unicorn-prefer-module): Prefer ES modules over CommonJS.
 - [`unicorn/prefer-native-coercion-functions`](#rule-unicorn-prefer-native-coercion-functions): Prefer the bare `String` / `Number` / `Boolean` / `BigInt` functions over `x => String(x)` arrow wrappers.
 - [`unicorn/prefer-negative-index`](#rule-unicorn-prefer-negative-index): Prefer negative-index lookups over `arr.length - 1` / `arr.length - 2` arithmetic.
@@ -117,10 +117,10 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/prefer-optional-catch-binding`](#rule-unicorn-prefer-optional-catch-binding): Prefer `catch { ... }` over `catch (e) { ... }`.
 - [`unicorn/prefer-prototype-methods`](#rule-unicorn-prefer-prototype-methods): Prefer borrowing prototype methods over `[].slice.call` empty-instance lookups.
 - [`unicorn/prefer-query-selector`](#rule-unicorn-prefer-query-selector): Prefer `Document#querySelector` over `getElementById`, `getElementsByClassName`, and `getElementsByTagName`.
-- [`unicorn/prefer-reflect-apply`](#rule-unicorn-prefer-reflect-apply): Prefer `Reflect.apply(fn, thisArg, args)` over `Function.prototype.apply.call(fn, thisArg, args)`.
+- [`unicorn/prefer-reflect-apply`](#rule-unicorn-prefer-reflect-apply): Prefer `Reflect.apply(fn, thisArg, args)` over `fn.apply(null, [...])` and `Function.prototype.apply.call(fn, thisArg, args)`.
 - [`unicorn/prefer-regexp-test`](#rule-unicorn-prefer-regexp-test): Prefer `RegExp#test` over `String#match` / `RegExp#exec`.
 - [`unicorn/prefer-response-static-json`](#rule-unicorn-prefer-response-static-json): Prefer `Response.json(value)`.
-- [`unicorn/prefer-set-has`](#rule-unicorn-prefer-set-has): Prefer `Set#has` over `Array#includes` for repeated membership lookups against a constant collection.
+- [`unicorn/prefer-set-has`](#rule-unicorn-prefer-set-has): Prefer `Set#has` over `Array#includes` for an array that is only searched, and more than once.
 - [`unicorn/prefer-set-size`](#rule-unicorn-prefer-set-size): Prefer `Set#size` over `[...set].length`.
 - [`unicorn/prefer-simple-condition-first`](#rule-unicorn-prefer-simple-condition-first): Place identifier and strict-comparison gates before complex conditions in boolean `&&` / `||` chains.
 - [`unicorn/prefer-single-call`](#rule-unicorn-prefer-single-call): Prefer a single `push` / `unshift` with multiple arguments.
@@ -1781,7 +1781,7 @@ const m = a < b ? a : b;
 
 ### `unicorn/prefer-math-trunc`
 
-Prefer `Math.trunc` over `~~x` / `x | 0` for integer truncation.
+Prefer `Math.trunc` over `~~x`, `x | 0`, `x ^ 0`, `x >> 0`, `x << 0` and their assignments for integer truncation.
 
 Example:
 
@@ -1794,7 +1794,7 @@ const i = ~~3.7;
 
 ### `unicorn/prefer-modern-dom-apis`
 
-Prefer `before` / `after` / `replaceWith` over `insertBefore` / `replaceChild` / `insertAdjacentText`.
+Prefer `before` / `after` / `replaceWith` over `insertBefore` / `replaceChild` / `insertAdjacentText` / `insertAdjacentElement`.
 
 Example:
 
@@ -1810,7 +1810,7 @@ parent.insertBefore(node, ref);
 
 ### `unicorn/prefer-modern-math-apis`
 
-Prefer `Math.log10` / `Math.hypot` / `Math.log2` / `Math.cbrt` over their legacy approximations.
+Prefer `Math.log10` / `Math.log2` / `Math.hypot` / `Math.abs` over their legacy approximations.
 
 Example:
 
@@ -1919,7 +1919,7 @@ The pure aliases (`parseInt`, `parseFloat`, `NaN`, `Infinity`) autofix directly.
 
 ### `unicorn/prefer-object-from-entries`
 
-Prefer `Object.fromEntries` over `reduce`-into-object patterns.
+Prefer `Object.fromEntries` over a reducer that only adds one property per element, and over lodash's `fromPairs`.
 
 Example:
 
@@ -1977,7 +1977,7 @@ doc.getElementById("main");
 
 ### `unicorn/prefer-reflect-apply`
 
-Prefer `Reflect.apply(fn, thisArg, args)` over `Function.prototype.apply.call(fn, thisArg, args)`.
+Prefer `Reflect.apply(fn, thisArg, args)` over `fn.apply(null, [...])`, `fn.apply(this, arguments)` and `Function.prototype.apply.call(fn, thisArg, args)`.
 
 Example:
 
@@ -2021,14 +2021,14 @@ const r = new Response(JSON.stringify({ ok: true }));
 
 ### `unicorn/prefer-set-has`
 
-Prefer `Set#has` over `Array#includes` for repeated membership lookups against a constant collection.
+Prefer `Set#has` over `Array#includes` for an array that is only searched, by more than one call or by a call in a function or loop.
 
 Example:
 
 ```ts
-const x = 2;
 // reports: unicorn/prefer-set-has (error)
-const found = [1, 2, 3].includes(x);
+const allowed = [1, 2, 3];
+const isAllowed = (x: number) => allowed.includes(x);
 ```
 
 <a id="rule-unicorn-prefer-set-size"></a>
@@ -2095,7 +2095,7 @@ xs.push(2);
 
 ### `unicorn/prefer-spread`
 
-Prefer spread (`[...arr]`, `[...str]`) over `Array.from`, `Array.prototype.slice.call`, `concat([])`, and `split('')`.
+Prefer spread (`[...arr]`, `[...str]`) over `Array.from`, `Array.prototype.slice.call`, `concat([])`, and `split('')`. `Array.from({ length: 3 })` is not reported.
 
 Example:
 

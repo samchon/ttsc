@@ -1,14 +1,12 @@
-// unicorn/prefer-reflect-apply: `Function.prototype.apply.call(fn, thisArg, args)`
-// is the long-hand pre-`Reflect.apply` workaround for invoking `apply`
-// when the receiver may have shadowed it. `Reflect.apply(fn, thisArg, args)`
-// expresses the same intent in a single named operation and survives
-// `apply` being deleted from the prototype chain.
+// unicorn/prefer-reflect-apply: `Reflect.apply(fn, thisArg, args)` calls a
+// function with a list of arguments in a single named operation and survives
+// an own `apply` property of the function.
 //
-// AST-only and text-driven: visit each `CallExpression` and match the
-// callee against the exact textual chain `Function.prototype.apply.call`.
-// Comparing against the source text is the cleanest conservative
-// recognition; alternate spellings (computed access, intermediate
-// aliases) are intentionally out of scope.
+// AST-only. `fn.apply(thisArg, args)` is reported when `thisArg` is `null` or
+// `this` and `args` is an array literal or `arguments`, since an object may
+// have an `apply` of its own that takes something else. The long-hand
+// `Function.prototype.apply.call(fn, thisArg, args)` is always the built-in, so
+// any three arguments count.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-reflect-apply.md
 package linthost
 
@@ -21,14 +19,36 @@ func (unicornPreferReflectApply) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (unicornPreferReflectApply) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
+  callee, ok := referenceMemberParts(stripParens(node.Expression()))
+  if !ok || callee.staticKey == nil || callee.private || callee.optional {
     return
   }
-  if nodeText(ctx.File, call.Expression) != "Function.prototype.apply.call" {
+  arguments := node.Arguments()
+  for _, argument := range arguments {
+    if argument.Kind == shimast.KindSpreadElement {
+      return
+    }
+  }
+  switch *callee.staticKey {
+  case "apply":
+    if len(arguments) != 2 {
+      return
+    }
+    receiver, list := stripParens(arguments[0]), stripParens(arguments[1])
+    if receiver.Kind != shimast.KindNullKeyword && receiver.Kind != shimast.KindThisKeyword ||
+      list.Kind != shimast.KindArrayLiteralExpression && identifierText(list) != "arguments" {
+      return
+    }
+  case "call":
+    borrowed, ok := referenceMemberParts(stripParens(callee.object))
+    if !ok || borrowed.staticKey == nil || *borrowed.staticKey != "apply" || len(arguments) != 3 ||
+      !readsGlobalMember(ctx, borrowed.object, "Function", "prototype") {
+      return
+    }
+  default:
     return
   }
-  ctx.Report(node, "Prefer `Reflect.apply` over `Function.prototype.apply.call`.")
+  ctx.Report(node, "Prefer `Reflect.apply(fn, thisArg, args)` over `Function#apply()`.")
 }
 
 func init() {

@@ -7,8 +7,9 @@
 // AST-only: visit `KindBinaryExpression` and `KindPrefixUnaryExpression`.
 // Fire on:
 //
-//   - `x | 0` — a BinaryExpression with `|` whose right operand is the
-//     numeric literal `0`.
+//   - `x | 0`, `x ^ 0`, `x >> 0`, `x << 0` and their assignments such as
+//     `x |= 0` — a BinaryExpression whose right operand is the numeric
+//     literal `0`. `x >>> 0` makes an unsigned integer and is no truncation.
 //   - `~~x` — a PrefixUnaryExpression with `~` whose operand is itself
 //     a PrefixUnaryExpression with `~` (the parser nests them as
 //     `~(~x)`).
@@ -28,33 +29,30 @@ func (unicornPreferMathTrunc) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindBinaryExpression:
     expr := node.AsBinaryExpression()
-    if expr == nil || expr.OperatorToken == nil ||
-      expr.OperatorToken.Kind != shimast.KindBarToken {
+    switch expr.OperatorToken.Kind {
+    case shimast.KindBarToken, shimast.KindBarEqualsToken,
+      shimast.KindCaretToken, shimast.KindCaretEqualsToken,
+      shimast.KindGreaterThanGreaterThanToken, shimast.KindGreaterThanGreaterThanEqualsToken,
+      shimast.KindLessThanLessThanToken, shimast.KindLessThanLessThanEqualsToken:
+    default:
       return
     }
     right := stripParens(expr.Right)
-    if right == nil || right.Kind != shimast.KindNumericLiteral {
+    if right.Kind != shimast.KindNumericLiteral || numericLiteralText(right) != "0" {
       return
     }
-    if numericLiteralText(right) != "0" {
-      return
-    }
-    ctx.Report(node, "Prefer `Math.trunc(x)` over `~~x` / `x | 0` for integer truncation.")
   case shimast.KindPrefixUnaryExpression:
     outer := node.AsPrefixUnaryExpression()
-    if outer == nil || outer.Operator != shimast.KindTildeToken || outer.Operand == nil {
+    if outer.Operator != shimast.KindTildeToken {
       return
     }
     operand := stripParens(outer.Operand)
-    if operand == nil || operand.Kind != shimast.KindPrefixUnaryExpression {
+    if operand.Kind != shimast.KindPrefixUnaryExpression ||
+      operand.AsPrefixUnaryExpression().Operator != shimast.KindTildeToken {
       return
     }
-    inner := operand.AsPrefixUnaryExpression()
-    if inner == nil || inner.Operator != shimast.KindTildeToken {
-      return
-    }
-    ctx.Report(node, "Prefer `Math.trunc(x)` over `~~x` / `x | 0` for integer truncation.")
   }
+  ctx.Report(node, "Prefer `Math.trunc(x)` over a bitwise operation such as `~~x` or `x | 0` for integer truncation.")
 }
 
 func init() {
