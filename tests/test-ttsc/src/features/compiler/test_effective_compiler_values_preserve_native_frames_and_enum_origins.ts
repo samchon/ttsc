@@ -493,6 +493,18 @@ export function test_effective_compiler_values_preserve_native_frames_and_enum_o
         );
       });
   }
+  // A response file may hold `inlineSourceMap`, which would follow a forced one.
+  observe("runtime map policy of a response file", () => {
+    assert.equal(
+      runtimeEmitProfile(
+        { ...project, compilerOptions: { plugins: [] } },
+        ["@flags.rsp"],
+        undefined,
+        null,
+      ).forceRuntimeSourceMap,
+      "external",
+    );
+  });
   if (failures.length !== 0)
     throw new AggregateError(
       failures,

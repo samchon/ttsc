@@ -61,6 +61,7 @@ export function test_runtimebuildenvironment_keys_only_what_a_build_reads(): voi
   expect("plugin configuration anchor", false, {
     TTSC_PLUGIN_CONFIG_DIR: "/work",
   });
+  expect("runtime switch", false, { TTSX_DISABLE_CACHE: "1" });
   expect("helper startup options", false, { NODE_OPTIONS: "--no-warnings" });
   expect("helper module path", false, { NODE_PATH: "/modules" });
   expect("forced color", false, { FORCE_COLOR: "1" });
@@ -118,6 +119,7 @@ export function test_runtimebuildenvironment_keys_only_what_a_build_reads(): voi
     ttsc_e2e_trace: "/trace",
     Node_Options: "--no-warnings",
     Force_Color: "1",
+    TTSC_TSGO_BINARY: undefined,
   };
   for (const [platform, names] of [
     [
