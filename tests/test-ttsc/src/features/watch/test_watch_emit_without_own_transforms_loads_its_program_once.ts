@@ -31,7 +31,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    written, so a joining source is written by its host alone
  *    (samchon/ttsc#2585). An import a member answers, one listed for already and a
  *    rule's document list nothing; a lost Program, an unknown path and an import
- *    that came back after an unread edit do (samchon/ttsc#2848).
+ *    that came back after an edit nobody read or named do (samchon/ttsc#2848).
  * 7. Edit the workspace manifest between the two plans of one cycle: the watch asks
  *    for another cycle, and for none without the edit (samchon/ttsc#2506).
  * 8. Certify an edit of a known source: the packages are not walked again. They
@@ -206,9 +206,13 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
   };
   const steps = async (change?: ResidentCheckWatchChange): Promise<string[]> =>
     (await save(change)).log;
-  const edit = (text: string): Promise<string[]> => {
+  const certified = { changed: [entry], complete: true } as const;
+  const edit = (
+    text: string,
+    change: ResidentCheckWatchChange = certified,
+  ): Promise<string[]> => {
     fs.writeFileSync(entry, text, "utf8");
-    return steps();
+    return steps(change);
   };
 
   try {
@@ -255,13 +259,14 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
     assert.deepEqual(await steps(), ["compile"]);
     assert.deepEqual(await edit('import "./helper";'), ["compile"]);
     program = [engine, entry, helper];
-    assert.deepEqual(await edit('import "../packages/engine";'), [
+    const uncertified = { changed: [entry] };
+    assert.deepEqual(await edit('import "../packages/engine";', uncertified), [
       "list",
       "load engine",
       "host engine",
     ]);
     program = [entry, helper];
-    assert.deepEqual(await edit("export {};"), ["host engine"]);
+    assert.deepEqual(await edit("export {};", uncertified), ["host engine"]);
     for (const text of [
       'import "./absent";',
       'export * from "absent";',
@@ -283,7 +288,7 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
     assert.deepEqual(await edit('import "absent";'), listing);
     // Nor is one that left in an edit the listing after a cut report took.
     compile = { reports: false, status: 1 };
-    assert.deepEqual(await steps(), ["compile"]);
+    assert.deepEqual(await steps(certified), ["compile"]);
     compile = { reports: true, status: 0 };
     assert.deepEqual(await edit("export {};"), listing);
     assert.deepEqual(await edit('import "absent";'), listing);
@@ -294,24 +299,32 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
       /before its list of files was whole/,
     );
     listStatus = 0;
-    assert.deepEqual(await steps(), listing);
+    assert.deepEqual(await steps(certified), listing);
     // Nor one of a source that left, was edited outside and returned.
     const editHelper = (text: string): Promise<string[]> => {
       fs.writeFileSync(helper, text, "utf8");
-      return steps({ changed: [helper] });
+      return steps({ changed: [helper], complete: true });
     };
     assert.deepEqual(await editHelper('import "./absent";'), listing);
     program = [entry];
-    assert.deepEqual(await steps(), ["compile"]);
+    assert.deepEqual(await steps(certified), ["compile"]);
     assert.deepEqual(await editHelper("export {};"), listing);
     program = [entry, helper];
-    assert.deepEqual(await steps(), ["compile"]);
+    assert.deepEqual(await steps(certified), ["compile"]);
     assert.deepEqual(await editHelper('import "./absent";'), listing);
+    // Nor one of a source whose edit the change may not have named.
+    for (const change of [{ invalidate: true }, uncertified]) {
+      fs.writeFileSync(helper, "export {};", "utf8");
+      assert.deepEqual(await steps(change), listing);
+      assert.deepEqual(await editHelper('import "./absent";'), listing);
+      assert.deepEqual(await editHelper('import "./absent";\n'), ["compile"]);
+    }
+    // Nor one of the entry once a host took its edits.
     program = [engine, entry, helper];
-    assert.deepEqual(await steps(), ["compile", "load engine", "host engine"]);
+    assert.deepEqual(await steps(), ["list", "load engine", "host engine"]);
     program = [entry, helper];
     assert.deepEqual(await steps(), ["host engine"]);
-    assert.deepEqual(await steps(), listing);
+    assert.deepEqual(await steps(certified), listing);
 
     // 7. A new session's compile finds the source its listing missed, so the
     // plan runs twice and reads the workspace before and after the compile.
@@ -335,7 +348,6 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
     // were decided again.
     whileCompiling = listed = undefined;
     const config = at("packages", "engine", "tsconfig.json");
-    const certified = { changed: [entry], complete: true } as const;
     fs.rmSync(config);
     assert.deepEqual(await steps(certified), ["host engine"]);
     assert.deepEqual(await steps({ ...certified, invalidate: true }), listing);

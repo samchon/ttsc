@@ -16,7 +16,9 @@ import { SourceImports } from "../input/SourceImports";
  * An import the source had at the last emit brings in nothing new. Of a source
  * that was not read yet, one that a member plainly answers does not either. Any
  * other import makes the caller list the Program, and is known from then on, as
- * long as the source stays a member and every emit reads its changes here.
+ * long as the source stays a member and every emit reads its changes here. A
+ * change that does not certify it names every edit makes all of them unknown,
+ * since one that left unread could come back (samchon/ttsc#2848).
  *
  * @evidence contracts/common.md#principled-implementation Only a new import, or a change that is no edit of a member, can let a source join; both are read before the compiler writes.
  * @evidence contracts/common.md#clear-and-simple-design The scan answers one question; the plan lists and the compile's own report stays the last word.
@@ -48,6 +50,7 @@ export class JoiningSourceScan {
     change: ResidentCheckRequest | undefined,
     members: readonly string[],
   ): boolean {
+    if (change?.complete !== true) this.forget();
     let joins = change?.invalidate === true;
     const changed = change?.changed ?? [];
     if (changed.length === 0) return joins;
@@ -82,8 +85,9 @@ export class JoiningSourceScan {
   }
 
   /**
-   * Forget every import. Called after an emit that took its changes without this
-   * scan reading them, or that did not finish.
+   * Forget every import. Called for changes that may not name every edit, and
+   * after an emit that took its changes without this scan reading them, or that
+   * did not finish.
    *
    * @evidence contracts/common.md#principled-implementation Imports compared across an unread edit could hide one that came back.
    * @evidence contracts/common.md#clear-and-simple-design One call drops all.
