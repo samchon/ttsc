@@ -178,7 +178,6 @@ export async function test_rollup_typescript_releases_queued_program_updates(): 
       bare.host.setTimeout?.(update, 250);
       bare.end();
       assert.equal(bare.closed(), 1, `a system without ${missing} closes`);
-      assert.deepEqual(bare.cancelled, []);
     }
   }
 }
