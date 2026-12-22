@@ -91,6 +91,7 @@ import {
   isWatchInputKeyBaseline,
   mergeMembershipPolicyOverlay,
   readProjectMembershipPolicy,
+  readProjectSelectionEntry,
   readTsconfigSourceSnapshot,
   searchedReferencedProjects,
   selectReferencedProject,
@@ -422,6 +423,9 @@ export function resolveProjectView(props: {
   filename?: string;
   projectDiscoveryFilesystem?: TtscProjectDiscoveryFilesystem;
   projectRoot?: string;
+
+  /** Reads one searched config; omission reads it from the disk. */
+  readConfig?: typeof readProjectSelectionEntry;
 }): TtscMetroProjectView {
   const base = resolveFingerprintBase(props.projectRoot);
   const explicitProject = normalizedExplicitProject(props.explicitProject);
@@ -437,9 +441,22 @@ export function resolveProjectView(props: {
     discovery === undefined
       ? resolveProjectTsconfig(start, explicitProject)
       : (discovery.file ?? path.resolve(process.cwd(), "tsconfig.json"));
+  // The view takes the policy its project was selected by, not another reading
+  // of the same configs (samchon/ttsc#2438).
+  const policies = new Map<
+    string,
+    ReturnType<typeof readProjectMembershipPolicy>
+  >();
+  const readConfig = props.readConfig ?? readProjectSelectionEntry;
   const selection =
     explicitProject === undefined && props.filename !== undefined
-      ? selectReferencedProject(path.resolve(props.filename), nearest)
+      ? selectReferencedProject(path.resolve(props.filename), nearest, {
+          readEntry: (config) => {
+            const entry = readConfig(config);
+            policies.set(config, entry.policy);
+            return entry;
+          },
+        })
       : { consulted: [], tsconfig: nearest };
   const tsconfig = selection.tsconfig;
   const discoveryInputs =
@@ -482,6 +499,7 @@ export function resolveProjectView(props: {
     compilerOptions: props.compilerOptions,
     discoveryInputs,
     explicitProject,
+    policy: policies.get(tsconfig),
     tsconfig,
   });
 }
@@ -492,9 +510,16 @@ function createProjectView(props: {
   compilerOptions?: Record<string, unknown>;
   discoveryInputs?: readonly TtscWatchInput[];
   explicitProject: string | undefined;
+
+  /** The config's policy when the selection already read it. */
+  policy?: ReturnType<typeof readProjectMembershipPolicy>;
   tsconfig: string;
 }): TtscMetroProjectView {
-  const policy = membershipPolicy(props.tsconfig, props.compilerOptions);
+  const policy = membershipPolicy(
+    props.tsconfig,
+    props.compilerOptions,
+    props.policy,
+  );
   return {
     base: props.base,
     discoveryInputs: props.discoveryInputs ?? [],
@@ -534,6 +559,7 @@ function captureProjectDiscoveryInput(
 function membershipPolicy(
   tsconfig: string,
   compilerOptions?: Record<string, unknown>,
+  read = readProjectMembershipPolicy(tsconfig),
 ): ReturnType<typeof readProjectMembershipPolicy> {
   // The caller overlay wins here exactly as it does for the compile. Re-reading
   // source is deliberate: a long-lived worker cannot validate config contents
@@ -541,7 +567,7 @@ function membershipPolicy(
   // restored filesystems. `resolveProjectView` runs once per delivered module,
   // and its result is shared by the batched recorder.
   return mergeMembershipPolicyOverlay(
-    readProjectMembershipPolicy(tsconfig),
+    read,
     compilerOptions ?? {},
     path.dirname(path.resolve(tsconfig)),
   );

@@ -52,6 +52,7 @@ export type { ITsconfigSourceSnapshotEntry } from "./tsconfig/ITsconfigSourceSna
 export type { ITtscProjectMembershipPolicy } from "./tsconfig/ITtscProjectMembershipPolicy";
 export { mergeMembershipPolicyOverlay } from "./tsconfig/mergeMembershipPolicyOverlay";
 export { readProjectMembershipPolicy } from "./tsconfig/readProjectMembershipPolicy";
+export { readProjectSelectionEntry } from "./tsconfig/readProjectSelectionEntry";
 export { readTsconfigSourceSnapshot } from "./tsconfig/readTsconfigSourceSnapshot";
 export { searchedReferencedProjects } from "./tsconfig/searchedReferencedProjects";
 export { selectReferencedProject } from "./tsconfig/selectReferencedProject";
