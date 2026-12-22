@@ -85,8 +85,8 @@ type ProgramResolutionObservation struct {
 // @evidence contracts/common.md#meaningful-documentation Native prose explains transaction scope, compiler ownership, and change detection following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Compiler path/case operations and the actual FS case capability govern alias equality, supported extensions, and envelope keys.
 // @evidence contracts/performance.md#efficient-algorithms Task extraction/sorting and adjacent-owner grouping avoid one replay per individual task. Native module/type discovery, path-reference candidate probes and predicate bytes remain delegated costs; each group indexes its selected targets once in a canonical set so candidate membership and physical-alias checks run in O(1) lookup per observed path with a single observer snapshot before final map/set compaction and path sorting. Costs include task/reference/candidate/selected-target populations, path comparisons and filesystem reads/enumeration; no work or byte ceiling is supplied.
-// @evidence contracts/performance.md#reuse-equivalent-work One observation transaction serves each resolution-owner group; selected graph targets retain content ownership while alias identity is kept without duplicating content responsibility.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Temporary tasks, per-group observers and final input maps/slices grow with resolutions, native predicates, names and path bytes. Replay observations merge into the caller-owned current Program observer and the output transfers to its caller. No previous-generation observation cache is owned here, but neither merged/current data nor returned bytes have a population cap or disposal policy imposed by this function.
+// @evidence contracts/performance.md#reuse-equivalent-work One observation transaction serves each resolution-owner group, and all groups of a call share each file's text; selected graph targets retain content ownership while alias identity is kept without duplicating content responsibility.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Temporary tasks, the shared texts, per-group observers and final input maps/slices grow with resolutions, native predicates, names and path bytes. Replay observations merge into the caller-owned current Program observer and the output transfers to its caller. No previous-generation observation cache is owned here, but neither merged/current data nor returned bytes have a population cap or disposal policy imposed by this function.
 func ObserveProgramResolutions(prog *Program, cwd string) ProgramResolutionObservation {
   observed, _ := observeProgramResolutions(prog, cwd, nil)
   return observed
@@ -131,6 +131,7 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[*ast.Sourc
     return a.Mode < b.Mode
   })
 
+  disk := &replayedTexts{FS: prog.FS, reads: map[shimtspath.RootedFilePath]replayedText{}}
   if !prog.TSProgram.Options().NoResolve.IsTrue() {
     observeProgramPathReferences(prog, cwd, caseSensitivity, &output, sources)
   }
@@ -140,7 +141,7 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[*ast.Sourc
   // Replaying it records directory membership itself, so adding a new @types
   // package invalidates a resident program without an importer edit.
   if sources == nil {
-    automatic := newInputObservationFS(prog.FS)
+    automatic := newInputObservationFS(disk)
     shimcompiler.ReplayAutomaticTypeDirectiveDiscovery(prog.TSProgram, automatic)
     output.Universal = appendResolutionPaths(output.Universal, cwd, automatic, nil, caseSensitivity, &output.Inputs)
     prog.inputObserver.mergeFrom(automatic)
@@ -156,7 +157,9 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[*ast.Sourc
     if owner.SourceFile != "" && !owner.Universal {
       owners[string(owner.SourceFile)] = struct{}{}
     }
-    replay := newInputObservationFS(prog.FS)
+    // Upstream does not report which paths a resolution asked, so each owner
+    // resolves again below an observer of its own.
+    replay := newInputObservationFS(disk)
     matches := shimcompiler.ReplayProgramResolutions(group, replay)
     selected := make([]string, 0, len(group))
     for _, task := range group {
@@ -196,6 +199,29 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[*ast.Sourc
   sort.Strings(output.Universal)
   output.Inputs = compactResolutionInputs(output.Inputs)
   return output, len(owners)
+}
+
+// replayedTexts reads each file once for all replays of one graph. The compiler
+// filesystem caches metadata only, and the manifest of a package is asked for
+// by every importer (samchon/ttsc#2777). Its observer still compares that read
+// with the compiler's own.
+type replayedTexts struct {
+  shimvfs.FS
+  reads map[shimtspath.RootedFilePath]replayedText
+}
+
+type replayedText struct {
+  text  string
+  found bool
+}
+
+func (t *replayedTexts) ReadFile(file shimtspath.RootedFilePath) (string, bool) {
+  read, known := t.reads[file]
+  if !known {
+    read.text, read.found = t.FS.ReadFile(file)
+    t.reads[file] = read
+  }
+  return read.text, read.found
 }
 
 func sameResolutionTaskOwner(left, right shimcompiler.ProgramResolutionTask) bool {
