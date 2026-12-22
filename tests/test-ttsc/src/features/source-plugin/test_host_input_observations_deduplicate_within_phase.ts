@@ -23,9 +23,10 @@ import { realpathHostInputPaths } from "../../../../../packages/ttsc/src/plugin/
  *
  * 1. Call `realpathHostInputPaths` and `hashHostInputPaths` twice in one phase
  *    sharing an `observed` map and with duplicate paths; assert each distinct
- *    resolved path is observed once.
- * 2. Retarget a symlink and edit a file, then observe in a fresh phase (no shared
- *    map) and assert the new realpath and hash are observed.
+ *    resolved path is observed once, and that a path one `lstat` proves absent
+ *    never reaches the native realpath.
+ * 2. Retarget a symlink, create the absent file and edit a file, then require the
+ *    new realpaths and hash from a fresh phase (no shared map).
  * 3. Call `PluginPackageResolution.findNearestPackageJson` from a nested directory
  *    with a counting `isFile` callback; assert each ancestor `package.json` is
  *    probed once (not twice), and a nearer manifest created before a second
@@ -36,7 +37,7 @@ import { realpathHostInputPaths } from "../../../../../packages/ttsc/src/plugin/
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises realpathHostInputPaths, hashHostInputPaths and PluginPackageResolution.findNearestPackageJson over real files and symlinks with counting observation callbacks, checking exact call counts and updated results after mutations.
  * @evidence contracts/testing.md#independent-expectations Exact distinct path counts, literal file contents and real filesystem symlink targets define expected counts and observations independently of implementation internals.
- * @evidence contracts/testing.md#distinguishing-cases Duplicate inputs and shared same-phase maps contrast with fresh phases after symlink retargeting, file content edits and nearer manifest creation; a dependency found at the first search root against one found farther, one found nowhere and one no search by its bare name would place.
+ * @evidence contracts/testing.md#distinguishing-cases Duplicate inputs and shared same-phase maps contrast with fresh phases after symlink retargeting, file content edits and nearer manifest creation; an absent path and one beneath a regular file against a present file, a link and a dangling link; a dependency found at the first search root against one found farther, one found nowhere and one no search by its bare name would place.
  * @evidence contracts/testing.md#execution-ownership Discovered unit calls the maintained source helpers directly over an owned temporary directory removed in finally; no compiler, Go process or host runs.
  */
 export function test_host_input_observations_deduplicate_within_phase(): void {
@@ -63,40 +64,57 @@ export function test_host_input_observations_deduplicate_within_phase(): void {
     verify(
       "realpathHostInputPaths deduplicates duplicates and shared phase map",
       () => {
+        const absent = path.join(root, "absent.txt");
+        const underFile = path.join(fileA, "nested.txt");
+        const broken = path.join(root, "broken.txt");
+        fs.symlinkSync(path.join(root, "nowhere"), broken, "file");
         const seen: string[] = [];
+        const resolved: string[] = [];
         const observe = (file: string): string | null => {
-          seen.push(path.resolve(file));
-          return realpathHostInput(file);
+          seen.push(file);
+          return realpathHostInput(file, (existing) => {
+            resolved.push(existing);
+            return fs.realpathSync.native(existing);
+          });
         };
         const phase = new Map<string, string | null>();
-        const first = realpathHostInputPaths(
-          [fileA, link, fileA],
-          phase,
-          observe,
+        assert.deepEqual(
+          realpathHostInputPaths(
+            [fileA, link, fileA, absent, underFile, broken],
+            phase,
+            observe,
+          ),
+          {
+            [fileA]: fileA,
+            [link]: fileA,
+            [absent]: null,
+            [underFile]: null,
+            [broken]: null,
+          },
         );
-        const second = realpathHostInputPaths(
-          [link, fileB, fileA],
-          phase,
-          observe,
+        assert.deepEqual(
+          realpathHostInputPaths([link, fileB, absent, fileA], phase, observe),
+          { [link]: fileA, [fileB]: fileB, [absent]: null, [fileA]: fileA },
         );
-        assert.equal(first[fileA], fileA);
-        assert.equal(first[link], fileA);
-        assert.equal(second[fileB], fileB);
-        assert.equal(
-          seen.length,
-          3,
-          `expected 3 realpath observations across 3 distinct paths in one phase, got ${seen.length}: ${JSON.stringify(seen)}`,
+        assert.deepEqual(
+          seen,
+          [fileA, link, absent, underFile, broken, fileB],
+          "each distinct path is observed once in one phase",
+        );
+        assert.deepEqual(
+          resolved,
+          [fileA, link, broken, fileB],
+          "a path proven absent is not resolved",
         );
 
-        // Retarget symlink and verify a fresh phase observes the new target.
+        // A fresh phase observes the new target and the new file.
         fs.rmSync(link, { force: true });
         fs.symlinkSync(fileB, link, "file");
-        const fresh = realpathHostInputPaths([link]);
-        assert.equal(
-          fresh[link],
-          fileB,
-          "a fresh phase without the previous map must observe the retargeted link",
-        );
+        fs.writeFileSync(absent, "present\n");
+        assert.deepEqual(realpathHostInputPaths([link, absent]), {
+          [link]: fileB,
+          [absent]: absent,
+        });
       },
     );
 
