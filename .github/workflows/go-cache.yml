@@ -64,11 +64,6 @@ jobs:
         if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'ubuntu-latest' }}
         env:
           CGO_ENABLED: "1"
-      # This case builds a plugin host, whose objects differ from those of the Go
-      # tests by -trimpath. The other systems get them from the cells below.
-      - run: pnpm --filter @ttsc/test-ttsc start --include=test_load_project_plugins_links_check_contributors_and_executable_host
-        if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'macos-15' }}
-        continue-on-error: true
       # A case of these two cells compiles a published plugin, which no build
       # above does. A failed case belongs to test.yml and must not cost the
       # snapshot.
