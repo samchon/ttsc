@@ -10,13 +10,9 @@ import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEv
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 import type { answerCommands } from "../../internal/answerCommands";
 
-type Execute = ConstructorParameters<
-  typeof CapabilityPluginResolver
->[0] extends infer Edge | undefined
-  ? Edge extends { execute: infer Run }
-    ? Run
-    : never
-  : never;
+type Execute = NonNullable<
+  ConstructorParameters<typeof CapabilityPluginResolver>[0]
+>["execute"];
 
 /**
  * Verifies a resolver's worker answers every request from that request's own
