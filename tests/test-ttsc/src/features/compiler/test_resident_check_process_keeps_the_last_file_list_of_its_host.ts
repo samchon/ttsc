@@ -20,7 +20,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * 3. Require the claim each request makes and the very array each caller gets.
  * 4. Send two requests at once, whose answers replace the list in between.
  * 5. Do the same for two projects of one process, and release one of them.
- * 6. Retire the client, and require a later request to be refused.
+ * 6. Retire the client, and require a later request to be refused and the client
+ *    of the next host to claim nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification The production client runs against an owner thread behind the start function it takes; the posted lines and the resolved results are observed.
  * @evidence contracts/testing.md#independent-expectations Each row authors one answer, the claim before it and the list its caller must get.
@@ -101,6 +102,19 @@ export async function test_resident_check_process_keeps_the_last_file_list_of_it
   thread.emit("exit", 0);
   await closing;
   await assert.rejects(client.request({}), /disposed/);
+
+  // The host started in its place has sent no list yet.
+  const next = new OwnerThread();
+  const restarted = new ResidentCheckProcess(
+    { args: [], binary: "/host", cwd: "/x", env: {} },
+    () => next as never,
+  );
+  const reply = restarted.request({});
+  const request = next.take();
+  assert.deepEqual(request.payload, {});
+  next.answer(request.id, { programFiles: first });
+  assert.equal((await reply).programFiles, first);
+  restarted.dispose();
 }
 
 /** The owner thread of a host, answering only what the test tells it to. */
