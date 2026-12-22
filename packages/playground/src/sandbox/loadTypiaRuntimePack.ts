@@ -28,9 +28,6 @@ const packCaches = new WeakMap<
   Map<string, RuntimePackEntry>
 >();
 
-/** One function for every load, called as the browser requires its fetch. */
-const globalFetch: PlaygroundFetch = (input, init) => fetch(input, init);
-
 /**
  * Fetches the prebuilt runtime pack once per URL and transport.
  *
@@ -65,7 +62,8 @@ export function loadTypiaRuntimePack(
   url: string,
   options: ILoadTypiaRuntimePackOptions = {},
 ): Promise<Record<string, string>> {
-  const fetchPack = options.fetch ?? globalFetch;
+  // Both are called alone and never as a member, as the browser requires.
+  const fetchPack: PlaygroundFetch = options.fetch ?? fetch;
   let packCache = packCaches.get(fetchPack);
   if (!packCache) {
     packCache = new Map();

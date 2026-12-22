@@ -168,9 +168,9 @@ export const test_load_typia_runtime_pack_bounds_and_recovers_cache =
 
     // This transport answers later and ignores its signal, so only the loader
     // can end the load of a caller that gave up before.
-    const signals: AbortSignal[] = [];
+    const signals: (AbortSignal | null | undefined)[] = [];
     transport = (async (_input, init) => {
-      signals.push(init!.signal!);
+      signals.push(init?.signal);
       await new Promise((resolve) => setImmediate(resolve));
       return Response.json({ "typia/index.js": "LATER" });
     }) as typeof fetch;
@@ -185,11 +185,12 @@ export const test_load_typia_runtime_pack_bounds_and_recovers_cache =
     });
     finished.abort();
     assert.deepEqual(
-      signals.map((signal) => signal.aborted),
+      signals.map((signal) => signal?.aborted),
       [true, false],
-      "a load that ended listens to its caller no more",
+      "every fetch gets the signal of its load, which ignores its caller once it ended",
     );
 
+    // The same call reaches the host's fetch, so the rows above hold its signal.
     assert.deepEqual(
       await loadTypiaRuntimePack(
         `data:application/json,${encodeURIComponent('{"typia/index.js":"HOST"}')}`,
