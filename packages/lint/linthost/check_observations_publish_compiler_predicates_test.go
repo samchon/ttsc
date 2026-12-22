@@ -23,8 +23,9 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A failed check of a loaded Program reports a complete population, while a missing Program reports none and no completeness.
 // @evidence contracts/testing.md#execution-ownership The unit owns its temporary project and runs the host in-process with buffers; no child process starts.
 func TestCheckObservationsPublishCompilerPredicates(t *testing.T) {
+  runBesideOthers(t)
   root := t.TempDir()
-  index := []byte(`import { dependency } from "./dependency"; const value: number = "wrong"; export { value, dependency };`)
+  index :=[]byte(`import { dependency } from "./dependency"; const value: number = "wrong"; export { value, dependency };`)
   dependency := []byte(`export const dependency = 1;`)
   for name, body := range map[string][]byte{
     "index.ts":         index,

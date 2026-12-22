@@ -30,6 +30,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Every edited file has an @internal export the stripped declaration omits, so a signature recorded without it differs.
 // @evidence contracts/testing.md#execution-ownership Temporary project and incremental directories with buffered IO, in process.
 func TestCheckIncrementalBodyEditsKeepInternalDeclarationSignatures(t *testing.T) {
+  runBesideOthers(t)
   const count = 64
   root := t.TempDir()
   incremental := t.TempDir()

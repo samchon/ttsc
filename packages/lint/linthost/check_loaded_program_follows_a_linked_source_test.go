@@ -22,6 +22,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases An incomplete report, a non-source name and a source in an unknown directory each hide the file in a different way.
 // @evidence contracts/testing.md#execution-ownership In-process filesystem calls; the case is left out where the system does not permit a file link.
 func TestCheckLoadedProgramFollowsALinkedSource(t *testing.T) {
+  runBesideOthers(t)
   root := realProjectPath(t.TempDir())
   dir := filepath.Join(root, "src")
   file, kept := filepath.Join(dir, "a.ts"), filepath.Join(dir, "kept.ts")

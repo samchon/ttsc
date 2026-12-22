@@ -22,6 +22,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A base reached twice differs from a cycle, a later base from an earlier one, an own empty list from none, and a transform that belongs to the lint package from one that does not.
 // @evidence contracts/testing.md#execution-ownership Resolution alone runs in process. Linting a sibling belongs to the workspace check cases.
 func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
+  runBesideOthers(t)
   declares := func(configFile string) string {
     return `{"compilerOptions":{"plugins":[{"transform":"@ttsc/lint","configFile":"` + configFile + `"}]}}`
   }
@@ -217,6 +218,7 @@ func TestWorkspaceSiblingConfigDecidesDelegationAndWatch(t *testing.T) {
 // @evidence contracts/testing.md#distinguishing-cases A known layout, another layout, one copy with two origins, an origin without the file, an unlisted copy and a store outside the installation each give another answer.
 // @evidence contracts/testing.md#execution-ownership The lookup runs in process over one temporary directory per row.
 func TestWorkspaceInstallMapsCopiesToAuthoredFiles(t *testing.T) {
+  runBesideOthers(t)
   const inside = "node_modules/.pnpm/api/node_modules/api"
   for _, row := range []struct {
     name, modules, asked, authored string
