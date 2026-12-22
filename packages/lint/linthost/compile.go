@@ -496,6 +496,10 @@ func decodeTsgoArgs(raw string) ([]string, error) {
 // program, collects diagnostics, renders them, and optionally emits
 // JavaScript output when the config allows it.
 func runProject(opts *subcommandOpts) (code int) {
+  // It stays nil when the load fails, and the report then claims no complete
+  // observation. It names no config either: the descriptor of this plugin has
+  // read the same configs and names them as host inputs, so a repair of one is
+  // seen without this report.
   var observedProgram *program
   defer func() {
     if opts.checkObservationsJSON != "" {
