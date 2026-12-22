@@ -31,6 +31,8 @@ import (
 //     alone and together with a source edit.
 //  5. Write the user's ignore file, name another one in the user's configuration,
 //     and create a repository below the first (samchon/ttsc#2409).
+//  6. Edit an included configuration file between Git's answer that first names it
+//     and its observation, then write the ignore file it names now.
 //
 // @evidence contracts/testing.md#behavioral-verification The real dump command and the resident adapters build their graphs with TypeScript-Go and publish them; the encoded dump and the committed shard store are read back after each request.
 // @evidence contracts/testing.md#independent-expectations The names in .gitignore state which nodes must be ignored. The modes and the number of questions follow from each edit: unmoved rules need no question, and rules that moved without a different answer publish nothing.
@@ -288,5 +290,62 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
     writeGraphFile(t, filepath.Join(root, "src", ".gitignore"), "visible.ts\n")
     settle()
     verify("rules of the new repository", serveModeRebuild, 2, 1, "Generated", "Visible")
+  })
+
+  t.Run("include edited while Git lists it", func(t *testing.T) {
+    owner, user := t.TempDir(), t.TempDir()
+    if err := os.Mkdir(filepath.Join(owner, ".git"), 0o755); err != nil {
+      t.Fatal(err)
+    }
+    source := filepath.Join(owner, "index.ts")
+    including, included := filepath.Join(user, ".gitconfig"), filepath.Join(user, "included")
+    before, after := filepath.Join(user, "before"), filepath.Join(user, "after")
+    writeGraphFile(t, including, "include")
+    writeGraphFile(t, included, before)
+
+    lists := 0
+    membership := ignoredMembership{
+      read: os.ReadFile,
+      environment: func(name string) string {
+        if name == "HOME" {
+          return user
+        }
+        return ""
+      },
+      git: func(arguments []string, input string) ([]byte, error) {
+        switch {
+        case arguments[0] == "var":
+          return nil, errors.New("exit status 129")
+        case arguments[2] == "config":
+          lists++
+          named, err := os.ReadFile(included)
+          if err != nil {
+            t.Fatal(err)
+          }
+          // The session learns of the file from this answer, already old.
+          writeGraphFile(t, included, after)
+          return []byte("file:" + including + "\x00include.path\n" + included + "\x00" +
+            "file:" + included + "\x00core.excludesfile\n" + string(named) + "\x00"), nil
+        }
+        if _, err := os.Stat(after); err != nil {
+          return nil, errors.New("exit status 1")
+        }
+        return []byte(input), nil
+      },
+    }
+    built := &graph.Graph{Nodes: map[string]*graph.Node{"source": {File: source}}}
+    if ignored := membership.answer(built, true); ignored[source] {
+      t.Error("a source was ignored without a rule")
+    }
+    if lists != 2 {
+      t.Errorf("the configuration was listed %d times, want 2", lists)
+    }
+    if membership.moved(nil) {
+      t.Error("unmoved rules judged a source differently")
+    }
+    writeGraphFile(t, after, "index.ts\n")
+    if !membership.moved(nil) {
+      t.Error("the ignore file named by the edited include is not observed")
+    }
   })
 }
