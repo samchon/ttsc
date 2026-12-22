@@ -34,6 +34,9 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    on: only the first is given to be heard. A replacement of either
  *    dependency is told once, and one of the third tells nothing
  *    (samchon/ttsc#2603).
+ * 8. Follow a member of a package that is itself linked, as a workspace does. Once
+ *    its manifest names a linked package that is not built, that one is given to
+ *    be heard (samchon/ttsc#2626).
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner reads real directories and links; the listing is counted at its own parameter.
  * @evidence contracts/testing.md#independent-expectations Node's resolution fixes which directories can supply the package; the counts follow from which directories moved.
@@ -292,5 +295,37 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
     assert.deepEqual(depended.arrivals(), [], "told once");
   } finally {
     depended.watch.close();
+  }
+
+  // 8.
+  const manifest = at("packages", "host", "package.json");
+  const late = path.join(packages, "late");
+  files.push(create(at("packages", "host", "lib", "index.d.ts")));
+  create(at("packages", "late", "src", "index.ts"));
+  point(path.join(packages, "host"), at("packages", "host"));
+  point(late, at("packages", "late"));
+  fs.writeFileSync(manifest, "{}", "utf8");
+  const workspace = open(false);
+  try {
+    workspace.watch.follow(members());
+    const standing = [
+      [path.join(nearer, "dep")],
+      [linked, path.join(linked, "src")],
+    ];
+    assert.deepEqual(workspace.stood, standing, "nothing names it yet");
+    fs.writeFileSync(
+      manifest,
+      JSON.stringify({ dependencies: { late: "1" } }),
+      "utf8",
+    );
+    files.push(create(at("app", "src", "end", "value.ts")));
+    workspace.watch.follow(members());
+    assert.deepEqual(
+      workspace.stood,
+      [...standing, [late, path.join(late, "src")]],
+      "a linked member's dependency is heard inside",
+    );
+  } finally {
+    workspace.watch.close();
   }
 }

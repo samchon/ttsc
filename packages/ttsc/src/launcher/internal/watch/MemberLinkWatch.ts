@@ -48,6 +48,8 @@ import type { watchDirectory } from "./watchDirectory";
  * ones their declarations can look for (samchon/ttsc#2603). An install replaces
  * such a package as a whole, which its place shows. Only one linked from outside
  * the installed packages gets its files in place, so it alone is heard inside.
+ * A member behind a package link belongs to an installed package too, though
+ * its own path names none, as in a workspace (samchon/ttsc#2626).
  *
  * @evidence contracts/common.md#principled-implementation Where a link leads is asked of the filesystem and compared with where it led; one that moved while the build read is told by its own change time.
  * @evidence contracts/common.md#clear-and-simple-design This owner knows which links matter; `PlaceWatch` hears them, and the topology only hands over its members.
@@ -238,7 +240,7 @@ export class MemberLinkWatch {
     );
     const named = new Set(nearer.map(({ path: place }) => place));
     nearer.push(
-      ...this.missedPlaces(directories).filter(
+      ...this.missedPlaces(directories, links).filter(
         ({ path: place }) => !links.has(place) && !named.has(place),
       ),
     );
@@ -332,6 +334,43 @@ export class MemberLinkWatch {
           place.nearer === true && path.relative(place.path, location!) === "",
       )
     );
+  }
+
+  /**
+   * Those of the given directories that lie in a package this watch waits at
+   * no place of, by the innermost package around each. No member was found
+   * through it, none could be found there instead, and no installed member
+   * names it. A directory of packages belongs to the package that holds it.
+   *
+   * @param directories The keys and paths of the directories.
+   * @returns The keys, by the path of the package.
+   * @evidence contracts/common.md#principled-implementation The places are what resolution can still ask of an installed package.
+   * @evidence contracts/common.md#clear-and-simple-design The topology decides what follows; this owner only knows the places.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A package is judged by its places, never by its size or age.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what a missing place means.
+   * @evidence contracts/portability.md#os-neutral-implementation Native path functions walk to the root of each disk.
+   * @evidence contracts/performance.md#efficient-algorithms One walk to the innermost package per directory and one lookup.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The places move with each membership.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The result transfers to the caller.
+   */
+  public unnamed(
+    directories: ReadonlyMap<string, string>,
+  ): Map<string, string[]> {
+    const places = new Set(this.places.places.map(({ path: place }) => place));
+    const packages = new Map<string, string[]>();
+    for (const [key, directory] of directories) {
+      let owner = directory;
+      while (
+        packageNameOf(owner) === undefined &&
+        path.dirname(owner) !== owner
+      )
+        owner = path.dirname(owner);
+      if (packageNameOf(owner) === undefined || places.has(owner)) continue;
+      const keys = packages.get(owner);
+      if (keys === undefined) packages.set(owner, [key]);
+      else keys.push(key);
+    }
+    return packages;
   }
 
   /**
@@ -470,12 +509,20 @@ export class MemberLinkWatch {
    * and hold no member. A dependency that stands nowhere is told once it
    * appears.
    */
-  private missedPlaces(directories: ReadonlySet<string>): Link[] {
+  private missedPlaces(
+    directories: ReadonlySet<string>,
+    links: ReadonlyMap<string, string>,
+  ): Link[] {
     const last = this.dependencies;
     this.dependencies = new Map();
     const places = new Map<string, Link>();
-    for (const directory of directories) {
-      if (packageNameOf(directory) === undefined) continue;
+    const installed = new Set<string>();
+    for (const directory of directories)
+      if (packageNameOf(directory) !== undefined) installed.add(directory);
+    for (const [link, target] of links)
+      if (target !== "" && packageNameOf(link) !== undefined)
+        installed.add(target);
+    for (const directory of installed) {
       const dependencies = readDependencies(directory, last.get(directory));
       this.dependencies.set(directory, dependencies);
       for (const name of dependencies.names) {
@@ -604,30 +651,37 @@ function readHolder(
   };
 }
 
-/** Read what a package depends on, or keep `last` while its manifest stands. */
+/**
+ * Read what a package depends on, or keep `last` while its manifest stands. One
+ * whose time cannot tell a later change is read again.
+ */
 function readDependencies(
   directory: string,
   last: Dependencies | undefined,
 ): Dependencies {
   const manifest = path.join(directory, "package.json");
+  const readAt = Date.now();
   const changedAt = WatchFileSnapshot.changedAt(
     WatchFileSnapshot.stat(manifest),
   );
-  if (last !== undefined && last.changedAt === changedAt) return last;
+  if (changedAt === undefined) return { changedAt, names: [] };
+  if (last?.changedAt === changedAt) return last;
   const names = new Set<string>();
-  if (changedAt !== undefined)
-    try {
-      const parsed = JSON.parse(fs.readFileSync(manifest, "utf8"));
-      for (const field of [
-        "dependencies",
-        "optionalDependencies",
-        "peerDependencies",
-      ])
-        for (const name of Object.keys(parsed[field] ?? {})) names.add(name);
-    } catch {
-      // One that vanished or cannot be parsed names no package.
-    }
-  return { changedAt, names: [...names] };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    for (const field of [
+      "dependencies",
+      "optionalDependencies",
+      "peerDependencies",
+    ])
+      for (const name of Object.keys(parsed[field] ?? {})) names.add(name);
+  } catch {
+    // One that vanished or cannot be parsed names no package.
+  }
+  return {
+    changedAt: changedBeforeRead(changedAt, readAt) ? changedAt : undefined,
+    names: [...names],
+  };
 }
 
 /** Whether no import can name an entry of a directory of packages. */
