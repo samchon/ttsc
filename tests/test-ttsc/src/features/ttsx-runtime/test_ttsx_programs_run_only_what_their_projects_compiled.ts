@@ -106,8 +106,16 @@ for (const [name, text] of JSON.parse(process.argv[2])) {
     ["view.tsx", "view"],
     ["folder/index.ts", "index"],
     ["dotted.name.ts", "dotted"],
+    ["both.ts", "file"],
+    ["both/index.ts", "folder"],
+    ["data.json.ts", "json"],
   ] as const)
     write(`src/${file}`, `export const found = "${text}";\n`);
+  // A query is part of a module's name, whichever way its source is found.
+  const named = 'export const name = import.meta.url.split("/").at(-1);\n';
+  write("src/keyed.ts", named);
+  write("src/twice.ts", named);
+  write("src/twice.js", 'export const name = "stale";\n');
   write("tools/plain.ts", "export const under = COMPILED_UNDER;\n");
   const wrong = 'report("ran"); export const wrong: number = "text";\n';
   write("tools/wrong.ts", wrong);
@@ -179,6 +187,11 @@ export const under = COMPILED_UNDER;
     [url("src/folder")],
     [url("src/absent.js")],
     ["./a%2Fb.js"],
+    ["./keyed.js?again"],
+    ["./twice.js?again"],
+    ["./both"],
+    ["./data.json"],
+    ["./value"],
     ["./value.js"],
     ["./twin.ts"],
     ["./twin.tsx"],
@@ -221,6 +234,11 @@ export const under = COMPILED_UNDER;
     [url("src/folder"), { found: "index" }],
     [url("src/absent.js"), "ERR_MODULE_NOT_FOUND"],
     ["./a%2Fb.js", "ERR_INVALID_MODULE_SPECIFIER"],
+    ["./keyed.js?again", { name: "keyed.ts?again" }],
+    ["./twice.js?again", { name: "twice.ts?again" }],
+    ["./both", { found: "file" }],
+    ["./data.json", "ERR_MODULE_NOT_FOUND"],
+    ["./value", { value: "source" }],
     ["./value.js", { value: "source" }],
     ["./twin.ts", { twin: "ts" }],
     ["./twin.tsx", { twin: "tsx" }],
@@ -336,7 +354,10 @@ export const under = COMPILED_UNDER;
     compilerOptions: { module: "nodenext", target: "es2019" },
     files: ["../place/main.ts"],
   });
-  write("place/main.ts", 'import { near } from "./near.js";\nreport([near, COMPILED_UNDER]);\n');
+  write(
+    "place/main.ts",
+    'import { near } from "./near.js";\nreport([near, COMPILED_UNDER]);\n',
+  );
   write("place/near.ts", 'export const near = "source";\n');
   write("place/near.js", 'export const near = "stale";\n');
   const outside = await launch(["-P", "config/tsconfig.json", "place/main.ts"]);
@@ -346,7 +367,7 @@ export const under = COMPILED_UNDER;
   // 4. A CommonJS entry is the main module of its program. Its format comes
   // from the package the link leads to. A `require` reads `%75` as text.
   const unnamed = ["absent-package", "./absent", "./absent.js", "./val%75e"];
-  const main =`const path = require("node:path");
+  const main = `const path = require("node:path");
 const attempt = (name) => {
   try {
     return require(name);
