@@ -192,13 +192,24 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
   // the launcher brings the trash to its limit and then adds its own run
   // (samchon/ttsc#2863).
   const trash = path.join(env.TTSX_RUNTIME_CACHE_DIR!, RuntimeTrash.DIRNAME);
-  for (let time = 10; time < 12 + RuntimeTrash.LIMIT; ++time) {
-    fs.mkdirSync(path.join(trash, `${time}-1-run`), { recursive: true });
-    fs.writeFileSync(path.join(trash, `${time}-1-run`, "a.js"), "");
-  }
+  const overfill = (): void => {
+    for (let time = 10; time < 12 + RuntimeTrash.LIMIT; ++time) {
+      fs.mkdirSync(path.join(trash, `${time}-1-run`), { recursive: true });
+      fs.writeFileSync(path.join(trash, `${time}-1-run`, "a.js"), "");
+    }
+  };
+  overfill();
   assert.deepEqual(await run(same), { code: 0, compiles: 0 });
   const waiting = fs.readdirSync(trash);
   assert.ok(waiting.length <= RuntimeTrash.LIMIT + 1, waiting.join(" "));
+  // A program that was ended waits for none of it. The oldest tree is so deep
+  // that its deletion outlasts the program by far.
+  overfill();
+  const oldest = path.join(trash, "09-1-run");
+  fs.mkdirSync(path.join(oldest, ..."a".repeat(30)), { recursive: true });
+  const ended = new AuthoredLauncherSystem(() => ({ signal: "SIGTERM" }));
+  assert.deepEqual(await run(ended), { code: 1, compiles: 0 });
+  assert.equal(fs.existsSync(oldest), true, "an ended program holds no exit");
   edit();
   assert.deepEqual(await run(same), { code: 0, compiles: 1 });
   assert.deepEqual(await run(same), { code: 0, compiles: 0 });

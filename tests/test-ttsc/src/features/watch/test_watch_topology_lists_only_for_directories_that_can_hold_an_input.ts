@@ -25,7 +25,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    a type directive name, and assert each lists.
  * 4. Where each directory needs a watch of its own, remove one of two empty
  *    directories and declare a file in the other a project input: the watch of
- *    each is closed.
+ *    each is closed. The removed one is heard again once it returns.
  *
  * The configuration changes while the first listing runs. What it admits comes
  * from the one reading before that, and from the next one afterwards.
@@ -177,7 +177,10 @@ export async function test_watch_topology_lists_only_for_directories_that_can_ho
   await observe();
 }
 
-/** Create two empty directories, remove one and declare a file in the other. */
+/**
+ * Create two empty directories, remove one and create it again, and declare a
+ * file in the other.
+ */
 async function observe(): Promise<void> {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-watch-observed-directories-"),
@@ -237,6 +240,7 @@ async function observe(): Promise<void> {
     await announce(removed.directory);
     assert.equal(removed.watcher.active, false, "a removed one is released");
     assert.equal(declared.watcher.active, true);
+    await create("removed");
     topology.setProjectInputs({
       files: [path.join(declared.directory, "data.txt")],
       globs: [],

@@ -22,7 +22,8 @@ import { abandonTempDirectory } from "../../../../utils/src/abandonTempDirectory
  *    second case below the next temporary directory.
  * 4. Offer only the project's own tree: the directory lies in the project's private
  *    installation directory, and nothing appears beside `node_modules`. A project
- *    around the kept directory gets another one.
+ *    around the kept directory gets another one, and so does one whose kept
+ *    directory is reached through a link since its parent moved.
  * 5. Take the process's own directory: one exit listener appears, and running it
  *    removes the directory.
  *
@@ -102,6 +103,10 @@ export function test_dependency_cache_reacquires_when_cached_root_loses_traversa
   assert.deepEqual(fs.readdirSync(project), ["node_modules"]);
   const around = dependencyCacheRoot.acquire(primary, second, [alternate]);
   assert.equal(path.dirname(around), alternate);
+  const moved = path.join(root, "moved");
+  fs.renameSync(primary, moved);
+  fs.symlinkSync(moved, primary, "junction");
+  assert.equal(path.dirname(acquire(second)), moved);
 
   // 5. A process removes its own directory when it ends.
   const listeners = process.listeners("exit");

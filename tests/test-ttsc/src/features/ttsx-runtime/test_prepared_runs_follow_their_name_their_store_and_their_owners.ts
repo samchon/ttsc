@@ -258,8 +258,12 @@ export function test_prepared_runs_follow_their_name_their_store_and_their_owner
     fs.mkdirSync(path.dirname(orphan));
     fs.writeFileSync(orphan, "exports.old = 1;\n");
     fs.utimesSync(orphan, month, month);
+    // The caches beside it are collected once a day, which this file dates.
+    const collected = path.join(path.dirname(system.cacheDir), ".gc-last-run");
+    fs.rmSync(collected, { force: true });
     mark("later");
     assert.equal(fs.existsSync(orphan), false);
+    assert.equal(fs.existsSync(collected), true);
     assert.ok(!system.cacheDir.startsWith(root + path.sep));
     assert.equal(
       compiler.taken().some(({ args }) => args.includes("--listEmittedFiles")),

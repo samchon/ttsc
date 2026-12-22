@@ -22,8 +22,8 @@ import { withRuntimeDirectoryLock } from "./withRuntimeDirectoryLock";
  * cache prunes its own parts, but a deleted or moved project never runs again,
  * so its cache would stay for good (samchon/ttsc#2862).
  *
- * Every run takes the cache's lock, which renews the lock directory. A cache
- * whose lock nobody took for the entry age is retired by one rename into the
+ * Every run takes the cache's lock, which renews the lock directory, so the
+ * cache of the current run is never idle. A cache whose lock nobody took for the entry age is retired by one rename into the
  * trash of `cacheDir`, under that lock, unless a run in it may be alive or a
  * project lies in it. Its lock directory stays as the coordination point and
  * goes by a later pass, once it has been idle for the entry age without its
@@ -38,11 +38,11 @@ import { withRuntimeDirectoryLock } from "./withRuntimeDirectoryLock";
  * @param projectRoots The projects whose trees must stay untouched.
  * @param now The time of the pass, in milliseconds.
  * @evidence contracts/common.md#principled-implementation The lock every run takes proves the last use, and ownership, native identity and project markers are read again under that lock before the rename.
- * @evidence contracts/common.md#clear-and-simple-design One pass visits the siblings; retirement, ownership and lock recovery keep their owners.
+ * @evidence contracts/common.md#clear-and-simple-design One pass visits the caches of one directory; retirement, ownership and lock recovery keep their owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A live, unknown or foreign run keeps its whole cache, and a lock is removed only by a non-recursive removal that refuses held state.
- * @evidence contracts/common.md#meaningful-documentation The prose states why siblings remain, what proves them idle and what an interrupted pass leaves.
+ * @evidence contracts/common.md#meaningful-documentation The prose states why other caches remain, what proves them idle and what an interrupted pass leaves.
  * @evidence contracts/portability.md#os-neutral-implementation Native entries tell directories from links, and a refused rename leaves the cache in place on every platform.
- * @evidence contracts/performance.md#efficient-algorithms A recent marker costs one read. A due pass costs one listing and one metadata read per sibling; only an idle one is examined, and its files are deleted by the trash's drain.
+ * @evidence contracts/performance.md#efficient-algorithms A recent marker costs one read. A due pass costs one listing and one metadata read per cache; only an idle one is examined, and its files are deleted by the trash's drain.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each pass needs the current state.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Caches and locks leave after thirty idle days, once a day; the trash has its own limit.
  */
@@ -65,17 +65,11 @@ export function collectSystemRuntimeCaches(
       return;
     for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
       const [, key, lock] = /^([0-9a-f]{16})(\.lock)?$/.exec(entry.name) ?? [];
-      if (
-        key === undefined ||
-        key === path.basename(cacheDir) ||
-        !entry.isDirectory()
-      )
-        continue;
+      if (key === undefined || !entry.isDirectory()) continue;
       try {
-        const sibling = path.join(parent, key);
-        if (lock === undefined)
-          retireCache(sibling, cacheDir, projectRoots, now);
-        else if (!fs.existsSync(sibling)) removeLock(`${sibling}.lock`, now);
+        const cache = path.join(parent, key);
+        if (lock === undefined) retireCache(cache, cacheDir, projectRoots, now);
+        else if (!fs.existsSync(cache)) removeLock(`${cache}.lock`, now);
       } catch {
         // Held, refused or removed already.
       }

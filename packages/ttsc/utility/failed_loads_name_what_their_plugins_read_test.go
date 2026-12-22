@@ -14,11 +14,15 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
-// failingPreambleProbe reports the document it reads and then refuses one that
-// says so, as a banner configuration that throws does.
+// failingPreambleVariable is a variable the probe reads and nobody sets.
+const failingPreambleVariable = "TTSC_TEST_FAILING_PREAMBLE"
+
+// failingPreambleProbe reads a variable, reports the document it reads and then
+// refuses one that says so, as a banner configuration that throws does.
 type failingPreambleProbe struct{}
 
 func (failingPreambleProbe) SourcePreamble(ctx driver.PluginContext) (string, error) {
+  ctx.Env(failingPreambleVariable)
   text, err := buildServePreambleProbe{}.read(ctx)
   if err == nil && text == "// broken\n" {
     err = errors.New("broken preamble")
@@ -37,8 +41,9 @@ func (failingPreambleProbe) SourcePreamble(ctx driver.PluginContext) (string, er
 //     with the text it had.
 //  2. Take the same steps with one-shot check, build and transform: the
 //     observation document, or the envelope, says the same, and is incomplete
-//     whenever the load failed. The envelope also carries the error. One
-//     transform-serve host answers with the same envelopes.
+//     whenever the load failed. It also names the variable the plugin read. The
+//     envelope carries the error too. One transform-serve host answers with the
+//     same envelopes.
 //  3. Transform a project without a config or a plugin: no file was named, so
 //     there is no envelope that a caller could keep.
 //
@@ -101,12 +106,16 @@ func TestFailedLoadsNameWhatTheirPluginsRead(t *testing.T) {
       Diagnostics          []transformDiagnostic `json:"diagnostics"`
       HostInputs           []string              `json:"hostInputs"`
       HostInputHashes      map[string]*string    `json:"hostInputHashes"`
+      EnvironmentInputs    map[string]*string    `json:"environmentInputs"`
       ObservationsComplete *bool                 `json:"observationsComplete"`
     }
     if err := json.Unmarshal(data, &observed); err != nil {
       t.Fatalf("%s: %v in %q", step.name, err, data)
     }
     expect(t, step.name, document, step.text, observed.HostInputs, observed.HostInputHashes)
+    if value, named := observed.EnvironmentInputs[failingPreambleVariable]; !named || value != nil || len(observed.EnvironmentInputs) != 1 {
+      t.Errorf("%s: the variables are %v, want %s as unset", step.name, observed.EnvironmentInputs, failingPreambleVariable)
+    }
     if incomplete := observed.ObservationsComplete != nil && !*observed.ObservationsComplete; incomplete != (step.status != 0) {
       t.Errorf("%s: the inputs are marked incomplete: %t", step.name, incomplete)
     }

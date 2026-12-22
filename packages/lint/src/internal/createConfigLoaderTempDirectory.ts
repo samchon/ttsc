@@ -44,9 +44,7 @@ export function createConfigLoaderTempDirectory(
   volume: createConfigLoaderTempDirectory.IVolume = NATIVE,
 ): string {
   const create = (parent: string): string =>
-    volume.createUnique(
-      volume.path.join(volume.realpath(parent), "ttsc-lint-cfg-"),
-    );
+    volume.createUnique(volume.path.join(parent, "ttsc-lint-cfg-"));
   const configVolume = volume.path.parse(configPath).root;
   if (configVolume === "") return create(systemTemp);
 
@@ -282,9 +280,9 @@ export namespace createConfigLoaderTempDirectory {
     /** Create one directory. Throws `EEXIST` for an existing entry. */
     create: (location: string, mode: number) => void;
     /**
-     * Create a directory under a name of its own and return its physical path.
-     * The prefix names a physical parent. Throws the system's code where that is
-     * no directory.
+     * Create a directory under a name of its own and return its physical path,
+     * also where the prefix names a parent behind a link. Throws the system's
+     * code where that parent is no directory.
      */
     createUnique: (prefix: string) => string;
     /** Remove an empty directory. */

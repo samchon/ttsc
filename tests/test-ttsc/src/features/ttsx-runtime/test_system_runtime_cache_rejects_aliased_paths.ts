@@ -277,14 +277,19 @@ export async function test_system_runtime_cache_rejects_aliased_paths(): Promise
       ProcessOwnedDirectory.admit(run, owner);
       if (digit === "d") fs.writeFileSync(path.join(run, "go.work"), "go 1.24");
     }
-    for (const digit of ["a", "b", "c", "d", "e", "f"])
+    // One is a project itself, and a link stands where another one was.
+    fs.mkdirSync(path.join(caches, key("1")));
+    fs.writeFileSync(path.join(caches, key("1"), "go.work"), "go 1.24");
+    fs.symlinkSync(source, path.join(caches, key("2")), "junction");
+    for (const digit of ["1", "2", "a", "b", "c", "d", "e", "f"])
       fs.mkdirSync(path.join(caches, `${key(digit)}.lock`));
     fs.mkdirSync(path.join(caches, "unrelated"));
     age("unrelated");
     // A pass that was killed while it wrote its marker.
     fs.writeFileSync(path.join(caches, "..gc-last-run.1-0.tmp"), "1");
     age("..gc-last-run.1-0.tmp");
-    for (const digit of ["a", "c", "d", "e"]) age(`${key(digit)}.lock`);
+    for (const digit of ["1", "2", "a", "c", "d", "e"])
+      age(`${key(digit)}.lock`);
     const left = (): string[] =>
       fs
         .readdirSync(caches)
@@ -294,12 +299,15 @@ export async function test_system_runtime_cache_rejects_aliased_paths(): Promise
       [
         ".gc-last-run",
         "unrelated",
-        ...digits.map(key),
-        ...["a", "b", "c", "d", "f"].map((digit) => `${key(digit)}.lock`),
+        ...["1", "2", ...digits].map(key),
+        ...["1", "2", "a", "b", "c", "d", "f"].map(
+          (digit) => `${key(digit)}.lock`,
+        ),
       ].sort();
     collectSystemRuntimeCaches(own, [source], now);
     // Recently locked, in use, and holding a project. The retired cache keeps
-    // its lock, which was just taken.
+    // its lock, which was just taken, and one that something else replaced
+    // keeps an idle one.
     assert.deepEqual(left(), keptAfter("b", "c", "d"));
     const [moved] = fs.readdirSync(path.join(own, RuntimeTrash.DIRNAME));
     assert.deepEqual(

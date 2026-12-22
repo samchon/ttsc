@@ -98,7 +98,7 @@ export class AuthoredVolumes {
   public readonly createUnique = (prefix: string): string => {
     const location = `${prefix}${++this.created}`;
     this.create(location);
-    return location;
+    return this.realpath(location);
   };
 
   public readonly remove = (location: string): void => {
