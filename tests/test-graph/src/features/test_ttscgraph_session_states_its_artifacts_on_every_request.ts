@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 
 import { TtscGraphNativeArguments } from "../../../../packages/graph/src/model/TtscGraphNativeArguments";
+import { TtscGraphShardStore } from "../../../../packages/graph/src/model/TtscGraphShardStore";
+import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structures/ITtscGraphSnapshot";
 import { admitted, emptyResponse, sessionState } from "./internal/sessionState";
+import { sessionTransaction } from "./internal/sessionTransactions";
 
 /**
  * Verifies the session writes the host's artifact answer into every request,
@@ -24,6 +28,8 @@ import { admitted, emptyResponse, sessionState } from "./internal/sessionState";
  *    second write that names them before the request settles.
  * 6. Fail that completion, and require the next request to ask again although its
  *    own generation did not change.
+ * 7. Edit, add and remove one source of a sharded generation, and require exactly
+ *    those named, again after a failed completion and not once it was answered.
  *
  * @evidence contracts/testing.md#behavioral-verification TtscGraphNativeArguments.serve("/fixture", "tsconfig.json", null) must not include "--artifacts"; four graph() requests must stay on one port and forward host artifacts "", "", "artifact path.json", "" in order, after an initial response and then unchanged responses. A change the host answers with completed artifacts costs exactly one more write, which carries them.
  * @evidence contracts/testing.md#independent-expectations The expected artifact answers, the absence of the flag, the write counts and the port count of one are authored literals; the first two writes are counted before the host answer changes. The host stub supplies every answer, so the test verifies forwarding rather than real artifact discovery.
@@ -115,4 +121,124 @@ export async function test_ttscgraph_session_states_its_artifacts_on_every_reque
   } finally {
     await session.close();
   }
+  await namesChangedSources();
+}
+
+/** Two generations, the second of which edits, adds and removes a source. */
+async function namesChangedSources(): Promise<void> {
+  const told: unknown[] = [];
+  let fail = false;
+  const { session, ports } = sessionState(
+    undefined,
+    undefined,
+    async (changes) => {
+      told.push(structuredClone(changes));
+      if (fail) throw new Error("publisher failed");
+      return false;
+    },
+  );
+  const source = (file: string, digest: string) => ({
+    key: file,
+    source: { file, checkerDigest: digest, diskDigest: digest },
+    nodes: [],
+    edges: [],
+    diagnostics: [],
+  });
+  const initial = generationOf([
+    source("a.ts", "1"),
+    source("b.ts", "1"),
+    source("c.ts", "1"),
+  ]);
+  const second = generationOf([
+    source("a.ts", "1"),
+    source("b.ts", "2"),
+    source("d.ts", "1"),
+  ]);
+  const send = async (
+    snapshot: ITtscGraphSnapshot.ITransaction | undefined,
+  ): Promise<void> => {
+    const graph = session.graph();
+    void graph.catch(() => undefined);
+    const writes = ports[0]?.writes.length ?? 0;
+    const port = await admitted(ports, writes + 1);
+    session.receive(port.peer, {
+      id: Number(port.writes.at(-1)!.id),
+      protocolVersion: 1,
+      mode: snapshot === undefined ? "unchanged" : "incremental",
+      capabilities: [],
+      changed: snapshot !== undefined,
+      ...(snapshot === undefined ? {} : { snapshot }),
+    });
+    await graph;
+  };
+  try {
+    await send(initial);
+    fail = true;
+    await assert.rejects(
+      send({
+        ...second,
+        upserts: second.upserts.filter(({ shard }) => shard.key !== "a.ts"),
+        deletes: ["c.ts"],
+        sequence: 2,
+        baseSequence: 1,
+        baseGeneration: initial.generation,
+      }),
+      /publisher failed/,
+    );
+    fail = false;
+    await send(undefined);
+    await send(undefined);
+    const edit = [
+      {
+        project: "/fixture",
+        complete: false,
+        sources: ["c.ts", "b.ts", "b.ts", "d.ts"],
+      },
+    ];
+    assert.deepEqual(told, [
+      [
+        {
+          project: "/fixture",
+          complete: true,
+          sources: ["a.ts", "b.ts", "c.ts"],
+        },
+      ],
+      edit,
+      edit,
+    ]);
+  } finally {
+    await session.close();
+  }
+}
+
+/** A complete transaction of these shards, with the digests they really have. */
+function generationOf(
+  shards: ITtscGraphSnapshot.IShard[],
+): ITtscGraphSnapshot.ITransaction {
+  const base = sessionTransaction();
+  const upserts = shards.map((shard) => ({
+    shard,
+    digest: TtscGraphShardStore.shardDigest(shard),
+  }));
+  const manifest = upserts.map(({ shard, digest }) => ({
+    key: shard.key,
+    digest,
+  }));
+  const { tsconfig, producer, capabilities, universe } = base;
+  return {
+    ...base,
+    upserts,
+    manifest,
+    generation: createHash("sha256")
+      .update(
+        JSON.stringify({
+          tsconfig,
+          producer,
+          capabilities,
+          universe,
+          manifest,
+        }),
+      )
+      .digest("hex"),
+  };
 }

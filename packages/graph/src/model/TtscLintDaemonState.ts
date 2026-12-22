@@ -1,3 +1,4 @@
+import type { ITtscLintDaemonAnswer } from "./ITtscLintDaemonAnswer";
 import { TtscGraphLinePeer } from "./TtscGraphLinePeer";
 
 /**
@@ -30,7 +31,7 @@ export class TtscLintDaemonState {
   ) {}
 
   /**
-   * Ask one verb and return its raw JSON, or `null` when this daemon cannot
+   * Ask one verb and return its answer, or `null` when this daemon cannot
    * answer it.
    *
    * `null` is always "ask the sidecar directly instead", never "the project has
@@ -51,7 +52,10 @@ export class TtscLintDaemonState {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The daemon owns one child and reader; close settles pending replies and delegates joined EOF shutdown to the actual adapter, while queued promises remain proportional to submitted caller demand.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation queues one request and parses one reply line; the process is reached only through the injected Connection.
    */
-  public ask(verb: string, invalidate: boolean): Promise<string | null> {
+  public ask(
+    verb: string,
+    invalidate: boolean,
+  ): Promise<ITtscLintDaemonAnswer | null> {
     const run = this.queue.then(() => this.send(verb, invalidate));
     this.queue = run.catch(() => undefined);
     return run;
@@ -86,7 +90,7 @@ export class TtscLintDaemonState {
   private async send(
     verb: string,
     invalidate: boolean,
-  ): Promise<string | null> {
+  ): Promise<ITtscLintDaemonAnswer | null> {
     if (this.failed) {
       await this.closing;
       return null;
@@ -108,7 +112,7 @@ export class TtscLintDaemonState {
       await this.close();
       return null;
     }
-    return reply.result;
+    return reply.answer;
   }
 
   private start(): TtscGraphLinePeer.Connection | undefined {
@@ -130,16 +134,16 @@ export class TtscLintDaemonState {
   private onLine(line: string): void {
     const settle = this.pending.shift();
     if (settle === undefined) return;
-    let reply: IReply;
+    let envelope: IEnvelope;
     try {
-      reply = JSON.parse(line) as IReply;
+      envelope = JSON.parse(line) as IEnvelope;
     } catch {
       settle(null);
       return;
     }
     settle(
-      typeof reply.code === "number"
-        ? { code: reply.code, result: rawResult(line) }
+      typeof envelope.code === "number"
+        ? { code: envelope.code, answer: answerOf(envelope) }
         : null,
     );
   }
@@ -149,14 +153,21 @@ export class TtscLintDaemonState {
   }
 }
 
-/** One `lsp-serve` reply: a verb result and the code that qualifies it. */
+/** One `lsp-serve` reply: a verb's answer and the code that qualifies it. */
 interface IReply {
   code: number;
-  result: string;
+  answer: ITtscLintDaemonAnswer;
+}
+
+/** The members of a reply line this client reads. */
+interface IEnvelope {
+  code?: unknown;
+  result?: unknown;
+  pendingSources?: string[];
 }
 
 /**
- * The `result` member, as the JSON text this daemon's callers parse.
+ * The answer in one reply, its result as the JSON text the callers parse.
  *
  * A verb's result is arbitrary JSON that the caller decodes itself, so it is
  * handed back as text rather than as a value — which is what the direct command
@@ -168,7 +179,10 @@ interface IReply {
  * A reply with no `result` is `"null"`, so a caller parses a value either way
  * instead of being handed the empty string.
  */
-function rawResult(line: string): string {
-  const parsed = JSON.parse(line) as { result?: unknown };
-  return parsed.result === undefined ? "null" : JSON.stringify(parsed.result);
+function answerOf(envelope: IEnvelope): ITtscLintDaemonAnswer {
+  const result =
+    envelope.result === undefined ? "null" : JSON.stringify(envelope.result);
+  return Array.isArray(envelope.pendingSources)
+    ? { result, pendingSources: envelope.pendingSources }
+    : { result };
 }

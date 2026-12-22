@@ -18,8 +18,8 @@ import { TestProject } from "../../../utils/src/TestProject";
  *    without publication.
  * 2. Publish through direct fallback and require both ordered phases and original
  *    proof freshness.
- * 3. Publish from publishers that name documents or only configuration, and call
- *    the answer unsettled exactly when one that names documents gave none.
+ * 3. Publish from publishers that state, omit or imply the sources that can add to
+ *    their sets, and require the merged statement.
  * 4. Cancel two fallback commands and require every command to settle before proof
  *    release.
  * 5. Cancel a daemon request and join its close before releasing publication
@@ -138,25 +138,42 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
   await published.discovery.release();
   assert.equal(releaseCount, 2);
 
-  // An answer is unsettled only while a publisher that names documents gave
-  // none, whatever its sibling gave and however it said so.
+  // A publisher states which sources can add to its set. One that says nothing
+  // is complete, unless it names documents and gave none.
   const node = JSON.stringify([{ address: "docs/sale.md#pricing" }]);
   const documents = JSON.stringify({ globs: ["docs/*.md"] });
+  const events = "/project/src/events/**/*.ts";
+  const orders = "/project/src/orders/*.ts";
   for (const [expected, ...answers] of [
-    [false, [documents, node]],
-    [true, [documents, "[]"]],
-    [true, [JSON.stringify({ files: ["sale.md"] }), "not json"]],
-    [false, [JSON.stringify({ reloadFiles: ["lint.config.ts"] }), "[]"]],
-    [true, [documents, node], [documents, "[]"]],
-    [false, [documents, node], ["{}", "[]"]],
-  ] as [boolean, ...[string, string][]][]) {
+    [undefined, [documents, node]],
+    [[], [documents, "[]"]],
+    [[], [JSON.stringify({ files: ["sale.md"] }), "not json"]],
+    [undefined, [JSON.stringify({ reloadFiles: ["lint.config.ts"] }), "[]"]],
+    [[], [documents, node], [documents, "[]"]],
+    [undefined, [documents, node], ["{}", "[]"]],
+    [[events], [documents, node, [events]]],
+    [[events], [documents, "[]", [events]]],
+    [[], [documents, node, []]],
+    [
+      [events, orders],
+      [documents, node, [events]],
+      [documents, node, [orders]],
+    ],
+    [[], [documents, node, [events]], [documents, node, []]],
+  ] as [
+    string[] | undefined,
+    ...[inputs: string, nodes: string, pendingSources?: string[]][],
+  ][]) {
+    const started = Date.now();
     const answered = await publishArtifactsResident(
       options,
       (publisher) => ({
-        ask: async (verb) =>
-          answers[Number(publisher.binary)]![
-            verb === "project-inputs" ? 0 : 1
-          ],
+        ask: async (verb) => {
+          const [inputs, nodes, sources] = answers[Number(publisher.binary)]!;
+          return verb === "project-inputs"
+            ? { result: inputs }
+            : { result: nodes, pendingSources: sources };
+        },
         close: async () => undefined,
       }),
       {
@@ -173,7 +190,13 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
         },
       },
     );
-    assert.equal(answered.unsettled, expected, JSON.stringify(answers));
+    assert.deepEqual(
+      answered.pending?.sources,
+      expected,
+      JSON.stringify(answers),
+    );
+    if (answered.pending !== undefined)
+      assert.ok(answered.pending.since < started, "a source time is truncated");
   }
   for (const status of ["resolved", "unavailable"] as const) {
     const absent = await publishArtifactsResident(

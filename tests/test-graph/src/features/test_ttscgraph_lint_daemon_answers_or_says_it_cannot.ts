@@ -99,7 +99,7 @@ async function verifyServes(): Promise<void> {
     );
     const inputs = await first;
     assert.notEqual(inputs, null);
-    assert.equal(JSON.parse(inputs!).servedBy, "daemon");
+    assert.equal(JSON.parse(inputs!.result).servedBy, "daemon");
     const second = daemon.ask("graph-nodes", false);
     await admitted(ports, 2);
     port.events.line(
@@ -108,7 +108,7 @@ async function verifyServes(): Promise<void> {
         result: { servedBy: "daemon", verb: "graph-nodes" },
       }),
     );
-    assert.equal(JSON.parse((await second)!).verb, "graph-nodes");
+    assert.equal(JSON.parse((await second)!.result).verb, "graph-nodes");
     assert.equal(ports.length, 1);
     const args = TtscGraphNativeArguments.lint(
       "/fixture",
@@ -233,10 +233,17 @@ async function verifyConcurrent(): Promise<void> {
       "second request was written before first reply",
     );
     port.events.line('{"code":0,"result":{"verb":"project-inputs"}}');
-    assert.equal(JSON.parse((await first)!).verb, "project-inputs");
+    assert.equal(JSON.parse((await first)!.result).verb, "project-inputs");
     await admitted(ports, 2);
-    port.events.line('{"code":0,"result":{"verb":"graph-nodes"}}');
-    assert.equal(JSON.parse((await second)!).verb, "graph-nodes");
+    port.events.line(
+      '{"code":0,"result":{"verb":"graph-nodes"},"pendingSources":["/p/*.ts"]}',
+    );
+    // Absent and stated sources stay apart, and the result excludes them.
+    assert.deepEqual(Object.keys((await first)!), ["result"]);
+    assert.deepEqual(await second, {
+      result: '{"verb":"graph-nodes"}',
+      pendingSources: ["/p/*.ts"],
+    });
     assert.deepEqual(
       port.writes.map((request) => request.verb),
       ["project-inputs", "graph-nodes"],

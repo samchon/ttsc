@@ -14,6 +14,7 @@ import { TtscGraphSessionState } from "./TtscGraphSessionState";
 import { TtscLintDaemon } from "./TtscLintDaemon";
 import {
   artifactsAreStaleResident,
+  artifactsMayGrow,
   publishArtifactsResident,
 } from "./publishedArtifacts";
 
@@ -88,7 +89,7 @@ export class TtscGraphSession {
       open: (events) => this.open(events),
       decode: TtscGraphProtocol.decode,
       beforeRequest: (signal) => this.republishArtifacts(signal),
-      afterChange: (signal) => this.completeArtifacts(signal),
+      afterChange: (changes, signal) => this.completeArtifacts(changes, signal),
       artifacts: () =>
         this.artifacts === undefined ? undefined : (this.artifacts.file ?? ""),
       close: async () => {
@@ -190,14 +191,21 @@ export class TtscGraphSession {
   }
 
   /**
-   * Ask again after the sources changed, while a publisher that reads documents
-   * published nothing, and say whether the native session must read the answer.
+   * Ask again after a source changed that can add to the published set, and say
+   * whether the native session must read the answer.
    *
-   * A settled set is not asked for: a source edit moves none of its documents,
-   * and asking costs the sidecar a Program.
+   * No other change asks: a source edit moves none of the documents, and asking
+   * costs the sidecar a Program.
    */
-  private async completeArtifacts(signal?: AbortSignal): Promise<boolean> {
-    if (this.artifacts?.unsettled !== true) return false;
+  private async completeArtifacts(
+    changes: readonly TtscGraphSessionState.IChange[],
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    if (
+      this.artifacts === undefined ||
+      !artifactsMayGrow(this.artifacts, changes)
+    )
+      return false;
     const partial = this.artifacts.file !== null;
     await this.publish(await this.admitPublication(signal));
     // A session closed meanwhile holds none, and its next request says so.

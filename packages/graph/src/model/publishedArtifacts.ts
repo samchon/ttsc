@@ -16,7 +16,9 @@ import type { IArtifactDirectory } from "./IArtifactDirectory";
 import type { IArtifactInputs } from "./IArtifactInputs";
 import type { IPublishedArtifacts } from "./IPublishedArtifacts";
 import type { IPublishedArtifactsResident } from "./IPublishedArtifactsResident";
+import type { ITtscLintDaemonAnswer } from "./ITtscLintDaemonAnswer";
 import { TtscGraphNativeArguments } from "./TtscGraphNativeArguments";
+import type { TtscGraphSessionState } from "./TtscGraphSessionState";
 import { TtscLintDaemon } from "./TtscLintDaemon";
 
 /**
@@ -131,8 +133,8 @@ export async function publishArtifactsResident(
   try {
     options.signal?.throwIfAborted();
     const plugins = discovery.plugins;
-    if (plugins.length === 0)
-      return { ...unpublished(options, discovery), unsettled: false };
+    if (plugins.length === 0) return unpublished(options, discovery);
+    const since = Date.now() - FILE_TIME_SLACK;
     // The first request of a republish drops the daemon's warm Program. The
     // artifacts depend on which sources exist and what they declare — that is
     // what activates a claim — and between two republishes the developer has
@@ -141,18 +143,20 @@ export async function publishArtifactsResident(
     // stale answer of exactly the kind this whole mechanism removes. What the
     // daemon still saves is the process, the plugin load, and the configuration
     // evaluation, which is most of the cost.
-    const snapshots = await joinedPublications(
-      plugins.map(async (plugin) =>
-        askVerb(
-          plugin,
-          "project-inputs",
-          invocation,
-          await daemon(plugin, invocation.environment),
-          true,
-          resolver,
+    const snapshots = (
+      await joinedPublications(
+        plugins.map(async (plugin) =>
+          askVerb(
+            plugin,
+            "project-inputs",
+            invocation,
+            await daemon(plugin, invocation.environment),
+            true,
+            resolver,
+          ),
         ),
-      ),
-    );
+      )
+    ).map((answer) => answer?.result ?? null);
     const inputs = readInputs(snapshots, options);
     const fingerprint = fingerprintInputs(inputs);
     const outputs = await joinedPublications(
@@ -168,14 +172,17 @@ export async function publishArtifactsResident(
       ),
     );
     options.signal?.throwIfAborted();
-    return {
-      ...assemble(invocation, inputs, fingerprint, outputs, discovery),
-      unsettled: snapshots.some(
-        (snapshot, index) =>
-          readsDocuments(snapshot) &&
-          publishedNodes(outputs[index]!).length === 0,
-      ),
-    };
+    const published = assemble(
+      invocation,
+      inputs,
+      fingerprint,
+      outputs.map((answer) => answer?.result ?? null),
+      discovery,
+    );
+    const sources = pendingSources(snapshots, outputs);
+    return sources === undefined
+      ? published
+      : { ...published, pending: { sources, since } };
   } catch (error) {
     try {
       await discovery.release();
@@ -191,8 +198,8 @@ export async function publishArtifactsResident(
 
 /** Join every publisher before releasing a failed publication's proof. */
 async function joinedPublications(
-  outputs: Promise<string | null>[],
-): Promise<(string | null)[]> {
+  outputs: Promise<ITtscLintDaemonAnswer | null>[],
+): Promise<(ITtscLintDaemonAnswer | null)[]> {
   const results = await Promise.allSettled(outputs);
   const failures = results.filter(
     (result): result is PromiseRejectedResult => result.status === "rejected",
@@ -203,7 +210,8 @@ async function joinedPublications(
       "@ttsc/graph: artifact publication failed",
     );
   return results.map(
-    (result) => (result as PromiseFulfilledResult<string | null>).value,
+    (result) =>
+      (result as PromiseFulfilledResult<ITtscLintDaemonAnswer | null>).value,
   );
 }
 
@@ -265,7 +273,7 @@ async function askVerb(
   daemon: Pick<TtscLintDaemon, "ask" | "close"> | undefined,
   invalidate: boolean,
   resolver: Pick<CapabilityPluginResolver, "runCommand">,
-): Promise<string | null> {
+): Promise<ITtscLintDaemonAnswer | null> {
   options.signal?.throwIfAborted();
   let closing: Promise<void> | undefined;
   const abort = () => {
@@ -274,7 +282,7 @@ async function askVerb(
   };
   options.signal?.addEventListener("abort", abort, { once: true });
   if (options.signal?.aborted) abort();
-  let served: string | null | undefined;
+  let served: ITtscLintDaemonAnswer | null | undefined;
   let failure: unknown;
   try {
     served = await daemon?.ask(verb, invalidate);
@@ -322,7 +330,7 @@ async function askVerb(
     result.status !== 0 ||
     typeof result.stdout !== "string"
     ? null
-    : result.stdout;
+    : { result: result.stdout };
 }
 
 /** The nodes one `graph-nodes` output carries; none when it is no answer. */
@@ -353,6 +361,35 @@ function readsDocuments(output: string | null): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * The sources whose change can add to these answers: globs, an empty list for
+ * any source, or undefined when every answer is complete.
+ *
+ * A sidecar that says nothing is taken as complete once it published. One that
+ * reads documents and published none may be too old to say, or may have been
+ * asked by the direct command, which cannot.
+ */
+function pendingSources(
+  snapshots: readonly (string | null)[],
+  answers: readonly (ITtscLintDaemonAnswer | null)[],
+): readonly string[] | undefined {
+  const sources: string[] = [];
+  for (const [index, answer] of answers.entries()) {
+    const stated = answer?.pendingSources;
+    if (stated === undefined) {
+      if (
+        readsDocuments(snapshots[index]!) &&
+        publishedNodes(answer?.result ?? null).length === 0
+      )
+        return [];
+      continue;
+    }
+    if (stated.length === 0) return [];
+    for (const source of stated) sources.push(source);
+  }
+  return sources.length === 0 ? undefined : sources;
 }
 
 /** The artifact answer, from each sidecar's `graph-nodes` output. */
@@ -450,6 +487,80 @@ export async function artifactsAreStaleResident(
   options.signal?.throwIfAborted();
   if (!current) return true;
   return artifactInputsAreStale(published);
+}
+
+/**
+ * Whether changed sources can add to a published set.
+ *
+ * A complete generation names every source without saying which of them moved,
+ * so its sources count from the time the set was asked for. The first request
+ * of a session therefore asks once, unless a source changed while it ran.
+ *
+ * A pattern is matched by its fixed ends alone. That can ask once too often,
+ * and never misses a source the sidecar would match.
+ *
+ * @evidence contracts/common.md#principled-implementation The sidecar states which sources can add to its set, and the native generation states which changed; both are compared as physical paths, the spelling the sidecar publishes.
+ * @evidence contracts/common.md#clear-and-simple-design One predicate joins the two statements; the session only acts on its answer.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The sidecar's glob dialect is not reimplemented; the comparison is a stated superset of it.
+ * @evidence contracts/common.md#meaningful-documentation Native prose explains the complete generation's time bound and the direction in which matching errs.
+ * @evidence contracts/performance.md#efficient-algorithms A complete set answers without a file access. Otherwise each changed source costs a path resolution and each source of a complete generation one stat, stopping at the first match.
+ * @evidence contracts/performance.md#reuse-equivalent-work A change no pending pattern covers keeps the published set, which spares the sidecar a Program.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This predicate borrows its operands and returns a boolean.
+ * @evidence contracts/portability.md#os-neutral-implementation Paths compare with forward slashes and without case, so a case-insensitive file system cannot hide a change.
+ */
+export function artifactsMayGrow(
+  published: Pick<IPublishedArtifactsResident, "pending">,
+  changes: readonly TtscGraphSessionState.IChange[],
+): boolean {
+  const pending = published.pending;
+  if (pending === undefined) return false;
+  const matchers = pending.sources.map(sourceMatcher);
+  for (const change of changes)
+    for (const source of change.sources) {
+      const file = path.resolve(change.project, source);
+      if (change.complete && !movedSince(file, pending.since)) continue;
+      if (matchers.length === 0) return true;
+      const physical = comparable(physicalPath(file));
+      if (matchers.some((matches) => matches(physical))) return true;
+    }
+  return false;
+}
+
+/** Coarsest file time in use, FAT's, by which a new file can look older. */
+const FILE_TIME_SLACK = 2_000;
+
+/** Whether an existing file was written, replaced or renamed since a time. */
+function movedSince(file: string, since: number): boolean {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  return stat !== undefined && Math.max(stat.mtimeMs, stat.ctimeMs) >= since;
+}
+
+/** A file's physical path, or its own spelling once it is gone. */
+function physicalPath(file: string): string {
+  try {
+    return fs.realpathSync.native(file);
+  } catch (error) {
+    if (!missingPath(error)) throw error;
+    return file;
+  }
+}
+
+function comparable(file: string): string {
+  return file.replaceAll("\\", "/").toLowerCase();
+}
+
+/** Accept every path a pattern can match, by its text around the wildcards. */
+function sourceMatcher(pattern: string): (file: string) => boolean {
+  const text = comparable(pattern);
+  const magic = text.search(GLOB_MAGIC);
+  if (magic < 0) return (file) => file === text;
+  const head = text.slice(0, magic);
+  const tail = text.slice(
+    Math.max(text.lastIndexOf("*"), text.lastIndexOf("?")) + 1,
+  );
+  // Text beside a class or an alternative is no fixed end.
+  const end = /[[\]{}()|,]/u.test(tail) ? "" : tail;
+  return (file) => file.startsWith(head) && file.endsWith(end);
 }
 
 /** The file states of each live publication, released with its inputs. */

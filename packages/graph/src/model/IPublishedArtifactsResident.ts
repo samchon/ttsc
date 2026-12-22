@@ -23,12 +23,18 @@ export interface IPublishedArtifactsResident extends Omit<
   discovery: CapabilityPluginResolver.Resolution;
 
   /**
-   * Whether a publisher that reads documents published nothing.
+   * What a source change can still add to the set; absent when it is complete.
    *
-   * A sidecar succeeds with an empty set while a source does not parse, a rule
-   * rejects the Program, or no source activates a claim. None of these is an
-   * input of the publication, so while this holds, a source change alone can
-   * bring the documents back.
+   * A sidecar succeeds with less than the documents hold while a source does
+   * not parse, a rule rejects the Program, or no source activates a claim. None
+   * of these is an input of the publication, so a source change alone can bring
+   * the rest.
    */
-  unsettled: boolean;
+  pending?: {
+    /** Absolute globs of the sources that can add to it; empty for any. */
+    sources: readonly string[];
+
+    /** File time from which a source may be newer than the one asked about. */
+    since: number;
+  };
 }

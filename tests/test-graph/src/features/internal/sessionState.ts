@@ -24,7 +24,7 @@ export interface StatePort {
 export function sessionState(
   firstRetirement?: Promise<void>,
   beforeRequest: () => Promise<void> = async () => undefined,
-  afterChange: () => Promise<boolean> = async () => false,
+  afterChange: TtscGraphSessionState.Host["afterChange"] = async () => false,
 ) {
   const ports: StatePort[] = [];
   let closed = 0;

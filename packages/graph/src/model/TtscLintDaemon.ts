@@ -1,3 +1,4 @@
+import type { ITtscLintDaemonAnswer } from "./ITtscLintDaemonAnswer";
 import type { ITtscLintDaemonTarget } from "./ITtscLintDaemonTarget";
 import { TtscGraphLinePeer } from "./TtscGraphLinePeer";
 import { TtscGraphNativeArguments } from "./TtscGraphNativeArguments";
@@ -58,7 +59,7 @@ export class TtscLintDaemon {
   }
 
   /**
-   * Ask one verb and return its raw JSON, or `null` when this daemon cannot
+   * Ask one verb and return its answer, or `null` when this daemon cannot
    * answer it.
    *
    * `null` is always "ask the sidecar directly instead", never "the project has
@@ -79,7 +80,10 @@ export class TtscLintDaemon {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The daemon owns one child and reader; close settles pending replies and kills the child, while queued promises remain proportional to submitted caller demand.
    * @evidence contracts/portability.md#os-neutral-implementation spawn passes executable and an argv vector directly with windowsHide, preserving spaces and native executable semantics without shell quoting.
    */
-  public ask(verb: string, invalidate: boolean): Promise<string | null> {
+  public ask(
+    verb: string,
+    invalidate: boolean,
+  ): Promise<ITtscLintDaemonAnswer | null> {
     return this.state.ask(verb, invalidate);
   }
 

@@ -50,8 +50,8 @@ export class TtscGraphSessionState {
     | undefined;
   private current: TtscGraphMemory | undefined;
   private shardStore = new TtscGraphShardStore();
-  /** Whether a generation arrived that the host has not been told about. */
-  private changed = false;
+  /** Changes that arrived and that the host has not been told about. */
+  private changes: TtscGraphSessionState.IChange[] = [];
   private closed = false;
   private closing: Promise<void> | undefined;
   private readonly retirements = new Set<Promise<void>>();
@@ -211,11 +211,11 @@ export class TtscGraphSessionState {
     // before this frame was ever routed here.
     await this.host.beforeRequest(signal);
     const graph = await this.advance(signal);
-    if (!this.changed) return graph;
+    if (this.changes.length === 0) return graph;
     // The host asks after the native session read the sources, so its answer is
     // of them or newer. A failure leaves the question to the next request.
-    const replaced = await this.host.afterChange(signal);
-    this.changed = false;
+    const replaced = await this.host.afterChange(this.changes, signal);
+    this.changes = [];
     return replaced ? this.advance(signal) : graph;
   }
 
@@ -228,13 +228,29 @@ export class TtscGraphSessionState {
       throw new Error(`@ttsc/graph: ${response.error}`);
     }
     if (response.changed) {
-      this.changed = true;
       if (response.snapshot !== undefined) {
         try {
+          const project = response.snapshot.project;
           this.current = this.shardStore.applyProjection(
             response.snapshot,
-            (dump, delta) =>
-              TtscGraphMemory.fromResident(dump, this.current, delta),
+            (dump, delta) => {
+              const graph = TtscGraphMemory.fromResident(
+                dump,
+                this.current,
+                delta,
+              );
+              this.changes.push({
+                project,
+                complete: delta === undefined,
+                sources:
+                  delta === undefined
+                    ? dump.provenance.sources.map((source) => source.file)
+                    : [...delta.removed, ...delta.added].flatMap((shard) =>
+                        shard.source === undefined ? [] : [shard.source.file],
+                      ),
+              });
+              return graph;
+            },
           );
         } catch (error) {
           const failure = asError(error);
@@ -245,6 +261,13 @@ export class TtscGraphSessionState {
         // A serve-protocol-v1 binary predating graph shard negotiation ignores
         // the optional request field and retains the complete-dump response.
         this.current = TtscGraphMemory.from(response.dump);
+        this.changes.push({
+          project: response.dump.project,
+          complete: true,
+          sources: response.dump.provenance.sources.map(
+            (source) => source.file,
+          ),
+        });
       } else {
         throw new Error(
           `@ttsc/graph: native ${response.mode} response omitted both graph snapshot protocol v${String(GRAPH_SNAPSHOT_PROTOCOL_VERSION)} data and a compatible dump`,
@@ -457,6 +480,29 @@ export class TtscGraphSessionState {
 /** Host operations separate compiler/schema production from state transitions. */
 export namespace TtscGraphSessionState {
   /**
+   * The sources one accepted native generation changed.
+   *
+   * @evidence contracts/common.md#principled-implementation The sources come from the validated transaction, so they are exactly those whose facts moved.
+   * @evidence contracts/common.md#clear-and-simple-design A project root, its files and one qualifier describe either kind of generation.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A complete generation says that it names every source instead of claiming that all of them changed.
+   * @evidence contracts/common.md#meaningful-documentation Native member prose states the path base and what a complete generation can tell.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms data shape only: it contains no loop or algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work data shape only: it computes nothing another request could share.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources data shape only: it holds no handle, task or retained state.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation data shape only: it touches no file, path or process.
+   */
+  export interface IChange {
+    /** Absolute project root the source paths are relative to. */
+    project: string;
+
+    /** The changed sources, a removed one included. */
+    sources: readonly string[];
+
+    /** Whether these are all sources, which of them moved being unknown. */
+    complete: boolean;
+  }
+
+  /**
    * Actual session dependencies, provided once by its facade.
    *
    * @evidence contracts/common.md#principled-implementation Host capability identity is fixed for one state owner; artifact synchronization and decoding remain actual facade dependencies.
@@ -512,8 +558,9 @@ export namespace TtscGraphSessionState {
     beforeRequest(signal?: AbortSignal): Promise<void>;
 
     /**
-     * Complete the artifacts after the native session reported a change, and
-     * say whether it must be asked again to read them.
+     * Complete the artifacts after the native session reported changes, and say
+     * whether it must be asked again to read them. Changes whose completion
+     * failed are given again.
      *
      * @evidence contracts/common.md#principled-implementation The question follows the native generation that saw the change, so the answer cannot describe older sources than that generation.
      * @evidence contracts/common.md#clear-and-simple-design State decides when a change arrived; the facade alone knows whether its artifacts depend on it.
@@ -524,7 +571,10 @@ export namespace TtscGraphSessionState {
      * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signature acquires no resource itself; its actual implementation and state close control lifetime.
      * @evidenceExclude contracts/portability.md#os-neutral-implementation signature only: the implementer owns any path or process work.
      */
-    afterChange(signal?: AbortSignal): Promise<boolean>;
+    afterChange(
+      changes: readonly IChange[],
+      signal?: AbortSignal,
+    ): Promise<boolean>;
 
     /**
      * Current artifact answer; an empty string explicitly withdraws it.
