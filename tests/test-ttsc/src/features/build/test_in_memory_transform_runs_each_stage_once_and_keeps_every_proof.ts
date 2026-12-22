@@ -331,7 +331,10 @@ export function test_in_memory_transform_runs_each_stage_once_and_keeps_every_pr
   const digest = (text: string): string =>
     crypto.createHash("sha256").update(text).digest("hex");
   const rules = at("rules.json");
-  const reads = { ...lint, capabilities: { checkObservations: true } };
+  const reads: ITtscLoadedNativePlugin = {
+    ...lint,
+    capabilities: { checkObservations: true },
+  };
   const graph = {
     compilationSnapshot: "one view",
     configs: [],
