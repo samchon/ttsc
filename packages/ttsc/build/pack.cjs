@@ -98,13 +98,16 @@ function pack(root, entries, companions) {
     ranges[file] = [length, (length += text.length)];
   }
 
-  fs.writeFileSync(path.join(root, TEXT), Buffer.concat(texts));
+  fs.writeFileSync(
+    path.join(root, TEXT),
+    Buffer.concat([Buffer.from(`${JSON.stringify(ranges)}\n`), ...texts]),
+  );
   const generate = (file, body, ...values) =>
     fs.writeFileSync(
       path.join(root, file),
-      `"use strict";\n${NOTICE}module.exports = (${body.toString()})(require, module, ${values.join(", ")});\n`,
+      `"use strict";\n${NOTICE}module.exports = (${body.toString()})(${["require", "module", ...values].join(", ")});\n`,
     );
-  generate(PACK, load, JSON.stringify(ranges));
+  generate(PACK, load);
   generate(
     CONTENTS,
     contents,
@@ -166,24 +169,28 @@ function strip(file, source) {
  * its real filename. A module already loaded from its file is therefore shared,
  * and a later load of the file finds the packed one.
  *
- * `ranges` holds the first byte of each module in `lib/pack.txt` and the one
- * behind its last. The bytes are read once and kept outside the heap of V8,
- * which gets only the text of the modules that run. Reading them again later
- * could meet the file of another version, installed under a running process.
+ * The first line of `lib/pack.txt` tells where the text of each module begins
+ * and ends, in bytes behind that line. The file is read once, so the places and
+ * the texts are of one version, also when another one is installed under the
+ * running process. Its bytes stay outside the heap of V8, which gets only the
+ * text of the modules that run.
  *
  * WARNING (samchon/ttsc#2483): the pack is a copy, so an edit of a separate file
  * by a patch tool or by hand did nothing. Each module therefore runs from its
  * separate file when `contents` finds another text there.
  */
-function load(native, owner, ranges) {
+function load(native, owner) {
   const Module = native("node:module");
   const path = native("node:path");
   const vm = native("node:vm");
   const { edited } = native("./contents.js");
   const root = path.dirname(path.dirname(owner.filename)) + path.sep;
-  const texts = native("node:fs").readFileSync(
+  const packed = native("node:fs").readFileSync(
     path.join(root, "lib", "pack.txt"),
   );
+  const line = packed.indexOf("\n");
+  const ranges = JSON.parse(packed.toString("utf8", 0, line));
+  const texts = packed.subarray(line + 1);
   // Behind the load hooks of another preload, some Node releases give an
   // imported module a `require` without its cache.
   const cache = native.cache ?? Module.createRequire(owner.filename).cache;
@@ -278,6 +285,11 @@ function load(native, owner, ranges) {
  * collection and `ttsc clean` then cover them: the absolute `TTSC_CACHE_DIR`, or
  * the default cache of the outermost `node_modules` that holds the package.
  * Where nothing can be written, each process reads the files it asks about.
+ *
+ * Another version installed under a running process changes the separate files
+ * too. That is no edit of the code that runs, so the process keeps its packed
+ * modules: `edited` answers only while the installed `lib/contents.js` still
+ * holds the digests of this one.
  *
  * `label` names every edit together, for whoever stores what this code made. An
  * added file runs only when an edited one loads it, so an unedited package never
@@ -375,6 +387,16 @@ function contents(native, owner, digests, now, configured) {
     return digest;
   };
   const isEdited = (key) => ![undefined, digests[key]].includes(digestOf(key));
+  /** Whether the package on the disk is still the one this process runs. */
+  const installed = () => {
+    try {
+      return fs
+        .readFileSync(owner.filename, "utf8")
+        .includes(JSON.stringify(digests, null, 1));
+    } catch {
+      return false;
+    }
+  };
   const edits = () => {
     const keys = Object.keys(digests).filter(isEdited);
     keep();
@@ -398,9 +420,9 @@ function contents(native, owner, digests, now, configured) {
       .sort();
 
   return {
-    /** Whether the separate file of a module no longer holds the packed text. */
+    /** Whether a separate file of this version lost the packed text. */
     edited: (key) => {
-      const answer = isEdited(key);
+      const answer = isEdited(key) && installed();
       // One write then serves every module of the later starts.
       if (unkept && keepable) edits();
       return answer;

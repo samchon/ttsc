@@ -177,13 +177,14 @@ export function test_a_patched_package_runs_its_separate_files(): void {
   const patched = ask(root, settled);
   assert.equal(patched.edited("lib/inner.js"), true);
   assert.equal(patched.edited("lib/last.js"), false);
-  assert.deepEqual(patched.read(), ["lib/inner.js"]);
+  // `contents.js` tells that the edit is one of the version that runs.
+  assert.deepEqual(patched.read(), ["lib/contents.js", "lib/inner.js"]);
   const label = patched.label();
   // A kept content that differs from the packed one is still an edit.
   const known = ask(root, settled);
   assert.equal(known.label(), label);
   assert.equal(known.edited("lib/inner.js"), true);
-  assert.deepEqual(known.read(), []);
+  assert.deepEqual(known.read(), ["lib/contents.js"]);
 
   // A record that cannot be read, or tells of another package, is not trusted.
   const record = path.join(cache, "identities", records[0]!);
