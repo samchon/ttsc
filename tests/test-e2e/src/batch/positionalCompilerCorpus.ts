@@ -312,6 +312,12 @@ export async function positionalCompilerCorpus(
               .transcript()
               .match(/\[ttsc\] watch build (?:complete|failed)/g) ?? []
           ).length;
+        // The launcher's receipt ends the previous cycle. The short interval
+        // then refuses a rebuild that the cycle's own output started.
+        const settled = async () => {
+          await watch.waitForIdle();
+          await watch.waitForQuiet(300);
+        };
         let initialReady = false;
         await capture(
           "installed positional watch initial B publication",
@@ -322,8 +328,7 @@ export async function positionalCompilerCorpus(
               fs.readFileSync(copied, "utf8"),
               /__TTSC_OWN_MARKER__\s*=\s*100/,
             );
-            await watch.waitForSettled();
-            await watch.waitForQuiet();
+            await settled();
             initialReady = true;
           },
         );
@@ -335,7 +340,7 @@ export async function positionalCompilerCorpus(
           const completed = count();
           fs.appendFileSync(source, "\nexport const later = 2;\n");
           await watch.waitForBuilds(completed + 1);
-          await watch.waitForSettled();
+          await watch.waitForIdle();
           assert.match(fs.readFileSync(copied, "utf8"), /later\s*=\s*2/);
           assert.match(
             fs.readFileSync(copied, "utf8"),
@@ -358,14 +363,13 @@ export async function positionalCompilerCorpus(
               '\nexport { imported } from "./imported";\n',
             );
             await watch.waitForBuilds(completed + 1);
-            await watch.waitForSettled();
-            await watch.waitForQuiet();
+            await settled();
             assert.match(fs.readFileSync(copied, "utf8"), /\.\/imported/);
             completed = count();
             const beforeImport = watch.transcript().length;
             fs.writeFileSync(imported, "export const imported = 2;\n");
             await watch.waitForBuilds(completed + 1);
-            await watch.waitForSettled();
+            await watch.waitForIdle();
             assert.match(
               watch.transcript().slice(beforeImport),
               /\[ttsc\] watch build complete/,
@@ -379,14 +383,13 @@ export async function positionalCompilerCorpus(
               throw new Error(
                 "response reload blocked by initial publication failure",
               );
-            await watch.waitForSettled();
-            await watch.waitForQuiet();
+            await settled();
             fs.rmSync(copied, { force: true });
             const completed = count();
             const beforeResponse = watch.transcript().length;
             fs.writeFileSync(response, "--project selected-a.json\n");
             await watch.waitForBuilds(completed + 1);
-            await watch.waitForSettled();
+            await watch.waitForIdle();
             const responseBuild = watch.transcript().slice(beforeResponse);
             assert.match(responseBuild, /\[ttsc\] watch build complete/);
             assert.doesNotMatch(responseBuild, /\[ttsc\] watch build failed/);

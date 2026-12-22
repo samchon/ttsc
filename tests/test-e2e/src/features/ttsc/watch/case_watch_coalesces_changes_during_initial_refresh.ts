@@ -74,7 +74,7 @@ if (args.includes("--listFilesOnly")) {
   try {
     await session.waitForBuilds(2);
     await session.waitForIdle();
-    await session.waitForSettled();
+    await session.waitForQuiet(2_000);
     const transcript = session.transcript();
     assert.equal(
       transcript.match(/\[ttsc\] rebuilding at/g)?.length,

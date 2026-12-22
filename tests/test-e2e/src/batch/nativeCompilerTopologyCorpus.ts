@@ -7,6 +7,7 @@ import { WatchTopology } from "../../../../packages/ttsc/lib/launcher/internal/w
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { waitFor } from "../../../utils/src/internal/waitFor";
 import { case_watch_topology_preserves_response_file_products } from "../features/ttsc/watch/case_watch_topology_preserves_response_file_products";
+import { attendsWatchInput } from "../internal/ttsc/internal/attendsWatchInput";
 
 /**
  * Verifies compiler membership and native notifications on one staged graph.
@@ -28,7 +29,7 @@ import { case_watch_topology_preserves_response_file_products } from "../feature
  * @evidence contracts/testing.md#execution-ownership Selected esbuild starts one owned Node observer host to execute this helper. Up to four actual topology lifetimes serve response-selected native products, mutable output configuration, immutable forwarded arguments and admitted case sensitivity. Two ordinary native emits establish response-selected products; native compiler-list refreshes remain actual costs, not one Program or zero preparation. Windows may perform two actual fsutil capability commands on owned directories.
  * @evidence contracts/e2e.md#necessary-boundary Native compiler membership and operating-system notification classification must agree across real subscriptions, products and config failures. Captured list/watch units own portable decision tables but do not establish these connections.
  * @evidence contracts/e2e.md#shared-execution One upfront project/reference graph serves all compatible distinctions. Constructors with different immutable forwarded arguments or output/case policies have distinct actual topology lifetimes in this same worker. No per-file host or installation is created. The separate Node owner allows the parent to join actual process termination because topology.close alone exposes no backend join.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity This owned copied subtree and its allocated tools/src/main.js and tools/native-topology-javascript ancestor-output coordinates change; no other corpus claims those coordinates. Every transition settles prior attention, fixes the ledger boundary and distinguishes its own target or kind. Independent assertions collect failures; finally attempts each topology.close and records refusal without overwriting previous failures. The owning worker exits only after this body settles, and its parent independently observes ordinary status and PID departure before releasing the shared graph.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity This owned copied subtree and its allocated tools/src/main.js and tools/native-topology-javascript ancestor-output coordinates change; no other corpus claims those coordinates. Every transition drains prior attention through the topology's idle barrier, fixes the ledger boundary and distinguishes its own target or kind; only a quiet assertion, a repeated config count and macOS stream registration keep a finite window. Independent assertions collect failures; finally attempts each topology.close and records refusal without overwriting previous failures. The owning worker exits only after this body settles, and its parent independently observes ordinary status and PID departure before releasing the shared graph.
  * @evidence contracts/e2e.md#preserved-coverage Connects original authoritative declaration/JS extension and JSON/build-info/output quiet predicates, reference external-input notifications, missing-config recovery and root/ancestor/source-overlap/proper/noEmit layouts. Actual forwarded output coordinates retain distinct launcher/compiler execution roots and an adjacent JSON input. Case-distinct declared/glob inputs remain outside differently cased output boundaries when the native filesystem admits them; reload aliases likewise preserve the original capability boundary. Authored assertions require actual execution through the existing observer worker; static checks do not certify notification ordering or performance. Reported registration errors are scoped to the current capture while earlier coverage and later independent captures remain observable.
  */
 export async function nativeCompilerTopologyCorpus(
@@ -67,7 +68,13 @@ export async function nativeCompilerTopologyCorpus(
       if (topologyFailure) throw topologyFailure;
     },
   };
+  // A finite window serves only an assertion that nothing arrives, or a lane
+  // whose next count a late event of the previous edit could satisfy.
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 500));
+  // FSEvents starts a stream on its own thread, so macOS can miss an edit made
+  // right after its registration.
+  const ready = (owner: WatchTopology) =>
+    process.platform === "darwin" ? settle() : owner.whenIdle();
   const capture = async (name: string, body: () => Promise<void>) => {
     // onError reports incomplete coverage while earlier watches may stay live.
     // A reported failure stops this unmet capture, never later independent rows.
@@ -92,31 +99,14 @@ export async function nativeCompilerTopologyCorpus(
     stimulus: () => void,
     expectedContents?: string,
   ) => {
-    await settle();
+    await ready(topology);
     const before = changes.length;
     stimulus();
     await waitFor(
       () =>
-        changes.slice(before).some((change) => {
-          if (change.kind !== kind) return false;
-          if (change.path === undefined) return true;
-          if (!fs.existsSync(change.path) || !fs.existsSync(file)) return false;
-          const changed = fs.realpathSync.native(change.path);
-          const target = fs.realpathSync.native(file);
-          if (changed === target) return true;
-          if (kind !== "project" || !fs.statSync(change.path).isDirectory())
-            return false;
-          // The public event retains a named backend ancestor when every
-          // reconciled changed member is below it. Creating a missing tree
-          // can report that directory rather than its newly created file.
-          const relative = path.relative(changed, target);
-          return (
-            relative !== "" &&
-            !path.isAbsolute(relative) &&
-            relative !== ".." &&
-            !relative.startsWith(".." + path.sep)
-          );
-        }),
+        changes
+          .slice(before)
+          .some((change) => attendsWatchInput(change, kind, file)),
       kind + " delivery for " + file,
       topologyOwner,
     );
@@ -126,19 +116,27 @@ export async function nativeCompilerTopologyCorpus(
         expectedContents,
         "the delivered declaration must contain its independently authored changed bytes",
       );
-    await settle();
+    await topology.whenIdle();
   };
-  const quietProject = async (file: string) => {
-    topology.setProjectInputs({ root, files: [file], globs: [] });
+  // Declared together, the products share one quiet window; an unexpected
+  // notification still names the product it reports.
+  const quietProducts = async (
+    owner: WatchTopology,
+    ledger: readonly WatchInputChange[],
+    products: string[],
+  ) => {
+    owner.setProjectInputs({ root, files: products, globs: [] });
+    await ready(owner);
+    const before = ledger.length;
+    for (const product of products) {
+      fs.mkdirSync(path.dirname(product), { recursive: true });
+      fs.writeFileSync(product, "compiler product\n");
+    }
     await settle();
-    const before = count("project");
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, "compiler product\n");
-    await settle();
-    assert.equal(
-      count("project"),
-      before,
-      "predicted product retriggered project lane: " + file,
+    assert.deepEqual(
+      ledger.slice(before).filter((change) => change.kind === "project"),
+      [],
+      "a predicted product retriggered the project lane",
     );
   };
   try {
@@ -153,17 +151,20 @@ export async function nativeCompilerTopologyCorpus(
           fs.appendFileSync(path.join(root, name), "\n// edited\n"),
         ),
       );
-    for (const name of [
-      "products/src/main.js",
-      "products/src/main.js.map",
-      "products/src/data.json",
-      "products/src/module.mjs",
-      "products/src/common.cjs",
-      "packages/contract/api/state.json",
-    ])
-      await capture("predicted product " + name, () =>
-        quietProject(path.join(root, name)),
-      );
+    await capture("predicted products", () =>
+      quietProducts(
+        topology,
+        changes,
+        [
+          "products/src/main.js",
+          "products/src/main.js.map",
+          "products/src/data.json",
+          "products/src/module.mjs",
+          "products/src/common.cjs",
+          "packages/contract/api/state.json",
+        ].map((name) => path.join(root, name)),
+      ),
+    );
     await capture(
       "referenced project and external declared inputs",
       async () => {
@@ -214,7 +215,7 @@ export async function nativeCompilerTopologyCorpus(
         globs: [],
         reloadFiles: [declaration],
       });
-      await settle();
+      await ready(topology);
       let before = count("config");
       fs.writeFileSync(target, '{"plugin":"first-edited"}\n');
       await waitFor(
@@ -282,7 +283,7 @@ export async function nativeCompilerTopologyCorpus(
         }
       });
     await capture("missing config and recovery", async () => {
-      await settle();
+      await ready(topology);
       allowMissingConfig = true;
       let before = count("config");
       fs.unlinkSync(config);
@@ -313,11 +314,10 @@ export async function nativeCompilerTopologyCorpus(
         topologyOwner,
       );
       topology.refresh(false);
-      await settle();
-      allowMissingConfig = false;
       const replacement = path.join(root, "tsconfig.next.json");
       fs.writeFileSync(replacement, configBytes);
       await settle();
+      allowMissingConfig = false;
       before = count("config");
       fs.renameSync(replacement, config);
       await waitFor(
@@ -379,34 +379,23 @@ export async function nativeCompilerTopologyCorpus(
         onTopologyChange: () => undefined,
       },
     );
-    const projectCount = () =>
-      forwardedChanges.filter((change) => change.kind === "project").length;
     try {
       forwarded.refresh(false);
-      for (const output of [
+      await quietProducts(forwarded, forwardedChanges, [
         path.join(path.dirname(root), "native-topology-javascript/src/main.js"),
         path.join(root, "types/src/main.d.ts"),
         path.join(root, "cache/state.tsbuildinfo"),
-      ]) {
-        forwarded.setProjectInputs({ root, files: [output], globs: [] });
-        await settle();
-        const before = projectCount();
-        fs.mkdirSync(path.dirname(output), { recursive: true });
-        fs.writeFileSync(output, "compiler product\n");
-        await settle();
-        assert.equal(
-          projectCount(),
-          before,
-          "compiler-facing execution root: " + output,
-        );
-      }
+      ]);
       const nearby = path.join(root, "cache/external.json");
       forwarded.setProjectInputs({ root, files: [nearby], globs: [] });
-      await settle();
-      const before = projectCount();
+      await ready(forwarded);
+      const before = forwardedChanges.length;
       fs.writeFileSync(nearby, '{"external":true}\n');
       await waitFor(
-        () => projectCount() > before,
+        () =>
+          forwardedChanges
+            .slice(before)
+            .some((change) => attendsWatchInput(change, "project", nearby)),
         "forwarded build-info adjacent external input",
         {
           check: () => {
@@ -524,7 +513,7 @@ export async function nativeCompilerTopologyCorpus(
         exactInput,
         path.join(globRoot, "openapi.json"),
       ]) {
-        await settle();
+        await ready(caseTopology);
         const before = caseChanges.length;
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, "case-distinct input\n");
@@ -532,7 +521,7 @@ export async function nativeCompilerTopologyCorpus(
           () =>
             caseChanges
               .slice(before)
-              .some((change) => change.kind === "project"),
+              .some((change) => attendsWatchInput(change, "project", file)),
           "case-distinct input attention: " + file,
           {
             check: () => {

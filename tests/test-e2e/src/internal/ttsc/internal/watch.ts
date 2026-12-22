@@ -127,11 +127,6 @@ export class WatchSession {
     return this.observation.waitForBuilds(count);
   }
 
-  /** Await completed cycles and a finite interval with no additional start. */
-  public waitForSettled(quiet = 2_000): Promise<void> {
-    return this.observation.waitForSettled(quiet);
-  }
-
   /**
    * Await the launcher's idle receipt and all acknowledged build markers. A
    * newer observed start or completion requires a fresh receipt. Process, send

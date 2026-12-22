@@ -7,6 +7,7 @@ import { WatchTopology } from "../../../../../../packages/ttsc/lib/launcher/inte
 import { E2eProcessTrace } from "../../../../../utils/src/E2eProcessTrace";
 import { waitFor } from "../../../../../utils/src/internal/waitFor";
 import { isOrdinarilyClosedReadonlyLauncher } from "../../../../../utils/src/isOrdinarilyClosedReadonlyLauncher";
+import { attendsWatchInput } from "../../../internal/ttsc/internal/attendsWatchInput";
 
 /**
  * Verifies response-selected native products agree with real watch delivery.
@@ -27,7 +28,7 @@ import { isOrdinarilyClosedReadonlyLauncher } from "../../../../../utils/src/isO
  * @evidence contracts/testing.md#execution-ownership nativeCompilerTopologyCorpus (invoked by test_watch_native_compiler_topology under watch-compiler-topology via watchBoundaries) calls this case with an upfront separate fixture. One topology lifetime and two ordinary native emit calls serve both states; native listFilesOnly refreshes remain real additional work and may recur on delivered directory events.
  * @evidence contracts/e2e.md#necessary-boundary Native response emission, native compiler membership and actual OS callback classification must agree. Supplied compiler-input and recorded-subscription units cannot prove this connection or that a real produced file stays quiet.
  * @evidence contracts/e2e.md#shared-execution No additional installation, worker or plugin build is introduced. The existing observer worker reuses the pinned compiler and its upfront graph; the response mutation requires another ordinary emit and membership refresh, not another preparation host.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity A separate copied native-response-topology root owns response/data/product mutations. Each native call returns ordinary completion and its PID departure is checked before the next mutation. Settled ledger boundaries distinguish each event; finally closes the one topology, and the existing parent joins worker departure before releasing the staged graph. close itself is not claimed to join backend handles.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity A separate copied native-response-topology root owns response/data/product mutations. Each native call returns ordinary completion and its PID departure is checked before the next mutation. Ledger boundaries fixed at the topology's idle barrier distinguish each event, and the two quiet products keep finite windows; finally closes the one topology, and the existing parent joins worker departure before releasing the staged graph. close itself is not claimed to join backend handles.
  * @evidence contracts/e2e.md#preserved-coverage Existing topology corpus distinctions remain intact. This adds real response-selected products and config reload to the same observer owner; portable option combinations stay in test_watch_topology_preserves_response_file_output_options rather than multiplying native fixtures.
  */
 export async function case_watch_topology_preserves_response_file_products(
@@ -43,6 +44,8 @@ export async function case_watch_topology_preserves_response_file_products(
   const changes: WatchInputChange[] = [];
   const failures: unknown[] = [];
   let topologyFailure: Error | undefined;
+  // Only a quiet assertion needs a finite window: one lets the events of the
+  // previous step pass, and one gives the product's own event time to arrive.
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 750));
   const capture = async (name: string, body: () => Promise<void>) => {
     topologyFailure = undefined;
@@ -123,30 +126,16 @@ export async function case_watch_topology_preserves_response_file_products(
     kind: WatchInputChange["kind"],
     stimulus: () => void,
   ) => {
-    await settle();
+    // FSEvents starts a stream on its own thread, so macOS can miss an edit
+    // made right after its registration.
+    await (process.platform === "darwin" ? settle() : topology.whenIdle());
     const before = changes.length;
     stimulus();
     await waitFor(
       () =>
-        changes.slice(before).some((change) => {
-          if (change.kind !== kind) return false;
-          // Anonymous native attention still belongs to the asserted lane;
-          // only this target changes after the settled ledger boundary.
-          if (change.path === undefined) return true;
-          if (!fs.existsSync(change.path)) return false;
-          const changed = fs.realpathSync.native(change.path);
-          const target = fs.realpathSync.native(file);
-          if (changed === target) return true;
-          if (kind !== "project" || !fs.statSync(change.path).isDirectory())
-            return false;
-          const relative = path.relative(changed, target);
-          return (
-            relative !== "" &&
-            !path.isAbsolute(relative) &&
-            relative !== ".." &&
-            !relative.startsWith(".." + path.sep)
-          );
-        }),
+        changes
+          .slice(before)
+          .some((change) => attendsWatchInput(change, kind, file)),
       "response topology " + kind + ": " + file,
       {
         check: () => {
@@ -154,7 +143,7 @@ export async function case_watch_topology_preserves_response_file_products(
         },
       },
     );
-    await settle();
+    await topology.whenIdle();
   };
   const quietProduct = async (product: string) => {
     await settle();
