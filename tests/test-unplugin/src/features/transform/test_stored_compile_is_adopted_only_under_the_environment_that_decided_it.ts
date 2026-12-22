@@ -23,7 +23,7 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  *
  * @evidence contracts/testing.md#behavioral-verification The real capture claims, publishes and adopts in a real store. The compiler is supplied, and each row counts the requests for it.
  * @evidence contracts/testing.md#independent-expectations Each count follows from who reads the variable: ttsc, Node, a terminal or a plugin.
- * @evidence contracts/testing.md#distinguishing-cases A variable that selects the compiler against one of the terminal, a set one against a dropped one, declared reads against undeclared ones, and the adapter's own names against the user's.
+ * @evidence contracts/testing.md#distinguishing-cases A variable that selects the compiler against one of the terminal, a set one against a dropped one, declared reads against undeclared ones, and the names of the adapter and of a worker pool against the user's (samchon/ttsc#2819).
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a temporary project and store. Environments are arguments, and no process, compiler or native watch starts.
  */
 export async function test_stored_compile_is_adopted_only_under_the_environment_that_decided_it(): Promise<void> {
@@ -99,6 +99,8 @@ export async function test_stored_compile_is_adopted_only_under_the_environment_
       ["the next one", {}, 0],
       ["in another temporary directory", { TMPDIR: store }, 0],
       ["in another pool", { TTSC_UNPLUGIN_TRANSFORM_SESSION: "x" }, 0],
+      ["in the first worker of a pool", { JEST_WORKER_ID: "1" }, 0],
+      ["in the second one", { JEST_WORKER_ID: "2" }, 0],
       ["in another terminal", { TERM_SESSION: "second" }, 1],
       ["which replaced the stored one", {}, 1],
       ["with a variable more", { MODE: "other" }, 1],

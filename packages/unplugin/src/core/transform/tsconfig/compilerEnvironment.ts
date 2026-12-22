@@ -14,7 +14,7 @@ import { hashText } from "../utils/hashText";
  *
  * @evidence contracts/common.md#principled-implementation ttsc's own projection of the variables a build reads decides what selects a compile, so this adapter and ttsc's run cache follow one rule.
  * @evidence contracts/common.md#clear-and-simple-design Three questions about one environment: what selects the compile, whether a compiler source is declared, and what the whole amounts to.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Only names that the adapters themselves set are left out, each for the stated reason.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Only names that the adapters, ttsc and the host's worker pool set are left out, each for the stated reason.
  * @evidence contracts/common.md#meaningful-documentation The prose explains why the whole environment is the last resort.
  * @evidence contracts/portability.md#os-neutral-implementation Names compare without case on Windows only, where they are the same variable.
  * @evidence contracts/performance.md#efficient-algorithms Each question passes over the variables once.
@@ -68,8 +68,10 @@ export namespace compilerEnvironment {
   /**
    * A digest of every variable a plugin could have read, without those that
    * differ for each compile of one session: the scratch directory, which
-   * `transformScratchEnvironment` names as the temporary one, and the channels
-   * of the adapters and of ttsc.
+   * `transformScratchEnvironment` names as the temporary one, the channels of
+   * the adapters and of ttsc, and the number that `jest-worker`, the pool of
+   * Metro, gives each worker. A host hands its modules to the workers in no
+   * fixed order, so that number cannot select an output (samchon/ttsc#2819).
    *
    * @evidence contracts/common.md#principled-implementation Every other variable counts, since an undeclared read can be of any.
    * @evidence contracts/common.md#clear-and-simple-design Sorted rows, one digest.
@@ -87,7 +89,7 @@ export namespace compilerEnvironment {
           .filter(
             ([name, value]) =>
               value !== undefined &&
-              !SCRATCH.test(nameOf(name)) &&
+              !COMPILE.test(nameOf(name)) &&
               !OWN.test(nameOf(name)) &&
               !runtimeBuildEnvironment.unkeyed(name),
           )
@@ -106,8 +108,8 @@ export namespace compilerEnvironment {
  */
 const OWN = /^TTSC_(?:METRO_.*|UNPLUGIN_.*|SEMANTIC_CONFIG_PATH)$/;
 
-/** What names a compile's scratch directory. */
-const SCRATCH = /^(?:TEMP|TMP|TMPDIR)$/;
+/** What names a compile's scratch directory and the worker asking for it. */
+const COMPILE = /^(?:TEMP|TMP|TMPDIR|JEST_WORKER_ID)$/;
 
 function nameOf(name: string): string {
   return process.platform === "win32" ? name.toUpperCase() : name;

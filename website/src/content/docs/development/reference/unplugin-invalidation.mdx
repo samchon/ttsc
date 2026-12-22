@@ -267,7 +267,7 @@ Outside a pool, a watching session uses the same store (samchon/ttsc#2666): the 
 
 A publication is named by what the compile is down to the compiler that ran it (`session/sharedCompileIdentity.ts`: the tsconfig, the overlays, the plugin list, the ttsc and TypeScript-Go versions by ttsc's own rule, this adapter's version, and the platform). The variables that select a compile belong to the name as well: those of ttsc, `NODE_OPTIONS` and `NODE_PATH` (`tsconfig/compilerEnvironment.ts`, samchon/ttsc#2746).
 
-An adopter proves the rest. The plugins' Go sources and build environment are compared by their state. A variable a plugin read must still have its recorded value. Where a plugin may have read others, a digest of the publisher's whole environment must be equal, apart from the temporary directory and the adapter's own names.
+An adopter proves the rest. The plugins' Go sources and build environment are compared by their state. A variable a plugin read must still have its recorded value. Where a plugin may have read others, a digest of the publisher's whole environment must be equal, apart from the temporary directory, the adapter's own names and the number `jest-worker` gives each worker of Metro's pool.
 
 The name begins with a digest of the project's physical root. `ttsc clean` finds the project's publications by it and removes their manifests, together with the project's records and signals (`unpluginStateTargets.ts` in `ttsc`, samchon/ttsc#2688). The next session then compiles. The payloads stay for the next prune, which knows what other manifests name. Locks, unfinished writes and use markers stay too, since their owners may be running. The adapter and `ttsc clean` take every name from one module, `ttsc/internal/unplugin-state`.
 
