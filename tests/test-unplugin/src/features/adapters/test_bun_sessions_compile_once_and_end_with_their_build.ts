@@ -15,7 +15,8 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  * 1. Load modules of one build, then of a second one and of another setup, which
  *    share its compile until an edit (samchon/ttsc#2568).
  * 2. Load modules of one runtime while another module changes on disk.
- * 3. Return a text the compile left unchanged, and end a compile in diagnostics.
+ * 3. Return a text the compile left unchanged, end a compile in diagnostics, and
+ *    repair the module: the next build compiles, a runtime keeps its verdict.
  *
  * @evidence contracts/testing.md#behavioral-verification The plugin's own setup and load hooks run whole over a real project and cache; only the compile and the cache's creation are supplied.
  * @evidence contracts/testing.md#independent-expectations Compile counts follow Bun's documented build boundaries, and texts are the literal marker and the text on disk.
@@ -100,8 +101,11 @@ export async function test_bun_sessions_compile_once_and_end_with_their_build():
       project.write("a.ts", "export const a = 'repaired';\n");
       await end();
       await start();
-      assert.equal(await load("a.ts"), text("a.ts"));
-      assert.equal(project.asked().length, 1);
+      // A runtime is one pass, so its verdict lasts until it restarts.
+      if (runtime)
+        await assert.rejects(load("a.ts"), /supplied diagnostic/, "a repair");
+      else assert.equal(await load("a.ts"), text("a.ts"));
+      assert.equal(project.asked().length, runtime ? 0 : 1, "after a repair");
     } finally {
       project.release();
     }
