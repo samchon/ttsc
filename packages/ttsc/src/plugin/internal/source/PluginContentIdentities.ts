@@ -8,6 +8,7 @@ import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import type { IPluginSourceListing } from "./IPluginSourceListing";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
+import { collectClockProbes } from "./collectClockProbes";
 import { collectPluginSourceFiles } from "./collectPluginSourceFiles";
 import { pluginSourceCovers } from "./pluginSourceCovers";
 import { pluginSourceDigest } from "./pluginSourceDigest";
@@ -678,9 +679,11 @@ export namespace PluginContentIdentities {
       if (!references.has(fs.statSync(projectRoot, { bigint: true }).dev)) {
         const directory =
           systemTempOutsideProject.installationTemp(projectRoot);
-        if (directory !== undefined)
+        if (directory !== undefined) {
+          collectClockProbes(directory);
           for (const [device, stamp] of mint(directory).references)
             references.set(device, stamp);
+        }
       }
     } catch {
       // A project that cannot be stated keeps content comparison.
@@ -868,6 +871,7 @@ export namespace PluginContentIdentities {
         (uid !== undefined && (stats.uid !== uid || (stats.mode & 0o022) !== 0))
       )
         return none;
+      collectClockProbes(directory);
       return mint(directory);
     } catch {
       return none;
