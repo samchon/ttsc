@@ -134,15 +134,15 @@ export class TtscLintDaemonState {
   private onLine(line: string): void {
     const settle = this.pending.shift();
     if (settle === undefined) return;
-    let envelope: IEnvelope;
+    let envelope: IEnvelope | null;
     try {
-      envelope = JSON.parse(line) as IEnvelope;
+      envelope = JSON.parse(line) as IEnvelope | null;
     } catch {
       settle(null);
       return;
     }
     settle(
-      typeof envelope.code === "number"
+      typeof envelope?.code === "number"
         ? { code: envelope.code, answer: answerOf(envelope) }
         : null,
     );

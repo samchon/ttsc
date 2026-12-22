@@ -715,12 +715,14 @@ export function readInputs(
       reloadFiles?: string[];
       reloadDirectories?: string[];
       reloadDirectoryEntries?: Record<string, string[]>;
-    };
+    } | null;
     try {
       snapshot = JSON.parse(output) as typeof snapshot;
     } catch {
       continue;
     }
+    // A daemon's reply without a result reads as null: it named no input.
+    if (snapshot === null) continue;
     // The snapshot names the base its own paths are relative to. It normalizes
     // them to absolute today, so this changes nothing now and is what keeps a
     // relative answer from being resolved against the wrong directory later —

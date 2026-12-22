@@ -19,6 +19,9 @@ import { TestProject } from "../../../utils/src/TestProject";
  *    Create an unrelated file: the state stays. Create the missing entry, and
  *    retarget a counted link: each moves it.
  * 2. Read the same snapshot without names: the unrelated file moves the state.
+ * 3. Merge several answers, three of them empty or broken: a path counts once, a
+ *    tree named shallow and deep is walked deep, and each answer has its own
+ *    root.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual snapshot reader and input fingerprint run over real files.
  * @evidence contracts/testing.md#independent-expectations The test authors the names and each change, so which states differ is known.
@@ -63,4 +66,31 @@ export function test_artifact_inputs_count_the_entries_a_reload_directory_names(
   assert.notEqual(retargeted, named, "another package answers the name");
   fs.writeFileSync(at("lint.config.ts"), "");
   assert.notEqual(state(names), retargeted, "a config appeared");
+
+  const other = at("zone");
+  assert.deepEqual(
+    readInputs(
+      [
+        null,
+        "null",
+        "not JSON",
+        JSON.stringify({
+          files: ["b.md", "a.md"],
+          globs: ["src/**", "src/*.md", "docs/*.md", "docs/**", "one.md"],
+          reloadFiles: ["a.md"],
+          reloadDirectories: ["conf"],
+        }),
+        JSON.stringify({ root: other, files: ["a.md"] }),
+      ],
+      { cwd: root, tsconfig: "tsconfig.json" },
+    ),
+    {
+      directories: [
+        { path: at("conf"), recursive: false },
+        { path: at("docs"), recursive: true },
+        { path: at("src"), recursive: true },
+      ],
+      files: [at("a.md"), at("b.md"), at("one.md"), path.join(other, "a.md")],
+    },
+  );
 }
