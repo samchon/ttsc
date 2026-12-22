@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import vm from "node:vm";
-import ts from "ts-legacy";
+
+import type { ILocalSource } from "../../../../packages/evidence/src/internal/ILocalSource";
+import { loadPrismaModels } from "../../../../packages/evidence/src/internal/loadPrismaModels";
 
 /**
  * Verifies Prisma local reads bound acquired bytes and attempt handle release.
  *
- * An owned VM executes the authored loader with a private file adapter. The
- * actual resolved Prisma WASM parses accepted bytes in this same process;
- * stat/read interleavings and failures belong only to the adapter, not foreign
- * APIs. Each matrix row retains its failure identity and runs independently.
+ * The loader opens its files through an opener of the case's own. The actual
+ * resolved Prisma WASM parses accepted bytes in this same process; stat/read
+ * interleavings and failures belong only to that opener, not foreign APIs. Each
+ * matrix row retains its failure identity and runs independently.
  *
  * 1. Accept literal 16MiB minus-one/exact schemas and three-byte short reads,
  *    preserving real model identities and independently framed raw-byte
@@ -25,10 +24,10 @@ import ts from "ts-legacy";
  * 4. Propagate close rejection after success, stat, not-file and read errors,
  *    distinguishing an awaited close attempt from successful release.
  *
- * @evidence contracts/testing.md#behavioral-verification The current loadPrismaModels source executes through a VM-local file adapter and real resolved WASM. Exact valid schemas materialize literal model/column identities; post-stat oversize is rejected without acquiring the full file, and acquired-handle paths await close. Four private close-rejection controls retain attributed problems; successful release is not inferred from a rejected close.
- * @evidence contracts/testing.md#independent-expectations Literal 16777215/16777216/16777217 byte populations and Node raw-byte SHA-256 framed with the authored source path, NUL and newline establish the per-file admission and cache identity. Adapter counters and Buffer identity expose acquisition and short-read retention without using loader output as their oracle.
+ * @evidence contracts/testing.md#behavioral-verification The authored loadPrismaModels reads through a supplied opener and parses with the real resolved WASM. Exact valid schemas materialize literal model/column identities; post-stat oversize is rejected without acquiring the full file, and acquired-handle paths await close. Four private close-rejection controls retain attributed problems; successful release is not inferred from a rejected close.
+ * @evidence contracts/testing.md#independent-expectations Literal 16777215/16777216/16777217 byte populations and Node raw-byte SHA-256 framed with the authored source path, NUL and newline establish the per-file admission and cache identity. The opener's counters and Buffer identity expose acquisition and short-read retention without using loader output as their oracle.
  * @evidence contracts/testing.md#distinguishing-cases Growth and replacement after a small stat differ from initial oversize. Empty input, short reads, non-files, invalid UTF-8, open/stat/read/close errors, parser-invalid readable bytes and a later unreadable member preserve distinct outcomes and independent-set collection. This asserts neither a per-set limit nor a whole-process memory quota.
- * @evidence contracts/testing.md#execution-ownership The named test-evidence feature export evaluates maintained loader source in an owned VM and invokes its real exported API. Its module resolver selects the actual WASM dependency; it installs nothing, builds no native artifact, starts no product host and mutates no foreign API.
+ * @evidence contracts/testing.md#execution-ownership An in-process unit over the authored loader and its actual WASM dependency. It writes no file, starts no product host and mutates no foreign API.
  */
 export async function test_prisma_source_loader_bounds_actual_local_reads(): Promise<void> {
   const limit = 16 * 1024 * 1024;
@@ -289,21 +288,8 @@ function assertUnreadable(result: Result, reason: RegExp): void {
   assert.equal(result.problems[0]!.digest, "");
 }
 function loader(files: Record<string, FileInput>) {
-  const sourceRequire = createRequire(import.meta.url);
-  const sourceFile = fileURLToPath(
-    new URL(
-      "../../../../packages/evidence/src/internal/loadPrismaModels.ts",
-      import.meta.url,
-    ),
-  );
-  const root = path.resolve(path.dirname(sourceFile), "../..");
-  const canonical = sourceRequire(
-    fileURLToPath(
-      new URL(
-        "../../../../packages/evidence/src/internal/canonicalDigest.ts",
-        import.meta.url,
-      ),
-    ),
+  const root = fileURLToPath(
+    new URL("../../../../packages/evidence/", import.meta.url),
   );
   let acquired = 0,
     closed = 0,
@@ -316,78 +302,40 @@ function loader(files: Record<string, FileInput>) {
     if (!input) throw new Error(`unknown authored schema ${location}`);
     return input;
   };
-  const stat = async (input: FileInput) => {
-    if (input.failStat) throw new Error("authored stat failure");
-    return { size: input.size, isFile: () => input.isFile !== false };
+  const open = async (location: string): Promise<ILocalSource> => {
+    const input = locate(location);
+    if (input.failOpen) throw new Error("authored open failure");
+    let position = 0;
+    return {
+      stat: async () => {
+        if (input.failStat) throw new Error("authored stat failure");
+        return { size: input.size, isFile: () => input.isFile !== false };
+      },
+      read: async (target, offset, length) => {
+        if (input.failRead) throw new Error("authored read failure");
+        largest = Math.max(largest, length);
+        offsets.push(offset);
+        buffers.push(target);
+        const count = Math.min(
+          length,
+          input.maximumRead ?? Infinity,
+          input.bytes.length - position,
+        );
+        input.bytes.copy(target, offset, position, position + count);
+        position += count;
+        acquired += count;
+        return { bytesRead: count };
+      },
+      close: async () => {
+        ++closeAttempts;
+        if (input.failClose) throw new Error("authored close failure");
+        ++closed;
+      },
+    };
   };
-  const adapter = {
-    stat: async (location: string) => stat(locate(location)),
-    readFile: async (location: string) => {
-      const input = locate(location);
-      if (input.failRead) throw new Error("authored read failure");
-      acquired += input.bytes.length;
-      return input.bytes;
-    },
-    open: async (location: string) => {
-      const input = locate(location);
-      if (input.failOpen) throw new Error("authored open failure");
-      let position = 0;
-      return {
-        stat: () => stat(input),
-        read: async (target: Buffer, offset: number, length: number) => {
-          if (input.failRead) throw new Error("authored read failure");
-          largest = Math.max(largest, length);
-          offsets.push(offset);
-          buffers.push(target);
-          const count = Math.min(
-            length,
-            input.maximumRead ?? Infinity,
-            input.bytes.length - position,
-          );
-          input.bytes.copy(target, offset, position, position + count);
-          position += count;
-          acquired += count;
-          return { bytesRead: count, buffer: target };
-        },
-        close: async () => {
-          ++closeAttempts;
-          if (input.failClose) throw new Error("authored close failure");
-          ++closed;
-        },
-      };
-    },
-  };
-  const source = fs.readFileSync(sourceFile, "utf8");
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      esModuleInterop: true,
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText;
-  const context = vm.createContext({
-    exports: {},
-    Buffer,
-    TextDecoder,
-    __filename: sourceFile,
-    require: (name: string) => {
-      if (name === "node:fs/promises") return adapter;
-      if (name === "./canonicalDigest") return canonical;
-      return sourceRequire(name);
-    },
-  });
-  vm.runInContext(compiled, context);
-  const operation = (
-    context.exports as {
-      loadPrismaModels: (request: {
-        root: string;
-        sets: Array<{ id: string; files: string[] }>;
-      }) => Promise<Result>;
-    }
-  ).loadPrismaModels;
   return {
-    load: (sets: Array<{ id: string; files: string[] }>) =>
-      operation({ root, sets }),
+    load: (sets: Array<{ id: string; files: string[] }>): Promise<Result> =>
+      loadPrismaModels({ root, sets }, open),
     acquired: () => acquired,
     closed: () => closed,
     largest: () => largest,

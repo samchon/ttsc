@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import type { ILocalSource } from "./ILocalSource";
 import { canonicalDigest, withoutKeys } from "./canonicalDigest";
 
 const MAX_SCHEMA_BYTES: number = 16 * 1024 * 1024;
@@ -103,17 +104,24 @@ interface IReadSet {
  *
  * @internal
  */
-export const loadPrismaModels = async (request: {
-  root: string;
-  sets: Array<{ id: string; files: string[] }>;
-}) => {
+export const loadPrismaModels = async (
+  request: {
+    root: string;
+    sets: Array<{ id: string; files: string[] }>;
+  },
+  open: (location: string, flags: "r") => Promise<ILocalSource> = fs.open,
+) => {
   const parser: IPrismaParser = resolveParser(request.root);
   const loaded: Array<IPrismaSchemaInventory | IPrismaSchemaProblem> =
     await Promise.all(
       request.sets.map(async (set) => {
         let digest: string = "";
         try {
-          const read: IReadSet = await readSet(request.root, set.files);
+          const read: IReadSet = await readSet(
+            request.root,
+            set.files,
+            open,
+          );
           digest = read.digest;
           return {
             id: set.id,
@@ -186,7 +194,11 @@ const resolveParser = (root: string): IPrismaParser => {
   );
 };
 
-const readSet = async (root: string, sources: string[]): Promise<IReadSet> => {
+const readSet = async (
+  root: string,
+  sources: string[],
+  open: (location: string, flags: "r") => Promise<ILocalSource>,
+): Promise<IReadSet> => {
   const files: Array<[string, string]> = [];
   // Hashed as it goes, over the bytes as they were read and in the order the
   // caller sent. The native side composes the same digest from the same
@@ -198,7 +210,7 @@ const readSet = async (root: string, sources: string[]): Promise<IReadSet> => {
     // population resolves against the root its configuration declares rather
     // than against the project. The caller sends the paths its own walk
     // produced, so this side only resolves them the same way.
-    const content: Buffer = await readSchema(root, source);
+    const content: Buffer = await readSchema(root, source, open);
     files.push([source, decodeUtf8(content)]);
     composite.update(source, "utf8");
     composite.update(SEPARATOR);
@@ -219,8 +231,12 @@ const readSet = async (root: string, sources: string[]): Promise<IReadSet> => {
  * a per-file acquisition bound; decoding, parser input and native
  * digest/location reads have separate costs, not a whole-process memory quota.
  */
-const readSchema = async (root: string, source: string): Promise<Buffer> => {
-  const handle = await fs.open(path.resolve(root, source), "r");
+const readSchema = async (
+  root: string,
+  source: string,
+  open: (location: string, flags: "r") => Promise<ILocalSource>,
+): Promise<Buffer> => {
+  const handle = await open(path.resolve(root, source), "r");
   try {
     const stat = await handle.stat();
     if (!stat.isFile())

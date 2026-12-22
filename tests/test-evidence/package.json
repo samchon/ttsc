@@ -19,7 +19,6 @@
     "@typia/interface": "catalog:samchon",
     "@typia/utils": "catalog:samchon",
     "ttsc": "workspace:*",
-    "typescript": "catalog:typescript",
-    "yaml": "catalog:utils"
+    "typescript": "catalog:typescript"
   }
 }

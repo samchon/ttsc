@@ -1,19 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import fs from "node:fs";
-import { createRequire } from "node:module";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import vm from "node:vm";
-import ts from "ts-legacy";
-import { parse } from "yaml";
+
+import type { ILocalSource } from "../../../../packages/evidence/src/internal/ILocalSource";
+import { loadSwaggerOperations } from "../../../../packages/evidence/src/internal/loadSwaggerOperations";
 
 /**
  * Verifies local Swagger reads bound acquired bytes and attempt handle release.
  *
- * An owned VM evaluates the current loader source with a private file adapter.
- * Its stat can deliberately precede file growth, a deterministic interleaving
- * that an ordinary static large-file fixture cannot expose. Parsing and OpenAPI
+ * The loader opens its file through an opener of the case's own. Its stat can
+ * deliberately precede file growth, a deterministic interleaving that an
+ * ordinary static large-file fixture cannot expose. Parsing and OpenAPI
  * conversion are the actual package dependencies; no global API is replaced.
  *
  * 1. Accept valid documents just below and exactly at the 16MiB limit and compare
@@ -26,10 +22,10 @@ import { parse } from "yaml";
  * 4. Collect independent rows and propagate close rejection after success, stat,
  *    not-file and read failures without claiming successful resource release.
  *
- * @evidence contracts/testing.md#behavioral-verification The current loader executes local-source admission through a VM-local file adapter whose handle reads expose deterministic post-stat growth. Real YAML parsing and OpenAPI conversion accept exact valid bytes, while over-limit, invalid UTF-8 and read-error cases retain problems. Successful-close counters cover their authored paths; four private close-rejection controls distinguish an awaited attempt from release success and preserve the resulting source problem.
- * @evidence contracts/testing.md#independent-expectations Literal 16MiB minus-one/exact/plus-one populations establish admission independently of implementation constants. Node SHA-256 of authored accepted bytes establishes cache identity, and adapter counters expose maximum acquired bytes, close attempts and successful-close outcomes without deriving expectations from loader output.
+ * @evidence contracts/testing.md#behavioral-verification The authored loader admits a local source through a supplied opener whose reads expose deterministic post-stat growth. Real YAML parsing and OpenAPI conversion accept exact valid bytes, while over-limit, invalid UTF-8 and read-error cases retain problems. Successful-close counters cover their authored paths; four private close-rejection controls distinguish an awaited attempt from release success and preserve the resulting source problem.
+ * @evidence contracts/testing.md#independent-expectations Literal 16MiB minus-one/exact/plus-one populations establish admission independently of implementation constants. Node SHA-256 of authored accepted bytes establishes cache identity, and the opener's counters expose maximum acquired bytes, close attempts and successful-close outcomes without deriving expectations from loader output.
  * @evidence contracts/testing.md#distinguishing-cases A small stat followed by large actual bytes distinguishes a genuine read bound from stat-only admission. Exact-limit EOF, three-byte short reads accumulated into one buffer, initial oversize, invalid UTF-8, failed I/O and close rejection retain distinct outcomes. Each independent row is collected before this entry fails.
- * @evidence contracts/testing.md#execution-ownership This named source unit transpiles the authored loader into an owned VM and calls its exported API with private module inputs. It builds no package or native artifact, starts no product host and mutates no foreign filesystem method.
+ * @evidence contracts/testing.md#execution-ownership An in-process unit over the authored loader. It writes no file, starts no product host and mutates no foreign filesystem method.
  */
 export async function test_swagger_source_loader_bounds_actual_local_reads(): Promise<void> {
   const limit = 16 * 1024 * 1024;
@@ -169,107 +165,36 @@ function loader(
   maximumRead = Infinity,
   options: { failStat?: boolean; isFile?: boolean; failClose?: boolean } = {},
 ) {
-  const sourceRequire = createRequire(import.meta.url);
-  const { canonicalDigest } = sourceRequire(
-    fileURLToPath(
-      new URL(
-        "../../../../packages/evidence/src/internal/canonicalDigest.ts",
-        import.meta.url,
-      ),
-    ),
-  );
-  const { normalizeSwaggerDocument } = sourceRequire(
-    fileURLToPath(
-      new URL(
-        "../../../../packages/evidence/src/internal/normalizeSwaggerDocument.ts",
-        import.meta.url,
-      ),
-    ),
-  );
   let position = 0;
   let acquired = 0;
   let closed = 0;
   let closeAttempts = 0;
   let largest = 0;
   const offsets: number[] = [];
-  const stat = async () => {
-    if (options.failStat) throw new Error("authored stat failure");
-    return { isFile: () => options.isFile !== false, size: advertisedSize };
-  };
-  const adapter = {
-    stat,
-    readFile: async () => bytes,
-    open: async () => ({
-      stat,
-      read: async (target: Buffer, offset: number, length: number) => {
-        if (failRead) throw new Error("authored read failure");
-        largest = Math.max(largest, length);
-        offsets.push(offset);
-        const count = Math.min(length, maximumRead, bytes.length - position);
-        bytes.copy(target, offset, position, position + count);
-        position += count;
-        acquired += count;
-        return { bytesRead: count, buffer: target };
-      },
-      close: async () => {
-        ++closeAttempts;
-        if (options.failClose) throw new Error("authored close failure");
-        ++closed;
-      },
-    }),
-  };
-  const source = fs.readFileSync(
-    new URL(
-      "../../../../packages/evidence/src/internal/loadSwaggerOperations.ts",
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
+  const open = async (): Promise<ILocalSource> => ({
+    stat: async () => {
+      if (options.failStat) throw new Error("authored stat failure");
+      return { isFile: () => options.isFile !== false, size: advertisedSize };
     },
-  }).outputText;
-  const context = vm.createContext({
-    exports: {},
-    Buffer,
-    TextDecoder,
-    URL,
-    require: (name: string) => {
-      switch (name) {
-        case "node:crypto":
-          return { createHash };
-        case "node:fs/promises":
-          return adapter;
-        case "node:path":
-          return path;
-        case "yaml":
-          return { parse };
-        case "./canonicalDigest":
-          return { canonicalDigest };
-        case "./normalizeSwaggerDocument":
-          return { normalizeSwaggerDocument };
-        default:
-          throw new Error(`unexpected loader import ${name}`);
-      }
+    read: async (target, offset, length) => {
+      if (failRead) throw new Error("authored read failure");
+      largest = Math.max(largest, length);
+      offsets.push(offset);
+      const count = Math.min(length, maximumRead, bytes.length - position);
+      bytes.copy(target, offset, position, position + count);
+      position += count;
+      acquired += count;
+      return { bytesRead: count };
+    },
+    close: async () => {
+      ++closeAttempts;
+      if (options.failClose) throw new Error("authored close failure");
+      ++closed;
     },
   });
-  vm.runInContext(compiled, context);
-  type Result = {
-    documents: Array<{ digest: string }>;
-    problems: Array<{ message: string; digest: string }>;
-  };
-  const load = (
-    context.exports as {
-      loadSwaggerOperations: (request: {
-        root: string;
-        sources: string[];
-      }) => Promise<Result>;
-    }
-  ).loadSwaggerOperations;
   return {
-    load,
+    load: (request: { root: string; sources: string[] }) =>
+      loadSwaggerOperations(request, undefined, open),
     readBytes: () => acquired,
     closed: () => closed,
     largestRead: () => largest,

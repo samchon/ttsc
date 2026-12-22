@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { parse } from "yaml";
 
+import type { ILocalSource } from "./ILocalSource";
 import { canonicalDigest } from "./canonicalDigest";
 import { normalizeSwaggerDocument } from "./normalizeSwaggerDocument";
 
@@ -112,6 +113,7 @@ export const loadSwaggerOperations = async (
     sources: string[];
   },
   transport: ISwaggerTransport = NATIVE_TRANSPORT,
+  open: (location: string, flags: "r") => Promise<ILocalSource> = fs.open,
 ) => {
   const loaded: Array<ISwaggerDocumentInventory | ISwaggerDocumentProblem> =
     await Promise.all(
@@ -122,6 +124,7 @@ export const loadSwaggerOperations = async (
             request.root,
             source,
             transport,
+            open,
           );
           digest = read.digest;
           const input: unknown = parse(read.text);
@@ -155,6 +158,7 @@ const readSource = async (
   root: string,
   source: string,
   transport: ISwaggerTransport,
+  open: (location: string, flags: "r") => Promise<ILocalSource>,
 ): Promise<IReadSource> => {
   if (source.includes("://")) {
     const location: URL = new URL(source);
@@ -168,7 +172,7 @@ const readSource = async (
   // spelling; this side only has to resolve it the same way, which
   // `path.resolve` already does for both forms.
   const location: string = path.resolve(root, source);
-  const handle = await fs.open(location, "r");
+  const handle = await open(location, "r");
   try {
     const stat = await handle.stat();
     if (!stat.isFile())
