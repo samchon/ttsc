@@ -7,6 +7,7 @@ import { fallbackToolDirectoryLocation } from "../../../../../packages/unplugin/
 import { hostToolDirectory } from "../../../../../packages/unplugin/src/core/bridge/hostToolDirectory";
 import { prepareProjectRecordDirectory } from "../../../../../packages/unplugin/src/core/bridge/prepareProjectRecordDirectory";
 import { projectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/projectRecordFile";
+import { projectSignals } from "../../../../../packages/unplugin/src/core/bridge/projectSignals";
 import { createTtscPluginOptions } from "../../../../../packages/unplugin/src/core/createTtscPluginOptions";
 import { resolveOptions } from "../../../../../packages/unplugin/src/core/options/resolveOptions";
 import { SHARED_BUILD_TRANSFORM_CACHES } from "../../../../../packages/unplugin/src/core/transform/cache/SHARED_BUILD_TRANSFORM_CACHES";
@@ -78,13 +79,27 @@ function createSession(
   );
   const bridge: HostWatchBridge = {
     begin: begin("bridge"),
+    changed: (file) =>
+      void calls.push(`bridge changed ${path.basename(file)}`),
     close: async () => void calls.push("bridge close"),
-    compiled: (depends) =>
-      void calls.push(`bridge compiled ${depends(record)} ${depends("other")}`),
-    owes: () => state.owed,
-    register: (file, _inputs, failed, startedAt) => {
+    compiled: (depends, completed) =>
+      void calls.push(
+        depends === undefined
+          ? `bridge compiled${completed === false ? " failed" : ""}`
+          : `bridge compiled ${depends(record)} ${depends("other")}`,
+      ),
+    owes: (file, module) => {
+      assert.equal(file, record);
+      assert.deepEqual(module, {
+        file: project.file("a.ts"),
+        state: "a.ts delivered",
+      });
+      return state.owed;
+    },
+    register: (file, _inputs, failed, startedAt, _private, _must, delivery) => {
       assert.equal(file, record);
       calls.push(`bridge register ${startedAt}${failed ? " failed" : ""}`);
+      return `${path.basename(delivery!.file)} delivered`;
     },
   };
   const serve: ViteServeInputWatch = {
@@ -109,8 +124,12 @@ function createSession(
         qualified.push(root);
         return undefined;
       },
-      openBridge: (root, _operations, polling, announce) => {
+      openBridge: (root, _operations, polling, announce, host) => {
         assert.equal(root, project.root);
+        assert.deepEqual(host, {
+          modules: ["farm", "rspack", "webpack"].includes(framework),
+          passes: framework !== "farm",
+        });
         calls.push(
           `bridge open${polling ? " polling" : ""}${announce ? " announcing" : ""}`,
         );
@@ -133,6 +152,11 @@ function createSession(
     qualified: () => qualified.splice(0),
     raw,
     record,
+    /** The file that runs every module, and the one that runs `name`. */
+    signals: (name: string): [string, string] => [
+      projectSignals.ofProject(record),
+      projectSignals.ofModule(record, project.file(name)),
+    ],
     state,
     transform: async (self: unknown, name: string) => {
       const result = (await run(
@@ -164,7 +188,7 @@ async function assertBuilds(): Promise<void> {
     // Rollup alone asks before it serves a module from its cache.
     const answered = framework !== "rolldown";
 
-    // 1. One-shot builds: no bridge opens, and the record is the only file.
+    // 1. One-shot builds: no bridge opens, and one signal is the only file.
     const once = createSession(framework);
     try {
       const context = once.context({ ...meta, watchMode: false });
@@ -190,7 +214,8 @@ async function assertBuilds(): Promise<void> {
         vite ? path.join(once.project.root, "src") : undefined,
         `${framework}: an alias belongs to the root of its host`,
       );
-      assert.deepEqual(once.watched(), [once.record, once.record], framework);
+      const [signal] = once.signals("a.ts");
+      assert.deepEqual(once.watched(), [signal, signal], framework);
       const kept = delivered?.[once.raw.name] as
         | { record: { file: string } }
         | undefined;
@@ -250,7 +275,8 @@ async function assertBuilds(): Promise<void> {
         "bridge register 1",
         "bridge register 1",
       ]);
-      assert.deepEqual(watching.watched(), [watching.record, watching.record]);
+      const [signal] = watching.signals("a.ts");
+      assert.deepEqual(watching.watched(), [signal, signal]);
       const [opened, ...more] = watching.project.asked();
       assert.equal(more.length, 0);
       const lease = opened!.reuse?.lease;
@@ -267,11 +293,25 @@ async function assertBuilds(): Promise<void> {
         watching.state.owed = false;
       } else assert.equal(block.shouldTransformCachedModule, undefined);
       await run(block.buildEnd, context);
-      assert.deepEqual(watching.calls(), ended, `${framework}: a pass ended`);
+      assert.deepEqual(
+        watching.calls(),
+        ["bridge compiled", ...ended],
+        `${framework}: a pass ended`,
+      );
       assert.equal(watching.project.cache.size, 1, framework);
 
       watching.project.write("a.ts", "export const a = 22;\n");
+      await run(block.watchChange, context, watching.project.file("a.ts"), {
+        event: "update",
+      });
+      assert.deepEqual(watching.calls(), ["bridge changed a.ts"]);
+      assert.deepEqual(watching.watched(), []);
       await run(watching.raw.buildStart, context);
+      assert.deepEqual(
+        watching.watched(),
+        [signal],
+        `${framework}: the host forgets a plugin's file with each build`,
+      );
       await watching.transform(context, "a.ts");
       assert.deepEqual(
         watching.calls(),
@@ -282,6 +322,9 @@ async function assertBuilds(): Promise<void> {
       assert.equal(repeated.length, 0);
       assert.equal(rebuilt!.reuse?.previous?.type, "success", framework);
       assert.equal(rebuilt!.reuse?.lease, lease, `${framework}: and keeps it`);
+
+      await run(block.buildEnd, context, new Error("supplied failure"));
+      assert.deepEqual(watching.calls(), ["bridge compiled failed", ...ended]);
 
       await run(block.closeWatcher, context);
       assert.deepEqual(watching.calls(), [...ended, "bridge close"], framework);
@@ -402,7 +445,7 @@ async function assertCompilers(): Promise<void> {
     for (const watchMode of [true, false]) {
       const session = createSession(framework);
       try {
-        const hooks: Record<string, (stats?: unknown) => void> = {};
+        const hooks: Record<string, (value?: unknown) => void> = {};
         const tap = (name: string) => ({
           tap: (_plugin: string, callback: () => void) => {
             hooks[name] = callback;
@@ -412,6 +455,7 @@ async function assertCompilers(): Promise<void> {
         const compiler = {
           hooks: {
             done: tap("done"),
+            invalid: tap("invalid"),
             shutdown: tap("shutdown"),
             watchClose: tap("watchClose"),
           },
@@ -470,7 +514,10 @@ async function assertCompilers(): Promise<void> {
         const requests = project.asked();
         assert.equal(requests.length, 1);
         assert.equal(requests[0]!.reuse?.lease !== undefined, watchMode);
-        assert.deepEqual(dependencies, [session.record, session.record]);
+        assert.deepEqual(dependencies, [
+          ...session.signals("a.ts"),
+          ...session.signals("b.ts"),
+        ]);
         assert.deepEqual(
           session.calls(),
           only("bridge register 1", "bridge register 1"),
@@ -484,6 +531,10 @@ async function assertCompilers(): Promise<void> {
           session.calls(),
           only("bridge compiled true false", "bridge compiled true false"),
         );
+        // A change is named before its build, and a manual one names nothing.
+        hooks.invalid!(project.file("a.ts"));
+        hooks.invalid!(null);
+        assert.deepEqual(session.calls(), only("bridge changed a.ts"));
         hooks.watchClose!();
         assert.deepEqual(session.calls(), only("bridge close"));
         hooks.shutdown!();
@@ -573,9 +624,12 @@ async function assertFarm(): Promise<void> {
       );
       await session.transform(context, "a.ts");
       assert.deepEqual(session.calls(), only("bridge register 1"));
-      assert.deepEqual(handed, [
-        [session.project.file("a.ts"), session.record],
-      ]);
+      assert.deepEqual(
+        handed,
+        session
+          .signals("a.ts")
+          .map((signal) => [session.project.file("a.ts"), signal]),
+      );
       await session.transform(context, "b.ts");
       assert.deepEqual(session.calls(), only("bridge register 1"));
       assert.deepEqual(
@@ -713,6 +767,7 @@ async function assertRestarts(): Promise<void> {
         farmFallback: () => undefined,
         openBridge: () => ({
           begin: () => 1,
+          changed: () => undefined,
           close: async () => undefined,
           compiled: () => undefined,
           owes: () => false,

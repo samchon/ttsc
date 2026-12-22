@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mock } from "node:test";
 
 import { createFarmRecordUpdates } from "../../../../../packages/unplugin/src/core/farm/createFarmRecordUpdates";
 import { unplugin } from "../../../../../packages/unplugin/src/core/unplugin";
+import { createScriptedTimers } from "../../internal/createScriptedTimers";
 
 /**
  * Verifies the adapter asks Farm to update a moved record's dependents the way
@@ -28,9 +28,10 @@ import { unplugin } from "../../../../../packages/unplugin/src/core/unplugin";
  * 4. Fail an update in each way and assert Farm's logger reports it, as Farm's
  *    loop does, and that the next move is requested again. Replace the compiler
  *    while a request waits, and assert only the new one is asked.
- * 5. Request while the compiler compiles, twice, and assert nothing reaches Farm
- *    until it is idle, and then one request, for Farm 1's recheck and Farm 2's
- *    readiness promise alike.
+ * 5. Request three files while the compiler compiles, one of them twice, and assert
+ *    nothing reaches Farm until it is idle, and then one request without the
+ *    file that compile answered, for Farm 1's recheck and Farm 2's readiness
+ *    promise alike.
  * 6. Assert the factory's Farm plugin carries no `configureDevServer` before a
  *    compiler arrives, gains it from a Farm 1 compiler, and never from a Farm 2
  *    one.
@@ -105,7 +106,14 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
     else (plugin.configureDevServer as (server: unknown) => void)(host.server);
     updates.request(record);
     await settle();
-    assert.deepEqual(host.calls, [["hmrUpdate", item]], `Farm ${major} server`);
+    assert.deepEqual(
+      host.calls,
+      [["hmrUpdate", [item]]],
+      `Farm ${major} server`,
+    );
+    updates.request(record, () => false);
+    await settle();
+    assert.equal(host.calls.length, 1, "a file already answered asks nothing");
   }
 
   // 2. `farm watch` updates through the compiler, as its own loop does.
@@ -226,35 +234,38 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
             resolve();
           };
         });
-    const updates = createFarmRecordUpdates();
     // Farm 1's recheck runs on a clock this case moves.
+    const timers = createScriptedTimers();
+    const updates = createFarmRecordUpdates(timers.later);
     const recheck = async () => {
-      mock.timers.tick(10);
+      timers.advance(10);
       await settle();
     };
-    mock.timers.enable({ apis: ["setTimeout"] });
-    try {
-      updates.hooks.configureCompiler.call({}, busy);
-      updates.request(record);
-      updates.request(record);
-      await settle();
-      for (let look = 0; look < 3; ++look) await recheck();
-      assert.equal(
-        host.calls.length,
-        0,
-        `Farm ${major} waits while it compiles`,
-      );
-      if (major === 2) finish();
-      else busy.compiling = false;
-      await recheck();
-      assert.equal(
-        host.calls.filter(([name]) => name === "update").length,
-        1,
-        `Farm ${major} is asked once`,
-      );
-    } finally {
-      mock.timers.reset();
-    }
+    updates.hooks.configureCompiler.call({}, busy);
+    const [other, answered] = ["b", "c"].map((name) =>
+      record.replace("a.json", `${name}.signal`),
+    );
+    let owed = true;
+    updates.request(record);
+    updates.request(answered!, () => owed);
+    updates.request(other!);
+    updates.request(record);
+    await settle();
+    for (let look = 0; look < 3; ++look) await recheck();
+    assert.equal(host.calls.length, 0, `Farm ${major} waits while it compiles`);
+    // The compile it waited for ran the modules of one file.
+    owed = false;
+    if (major === 2) finish();
+    else busy.compiling = false;
+    await recheck();
+    const asked = host.calls.filter(([name]) => name === "update");
+    assert.equal(asked.length, 1, `Farm ${major} is asked once`);
+    assert.deepEqual(
+      asked[0]![1],
+      major === 2
+        ? [record, other].map((path) => ({ path, type: "updated" }))
+        : [record, other],
+    );
   }
 
   // 6. Farm 1's server hook joins the plugin only from a Farm 1 compiler.

@@ -5,6 +5,7 @@ import path from "node:path";
 import type { HostWatchBridge } from "../../../../../packages/unplugin/src/core/bridge/HostWatchBridge";
 import { hostToolDirectory } from "../../../../../packages/unplugin/src/core/bridge/hostToolDirectory";
 import { projectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/projectRecordFile";
+import { projectSignals } from "../../../../../packages/unplugin/src/core/bridge/projectSignals";
 import type { TtscTurbopackLoaderContext } from "../../../../../packages/unplugin/src/core/turbopack/TtscTurbopackLoaderContext";
 import { createTurbopackWatchState } from "../../../../../packages/unplugin/src/core/turbopack/createTurbopackWatchState";
 import { runTurbopackLoader } from "../../../../../packages/unplugin/src/core/turbopack/runTurbopackLoader";
@@ -45,8 +46,10 @@ function createWorker(environment: NodeJS.ProcessEnv) {
   let epoch = 0;
   const bridge = {
     begin: () => (epoch += 1),
-    register: (_file, _inputs, failed, startedAt) =>
-      void calls.push(`register ${startedAt}${failed ? " failed" : ""}`),
+    register: (_file, _inputs, failed, startedAt) => {
+      calls.push(`register ${startedAt}${failed ? " failed" : ""}`);
+      return undefined;
+    },
   } as Partial<HostWatchBridge> as HostWatchBridge;
   const worker = {
     cache: project.cache,
@@ -94,7 +97,17 @@ function createWorker(environment: NodeJS.ProcessEnv) {
       return { cacheable, content, dependencies, emitted, error, source };
     },
     project,
-    record: projectRecordFile(hostToolDirectory(project.root), tsconfig),
+    /** The files a module depends on: its project's signal and its own. */
+    signals: (name: string) => {
+      const record = projectRecordFile(
+        hostToolDirectory(project.root),
+        tsconfig,
+      );
+      return [
+        projectSignals.ofProject(record),
+        projectSignals.ofModule(record, project.file(name)),
+      ];
+    },
   };
 }
 
@@ -114,7 +127,7 @@ function diagnose(project: ReturnType<typeof createSuppliedCompilerProject>) {
 }
 
 async function assertDevelopment(): Promise<void> {
-  const { calls, deliver, project, record } = createWorker({});
+  const { calls, deliver, project, signals } = createWorker({});
   try {
     for (const [name, opened] of [
       ["a.ts", ["open", "refresh watched", "register 1"]],
@@ -124,7 +137,7 @@ async function assertDevelopment(): Promise<void> {
       assert.deepEqual(delivered, {
         cacheable: [],
         content: `/* compiled */ ${source}`,
-        dependencies: [record],
+        dependencies: signals(name),
         emitted: [],
         error: undefined,
       });
@@ -181,7 +194,11 @@ async function assertDevelopment(): Promise<void> {
       assert.throws(() => new Function(failed.content!)(), {
         message: failed.emitted[0],
       });
-      assert.deepEqual(failed.dependencies, [record], "a repair runs it again");
+      assert.deepEqual(
+        failed.dependencies,
+        signals("a.ts"),
+        "a repair runs it again",
+      );
       const silent = await deliver(project.file("a.ts"), {
         emitError: undefined,
       });
@@ -210,14 +227,14 @@ async function assertDevelopment(): Promise<void> {
 }
 
 async function assertProduction(): Promise<void> {
-  const { calls, deliver, project, record } = createWorker({
+  const { calls, deliver, project, signals } = createWorker({
     NODE_ENV: "production",
   });
   try {
     for (const name of ["a.ts", "b.ts"]) {
       const delivered = await deliver(project.file(name));
       assert.equal(delivered.content, `/* compiled */ ${delivered.source}`);
-      assert.deepEqual(delivered.dependencies, [record]);
+      assert.deepEqual(delivered.dependencies, signals(name));
     }
     assert.deepEqual(calls(), ["refresh"], "no bridge, and one proof");
     assert.equal(project.asked().length, 1);

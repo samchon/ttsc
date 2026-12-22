@@ -15,8 +15,8 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
 /**
  * Verifies a bridge moves a record on its growing schedule only while the
  * host's last compile depended on it, keeps observing and moving once per
- * change a record it did not, and resumes the schedule for a signal still owed
- * when a compile comes to depend on the record.
+ * change a record it did not, and takes up the schedule once a compile comes to
+ * depend on the record.
  *
  * The moves after a signal's first defend the host's watcher, which observes
  * only what the last compile depended on. Next runs a client, a server and an
@@ -31,15 +31,14 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  * 1. Register two records with deliveries that read the current state, and report
  *    a compile that depends on the first only.
  * 2. Create the declaration both deliveries found missing, and assert the first
- *    record moves on its schedule while the second moves exactly once and stays
- *    owed.
- * 3. Report a compile that depends on both, and assert the second record moves at
- *    once and keeps moving on its schedule.
+ *    record moves on its schedule while the second moves exactly once.
+ * 3. Report a compile that depends on both, and assert the second record does not
+ *    move for the change it moved for, and moves on its schedule for the next.
  *
  * @evidence contracts/testing.md#behavioral-verification
- *   Authored bridge receives injected notifications for watched and unwatched records; the watched record repeats while the unwatched record moves once, remains owed and resumes repetition when a compile depends on it.
+ *   Authored bridge receives injected notifications for watched and unwatched records; the watched record repeats while the unwatched record moves once, and repeats for a later change once a compile depends on it.
  * @evidence contracts/testing.md#independent-expectations
- *   Only a compiler observing a record can act on repeated signal writes. An unobserved record must remain monitored and owed without driving other compilers indefinitely; later dependence must resume its schedule.
+ *   Only a compiler observing a record can act on repeated signal writes. An unobserved record must remain monitored without driving other compilers indefinitely. A compile that comes to depend on it compares the moved bytes itself, so only later changes need the schedule.
  * @evidence contracts/testing.md#distinguishing-cases
  *   Covers quiet current registrations, one shared input becoming present, watched versus unwatched schedules and an unwatched record becoming a watched dependency.
  * @evidence contracts/testing.md#execution-ownership
@@ -122,16 +121,29 @@ export async function test_watch_bridge_repeats_moves_only_for_a_record_its_host
       1,
       "the record it does not watch is still observed, and moved once",
     );
-    assert.ok(bridge.owes(unwatched), "and its signal stays owed");
+    assert.equal(bridge.owes(unwatched), false, "a compile that reads it sees");
 
     bridge.compiled(() => true);
-    assert.equal(
-      signal(unwatched),
-      2,
-      "a compile that comes to depend on it moves it again at once",
+    timers.advance(50);
+    assert.equal(signal(unwatched), 1, "the move it made is not repeated");
+    bridge.register(unwatched, [
+      {
+        ...current()[0]!,
+        evidence: {
+          ...current()[0]!.evidence,
+          missing: false,
+          state: { codec: "predicates", observation: { fileExists: true } },
+        },
+      },
+    ]);
+    fs.unlinkSync(declaration);
+    for (const listener of listeners) listener("rename", declaration);
+    await waitFor(
+      () => signal(unwatched) === 2,
+      "the observer to hear the removal",
     );
     timers.advance(50);
-    assert.equal(signal(unwatched), 3, "and on the schedule from then on");
+    assert.equal(signal(unwatched), 3, "and it moves on the schedule now");
   } finally {
     await bridge.close();
   }

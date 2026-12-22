@@ -188,6 +188,7 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
         farmFallback: () => undefined,
         openBridge: () => ({
           begin: () => 1,
+          changed: () => undefined,
           close: async () => undefined,
           compiled: () => undefined,
           owes: () => false,

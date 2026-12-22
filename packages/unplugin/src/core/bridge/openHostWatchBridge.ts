@@ -293,18 +293,18 @@ export function openHostWatchBridge(
     record: string,
     project: BridgeProject,
     reaches: (module: string) => boolean,
-    restored: boolean,
+    reachesRestored?: (module: string) => boolean,
   ): { modules: string[]; restored: string[] } => {
     const modules: string[] = [];
     for (const [key, module] of project.modules)
       if (module.failed || reaches(key)) modules.push(key);
     const files: string[] = [];
-    if (restored && host.modules === true) {
+    if (reachesRestored !== undefined && host.modules === true) {
       projectSignals.list(record, project.signals);
       for (const [file, module] of project.signals)
         if (
           module === undefined ||
-          (!project.modules.has(module) && reaches(module))
+          (!project.modules.has(module) && reachesRestored(module))
         )
           files.push(file);
     }
@@ -333,12 +333,9 @@ export function openHostWatchBridge(
     // A new set each time: the matcher remembers its answer by the set.
     if (project.changed !== undefined)
       project.changed = new Set([...project.changed, ...files]);
-    const { modules, restored } = select(
-      record,
-      project,
-      (module) => reachedBy(affected, module, files),
-      true,
-    );
+    const reaches = (module: string): boolean =>
+      reachedBy(affected, module, files);
+    const { modules, restored } = select(record, project, reaches, reaches);
     if (modules.length === 0 && changed.length === 0) {
       const [any] = project.modules.keys();
       if (any !== undefined) modules.push(any);
@@ -472,6 +469,8 @@ export function openHostWatchBridge(
       project.inputs = inputs;
       project.startedAt = startedAt;
       project.privateStorage = privateStorage;
+      // What the restored modules were told already: these inputs, or all.
+      const heard = project.owed.has(EVERY) ? undefined : project.changed;
       project.changed = NOTHING;
       settle(project, EVERY);
       settle(project, key);
@@ -512,17 +511,24 @@ export function openHostWatchBridge(
         const matchers = [previous?.affected, delivery.affected].filter(
           (matcher) => matcher !== undefined,
         );
+        const reaching =
+          (inputs: ReadonlySet<string> | undefined) =>
+          (other: string): boolean =>
+            inputs === undefined ||
+            (inputs.size !== 0 &&
+              (matchers.length === 0 ||
+                matchers.some((matcher) => reachedBy(matcher, other, inputs))));
+        const untold =
+          moved && new Set([...moved].filter((input) => !heard?.has(input)));
         const stale = select(
           record,
           project,
-          (other) =>
-            moved === undefined ||
-            (moved.size !== 0 &&
-              (matchers.length === 0 ||
-                matchers.some((matcher) => reachedBy(matcher, other, moved)))),
+          reaching(moved),
           // Another compiler of this process that registered this generation
           // already moved the restored ones.
-          first && moved?.size !== 0,
+          first && heard !== undefined && untold?.size !== 0
+            ? reaching(untold)
+            : undefined,
         );
         const modules = stale.modules.filter(
           (other) => other !== key && !project.owed.has(other),

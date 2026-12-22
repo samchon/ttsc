@@ -1,0 +1,500 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { performance } from "node:perf_hooks";
+
+import type { HostWatchBridge } from "../../../../../packages/unplugin/src/core/bridge/HostWatchBridge";
+import { differingWatchInputs } from "../../../../../packages/unplugin/src/core/bridge/differingWatchInputs";
+import { openHostWatchBridge } from "../../../../../packages/unplugin/src/core/bridge/openHostWatchBridge";
+import { projectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/projectRecordFile";
+import { projectSignals } from "../../../../../packages/unplugin/src/core/bridge/projectSignals";
+import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/readProjectRecordFile";
+import { registerProjectRecord } from "../../../../../packages/unplugin/src/core/bridge/registerProjectRecord";
+import { writeProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/writeProjectRecordFile";
+import { createHostPathIdentityContext } from "../../../../../packages/unplugin/src/core/transform/filesystem/createHostPathIdentityContext";
+import { pathIdentityKey } from "../../../../../packages/unplugin/src/core/transform/filesystem/pathIdentityKey";
+import { hostInputStateHash } from "../../../../../packages/unplugin/src/core/transform/inputs/hostInputStateHash";
+import { captureCompilerArguments } from "../../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
+import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
+import type { TtscWatchInput } from "../../../../../packages/unplugin/src/core/transform/watch/TtscWatchInput";
+import { TestProject } from "../../../../utils/src/TestProject";
+import { createScriptedTimers } from "../../internal/createScriptedTimers";
+
+/**
+ * Verifies which files a watch bridge moves for a change, and when, by counting
+ * every move of every file its host depends on (samchon/ttsc#2669).
+ *
+ * All modules of a project shared one file, so one edit ran all of them. The
+ * delivery wrote that file while the host was still building, so it ran them
+ * twice.
+ *
+ * The project has the modules `a`, `b` and `c`. `c` imports `a`, `b` reads
+ * `types.d.ts`, and nothing reads `loose.d.ts`.
+ *
+ * 1. Host with one signal per module: edit each input, and assert which signals
+ *    move, that no delivery moves one, and that none moves inside a build
+ *    unless the change arrived during it.
+ * 2. Host that asks before it serves a cached module: assert that one signal
+ *    starts its build and that only the reached module is refused.
+ * 3. Two worker processes with the same modules: assert that the delivery of one
+ *    ends the requests of the other.
+ * 4. Session restored from the host's cache: assert that its first change runs the
+ *    whole project once and later ones the modules they reach.
+ * 5. Assert what stands in for a signal that cannot be created, and that a
+ *    vanished module's signal is removed.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The real bridge, registration and signal files run over a temporary project. Every assertion reads the files a host would watch.
+ * @evidence contracts/testing.md#independent-expectations Each expected list is written from the import relations above, and each moment from when a host takes its baseline.
+ * @evidence contracts/testing.md#distinguishing-cases A leaf, an imported module, a declaration, an unread input, a failed delivery, a dropped and a deleted module, and changes before, during and after a build, in each kind of host.
+ * @evidence contracts/testing.md#execution-ownership One in-process unit. Changes are reported through the bridge's own entry, timers are scripted, and no process, bundler or native watch opens.
+ */
+export async function test_watch_bridge_runs_only_the_modules_a_change_reaches(): Promise<void> {
+  await assertModuleSignals();
+  await assertProjectSignal();
+  await assertPooledWorkers();
+  await assertRestoredSession();
+  assertRefusedSignals();
+  assertDifferingInputs();
+}
+
+const MODULES = ["a.ts", "b.ts", "c.ts"] as const;
+type Module = (typeof MODULES)[number];
+type Host = NonNullable<Parameters<typeof openHostWatchBridge>[4]>;
+
+/** One project, its record and the files its hosts watch. */
+function createProject() {
+  const root = fs.realpathSync.native(
+    TestProject.tmpdir("ttsc-unplugin-module-signals-"),
+  );
+  const source = (name: string): string => path.join(root, "src", name);
+  const names = [...MODULES, "types.d.ts", "loose.d.ts"];
+  TestProject.writeFiles(
+    root,
+    Object.fromEntries(names.map((name) => [`src/${name}`, `// ${name} 0\n`])),
+  );
+  const tsconfig = path.join(root, "tsconfig.json");
+  fs.writeFileSync(tsconfig, "{}");
+  const record = projectRecordFile(path.join(root, ".ttsc"), tsconfig);
+  writeProjectRecordFile(record, {
+    compilerArguments: captureCompilerArguments(resolveCompilerEnvironment()),
+    inputs: {},
+    membership: null,
+    root,
+    signal: 0,
+    tsconfig,
+  });
+
+  const reached = new Map<string, readonly string[]>([
+    [source("a.ts"), [source("c.ts")]],
+    [source("types.d.ts"), [source("b.ts")]],
+  ]);
+  /** What a compile of the current files hands over. */
+  const compile = () => {
+    const identities = createHostPathIdentityContext();
+    const inputs: TtscWatchInput[] = names
+      .map(source)
+      .filter((file) => fs.existsSync(file))
+      .map((file) => ({
+        evidence: {
+          identity: pathIdentityKey(file, identities),
+          missing: false,
+          state: { codec: "host" as const, hash: hostInputStateHash(file)! },
+        },
+        file,
+      }));
+    return {
+      affected: (file: string, changed: ReadonlySet<string>): boolean =>
+        [...changed].some((input) => reached.get(input)?.includes(file)),
+      inputs,
+    };
+  };
+
+  const watched = new Map<string, string>([
+    ["project", projectSignals.ofProject(record)],
+    ...MODULES.map(
+      (name) => [name, projectSignals.ofModule(record, source(name))] as const,
+    ),
+  ]);
+  const seen = new Map<string, string>();
+  /** The watched files that moved since the last look. */
+  const moved = (): string[] =>
+    [...watched]
+      .filter(([name, file]) => {
+        if (!fs.existsSync(file)) return false;
+        const text = fs.readFileSync(file, "utf8");
+        const before = seen.get(name);
+        seen.set(name, text);
+        return before !== undefined && before !== text;
+      })
+      .map(([name]) => name);
+
+  let edits = 0;
+  return {
+    compile,
+    edit: (name: string): string => {
+      edits += 1;
+      fs.writeFileSync(source(name), `// ${name} ${edits}\n`);
+      return source(name);
+    },
+    moved,
+    record,
+    root,
+    source,
+    watched,
+  };
+}
+
+type Project = ReturnType<typeof createProject>;
+
+/** One host over a project: a bridge, its clock and its deliveries. */
+function openHost(project: Project, host: Host) {
+  const timers = createScriptedTimers();
+  const bridge: HostWatchBridge = openHostWatchBridge(
+    project.root,
+    {
+      caseSensitive: () => true,
+      later: timers.later,
+      poll: () => ({ close: () => undefined }),
+      watch: () => ({ close: () => undefined }),
+    },
+    false,
+    undefined,
+    host,
+  );
+  let startedAt = 0;
+  let generation = project.compile();
+  const deliver = (name: Module, failed = false): string | undefined => {
+    const handed: string[] = [];
+    const state = registerProjectRecord({
+      addWatchFile: () => assert.fail("a module host takes no record"),
+      bridge: { instance: bridge, startedAt },
+      module: {
+        file: project.source(name),
+        ...(host.modules === true
+          ? { watchModule: (file: string) => void handed.push(file) }
+          : {}),
+        watchProject: (file) => void handed.push(file),
+      },
+      registration: {
+        affected: generation.affected,
+        failed,
+        inputs: () => generation.inputs,
+        record: project.record,
+      },
+    });
+    assert.deepEqual(
+      handed,
+      host.modules === true
+        ? [project.watched.get("project"), project.watched.get(name)]
+        : [project.watched.get("project")],
+    );
+    return state;
+  };
+  return {
+    advance: (milliseconds: number): string[] => {
+      timers.advance(milliseconds);
+      return project.moved();
+    },
+    begin: (): void => {
+      startedAt = bridge.begin();
+      generation = project.compile();
+    },
+    bridge,
+    /** Compile the files as they are now, inside the build that runs. */
+    compile: (): void => {
+      generation = project.compile();
+    },
+    deliver,
+    /** One build that delivers `names` and reports its end. */
+    build: (...names: Module[]): Map<Module, string | undefined> => {
+      startedAt = bridge.begin();
+      generation = project.compile();
+      const states = new Map(names.map((name) => [name, deliver(name)]));
+      bridge.compiled(host.modules === true ? () => true : undefined);
+      return states;
+    },
+    hear: (name: string): string[] => {
+      bridge.changed(project.edit(name));
+      return project.moved();
+    },
+    owes: (name: Module, state: string | undefined): boolean =>
+      bridge.owes(project.record, { file: project.source(name), state }),
+  };
+}
+
+const LONG = 3_600_000;
+
+async function assertModuleSignals(): Promise<void> {
+  const project = createProject();
+  const host = openHost(project, { modules: true, passes: true });
+  const settled = (label: string): void => {
+    assert.deepEqual(project.moved(), [], `${label}: a delivery moves nothing`);
+    assert.deepEqual(host.advance(LONG), [], `${label}: nothing is owed`);
+  };
+  try {
+    const first = host.build(...MODULES);
+    // A module an adapter without signals delivered depends on the record.
+    assert.equal(readProjectRecordFile(project.record)?.signal, 1);
+    for (const [name, file] of project.watched)
+      assert.ok(
+        fs.statSync(file).mtimeMs < performance.timeOrigin,
+        `${name}: a new signal is older than the build that names it`,
+      );
+    settled("the first build");
+    assert.equal(host.owes("a.ts", first.get("a.ts")), false);
+
+    // A declaration runs its reader, and again until a build begins.
+    assert.deepEqual(host.hear("types.d.ts"), ["b.ts"]);
+    assert.equal(host.owes("b.ts", first.get("b.ts")), true);
+    assert.equal(host.owes("a.ts", first.get("a.ts")), false);
+    assert.deepEqual(host.advance(49), []);
+    assert.deepEqual(host.advance(1), ["b.ts"]);
+    assert.deepEqual(host.advance(200), ["b.ts"], "with a growing delay");
+    host.begin();
+    assert.deepEqual(host.advance(LONG), [], "no request inside a build");
+    host.deliver("b.ts");
+    host.bridge.compiled(() => true);
+    settled("a declaration");
+
+    // A module the host watches itself is only asked for when it stays away.
+    assert.deepEqual(host.hear("b.ts"), []);
+    assert.deepEqual(host.advance(999), []);
+    assert.deepEqual(host.advance(1), ["b.ts"]);
+    host.build("b.ts");
+    settled("a leaf");
+    assert.deepEqual(host.hear("a.ts"), ["c.ts"], "its importer runs too");
+    host.build("a.ts", "c.ts");
+    settled("an imported module");
+
+    // The change arrives after the build delivered its reader.
+    host.begin();
+    host.deliver("b.ts");
+    assert.deepEqual(host.hear("types.d.ts"), ["b.ts"]);
+    assert.equal(host.deliver("b.ts"), undefined, "still the older state");
+    assert.deepEqual(host.advance(LONG), []);
+    host.bridge.compiled(() => true);
+    assert.deepEqual(host.advance(50), ["b.ts"]);
+    host.build("b.ts");
+    settled("a change during a build");
+
+    // The compile reads a change that no watcher has reported.
+    project.edit("types.d.ts");
+    host.begin();
+    host.deliver("a.ts");
+    assert.deepEqual(project.moved(), ["b.ts"]);
+    host.deliver("b.ts");
+    host.bridge.compiled(() => true);
+    settled("an unreported change");
+
+    // Only a compile shows whether an unread input is read now.
+    assert.deepEqual(host.hear("loose.d.ts"), ["a.ts"], "one module probes");
+    host.build("a.ts");
+    settled("an unread input");
+
+    // Any change may repair a module that failed.
+    host.begin();
+    host.deliver("b.ts", true);
+    host.bridge.compiled(() => true);
+    settled("a failure");
+    assert.deepEqual(host.hear("a.ts"), ["b.ts", "c.ts"]);
+    host.build(...MODULES);
+    settled("a repair");
+
+    // A module that left the build, and one that left the disk.
+    host.begin();
+    host.bridge.compiled((file) => file !== project.watched.get("c.ts"));
+    assert.deepEqual(host.hear("a.ts"), ["c.ts"], "a cache may still hold it");
+    host.build("a.ts");
+    settled("a module outside the build");
+    host.bridge.changed(project.edit("b.ts"));
+    fs.unlinkSync(project.source("b.ts"));
+    settled("a deleted module");
+    assert.equal(readProjectRecordFile(project.record)?.signal, 1);
+  } finally {
+    await host.bridge.close();
+  }
+}
+
+async function assertProjectSignal(): Promise<void> {
+  const project = createProject();
+  const host = openHost(project, { passes: true });
+  try {
+    const states = host.build(...MODULES);
+    const ask = (name: Module): boolean => host.owes(name, states.get(name));
+    const settle = (name: Module): void => {
+      states.set(name, host.deliver(name));
+    };
+    assert.deepEqual(
+      [...project.watched.values()].filter((file) => fs.existsSync(file)),
+      [project.watched.get("project")],
+      "no file is made that no host watches",
+    );
+    assert.deepEqual(project.moved(), []);
+
+    assert.deepEqual(host.hear("types.d.ts"), ["project"]);
+    assert.deepEqual(MODULES.map(ask), [false, true, false]);
+    assert.deepEqual(host.advance(50), ["project"]);
+    host.begin();
+    settle("b.ts");
+    host.bridge.compiled();
+    assert.deepEqual(MODULES.map(ask), [false, false, false]);
+    assert.deepEqual(host.advance(LONG), []);
+
+    // The host builds for a module of its own, and asks about the importer.
+    assert.deepEqual(host.hear("a.ts"), []);
+    host.begin();
+    assert.equal(ask("c.ts"), true);
+    settle("a.ts");
+    settle("c.ts");
+    host.bridge.compiled();
+    assert.deepEqual(host.advance(LONG), []);
+
+    // A build that has yet to reach the module needs no second one.
+    host.begin();
+    assert.deepEqual(host.hear("types.d.ts"), []);
+    host.compile();
+    settle("b.ts");
+    host.bridge.compiled();
+    assert.deepEqual(host.advance(LONG), []);
+
+    // One that served the module already does.
+    host.begin();
+    assert.equal(ask("b.ts"), false);
+    assert.deepEqual(host.hear("types.d.ts"), ["project"]);
+    host.bridge.compiled();
+    assert.deepEqual(host.advance(50), ["project"]);
+
+    // A failed build is not repeated, and its modules stay refused.
+    host.begin();
+    host.bridge.compiled(undefined, false);
+    assert.deepEqual(host.advance(LONG), []);
+    assert.equal(ask("b.ts"), true);
+
+    // Neither is one that does not hold the module any more.
+    assert.equal(host.bridge.owes(project.record), true);
+    host.begin();
+    host.bridge.compiled();
+    assert.equal(host.bridge.owes(project.record), false);
+    assert.deepEqual(host.advance(LONG), []);
+    assert.equal(ask("b.ts"), true, "it runs when it returns");
+  } finally {
+    await host.bridge.close();
+  }
+}
+
+async function assertPooledWorkers(): Promise<void> {
+  const project = createProject();
+  const workers = [0, 1].map(() =>
+    openHost(project, { modules: true, pooled: true }),
+  );
+  const [one, other] = workers as [
+    ReturnType<typeof openHost>,
+    ReturnType<typeof openHost>,
+  ];
+  try {
+    for (const worker of workers) {
+      worker.begin();
+      worker.deliver("b.ts");
+    }
+    project.moved();
+    assert.deepEqual(one.hear("types.d.ts"), ["b.ts"]);
+    other.bridge.changed(project.source("types.d.ts"));
+    assert.deepEqual(project.moved(), ["b.ts"]);
+    one.begin();
+    one.deliver("b.ts");
+    assert.deepEqual(other.advance(LONG), [], "one delivery answers both");
+    assert.deepEqual(one.hear("types.d.ts"), ["b.ts"]);
+    assert.deepEqual(one.advance(50), ["b.ts"], "an older one does not");
+  } finally {
+    for (const worker of workers) await worker.bridge.close();
+  }
+}
+
+async function assertRestoredSession(): Promise<void> {
+  const project = createProject();
+  const last = openHost(project, { modules: true, passes: true });
+  last.build(...MODULES);
+  await last.bridge.close();
+  const host = openHost(project, { modules: true, passes: true });
+  try {
+    // A build start hands the bridge the record, and no module runs.
+    host.bridge.register(project.record, project.compile().inputs);
+    project.moved();
+    assert.deepEqual(host.hear("types.d.ts"), ["project"]);
+    host.build("a.ts");
+    assert.deepEqual(project.moved(), [], "every module runs already");
+
+    assert.deepEqual(host.hear("types.d.ts"), ["a.ts", "b.ts"]);
+    assert.deepEqual(host.advance(50), ["a.ts"], "another host may hold b");
+    host.build("a.ts");
+    assert.deepEqual(project.moved(), [], "b was told of this change");
+
+    // The signal of a module that no longer exists goes with it.
+    fs.unlinkSync(project.source("c.ts"));
+    const known = new Map<string, string | undefined>();
+    projectSignals.list(project.record, known);
+    assert.deepEqual(
+      new Set(known.values()),
+      new Set([project.source("a.ts"), project.source("b.ts")]),
+    );
+    assert.equal(fs.existsSync(project.watched.get("c.ts")!), false);
+    projectSignals.remove(project.record);
+    assert.deepEqual(fs.readdirSync(path.dirname(project.record)), [
+      path.basename(project.record),
+    ]);
+  } finally {
+    await host.bridge.close();
+  }
+}
+
+/** Without a signal the module depends on the record, as it did before. */
+function assertRefusedSignals(): void {
+  const project = createProject();
+  const signal = project.watched.get("project")!;
+  assert.equal(projectSignals.move(signal), false, "nothing depends on it");
+  fs.mkdirSync(signal);
+  const handed: string[] = [];
+  const refuse = () => assert.fail("no signal exists");
+  assert.equal(
+    registerProjectRecord({
+      addWatchFile: (file) => void handed.push(file),
+      module: {
+        file: project.source("a.ts"),
+        watchModule: refuse,
+        watchProject: refuse,
+      },
+      registration: {
+        failed: false,
+        inputs: () => [],
+        record: project.record,
+      },
+    }),
+    undefined,
+  );
+  assert.deepEqual(handed, [project.record]);
+  assert.throws(() => projectSignals.move(signal), /unsafe project signal/);
+  assert.equal(projectSignals.recordOf(signal), project.record);
+  assert.equal(
+    projectSignals.recordOf(project.watched.get("a.ts")!),
+    undefined,
+    "a module's signal names no record",
+  );
+}
+
+function assertDifferingInputs(): void {
+  const input = (name: string, hash: string): TtscWatchInput => ({
+    evidence: {
+      identity: name,
+      missing: false,
+      state: { codec: "host", hash },
+    },
+    file: path.resolve(name),
+  });
+  const before = [input("kept", "1"), input("moved", "1"), input("gone", "1")];
+  const after = [input("new", "1"), input("moved", "2"), input("kept", "1")];
+  assert.deepEqual(
+    differingWatchInputs(before, after),
+    new Set(["new", "moved", "gone"].map((name) => path.resolve(name))),
+  );
+  assert.deepEqual(differingWatchInputs(before, [...before]), new Set());
+}
