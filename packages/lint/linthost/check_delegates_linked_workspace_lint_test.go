@@ -27,7 +27,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Two manifest names and an injected package establish sibling ownership on one Program. A linked external package keeps its logical workspace and alias witness. A declaration-only import does not start discovery or consult membership. A cycle to the caller's alternate-config package keeps the cycled-back source in the consumer scope.
 // @evidence contracts/testing.md#execution-ownership Each subtest calls the check in process with a supplied package list and reads its own observation file. pnpm's pattern language belongs to test_runtime_workspace_ownership_matches_pnpm_packages, and the real helper to the workspace watch E2E case.
 func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
-  t.Setenv(pluginConfigDirEnv, "")
+  runBesideOthers(t)
   for _, test := range []struct {
     name, directory, manifest string
     alternate, delegate       bool
@@ -110,6 +110,7 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
   }
 
   t.Run("transitive-junction", func(t *testing.T) {
+    t.Parallel()
     root := t.TempDir()
     manifest := "packages: [app, packages/*]\n"
     app := filepath.Join(root, "app")
@@ -166,6 +167,7 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
   })
 
   t.Run("child-linked-from-workspace", func(t *testing.T) {
+    t.Parallel()
     root := t.TempDir()
     dep := filepath.Join(t.TempDir(), "dep")
     depAlias := filepath.Join(root, "packages", "dep")
@@ -215,6 +217,7 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
   })
 
   t.Run("declaration-only", func(t *testing.T) {
+    t.Parallel()
     root := t.TempDir()
     packages, listings := countedPackages()
     manifest := "packages: [app, packages/*]\n"
@@ -251,6 +254,7 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
   })
 
   t.Run("cycle-to-caller", func(t *testing.T) {
+    t.Parallel()
     root := t.TempDir()
     manifest := "packages: [packages/*]\n"
     api := filepath.Join(root, "packages", "api")

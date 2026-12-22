@@ -189,8 +189,8 @@ func TestMain(m *testing.M) {
     fmt.Fprintf(os.Stderr, "contributor bootstrap lifecycle: %v\n", err)
     os.Exit(1)
   }
-  if err := registerRecordedTypeRule(); err != nil {
-    fmt.Fprintf(os.Stderr, "recorded type rule: %v\n", err)
+  if err := registerSharedTestRules(); err != nil {
+    fmt.Fprintf(os.Stderr, "shared test rules: %v\n", err)
     os.Exit(1)
   }
   contributedRules = len(registered.rules) + len(registeredProjectRules)

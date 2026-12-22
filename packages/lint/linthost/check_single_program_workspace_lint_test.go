@@ -12,24 +12,7 @@ import (
   "testing"
 
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
-  publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
-
-type siblingProjectWitnessRule struct {
-  name string
-}
-
-func (r siblingProjectWitnessRule) Name() string { return r.name }
-
-func (r siblingProjectWitnessRule) UsesProjectInputReader() bool { return true }
-
-func (r siblingProjectWitnessRule) Check(ctx *publicrule.ProjectContext) {
-  if ctx == nil || ctx.Checker == nil {
-    ctx.Report("missing standalone checker")
-    return
-  }
-  ctx.Report("sibling-project:" + filepath.Base(ctx.Identity.LogicalProjectRoot))
-}
 
 // TestCheckSingleProgramWorkspaceLint verifies sibling workspace packages are
 // linted in-process on the consumer's single TypeScript-Go Program using only
@@ -49,12 +32,11 @@ func (r siblingProjectWitnessRule) Check(ctx *publicrule.ProjectContext) {
 // @evidence contracts/testing.md#behavioral-verification Drives real residentCheckState, RunCheckWithIO, and LoadedProgramCheckState.CheckLoadedProgram cycles over temporary pnpm workspaces, verifying single-Program telemetry, per-sibling diagnostics, warm whole-sibling reuse, workspace input observations, lazy checker allocation, and missing-contributor fallback.
 // @evidence contracts/testing.md#independent-expectations Authored var, debugger, console.log, await-number, project-rule, unknown-rule, and contributor configs independently fix every expected diagnostic, reuse counter, observation digest, and fallback config path.
 // @evidence contracts/testing.md#distinguishing-cases Contrasts an enabled CommonJS sibling under a NodeNext consumer, a sibling without @ttsc/lint, a sibling with enabled:false overriding package.json, a consumer-only edit vs sibling lint-config edit, a lazy standalone checker under an AST-only consumer, a borrowed Program check, and an uncompiled contributor vs a genuine unknown-rule typo.
-// @evidence contracts/testing.md#execution-ownership Executes in-process native lint host entry points over temporary directories without spawning external ttsc builds or daemons; any temporary registered project rule is cleaned up on subtest completion.
+// @evidence contracts/testing.md#execution-ownership Executes in-process native lint host entry points over temporary directories without spawning external ttsc builds or daemons; TestMain registers the project rule.
 func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
-  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
-  t.Setenv(pluginConfigDirEnv, "")
-
+  runBesideOthers(t)
   t.Run("different-module-and-rules-one-program", func(t *testing.T) {
+    t.Parallel()
     root := realProjectPath(t.TempDir())
     app := filepath.Join(root, "app")
     api := filepath.Join(root, "packages", "api")
@@ -174,21 +156,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
   })
 
   t.Run("lazy-checker-and-borrowed-program", func(t *testing.T) {
-    const ruleName = "test/single-program-sibling-project-witness"
-    if _, exists := registeredProjectRules[ruleName]; exists {
-      t.Fatalf("test project rule %q already registered", ruleName)
-    }
-    adapter, err := inspectProjectContributor(siblingProjectWitnessRule{name: ruleName})
-    if err != nil {
-      t.Fatal(err)
-    }
-    registeredProjectRules[ruleName] = adapter
-    invalidateRuntimeRuleCodes()
-    t.Cleanup(func() {
-      delete(registeredProjectRules, ruleName)
-      invalidateRuntimeRuleCodes()
-    })
-
+    t.Parallel()
     root := realProjectPath(t.TempDir())
     app := filepath.Join(root, "app")
     api := filepath.Join(root, "packages", "api")
@@ -209,7 +177,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
 
     writeFile(t, filepath.Join(api, "package.json"), `{"name":"api"}`)
     writeFile(t, filepath.Join(api, "tsconfig.json"), `{"extends":"../../tsconfig.base.json","files":["src/index.ts"]}`)
-    writeFile(t, filepath.Join(api, "custom-lint.json"), `{"rules":{"`+ruleName+`":"error"}}`)
+    writeFile(t, filepath.Join(api, "custom-lint.json"), `{"rules":{"`+siblingProjectWitnessRuleName+`":"error"}}`)
     writeFile(t, filepath.Join(api, "src", "index.ts"), "export const apiValue = 1;\n")
 
     report := filepath.Join(root, "check.json")
@@ -277,6 +245,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
   })
 
   t.Run("missing-compiled-contributor-falls-back", func(t *testing.T) {
+    t.Parallel()
     root := realProjectPath(t.TempDir())
     app := filepath.Join(root, "app")
     custom := filepath.Join(root, "packages", "custom")

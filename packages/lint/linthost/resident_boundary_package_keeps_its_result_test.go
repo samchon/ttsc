@@ -20,7 +20,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The first check walks both packages; the later edit walks only the consumer.
 // @evidence contracts/testing.md#execution-ownership In-process check over temporary files.
 func TestResidentBoundaryPackageKeepsItsResult(t *testing.T) {
-  t.Setenv(pluginConfigDirEnv, "")
+  runBesideOthers(t)
   root := realProjectPath(t.TempDir())
   app, api := filepath.Join(root, "app"), filepath.Join(root, "packages", "api")
   main := filepath.Join(app, "src", "main.ts")

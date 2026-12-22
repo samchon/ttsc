@@ -42,12 +42,37 @@ func (recordedTypeRule) Check(ctx *publicrule.Context, _ *shimast.Node) {
   })
 }
 
-func registerRecordedTypeRule() error {
+// siblingProjectWitnessRule is a project rule that names each project it runs
+// for, or tells that it got no checker. It holds nothing, so TestMain registers
+// it for every test.
+type siblingProjectWitnessRule struct{}
+
+const siblingProjectWitnessRuleName = "test/single-program-sibling-project-witness"
+
+func (siblingProjectWitnessRule) Name() string { return siblingProjectWitnessRuleName }
+
+func (siblingProjectWitnessRule) UsesProjectInputReader() bool { return true }
+
+func (siblingProjectWitnessRule) Check(ctx *publicrule.ProjectContext) {
+  if ctx.Checker == nil {
+    ctx.Report("missing standalone checker")
+    return
+  }
+  ctx.Report("sibling-project:" + filepath.Base(ctx.Identity.LogicalProjectRoot))
+}
+
+// registerSharedTestRules adds the rules above to the registries.
+func registerSharedTestRules() error {
   meta, err := inspectContributor(recordedTypeRule{})
   if err != nil {
     return err
   }
+  witness, err := inspectProjectContributor(siblingProjectWitnessRule{})
+  if err != nil {
+    return err
+  }
   registered.rules[recordedTypeRuleName] = newContributorAdapter(meta)
+  registeredProjectRules[siblingProjectWitnessRuleName] = witness
   invalidateRuntimeRuleCodes()
   return nil
 }
