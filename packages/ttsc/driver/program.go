@@ -1895,11 +1895,12 @@ func filterDiagnostics(in []*ast.Diagnostic) []*ast.Diagnostic {
 
 // isUnusedOverloadSignatureTypeParameterDiagnostic reports true when the
 // diagnostic is TS6196 ("unused declaration") or TS6205 ("all type parameters
-// are unused") about a function's own type parameters on an overload
-// signature: a declaration without a body that another declaration of the
-// function follows. tsgo checks every declaration of a function, where tsc
-// checks only the last, so these are false positives. The last declaration, a
-// callback type and an `infer` type inside a signature stay reported.
+// are unused") about the type parameters an overload signature declares itself.
+// An overload signature is a function, method, call or construct signature
+// without a body that another declaration of the same symbol follows. tsgo
+// checks every declaration of a symbol, where tsc checks only the last, so
+// these are false positives. The last declaration, a callback type and an
+// `infer` type inside a signature stay reported.
 func isUnusedOverloadSignatureTypeParameterDiagnostic(d *ast.Diagnostic) bool {
   if d == nil || d.File() == nil {
     return false
@@ -1918,7 +1919,16 @@ func isUnusedOverloadSignatureTypeParameterDiagnostic(d *ast.Diagnostic) bool {
       owner = parameter.Parent
     }
   }
-  if owner == nil || owner.Kind != ast.KindFunctionDeclaration || owner.Body() != nil {
+  if owner == nil {
+    return false
+  }
+  switch owner.Kind {
+  case ast.KindFunctionDeclaration, ast.KindMethodDeclaration:
+    if owner.Body() != nil {
+      return false
+    }
+  case ast.KindMethodSignature, ast.KindCallSignature, ast.KindConstructSignature:
+  default:
     return false
   }
   symbol := owner.Symbol()

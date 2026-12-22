@@ -12,9 +12,10 @@ import (
 // withholds unused-declaration findings only on overload signatures.
 //
 // TypeScript-Go checks the type parameters of every declaration of a function,
-// where tsc checks only the last one. The driver removes the findings on the
-// earlier declarations. A filter that takes every signature without a body also
-// hides what both compilers report (samchon/ttsc#2408).
+// method, call or construct signature, where tsc checks only the last one. The
+// driver removes the findings on the earlier signatures. A filter that takes
+// every signature without a body also hides what both compilers report, and one
+// that knows only functions lets the others through (samchon/ttsc#2408).
 //
 //  1. Declare one unused name per line of a source under noUnusedLocals and
 //     noUnusedParameters.
@@ -22,8 +23,8 @@ import (
 //  3. Require a finding on every line with an unused name but the overloads'.
 //
 // @evidence contracts/testing.md#behavioral-verification Program.Diagnostics returns the finding of each marked line and none for an overload line.
-// @evidence contracts/testing.md#independent-expectations tsc's rule, that only the last declaration of a function is checked for its own type parameters, states which lines are marked. An implementation that a namespace merges with keeps TypeScript-Go's finding, since it is no overload.
-// @evidence contracts/testing.md#distinguishing-cases Overloads with one and two unused parameters stay silent; an unused interface, an implementation, a function whose only declaration has no body, the last of two such declarations, a callback type and an infer type inside a signature are reported.
+// @evidence contracts/testing.md#independent-expectations tsc's rule, that only the last declaration of a symbol is checked for its own type parameters and an ambient one never, states which lines are marked. An implementation that a namespace merges with keeps TypeScript-Go's finding, since it is no overload.
+// @evidence contracts/testing.md#distinguishing-cases Overloads of a function, a method, a method signature, a call signature and a construct signature stay silent with one and with two unused parameters; an unused interface, an implementation, the last or only signature of each bodiless kind, a callback type and an infer type inside a signature are reported.
 // @evidence contracts/testing.md#execution-ownership Go test/driver directly loads and diagnoses the temporary Program with ForceNoEmit, without starting a compiler CLI.
 func TestDriverUnusedDeclarationDiagnosticIsNotFiltered(t *testing.T) {
   lines := []struct {
@@ -38,10 +39,23 @@ func TestDriverUnusedDeclarationDiagnosticIsNotFiltered(t *testing.T) {
     {"export function implemented<T>(): void {}", true},
     {"export function merged<T>(): void {}", true},
     {"export namespace merged { export const value = 1; }", false},
-    {"export declare function alone<T>(): void;", true},
-    {"export declare function both<T, U>(): void;", true},
-    {"export declare function last<T>(input: string): void;", false},
-    {"export declare function last<T>(input: number): void;", true},
+    {"export declare function ambient<T>(): void;", false},
+    {"export interface Signatures {", false},
+    {"  method<T>(input: string): void;", false},
+    {"  method<T>(input: number): void;", true},
+    {"  <T>(input: string): void;", false},
+    {"  <T>(input: number): void;", true},
+    {"  new <T, U>(input: string): object;", false},
+    {"  new <T, U>(input: number): object;", true},
+    {"  alone<T, U>(): void;", true},
+    {"}", false},
+    {"export abstract class Methods {", false},
+    {"  method<T>(input: string): void;", false},
+    {"  method<T, U>(input: number): void;", false},
+    {"  method(input: unknown): void { void input; }", false},
+    {"  implemented<T>(): void {}", true},
+    {"  abstract alone<T>(): void;", true},
+    {"}", false},
     {"export function nested(call: <T>() => void): void;", true},
     {"export function nested(call: () => void): void { call(); }", false},
     {"export function infers(value: [] extends (infer U)[] ? 1 : 2): void;", true},
