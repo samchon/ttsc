@@ -247,6 +247,10 @@ type Proxy struct {
   // json.Unmarshal.
   decodeParams func([]byte, any) error
 
+  // savedDocuments holds the last save of each open document by URI, until the
+  // document closes. See rememberSave.
+  savedDocuments map[string]savedDocument
+
   projectRefreshMu                   sync.Mutex
   projectRefreshTimer                *time.Timer
   projectDiagnosticsRefresh          coalescingRefresh
@@ -543,6 +547,7 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
     if env.IsNotification() {
       saved, ok := p.decodeDocumentNotification(env)
       if ok {
+        p.rememberSave(saved.TextDocument.URI)
         p.invalidateResidentPluginsForURIs(saved.TextDocument.URI)
       } else {
         // A save that names no document may be any document.
@@ -588,6 +593,7 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
     if env.IsNotification() {
       if closed, ok := p.decodeDocumentNotification(env); ok {
         p.evictDocumentText(closed.TextDocument.URI)
+        delete(p.savedDocuments, closed.TextDocument.URI)
         p.clearDocumentDiagnostics(closed.TextDocument.URI)
       }
       p.resumePendingProjectDiagnosticRefresh()
@@ -2578,8 +2584,14 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
   }
   // A completion corpus projects the whole Program, so it cannot be invalidated
   // per URI the way the resident daemon's is: any reported change can change it.
-  if len(externalSet) > 0 || watchedChangesMayAffectProgram(params.Changes) {
-    p.refreshPluginCompletionHints()
+  // The refresh of a save already read what the watcher tells of that save.
+  for index, change := range params.Changes {
+    _, external := externalSet[change.URI]
+    if (external || watchedChangesMayAffectProgram(params.Changes[index:index+1])) &&
+      !p.watcherRepeatsSave(change.URI, change.Type) {
+      p.refreshPluginCompletionHints()
+      break
+    }
   }
   if len(externalSet) > 0 {
     p.refreshProjectInputs()
