@@ -29,6 +29,8 @@ import (
 //     compiler that appears in a nearer, once absent place ends it as well.
 //  6. Install another version where each has a folder of its own: the removed
 //     folder of the former one is not waited for, a standing one is.
+//  7. Remove a plugin binary: the session ends when two polls in a row miss it
+//     while the compiler stands, and never for a command without a file.
 //
 // @evidence contracts/testing.md#behavioral-verification The real constructor, currentness check and poll decide over wire values and real entries.
 // @evidence contracts/testing.md#independent-expectations Refusals follow from the documented wire shape, verdicts from the build's own rules for the files it reads.
@@ -345,6 +347,62 @@ func TestPluginSelectionInputsJudgeEveryEntry(t *testing.T) {
       if got := current(); got != step.current {
         t.Fatalf("%s: the selection is current: %t", step.name, got)
       }
+    }
+  })
+
+  t.Run("plugin binary", func(t *testing.T) {
+    directory := t.TempDir()
+    first, second := filepath.Join(directory, "first"), filepath.Join(directory, "second")
+    compiler := filepath.Join(directory, "tsc")
+    remove := func(location string) {
+      t.Helper()
+      if err := os.Remove(location); err != nil {
+        t.Fatal(err)
+      }
+    }
+    write(t, first)
+    write(t, second)
+    write(t, compiler)
+    named := &NativePluginSource{plugins: []NativeLSPPluginEntry{{Binary: "ttsc-plugin"}, {}}}
+    if named.polledPluginSelectionCheck() != nil {
+      t.Fatal("a plugin without a file is polled")
+    }
+    source := &NativePluginSource{plugins: []NativeLSPPluginEntry{{Binary: "ttsc-plugin"}, {Binary: first}, {Binary: second}}}
+    current := source.polledPluginSelectionCheck()
+    if current == nil {
+      t.Fatal("plugin binaries alone are not polled")
+    }
+    for _, step := range []struct {
+      name    string
+      change  func()
+      current bool
+    }{
+      {"standing", func() {}, true},
+      {"still standing", func() {}, true},
+      {"removed", func() { remove(second) }, true},
+      {"put back", func() { write(t, second) }, true},
+      {"removed again", func() { remove(second) }, true},
+      {"still removed", func() {}, false},
+    } {
+      step.change()
+      if got := current(); got != step.current {
+        t.Fatalf("%s: the selection is current: %t", step.name, got)
+      }
+    }
+
+    selection, err := newPluginSelectionInputs(NativePluginSelectionInputs{CompilerFiles: []NativePluginWorkspaceFile{
+      observeWorkspaceFile(t, compiler, "stat", ""),
+    }})
+    if err != nil {
+      t.Fatal(err)
+    }
+    source.selection = selection
+    if current = source.polledPluginSelectionCheck(); !current() || current() {
+      t.Fatal("a removed binary does not end the session beside a standing compiler")
+    }
+    remove(compiler)
+    if current = source.polledPluginSelectionCheck(); !current() || !current() || !current() {
+      t.Fatal("a removed binary ends the session while no compiler is installed")
     }
   })
 }

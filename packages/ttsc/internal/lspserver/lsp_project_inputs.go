@@ -127,15 +127,26 @@ func (s *NativePluginSource) polledPluginSelectionCheck() func() bool {
   s.projectInputsMu.RLock()
   selection := s.selection
   s.projectInputsMu.RUnlock()
+  binaries := s.pluginBinaries()
   if len(selection.rawFiles) == 0 && len(selection.rawDirectories) == 0 &&
-    len(selection.workspaceFiles) == 0 && len(selection.compilerFiles) == 0 {
+    len(selection.workspaceFiles) == 0 && len(selection.compilerFiles) == 0 &&
+    len(binaries) == 0 {
     return nil
   }
   // A mutable SDK can have many witnesses. Check every entry before startup,
   // then rotate through a fixed number per live poll.
   index := 0
   replacement := ""
+  removed := false
   return func() bool {
+    // Only a launcher builds a removed plugin binary again. Two polls in a row
+    // tell a removal from a replacement, and without a compiler the next
+    // session could not start (samchon/ttsc#2875).
+    before := removed
+    removed = anyRemoved(binaries) && selection.compilerStands()
+    if removed && before {
+      return false
+    }
     if !selection.rawSelectionCurrent() {
       return false
     }

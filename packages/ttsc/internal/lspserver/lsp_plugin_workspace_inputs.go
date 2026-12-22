@@ -6,6 +6,7 @@ import (
   "os"
   "path/filepath"
   "runtime"
+  "slices"
   "unicode/utf8"
 )
 
@@ -66,6 +67,36 @@ func (inputs pluginSelectionInputs) compilerReplacement() string {
     replacement += fmt.Sprintf("%s\x00%d\x00%d\x00", file.location, info.Size(), info.ModTime().UnixNano())
   }
   return replacement
+}
+
+// compilerStands reports whether the compiler the session runs is still the
+// installed one.
+func (inputs pluginSelectionInputs) compilerStands() bool {
+  for _, file := range inputs.compilerFiles {
+    if !file.current() {
+      return false
+    }
+  }
+  return true
+}
+
+// pluginBinaries returns the files of the session's plugins, each once. A
+// command that the system looks up by name has no file to watch.
+func (s *NativePluginSource) pluginBinaries() []string {
+  var out []string
+  for _, plugin := range s.plugins {
+    if filepath.IsAbs(plugin.Binary) && !slices.Contains(out, plugin.Binary) {
+      out = append(out, plugin.Binary)
+    }
+  }
+  return out
+}
+
+func anyRemoved(files []string) bool {
+  return slices.ContainsFunc(files, func(file string) bool {
+    _, err := os.Stat(file)
+    return os.IsNotExist(err)
+  })
 }
 
 // installationRemoved reports whether the node_modules directory that held
