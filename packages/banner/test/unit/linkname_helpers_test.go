@@ -38,6 +38,12 @@ func bannerNodePackageManifestFrom(anchor, pkg string) string
 //go:linkname bannerNodePlatformPairFor github.com/samchon/ttsc/packages/banner/driver.nodePlatformPairFor
 func bannerNodePlatformPairFor(goos, goarch string) (string, string)
 
+//go:linkname bannerPlatformCompilerFrom github.com/samchon/ttsc/packages/banner/driver.platformCompilerFrom
+func bannerPlatformCompilerFrom(packageDir, platform, arch string) string
+
+//go:linkname bannerLinkNodeModules github.com/samchon/ttsc/packages/banner/driver.linkNodeModules
+func bannerLinkNodeModules(goos, nodeModules, link string, symlink, junction func(string, string) error) error
+
 //go:linkname bannerNodeConfigLoaderEnv github.com/samchon/ttsc/packages/banner/driver.nodeConfigLoaderEnv
 func bannerNodeConfigLoaderEnv(location string) []string
 

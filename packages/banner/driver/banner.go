@@ -884,6 +884,13 @@ func tsgoBinaryFrom(anchor string) string {
   }
   packageDir := realpathIfPossible(resolveDirLink(filepath.Dir(manifest)))
   platform, arch := nodePlatformPair()
+  return platformCompilerFrom(packageDir, platform, arch)
+}
+
+// platformCompilerFrom returns the compiler executable in the platform package that
+// the TypeScript install at packageDir resolves for one npm platform pair, or ""
+// when the package or its executable is missing.
+func platformCompilerFrom(packageDir, platform, arch string) string {
   platformManifest := nodePackageManifestFrom(
     filepath.Join(packageDir, "package.json"),
     "@typescript/typescript-"+platform+"-"+arch,
@@ -892,7 +899,7 @@ func tsgoBinaryFrom(anchor string) string {
     return ""
   }
   name := "tsc"
-  if runtime.GOOS == "windows" {
+  if platform == "win32" {
     name = "tsc.exe"
   }
   binary := filepath.Join(filepath.Dir(platformManifest), "lib", name)
@@ -1061,13 +1068,19 @@ func linkNearestNodeModules(tempDir, sourceDir string) error {
   if nodeModules == "" {
     return nil
   }
-  link := filepath.Join(tempDir, "node_modules")
-  err := os.Symlink(nodeModules, link)
+  return linkNodeModules(runtime.GOOS, nodeModules, filepath.Join(tempDir, "node_modules"), os.Symlink, createWindowsJunction)
+}
+
+// linkNodeModules makes link name the directory nodeModules. A Windows account may
+// lack the privilege for a symbolic link, so there a junction replaces a refused
+// one. Both ways to link are parameters, because no machine refuses one on demand.
+func linkNodeModules(goos, nodeModules, link string, symlink, junction func(string, string) error) error {
+  err := symlink(nodeModules, link)
   if err == nil {
     return nil
   }
-  if runtime.GOOS == "windows" {
-    jerr := createWindowsJunction(link, nodeModules)
+  if goos == "windows" {
+    jerr := junction(link, nodeModules)
     if jerr == nil {
       return nil
     }

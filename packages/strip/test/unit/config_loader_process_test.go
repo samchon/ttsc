@@ -28,6 +28,7 @@ import (
 //  2. Give both formats every class of answer, and compare the value, the reported inputs and the error.
 //  3. Fail each step of the preparation, and require its reason, no process and no leftover directory.
 //  4. Load through the driver's own edge up to the process, and let that edge refuse an absent program.
+//  5. Refuse the symbolic link and the junction on each platform, and compare the calls and the error.
 //
 // @evidence contracts/testing.md#behavioral-verification The production resolver sends the exact command, stdin program, NODE_PATH, loader directory files and streams, and turns each supplied end of the process into the value with its reported inputs or into the error a user reads. Failing preparations start nothing and leave no directory.
 // @evidence contracts/testing.md#independent-expectations Arguments, the loader module and the stdin program are written out here, with only the embedded sources read from their files. Answers are literal bytes of the loader's protocol, and errors are literal texts.
@@ -283,6 +284,38 @@ func TestConfigLoaderProcess(t *testing.T) {
   absent.Stderr = os.Stderr
   if output, err := run(absent); !errors.Is(err, exec.ErrNotFound) || len(output) != 0 {
     t.Errorf("an absent program: output=%q err=%v", output, err)
+  }
+
+  // An account without the privilege for a symbolic link gets a junction.
+  refused, unlinked := errors.New("privilege not held"), errors.New("no junction")
+  for _, scenario := range []struct {
+    goos              string
+    symlink, junction error
+    calls             []string
+    want              string
+  }{
+    {"windows", nil, unlinked, []string{"symlink modules link"}, ""},
+    {"windows", refused, nil, []string{"symlink modules link", "junction link modules"}, ""},
+    {"windows", refused, unlinked, []string{"symlink modules link", "junction link modules"}, "@ttsc/strip: link config node_modules modules: privilege not held (junction fallback: no junction)"},
+    {"linux", refused, nil, []string{"symlink modules link"}, "@ttsc/strip: link config node_modules modules: privilege not held"},
+  } {
+    calls := []string{}
+    record := func(kind string, answer error) func(string, string) error {
+      return func(first, second string) error {
+        calls = append(calls, kind+" "+first+" "+second)
+        return answer
+      }
+    }
+    message := ""
+    if err := stripLinkNodeModules(scenario.goos, "modules", "link", record("symlink", scenario.symlink), record("junction", scenario.junction)); err != nil {
+      message = err.Error()
+      if !errors.Is(err, refused) {
+        t.Errorf("%s lost the refusal: %v", scenario.goos, err)
+      }
+    }
+    if message != scenario.want || !reflect.DeepEqual(calls, scenario.calls) {
+      t.Errorf("%s: calls %q error %q, want %q and %q", scenario.goos, calls, message, scenario.calls, scenario.want)
+    }
   }
 
   // The loader imports the config relative to its own directory. A specifier

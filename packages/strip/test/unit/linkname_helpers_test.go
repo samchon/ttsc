@@ -97,6 +97,12 @@ func stripNodePackageManifestFrom(anchor, pkg string) string
 //go:linkname stripNodePlatformPairFor github.com/samchon/ttsc/packages/strip/driver.stripNodePlatformPairFor
 func stripNodePlatformPairFor(goos, goarch string) (string, string)
 
+//go:linkname stripPlatformCompilerFrom github.com/samchon/ttsc/packages/strip/driver.stripPlatformCompilerFrom
+func stripPlatformCompilerFrom(packageDir, platform, arch string) string
+
+//go:linkname stripLinkNodeModules github.com/samchon/ttsc/packages/strip/driver.stripLinkNodeModules
+func stripLinkNodeModules(goos, nodeModules, link string, symlink, junction func(string, string) error) error
+
 //go:linkname stripTtsxCommandContext github.com/samchon/ttsc/packages/strip/driver.stripTtsxCommandContext
 func stripTtsxCommandContext(ctx context.Context, anchors []string, args ...string) *exec.Cmd
 
