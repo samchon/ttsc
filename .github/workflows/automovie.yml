@@ -59,10 +59,12 @@ defaults:
     shell: pwsh
 
 concurrency:
-  # Each worker of the campaign has one lane: one run at a time, and a newer
-  # dispatch replaces the waiting one. The label starts with the worker's name.
+  # Each of the four workers of the campaign has one lane: one run at a time, and
+  # a newer dispatch replaces the waiting one. The label starts with the worker's
+  # name; every other label shares a fifth lane. The test suite of the pull
+  # request finds the remaining runners free.
   group: >-
-    ${{ github.workflow }}-${{ (!inputs.experiment || inputs.experiment == 'none') && github.ref || startsWith(inputs.label, 'unit-runner') && 'unit-runner' || startsWith(inputs.label, 'unit-cases') && 'unit-cases' || startsWith(inputs.label, 'watch') && 'watch' || startsWith(inputs.label, 'ttsx') && 'ttsx' || startsWith(inputs.label, 'plugin') && 'plugin' || startsWith(inputs.label, 'locks') && 'locks' || startsWith(inputs.label, 'bundler') && 'bundler' || startsWith(inputs.label, 'driver') && 'driver' || startsWith(inputs.label, 'graph') && 'graph' || startsWith(inputs.label, 'lint') && 'lint' || startsWith(inputs.label, 'format') && 'format' || startsWith(inputs.label, 'utility') && 'utility' || startsWith(inputs.label, 'editor') && 'editor' || startsWith(inputs.label, 'e2e') && 'e2e' || github.run_id }}
+    ${{ github.workflow }}-${{ (!inputs.experiment || inputs.experiment == 'none') && github.ref || startsWith(inputs.label, 'unit-runner') && 'unit-runner' || startsWith(inputs.label, 'lint') && 'lint' || startsWith(inputs.label, 'watch') && 'watch' || startsWith(inputs.label, 'plugin') && 'plugin' || 'unnamed' }}
   cancel-in-progress: ${{ !inputs.experiment || inputs.experiment == 'none' }}
 
 jobs:
