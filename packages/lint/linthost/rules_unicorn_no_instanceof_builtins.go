@@ -5,7 +5,8 @@
 // `Array`, so a cross-realm value fails the check despite being an
 // array; the subclass hazard is subtler — `instanceof` walks the
 // prototype chain, so a `MyError extends Error` still passes
-// `x instanceof Error` and obscures the actual type.
+// `x instanceof Error` and obscures the actual type. No primitive is an
+// instance of its wrapper, so `x instanceof String` is false for a string.
 //
 // AST-only: visit each `BinaryExpression` whose operator token is
 // `instanceof`. The right-hand operand must be a bare identifier whose
@@ -35,6 +36,11 @@ var unicornNoInstanceofBuiltinsNames = map[string]struct{}{
   "RegExp":         {},
   "Promise":        {},
   "Function":       {},
+  "String":         {},
+  "Number":         {},
+  "Boolean":        {},
+  "BigInt":         {},
+  "Symbol":         {},
 }
 
 type unicornNoInstanceofBuiltins struct{}

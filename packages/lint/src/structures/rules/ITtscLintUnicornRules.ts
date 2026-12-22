@@ -337,8 +337,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Reject `instanceof` against recognized bare built-in names such as `Array`,
-   * `Error` and `Map`. The native name policy does not resolve a constructor's
-   * identity or certify cross-realm behavior.
+   * `Error`, `Map` and `String`. The native name policy does not resolve a
+   * constructor's identity or certify cross-realm behavior.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-instanceof-builtins.md
    */
@@ -402,7 +402,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-negated-condition"?: TtscLintRuleSetting;
 
   /**
-   * Reject `!a === b`; require `a !== b` or `!(a === b)`.
+   * Reject `!a === b`; require `a !== b` or `!(a === b)`. `!!a === b` and
+   * `(!a) === b` are accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-negation-in-equality-check.md
    */
@@ -478,7 +479,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Reject defining a property named `then` on objects, modules, or classes —
-   * `await` and Promise resolution accidentally invoke it.
+   * `await` and Promise resolution accidentally invoke it. An assignment,
+   * `Object.defineProperty` and `Object.fromEntries` define it too.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-thenable.md
    */

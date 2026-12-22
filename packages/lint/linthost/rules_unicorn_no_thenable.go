@@ -8,7 +8,10 @@
 // AST-only: dispatch on every property-defining node form (data
 // property, class field, method, shorthand property, getter, setter) and
 // fire when the name is `then`, `"then"` or `["then"]`. A key of a
-// destructuring assignment reads the property and is left alone.
+// destructuring assignment reads the property and is left alone. An assignment
+// to the member, `Object.defineProperty`, `Reflect.defineProperty` and
+// `Object.fromEntries` define it as well, and so does an export of a module,
+// whose namespace `await import()` resolves.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-thenable.md
 package linthost
 
@@ -25,12 +28,93 @@ func (unicornNoThenable) Visits() []shimast.Kind {
     shimast.KindGetAccessor,
     shimast.KindSetAccessor,
     shimast.KindPropertyDeclaration,
+    shimast.KindBinaryExpression,
+    shimast.KindCallExpression,
+    shimast.KindVariableStatement,
+    shimast.KindFunctionDeclaration,
+    shimast.KindClassDeclaration,
+    shimast.KindEnumDeclaration,
+    shimast.KindExportSpecifier,
+    shimast.KindNamespaceExport,
   }
 }
 func (unicornNoThenable) Check(ctx *Context, node *shimast.Node) {
-  if staticPropertyKey(nil, node.Name()) == "then" && !isDestructuringAssignmentTarget(node) {
-    ctx.Report(node, "Don't define a property named `then` — it makes the object accidentally thenable.")
+  switch node.Kind {
+  case shimast.KindBinaryExpression:
+    assignment := node.AsBinaryExpression()
+    if assignment.OperatorToken.Kind != shimast.KindEqualsToken {
+      return
+    }
+    target := stripParens(assignment.Left)
+    if member, ok := referenceMemberParts(target); ok && !member.private && member.staticKey != nil && *member.staticKey == "then" {
+      reportThenable(ctx, target)
+    }
+  case shimast.KindCallExpression:
+    if key := thenKeyOfCall(ctx, node); key != nil {
+      reportThenable(ctx, key)
+    }
+  case shimast.KindVariableStatement:
+    if !hasModifier(node, shimast.KindExportKeyword) {
+      return
+    }
+    list := node.AsVariableStatement().DeclarationList.AsVariableDeclarationList()
+    for _, declaration := range list.Declarations.Nodes {
+      for _, name := range bindingIdentifierNodes(declaration.Name()) {
+        if identifierText(name) == "then" {
+          reportThenable(ctx, name)
+        }
+      }
+    }
+  case shimast.KindFunctionDeclaration, shimast.KindClassDeclaration, shimast.KindEnumDeclaration:
+    if identifierText(node.Name()) == "then" && hasModifier(node, shimast.KindExportKeyword) &&
+      !hasModifier(node, shimast.KindDefaultKeyword) {
+      reportThenable(ctx, node.Name())
+    }
+  case shimast.KindExportSpecifier:
+    if moduleExportNameText(node.Name()) == "then" && !node.AsExportSpecifier().IsTypeOnly &&
+      !node.Parent.Parent.AsExportDeclaration().IsTypeOnly {
+      reportThenable(ctx, node)
+    }
+  case shimast.KindNamespaceExport:
+    if moduleExportNameText(node.Name()) == "then" && !node.Parent.AsExportDeclaration().IsTypeOnly {
+      reportThenable(ctx, node)
+    }
+  default:
+    if staticPropertyKey(nil, node.Name()) == "then" && !isDestructuringAssignmentTarget(node) {
+      reportThenable(ctx, node)
+    }
   }
+}
+
+func reportThenable(ctx *Context, node *shimast.Node) {
+  ctx.Report(node, "Don't define a property named `then` — it makes the object accidentally thenable.")
+}
+
+// thenKeyOfCall returns the argument by which a call of a global function names
+// a property `then` that it defines, or nil.
+func thenKeyOfCall(ctx *Context, node *shimast.Node) *shimast.Node {
+  callee, arguments := node.Expression(), node.Arguments()
+  named := func(key *shimast.Node) bool { return stringLiteralText(stripParens(key)) == "then" }
+  if len(arguments) > 2 && arguments[0].Kind != shimast.KindSpreadElement && named(arguments[1]) &&
+    (readsGlobalMember(ctx, callee, "Object", "defineProperty") || readsGlobalMember(ctx, callee, "Reflect", "defineProperty")) {
+    return arguments[1]
+  }
+  if len(arguments) != 1 || !readsGlobalMember(ctx, callee, "Object", "fromEntries") {
+    return nil
+  }
+  entries := stripParens(arguments[0])
+  if entries.Kind != shimast.KindArrayLiteralExpression {
+    return nil
+  }
+  for _, entry := range entries.AsArrayLiteralExpression().Elements.Nodes {
+    if entry = stripParens(entry); entry.Kind != shimast.KindArrayLiteralExpression {
+      continue
+    }
+    if pair := entry.AsArrayLiteralExpression().Elements.Nodes; len(pair) != 0 && named(pair[0]) {
+      return pair[0]
+    }
+  }
+  return nil
 }
 
 func init() {
