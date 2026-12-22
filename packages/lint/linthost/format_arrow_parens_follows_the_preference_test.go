@@ -58,4 +58,18 @@ func TestFormatArrowParensFollowsThePreference(t *testing.T) {
     {name: "avoid comment before the comma", options: avoid, src: "const a = (x /* c */,) => x;\n"},
     {name: "avoid comment behind the comma", options: avoid, src: "const a = (x, /* c */) => x;\n"},
   })
+
+  // What a comment declares in a JavaScript file is no part of the arrow's text.
+  assertFormatCases(t, map[string]any{"arrowParens": "avoid"}, []formatCase{
+    {
+      name: "optional by a comment", ext: ".js",
+      src:  "/** @param {string} [x] */\nconst a = (x) => x;\n",
+      want: "/** @param {string} [x] */\nconst a = x => x;\n",
+    },
+    {
+      name: "generic by a comment", ext: ".js",
+      src:  "/**\n * @template T\n * @param {T} x\n */\nconst a = (x) => x;\n",
+      want: "/**\n * @template T\n * @param {T} x\n */\nconst a = x => x;\n",
+    },
+  })
 }

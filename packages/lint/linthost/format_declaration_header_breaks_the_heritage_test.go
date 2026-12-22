@@ -146,6 +146,29 @@ func TestFormatDeclarationHeaderBreaksTheHeritage(t *testing.T) {
       want:    "interface D<\n  TKey extends { a: number },\n  TValue extends object,\n> {\n  b: number;\n}\n",
     },
 
+    {
+      name:    "type arguments of an extended base",
+      options: narrow,
+      src:     "class A extends Base<FirstArgument, SecondArgument> {\n  a = 1;\n}\ninterface B extends Base<FirstArgument, SecondArgument> {\n  a: 1;\n}\n",
+      want:    "class A extends Base<\n  FirstArgument,\n  SecondArgument\n> {\n  a = 1;\n}\ninterface B extends Base<\n  FirstArgument,\n  SecondArgument\n> {\n  a: 1;\n}\n",
+    },
+
+    // The breaks keep the indentation of the declaration.
+    {
+      name:    "headers in a namespace",
+      options: narrow,
+      src: "namespace N {\n" +
+        "  class C extends Base implements First, Second, Third, Fourth {\n    a = 1;\n  }\n" +
+        "  class Kafka implements Serializer<any, KafkaRequest | Promise<KafkaRequest>> {\n    a = 1;\n  }\n" +
+        "  interface D<TKey extends string, TValue extends object> {\n    a: number;\n  }\n" +
+        "}\n",
+      want: "namespace N {\n" +
+        "  class C\n    extends Base\n    implements First, Second, Third, Fourth\n  {\n    a = 1;\n  }\n" +
+        "  class Kafka implements Serializer<\n    any,\n    KafkaRequest | Promise<KafkaRequest>\n  > {\n    a = 1;\n  }\n" +
+        "  interface D<\n    TKey extends string,\n    TValue extends object,\n  > {\n    a: number;\n  }\n" +
+        "}\n",
+    },
+
     // The indentation options.
     {
       name:    "four spaces",

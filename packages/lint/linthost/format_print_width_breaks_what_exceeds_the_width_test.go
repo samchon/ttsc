@@ -17,7 +17,7 @@ import "testing"
 //  4. Run the rule alone and require the laid out text, or no finding.
 //
 // @evidence contracts/testing.md#behavioral-verification The rule decides parsed sources and its edits are applied to the text, so every case compares a whole file.
-// @evidence contracts/testing.md#independent-expectations Sources and expectations are authored by hand in Prettier's layout, and the widths are counted on the written lines.
+// @evidence contracts/testing.md#independent-expectations Sources and expectations are authored by hand in Prettier's layout, except that a JSX body takes no parentheses and a block stays beside its case label, as the printers document. The widths are counted on the written lines.
 // @evidence contracts/testing.md#distinguishing-cases Three layouts change at exactly one column: a call with its semicolon, an object and the default width. A rest element takes no trailing comma in a target and a spread in a value does.
 // @evidence contracts/testing.md#execution-ownership Each case parses one source and runs one rule in this process, without a disk, checker or child process.
 func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
@@ -205,8 +205,76 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       src:     "useEffect(() => { doThing(); doMoreStuffHereToOverflowTheWidthForSure(); }, [aaaa, bbbb, cccc]);\n",
       want:    "useEffect(() => {\n  doThing();\n  doMoreStuffHereToOverflowTheWidthForSure();\n}, [aaaa, bbbb, cccc]);\n",
     },
+    {
+      name:    "last arrow with an array body",
+      options: `{"printWidth":25}`,
+      src:     "collect((row) => [row.alpha, row.bravo]);\n",
+      want:    "collect((row) => [\n  row.alpha,\n  row.bravo,\n]);\n",
+    },
+    {
+      name:    "last arrow with a conditional body",
+      options: `{"printWidth":40}`,
+      src:     "const x = items.map((item) => item.ready ? item.alphaValue : item.bravoValue);\n",
+      want:    "const x = items.map((item) =>\n  item.ready\n    ? item.alphaValue\n    : item.bravoValue,\n);\n",
+    },
+    {
+      name:    "last arrow with a jsx body",
+      ext:     ".tsx",
+      options: `{"printWidth":36}`,
+      src: "const a = items.map((item) => <Row alpha={item} />);\n" +
+        "const b = items.map((item) => <b>{item}</b>);\n" +
+        "const c = items.map((item) => <>{item}</>);\n",
+      want: "const a = items.map((item) =>\n  <Row alpha={item} />,\n);\n" +
+        "const b = items.map((item) =>\n  <b>{item}</b>,\n);\n" +
+        "const c = items.map((item) =>\n  <>{item}</>,\n);\n",
+    },
+    {
+      name:    "last arrow without a trailing comma",
+      options: `{"trailingComma":"es5"}`,
+      src:     "run(() => foo(() => { a(); }));\n",
+      want:    "run(() =>\n  foo(() => {\n    a();\n  })\n);\n",
+    },
+    {
+      name: "accessors of an object",
+      src:  "const a = { get b() { return 1; } };\nconst c = { set d(v) { f(v); } };\n",
+      want: "const a = {\n  get b() {\n    return 1;\n  },\n};\nconst c = {\n  set d(v) {\n    f(v);\n  },\n};\n",
+    },
+
+    // A part that keeps its written columns holds the callback behind it.
+    {name: "callback behind a chain over lines", src: "items\n  .filter(a)\n  .map((x) => {\n    f(x);\n  });\n"},
+    {name: "callback behind a new name over lines", src: "new ns\n  .Thing((x) => {\n    f(x);\n  });\n"},
+    {name: "callback with a condition over lines", src: "run(\n  () => {\n    if (\n      ready &&\n      steady\n    ) {\n      go();\n    }\n  },\n);\n"},
+    {name: "callback with a comment between clauses", src: "run(() => { switch (n) { case 1: f(); /* c */ default: g(); } });\n"},
+
+    // The clauses of a switch inside a callback.
+    {
+      name: "blank lines in a switch",
+      src:  "run(() => {\n  switch (n) { case 1: f();\n\n g(); break;\n\n default: h(); }\n});\n",
+      want: "run(() => {\n  switch (n) {\n    case 1:\n      f();\n\n      g();\n      break;\n\n    default:\n      h();\n  }\n});\n",
+    },
+    {
+      name: "block beside a case and a statement behind it",
+      src:  "run(() => {\n  switch (n) { case 1: { f(); } g(); }\n});\n",
+      want: "run(() => {\n  switch (n) {\n    case 1: {\n      f();\n    }\n      g();\n  }\n});\n",
+    },
+    {
+      name: "leading semicolon in a case",
+      src:  "run(() => {\n  switch (n) { case 1: if (a) { f() }\n;[1].forEach(g) }\n})\n",
+      want: "run(() => {\n  switch (n) {\n    case 1:\n      if (a) {\n        f()\n      }\n      ;[1].forEach(g)\n  }\n})\n",
+    },
 
     // Conditionals.
+    {
+      name: "conditional behind a callback",
+      src:  "const x = run(() => { a(); }) ? b : c;\n",
+      want: "const x = run(() => {\n  a();\n})\n  ? b\n  : c;\n",
+    },
+    {
+      name:    "conditional in the first branch with four spaces",
+      options: `{"printWidth":40,"tabWidth":4}`,
+      src:     "const r = aaaaaaaaaa ? bbbbbbbbbb ? cccccccccc : dddddddddd : eeeeeeeeee;\n",
+      want:    "const r = aaaaaaaaaa\n    ? bbbbbbbbbb\n        ? cccccccccc\n        : dddddddddd\n    : eeeeeeeeee;\n",
+    },
     {name: "conditional that fits", options: `{"printWidth":40,"tabWidth":2}`, src: "const x = a ? b : c;\n"},
     {
       name:    "conditional in the last branch",
@@ -273,6 +341,32 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       src:     "function f(callback: (first: number, second: number) => void, last: number) {}\n",
       want:    "function f(\n  callback: (first: number, second: number) => void,\n  last: number\n) {}\n",
     },
+    {
+      name:    "return type past the width",
+      options: `{"printWidth":36}`,
+      src:     "interface A {\n  run(alpha: number): Promise<string>\n}\n",
+      want:    "interface A {\n  run(\n    alpha: number\n  ): Promise<string>\n}\n",
+    },
+    {
+      name:    "semicolon of a signature past the width",
+      options: `{"printWidth":37}`,
+      src:     "interface A {\n  run(alpha: number): Promise<string>;\n}\n",
+      want:    "interface A {\n  run(\n    alpha: number\n  ): Promise<string>;\n}\n",
+    },
+    {name: "signature at the width", options: `{"printWidth":37}`, src: "interface A {\n  run(alpha: number): Promise<string>\n}\n"},
+    {
+      name:    "function type past the width",
+      options: `{"printWidth":42}`,
+      src:     "type F = (alpha: number) => Promise<string>;\n",
+      want:    "type F = (\n  alpha: number\n) => Promise<string>;\n",
+    },
+    {
+      name:    "arrow token past the width",
+      options: `{"printWidth":35}`,
+      src:     "const f = (alpha: number): string => alpha;\n",
+      want:    "const f = (\n  alpha: number\n): string => alpha;\n",
+    },
+    {name: "arrow token at the width", options: `{"printWidth":36}`, src: "const f = (alpha: number): string => alpha;\n"},
     {
       name:    "operators of two kinds",
       options: `{"printWidth":40}`,

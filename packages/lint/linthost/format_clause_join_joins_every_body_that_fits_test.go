@@ -52,6 +52,13 @@ func TestFormatClauseJoinJoinsEveryBodyThatFits(t *testing.T) {
     },
     {name: "template over two lines", options: wide, src: "outer:\n  run(`a\nb`);\n", want: "outer: run(`a\nb`);\n"},
     {
+      name:    "attribute over two lines",
+      ext:     ".tsx",
+      options: wide,
+      src:     "outer:\n    run(<p title=\"a\n      b\" />);\n",
+      want:    "outer: run(<p title=\"a\n      b\" />);\n",
+    },
+    {
       name:    "else above an open if",
       options: wide,
       src:     "if (a) b();\nelse\n  if (c) {\n    d();\n  }\n",

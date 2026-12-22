@@ -50,6 +50,12 @@ func TestFormatQuotePropsFollowTheMode(t *testing.T) {
       want:    "interface A {\n  \"get\"\n  a: 1\n  \"set\"\n  b: 1\n  \"static\"\n  c: 1\n  \"export\"\n  d: 1\n  get: 1\n  set?: 1\n  static(): 1\n}\n",
     },
     {
+      name:    "as-needed name of a modifier before punctuation",
+      options: asNeeded,
+      src:     "interface A { \"get\"; \"set\", \"static\"<T>(): 1; }\ntype B = { \"export\" };\n",
+      want:    "interface A { get; set, static<T>(): 1; }\ntype B = { export };\n",
+    },
+    {
       name:    "as-needed behind a touching modifier",
       options: asNeeded,
       src:     "class C { static\"a\"() {} get\"b\"() { return 1 } }\nconst d = { async\"e\"() {}, *\"f\"() {} };\ninterface G { get\"h\"(): 1 }\n",
@@ -62,6 +68,7 @@ func TestFormatQuotePropsFollowTheMode(t *testing.T) {
     {name: "consistent escape", options: consistent, src: "const value = { f\\u006fo: 1, \"bar-baz\": 2 };\n", want: "const value = { \"foo\": 1, \"bar-baz\": 2 };\n"},
     {name: "consistent braced escape", options: consistent, src: "const value = { \\u{66}oo: 1, \"bar-baz\": 2 };\n", want: "const value = { \"foo\": 1, \"bar-baz\": 2 };\n"},
     {name: "consistent unicode", options: consistent, src: "const value = { α: 1, \"bar-baz\": 2 };\n", want: "const value = { \"α\": 1, \"bar-baz\": 2 };\n"},
+    {name: "consistent members of types and classes", options: consistent, src: "type T = { foo: 1; \"bar-baz\": 2 };\ninterface I { foo: 1; \"bar-baz\": 2 }\nclass C { foo() {} \"bar-baz\"() {} }\n"},
 
     {name: "preserve", options: `{"mode":"preserve"}`, src: "const a = { \"foo\": 1 };\n"},
   }
