@@ -82,7 +82,8 @@ export function runView(
   };
   const reportCloseFailure = (error: Error): void => {
     host.complete(1);
-    host.write("stderr", 
+    host.write(
+      "stderr",
       `@ttsc/graph: could not close the 3D viewer at ${endpoint} (${error.message}).\n`,
     );
   };
@@ -135,7 +136,8 @@ export function runView(
       typeof error.code === "string"
         ? `${error.code}: ${error.message}`
         : error.message;
-    host.write("stderr", 
+    host.write(
+      "stderr",
       `@ttsc/graph: could not serve the 3D viewer at ${endpoint} (${detail}).\n`,
     );
     host.complete(1);
@@ -187,18 +189,21 @@ export function runView(
             state = "ready";
             const counts = result.payload.counts;
             const url = `http://${endpoint}/`;
-            host.write("stderr", 
+            host.write(
+              "stderr",
               `@ttsc/graph: ${counts.nodes.toLocaleString()} nodes / ${counts.links.toLocaleString()} edges` +
                 ` (from ${counts.rawNodes.toLocaleString()} / ${counts.rawEdges.toLocaleString()})\n`,
             );
-            host.write("stderr", 
+            host.write(
+              "stderr",
               `@ttsc/graph: serving the 3D viewer at ${url}\n`,
             );
             host.write("stderr", "@ttsc/graph: press Ctrl+C to stop.\n");
             if (opts.open) openBrowser(url, host);
           });
         } catch (error) {
-          host.write("stderr", 
+          host.write(
+            "stderr",
             `@ttsc/graph: could not prepare the 3D viewer (${String(error)}).\n`,
           );
           host.complete(1);
@@ -219,7 +224,8 @@ function prepareView(
   binary: string,
   host: IGraphHost,
 ) {
-  host.write("stderr", 
+  host.write(
+    "stderr",
     `@ttsc/graph: building the graph for ${opts.cwd} (${opts.tsconfig})...\n`,
   );
   // The same artifacts the dump, the loader, and the resident session ask for.
@@ -291,7 +297,8 @@ function prepareView(
     indexHtml = fs.readFileSync(path.join(host.viewer, "index.html"));
     viewerJs = fs.readFileSync(path.join(host.viewer, "viewer.js"));
   } catch (err) {
-    host.write("stderr", 
+    host.write(
+      "stderr",
       `@ttsc/graph: the bundled viewer is missing (${String(err)}). ` +
         "Reinstall @ttsc/graph.\n",
     );
