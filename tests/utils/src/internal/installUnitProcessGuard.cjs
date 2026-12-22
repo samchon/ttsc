@@ -47,8 +47,11 @@ function places() {
     ...folders,
     ...folders.map((folder) => fs.realpathSync.native(folder)),
   ];
+  // A worker's USERPROFILE is its temporary folder; the account names the home.
+  const home =
+    process.platform === "win32" ? os.userInfo().homedir : os.homedir();
   const found = {
-    guarded: [checkout, os.homedir(), ...spell(shared)],
+    guarded: [checkout, home, ...spell(shared)],
     open: [
       ...spell(temporary),
       // The loaders' store of compiled sources, and the runner's own receipts.

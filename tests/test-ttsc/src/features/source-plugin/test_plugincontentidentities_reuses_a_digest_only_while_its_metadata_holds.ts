@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { systemTempOutsideProject } from "../../../../../packages/ttsc/src/internal/systemTempOutsideProject";
@@ -29,7 +30,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 6. Mint the references of the other devices from temporary directories on a
  *    covered device, on one that refuses, and twice on a new one, with a project
  *    whose own device is covered and one whose is not.
- * 7. Mint the real reference from a private directory every mint reuses.
+ * 7. List the directories a mint considers by itself. The unit worker's environment
+ *    names its own folder alone, so a second drive or `/tmp` never appears.
+ * 8. Mint the real reference from a private directory every mint reuses.
  *
  * @evidence contracts/testing.md#behavioral-verification PluginContentIdentities.open, sourceDirectory, separable and temporaryReference run against a real module directory and a real cache root; the observable result is the returned digest, the record file on disk, the requests for a second reference and the directory its probe leaves.
  * @evidence contracts/testing.md#independent-expectations Direct pluginSourceDigest calls are the oracle for fresh readings and the corrupted literal for a reused record. Authored devices and stamps of the second reference decide which proofs separate.
@@ -289,6 +292,19 @@ export function test_plugincontentidentities_reuses_a_digest_only_while_its_meta
       );
     });
 
+  verify("only directories the environment names are considered", () => {
+    const considered: string[] = [];
+    PluginContentIdentities.temporaryReference(
+      root,
+      new Map([[1n, 1n]]),
+      undefined,
+      (directory) => {
+        considered.push(directory);
+        return 1n;
+      },
+    );
+    assert.deepEqual(considered, [TestProject.physicalPath(os.tmpdir()), root]);
+  });
   verify("a reference comes from one private directory", () => {
     const temporary = systemTempOutsideProject(root);
     const directory = path.join(temporary, probes);

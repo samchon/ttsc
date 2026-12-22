@@ -46,7 +46,13 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
       })),
       size: options.size ?? 1,
       root,
-      environment: { KEPT: "1", TEMP: "outer", Tmp: "outer", tmpdir: "outer" },
+      environment: {
+        KEPT: "1",
+        TEMP: "outer",
+        Tmp: "outer",
+        tmpdir: "outer",
+        UserProfile: "outer",
+      },
       limit: 200,
       notice: 50,
       spawn: ((...request: Request) => {
@@ -173,6 +179,7 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
       TEMP: folder,
       TMP: folder,
       TMPDIR: folder,
+      USERPROFILE: folder,
     });
     assert.equal(path.dirname(folder), root);
     assert.equal(fs.statSync(folder).isDirectory(), true);

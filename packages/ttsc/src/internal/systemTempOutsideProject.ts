@@ -140,6 +140,18 @@ export namespace systemTempOutsideProject {
   }
 
   /**
+   * The temporary directories this process's environment names: its own, and on
+   * Windows the profile's. The other candidates, POSIX `/tmp` and the profile
+   * of the account database, ignore a redirected environment. They are for an
+   * owner that must have a directory, not for one that could do without.
+   */
+  export function environmentTemporaries(): string[] {
+    return process.platform === "win32"
+      ? [os.tmpdir(), path.join(os.homedir(), "AppData", "Local", "Temp")]
+      : [os.tmpdir()];
+  }
+
+  /**
    * Return the project's private directory `node_modules/.cache/ttsc/temp`
    * below the nearest physical installation above the project root, creating
    * missing components, or `undefined` when no installation can hold it.
@@ -376,12 +388,11 @@ function accountHome(): string | undefined {
 }
 
 function* temporaryCandidates(): Generator<string> {
-  yield os.tmpdir();
+  yield* systemTempOutsideProject.environmentTemporaries();
   if (process.platform !== "win32") {
     yield "/tmp";
     return;
   }
-  yield path.join(os.homedir(), "AppData", "Local", "Temp");
   try {
     yield path.join(os.userInfo().homedir, "AppData", "Local", "Temp");
   } catch {

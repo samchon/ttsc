@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
  * @evidence contracts/common.md#clear-and-simple-design The pool owns scheduling, worker lifetime and output capture. Discovery, printing and the verdict belong to TestExecutor, and importing and running a file belong to serveUnitCases.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No case is retried after it was entered, and a worker that ends early fails its case instead of passing as finished.
  * @evidence contracts/common.md#meaningful-documentation The paragraph states why cases need processes, what a worker owns and why the pipe is not an IPC channel.
- * @evidence contracts/portability.md#os-neutral-implementation Node's spawn, descriptors and native paths serve Windows and POSIX alike; TEMP, TMP and TMPDIR cover the readers of both.
+ * @evidence contracts/portability.md#os-neutral-implementation Node's spawn, descriptors and native paths serve Windows and POSIX alike; TEMP, TMP and TMPDIR cover the readers of both, and USERPROFILE those of the Windows profile's own temporary folder.
  * @evidence contracts/performance.md#efficient-algorithms Work is bounded by the case count and at most `size` cases overlap. The package with the most waiting files per worker gets the next free one, so packages finish together.
  * @evidence contracts/performance.md#reuse-equivalent-work One worker loads the product once for all files it runs. Outcomes are never reused.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Every worker is retired and joined before the run resolves, and a worker whose case exceeds its limit is ended. Temporary folders and logs belong to the caller's run root.
@@ -253,7 +253,8 @@ export namespace UnitWorkerPool {
   );
   const ENTRY = fileURLToPath(new URL("./unitWorker.ts", import.meta.url));
   const ARGUMENTS = ["--require", GUARD, "--import", LOADER, ENTRY];
-  const TEMPORARY = ["TEMP", "TMP", "TMPDIR"];
+  /** Names of a temporary folder, and of the Windows profile that holds one. */
+  const TEMPORARY = ["TEMP", "TMP", "TMPDIR", "USERPROFILE"];
 
   /** One worker process, its pipe and the log that holds its output. */
   class Worker {

@@ -37,8 +37,9 @@ import { ttscBuildLabel } from "./ttscBuildLabel";
  * rule settled by #1227 and #1344: every stamp must be strictly older than a
  * reference minted on the same device by this store's own write, so no later
  * write can share a recorded tick. References are minted on the cache root's
- * volume and on the volumes of the system temporary directories, which together
- * hold the project, its plugins and toolchain, and a system-installed runtime.
+ * volume and on the volumes of the temporary directories the environment names,
+ * which usually hold the project, its plugins and toolchain, and a
+ * system-installed runtime together.
  * A record is written only when the signature observed before the content read
  * equals the one observed after it and both are separable. Reuse still assumes
  * the filesystem reports writes in its metadata (identity, size, modification
@@ -807,14 +808,18 @@ export namespace PluginContentIdentities {
   }
 
   /**
-   * Mint one reference on each device that holds a system temporary directory,
-   * and on the project's own, except for the devices in `owned`.
+   * Mint one reference on each device that holds a temporary directory the
+   * environment names, and on the project's own, except for the devices in
+   * `owned`.
    *
    * One temporary directory is not enough. On Windows a project and `TEMP` can
    * lie on one drive while Node and Go are installed on the drive of the
-   * account's own temporary directory (samchon/ttsc#2802). The installation's
-   * private directory is used only when nothing else covers the project's
-   * device, because asking for it creates it (samchon/ttsc#1972).
+   * profile's own temporary directory (samchon/ttsc#2802). A directory the
+   * environment does not name is left alone: a process that redirected its
+   * temporary directory and its profile expects no write outside them, and a
+   * missing reference costs only a content read. The installation's private
+   * directory is used only when nothing else covers the project's device,
+   * because asking for it creates it (samchon/ttsc#1972).
    *
    * A probe lives in one directory reused by every load
    * ({@link privateReferenceDirectory}): creating and removing an entry of the
@@ -824,7 +829,8 @@ export namespace PluginContentIdentities {
    *
    * @param projectRoot Project the temporary directories must lie outside.
    * @param owned Devices that already have a reference.
-   * @param temporaries The system temporary directories to consider.
+   * @param temporaries The temporary directories to consider, by default those
+   *   the environment names.
    * @param deviceOf The device of a directory.
    * @evidence contracts/common.md#principled-implementation The device of each directory decides whether a probe adds anything, and only a private real directory of this user receives one.
    * @evidence contracts/common.md#clear-and-simple-design Directory selection and the probe stay with their owners. This function joins them, once for each uncovered device.
@@ -843,6 +849,7 @@ export namespace PluginContentIdentities {
     }> = systemTempOutsideProject.systemCandidates(
       projectRoot,
       systemTempOutsideProject.invocationRoot(process.cwd()),
+      systemTempOutsideProject.environmentTemporaries(),
     ),
     deviceOf: (directory: string) => bigint = (directory) =>
       fs.statSync(directory, { bigint: true }).dev,

@@ -2,9 +2,9 @@ import { PluginContentIdentities } from "./PluginContentIdentities";
 
 /**
  * Mint the clock references a resident consumer judges a project's file
- * metadata against, by device: one on each device that holds a system temporary
- * directory and, when the project lies on another device, one in the private
- * directory of its installation (samchon/ttsc#1972).
+ * metadata against, by device: one on each device that holds a temporary
+ * directory the environment names and, when the project lies on another device,
+ * one in the private directory of its installation (samchon/ttsc#1972).
  *
  * A stamp strictly older than its device's reference cannot be shared by a
  * later write, so unchanged metadata stands for unchanged content. A device
