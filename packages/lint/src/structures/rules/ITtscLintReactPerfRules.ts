@@ -6,9 +6,10 @@ import type { ITtscLintReactPerfRuleOptions } from "./ITtscLintReactPerfRuleOpti
  *
  * Detects supported allocation-expression forms (arrays, objects, functions,
  * JSX elements) passed as JSX props. The checks inspect syntax, including
- * selected conditional and logical branches; they do not measure renders, prove
- * an identifier resolves to a built-in constructor, or inspect consumers'
- * memoization behavior.
+ * every conditional and logical branch that can become the prop; they do not
+ * measure renders, follow a variable to its initializer, or inspect consumers'
+ * memoization behavior. A constructor name that the file declares itself is not
+ * the built-in one.
  *
  * Diagnostics only fire on `.tsx` source files — JSX heuristics rely on the
  * file extension, so `.ts` files are skipped even when they contain JSX-like
@@ -31,8 +32,8 @@ export interface ITtscLintReactPerfRules {
   "react-perf/jsx-no-new-array-as-prop"?: TtscLintRuleOptionsSetting<ITtscLintReactPerfRuleOptions>;
 
   /**
-   * Reject function expressions, arrows, and directly named `Function(...)` /
-   * `new Function(...)` expressions in a JSX prop.
+   * Reject function expressions, arrows, `handler.bind(...)` calls, and directly
+   * named `Function(...)` / `new Function(...)` expressions in a JSX prop.
    *
    * @reference https://github.com/cvazac/eslint-plugin-react-perf/blob/master/docs/rules/jsx-no-new-function-as-prop.md
    */

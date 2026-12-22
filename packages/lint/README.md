@@ -1077,7 +1077,7 @@ export default {
 - [`functional/no-expression-statements`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-no-expression-statements.ts): rejects expression statements used for side effects.
 - [`functional/no-let`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-no-let.ts): rejects `let` declarations.
 - [`functional/no-loop-statements`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-no-loop-statements.ts): rejects imperative loop statements.
-- [`functional/no-mixed-types`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-no-mixed-types.ts): rejects type/interface declarations that mix member shapes.
+- [`functional/no-mixed-types`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-no-mixed-types.ts): rejects type/interface declarations that mix functions with other members.
 - [`functional/no-promise-reject`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-no-promise-reject.ts): rejects `Promise.reject(...)`.
 - [`functional/no-return-void`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-no-return-void.ts): rejects void returns and void-returning declarations.
 - [`functional/no-this-expressions`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-no-this-expressions.ts): rejects `this` expressions.
@@ -1085,7 +1085,7 @@ export default {
 - [`functional/no-try-statements`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-no-try-statements.ts): rejects `try`/`catch`/`finally` statements.
 - [`functional/prefer-immutable-types`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-prefer-immutable-types.ts): prefers readonly/immutable type annotations.
 - [`functional/prefer-property-signatures`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-prefer-property-signatures.ts): prefers function-property signatures over method signatures.
-- [`functional/prefer-readonly-type`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-prefer-readonly-type.ts): requires readonly array, tuple, and property type syntax.
+- [`functional/prefer-readonly-type`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-prefer-readonly-type.ts): requires readonly arrays, tuples, properties, class fields, index signatures, and mapped types.
 - [`functional/prefer-tacit`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-prefer-tacit.ts): reports simple one-argument forwarding wrappers.
 - [`functional/readonly-type`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-readonly-type.ts): enforces the configured readonly type spelling.
 - [`functional/type-declaration-immutability`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/functional-type-declaration-immutability.ts): requires matching type declarations to expose readonly member shapes.

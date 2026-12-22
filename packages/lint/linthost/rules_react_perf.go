@@ -9,7 +9,7 @@ import (
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
-type reactPerfMatcher func(*shimast.Node) bool
+type reactPerfMatcher func(*Context, *shimast.Node) bool
 
 type reactPerfRule struct {
   optionsRule
@@ -38,9 +38,11 @@ func (r reactPerfRule) Check(ctx *Context, node *shimast.Node) {
   if expr == nil {
     return
   }
-  if matched := reactPerfFindNewValue(expr, r.matcher); matched != nil {
-    ctx.Report(matched, r.message)
-  }
+  reactPerfEachValue(expr, func(value *shimast.Node) {
+    if r.matcher(ctx, value) {
+      ctx.Report(value, r.message)
+    }
+  })
 }
 
 type reactPerfRuleOptions struct {
@@ -48,7 +50,8 @@ type reactPerfRuleOptions struct {
 }
 
 type reactPerfNativeAllowList struct {
-  all   bool
+  all bool
+  // names holds the prop names in lower case.
   names map[string]struct{}
 }
 
@@ -84,7 +87,7 @@ func reactPerfNativeAllowed(ctx *Context, attrNode *shimast.Node, attrName strin
   if attrName == "" || len(allow.names) == 0 {
     return false
   }
-  _, ok := allow.names[attrName]
+  _, ok := allow.names[strings.ToLower(attrName)]
   return ok
 }
 
@@ -119,7 +122,7 @@ func parseReactPerfNativeAllowList(rawPayload json.RawMessage) (reactPerfNativeA
   out := reactPerfNativeAllowList{names: make(map[string]struct{}, len(names))}
   for _, name := range names {
     if name != "" {
-      out.names[name] = struct{}{}
+      out.names[strings.ToLower(name)] = struct{}{}
     }
   }
   return out, nil
@@ -157,121 +160,68 @@ func reactPerfIsIntrinsicAttribute(attrNode *shimast.Node) bool {
   return shimscanner.IsIntrinsicJsxName(identifierText(tag))
 }
 
-func reactPerfFindNewValue(node *shimast.Node, matcher reactPerfMatcher) *shimast.Node {
-  node = reactPerfUnwrapExpression(node)
+// reactPerfEachValue calls visit with every expression whose value node may
+// pass on. The left operand of `&&` is left out: it is passed on only when it
+// is falsy, which no fresh object is.
+func reactPerfEachValue(node *shimast.Node, visit func(*shimast.Node)) {
+  node = unwrapReferenceExpression(node)
   if node == nil {
-    return nil
+    return
   }
-  if matcher(node) {
-    return node
-  }
-
   switch node.Kind {
   case shimast.KindBinaryExpression:
     binary := node.AsBinaryExpression()
-    if binary == nil || binary.OperatorToken == nil {
-      return nil
-    }
     switch binary.OperatorToken.Kind {
     case shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-      if matched := reactPerfFindNewValue(binary.Left, matcher); matched != nil {
-        return matched
-      }
-      return reactPerfFindNewValue(binary.Right, matcher)
+      reactPerfEachValue(binary.Left, visit)
+      reactPerfEachValue(binary.Right, visit)
+    case shimast.KindAmpersandAmpersandToken:
+      reactPerfEachValue(binary.Right, visit)
     }
   case shimast.KindConditionalExpression:
     cond := node.AsConditionalExpression()
-    if cond == nil {
-      return nil
-    }
-    if matched := reactPerfFindNewValue(cond.WhenTrue, matcher); matched != nil {
-      return matched
-    }
-    return reactPerfFindNewValue(cond.WhenFalse, matcher)
-  }
-  return nil
-}
-
-func reactPerfUnwrapExpression(node *shimast.Node) *shimast.Node {
-  for {
-    node = stripParens(node)
-    if node == nil {
-      return nil
-    }
-    switch node.Kind {
-    case shimast.KindAsExpression:
-      expr := node.AsAsExpression()
-      if expr == nil {
-        return node
-      }
-      node = expr.Expression
-    case shimast.KindSatisfiesExpression:
-      expr := node.AsSatisfiesExpression()
-      if expr == nil {
-        return node
-      }
-      node = expr.Expression
-    case shimast.KindNonNullExpression:
-      expr := node.AsNonNullExpression()
-      if expr == nil {
-        return node
-      }
-      node = expr.Expression
-    case shimast.KindTypeAssertionExpression:
-      expr := node.AsTypeAssertion()
-      if expr == nil {
-        return node
-      }
-      node = expr.Expression
-    default:
-      return node
-    }
+    reactPerfEachValue(cond.WhenTrue, visit)
+    reactPerfEachValue(cond.WhenFalse, visit)
+  default:
+    visit(node)
   }
 }
 
-func reactPerfIsNewObjectValue(node *shimast.Node) bool {
-  switch node.Kind {
-  case shimast.KindObjectLiteralExpression:
-    return true
-  case shimast.KindNewExpression:
-    expr := node.AsNewExpression()
-    return expr != nil && identifierText(expr.Expression) == "Object"
-  case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    return call != nil && identifierText(call.Expression) == "Object"
+// reactPerfConstructs reports whether node calls the global constructor name,
+// with or without `new`.
+func reactPerfConstructs(ctx *Context, node *shimast.Node, name string) bool {
+  if node.Kind != shimast.KindNewExpression && node.Kind != shimast.KindCallExpression {
+    return false
   }
-  return false
+  callee := unwrapReferenceExpression(node.Expression())
+  return identifierText(callee) == name && namesGlobal(ctx, callee)
 }
 
-func reactPerfIsNewArrayValue(node *shimast.Node) bool {
-  switch node.Kind {
-  case shimast.KindArrayLiteralExpression:
-    return true
-  case shimast.KindNewExpression:
-    expr := node.AsNewExpression()
-    return expr != nil && identifierText(expr.Expression) == "Array"
-  case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    return call != nil && identifierText(call.Expression) == "Array"
-  }
-  return false
+func reactPerfIsNewObjectValue(ctx *Context, node *shimast.Node) bool {
+  return node.Kind == shimast.KindObjectLiteralExpression || reactPerfConstructs(ctx, node, "Object")
 }
 
-func reactPerfIsNewFunctionValue(node *shimast.Node) bool {
+func reactPerfIsNewArrayValue(ctx *Context, node *shimast.Node) bool {
+  return node.Kind == shimast.KindArrayLiteralExpression || reactPerfConstructs(ctx, node, "Array")
+}
+
+func reactPerfIsNewFunctionValue(ctx *Context, node *shimast.Node) bool {
   switch node.Kind {
   case shimast.KindFunctionExpression, shimast.KindArrowFunction:
     return true
-  case shimast.KindNewExpression:
-    expr := node.AsNewExpression()
-    return expr != nil && identifierText(expr.Expression) == "Function"
   case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    return call != nil && identifierText(call.Expression) == "Function"
+    // `handler.bind(this)` returns a new function on every call.
+    if callee := unwrapReferenceExpression(node.Expression()); callee != nil {
+      member, ok := referenceMemberParts(callee)
+      if ok && !member.private && member.staticKey != nil && *member.staticKey == "bind" {
+        return true
+      }
+    }
   }
-  return false
+  return reactPerfConstructs(ctx, node, "Function")
 }
 
-func reactPerfIsNewJSXValue(node *shimast.Node) bool {
+func reactPerfIsNewJSXValue(_ *Context, node *shimast.Node) bool {
   switch node.Kind {
   case shimast.KindJsxElement, shimast.KindJsxSelfClosingElement, shimast.KindJsxFragment:
     return true
