@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import { ProcessIdentity } from "ttsc/internal/process-identity";
 
 /**
@@ -11,11 +10,13 @@ import { ProcessIdentity } from "ttsc/internal/process-identity";
  * share the volume a record lies on, and a live owner of the other table then
  * reads as an absent process here. The name `<pid>-<table>[-<start>]` therefore
  * holds the owner's {@link ProcessIdentity}, with the process table as a short
- * hash. An earlier version wrote the pid alone, which keeps its meaning.
+ * hash. A Linux without a readable `/proc` cannot name its table, and its host
+ * name stands in, as in ttsc's other records. An earlier version wrote the pid
+ * alone, which keeps its meaning.
  *
  * @evidence contracts/common.md#principled-implementation Only a process of the same table can be asked whether it lives, and its start tells it from a later process with its pid.
  * @evidence contracts/common.md#clear-and-simple-design One namespace writes and judges the names of the compile store, the session directories, the probes and Metro's snapshot lock.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts An owner of another table is never probed, and an unnamed table equals no table.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts An owner of another table is never probed, and a host name standing in for a table never equals a named one.
  * @evidence contracts/common.md#meaningful-documentation The prose states why a pid is not enough, the layout and what an earlier record means.
  * @evidence contracts/portability.md#os-neutral-implementation The name uses digits, lowercase letters and hyphens only, and the identity owns the platform differences.
  * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace groups two operations; each states its own cost.
@@ -28,7 +29,7 @@ export namespace ProcessOwner {
    *
    * @evidence contracts/common.md#principled-implementation The pid, its table and its start come from the one identity all ttsc records use.
    * @evidence contracts/common.md#clear-and-simple-design One name serves every record.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A table without a name is written as such instead of being left out, which would read as an earlier version's record.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A table without a name is written as its host instead of being left out, which would read as an earlier version's record.
    * @evidence contracts/common.md#meaningful-documentation The summary states who shares the name.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The identity owns the platform interfaces.
    * @evidence contracts/performance.md#efficient-algorithms One identity read and one short hash.
@@ -53,7 +54,7 @@ export namespace ProcessOwner {
    */
   export function format(identity: ProcessIdentity.IOwner): string {
     const start = identity.start === undefined ? "" : `-${identity.start}`;
-    return `${identity.pid}-${digest(identity.scope)}${start}`;
+    return `${identity.pid}-${table(identity)}${start}`;
   }
 
   /**
@@ -69,6 +70,7 @@ export namespace ProcessOwner {
    *   goes on. Without it such an owner is never gone; a caller with a sign of
    *   life of its own, such as a heartbeat, leaves it out.
    * @param observe What the system says about an identity of this table.
+   * @param here The process that asks, this one by default.
    * @evidence contracts/common.md#principled-implementation The table decides whether the process can be asked; within it only its proven absence counts.
    * @evidence contracts/common.md#clear-and-simple-design One predicate serves every reclaiming owner.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Age never decides for an owner that can be asked.
@@ -84,17 +86,18 @@ export namespace ProcessOwner {
     observe: (identity: ProcessIdentity.IOwner) => {
       result: "remote" | "present" | "absent" | "unknown";
     } = ProcessIdentity.observe,
+    here: ProcessIdentity.IOwner = ProcessIdentity.of(),
   ): boolean {
     const match = OWNER.exec(owner);
     if (match === null) return false;
-    const [, pid, table, start] = match;
-    const { scope } = ProcessIdentity.of();
-    if (table === undefined || (scope !== undefined && table === digest(scope)))
+    const [, pid, named, start] = match;
+    const { hostname, scope } = here;
+    if (named === undefined || named === table(here))
       return (
         observe({
-          hostname: os.hostname(),
+          hostname,
           pid: Number(pid),
-          ...(table === undefined || scope === undefined ? {} : { scope }),
+          ...(named === undefined || scope === undefined ? {} : { scope }),
           ...(start === undefined ? {} : { start }),
         }).result === "absent"
       );
@@ -115,9 +118,14 @@ const ELSEWHERE_AGE_MS = 24 * 60 * 60 * 1000;
 
 let own: string | undefined;
 
-/** A process table's name, short enough for a file name; zeros for none. */
-function digest(scope: string | undefined): string {
-  return scope === undefined
-    ? "00000000"
-    : crypto.createHash("sha256").update(scope).digest("hex").slice(0, 8);
+/**
+ * The name of an identity's process table, short enough for a file name. No
+ * table is called `host/…`, so a host name never equals a named table.
+ */
+function table(identity: ProcessIdentity.IOwner): string {
+  return crypto
+    .createHash("sha256")
+    .update(identity.scope ?? `host/${identity.hostname.toLowerCase()}`)
+    .digest("hex")
+    .slice(0, 8);
 }

@@ -17,7 +17,8 @@ import { TestProject } from "../../../utils/src/TestProject";
  *
  * 1. Judge owners of this table by each answer the system gives, and require the
  *    recorded pid, table and start to reach the system.
- * 2. Judge owners of another table by the age of what they left, without asking.
+ * 2. Judge owners of another table by the age of what they left, without asking,
+ *    and ask about one of the same host where neither side can name its table.
  * 3. Judge texts that are no owner names.
  * 4. Ask the running system about this process and an id above every limit.
  *
@@ -39,11 +40,11 @@ export function test_process_owner_is_gone_only_where_it_can_be_known(): void {
   const fresh = left("fresh", 23);
   const old = left("old", 25);
 
-  // 1. This table. A system without a named table asks about bare pids alone.
+  // 1. This table.
   const named = ProcessOwner.format({ ...here, pid: 41, start: "8812" });
   for (const [owner, start] of [
     ["41", undefined],
-    ...(here.scope === undefined ? [] : [[named, "8812"] as const]),
+    [named, "8812"],
   ] as const)
     for (const [result, gone] of [
       ["absent", true],
@@ -66,10 +67,17 @@ export function test_process_owner_is_gone_only_where_it_can_be_known(): void {
           `${owner}: ${result}, whatever the age`,
         );
 
-  // 2. Another table, and one without a name.
+  // 2. Another table. A host name stands in for a table without a name, so the
+  // same host is asked about and another one is not.
   const unasked = () => assert.fail("a foreign owner is never asked about");
-  for (const scope of [`${here.scope}/another`, undefined]) {
-    const owner = ProcessOwner.format({ ...here, scope: scope! });
+  const unnamed = { hostname: "box", pid: 41 };
+  const tabled = { ...unnamed, scope: "linux/boot/pid:[1]/" };
+  for (const [owner, asker] of [
+    [{ ...tabled, scope: "linux/boot/pid:[2]/" }, tabled],
+    [tabled, unnamed],
+    [unnamed, tabled],
+    [{ ...unnamed, hostname: "other" }, unnamed],
+  ] as const)
     for (const [file, gone] of [
       [undefined, false],
       [fresh, false],
@@ -77,11 +85,27 @@ export function test_process_owner_is_gone_only_where_it_can_be_known(): void {
       [path.join(directory, "missing"), false],
     ] as const)
       assert.equal(
-        ProcessOwner.gone(owner, file, unasked),
+        ProcessOwner.gone(ProcessOwner.format(owner), file, unasked, asker),
         gone,
-        `${scope}: ${file}`,
+        `${JSON.stringify(owner)} for ${JSON.stringify(asker)}: ${file}`,
       );
-  }
+  for (const [result, gone] of [
+    ["absent", true],
+    ["present", false],
+  ] as const)
+    assert.equal(
+      ProcessOwner.gone(
+        ProcessOwner.format({ ...unnamed, hostname: "BOX" }),
+        old,
+        (identity) => {
+          assert.deepEqual(identity, unnamed);
+          return { result };
+        },
+        unnamed,
+      ),
+      gone,
+      `a host without a named table: ${result}, whatever the age`,
+    );
 
   // 3. No owner names.
   for (const text of ["", "0", "-1", "041", "1.5", "x41", "41-", "41-abc"])
