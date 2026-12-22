@@ -8,6 +8,7 @@
     "evidence": "pnpm --filter \"./packages/*\" --filter \"./tests/*\" -r --no-bail --workspace-concurrency=1 run evidence",
     "test": "pnpm run test:go && pnpm run test:units",
     "test:go": "node config/test-go.mjs",
+    "test:go:programs": "node config/test-go.mjs programs",
     "test:go:race": "node config/test-go-race.mjs",
     "test:units": "node --import ./config/register-unit-loader.mjs config/test-units.mjs",
     "format": "pnpm run gen:flags --skip-website && prettier --write --no-error-on-unmatched-pattern \"**/*.ts\" \"**/*.md\" \"**/*.mdx\" \"!website/**\" && pnpm run format:go",

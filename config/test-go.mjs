@@ -10,42 +10,33 @@ import platformPackage from "../packages/ttsc/build/platform-package.cjs";
 // package discovery, per-package timeouts and the final test verdicts.
 const root = fileURLToPath(new URL("../", import.meta.url));
 // Go builds in the order of this list and starts no package's tests before every
-// package listed earlier is built. The rule engine has the longest tests, and
-// the playground compiles that engine a second time, so both compile first and
-// all other tests run beside the engine's. Listed last, the playground compiled
-// alone for a minute after the last test. The two drivers follow by length. A
-// pattern below adds no package twice, and a missing folder fails the command.
-//
-// The playground ships as one js/wasm program (website/build/compiler.cjs), so a
-// native test stands in for that program on every system alike. Only Linux
-// compiles typia's forty packages for it, which follow every edit of the driver.
-const linux = process.platform === "linux";
-const playground = linux ? ["./website/compiler/..."] : [];
-// `go test` compiles a package with its tests only after the package alone when
-// another listed package imports it, so that one mistake is reported once. Two
-// programs without a test import the rule engine, and so does the playground.
-// Without them the engine compiles once instead of twice in a row, which was
-// half a minute on Windows. Linux compiles them beside the playground, and the
-// compatibility boundaries build the lint host on every system.
-const lint = linux
-  ? ["./packages/lint/..."]
-  : ["internal", "linthost", "rule"].map((name) => `./packages/lint/${name}/...`);
-if (!linux)
-  console.log(
-    "Linux alone runs go test on ./website/compiler/..., ./packages/lint/plugin and ./packages/lint/tools/...",
-  );
+// package listed earlier is built. The rule engine has the longest tests, so it
+// compiles first and all other tests run beside its own. The two drivers follow
+// by length. A pattern below adds no package twice, and a missing folder fails
+// the command.
 const longest = [
   "./packages/lint/linthost",
-  ...playground,
   "./packages/ttsc/test/driver",
   "./packages/ttsc/driver",
 ];
+const lint = ["internal", "linthost", "rule"];
 const firstParty = [
   ...longest,
-  ...lint,
+  ...lint.map((name) => `./packages/lint/${name}/...`),
   ...["banner", "evidence", "paths", "strip", "ttsc", "wasm"].map(
     (name) => `./packages/${name}/...`,
   ),
+];
+// The programs that import the rule engine. `go test` compiles a package with
+// its tests only after the package alone when another listed package imports it,
+// so that one mistake is reported once. Listed above, they compiled the engine
+// twice in a row, and the playground compiled typia's forty packages after every
+// edit of the driver. The website's workflow tests them beside its own build of
+// the playground: node config/test-go.mjs programs
+const programs = [
+  "./website/compiler/...",
+  "./packages/lint/plugin",
+  "./packages/lint/tools/...",
 ];
 // A unit test finds no program by name, so none runs Go, Node or a built host.
 // Go splits -exec itself, without a shell. Forward slashes and quoted words
@@ -58,22 +49,23 @@ const inProcess = [
   .join(" ");
 // The time of every top-level test, known only from Go's event stream.
 const tests = [];
-const populations = [refuseOwnPrograms()];
+const populations = [refuseOwnPrograms(), refuseUnlistedLintTests()];
+const onlyPrograms = process.argv[2] === "programs";
 populations.push(await run([
   "test",
   "-count=1",
   "-exec",
   inProcess,
-  ...firstParty,
+  ...(onlyPrograms ? programs : firstParty),
   // Recursive Go patterns stop at nested module boundaries, including shims.
-  ...["shim/ast", "shim/compiler", "shim/vfs", "tools/gen_facade", "tools/gen_shims", "tools/shim_audit"].map(
+  ...(onlyPrograms ? [] : ["shim/ast", "shim/compiler", "shim/vfs", "tools/gen_facade", "tools/gen_shims", "tools/shim_audit"]).map(
     (name) => `./packages/ttsc/${name}/...`,
   ),
 ]));
 // Modules outside go.work, each with one or two small test binaries. They run
 // together, because most of their time is a link that uses one processor. Every
 // one runs even when another fails.
-populations.push(...await Promise.all([
+if (!onlyPrograms) populations.push(...await Promise.all([
   ["packages/ttsc/test/go-transformer", "./..."],
   ["packages/ttsc/test/fixtures/process-observer", "./..."],
   // Its compile-probe folder builds only inside a host.
@@ -114,6 +106,26 @@ function refuseOwnPrograms() {
     status === 0
       ? `A unit test must not start a process:\n${stdout}`
       : `The search for programs in Go tests failed: ${stderr}`,
+  );
+  return 1;
+}
+
+// The lint folders are named one by one, so a test in another folder would run
+// nowhere without a word.
+function refuseUnlistedLintTests() {
+  const { status, stdout, stderr } = spawnSync(
+    "git",
+    [
+      "ls-files", "--", "packages/lint/*_test.go",
+      ...lint.map((name) => `:(exclude)packages/lint/${name}/`),
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  if (status === 0 && stdout === "") return 0;
+  console.error(
+    status === 0
+      ? `config/test-go.mjs lists no folder of these tests:\n${stdout}`
+      : `The search for unlisted Go tests failed: ${stderr}`,
   );
   return 1;
 }
