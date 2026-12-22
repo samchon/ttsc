@@ -44,11 +44,6 @@ func (unicornPreferSimpleConditionFirst) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 
-// The checker is used only to distinguish the global Boolean conversion
-// function from a same-named local binding. All other classification is AST
-// structural.
-func (unicornPreferSimpleConditionFirst) NeedsTypeChecker() bool { return true }
-
 func (unicornPreferSimpleConditionFirst) Check(ctx *Context, root *shimast.Node) {
   if ctx == nil || ctx.File == nil || root == nil {
     return
@@ -355,50 +350,12 @@ func unicornPreferSimpleConditionFirstIsGlobalBooleanCall(
   call *shimast.CallExpression,
   argument *shimast.Node,
 ) bool {
-  if ctx == nil || ctx.Checker == nil || ctx.File == nil || call == nil ||
-    call.QuestionDotToken != nil || call.Arguments == nil || len(call.Arguments.Nodes) != 1 ||
-    call.Arguments.Nodes[0] != argument || argument.Kind == shimast.KindSpreadElement {
-    return false
-  }
   // ESTree erases grouping parentheses around a callee, but retains
   // TypeScript assertion wrappers. Only the former may be transparent here:
   // `(Boolean)(value)` is the global conversion, while
   // `(Boolean as Converter)(value)` is not the canonical call shape.
-  callee := stripParens(call.Expression)
-  if identifierText(callee) != "Boolean" {
-    return false
-  }
-  resolved := ctx.Checker.GetSymbolAtLocation(callee)
-  global := ctx.Checker.GetGlobalSymbol("Boolean", shimast.SymbolFlagsValue, nil)
-  if resolved == nil || global == nil {
-    return false
-  }
-  resolved = ctx.Checker.GetMergedSymbol(resolved)
-  global = ctx.Checker.GetMergedSymbol(global)
-  if resolved != global {
-    return false
-  }
-  for _, declaration := range shimast.SymbolDeclarationsOf(resolved) {
-    if declaration != nil && shimast.GetSourceFileOfNode(declaration) == ctx.File &&
-      unicornPreferSimpleConditionFirstDeclarationIntroducesValue(declaration) {
-      return false
-    }
-  }
-  return true
-}
-
-func unicornPreferSimpleConditionFirstDeclarationIntroducesValue(declaration *shimast.Node) bool {
-  switch declaration.Kind {
-  case shimast.KindVariableDeclaration,
-    shimast.KindBindingElement,
-    shimast.KindFunctionDeclaration,
-    shimast.KindClassDeclaration,
-    shimast.KindEnumDeclaration,
-    shimast.KindModuleDeclaration,
-    shimast.KindImportEqualsDeclaration:
-    return true
-  }
-  return false
+  return call.QuestionDotToken == nil && call.Arguments != nil && len(call.Arguments.Nodes) == 1 &&
+    call.Arguments.Nodes[0] == argument && readsBareGlobal(ctx, call.Expression, "Boolean")
 }
 
 func unicornPreferSimpleConditionFirstHasSameOperatorParent(node *shimast.Node, operator shimast.Kind) bool {

@@ -13,10 +13,10 @@
 //     Literal, so it is excluded), and
 //   - a global operand is skipped unless `checkGlobalVariables` is enabled,
 //     because rewriting `typeof window === "undefined"` to `window ===
-//     undefined` throws a ReferenceError when the global is undeclared. A
-//     global is an identifier that resolves to no local binding, which the
-//     checker answers; every other operand (member access, call, `this`,
-//     literal) is never a global identifier and stays checked.
+//     undefined` throws a ReferenceError when the global is undeclared. A name
+//     that an ambient declaration only says to exist can be absent as well.
+//     Every other operand (member access, call, `this`, literal) is never a
+//     global identifier and stays checked.
 //
 // The autofix removes the `typeof` keyword, upgrades `==` / `!=` to their
 // strict form, and replaces the `"undefined"` literal with the `undefined`
@@ -53,11 +53,6 @@ func (unicornNoTypeofUndefined) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindBinaryExpression}
 }
 
-// The global guard is scope analysis, not syntax: resolving the operand to its
-// binding is what separates a shadowing `let window` (checked) from the
-// ambient `window` global (skipped by default).
-func (unicornNoTypeofUndefined) NeedsTypeChecker() bool { return true }
-
 var unicornNoTypeofUndefinedOptionsCache = newRuleOptionsCache(decodeUnicornNoTypeofUndefinedOptions)
 
 func (unicornNoTypeofUndefined) ValidateOptions(raw json.RawMessage) error {
@@ -66,7 +61,7 @@ func (unicornNoTypeofUndefined) ValidateOptions(raw json.RawMessage) error {
 }
 
 func (unicornNoTypeofUndefined) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || ctx.Checker == nil || node == nil {
+  if ctx == nil || ctx.File == nil || node == nil {
     return
   }
   options, err := unicornNoTypeofUndefinedOptionsCache.getForContext(ctx)
@@ -105,8 +100,9 @@ func (unicornNoTypeofUndefined) Check(ctx *Context, node *shimast.Node) {
   }
   // Parentheses are elided in ESTree, so `typeof (foo)` reads through to `foo`
   // for the global-identifier test.
+  // Any other operand, such as a member or a call, stays checked.
   operand := stripParens(typeofExpr.Expression)
-  isGlobal := unicornNoTypeofUndefinedIsGlobal(ctx, operand)
+  isGlobal := operand.Kind == shimast.KindIdentifier && namesGlobal(ctx, operand)
   if isGlobal && !options.checkGlobalVariables {
     return
   }
@@ -171,30 +167,6 @@ func decodeUnicornNoTypeofUndefinedOptions(raw json.RawMessage) (unicornNoTypeof
     }
   }
   return options, nil
-}
-
-// unicornNoTypeofUndefinedIsGlobal ports upstream's `isGlobalIdentifier`: an
-// identifier that resolves to no local binding — either unresolved (an implicit
-// global) or declared only outside this file (a lib/ambient global). Any other
-// operand shape (member access, call, `this`, a literal) is never a global
-// identifier and returns false so it stays checked.
-func unicornNoTypeofUndefinedIsGlobal(ctx *Context, operand *shimast.Node) bool {
-  if operand == nil || operand.Kind != shimast.KindIdentifier {
-    return false
-  }
-  symbol := ctx.Checker.GetSymbolAtLocation(operand)
-  if symbol == nil {
-    return true
-  }
-  for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    if declaration == nil {
-      continue
-    }
-    if shimast.GetSourceFileOfNode(declaration) == ctx.File {
-      return false
-    }
-  }
-  return true
 }
 
 // unicornNoTypeofUndefinedFix builds the upstream autofix edits and reports

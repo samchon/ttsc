@@ -16,8 +16,7 @@ import (
 // https://eslint.org/docs/latest/rules/no-extra-boolean-cast
 type noExtraBooleanCast struct{}
 
-func (noExtraBooleanCast) Name() string           { return "no-extra-boolean-cast" }
-func (noExtraBooleanCast) NeedsTypeChecker() bool { return true }
+func (noExtraBooleanCast) Name() string { return "no-extra-boolean-cast" }
 func (noExtraBooleanCast) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression, shimast.KindPrefixUnaryExpression}
 }
@@ -28,7 +27,7 @@ func (noExtraBooleanCast) Check(ctx *Context, node *shimast.Node) {
     if call == nil {
       return
     }
-    if !isGlobalBooleanConverter(ctx, call.Expression) {
+    if !readsBareGlobal(ctx, call.Expression, "Boolean") {
       return
     }
     if call.QuestionDotToken != nil {
@@ -71,45 +70,6 @@ func (noExtraBooleanCast) Check(ctx *Context, node *shimast.Node) {
     message := "Redundant double negation."
     reportBooleanCastFix(ctx, node, inner.Operand, message)
   }
-}
-
-// isGlobalBooleanConverter distinguishes the built-in truthiness conversion
-// from lexical converters with the same name. Script-level runtime declarations
-// can merge into the global table, so they must be refused even when the symbols
-// compare equal. Type-only declarations do not replace the global value.
-func isGlobalBooleanConverter(ctx *Context, callee *shimast.Node) bool {
-  if ctx == nil || ctx.Checker == nil || identifierText(callee) != "Boolean" {
-    return false
-  }
-  // Binding retains this file's own runtime declaration even when a duplicate
-  // global declaration is omitted from the checker's merged global symbol.
-  if ctx.File != nil {
-    if local := ctx.File.AsNode().Locals().Get("Boolean"); local != nil && shimast.SymbolFlagsOf(local)&shimast.SymbolFlagsValue != 0 {
-      return false
-    }
-  }
-  resolved := ctx.Checker.GetSymbolAtLocation(callee)
-  global := ctx.Checker.GetGlobalSymbol("Boolean", shimast.SymbolFlagsValue, nil)
-  if resolved == nil || global == nil ||
-    ctx.Checker.GetMergedSymbol(resolved) != ctx.Checker.GetMergedSymbol(global) {
-    return false
-  }
-  for _, declaration := range shimast.SymbolDeclarationsOf(ctx.Checker.GetMergedSymbol(resolved)) {
-    if declaration == nil {
-      continue
-    }
-    file := shimast.GetSourceFileOfNode(declaration)
-    if file != nil && !file.IsDeclarationFile {
-      switch declaration.Kind {
-      case shimast.KindVariableDeclaration, shimast.KindBindingElement,
-        shimast.KindFunctionDeclaration, shimast.KindClassDeclaration,
-        shimast.KindEnumDeclaration, shimast.KindModuleDeclaration,
-        shimast.KindImportEqualsDeclaration:
-        return false
-      }
-    }
-  }
-  return true
 }
 
 // reportBooleanCastFix reports a redundant boolean cast covering `node` and,
@@ -258,8 +218,8 @@ func isBooleanCallArgument(ctx *Context, node *shimast.Node) bool {
   default:
     return false
   }
-  return isGlobalBooleanConverter(ctx, callee) && arguments != nil &&
-    len(arguments.Nodes) > 0 && arguments.Nodes[0] == outer
+  return arguments != nil && len(arguments.Nodes) > 0 && arguments.Nodes[0] == outer &&
+    readsBareGlobal(ctx, callee, "Boolean")
 }
 
 // skipParents walks up through any wrapping ParenthesizedExpression nodes and

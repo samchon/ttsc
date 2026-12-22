@@ -327,7 +327,7 @@ func (preferNumericLiterals) Check(ctx *Context, node *shimast.Node) {
   }
   switch numericLiteralText(radix) {
   case "2", "8", "16":
-    if readsGlobal(ctx, call.Expression, "parseInt") != "" || readsGlobalMember(ctx, call.Expression, "Number", "parseInt") {
+    if readsParseInt(ctx, call.Expression) {
       ctx.Report(node, "Use a numeric literal (`0b…` / `0o…` / `0x…`) instead of `parseInt(\""+stringLiteralText(first)+"\", "+numericLiteralText(radix)+")`.")
     }
   }

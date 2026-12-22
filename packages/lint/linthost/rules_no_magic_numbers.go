@@ -52,7 +52,7 @@ func (noMagicNumbers) Check(ctx *Context, node *shimast.Node) {
     return
   }
   surface := signedNumber(node)
-  if numberHasName(surface) {
+  if numberHasName(ctx, surface) {
     return
   }
   if isNegativeNumber(surface) {
@@ -94,7 +94,7 @@ func isNegativeNumber(number *shimast.Node) bool {
 // behind parentheses and assertions such as `as const`. `let` and `var` are
 // deliberately excluded: such a binding can be reassigned, so the number is
 // still magic in the position it was written.
-func numberHasName(number *shimast.Node) bool {
+func numberHasName(ctx *Context, number *shimast.Node) bool {
   value, parent := number, number.Parent
 climb:
   for ; parent != nil; value, parent = parent, parent.Parent {
@@ -130,7 +130,7 @@ climb:
   case shimast.KindCallExpression:
     call := parent.AsCallExpression()
     return call.Arguments != nil && len(call.Arguments.Nodes) > 1 && call.Arguments.Nodes[1] == value &&
-      globalFunctionName(call.Expression, "Number") == "parseInt"
+      readsParseInt(ctx, call.Expression)
   }
   return false
 }

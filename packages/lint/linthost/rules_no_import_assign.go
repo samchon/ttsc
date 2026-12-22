@@ -258,9 +258,8 @@ func isNoImportAssignMutationFunction(ctx *Context, callee *shimast.Node) bool {
   if object == nil || object.Kind != shimast.KindIdentifier {
     return false
   }
-  objectName := identifierText(object)
   allowed := false
-  switch objectName {
+  switch identifierText(object) {
   case "Object":
     switch *member.staticKey {
     case "assign", "defineProperty", "defineProperties", "freeze", "setPrototypeOf":
@@ -272,16 +271,7 @@ func isNoImportAssignMutationFunction(ctx *Context, callee *shimast.Node) bool {
       allowed = true
     }
   }
-  if !allowed {
-    return false
-  }
-
-  resolved := noImportAssignValueSymbol(ctx, object)
-  global := ctx.Checker.GetGlobalSymbol(objectName, shimast.SymbolFlagsValue, nil)
-  if global != nil {
-    global = ctx.Checker.GetMergedSymbol(global)
-  }
-  return resolved != nil && resolved == global
+  return allowed && namesGlobal(ctx, object)
 }
 
 func noImportAssignDirectNamespaceName(

@@ -22,7 +22,7 @@ func (radix) Check(ctx *Context, node *shimast.Node) {
   if call == nil {
     return
   }
-  if readsGlobal(ctx, call.Expression, "parseInt") == "" && !readsGlobalMember(ctx, call.Expression, "Number", "parseInt") {
+  if !readsParseInt(ctx, call.Expression) {
     return
   }
   args := 0

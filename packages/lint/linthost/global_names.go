@@ -1,0 +1,121 @@
+// This file decides for every rule whether a name stands for a global value.
+//
+// The answer comes from the scopes of the file alone, so a rule needs no type
+// checker for it. A name that the file declares or imports as a value is not the
+// global. One that an ambient declaration only says to exist is. A type of the
+// same name decides nothing here: scopeShadowsGlobalType answers for types.
+package linthost
+
+import (
+  "slices"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
+
+// isGlobalObject reports whether node reads the global object: by one of names,
+// through a member such as `window.window`, or as `this` at the top of a script.
+func isGlobalObject(ctx *Context, node *shimast.Node, names ...string) bool {
+  node = stripParens(node)
+  if node == nil {
+    return false
+  }
+  if node.Kind == shimast.KindThisKeyword {
+    return ctx.File.ExternalModuleIndicator == nil && !hasThisBindingAncestor(node)
+  }
+  if member, ok := referenceMemberParts(node); ok {
+    return member.staticKey != nil && !member.private && slices.Contains(names, *member.staticKey) &&
+      isGlobalObject(ctx, member.object, *member.staticKey)
+  }
+  return slices.Contains(names, identifierText(node)) && namesGlobal(ctx, node)
+}
+
+// namesGlobal reports whether the identifier reads a global: the file declares
+// nothing for it, or only says by an ambient declaration that it exists.
+func namesGlobal(ctx *Context, identifier *shimast.Node) bool {
+  return meansGlobalAt(ctx, identifier, identifierText(identifier))
+}
+
+// meansGlobalAt reports whether name would read a global where node stands.
+func meansGlobalAt(ctx *Context, node *shimast.Node, name string) bool {
+  binding := lexicalScopesOf(ctx, node).bindingNamed(node, name)
+  return binding == nil || isAmbientDeclaration(binding.declaration)
+}
+
+// globalNameIn returns the name in names by which node reads a global, or "".
+func globalNameIn(ctx *Context, node *shimast.Node, names map[string]struct{}) string {
+  node = stripParens(node)
+  name := identifierText(node)
+  if _, ok := names[name]; !ok || !namesGlobal(ctx, node) {
+    return ""
+  }
+  return name
+}
+
+// readsBareGlobal reports whether node reads the global called name by that name
+// alone, for the rules that leave `globalThis.name` out.
+func readsBareGlobal(ctx *Context, node *shimast.Node, name string) bool {
+  node = stripParens(node)
+  return identifierText(node) == name && namesGlobal(ctx, node)
+}
+
+// readsGlobal returns the name in names of the global that node reads, bare or
+// as a member of the global object, or "". The scopes of the file are asked only
+// for a matching name.
+func readsGlobal(ctx *Context, node *shimast.Node, names ...string) string {
+  node = stripParens(node)
+  if node == nil {
+    return ""
+  }
+  if member, ok := referenceMemberParts(node); ok {
+    if member.staticKey != nil && !member.private && slices.Contains(names, *member.staticKey) &&
+      isGlobalObject(ctx, member.object, "window", "globalThis", "global", "self") {
+      return *member.staticKey
+    }
+    return ""
+  }
+  if name := identifierText(node); slices.Contains(names, name) && namesGlobal(ctx, node) {
+    return name
+  }
+  return ""
+}
+
+// readsGlobalMember reports whether node reads member of the global named
+// object, as `Math.pow` and `Math["pow"]` do.
+func readsGlobalMember(ctx *Context, node *shimast.Node, object, member string) bool {
+  node = stripParens(node)
+  if node == nil {
+    return false
+  }
+  parts, ok := referenceMemberParts(node)
+  return ok && parts.staticKey != nil && !parts.private && *parts.staticKey == member &&
+    readsGlobal(ctx, parts.object, object) != ""
+}
+
+// globalMemberName returns the name of the member that node reads from the
+// global named object, or "" when node is another expression.
+func globalMemberName(ctx *Context, node *shimast.Node, object string) string {
+  node = stripParens(node)
+  if node == nil {
+    return ""
+  }
+  parts, ok := referenceMemberParts(node)
+  if !ok || parts.staticKey == nil || parts.private || readsGlobal(ctx, parts.object, object) == "" {
+    return ""
+  }
+  return *parts.staticKey
+}
+
+// readsParseInt reports whether node reads `parseInt` or `Number.parseInt`.
+func readsParseInt(ctx *Context, node *shimast.Node) bool {
+  return readsGlobal(ctx, node, "parseInt") != "" || readsGlobalMember(ctx, node, "Number", "parseInt")
+}
+
+// isAmbientDeclaration reports whether node only states that something exists.
+func isAmbientDeclaration(node *shimast.Node) bool {
+  for ; node != nil; node = node.Parent {
+    if node.Flags&shimast.NodeFlagsAmbient != 0 || node.ModifierFlags()&shimast.ModifierFlagsAmbient != 0 {
+      return true
+    }
+  }
+  return false
+}

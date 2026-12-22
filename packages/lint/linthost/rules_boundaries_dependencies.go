@@ -134,7 +134,8 @@ func (boundariesDependencies) Check(ctx *Context, node *shimast.Node) {
   }
 
   for _, dependency := range collectBoundaryPolicyDependenciesCached(ctx, node) {
-    if boundaryDependenciesShadowedRequire(ctx, dependency) {
+    // A `require` of the file's own loads what that function decides.
+    if dependency.nodeKind == "RequireCall" && !namesGlobal(ctx, dependency.node.Parent.Expression()) {
       continue
     }
     description := describeBoundaryDependency(ctx, decoded, source, dependency)
@@ -723,27 +724,6 @@ func boundaryDependenciesOrigin(specifier string) string {
     return "core"
   }
   return "external"
-}
-
-func boundaryDependenciesShadowedRequire(ctx *Context, dependency boundaryDependency) bool {
-  if ctx == nil || ctx.Checker == nil || dependency.nodeKind != "RequireCall" || dependency.node == nil || dependency.node.Parent == nil {
-    return false
-  }
-  call := dependency.node.Parent.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return false
-  }
-  symbol := ctx.Checker.GetSymbolAtLocation(call.Expression)
-  if symbol == nil {
-    return false
-  }
-  for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    source := sourceFileForBoundaryDeclaration(declaration)
-    if source != nil && boundaryDependenciesProjectLocalPath(ctx.CurrentDirectory, string(source.FileName())) {
-      return true
-    }
-  }
-  return false
 }
 
 func evaluateBoundaryDependencies(

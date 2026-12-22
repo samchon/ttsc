@@ -342,7 +342,7 @@ func (functionalImmutableData) Check(ctx *Context, node *shimast.Node) {
       return
     }
     method := identifierText(access.Name())
-    if functionalGlobalMember(ctx, call.Expression, "Object") != "" {
+    if globalMemberName(ctx, call.Expression, "Object") != "" {
       if target := functionalObjectMutationTarget(node, method); target != nil {
         if functionalShouldIgnore(ctx, opts.functionalPatternOptions, node, functionalIdentifierTexts(target)...) {
           return
@@ -754,19 +754,6 @@ func functionalObjectMutationTarget(call *shimast.Node, method string) *shimast.
   return target
 }
 
-// functionalGlobalMember returns the name of the member that node reads from
-// the global object, or "" when node is another expression.
-func functionalGlobalMember(ctx *Context, node *shimast.Node, object string) string {
-  if node == nil || node.Kind != shimast.KindPropertyAccessExpression {
-    return ""
-  }
-  owner := stripParens(node.Expression())
-  if identifierText(owner) != object || !namesGlobal(ctx, owner) {
-    return ""
-  }
-  return identifierText(node.AsPropertyAccessExpression().Name())
-}
-
 // functionalCreatesValue reports whether node is an array, map, set or other
 // object that comes into being right there. Nothing else can hold it yet, so a
 // method that changes it changes no existing value.
@@ -786,11 +773,11 @@ func functionalCreatesValue(ctx *Context, node *shimast.Node) bool {
   if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
     return false
   }
-  switch functionalGlobalMember(ctx, callee, "Array") {
+  switch globalMemberName(ctx, callee, "Array") {
   case "from", "of":
     return true
   }
-  switch functionalGlobalMember(ctx, callee, "Object") {
+  switch globalMemberName(ctx, callee, "Object") {
   case "create", "entries", "fromEntries", "getOwnPropertyDescriptors", "getOwnPropertyNames",
     "getOwnPropertySymbols", "groupBy", "keys", "values":
     return true

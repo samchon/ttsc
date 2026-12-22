@@ -40,7 +40,7 @@ func (tsNoMagicNumbers) Check(ctx *Context, node *shimast.Node) {
   // constant the rule is asking for; flagging the `200` would push authors to
   // double-wrap it. The core rule exempts the same places, properties
   // among them.
-  if numberHasName(surface) {
+  if numberHasName(ctx, surface) {
     return
   }
   // Whitelisted unit values: -1 / 0 / 1 carry intrinsic meaning (not
