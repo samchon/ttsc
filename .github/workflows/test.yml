@@ -110,6 +110,11 @@ jobs:
             ${{ runner.temp }}/test-unit-transfers.json
           if-no-files-found: error
           retention-days: 7
+      # The boundary cells of this system restore the snapshot saved below, and
+      # an exact hit is never saved again. So compile what only they build.
+      - name: Compile the objects of the boundary cells
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && steps.go-tests.outcome == 'success' && steps.go-objects.outputs.hit != 'true' && runner.os != 'Windows' }}
+        run: pnpm run build --host-graph
       - name: Save Completed Native Go Caches
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' && steps.go-tests.outcome == 'success' && steps.go-objects.outputs.primary-key != '' && steps.go-objects.outputs.hit != 'true' }}
         uses: actions/cache/save@v4

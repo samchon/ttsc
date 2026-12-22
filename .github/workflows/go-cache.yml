@@ -1,0 +1,73 @@
+name: go-cache
+
+# Keeps one Go snapshot per system on master. A pull request can read master's
+# caches and its own, never another pull request's, so without these its first
+# test run compiles the whole compiler on every system.
+on:
+  push:
+    branches: [master]
+    paths:
+      - "**/go.mod"
+      - "**/go.sum"
+      - go.work
+      - .github/actions/prepare-test-caches/**
+      - .github/workflows/go-cache.yml
+  schedule:
+    # The key changes with the week, which starts on Thursday in Unix time.
+    - cron: "10 0 * * 4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    name: snapshot (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The systems of test.yml.
+        runner: [windows-2025, ubuntu-latest, macos-15, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - name: Restore Go modules and objects
+        id: go-objects
+        uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      # Everything test.yml compiles: the build of its boundary cells and the
+      # test and race binaries of its unit jobs.
+      - run: pnpm install --frozen-lockfile
+        if: ${{ steps.go-objects.outputs.hit != 'true' }}
+      - run: pnpm run build --host-graph
+        if: ${{ steps.go-objects.outputs.hit != 'true' }}
+      - run: pnpm run test:go
+        if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner != 'ubuntu-24.04-arm' }}
+      - run: pnpm run test:go:race
+        if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'ubuntu-latest' }}
+        env:
+          CGO_ENABLED: "1"
+      - uses: actions/cache/save@v4
+        if: ${{ steps.go-objects.outputs.hit != 'true' }}
+        with:
+          path: |
+            ${{ steps.go-objects.outputs.modules }}
+            ${{ steps.go-objects.outputs.objects }}
+          key: ${{ steps.go-objects.outputs.primary-key }}
