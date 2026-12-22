@@ -23,18 +23,15 @@ import (
  * @evidence contracts/testing.md#behavioral-verification Three fresh typeScriptLoader instances load api/a.ts and api/b.ts through an observing reader; unchanged cycle two must return identical *artifactInventory pointers while incrementing ReadFile counts, and editing api/a.ts in cycle three must return a new inventory with unit IAfter while api/b.ts keeps its cached pointer.
  * @evidence contracts/testing.md#independent-expectations Content-addressed disk caching must preserve raw ProjectInputReader observations, reuse immutable inventories for identical bytes, and invalidate immediately when disk bytes change.
  * @evidence contracts/testing.md#distinguishing-cases Unchanged cycle two (pointer equality) contrasts with edited api/a.ts in cycle three (pointer inequality and new unit IAfter) beside unchanged api/b.ts (still pointer-equal).
- * @evidence contracts/testing.md#execution-ownership TestDiskTypeScriptCacheReusesUnchangedSourcesAcrossCycles is a Go unit entry in packages/evidence/native using t.TempDir files and typeScriptLoader directly without starting a compiler host or subprocess.
+ * @evidence contracts/testing.md#execution-ownership TestDiskTypeScriptCacheReusesUnchangedSourcesAcrossCycles is a Go unit entry in packages/evidence/native using files in memory and typeScriptLoader directly without starting a compiler host or subprocess.
  */
 func TestDiskTypeScriptCacheReusesUnchangedSourcesAcrossCycles(t *testing.T) {
-  root := linkedPopulationWorkspace(t)
-  aPath := filepath.Join(root, "api", "a.ts")
-  bPath := filepath.Join(root, "api", "b.ts")
-  writeMarkdownCaptureFiles(t, root, map[string]string{
+  root, reader := newMarkdownCapture(map[string]string{
     "api/a.ts": "export interface IBefore { id: string; }\n",
     "api/b.ts": "export interface IStable { ok: boolean; }\n",
   })
-
-  reader := &markdownCaptureReader{}
+  aPath := filepath.Join(root, "api", "a.ts")
+  bPath := filepath.Join(root, "api", "b.ts")
   inputs := evidenceInputReader{host: reader}
 
   // Cycle 1: cold disk parse.
@@ -60,9 +57,7 @@ func TestDiskTypeScriptCacheReusesUnchangedSourcesAcrossCycles(t *testing.T) {
   }
 
   // Cycle 3: edit api/a.ts -> api/a.ts invalidates, api/b.ts stays cached.
-  writeMarkdownCaptureFiles(t, root, map[string]string{
-    "api/a.ts": "export interface IAfter { id: number; }\n",
-  })
+  reader.edit("api/a.ts", "export interface IAfter { id: number; }\n")
   thirdLoader := newTypeScriptLoader(root, nil, inputs)
   aThird := thirdLoader.inventory("api/a.ts")
   bThird := thirdLoader.inventory("api/b.ts")

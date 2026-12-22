@@ -16,14 +16,13 @@ import (
  * 2. Resolve one citation per failure.
  * 3. Require the message of that failure, and of no other.
  *
- * @evidence contracts/testing.md#behavioral-verification resolveInlineLinkDeclaration answers over modules in a temporary directory, without any reference that selects them.
+ * @evidence contracts/testing.md#behavioral-verification resolveInlineLinkDeclaration answers over modules in memory, without any reference that selects them.
  * @evidence contracts/testing.md#independent-expectations Each row states from its own citation which step cannot succeed.
  * @evidence contracts/testing.md#distinguishing-cases A Markdown host, an unknown citing file, a name without an import, an import without a module, a scope that names no package, a namespace alone and a name no reference selects each stop at another step. The last one is silent while a TypeScript reference could not be read, and a failed Markdown reference excuses nothing.
- * @evidence contracts/testing.md#execution-ownership TestAnInlineLinkNamesWhyItReachesNoUnit is a Go unit entry that calls the resolver in process over t.TempDir.
+ * @evidence contracts/testing.md#execution-ownership TestAnInlineLinkNamesWhyItReachesNoUnit is a Go unit entry that calls the resolver in process and writes nothing to the disk.
  */
 func TestAnInlineLinkNamesWhyItReachesNoUnit(t *testing.T) {
-  root := linkedPopulationWorkspace(t)
-  writeMarkdownCaptureFiles(t, root, map[string]string{
+  project := newMemoryProject("", map[string]string{
     "src/view.ts": "import type { get } from './api';\nimport type * as api from './api';\nimport type { gone } from './absent';\nimport type { scoped } from '@scope';\nexport function view(): void {}\n",
     "src/api.ts":  "export function get(): void {}\n",
   })
@@ -48,7 +47,7 @@ func TestAnInlineLinkNamesWhyItReachesNoUnit(t *testing.T) {
     {artifactTypeScript, "src/view.ts", "api.get", failed(artifactTypeScript), ""},
   } {
     declaration := &evidenceDeclaration{Type: c.kind, Path: c.path, Line: 1, Target: inlineLinkPrefix + c.target}
-    unit, problem := resolveInlineLinkDeclaration(declaration, newTypeScriptLoader(root, nil), nil, nil, nil, c.states, "Claim 1")
+    unit, problem := resolveInlineLinkDeclaration(declaration, newTypeScriptLoader(project.root, nil, project.inputReader()), nil, nil, nil, c.states, "Claim 1")
     if unit != "" || (c.want == "") != (problem == "") || !strings.Contains(problem, c.want) {
       t.Errorf("{@link %s} in %s: want no unit and %q, got '%s' and %q", c.target, c.path, c.want, unit, problem)
     }
