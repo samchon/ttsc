@@ -75,10 +75,12 @@ function sha1(value: Buffer | string): string {
  * 4. Add a root file and edit tsconfig; assert both move the static key and
  *    re-transform every module. Restore the shared type and environment and
  *    verify fresh dependent evidence validates again.
+ * 5. Declare one module's output volatile, and assert the next start transforms
+ *    that module alone under an unchanged static key.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives production transformer.getCacheKey, worker.transform, wrapCacheStores and recordTransformEvidence through real temporary files, counting every worker-transform call across repeated starts sharing one cache store.
  * @evidence contracts/testing.md#independent-expectations Exact expected transform counts derive from the authored module dependency map and literal source edits rather than from implementation keys or evidence values.
- * @evidence contracts/testing.md#distinguishing-cases Separates unchanged hits, newly recorded external input, unimported edit, shared type edit, global declaration edit, node_modules and sibling type edits, environment change, reached and unreachable external edits, key-to-transform race, root membership addition, config edit and A-B-A restoration.
+ * @evidence contracts/testing.md#distinguishing-cases Separates unchanged hits, newly recorded external input, unimported edit, shared type edit, global declaration edit, node_modules and sibling type edits, environment change, reached and unreachable external edits, key-to-transform race, root membership addition, config edit, A-B-A restoration and one volatile module among ordinary ones.
  * @evidence contracts/testing.md#execution-ownership One source unit owns its temporary project, sibling directory and cache store in-process, restores the environment variable and removes both roots in finally.
  */
 export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promise<void> {
@@ -129,6 +131,7 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
   ]);
   const holder = globalThis as unknown as Record<string, unknown>;
   let workerTransformCalls: string[] = [];
+  let volatileModule: string | undefined;
   try {
     TestProject.writeFiles(root, {
       "tsconfig.json": JSON.stringify({
@@ -185,7 +188,7 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
             projectRelativePath === "src/b.ts"
               ? { [ENV_NAME]: process.env[ENV_NAME] ?? null }
               : undefined,
-            false,
+            projectRelativePath === volatileModule,
           ),
         );
         return {
@@ -436,6 +439,26 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
       restoredEnv.calls,
       ["src/b.ts"],
       "restoring an environment value validates fresh reader evidence",
+    );
+
+    fs.writeFileSync(
+      path.join(root, "src/unused.ts"),
+      "export const unused = 3;\n",
+      "utf8",
+    );
+    volatileModule = "src/unused.ts";
+    const declaredVolatile = await runStart();
+    assert.deepEqual(declaredVolatile.calls, ["src/unused.ts"]);
+    const project = resolveProjectView({ projectRoot: root });
+    createSnapshotRecorder(declaredVolatile.runId, undefined, {
+      evidenceKey: true,
+    }).recordVolatile({ project });
+    const afterVolatile = await runStart();
+    assert.equal(afterVolatile.staticKey, declaredVolatile.staticKey);
+    assert.deepEqual(
+      afterVolatile.calls,
+      ["src/unused.ts"],
+      "a volatile module transforms at every start and no other module does",
     );
   } finally {
     delete holder[BRIDGE_KEY];

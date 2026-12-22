@@ -112,7 +112,7 @@ Upstream loading and cache-key errors remain nonfatal during key computation. Th
 Root-file membership and effective config sources remain project-wide: Metro evaluates the transformer key once per run, so adding or removing an included file or editing a config source re-transforms every file on the next run. Per-module source and dependency changes only invalidate modules whose evidence records them. What remains outside the mechanism's reach:
 
 - **Within a running dev server**, Metro re-transforms only files its watcher reports changed. Editing a type in file B updates a dependent file A on A's next transform: save A, or restart the dev server (no `--reset-cache` needed).
-- **Files a plugin declares `volatile`** depend on non-file inputs that no fingerprint can represent; their results are marked uncacheable and never persisted, and while a volatile declaration is recorded the snapshot disables cross-run reuse through a nonce.
+- **Files a plugin declares `volatile`** depend on non-file inputs that no fingerprint can represent; their results are marked uncacheable and never persisted, so each run transforms those files again. Other files keep their cached results.
 - **If snapshot persistence fails**, a recovery document beside `node_modules/.cache/ttsc-metro` makes every later key non-reusable until the pending observations are compacted under a fresh epoch. If preparation cannot persist even that document, its run token forces a nonce across bundle and process boundaries. A worker whose run token authorized a reusable key fails the transform if neither location accepts its observation, even when the old main snapshot is temporarily unreadable.
 
 ## Caveats (v1)

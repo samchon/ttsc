@@ -1,23 +1,25 @@
-import { assertCleanTransformClearsVolatileSnapshot } from "../../internal/metro-cache";
+import { assertVolatileSnapshotWithdrawsTheFullKeyUntilCleared } from "../../internal/metro-cache";
 
 /**
- * Verifies a clean Metro worker clears a prior volatile snapshot declaration.
+ * Verifies a recorded volatile declaration withdraws the full fingerprint and
+ * not Metro's static key, until a clean worker clears it.
  *
- * A volatile transform must make cache keys non-reusable, but removing that
- * declaration must restore reuse after one subsequent clean transform. The
- * clean transform's inputs are all inside the project walk, which is the
- * ordinary shape that previously failed to materialize a clearing worker
- * observation.
+ * No file fingerprint can represent a volatile output's non-file inputs. The
+ * full fingerprint has nothing else to refuse it with. Metro's static key has:
+ * the result's own evidence keeps it out of the cache stores. A nonce there
+ * would make every ordinary module miss at every start.
  *
- * 1. Record one worker's volatile declaration, then compact its snapshot.
- * 2. Record another worker's all-in-walk transform, then compact again.
- * 3. Assert the volatile bit clears and two fresh cache keys are equal.
+ * 1. Record one worker's volatile declaration, and assert the full fingerprint is
+ *    a nonce before and after compaction while the static key stays.
+ * 2. Record another worker's transform, whose inputs all lie inside the project
+ *    walk, then compact again.
+ * 3. Assert the mark clears and both keys are reusable.
  *
- * @evidence contracts/testing.md#behavioral-verification A recorder's recordVolatile followed by prepareSnapshot sets the main snapshot's volatile to true; a second recorder then records src/app.ts and after another prepareSnapshot volatile is false and two getCacheKey calls are equal.
- * @evidence contracts/testing.md#independent-expectations The expected true-then-false volatile values and the restored key equality are authored from the contract that only the latest worker observations decide volatility, not computed from the implementation.
- * @evidence contracts/testing.md#distinguishing-cases Volatile-to-clean is the single transition covered. Key nonreuse while volatile is not asserted in this body (only the persisted volatile flag is checked after the first compaction).
- * @evidence contracts/testing.md#execution-ownership Unit layer: drives createSnapshotRecorder, prepareSnapshot and getCacheKey in-process, modelling two workers at the recorder boundary; no native compile, consumer install or Metro host.
+ * @evidence contracts/testing.md#behavioral-verification The real recorder, prepareSnapshot, computeProjectFingerprint and getCacheKey run over one temporary project; assertions read the persisted volatile flag, the nonce prefix and exact static key equality.
+ * @evidence contracts/testing.md#independent-expectations The sources never change, so an equal static key and a full digest are the only correct answers without a volatile record. The nonce follows from the full key having no per-result refusal.
+ * @evidence contracts/testing.md#distinguishing-cases Covers an uncompacted declaration, a compacted one and its clearing by a clean transform, each in both key modes. test_cache_reuses_unaffected_modules_across_restarts owns the stores that refuse the volatile result.
+ * @evidence contracts/testing.md#execution-ownership Unit layer: models two workers at the recorder boundary in-process; no native compile, consumer install or Metro host.
  */
 export const test_clean_transform_clears_a_volatile_snapshot = async () => {
-  await assertCleanTransformClearsVolatileSnapshot();
+  await assertVolatileSnapshotWithdrawsTheFullKeyUntilCleared();
 };

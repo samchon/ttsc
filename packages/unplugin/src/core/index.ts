@@ -26,6 +26,7 @@ export { collectProjectInputHashes } from "./transform/project/collectProjectInp
 export { collectProjectInputHashSnapshot } from "./transform/project/collectProjectInputHashSnapshot";
 export { isProjectWalkPath } from "./transform/project/isProjectWalkPath";
 export type { TtscProjectInputHashSnapshot } from "./transform/project/TtscProjectInputHashSnapshot";
+export { walkProjectInputs } from "./transform/project/walkProjectInputs";
 export { transformTtsc } from "./transform/transformTtsc";
 export { compilerEnvironmentIdentity } from "./transform/tsconfig/compilerEnvironmentIdentity";
 export { resolveCompilerEnvironment } from "./transform/tsconfig/resolveCompilerEnvironment";

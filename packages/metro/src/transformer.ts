@@ -295,9 +295,10 @@ export async function transform(params: {
           });
         },
         // A volatile declaration means the output depends on non-file inputs
-        // that no file fingerprint can represent; the snapshot marks it and
-        // getCacheKey degrades to a per-run nonce (no cross-run reuse), while
-        // the result evidence also marks this delivery uncacheable.
+        // that no file fingerprint can represent. The result evidence marks
+        // this delivery uncacheable, so the wrapped stores never hold it and
+        // the static key can keep serving every other module. The snapshot
+        // records the mark for the full fingerprint, which has no evidence.
         markVolatile: () => {
           capturedVolatile = true;
           recorder().recordVolatile({ project });

@@ -86,7 +86,7 @@ The durable record keeps the lexical declaration path distinct from the physical
 
 ### `case_metro_transformer_records_volatile_declarations_in_the_worker_snapshot`
 
-Volatile declarations persist in the worker and prohibit cross-run key reuse. `test_cache_key_folds_a_nonce_while_the_snapshot_records_volatile`, `test_clean_transform_clears_a_volatile_snapshot` and the shared unplugin volatility tests own recorder policy and recovery. The dormant adapter callback supplies no live baseline verdict.
+Volatile declarations persist in the worker and prohibit reuse of the full fingerprint, and per-result evidence keeps the volatile result out of the cache stores. `test_clean_transform_clears_a_volatile_snapshot`, `test_cache_reuses_unaffected_modules_across_restarts` and the shared unplugin volatility tests own recorder policy and recovery. The dormant adapter callback supplies no live baseline verdict.
 
 ### `case_metro_transformer_workers_share_one_compile_per_session`
 

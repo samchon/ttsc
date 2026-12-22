@@ -4,22 +4,33 @@ import path from "node:path";
 
 import {
   computeProjectFingerprint,
+  createSnapshotRecorder,
   prepareSnapshot,
+  resolveProjectView,
 } from "../../../../../packages/metro/src/core/fingerprint";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies that overlapping roots share reads without hiding edits.
+ * Verifies the static key reads no source at all, and that the full key's
+ * overlapping roots share reads without hiding edits.
  *
- * 1. Count reads of the same file through two references in each key mode.
- * 2. Change its bytes between observations and require a nonce.
- * 3. Compare settled content changes and a new member in both modes.
+ * Metro computes its static key at every start. Only names, native identities
+ * and config text enter it, so reading the project's sources and the recorded
+ * inputs made an unchanged start pay for their size.
  *
- * @evidence contracts/testing.md#behavioral-verification Count actual source reads through the filesystem used by the walk and baseline.
- * @evidence contracts/testing.md#independent-expectations A stable key compares two observations of one admitted file.
- * @evidence contracts/testing.md#distinguishing-cases A same-length edit between observations must prevent reuse.
- * @evidence contracts/testing.md#execution-ownership TestProject owns the project and the injected operations delegate to its native filesystem.
+ * 1. Record an input outside the project, compute the static key and require no
+ *    read. Require the same key after both files change.
+ * 2. Add a member between the two observations and require a nonce, then compare
+ *    the settled membership and its restoration.
+ * 3. In the full key, count two reads of a source reached through two roots and
+ *    of the recorded input. Change the source between observations and require a
+ *    nonce, then compare its settled content and a new member.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The real fingerprint runs over a real project through operations that count each read and listing and delegate to the native filesystem.
+ * @evidence contracts/testing.md#independent-expectations The static key holds names and config text, so zero reads is its cost whatever the sources hold. The full key compares two observations, which read each distinct file once.
+ * @evidence contracts/testing.md#distinguishing-cases Separates source and recorded-input edits, a member and an edit that land between the observations, a settled new member and its removal, in both key modes.
+ * @evidence contracts/testing.md#execution-ownership TestProject owns the project; no transformer, worker or Metro host runs.
  */
 export function test_cache_key_reads_each_source_once_per_observation(): void {
   const workspace = fs.realpathSync.native(
@@ -32,44 +43,97 @@ export function test_cache_key_reads_each_source_once_per_observation(): void {
       '{"compilerOptions":{"composite":true},"include":["src","../app/src"]}',
     "ui/src/button.ts": "export const b=1;",
     "app/src/a.ts": "export const a=1;",
+    "recorded.d.ts": "declare const recorded: 1;",
   });
   const source = path.join(projectRoot, "src", "a.ts");
+  const added = path.join(projectRoot, "src", "added.ts");
+  const recorded = path.join(workspace, "recorded.d.ts");
   prepareSnapshot(projectRoot);
-  let reads = 0;
-  let change = false;
-  const key = (staticKey: boolean) =>
-    computeProjectFingerprint({
+  createSnapshotRecorder().record({
+    input: recorded,
+    project: resolveProjectView({ projectRoot }),
+  });
+  prepareSnapshot(projectRoot);
+
+  const reads = new Map<string, number>();
+  let listings = 0;
+  const key = (
+    staticKey: boolean,
+    hooks: {
+      listing?: (count: number) => void;
+      read?: (count: number) => void;
+    } = {},
+  ) => {
+    reads.clear();
+    listings = 0;
+    return computeProjectFingerprint({
       projectRoot,
       staticKey,
       inputFilesystem: {
         ...DEFAULT_FILESYSTEM_OPERATIONS,
+        readdir(directory) {
+          if (directory === projectRoot) {
+            listings += 1;
+            hooks.listing?.(listings);
+          }
+          return DEFAULT_FILESYSTEM_OPERATIONS.readdir(directory);
+        },
         readFile(file) {
           const bytes = fs.readFileSync(file);
-          if (file === source && ++reads === 1 && change)
-            fs.writeFileSync(source, "export const a=2;");
+          const count = (reads.get(file) ?? 0) + 1;
+          reads.set(file, count);
+          if (file === source) hooks.read?.(count);
           return bytes;
         },
       },
     });
-  for (const staticKey of [true, false]) {
-    fs.writeFileSync(source, "export const a=1;");
-    reads = 0;
-    change = false;
-    const initial = key(staticKey);
-    assert.match(initial, /^[a-f0-9]{64}$/);
-    assert.equal(reads, 2);
-    reads = 0;
-    change = true;
-    assert.match(key(staticKey), /^nonce:/);
-    change = false;
-    const edited = key(staticKey);
-    assert.match(edited, /^[a-f0-9]{64}$/);
-    assert.equal(edited === initial, staticKey);
-    const added = path.join(projectRoot, "src", "added.ts");
-    fs.writeFileSync(added, "export {};");
-    const expanded = key(staticKey);
-    assert.match(expanded, /^[a-f0-9]{64}$/);
-    assert.notEqual(expanded, edited);
-    fs.unlinkSync(added);
-  }
+  };
+  const digest = /^[a-f0-9]{64}$/;
+
+  // 1. The static key.
+  const initial = key(true);
+  assert.match(initial, digest);
+  assert.deepEqual([...reads], [], "the static key reads no file it only names");
+  const observation = listings / 2;
+  assert.ok(Number.isInteger(observation) && observation > 0);
+  fs.writeFileSync(source, "export const a=2;");
+  fs.writeFileSync(recorded, "declare const recorded: 2;");
+  assert.equal(key(true), initial, "no content enters it");
+
+  // 2. The listing that starts the second observation adds a member first.
+  assert.match(
+    key(true, {
+      listing: (count) => {
+        if (count === observation + 1) fs.writeFileSync(added, "export {};");
+      },
+    }),
+    /^nonce:/,
+    "the two observations must agree on the membership",
+  );
+  const expanded = key(true);
+  assert.match(expanded, digest);
+  assert.notEqual(expanded, initial);
+  fs.unlinkSync(added);
+  assert.equal(key(true), initial);
+
+  // 3. The full key.
+  const complete = key(false);
+  assert.match(complete, digest);
+  assert.equal(reads.get(source), 2, "one read per observation");
+  assert.equal(reads.get(recorded), 2);
+  assert.match(
+    key(false, {
+      read: (count) => {
+        if (count === 1) fs.writeFileSync(source, "export const a=3;");
+      },
+    }),
+    /^nonce:/,
+  );
+  const edited = key(false);
+  assert.match(edited, digest);
+  assert.notEqual(edited, complete);
+  fs.writeFileSync(added, "export {};");
+  const grown = key(false);
+  assert.match(grown, digest);
+  assert.notEqual(grown, edited);
 }

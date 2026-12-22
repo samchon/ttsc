@@ -124,7 +124,7 @@ A module outside the project root, such as one in a workspace package the app im
 Root-file membership and effective config sources remain project-wide: Metro evaluates one static transformer key per run, so adding or removing an included file or editing a config source re-transforms every file on the next run. Per-module source and dependency changes only invalidate modules whose evidence records them. During development and recovery:
 
 - **Within a running dev server**, Metro re-transforms only files its watcher reports changed, so editing a type in file B refreshes a dependent file A on A's next transform. Save A, or restart the dev server; no `--reset-cache` is needed in either case.
-- **Files a plugin declares [`volatile`](/docs/development/concepts/protocol#transform)** depend on non-file inputs no fingerprint can represent; their results are marked uncacheable and never persisted, and while a volatile declaration is recorded the snapshot disables cross-run reuse through a nonce.
+- **Files a plugin declares [`volatile`](/docs/development/concepts/protocol#transform)** depend on non-file inputs no fingerprint can represent; their results are marked uncacheable and never persisted, so each run transforms those files again. Other files keep their cached results.
 - **Snapshot persistence failures** disable reusable keys until pending observations can be saved. A worker fails the transform if it cannot persist the inputs required by an already reusable key.
 
 ## Caveats (v1)

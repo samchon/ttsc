@@ -462,34 +462,6 @@ export async function assertSnapshotFailureWithoutRecoveryStorageFailsClosed(): 
 }
 
 /**
- * Asserts a volatile marker in the snapshot also degrades the key to a per-run
- * nonce: a plugin-declared volatile output depends on non-file inputs no
- * fingerprint can represent, so Metro must never replay it across runs.
- */
-export async function assertCacheKeyFoldsNonceWhileSnapshotVolatile(): Promise<void> {
-  const root = createBareProject();
-  await prepareSnapshot(root);
-  fs.writeFileSync(
-    path.join(snapshotDirectory(root), "graph-inputs.worker-test.json"),
-    JSON.stringify({
-      files: [],
-      tainted: false,
-      trees: [],
-      accessibleEntries: [],
-      nativePredicates: {},
-      environment: [],
-      projects: [],
-      version: 7,
-      volatile: true,
-    }),
-    "utf8",
-  );
-  const first = await cacheKeyForRun(root);
-  const second = await cacheKeyForRun(root);
-  assert.notEqual(first, second);
-}
-
-/**
  * Asserts a claimed worker file a compaction merged but could not remove is not
  * merged again. On Windows a process holding the file, such as an antivirus
  * scan of a file just written, makes its removal fail, and a tainted leftover
@@ -1256,8 +1228,9 @@ export async function assertCacheKeyChangesWhenSupersedingCandidateAppears(): Pr
 }
 
 /**
- * Asserts a clean transformed file records the observation that a previous
- * volatile declaration is gone.
+ * Asserts a recorded volatile declaration withdraws the full fingerprint and
+ * not Metro's static key, and that a clean transformed file records the
+ * observation that the declaration is gone.
  *
  * The worker recorder used to write only an out-of-walk path or a positive
  * volatile declaration. A later ordinary transform whose graph contribution
@@ -1266,21 +1239,35 @@ export async function assertCacheKeyChangesWhenSupersedingCandidateAppears(): Pr
  * two fresh Metro workers at the recorder boundary, avoiding an unrelated
  * native compiler invocation while exercising the persisted state transition.
  */
-export async function assertCleanTransformClearsVolatileSnapshot(): Promise<void> {
+export async function assertVolatileSnapshotWithdrawsTheFullKeyUntilCleared(): Promise<void> {
   const root = createBareProject();
   const options = {
     upstreamTransformer: TestMetroRuntime.fakeUpstreamPathOnDisk(),
   };
-  const { createSnapshotRecorder, resolveProjectView } =
-    await TestMetroRuntime.loadFingerprint();
+  const {
+    computeProjectFingerprint,
+    createSnapshotRecorder,
+    resolveProjectView,
+  } = await TestMetroRuntime.loadFingerprint();
+  const fullKey = () => computeProjectFingerprint({ projectRoot: root });
 
   await prepareSnapshot(root);
+  const staticKey = await cacheKeyForRun(root, options);
+  assert.match(fullKey(), /^[a-f0-9]{64}$/);
+
   const volatileWorker = createSnapshotRecorder();
   volatileWorker.recordVolatile({
     project: resolveProjectView({ projectRoot: root }),
   });
+  assert.match(fullKey(), /^nonce:/, "an uncompacted declaration counts");
   await prepareSnapshot(root);
   assert.equal(readMainSnapshot(root).volatile, true);
+  assert.match(fullKey(), /^nonce:/);
+  assert.equal(
+    await cacheKeyForRun(root, options),
+    staticKey,
+    "per-result evidence refuses the volatile result, so other modules keep the key",
+  );
 
   const cleanWorker = createSnapshotRecorder();
   cleanWorker.record({
@@ -1290,10 +1277,8 @@ export async function assertCleanTransformClearsVolatileSnapshot(): Promise<void
   await prepareSnapshot(root);
 
   assert.equal(readMainSnapshot(root).volatile, false);
-  assert.equal(
-    await cacheKeyForRun(root, options),
-    await cacheKeyForRun(root, options),
-  );
+  assert.match(fullKey(), /^[a-f0-9]{64}$/);
+  assert.equal(await cacheKeyForRun(root, options), staticKey);
 }
 
 /**
