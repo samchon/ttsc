@@ -123,8 +123,14 @@ func TestOneShotCheckPoolsCheckers(t *testing.T) {
   } {
     t.Setenv("TTSC_LINKED_CHECK_DIAGNOSTICS", row.linkedCheck)
     row.options.Checkers = 4
-    if count := liveCheckerPoolSize(load(row.marker, row.config, row.options).TSProgram); count != 1 {
+    program := load(row.marker, row.config, row.options)
+    if count := liveCheckerPoolSize(program.TSProgram); count != 1 {
       t.Errorf("%s: the load has %d checkers", row.name, count)
+    }
+    // The compiler itself gives one thread one checker, so the count alone does
+    // not tell whether the Program is held for a pooled one.
+    if digest, err := program.DeclarationShapeDigest(program.SourceFile(source)); err != nil || digest == "" {
+      t.Errorf("%s: the load gave the digest %q, %v", row.name, digest, err)
     }
   }
   t.Setenv("TTSC_LINKED_CHECK_DIAGNOSTICS", "")

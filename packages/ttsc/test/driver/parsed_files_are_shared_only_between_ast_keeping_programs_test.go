@@ -106,6 +106,7 @@ func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
     plugins   []any
   }{
     {"a check that may rewrite its trees", beta, true, []any{sharedFilesMutatingProbe{}}},
+    {"a load that is more than a check", beta, false, []any{sharedFilesCheckingProbe{}}},
     {"a donor whose trees may be rewritten", mutating, true, []any{sharedFilesCheckingProbe{}}},
     {"such a donor for a load without plugins", mutating, false, nil},
   } {
