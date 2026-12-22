@@ -102,6 +102,9 @@ export function publishArtifacts(
  * environment supplies inherited invocation context; explicit permission is
  * applied once, and the daemon and fallback receive that same captured value.
  *
+ * Once every publisher answered, each daemon is told to drop its Program, which
+ * no later publication reads (samchon/ttsc#2518).
+ *
  * A session names its own exchange. Its server reads the file while other
  * sessions of the process run, so no other publication may write it.
  *
@@ -127,9 +130,9 @@ export async function publishArtifactsResident(
     plugin: ITtscCapabilityPlugin,
     environment: NodeJS.ProcessEnv,
   ) =>
-    | Pick<TtscLintDaemon, "ask" | "close">
+    | Pick<TtscLintDaemon, "ask" | "release" | "close">
     | undefined
-    | Promise<Pick<TtscLintDaemon, "ask" | "close"> | undefined>,
+    | Promise<Pick<TtscLintDaemon, "ask" | "release" | "close"> | undefined>,
   resolver: Pick<CapabilityPluginResolver, "resolve" | "runCommand">,
   host: Pick<IGraphHost, "env" | "temporary" | "atExit"> = GraphHost.NATIVE,
 ): Promise<IPublishedArtifactsResident> {
@@ -175,19 +178,25 @@ export async function publishArtifactsResident(
     ).map((answer) => answer?.result ?? null);
     const inputs = readInputs(snapshots, options);
     const fingerprint = fingerprintInputs(inputs);
+    const sidecars = new Set<Pick<TtscLintDaemon, "release">>();
     const outputs = await joinedPublications(
-      plugins.map(async (plugin) =>
-        askVerb(
+      plugins.map(async (plugin) => {
+        const sidecar = await daemon(plugin, invocation.environment);
+        if (sidecar !== undefined) sidecars.add(sidecar);
+        return askVerb(
           plugin,
           "graph-nodes",
           invocation,
-          await daemon(plugin, invocation.environment),
+          sidecar,
           false,
           resolver,
-        ),
-      ),
+        );
+      }),
     );
     options.signal?.throwIfAborted();
+    // The next publication drops the Program unread, as this one did. The
+    // answer does not wait for its release.
+    for (const sidecar of sidecars) void sidecar.release();
     const published = assemble(
       invocation,
       inputs,

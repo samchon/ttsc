@@ -16,12 +16,15 @@ export interface IServeContract {
   }[];
 }
 
-/** What the lint sidecar answers, resident and by direct command. */
+/**
+ * What the lint sidecar answers, resident and by direct command. A request that
+ * only a resident one takes has no command.
+ */
 export interface ISidecarContract {
   serve: string[];
   exchange: {
     request: string;
-    command: string[];
+    command?: string[];
     reply: { result: unknown };
   }[];
 }

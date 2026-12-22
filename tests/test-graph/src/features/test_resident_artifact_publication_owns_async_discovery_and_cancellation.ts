@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { CapabilityPluginResolver } from "ttsc";
 
+import type { TtscLintDaemon } from "../../../../packages/graph/src/model/TtscLintDaemon";
 import {
   artifactsAreStaleResident,
   publishArtifactsResident,
@@ -19,7 +20,8 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 2. Publish through direct fallback and require both ordered phases and original
  *    proof freshness.
  * 3. Publish from publishers that state, omit or imply the sources that can add to
- *    their sets, and require the merged statement.
+ *    their sets, and require the merged statement. Each publisher is told once to
+ *    drop its Program, after all of them answered.
  * 4. Cancel two fallback commands and require every command to settle before proof
  *    release.
  * 5. Cancel a daemon request and join its close before releasing publication
@@ -169,17 +171,34 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
     ...[inputs: string, nodes: string, pendingSources?: string[] | null][],
   ][]) {
     const started = Date.now();
+    const sidecars = new Map<
+      string,
+      Pick<TtscLintDaemon, "ask" | "release" | "close">
+    >();
+    const asked: string[] = [];
     const answered = await publishArtifactsResident(
       options,
-      (publisher) => ({
-        ask: async (verb) => {
-          const [inputs, nodes, sources] = answers[Number(publisher.binary)]!;
-          return verb === "project-inputs"
-            ? { result: inputs }
-            : { result: nodes, pendingSources: sources };
-        },
-        close: async () => undefined,
-      }),
+      ({ binary }) => {
+        const known = sidecars.get(binary);
+        if (known !== undefined) return known;
+        const sidecar = {
+          ask: async (verb: string) => {
+            asked.push(verb);
+            const [inputs, nodes, sources] = answers[Number(binary)]!;
+            return verb === "project-inputs"
+              ? { result: inputs }
+              : { result: nodes, pendingSources: sources };
+          },
+          // The answer waits for no release.
+          release: () => {
+            asked.push("release");
+            return new Promise<void>(() => undefined);
+          },
+          close: async () => undefined,
+        };
+        sidecars.set(binary, sidecar);
+        return sidecar;
+      },
       {
         resolve: async () => ({
           ...proof,
@@ -201,6 +220,13 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
     );
     if (answered.pending !== undefined)
       assert.ok(answered.pending.since < started, "a source time is truncated");
+    // Each sidecar drops its Program once, after the last of them answered.
+    assert.deepEqual(
+      asked,
+      ["project-inputs", "graph-nodes", "release"].flatMap((entry) =>
+        answers.map(() => entry),
+      ),
+    );
   }
   for (const status of ["resolved", "unavailable"] as const) {
     const absent = await publishArtifactsResident(
@@ -308,6 +334,7 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
         daemonStarted();
         return answer;
       },
+      release: async () => assert.fail("released before it answered"),
       close: async () => {
         daemonClosed = true;
         finishAsk(null);
@@ -350,6 +377,7 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
         closeStarted();
         return failedAnswer;
       },
+      release: async () => assert.fail("released before it answered"),
       close: async () => {
         finishFailedAsk(null);
         throw closeFailure;

@@ -203,6 +203,25 @@ func TestLSPEditorDocumentReusesOneFileAndProjectResults(t *testing.T) {
     }
   }
 
+  // The graph releases the Program after its artifacts (samchon/ttsc#2518). The
+  // rules stay, and the next verb loads another Program for them.
+  rules := residentRules
+  _, generation, err := rules.acquire(base.pluginsJSON, base.cwd, base.tsconfig)
+  if err != nil {
+    t.Fatal(err)
+  }
+  for _, step := range []struct {
+    req      serveLSPRequest
+    programs int
+  }{{serveLSPRequest{Invalidate: true}, 0}, {serveLSPRequest{Verb: "graph-nodes"}, 1}} {
+    if resp := sendEditorRequest(t, base, step.req); resp.Code != 0 || len(residentPrograms.entries) != step.programs {
+      t.Fatalf("request %+v: code %d with %d Programs, want 0 with %d", step.req, resp.Code, len(residentPrograms.entries), step.programs)
+    }
+  }
+  if _, after, err := rules.acquire(base.pluginsJSON, base.cwd, base.tsconfig); err != nil || after != generation {
+    t.Fatalf("the release evaluated the configuration again: generation %d after %d, error %v", after, generation, err)
+  }
+
   seedLintRules(t, root, map[string]string{
     "no-var":    "error",
     projectName: "off",

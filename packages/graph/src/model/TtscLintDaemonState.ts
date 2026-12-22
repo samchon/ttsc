@@ -62,6 +62,34 @@ export class TtscLintDaemonState {
   }
 
   /**
+   * Have the sidecar drop its Program, once every earlier request is answered.
+   *
+   * The next publication begins by dropping it anyway, because sources were
+   * edited meanwhile, so between two publications it would hold a whole project
+   * for nobody (samchon/ttsc#2518). The process, its plugin and its
+   * configuration stay. A sidecar that never started is left alone, and one
+   * that declines still answers verbs. The promise never rejects.
+   *
+   * @evidence contracts/common.md#principled-implementation The bare invalidate of the sidecar protocol takes the same queue as every verb, since replies carry no request id.
+   * @evidence contracts/common.md#clear-and-simple-design One control request without a verb; ask keeps the rules for answers.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A lost or malformed reply retires the sidecar as it does for a verb, and only a stated refusal is passed over.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states why the Program serves nobody, what stays and what a refusal means.
+   * @evidence contracts/performance.md#efficient-algorithms One line is written and one read; no Program is built.
+   * @evidence contracts/performance.md#reuse-equivalent-work Process, plugin load and configuration stay for the next publication, which rebuilds the Program with or without this request.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources An idle sidecar holds no Program of the project.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation queues one line; the process is reached only through the injected Connection.
+   */
+  public release(): Promise<void> {
+    const run = this.queue.then(async () => {
+      if (this.child === undefined) return;
+      if ((await this.exchange(this.child, "", true)) === null)
+        await this.retire();
+    });
+    this.queue = run.catch(() => undefined);
+    return this.queue.then(() => undefined);
+  }
+
+  /**
    * Stop the sidecar. Safe to call more than once, and after a failure.
    *
    * Reply callbacks settle null. Their asks switch to the direct command after
@@ -94,13 +122,7 @@ export class TtscLintDaemonState {
     if (this.failed) return this.retire();
     const child = this.start();
     if (child === undefined) return null;
-    const reply = await new Promise<IReply | null>((resolve) => {
-      this.pending.push(resolve);
-      child.write(`${JSON.stringify({ invalidate, verb })}\n`, (error) => {
-        if (error === null || error === undefined) return;
-        this.fail();
-      });
-    });
+    const reply = await this.exchange(child, verb, invalidate);
     if (reply === null || reply.code !== 0) {
       // A nonzero code is the sidecar declining, and this client cannot tell
       // "unknown verb" from "the rule failed". Closing rather than retrying
@@ -109,6 +131,21 @@ export class TtscLintDaemonState {
       return this.retire();
     }
     return reply.answer;
+  }
+
+  /** Write one request line and take its reply; null when none can be read. */
+  private exchange(
+    child: TtscGraphLinePeer.Connection,
+    verb: string,
+    invalidate: boolean,
+  ): Promise<IReply | null> {
+    return new Promise((resolve) => {
+      this.pending.push(resolve);
+      child.write(`${JSON.stringify({ invalidate, verb })}\n`, (error) => {
+        if (error === null || error === undefined) return;
+        this.fail();
+      });
+    });
   }
 
   /**

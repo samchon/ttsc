@@ -52,7 +52,8 @@ export async function test_ttscgraph_client_follows_the_shared_contract(): Promi
   let index = 0;
   const published = () => steps[index]!.edit?.["artifacts.json"] ?? null;
   const exchange = (verb: string) =>
-    lint.exchange.find(({ command }) => command[0] === verb)!.reply;
+    lint.exchange.find(({ request }) => JSON.parse(request).verb === verb)!
+      .reply;
   const asked: string[] = [];
   const sidecar: string[] = [];
   const spawn = ({ binary }: { binary: string }) => {
@@ -160,7 +161,9 @@ export async function test_ttscgraph_client_follows_the_shared_contract(): Promi
       supplied.ran
         .filter(({ binary }) => binary === publisher.binary)
         .map(({ args }) => args),
-      lint.exchange.map(({ command }) => [...command, ...lint.serve.slice(3)]),
+      lint.exchange.flatMap(({ command }) =>
+        command === undefined ? [] : [[...command, ...lint.serve.slice(3)]],
+      ),
     );
 
     // A session that closes with a published set takes its file along.

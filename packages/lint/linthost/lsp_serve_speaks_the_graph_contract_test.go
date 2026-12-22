@@ -42,7 +42,8 @@ func (graphContractRule) GraphNodes(*publicrule.GraphContext) []publicrule.Graph
 //
 //  1. Write the recorded project and register a rule that publishes a document.
 //  2. Send the recorded requests to one resident sidecar and compare each reply.
-//  3. Run the recorded direct commands and compare each result.
+//  3. Run the recorded direct commands and compare each result. The release of
+//     the Program after a publication has none.
 //
 // @evidence contracts/testing.md#behavioral-verification The command dispatcher parses the recorded arguments and serves the recorded request lines over a real project, configuration and registered publisher.
 // @evidence contracts/testing.md#independent-expectations The replies are written out in the shared file, whose other reader is the client's test; the rule's nodes and inputs are authored here.
@@ -132,13 +133,19 @@ func TestLSPServeSpeaksTheGraphContract(t *testing.T) {
     if err := json.Unmarshal(exchange.Reply, &want); err != nil {
       t.Fatal(err)
     }
-    reply.Result = result(reply.Result)
+    if exchange.Command != nil {
+      reply.Result = result(reply.Result)
+    }
     got, err := json.Marshal(reply)
     if err != nil {
       t.Fatal(err)
     }
     same(exchange.Request, got, exchange.Reply)
 
+    // Only a resident sidecar holds a Program to release.
+    if exchange.Command == nil {
+      continue
+    }
     // The direct command names the plugin as the resident one does.
     arguments := append(slices.Clone(exchange.Command), contract.Serve[3:]...)
     code, stdout, stderr := runCommand(t, actual(arguments))

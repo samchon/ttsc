@@ -56,6 +56,10 @@
         "code": 0,
         "pendingSources": ["/project/src/events/**/*.ts"]
       }
+    },
+    {
+      "request": "{\"invalidate\":true,\"verb\":\"\"}",
+      "reply": { "result": null, "code": 0 }
     }
   ]
 }

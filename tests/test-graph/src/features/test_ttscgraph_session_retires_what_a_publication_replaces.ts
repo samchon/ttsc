@@ -76,8 +76,11 @@ export async function test_ttscgraph_session_retires_what_a_publication_replaces
         const step = steps[generations.shift() ?? 1]!;
         reply = { ...step.response, id: request.id };
       } else {
-        record(`${name} ${request.verb}`);
-        if (request.verb === "project-inputs") reply = { code: 0, result: {} };
+        record(`${name} ${request.verb === "" ? "release" : request.verb}`);
+        // This one refuses the release, and stays all the same.
+        if (request.verb === "") reply = { code: 2, result: null };
+        else if (request.verb === "project-inputs")
+          reply = { code: 0, result: {} };
         else {
           const set = sets.shift() ?? { filled: true, pending: null };
           reply = {
@@ -130,6 +133,7 @@ export async function test_ttscgraph_session_retires_what_a_publication_replaces
   const questions = (name: string) => [
     `${name} project-inputs`,
     `${name} graph-nodes`,
+    `${name} release`,
   ];
   try {
     // 1. One sidecar serves every publication of one configuration.

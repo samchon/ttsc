@@ -63,6 +63,8 @@ const admitted = async (
  *    after the first reply arrives.
  * 4. Reply with no object, fail the start and the write, and send a line nobody
  *    waits for: each asks for the direct command and none throws.
+ * 5. Release the Program between two verbs, granted, refused and without a reply,
+ *    and before the first and after the last.
  *
  * @evidence contracts/testing.md#behavioral-verification TtscLintDaemonState.ask returns parsed supported code-0 replies and literal invalidate flags, while a code-1 reply retires once and yields null. An unsupported-sidecar exit(2, null) keeps pending and queued fallback asks unsettled until release settles either way, then yields null without another port. Concurrent supported asks write one at a time. Native lint arguments retain lsp-serve and the four target/config/plugin/context flags.
  * @evidence contracts/testing.md#independent-expectations Verbs, servedBy marker, flags, reply/exit codes, null results, opener/close count one and unchanged write count one are authored literals. Deferred release and its refusal are declared transport inputs; replies are authored JSON lines, not daemon output. Null is the owning fallback signal, not proof of actual direct-command execution.
@@ -78,6 +80,7 @@ export async function test_ttscgraph_lint_daemon_answers_or_says_it_cannot(): Pr
     verifyConcurrent,
     verifyMalformedReplies,
     verifyLostTransport,
+    verifyRelease,
   ]) {
     try {
       await run();
@@ -251,6 +254,57 @@ async function verifyConcurrent(): Promise<void> {
     assert.equal(ports.length, 1);
   } finally {
     await daemon.close();
+  }
+}
+
+/**
+ * A release starts no sidecar, waits its turn, and ends the sidecar only when
+ * its reply is lost.
+ */
+async function verifyRelease(): Promise<void> {
+  for (const [name, reply, retired] of [
+    ["released", '{"code":0,"result":null}', false],
+    ["refused", '{"code":2,"result":null}', false],
+    ["malformed", "not JSON", true],
+    ["ended", undefined, true],
+  ] as const) {
+    const { daemon, ports } = fixture();
+    try {
+      await daemon.release();
+      assert.equal(ports.length, 0, name);
+      const nodes = daemon.ask("graph-nodes", false);
+      const released = daemon.release();
+      const next = daemon.ask("project-inputs", true);
+      const port = await admitted(ports, 1);
+      for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+      assert.equal(port.writes.length, 1, name);
+      port.events.line('{"code":0,"result":[]}');
+      assert.deepEqual(await nodes, { result: "[]" }, name);
+      await admitted(ports, 2);
+      if (reply === undefined) port.events.exit(1, null);
+      else port.events.line(reply);
+      await released;
+      if (!retired) {
+        await admitted(ports, 3);
+        port.events.line('{"code":0,"result":{}}');
+      }
+      assert.deepEqual(await next, retired ? null : { result: "{}" }, name);
+      assert.deepEqual(
+        port.writes,
+        [
+          { invalidate: false, verb: "graph-nodes" },
+          { invalidate: true, verb: "" },
+          { invalidate: true, verb: "project-inputs" },
+        ].slice(0, retired ? 2 : 3),
+        name,
+      );
+      assert.equal(port.closed, retired ? 1 : 0, name);
+      await daemon.close();
+      await daemon.release();
+      assert.equal(ports.length, 1, name);
+    } finally {
+      await daemon.close();
+    }
   }
 }
 

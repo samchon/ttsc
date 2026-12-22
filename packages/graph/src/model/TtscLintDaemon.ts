@@ -92,6 +92,26 @@ export class TtscLintDaemon {
   }
 
   /**
+   * Have the sidecar drop its Program, once every earlier request is answered.
+   *
+   * Call it when a publication has its answers: the next one drops the Program
+   * unread, so keeping it would hold a whole project in memory for nobody. The
+   * sidecar and its configuration stay. The promise never rejects.
+   *
+   * @evidence contracts/common.md#principled-implementation The sidecar protocol's own bare invalidate states the release; no other request changes.
+   * @evidence contracts/common.md#clear-and-simple-design release delegates to daemon state, which owns the queue and the reply rules.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The sidecar is not stopped to free its memory, which would cost its plugin load and configuration.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states when to call it, what stays and that it never rejects.
+   * @evidence contracts/performance.md#efficient-algorithms One line is written and one read.
+   * @evidence contracts/performance.md#reuse-equivalent-work Process, plugin load and configuration stay for the next publication.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources An idle sidecar holds no Program of the project.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The request is one protocol line; ask and close own the native process decisions.
+   */
+  public release(): Promise<void> {
+    return this.state.release();
+  }
+
+  /**
    * Stop the sidecar. Safe to call more than once, and after a failure.
    *
    * Pending replies settle null so callers can switch to the direct command.
