@@ -18,10 +18,12 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 2. Rewrite one file with the same size and modification time, and expect only
  *    that file to be read and the fingerprint to move.
  * 3. Withhold the clock references and expect every file to be read.
+ * 4. Move each metadata field of one known file alone, put its stamps in the tick
+ *    of the reference, and write it during its read: each is read again.
  *
  * @evidence contracts/testing.md#behavioral-verification The production fingerprint walks a real tree through the production state owner; only its read and reference operations are wrapped.
  * @evidence contracts/testing.md#independent-expectations Zero reads, one read and one read per file follow from the issue; the fingerprint without a state owner is an independent oracle for each result.
- * @evidence contracts/testing.md#distinguishing-cases Unchanged files, a rewrite that keeps size and modification time, a removed file and a device without a reference are separate rows.
+ * @evidence contracts/testing.md#distinguishing-cases Unchanged files, a rewrite that keeps size and modification time, a removed file and a device without a reference are separate rows. The last step differs from a known file in one field at a time, and from a trusted stamp by one nanosecond.
  * @evidence contracts/testing.md#execution-ownership Unit test: the state owner runs in process over a temporary directory; no sidecar or session starts.
  */
 export function test_ttscgraph_artifact_inputs_are_read_only_when_their_metadata_moves(): void {
@@ -76,6 +78,61 @@ export function test_ttscgraph_artifact_inputs_are_read_only_when_their_metadata
   // 3. Without a reference no stamp stands for content.
   trusted = false;
   compare("untrusted", [files[0]!, files[2]!]);
+
+  // 4. Every field counts, and a stamp of the reference's own tick is no proof.
+  const file = files[0]!;
+  const known = fs.statSync(file, { bigint: true });
+  let reference = known.ctimeNs + 1n;
+  let race = false;
+  const bounded = new ArtifactFileStates(root, {
+    read: (location) => {
+      reads.push(location);
+      const content = fs.readFileSync(location);
+      if (race) fs.writeFileSync(location, "# three\n");
+      return content;
+    },
+    references: () =>
+      new Map([
+        [known.dev, reference],
+        [known.dev + 1n, reference],
+      ]),
+  });
+  const ask = (label: string, expected: number, stats = known) => {
+    reads.length = 0;
+    bounded.begin();
+    bounded.hash(file, stats);
+    assert.equal(reads.length, expected, label);
+  };
+  for (const [field, step] of [
+    ["dev", 1n],
+    ["ino", 1n],
+    ["nlink", 1n],
+    ["mode", 1n],
+    ["size", 1n],
+    ["mtimeNs", -1n],
+    ["ctimeNs", -1n],
+  ] as const) {
+    ask(`first, before another ${field}`, 1);
+    ask(`known, before another ${field}`, 0);
+    ask(`another ${field}`, 1, {
+      ...known,
+      [field]: known[field] + step,
+    } as fs.BigIntStats);
+  }
+  reference = known.ctimeNs;
+  ask("changed in the reference's tick", 1);
+  ask("changed in the reference's tick, again", 1);
+
+  const later = new Date(Date.now() + 3_600_000);
+  fs.utimesSync(file, later, later);
+  const ahead = fs.statSync(file, { bigint: true });
+  reference = ahead.mtimeNs;
+  ask("written in the reference's tick", 1, ahead);
+  ask("written in the reference's tick, again", 1, ahead);
+  reference = ahead.mtimeNs + 1n;
+  race = true;
+  ask("written during its read", 1, ahead);
+  ask("written during its read, again", 1, ahead);
 }
 
 /** References minted once the clock has left every stamp written so far. */
