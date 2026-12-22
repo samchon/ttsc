@@ -2081,7 +2081,7 @@ async function runResidentLoaderPool(): Promise<void> {
         (error: unknown) => {
           assert.equal(
             (error as NodeJS.ErrnoException).code,
-            "ERR_FS_CP_NON_DIR_TO_DIR",
+            "ENOTDIR",
             "existing file-to-contributor materialization must remain terminal",
           );
           return true;
