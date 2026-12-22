@@ -11,6 +11,7 @@ import type { PluginContentIdentities } from "./PluginContentIdentities";
 import { PluginLoadAnswers } from "./PluginLoadAnswers";
 import { WitnessedLoadAnswers } from "./WitnessedLoadAnswers";
 import { goToolVariables } from "./goToolVariables";
+import { goToolchainCandidates } from "./goToolchainCandidates";
 import { spawnGoTool } from "./spawnGoTool";
 
 /**
@@ -164,27 +165,28 @@ export namespace GoEnvironmentReading {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work No result is retained.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No resource is acquired.
    */
-  export function hasRelativeFile(env: NodeJS.ProcessEnv): boolean {
-    const file = SidecarEnvironment.read(env, "GOENV");
-    if (file) return file !== "off" && cwdRelative(file);
-    if (process.platform === "win32")
-      return cwdRelative(SidecarEnvironment.read(env, "APPDATA"));
-    if (process.platform === "darwin")
-      return cwdRelative(SidecarEnvironment.read(env, "HOME"));
+  export function hasRelativeFile(
+    env: NodeJS.ProcessEnv,
+    platform: NodeJS.Platform = process.platform,
+  ): boolean {
+    const read = (name: string) =>
+      SidecarEnvironment.read(env, name, platform) || undefined;
+    const relative = (file: string | undefined): boolean => {
+      if (file === undefined) return false;
+      if (platform !== "win32") return !path.posix.isAbsolute(file);
+      // A rooted name without a drive takes the drive of the child's cwd.
+      return (
+        !path.win32.isAbsolute(file) || path.win32.parse(file).root.length === 1
+      );
+    };
+    const file = read("GOENV");
+    if (file !== undefined) return file !== "off" && relative(file);
+    if (platform === "win32") return relative(read("APPDATA"));
     // Go rejects a relative XDG_CONFIG_HOME. A nonempty setting suppresses
     // the HOME fallback regardless of whether the XDG value was valid.
-    return (
-      !SidecarEnvironment.read(env, "XDG_CONFIG_HOME") &&
-      cwdRelative(SidecarEnvironment.read(env, "HOME"))
-    );
-  }
-
-  function cwdRelative(file: string | undefined): boolean {
-    return (
-      !!file &&
-      (!path.isAbsolute(file) ||
-        (process.platform === "win32" && path.parse(file).root.length === 1))
-    );
+    if (platform !== "darwin" && read("XDG_CONFIG_HOME") !== undefined)
+      return false;
+    return relative(read("HOME"));
   }
 
   /**
@@ -834,31 +836,12 @@ export namespace GoEnvironmentReading {
     witness: PluginBuildEnvironmentWitness.Record,
   ): void {
     PluginBuildEnvironmentWitness.add(witness, path.join(root, "go.env"));
+    const windows = process.platform === "win32";
     PluginBuildEnvironmentWitness.add(
       witness,
-      path.join(root, "bin", process.platform === "win32" ? "go.exe" : "go"),
+      path.join(root, "bin", windows ? "go.exe" : "go"),
     );
-    const search = SidecarEnvironment.read(env, "PATH") ?? "";
-    const windows = process.platform === "win32";
-    const directories = windows
-      ? windowsGoSearchDirectories(search)
-      : search.split(path.delimiter);
-    if (
-      windows &&
-      SidecarEnvironment.read(env, "NoDefaultCurrentDirectoryInExePath") ===
-        undefined
-    )
-      directories.unshift(cwd);
-    const extensions = windows
-      ? (SidecarEnvironment.read(env, "PATHEXT") || ".com;.exe;.bat;.cmd")
-          .toLowerCase()
-          .split(";")
-          .filter(Boolean)
-          .map((extension) =>
-            extension.startsWith(".") ? extension : "." + extension,
-          )
-      : [];
-    let searchRoot = cwd;
+    let searchRoot = path.resolve(cwd);
     if (!windows) {
       try {
         searchRoot = fs.realpathSync.native(cwd);
@@ -866,32 +849,11 @@ export namespace GoEnvironmentReading {
         // The actual Go invocation reports an unusable working directory.
       }
     }
-    const observe = (file: string): void => {
+    for (const file of goToolchainCandidates(searchRoot, env, version)) {
       PluginBuildEnvironmentWitness.add(witness, file);
       // Windows compares the link entries themselves for ErrDot.
       if (windows) PluginBuildEnvironmentWitness.addLink(witness, file);
-    };
-    for (const directory of directories) {
-      const candidate = path.resolve(searchRoot, directory, version);
-      observe(candidate);
-      for (const extension of extensions) observe(candidate + extension);
     }
-  }
-
-  /** Go's Windows filepath.SplitList honors and removes double quotes. */
-  function windowsGoSearchDirectories(search: string): string[] {
-    const directories: string[] = [];
-    let directory = "";
-    let quoted = false;
-    for (const character of search) {
-      if (character === '"') quoted = !quoted;
-      else if (character === ";" && !quoted) {
-        if (directory !== "") directories.push(directory);
-        directory = "";
-      } else directory += character;
-    }
-    if (directory !== "") directories.push(directory);
-    return directories;
   }
 
   /** Answer family of {@link recorded} (`WitnessedLoadAnswers`). */

@@ -29,6 +29,21 @@ import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The namespace owns no mutable cache or native resource.
  */
 export namespace GoToolResolution {
+  /**
+   * The system a lookup follows: its platform's rules, and the variables of the
+   * process that starts the tool, which Windows also consults.
+   *
+   * @evidence contracts/common.md#principled-implementation Windows process creation reads the parent's own variables beside the child's, so both facts belong to the starting process.
+   * @evidence contracts/common.md#clear-and-simple-design `process` already has this shape.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A caller names another system instead of changing the process.
+   * @evidence contracts/common.md#meaningful-documentation The comment states what each fact decides.
+   * @evidence contracts/portability.md#os-neutral-implementation Every system's rules can be followed from any system.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The shape has no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The shape grants no reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The shape owns nothing.
+   */
+  export type Host = Pick<NodeJS.Process, "env" | "platform">;
+
   function isWindowsCommandWrapper(location: string): boolean {
     return /\.(?:bat|cmd)$/i.test(location);
   }
@@ -93,6 +108,8 @@ export namespace GoToolResolution {
   /**
    * Preserve libuv's native target before falling back to cmd/bat wrappers.
    *
+   * @param host The Windows process that starts the tool.
+   * @param isFile Whether a candidate is a file that can be started.
    * @evidence contracts/common.md#principled-implementation Direct native executable candidates take precedence and cmd/bat fallback uses PATHEXT only after that search; explicit wrapper names retain wrapper identity even when missing.
    * @evidence contracts/common.md#clear-and-simple-design One result pairs location with wrapper routing so spawn code does not repeat extension policy.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing wrappers are represented honestly instead of silently selecting another tool to evade spawn failure.
@@ -108,24 +125,25 @@ export namespace GoToolResolution {
     env: NodeJS.ProcessEnv,
     cwd: string,
     witness?: PluginBuildEnvironmentWitness.Record,
+    host: Host = process,
+    isFile: typeof isExecutableFile = isExecutableFile,
   ): IWindowsGoToolResolution {
-    const candidates = executableSearchBases(binary, env, cwd, witness);
+    const candidates = executableSearchBases(binary, env, cwd, witness, host);
     if (isWindowsCommandWrapper(binary)) {
       return {
-        location:
-          candidates.find((file) => isExecutableFile(file, witness)) ?? null,
+        location: candidates.find((file) => isFile(file, witness)) ?? null,
         wrapper: true,
       };
     }
 
     const hasExtension = windowsFileNameHasExtension(binary);
     for (const candidate of candidates) {
-      if (hasExtension && isExecutableFile(candidate, witness)) {
+      if (hasExtension && isFile(candidate, witness)) {
         return { location: candidate, wrapper: false };
       }
       for (const extension of [".com", ".exe"]) {
         const executable = candidate + extension;
-        if (isExecutableFile(executable, witness)) {
+        if (isFile(executable, witness)) {
           return { location: executable, wrapper: false };
         }
       }
@@ -137,7 +155,7 @@ export namespace GoToolResolution {
     for (const candidate of candidates) {
       for (const extension of wrapperExtensions) {
         const executable = candidate + extension;
-        if (isExecutableFile(executable, witness)) {
+        if (isFile(executable, witness)) {
           return { location: executable, wrapper: true };
         }
       }
@@ -166,40 +184,43 @@ export namespace GoToolResolution {
     env: NodeJS.ProcessEnv,
     cwd: string,
     witness?: PluginBuildEnvironmentWitness.Record,
+    host: Host = process,
   ): string[] {
-    if (path.isAbsolute(binary)) return [binary];
-    if (hasPathQualifier(binary)) return [workingPath(cwd, binary)];
+    const { platform } = host;
+    if (pathsOf(platform).isAbsolute(binary)) return [binary];
+    if (hasPathQualifier(binary, platform))
+      return [workingPath(cwd, binary, platform)];
+    if (platform !== "win32")
+      return (env.PATH ?? "/usr/bin:/bin")
+        .split(":")
+        .map((dir) =>
+          workingPath(workingPath(cwd, dir, platform), binary, platform),
+        );
 
-    const directories =
-      process.platform === "win32"
-        ? splitWindowsSearchPath(readPathEnvironment(env))
-            // libuv skips only genuinely empty slices. A quoted-empty slice
-            // survives that check, unquotes to "", and therefore names cwd.
-            .filter((entry) => entry.length > 0)
-            .map(unquoteWindowsSearchEntry)
-        : readPathEnvironment(env).split(path.delimiter);
-    const noDefaultCurrentDirectory =
-      process.platform === "win32"
-        ? readWindowsEnvironmentValue(
-            process.env,
-            "NoDefaultCurrentDirectoryInExePath",
-          )
-        : undefined;
-    if (process.platform === "win32")
-      PluginBuildEnvironmentWitness.addEnvironment(
-        witness,
-        "NoDefaultCurrentDirectoryInExePath",
-        noDefaultCurrentDirectory,
-      );
-    if (
-      process.platform === "win32" &&
-      noDefaultCurrentDirectory === undefined
-    ) {
-      directories.unshift(cwd);
-    }
-    return process.platform === "win32"
-      ? directories.map((dir) => path.resolve(cwd, dir, binary))
-      : directories.map((dir) => workingPath(workingPath(cwd, dir), binary));
+    const search =
+      readWindowsEnvironmentValue(env, "PATH") ??
+      readWindowsEnvironmentValue(host.env, "PATH") ??
+      "";
+    const directories = splitWindowsSearchPath(search)
+      // libuv skips only genuinely empty slices. A quoted-empty slice
+      // survives that check, unquotes to "", and therefore names cwd.
+      .filter((entry) => entry.length > 0)
+      .map(unquoteWindowsSearchEntry);
+    const noDefaultCurrentDirectory = readWindowsEnvironmentValue(
+      host.env,
+      "NoDefaultCurrentDirectoryInExePath",
+    );
+    PluginBuildEnvironmentWitness.addEnvironment(
+      witness,
+      "NoDefaultCurrentDirectoryInExePath",
+      noDefaultCurrentDirectory,
+    );
+    if (noDefaultCurrentDirectory === undefined) directories.unshift(cwd);
+    return directories.map((dir) => path.win32.resolve(cwd, dir, binary));
+  }
+
+  function pathsOf(platform: NodeJS.Platform): path.PlatformPath {
+    return platform === "win32" ? path.win32 : path.posix;
   }
 
   /**
@@ -215,15 +236,21 @@ export namespace GoToolResolution {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Path construction does not retain completed lookups.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No native resource or retained state is acquired.
    */
-  export function workingPath(cwd: string, location = ""): string {
-    if (process.platform === "win32") return path.resolve(cwd, location);
-    const base = path.isAbsolute(cwd) ? cwd : `${process.cwd()}/${cwd}`;
-    const absolute = path.isAbsolute(location)
+  export function workingPath(
+    cwd: string,
+    location = "",
+    platform: NodeJS.Platform = process.platform,
+  ): string {
+    if (platform === "win32") return path.win32.resolve(cwd, location);
+    const base = path.posix.isAbsolute(cwd) ? cwd : `${process.cwd()}/${cwd}`;
+    const absolute = path.posix.isAbsolute(location)
       ? location
       : location === ""
         ? base
         : `${base}/${location}`;
-    return hasParentComponent(absolute) ? absolute : path.normalize(absolute);
+    return hasParentComponent(absolute)
+      ? absolute
+      : path.posix.normalize(absolute);
   }
 
   function hasParentComponent(location: string): boolean {
@@ -261,16 +288,17 @@ export namespace GoToolResolution {
     }
   }
 
-  function hasPathQualifier(location: string): boolean {
-    return (
-      location.includes(path.sep) ||
-      (process.platform === "win32" &&
-        (location.includes("/") || /^[a-zA-Z]:/.test(location)))
-    );
+  function hasPathQualifier(
+    location: string,
+    platform: NodeJS.Platform = process.platform,
+  ): boolean {
+    return platform === "win32"
+      ? /[\\/]|^[a-zA-Z]:/.test(location)
+      : location.includes("/");
   }
 
   function windowsFileNameHasExtension(location: string): boolean {
-    const name = path.basename(location);
+    const name = path.win32.basename(location);
     const dot = name.indexOf(".");
     return dot >= 0 && dot < name.length - 1;
   }
@@ -327,14 +355,6 @@ export namespace GoToolResolution {
       .map(unquoteWindowsSearchEntry)
       .map((ext) => ext.toLowerCase())
       .filter((ext) => ext.length > 0);
-  }
-
-  function readPathEnvironment(env: NodeJS.ProcessEnv = process.env): string {
-    return process.platform === "win32"
-      ? (readWindowsEnvironmentValue(env, "PATH") ??
-          readWindowsEnvironmentValue(process.env, "PATH") ??
-          "")
-      : (env.PATH ?? "/usr/bin:/bin");
   }
 
   /**

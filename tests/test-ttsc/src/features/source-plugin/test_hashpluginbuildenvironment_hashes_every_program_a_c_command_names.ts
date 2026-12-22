@@ -26,6 +26,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Assert each change moves the digest, and an unchanged environment keeps it.
  * 4. Call computeCacheKey with one CC name selected from two PATH roots and
  *    require different compiler bytes to change the complete plugin key.
+ * 5. Compare the exact text each quoting form and each variable of the C
+ *    toolchain adds to the key.
  *
  * @evidence contracts/testing.md#behavioral-verification A missing reference or open change tick requires executable bytes in the environment witness. Settled executable records avoid this read. The unchanged quoted launcher/flag/compiler command keeps its digest; delegated compiler bytes and flag text independently invalidate it. The actual computeCacheKey consumer must also invalidate when the same CC command resolves through PATH to different authored compiler bytes, and preserve an unchanged selection.
  * @evidence contracts/testing.md#independent-expectations Go CC command words can delegate compilation to a later executable; changing that executable or optimization flag changes build input independently of the launcher bytes. Handwritten alpha/bravo files under separate PATH roots independently establish different selected compiler content despite identical CC text.
@@ -56,6 +58,7 @@ export function test_hashpluginbuildenvironment_hashes_every_program_a_c_command
     return hash.digest("hex");
   };
   const command = (flag: string) => `"${launcher}" ${flag} "${compiler}"`;
+  verifyKeyText(root, launcher);
 
   const past = new Date("2020-01-01T00:00:00Z");
   fs.utimesSync(launcher, past, past);
@@ -230,4 +233,73 @@ export function test_hashpluginbuildenvironment_hashes_every_program_a_c_command
     selected,
     "PATH-selected compiler bytes reach the complete key",
   );
+}
+
+/** Compare the text that enters the key: command words and cgo's variables. */
+function verifyKeyText(root: string, launcher: string): void {
+  const text = (env: NodeJS.ProcessEnv): string[] => {
+    const entries: string[] = [];
+    hashPluginBuildEnvironment(
+      { update: (data) => entries.push(data) },
+      undefined,
+      root,
+      env,
+      { readFile: (file) => fs.readFileSync(file) },
+    );
+    return entries;
+  };
+  const fixed = text({});
+  assert.equal(fixed.length, 1, "the build flags alone");
+
+  // cmd/internal/quoted wraps a whole word in either quote.
+  const digest = crypto
+    .createHash("sha256")
+    .update(fs.readFileSync(launcher))
+    .digest("hex");
+  const absent = path.join(root, "absent tool");
+  for (const [CC, identity] of [
+    [`"${launcher}"`, `command:sha256:${digest}`],
+    [`'${launcher}'\t-O2`, `command:sha256:${digest}`],
+    [
+      `  "${launcher}"\n'${launcher}'`,
+      `command:sha256:${digest};1:sha256:${digest}`,
+    ],
+    [`'${absent}'`, `command:missing:${absent}`],
+    [`"${launcher}`, `command:unterminated:"${launcher}`],
+    [`"${launcher}" 'x`, `command:unterminated:"${launcher}" 'x`],
+    ["  ", "command:empty"],
+  ])
+    assert.deepEqual(
+      text({ CC }).slice(1),
+      [JSON.stringify(["CC", `${CC}\0${identity}`])],
+      CC,
+    );
+
+  // What the C compiler, the linker and pkg-config read from the environment.
+  for (const name of [
+    "CPATH",
+    "CPLUS_INCLUDE_PATH",
+    "C_INCLUDE_PATH",
+    "DYLD_LIBRARY_PATH",
+    "INCLUDE",
+    "LD_LIBRARY_PATH",
+    "LIB",
+    "LIBPATH",
+    "LIBRARY_PATH",
+    "MACOSX_DEPLOYMENT_TARGET",
+    "OBJC_INCLUDE_PATH",
+    "PKG_CONFIG_ALLOW_SYSTEM_CFLAGS",
+    "PKG_CONFIG_ALLOW_SYSTEM_LIBS",
+    "PKG_CONFIG_LIBDIR",
+    "PKG_CONFIG_PATH",
+    "PKG_CONFIG_SYSROOT_DIR",
+    "PKG_CONFIG_TOP_BUILD_DIR",
+    "SDKROOT",
+  ]) {
+    assert.deepEqual(text({ [name]: "value" }), [
+      ...fixed,
+      JSON.stringify([name, "value"]),
+    ]);
+    assert.deepEqual(text({ [name]: "" }), fixed);
+  }
 }
