@@ -46,7 +46,10 @@ export function test_built_entries_start_from_one_packed_file(): void {
   for (const entry of ENTRIES) {
     const location = path.join(packageRoot, entry);
     const packed = path
-      .relative(path.dirname(location), path.join(packageRoot, "lib", "pack.js"))
+      .relative(
+        path.dirname(location),
+        path.join(packageRoot, "lib", "pack.js"),
+      )
       .split(path.sep)
       .join("/");
     assert.match(
