@@ -11,6 +11,7 @@ import (
   "strconv"
   "strings"
   "sync/atomic"
+  "testing"
   "time"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -63,6 +64,11 @@ func (inputs memoryInputs) write(name string, content string) {
   made := &memoryEntry{name: filepath.Base(name), content: content}
   inputs[name] = made
   inputs.directory(filepath.Dir(name)).children[made.name] = made
+}
+
+func (inputs memoryInputs) remove(name string) {
+  delete(inputs, name)
+  delete(inputs.directory(filepath.Dir(name)).children, filepath.Base(name))
 }
 
 func (inputs memoryInputs) find(operation string, name string) (*memoryEntry, error) {
@@ -173,6 +179,19 @@ func newMemoryProject(project string, files map[string]string) memoryProject {
 
 func (project memoryProject) identity() rule.ProjectIdentity {
   return rule.ProjectIdentity{PhysicalProjectRoot: project.root}
+}
+
+func (project memoryProject) inputReader() evidenceInputReader {
+  return evidenceInputReader{host: project.inputs}
+}
+
+// config decodes a graph configuration whose populations read the project.
+func (project memoryProject) config(t *testing.T, raw string) graphConfig {
+  t.Helper()
+  config := decodeInventoryConfig(t, project.root, raw)
+  config.inputs = project.inputReader()
+  resolveGraphBases(project.root, &config)
+  return config
 }
 
 // check runs the graph rule over the project and returns what it reported.
