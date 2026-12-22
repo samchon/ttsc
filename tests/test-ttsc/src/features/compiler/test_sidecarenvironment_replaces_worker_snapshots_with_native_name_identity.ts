@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { inspect } from "node:util";
 
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies every environment operation follows the name rule of its system.
@@ -24,6 +26,7 @@ export function test_sidecarenvironment_replaces_worker_snapshots_with_native_na
   const systems = ["win32", "linux", "darwin"] as const;
 
   // 1. Layers.
+  const ledger = new TestFailureLedger();
   for (const [layers, windows, posix] of [
     [[{ Path: "a" }, { PATH: "b" }], { PATH: "b" }, { Path: "a", PATH: "b" }],
     [[{ PATH: "a" }, { Path: "b" }], { PATH: "b" }, { Path: "b", PATH: "a" }],
@@ -36,46 +39,53 @@ export function test_sidecarenvironment_replaces_worker_snapshots_with_native_na
     ],
   ] as [(Env | undefined)[], Env, Env][])
     for (const platform of systems)
-      assert.deepEqual(
-        { ...SidecarEnvironment.mergeOn(platform, ...layers) },
-        platform === "win32" ? windows : posix,
-        `${platform} ${JSON.stringify(layers)}`,
+      ledger.row(`${platform} merges ${JSON.stringify(layers)}`, () =>
+        assert.deepEqual(
+          { ...SidecarEnvironment.mergeOn(platform, ...layers) },
+          platform === "win32" ? windows : posix,
+        ),
       );
-  assert.deepEqual(
-    SidecarEnvironment.merge({ Path: "a" }, { PATH: "b" }),
-    SidecarEnvironment.mergeOn(process.platform, { Path: "a" }, { PATH: "b" }),
-    "the default is the running system",
+  ledger.row("the default is the running system", () =>
+    assert.deepEqual(
+      SidecarEnvironment.merge({ Path: "a" }, { PATH: "b" }),
+      SidecarEnvironment.mergeOn(
+        process.platform,
+        { Path: "a" },
+        { PATH: "b" },
+      ),
+    ),
   );
 
   // 2. One name among its aliases.
-  for (const platform of systems) {
-    const windows = platform === "win32";
-    const read = (env: Env | undefined, name: string) =>
-      SidecarEnvironment.read(env, name, platform);
-    assert.equal(read(undefined, "PATH"), undefined);
-    assert.equal(read({ Path: "a" }, "PATH"), windows ? "a" : undefined);
-    assert.equal(
-      read({ path: "c", Path: "b" }, "PaTh"),
-      windows ? "b" : undefined,
-    );
-    assert.equal(read({ path: "c", PATH: "a" }, "path"), windows ? "a" : "c");
-    assert.equal(read({ PATHEXT: "x" }, "PATH"), undefined);
-    const env: Env = { Path: "a", path: "b", PATHEXT: "x" };
-    SidecarEnvironment.write(env, "path", "new", platform);
-    assert.deepEqual(
-      env,
-      windows
-        ? { PATH: "new", PATHEXT: "x" }
-        : { Path: "a", path: "new", PATHEXT: "x" },
-    );
-    SidecarEnvironment.write(env, "path", undefined, platform);
-    assert.deepEqual(
-      env,
-      windows ? { PATHEXT: "x" } : { Path: "a", PATHEXT: "x" },
-    );
-  }
+  for (const platform of systems)
+    ledger.row(`${platform} reads and writes among aliases`, () => {
+      const windows = platform === "win32";
+      const read = (env: Env | undefined, name: string) =>
+        SidecarEnvironment.read(env, name, platform);
+      assert.equal(read(undefined, "PATH"), undefined);
+      assert.equal(read({ Path: "a" }, "PATH"), windows ? "a" : undefined);
+      assert.equal(
+        read({ path: "c", Path: "b" }, "PaTh"),
+        windows ? "b" : undefined,
+      );
+      assert.equal(read({ path: "c", PATH: "a" }, "path"), windows ? "a" : "c");
+      assert.equal(read({ PATHEXT: "x" }, "PATH"), undefined);
+      const env: Env = { Path: "a", path: "b", PATHEXT: "x" };
+      SidecarEnvironment.write(env, "path", "new", platform);
+      assert.deepEqual(
+        env,
+        windows
+          ? { PATH: "new", PATHEXT: "x" }
+          : { Path: "a", path: "new", PATHEXT: "x" },
+      );
+      SidecarEnvironment.write(env, "path", undefined, platform);
+      assert.deepEqual(
+        env,
+        windows ? { PATHEXT: "x" } : { Path: "a", PATHEXT: "x" },
+      );
+    });
 
-  // 3. Complete replacement.
+  // 3. Complete replacement. Each snapshot replaces the one before it.
   for (const platform of systems) {
     const target: Env = { NODE_OPTIONS: "stale", stale: "old" };
     for (const [snapshot, windows, posix] of [
@@ -94,16 +104,17 @@ export function test_sidecarenvironment_replaces_worker_snapshots_with_native_na
         { EMPTY: "" },
         { node_options: "lower", EMPTY: "" },
       ],
-    ] as [Env, Env, Env][]) {
-      const before = { ...snapshot };
-      SidecarEnvironment.replace(target, snapshot, platform);
-      const expected = platform === "win32" ? windows : posix;
-      assert.deepEqual(target, expected, platform);
-      assert.deepEqual(snapshot, before, "the snapshot stays the caller's");
-      SidecarEnvironment.replace(target, target, platform);
-      assert.deepEqual(target, expected, "an environment replaces itself");
-    }
-    SidecarEnvironment.replace(target, {}, platform);
-    assert.deepEqual(target, {});
+      [{}, {}, {}],
+    ] as [Env, Env, Env][])
+      ledger.row(`${platform} replaces by ${inspect(snapshot)}`, () => {
+        const before = { ...snapshot };
+        SidecarEnvironment.replace(target, snapshot, platform);
+        const expected = platform === "win32" ? windows : posix;
+        assert.deepEqual(target, expected);
+        assert.deepEqual(snapshot, before, "the snapshot stays the caller's");
+        SidecarEnvironment.replace(target, target, platform);
+        assert.deepEqual(target, expected, "an environment replaces itself");
+      });
   }
+  ledger.throwIfFailed("an environment broke the name rule of its system");
 }

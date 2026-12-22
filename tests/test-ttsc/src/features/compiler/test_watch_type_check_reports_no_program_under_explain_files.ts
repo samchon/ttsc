@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { answerCommands } from "../../internal/answerCommands";
 
@@ -77,6 +78,7 @@ export function test_watch_type_check_reports_no_program_under_explain_files(): 
   const incremental = ["--incremental", "true", "--tsBuildInfoFile", state];
 
   // 1. What is asked for, and what the answer becomes.
+  const ledger = new TestFailureLedger();
   const explanation = `${source}\n  Matched by include pattern 'src'\n`;
   for (const [name, compilerOptions, stdout, args, files, displayed] of [
     ["plain", {}, `${source}\n`, [...base, ...list], [source], ""],
@@ -104,15 +106,17 @@ export function test_watch_type_check_reports_no_program_under_explain_files(): 
       undefined,
       explanation,
     ],
-  ] as const) {
-    const plain = check(compilerOptions, { stdout });
-    assert.deepEqual(plain.args, args, name);
-    assert.equal(plain.result.status, 0, name);
-    assert.deepEqual(plain.result.programFiles, files, name);
-    assert.equal(plain.result.stdout, displayed, name);
-    const kept = check(compilerOptions, { stdout }, state);
-    assert.deepEqual(kept.args, [...args, ...incremental], name);
-  }
+  ] as const)
+    ledger.row(name, () => {
+      const plain = check(compilerOptions, { stdout });
+      assert.deepEqual(plain.args, args);
+      assert.equal(plain.result.status, 0);
+      assert.deepEqual(plain.result.programFiles, files);
+      assert.equal(plain.result.stdout, displayed);
+      const kept = check(compilerOptions, { stdout }, state);
+      assert.deepEqual(kept.args, [...args, ...incremental]);
+    });
+  ledger.throwIfFailed("a check asked for or read the wrong list");
   // The user's own incremental state is not replaced.
   assert.deepEqual(check({ incremental: true }, {}, state).args, [
     ...base,
@@ -185,7 +189,10 @@ export function test_watch_type_check_reports_no_program_under_explain_files(): 
     { status: 1, stdout: "" },
     { signal: "SIGKILL", stdout: listed },
   ] as const)
-    assert.throws(() => share(cut), /before its list of files was whole/);
+    ledger.row(`a list cut by ${JSON.stringify(cut)}`, () =>
+      assert.throws(() => share(cut), /before its list of files was whole/),
+    );
+  ledger.throwIfFailed("a part of a list passed as the whole");
 
   // 4. The options behind a response file, which only the compiler can show.
   const response = path.join(root, "options.txt");

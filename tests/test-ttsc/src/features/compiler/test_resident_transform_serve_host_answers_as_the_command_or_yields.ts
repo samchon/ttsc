@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 import { ResidentTransformServeHost } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHost";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
 import { authorTransformServe } from "../../internal/authorTransformServe";
@@ -40,23 +41,29 @@ export async function test_resident_transform_serve_host_answers_as_the_command_
   const silent = () => authorTransformServe(() => undefined);
 
   // 1. What the client starts and writes.
-  for (const name of ["host.cjs", "host.mjs", "host.js", "host.ts", "host"]) {
-    const binary = path.join(root, name);
-    const { client, host } = open(silent(), binary);
-    const script = name !== "host";
-    assert.deepEqual(host.command, {
-      args: script ? [binary, "transform-serve"] : ["transform-serve"],
-      binary: script ? process.execPath : binary,
-      options: {
-        cwd: root,
-        env,
-        stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true,
-      },
+  const ledger = new TestFailureLedger();
+  for (const name of ["host.cjs", "host.mjs", "host.js", "host.ts", "host"])
+    ledger.row(`starts ${name}`, () => {
+      const binary = path.join(root, name);
+      const { client, host } = open(silent(), binary);
+      try {
+        const script = name !== "host";
+        assert.deepEqual(host.command, {
+          args: script ? [binary, "transform-serve"] : ["transform-serve"],
+          binary: script ? process.execPath : binary,
+          options: {
+            cwd: root,
+            env,
+            stdio: ["pipe", "pipe", "pipe"],
+            windowsHide: true,
+          },
+        });
+        assert.equal(host.held, false, "an idle host keeps no process alive");
+      } finally {
+        client.dispose();
+      }
     });
-    assert.equal(host.held, false, "an idle host keeps no process alive");
-    client.dispose();
-  }
+  ledger.throwIfFailed("a host was started wrong");
   const lines: authorTransformServe.IRequest[] = [];
   const recorder = open(
     authorTransformServe((request) => {
@@ -101,36 +108,41 @@ export async function test_resident_transform_serve_host_answers_as_the_command_
     ["stderr", "stdout"],
     ["stdout", "stderr"],
   ] as const)
-    for (const size of [1, 7, 1 << 20]) {
-      const { client, host } = open(
-        AuthoredHostProcess.starter({
-          line: (line, self) => {
-            const frames = authorTransformServe.frames(
-              JSON.parse(line).nonce,
-              written,
-            );
-            for (const stream of order) {
-              const bytes = Buffer.from(frames[stream]);
-              for (let at = 0; at < bytes.length; at += size)
-                self[stream].write(bytes.subarray(at, at + size));
-            }
-          },
-        }),
-      );
-      const running = client.run([], {});
-      assert.equal(client.busy, true);
-      assert.equal(host.held, true, "a pending answer keeps the caller alive");
-      assert.equal(
-        await client.run([], {}),
-        undefined,
-        "a busy host yields without disturbing its generation",
-      );
-      assert.deepEqual(await running, expected, `${order} in ${size}`);
-      assert.equal(client.busy, false);
-      assert.equal(client.alive, true);
-      assert.equal(host.held, false);
-      client.dispose();
-    }
+    for (const size of [1, 7, 1 << 20])
+      await ledger.rowAsync(`${order} in ${size}`, async () => {
+        const { client, host } = open(
+          AuthoredHostProcess.starter({
+            line: (line, self) => {
+              const frames = authorTransformServe.frames(
+                JSON.parse(line).nonce,
+                written,
+              );
+              for (const stream of order) {
+                const bytes = Buffer.from(frames[stream]);
+                for (let at = 0; at < bytes.length; at += size)
+                  self[stream].write(bytes.subarray(at, at + size));
+              }
+            },
+          }),
+        );
+        try {
+          const running = client.run([], {});
+          assert.equal(client.busy, true);
+          assert.equal(host.held, true, "an answer keeps the caller alive");
+          assert.equal(
+            await client.run([], {}),
+            undefined,
+            "a busy host yields without disturbing its generation",
+          );
+          assert.deepEqual(await running, expected);
+          assert.equal(client.busy, false);
+          assert.equal(client.alive, true);
+          assert.equal(host.held, false);
+        } finally {
+          client.dispose();
+        }
+      });
+  ledger.throwIfFailed("an answer depended on how its bytes arrived");
   const idle = open(authorTransformServe(() => ({ reply: { status: 0 } })));
   idle.host.stdout.write("printed between generations\n");
   await turn();
@@ -170,15 +182,21 @@ export async function test_resident_transform_serve_host_answers_as_the_command_
       host.stderr.destroy(new Error("ECONNRESET")),
     ),
   };
-  for (const [name, program] of Object.entries(ends)) {
-    const { client, host } = open(program);
-    assert.equal(await client.run([], {}), undefined, name);
-    assert.equal(client.alive, false, name);
-    assert.equal(client.busy, false, name);
-    assert.equal(host.stdin.destroyed, true, name);
-    assert.equal(host.running, false, name);
-    assert.equal(await client.run([], {}), undefined, `${name}, later`);
-  }
+  for (const [name, program] of Object.entries(ends))
+    await ledger.rowAsync(name, async () => {
+      const { client, host } = open(program);
+      try {
+        assert.equal(await client.run([], {}), undefined);
+        assert.equal(client.alive, false);
+        assert.equal(client.busy, false);
+        assert.equal(host.stdin.destroyed, true);
+        assert.equal(host.running, false);
+        assert.equal(await client.run([], {}), undefined, "a later request");
+      } finally {
+        client.dispose();
+      }
+    });
+  ledger.throwIfFailed("a host that ended was still believed");
   const { client, host } = open(silent());
   const pending = client.run([], {});
   client.dispose();

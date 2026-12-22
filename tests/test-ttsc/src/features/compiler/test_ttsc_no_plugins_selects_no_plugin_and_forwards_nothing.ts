@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 import { parseTtscBuildArgs } from "../../../../../packages/ttsc/src/launcher/internal/parseTtscBuildArgs";
 import { prepareTtscBuildMode } from "../../../../../packages/ttsc/src/launcher/internal/prepareTtscBuildMode";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies `ttsc --no-plugins` selects no plugin entry and never reaches tsgo.
@@ -22,21 +23,19 @@ import { prepareTtscBuildMode } from "../../../../../packages/ttsc/src/launcher/
  * @evidence contracts/testing.md#execution-ownership A unit test calling the launcher parser and mode adapter in process; it starts no CLI, compiler or plugin host.
  */
 export function test_ttsc_no_plugins_selects_no_plugin_and_forwards_nothing(): void {
-  for (const [argv, mode] of [
-    [["--no-plugins"], "build"],
-    [["--no-plugins"], "check"],
-    [["--watch", "--no-plugins", "--noEmit"], "build"],
-  ] as const) {
-    const options = prepareTtscBuildMode(parseTtscBuildArgs(argv), mode);
-    assert.equal(options.plugins, false, argv.join(" "));
-    assert.deepEqual(options.passthrough, [], argv.join(" "));
-  }
-  for (const mode of ["build", "check"] as const)
-    assert.equal(
-      prepareTtscBuildMode(parseTtscBuildArgs([]), mode).plugins,
-      undefined,
-    );
-  const forwarded = parseTtscBuildArgs(["--strict", "--no-plugins"]);
-  assert.equal(forwarded.plugins, false);
-  assert.deepEqual(forwarded.passthrough, ["--strict"]);
+  const ledger = new TestFailureLedger();
+  for (const [argv, mode, plugins, passthrough] of [
+    [["--no-plugins"], "build", false, []],
+    [["--no-plugins"], "check", false, []],
+    [["--watch", "--no-plugins", "--noEmit"], "build", false, []],
+    [[], "build", undefined, []],
+    [[], "check", undefined, []],
+    [["--strict", "--no-plugins"], "build", false, ["--strict"]],
+  ] as const)
+    ledger.row([mode, ...argv].join(" "), () => {
+      const options = prepareTtscBuildMode(parseTtscBuildArgs(argv), mode);
+      assert.equal(options.plugins, plugins);
+      assert.deepEqual(options.passthrough, passthrough);
+    });
+  ledger.throwIfFailed("a plugin selection was read wrong");
 }
