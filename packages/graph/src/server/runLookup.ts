@@ -4,7 +4,7 @@ import { ITtscGraphLookup } from "../structures/ITtscGraphLookup";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { isArtifactNodeKind } from "../structures/TtscGraphArtifactNodeKind";
 import { exportFanIn } from "./exportSurface";
-import { isExternalNode, isSupportPath } from "./pathPolicy";
+import { isExternalNode, isSupportPath, isTestPath } from "./pathPolicy";
 import { IRunnerOutput, resultNext } from "./resultNext";
 import { decoratorsOf, docTagsOf, signatureOf } from "./runDetails";
 
@@ -307,7 +307,7 @@ function scoreNode(
 
   // Dampen what is rarely the intended target.
   if (node.ignored) score *= 0.3;
-  if (isTestFile(node.file)) score *= 0.7;
+  if (isTestPath(node.file)) score *= 0.7;
   if (!wantsSupport && isSupportPath(node.file)) score *= 0.35;
   if (!wantsInternal && isInternalish(node)) score *= 0.82;
   return score;
@@ -390,13 +390,6 @@ function degree(graph: TtscGraphMemory, id: string): number {
 
 function isStructural(kind: string): boolean {
   return kind === "contains" || kind === "exports";
-}
-
-function isTestFile(file: string): boolean {
-  return (
-    /(^|\/)(test|tests|__tests__|spec)\//.test(file) ||
-    /\.(test|spec)\.[cm]?tsx?$/.test(file)
-  );
 }
 
 function bound(
