@@ -19,7 +19,11 @@
  * @param names The names Node's static export detection finds for it.
  * @param moduleExportsKey Whether the runtime's namespace carries
  *   `module.exports`.
- * @evidence contracts/common.md#principled-implementation Public createRequire routes loading through the shared CommonJS cache; deduplicated detected names preserve Node's own-only projection, getter-error suppression and capability-selected marker behavior without guessing dynamic exports.
+ * @param main Whether the module is the process entry, which the CommonJS
+ *   loader then loads as its main module, by the call Node itself makes. Served
+ *   as CommonJS source instead, an entry in a `type: module` package is taken
+ *   for an ES module by some releases (samchon/ttsc#2703).
+ * @evidence contracts/common.md#principled-implementation Public createRequire routes loading through the shared CommonJS cache; deduplicated detected names preserve Node's own-only projection, getter-error suppression and capability-selected marker behavior without guessing dynamic exports. The process entry goes through Module._load with its main flag, the call Node's own runner makes, because createRequire cannot load a main module.
  * @evidence contracts/common.md#clear-and-simple-design One source builder isolates the ESM-to-CommonJS adaptation; callers supply actual detected names and loader capability rather than embedding another compatibility policy.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Supported createRequire and generated ESM adapt the selected public loader lane. JSON quoting protects caller text; only named-property getter errors are suppressed by the specified Node policy, while native load and own-inspection failures propagate.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish caller-selected loader adaptation, captured default, own-only names, getter errors and marker/version behavior; parameters identify URL, native filename and supplied capability.
@@ -34,11 +38,19 @@ export function commonJsImportFacade(
   filename: string,
   names: readonly string[],
   moduleExportsKey: boolean,
+  main: boolean = false,
 ): string {
   const lines = [
-    `import { createRequire as __ttscCreateRequire } from "node:module";`,
+    ...(main
+      ? [
+          `import __ttscLoader from "node:module";`,
+          `const __ttscModule = __ttscLoader._load(${JSON.stringify(filename)}, null, true);`,
+        ]
+      : [
+          `import { createRequire as __ttscCreateRequire } from "node:module";`,
+          `const __ttscModule = __ttscCreateRequire(${JSON.stringify(url)})(${JSON.stringify(filename)});`,
+        ]),
     `const __ttscHasOwn = Object.hasOwn;`,
-    `const __ttscModule = __ttscCreateRequire(${JSON.stringify(url)})(${JSON.stringify(filename)});`,
     `export default __ttscModule;`,
   ];
   if (moduleExportsKey)

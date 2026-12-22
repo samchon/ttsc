@@ -77,12 +77,11 @@ import { restoreStrippedNodeBuiltinScheme } from "./restoreStrippedNodeBuiltinSc
  * through the CommonJS loader (`commonJsImportFacade`): handed to the ESM
  * loader with source, the module's own `require()` bypasses the hooks on some
  * releases, so a nested `require("./x.js")` backed only by `x.ts` failed there.
- * Capability and entry predicates also admit direct CommonJS source lanes. One
- * reach the API lacks on some releases is `require.resolve`, which is probed
- * before installation. On those releases a CommonJS body that can reach it
- * receives an owned require function whose resolve member applies the same
- * source policy. Its
- * shared extension registry preserves live registrations. Installation also
+ * The facade of the process entry loads it as the main module. One reach the API
+ * lacks on some releases is `require.resolve`, which is probed before
+ * installation. On those releases a CommonJS body that can reach it receives an
+ * owned require function whose resolve member applies the same source policy.
+ * Its shared extension registry preserves live registrations. Installation also
  * advertises missing CommonJS source extensions in the process registry because
  * ecosystem tools inspect it before resolution; existing handlers remain intact
  * and foreign resolver methods are never replaced.
@@ -349,25 +348,9 @@ const runtimeEntryUrls = new Set<string>();
 /**
  * The process entry, where Node's ESM loader opens it: resolved with no parent
  * and without the `require` condition, as an `--import` preload makes Node run
- * every entry. A CommonJS entry is handed to Node with its source rather than
- * as the facade, so Node loads it as the main module.
+ * every entry. The facade of a CommonJS entry loads it as the main module.
  */
 const esmEntryUrls = new Set<string>();
-
-/**
- * CommonJS modules the ESM loader evaluates from their source on a runtime
- * whose `require` is then Node's narrower one
- * (`RuntimeLoaderCapabilities.hookedCommonJsImportKeepsRequire`).
- */
-const narrowRequireUrls = new Set<string>();
-
-/**
- * Modules a {@link narrowRequireUrls} module asks for. That `require` loads
- * through the ESM loader and accepts only a module Node evaluates as CommonJS,
- * so a CommonJS module it asks for is handed to Node with its source, never as
- * the facade, which is an ES module.
- */
-const narrowRequestedUrls = new Set<string>();
 
 /**
  * Rescue an extensionless or directory relative specifier that Node's resolver
@@ -430,7 +413,8 @@ function resolve(
       !isDescriptorEvaluatorBootstrap(context.parentURL ?? "")
     )
       return { shortCircuit: true, url: moduleApi.url };
-    rememberCommonJsImportRole(result.url, context);
+    if (context.parentURL === undefined && !hasCondition(context, "require"))
+      esmEntryUrls.add(result.url);
     return result;
   } finally {
     PluginDescriptorInputRecorder.end(observation, selected);
@@ -490,21 +474,6 @@ function runtimeFilePath(value: string | undefined): string | undefined {
     }
   }
   return path.isAbsolute(value) ? path.resolve(value) : undefined;
-}
-
-/**
- * Record what a resolution that did not go through `require()` means for how a
- * CommonJS module it reaches is handed to Node: the process entry, or a module
- * a narrow `require` asked for ({@link narrowRequestedUrls}).
- */
-function rememberCommonJsImportRole(
-  url: string,
-  context: ResolveContext,
-): void {
-  if (hasCondition(context, "require")) return;
-  if (context.parentURL === undefined) esmEntryUrls.add(url);
-  else if (narrowRequireUrls.has(context.parentURL))
-    narrowRequestedUrls.add(url);
 }
 
 /** Remember an ESM root until its synchronous load hook prepares the project. */
@@ -570,33 +539,8 @@ function load(
     served.moduleOptions,
   );
   // An ESM import of a CommonJS source gets the facade, which loads the module
-  // through the CommonJS loader, through the selected public CommonJS load boundary
-  // (`commonJsImportFacade`); entry predicates can instead admit served source.
-  if (format === "commonjs" && !hasCondition(context, "require")) {
-    if (servesCommonJsFromSource(url)) {
-      if (process.env.TTSC_E2E_TRACE)
-        E2ETrace.runtimePreparation(
-          served.source,
-          filename,
-          format,
-          "ttsx-commonjs-source-import",
-          {
-            emittedFile: served.emittedFile,
-            moduleOptions: served.moduleOptions,
-            sourceFile: served.sourceFile,
-            selectedTsconfig: served.selectedTsconfig,
-            buildScope: served.buildScope,
-          },
-        );
-      return {
-        format,
-        shortCircuit: true,
-        source:
-          !nativeRequireResolveHooks || narrowRequireUrls.has(url)
-            ? CommonJsRuntimeSource.prepare(served.source, filename)
-            : served.source,
-      };
-    }
+  // through the CommonJS loader (`commonJsImportFacade`).
+  if (format === "commonjs" && !hasCondition(context, "require"))
     return {
       format: "module",
       shortCircuit: true,
@@ -608,9 +552,9 @@ function load(
           served.source,
         ),
         RuntimeLoaderCapabilities.commonJsNamespaceCarriesModuleExports(),
+        esmEntryUrls.has(url),
       ),
     };
-  }
   if (process.env.TTSC_E2E_TRACE)
     E2ETrace.runtimePreparation(
       served.source,
@@ -690,7 +634,7 @@ function loadJavaScript(
     );
     return loaded;
   }
-  if (keepsRequire || servesCommonJsFromSource(url)) {
+  if (keepsRequire) {
     const preparedSource = inlineServedSourceMap(source, filename, filename);
     if (process.env.TTSC_E2E_TRACE)
       E2ETrace.runtimePreparation(
@@ -713,24 +657,9 @@ function loadJavaScript(
       filename,
       runtimeCommonJsExportNames(filename, source),
       RuntimeLoaderCapabilities.commonJsNamespaceCarriesModuleExports(),
+      esmEntryUrls.has(url),
     ),
   };
-}
-
-/**
- * Whether a CommonJS module an ESM import reached is handed to Node with its
- * source rather than as the facade: the process entry, which Node then loads as
- * the main module, and a module a narrow `require` asked for. Where the source
- * gets Node's narrower `require`, the module is recorded, so a CommonJS module
- * it asks for is handed over the same way.
- */
-function servesCommonJsFromSource(url: string): boolean {
-  if (!esmEntryUrls.has(url) && !narrowRequestedUrls.has(url)) return false;
-  if (
-    !RuntimeLoaderCapabilities.hookedCommonJsImportKeepsRequire(loaderAnswers)
-  )
-    narrowRequireUrls.add(url);
-  return true;
 }
 
 /**
