@@ -254,7 +254,7 @@ func (r ProgramResolutions) Shared(next ProgramResolutions) bool {
 func (r ProgramResolutions) Same(next ProgramResolutions, path tspath.PathKey) bool {
   return len(r.modules[path]) == len(next.modules[path]) &&
     len(r.typeReferences[path]) == len(next.typeReferences[path]) &&
-    resolutionsAgree(r.modules[path], next.modules[path], resolvedModuleName, true) &&
+    resolutionsAgree(r.modules[path], next.modules[path], resolvedModuleOutcome, true) &&
     resolutionsAgree(r.typeReferences[path], next.typeReferences[path], resolvedTypeReferenceName, true)
 }
 
@@ -271,8 +271,30 @@ func (r ProgramResolutions) Same(next ProgramResolutions, path tspath.PathKey) b
 // @evidence contracts/performance.md#reuse-equivalent-work The answer lets an edit that only adds an import keep its importers' results.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The comparison retains nothing.
 func (r ProgramResolutions) Agree(next ProgramResolutions, path tspath.PathKey) bool {
-  return resolutionsAgree(r.modules[path], next.modules[path], resolvedModuleName, false) &&
+  return resolutionsAgree(r.modules[path], next.modules[path], resolvedModuleOutcome, false) &&
     resolutionsAgree(r.typeReferences[path], next.typeReferences[path], resolvedTypeReferenceName, false)
+}
+
+// droppedTargets returns the files of program, which r describes, that the file
+// filed under path reached through names it no longer asks for in next.
+func (r ProgramResolutions) droppedTargets(next ProgramResolutions, program *Program, path tspath.PathKey) map[tspath.PathKey]struct{} {
+  dropped := map[tspath.PathKey]struct{}{}
+  add := func(target *innerast.SourceFile) {
+    if target != nil {
+      dropped[target.PathKey()] = struct{}{}
+    }
+  }
+  for name, resolved := range r.modules[path] {
+    if _, kept := next.modules[path][name]; !kept && resolvedModuleName(resolved) != "" {
+      add(program.GetSourceFileForResolvedModule(resolved))
+    }
+  }
+  for name, resolved := range r.typeReferences[path] {
+    if _, kept := next.typeReferences[path][name]; !kept && resolvedTypeReferenceName(resolved) != "" {
+      add(program.GetSourceFile(resolved.ResolvedFileName))
+    }
+  }
+  return dropped
 }
 
 func resolutionsAgree[T any](previous, next module.ModeAwareCache[T], name func(T) string, all bool) bool {
@@ -290,6 +312,16 @@ func resolvedModuleName(resolved *module.ResolvedModule) string {
     return ""
   }
   return string(resolved.ResolvedFileName)
+}
+
+// resolvedModuleOutcome is the resolved file name, or what a failed resolution
+// still found, which the report names: declarations that `exports` hides, or a
+// file no content mapper includes.
+func resolvedModuleOutcome(resolved *module.ResolvedModule) string {
+  if name := resolvedModuleName(resolved); name != "" || resolved == nil {
+    return name
+  }
+  return "\x00" + string(resolved.AlternateResult) + "\x00" + string(resolved.UnclaimedContentMapperFile)
 }
 
 func resolvedTypeReferenceName(resolved *module.ResolvedTypeReferenceDirective) string {

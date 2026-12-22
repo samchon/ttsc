@@ -20,7 +20,7 @@ import "testing"
 // @evidence contracts/testing.md#behavioral-verification A real Session applies each batch; the counts come from the operation and the report from the resulting Program.
 // @evidence contracts/testing.md#independent-expectations One reconstruction and one checker per changed batch follow from the batch having one final state; a cold load supplies the report.
 // @evidence contracts/testing.md#distinguishing-cases Import-moving batches in both orders, bodies only, unchanged saves, a mixed batch, a member the batch drops and edits that are errors alone.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary projects with in-process Sessions that each case closes; no native binary starts.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over in-memory projects with in-process Sessions that each case closes; no native binary starts.
 func TestSessionApplyAllBuildsEachGenerationOnce(t *testing.T) {
   body := func(name, value string) string { return "export const " + name + " = " + value + ";\n" }
   for _, c := range []struct {
@@ -42,9 +42,9 @@ func TestSessionApplyAllBuildsEachGenerationOnce(t *testing.T) {
     }, 1, 1, 1},
   } {
     t.Run(c.name, func(t *testing.T) {
-      root := t.TempDir()
+      root := newMemoryProject(t)
       write := residentFixtureWriter(t, root)
-      write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[]},"include":["src"]}`)
+      write("tsconfig.json", memoryConfig)
       write("src/kept.ts", "export const kept: number = \"kept\";\n")
       for _, name := range []string{"a", "b", "c"} {
         write("src/"+name+".ts", body(name, "0"))
@@ -77,9 +77,9 @@ func TestSessionApplyAllBuildsEachGenerationOnce(t *testing.T) {
   }
 
   t.Run("dropped member", func(t *testing.T) {
-    root := t.TempDir()
+    root := newMemoryProject(t)
     write := residentFixtureWriter(t, root)
-    write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[]},"files":["src/main.ts"]}`)
+    write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[],"lib":["es5"],"skipDefaultLibCheck":true},"files":["src/main.ts"]}`)
     write("src/main.ts", "import \"./dropped\";\n")
     write("src/dropped.ts", "export const dropped = 1;\n")
     session := newIncrementalSession(t, root)

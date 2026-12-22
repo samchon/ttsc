@@ -217,15 +217,24 @@ func newTransformGraph(prog *Program, cwd string, keys map[string]struct{}, prev
     resolution, replayed = observeProgramResolutions(prog, cwd, sources)
     resolution.Universal = slices.Clone(previous.universal)
     resolution.universalFailure = previous.universalFailure
+    carried := slices.Clone(previous.universal)
     for _, key := range kept {
       if candidates, held := previous.Candidates[key]; held {
         resolution.Candidates[key] = candidates
+        carried = append(carried, candidates...)
       }
       if failure, held := previous.resolutionFailures[key]; held {
         resolution.Failures[key] = failure
       }
     }
+    if prog.replacedInputs != nil {
+      for index, key := range carried {
+        carried[index] = transformInputPath(cwd, key)
+      }
+      prog.inputObserver.adopt(carried, prog.replacedInputs)
+    }
   }
+  prog.replacedInputs = nil
   graph := &TransformGraph{
     Membership:                programRootMembership(prog),
     Edges:                     map[string][]string{},
@@ -362,11 +371,7 @@ func (graph *TransformGraph) attachObservedInputProof(observer *inputObservation
     failures = map[string]string{}
   }
   for input := range inputs {
-    file := filepath.FromSlash(input)
-    if !filepath.IsAbs(file) {
-      file = filepath.Join(cwd, file)
-    }
-    observation, predicateFailure := observer.predicateProof(file)
+    observation, predicateFailure := observer.predicateProof(transformInputPath(cwd, input))
     if predicateFailure == "" {
       observations[input] = observation
     }
@@ -474,6 +479,15 @@ func TransformOutputKey(cwd, fileName string) string {
     return filepath.ToSlash(fileName)
   }
   return filepath.ToSlash(rel)
+}
+
+// transformInputPath is the native path of an envelope key.
+func transformInputPath(cwd, key string) string {
+  file := filepath.FromSlash(key)
+  if filepath.IsAbs(file) {
+    return file
+  }
+  return filepath.Join(cwd, file)
 }
 
 // isOutsideRelativePath reports whether rel escapes the project root (starts

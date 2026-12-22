@@ -23,11 +23,11 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Real Session.Apply calls are observed through the resident Program pointer and the raw diagnostic objects Program.Diagnostics returns.
 // @evidence contracts/testing.md#independent-expectations An unchanged save changes no input, so the same generation is expected; the cold load is the oracle after a real edit.
 // @evidence contracts/testing.md#distinguishing-cases An unchanged save of the erroneous file, of a clean file and of that file's text behind a byte order mark are separate steps, and a later real edit shows reuse still holds; a new generation or a re-check fails the identity assertions.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project with an in-process Session the test closes; no native binary starts.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory project with an in-process Session the test closes; no native binary starts.
 func TestSessionKeepsItsGenerationForAnUnchangedSave(t *testing.T) {
-  root := t.TempDir()
+  root := newMemoryProject(t)
   write := residentFixtureWriter(t, root)
-  write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[]},"include":["src"]}`)
+  write("tsconfig.json", memoryConfig)
   betaText := "export const beta: number = 1;\n"
   gammaText := "export const gamma: number = \"gamma\";\n"
   beta := write("src/beta.ts", betaText)

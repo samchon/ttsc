@@ -2,10 +2,11 @@ package configloaderscratch
 
 import (
   "os"
-  "os/exec"
   "path/filepath"
   "strings"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
 // TestIdentityTempBaseUsesOnlyAnExistingOrdinaryChild verifies the shared
@@ -20,7 +21,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Calls the shared selector on real Windows directories and junctions, then performs temporary creation and removal at its selected base; unsupported layouts return no preferred base and the project directory's timestamp stays unchanged.
 // @evidence contracts/testing.md#independent-expectations The authored sibling, missing child, linked child, same-drive junction and ancestor layouts define valid and invalid paths before the selector runs; the project stat and empty identities listing independently detect root churn and scratch residue.
 // @evidence contracts/testing.md#distinguishing-cases Same-drive cache/config junctions and ancestor TEMP contrast with a cross-drive config junction, independent same-volume TEMP, missing and linked identities, and a config inside identities; callers separately test legacy fallback creation.
-// @evidence contracts/testing.md#execution-ownership This named Go unit calls the shared filesystem selector directly; cmd only creates junction fixtures, and no compiler, config evaluator, or native plugin runs.
+// @evidence contracts/testing.md#execution-ownership This named Go unit calls the shared filesystem selector directly; junction fixtures are created in process, and no compiler, config evaluator, or native plugin runs.
 func TestIdentityTempBaseUsesOnlyAnExistingOrdinaryChild(t *testing.T) {
   root := t.TempDir()
   project := filepath.Join(root, "project")
@@ -86,22 +87,22 @@ func TestIdentityTempBaseUsesOnlyAnExistingOrdinaryChild(t *testing.T) {
     t.Fatalf("identity scratch remains: %v, %v", entries, err)
   }
   linkedRoot := filepath.Join(root, "linked-cache")
-  if out, err := exec.Command("cmd", "/c", "mklink", "/J", linkedRoot, recordRoot).CombinedOutput(); err != nil {
-    t.Fatalf("cache-root junction failed: %v: %s", err, out)
+  if err := windowsjunction.Create(linkedRoot, recordRoot); err != nil {
+    t.Fatalf("cache-root junction failed: %v", err)
   }
   if got := IdentityTempBase(config, otherTemp, linkedRoot); got != physicalIdentity {
     t.Fatalf("same-drive linked root did not select canonical identities: %q", got)
   }
   linkedProject := filepath.Join(root, "linked-project")
-  if out, err := exec.Command("cmd", "/c", "mklink", "/J", linkedProject, project).CombinedOutput(); err != nil {
-    t.Fatalf("project junction failed: %v: %s", err, out)
+  if err := windowsjunction.Create(linkedProject, project); err != nil {
+    t.Fatalf("project junction failed: %v", err)
   }
   if got := IdentityTempBase(filepath.Join(linkedProject, "banner.config.ts"), otherTemp, recordRoot); got != physicalIdentity {
     t.Fatalf("same-drive linked config did not select canonical identities: %q", got)
   }
   linkedTemp := filepath.Join(root, "linked-temp")
-  if out, err := exec.Command("cmd", "/c", "mklink", "/J", linkedTemp, project).CombinedOutput(); err != nil {
-    t.Fatalf("TEMP junction failed: %v: %s", err, out)
+  if err := windowsjunction.Create(linkedTemp, project); err != nil {
+    t.Fatalf("TEMP junction failed: %v", err)
   }
   if got := IdentityTempBase(config, linkedTemp, recordRoot); got != physicalIdentity {
     t.Fatalf("physical ancestor TEMP did not select identities: %q", got)
@@ -110,8 +111,8 @@ func TestIdentityTempBaseUsesOnlyAnExistingOrdinaryChild(t *testing.T) {
   if err := os.Mkdir(linkedIdentityRoot, 0o755); err != nil {
     t.Fatal(err)
   }
-  if out, err := exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(linkedIdentityRoot, "identities"), identity).CombinedOutput(); err != nil {
-    t.Fatalf("identity junction failed: %v: %s", err, out)
+  if err := windowsjunction.Create(filepath.Join(linkedIdentityRoot, "identities"), identity); err != nil {
+    t.Fatalf("identity junction failed: %v", err)
   }
   if got := IdentityTempBase(config, otherTemp, linkedIdentityRoot); got != "" {
     t.Fatalf("linked identities selected: %q", got)
@@ -142,8 +143,8 @@ func TestIdentityTempBaseUsesOnlyAnExistingOrdinaryChild(t *testing.T) {
       t.Fatal(err)
     }
     configAlias := filepath.Join(root, "linked-other-volume-config")
-    if out, err := exec.Command("cmd", "/c", "mklink", "/J", configAlias, otherPhysical).CombinedOutput(); err != nil {
-      t.Fatalf("cross-volume config junction failed: %v: %s", err, out)
+    if err := windowsjunction.Create(configAlias, otherPhysical); err != nil {
+      t.Fatalf("cross-volume config junction failed: %v", err)
     }
     linkedConfig := filepath.Join(configAlias, "banner.config.ts")
     if got := IdentityTempBase(linkedConfig, otherTemp, recordRoot); got != physicalIdentity {

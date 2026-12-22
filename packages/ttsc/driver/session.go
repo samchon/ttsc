@@ -6,14 +6,16 @@ import (
 
   "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimtsoptions "github.com/microsoft/typescript-go/shim/tsoptions"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
 )
 
 // Session is a resident compiler host for incremental type-checking: it keeps a
-// loaded program alive across single-file edits. Native UpdateProgram either
-// builds a new generation reusing eligible old data or reconstructs the program;
-// its reused-data result does not mean the old Program object is returned.
+// loaded program alive across single-file edits. Native ReuseProgram builds a new
+// generation that shares the old one's data, or refuses, and the session then
+// reconstructs the Program over the disk as it is now. A reused result does not
+// mean the old Program object is returned.
 //
 // It is the driver-level incremental type-check primitive. The resident
 // transform path (utility-host `serve`) deliberately does not use it: the
@@ -24,13 +26,13 @@ import (
 // Construct one per project (cwd absolute), feed file edits through Apply, and
 // read the resident program's source through SourceText. Apply reuses the
 // old program data when native file/parse/reference compatibility and package
-// redirect checks permit it. Apply requires an existing resident member and
+// redirect checks permit it. Apply requires an edit that Accepts allows and
 // the native single-changed-file precondition; config or broader filesystem
 // changes require the caller's reload policy.
 //
 // @evidence contracts/common.md#principled-implementation A project anchor, overlay and Program represent one resident type-checking session; transformed mutable AST reuse is not its contract.
 // @evidence contracts/common.md#clear-and-simple-design The session groups incremental state while filesystem overrides and compiler operations keep their own owners.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Reuse uses TypeScript-Go UpdateProgram rather than a fixture cache or patched checker method.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Reuse uses TypeScript-Go ReuseProgram rather than a fixture cache or patched checker method.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish type-check reuse from transforms and state anchor and edit behavior under documentation-skill guidance.
 // @evidence contracts/portability.md#os-neutral-implementation The supplied absolute anchor and overlay use native lexical compiler paths and reported case policy; this representation performs no independent directory capability or physical-alias probe.
 // @evidenceExclude contracts/performance.md#efficient-algorithms This type groups resident state; NewSession and Apply choose its processing strategy.
@@ -40,6 +42,10 @@ type Session struct {
   cwd     string
   overlay *OverlayFS
   prog    *Program
+  // overridden holds the paths whose text ApplyAll put into the overlay.
+  overridden map[string]struct{}
+  // advancing is true while AdvanceContent applies its edits.
+  advancing bool
   // checkerLeases counts the checkers ApplyAll acquired.
   checkerLeases int
 }
@@ -101,7 +107,7 @@ func NewSessionFromProgram(cwd string, overlay *OverlayFS, prog *Program) *Sessi
 
 // SessionEdit is the new content of one file of a resident Program.
 //
-// @evidence contracts/common.md#principled-implementation An edit is a path and its text, which is all UpdateProgram's host needs to read the file.
+// @evidence contracts/common.md#principled-implementation An edit is a path and its text, which is all the update's host needs to read the file.
 // @evidence contracts/common.md#clear-and-simple-design Two fields name the pair ApplyAll consumes.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The type carries no reuse hint a caller could get wrong.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the unit of an edit.
@@ -146,21 +152,30 @@ func (s *Session) Apply(absPath, content string) bool {
 // built. Each edit whose path is no longer a member, because an earlier update
 // in the batch dropped it, is skipped.
 //
+// A reconstruction asks the disk again for every file, directory and link, so
+// it meets what was created, deleted or relinked meanwhile. The text of a file
+// that leaves the Program leaves the overlay: nobody reports its later edits,
+// and a return reads the disk.
+//
 // updates counts the edits that kept the Program's structure, unchanged texts
 // included, and loads counts full reconstructions.
 //
-// @evidence contracts/common.md#principled-implementation All overrides are installed before UpdateProgram runs, so no generation combines new and old texts of one batch; the replacement checker and host belong to the last generation.
+// @evidence contracts/common.md#principled-implementation All overrides are installed before the first update runs, so no generation combines new and old texts of one batch; a reconstruction keeps no answer of an earlier generation, and the replacement checker and host belong to the last one.
 // @evidence contracts/common.md#clear-and-simple-design One operation owns buffer updates, incremental compiler updates and checker-lease replacement for any number of files.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The compiler's update result determines reuse, and a file is skipped only when the text it was parsed from equals the text the host would read now.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the install order, the single reconstruction and checker, the skipped members and both counts.
 // @evidence contracts/portability.md#os-neutral-implementation Resident member spelling, the Program's base directory and its case policy produce the native path key; these are lexical compiler keys, not independent physical-alias or directory capability proofs.
-// @evidence contracts/performance.md#efficient-algorithms Each edit costs one override, one indexed lookup and one text comparison. A changed text adds one native update, which re-parses the member and copies the file list, or reconstructs the Program, which reads every member's text but parses only members whose text changed or that this generation lacked. One checker is built per batch.
+// @evidence contracts/performance.md#efficient-algorithms Each edit costs one override, one indexed lookup and one text comparison. A changed text adds one native update, which re-parses the member and copies the file list, or reconstructs the Program, which resolves every import again and reads every member's text but parses only members whose text changed or that this generation lacked. One checker is built per batch.
 // @evidence contracts/performance.md#reuse-equivalent-work Native parse options, import/reference/augmentation/ambient-name compatibility and package-redirect checks determine data reuse; a member a reconstruction already read at its new text is not updated again.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The old checker lease is released before its Program is replaced. Overlay texts stay session-owned without a byte cap, and generations a later edit of the batch replaces become collectable at once.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The old checker lease is released before its Program is replaced. The overlay holds one text per edited member, and generations a later edit of the batch replaces become collectable at once.
 func (s *Session) ApplyAll(edits []SessionEdit) (updates, loads int) {
   members := make([]bool, len(edits))
+  if s.overridden == nil {
+    s.overridden = map[string]struct{}{}
+  }
   for index, edit := range edits {
     s.overlay.Set(edit.Path, edit.Content)
+    s.overridden[edit.Path] = struct{}{}
     members[index] = s.Contains(edit.Path)
   }
   replaced := false
@@ -191,6 +206,9 @@ func (s *Session) ApplyAll(edits []SessionEdit) (updates, loads int) {
     s.prog.Checker, s.prog.checkerRelease = s.prog.TSProgram.GetTypeChecker(context.Background())
     s.checkerLeases++
   }
+  if loads != 0 {
+    s.dropDepartedOverrides()
+  }
   return updates, loads
 }
 
@@ -214,11 +232,13 @@ func (s *Session) update(name string) (built, reused bool) {
   newHost := projectHost(s.prog.hosts, s.cwd, s.prog.compilerFS())
   // An edit that moves imports reconstructs the Program; it takes every file
   // this generation parsed that still reads the same, as tsc's watch does,
-  // rather than parsing the whole Program again. The second result is the
-  // changed file as parsed, returned so a host with a parse cache can release
-  // it; lending owns no cache to release.
+  // rather than parsing the whole Program again.
   updateHost, endLending := s.prog.lend(countSourceLoads(newHost, s.prog.parses))
-  newProg, _, reused := shimcompiler.UpdateProgram(s.prog.TSProgram, changed, updateHost)
+  newProg, reused := shimcompiler.ReuseProgram(s.prog.TSProgram, changed, updateHost)
+  if !reused {
+    s.renew()
+    newProg, _ = shimcompiler.NewProgram(context.Background(), shimcompiler.NewProgramOptions(s.prog.ParsedConfig, updateHost, true))
+  }
   endLending()
   if newProg == nil {
     return false, reused
@@ -237,6 +257,48 @@ func (s *Session) update(name string) (built, reused bool) {
   return true, reused
 }
 
+// renew has the next Program construction ask the disk again. An update in
+// place keeps every resolution, so only a construction can meet a file that was
+// created, deleted or relinked since the last one, and nobody reports such a
+// change while no member depends on it (samchon/ttsc#2219).
+//
+// The recorded answers of the config parse stay, since the construction keeps
+// that config.
+func (s *Session) renew() {
+  s.overlay.Renew()
+  p := s.prog
+  if p.inputObserver == nil {
+    return
+  }
+  if snapshot, ok := p.inputObserver.FS.(*compilationSnapshotFS); ok {
+    files := make([]shimtspath.RootedFilePath, 0, len(p.TSProgram.SourceFiles()))
+    for _, file := range p.TSProgram.SourceFiles() {
+      files = append(files, file.FileName())
+    }
+    snapshot.renew(files)
+  }
+  replaced := p.inputObserver.renew(p.configInputs)
+  if p.sourceInputs != nil {
+    replaced.mergeFrom(p.sourceInputs.renew(0))
+  }
+  // A second construction of one batch replaces only its predecessor's
+  // answers. The ones the graph was built with are the first.
+  if s.advancing && p.replacedInputs == nil {
+    p.replacedInputs = replaced
+  }
+}
+
+// dropDepartedOverrides ends the override of every file that left the Program.
+// Its later changes are reported to nobody, so a return reads the disk.
+func (s *Session) dropDepartedOverrides() {
+  for path := range s.overridden {
+    if !s.Contains(path) {
+      s.overlay.Unset(path)
+      delete(s.overridden, path)
+    }
+  }
+}
+
 // Contains reports whether absPath names a file of the resident Program. Unlike
 // Program.SourceFile it dispatches no pending linked hook, so asking leaves the
 // generation unmodified for a later Apply or check.
@@ -251,6 +313,54 @@ func (s *Session) update(name string) (built, reused bool) {
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The query acquires and retains nothing.
 func (s *Session) Contains(absPath string) bool {
   return s.sourceFile(absPath) != nil
+}
+
+// Accepts reports whether ApplyAll can follow an edit of absPath: the file is a
+// member of the resident Program, and only its own text depends on it. A
+// project that imports its package.json or a tsconfig makes that file a member
+// too. A manifest also decides where modules resolve, and a config decides the
+// options and the root files. An update in place keeps all of those, so a host
+// loads a Program for such an edit (samchon/ttsc#2220).
+//
+// @evidence contracts/common.md#principled-implementation The refused files are the members the module resolver reads as manifests and those the project's configs, their extends chains and their references were parsed from.
+// @evidence contracts/common.md#clear-and-simple-design One predicate serves every host that applies edits.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A config is known by the parsed project and never by its file name.
+// @evidence contracts/common.md#meaningful-documentation Native prose states why such a member exists and what the host does instead.
+// @evidence contracts/portability.md#os-neutral-implementation Configs are compared by the physical path the session's filesystem reports, under the Program's case policy.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup for a source file; only a JSON member is compared with the configs.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A membership query coordinates no shared computation.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The query acquires and retains nothing.
+func (s *Session) Accepts(absPath string) bool {
+  file := s.sourceFile(absPath)
+  if file == nil {
+    return false
+  }
+  name := string(file.FileName())
+  if !shimtspath.FileExtensionIs(name, ".json") {
+    return true
+  }
+  if strings.EqualFold(shimtspath.GetBaseFileName(name), "package.json") {
+    return false
+  }
+  program := s.prog.TSProgram
+  identity := func(path shimtspath.RootedFilePath) shimtspath.PathKey {
+    return shimcompiler.ProgramPathKey(program, shimtspath.RootedFilePath(s.overlay.Realpath(shimtspath.RootedPath(path))))
+  }
+  member, configures := identity(file.FileName()), false
+  visit := func(config *shimtsoptions.ParsedCommandLine) {
+    if config == nil || config.ConfigFile == nil {
+      return
+    }
+    for _, path := range append([]shimtspath.RootedFilePath{config.ConfigName()}, config.ExtendedSourceFiles()...) {
+      configures = configures || identity(path) == member
+    }
+  }
+  visit(s.prog.ParsedConfig)
+  program.RangeResolvedProjectReference(func(_ shimtspath.PathKey, config *shimtsoptions.ParsedCommandLine, _ *shimtsoptions.ParsedCommandLine, _ int) bool {
+    visit(config)
+    return true
+  })
+  return !configures
 }
 
 // sourceFile looks absPath up in the current generation without hooks.

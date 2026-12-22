@@ -50,7 +50,7 @@ func TestTransformGraphGlobalsFollowDeclaredTypes(t *testing.T) {
     t.Run(c.name, func(t *testing.T) {
       root := t.TempDir()
       write := residentFixtureWriter(t, root)
-      write("tsconfig.json", `{"compilerOptions":{"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","types":[]},"files":["src/`+c.file+`","src/extra.ts"]}`)
+      write("tsconfig.json", `{"compilerOptions":{"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","types":[],"lib":["es5"],"skipDefaultLibCheck":true},"files":["src/`+c.file+`","src/extra.ts"]}`)
       for name, text := range shared {
         write("src/"+name, text)
       }

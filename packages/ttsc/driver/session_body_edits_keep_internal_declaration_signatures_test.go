@@ -24,12 +24,12 @@ import (
 // @evidence contracts/testing.md#behavioral-verification A real Session answers each batch and reports the files it checked.
 // @evidence contracts/testing.md#independent-expectations A body edit keeps every declaration, so the edited files alone are checked; the cold load is the oracle for the report.
 // @evidence contracts/testing.md#distinguishing-cases Every edited file has an @internal export the stripped declaration omits, so a signature computed without it differs.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project; the Session is closed.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory project; the Session is closed.
 func TestSessionBodyEditsKeepInternalDeclarationSignatures(t *testing.T) {
   const count = 64
-  root := t.TempDir()
+  root := newMemoryProject(t)
   write := residentFixtureWriter(t, root)
-  write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"stripInternal":true,"types":[]},"include":["src"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"stripInternal":true,"types":[],"lib":["es5"],"skipDefaultLibCheck":true},"include":["src"]}`)
   source := func(index, body int) string {
     return fmt.Sprintf("/** @internal */\nexport const hidden%d = 1;\nexport function value%d(): number { return %d; }\n", index, index, body)
   }

@@ -47,10 +47,10 @@ func TestTransformServeSharesParsedFilesAcrossProjects(t *testing.T) {
     writeCheckServeFile(t, file, text)
     return file
   }
-  config := `{"compilerOptions":{"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist"},"include":["src"]}`
+  config := `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist"},"include":["src"]}`
   write("alpha/tsconfig.json", config)
   alphaSource := write("alpha/src/index.ts", "export const alpha = 1;\n")
-  write("beta/tsconfig.json", `{"compilerOptions":{"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"..","outDir":"dist"},"include":["src"]}`)
+  write("beta/tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"..","outDir":"dist"},"include":["src"]}`)
   betaSource := write("beta/src/index.ts", "import { alpha } from \"../../alpha/src/index\";\nexport const beta = alpha;\n")
   betaOther := write("beta/src/other.ts", "export const other = 1;\n")
   alpha, beta := filepath.Join(root, "alpha"), filepath.Join(root, "beta")

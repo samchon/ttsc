@@ -35,7 +35,21 @@ import (
 // @evidence contracts/performance.md#efficient-algorithms Construction allocates an empty metadata-cache wrapper and, in embedded builds, a library wrapper around the shared OS backend; it performs no source scan or metadata population. Later lookups and cache growth belong to the returned stack's use.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call builds a fresh wrapper stack; callers that want one shared stack hold the returned value.
 func DefaultFS() vfs.FS {
-  return bundled.WrapFS(cachedvfs.From(osvfs.FS()))
+  return compilerFS(osvfs.FS())
+}
+
+// compilerFS is DefaultFS over disk.
+func compilerFS(disk vfs.FS) vfs.FS {
+  metadata := cachedvfs.From(disk)
+  return renewableFS{FS: bundled.WrapFS(metadata), metadata: metadata}
+}
+
+// renewableFS keeps the metadata cache below the library adapter reachable.
+// The cache never expires, so a resident host clears it when the disk moved, as
+// TypeScript-Go's own build watch does between two cycles.
+type renewableFS struct {
+  vfs.FS
+  metadata *cachedvfs.FS
 }
 
 // DefaultHost returns a CompilerHost over fs that can find tsgo's bundled

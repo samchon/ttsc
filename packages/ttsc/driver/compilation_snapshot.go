@@ -4,6 +4,7 @@ import (
   "encoding/base64"
   "encoding/json"
   "fmt"
+  "maps"
   "os"
   "path/filepath"
   "slices"
@@ -29,7 +30,9 @@ type compilationSnapshotFS struct {
   mu              sync.Mutex
   path            string
   data            compilationSnapshotData
-  dirty           bool
+  // invocation holds the document advance opened until the Program followed it.
+  invocation compilationSnapshotData
+  dirty      bool
   // publish is false when no later stage will read the document. The
   // in-memory answers and their identifier stay; save writes nothing
   // (samchon/ttsc#2165).
@@ -182,7 +185,39 @@ func (s *compilationSnapshotFS) advance(document string, paths []shimtspath.Root
     s.data.Reads[s.key(string(s.realpath(shimtspath.RootedPath(path))))] = value
   }
   s.path, s.publish, s.data.ID, s.writes = next.path, next.publish, next.data.ID, 0
+  s.invocation = next.data
   return texts, true
+}
+
+// renew forgets the answers a rebuilt Program asks again, so it finds what was
+// created, deleted or relinked since they were recorded. The texts of files,
+// with the paths they resolved to, stay: the caller knows which of them moved.
+// The answers of the invocation this view advanced to come back, because one
+// identifier names one state.
+func (s *compilationSnapshotFS) renew(files []shimtspath.RootedFilePath) {
+  s.mu.Lock()
+  defer s.mu.Unlock()
+  held := s.data
+  s.data = compilationSnapshotData{
+    Version: held.Version, ID: held.ID,
+    Reads: map[string]compilationSnapshotRead{}, Files: map[string]bool{}, Directories: map[string]bool{},
+    Entries: map[string]vfs.Entries{}, Realpaths: map[string]string{}, Stats: map[string]*compilationSnapshotInfo{},
+  }
+  for _, file := range files {
+    key := s.key(string(file))
+    if text, found := held.Reads[key]; found {
+      s.data.Reads[key] = text
+    }
+    if physical, found := held.Realpaths[key]; found {
+      s.data.Realpaths[key] = physical
+    }
+  }
+  maps.Copy(s.data.Reads, s.invocation.Reads)
+  maps.Copy(s.data.Files, s.invocation.Files)
+  maps.Copy(s.data.Directories, s.invocation.Directories)
+  maps.Copy(s.data.Entries, s.invocation.Entries)
+  maps.Copy(s.data.Realpaths, s.invocation.Realpaths)
+  maps.Copy(s.data.Stats, s.invocation.Stats)
 }
 
 // agrees reports whether every answer next holds about something this view

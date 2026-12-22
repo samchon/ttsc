@@ -1,0 +1,175 @@
+package driver
+
+import (
+  "context"
+  "errors"
+  "maps"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+)
+
+// errReadOnlyProgram refuses a hook that would change a kept Program.
+var errReadOnlyProgram = errors.New("driver: linked plugins cannot change a Program loaded with ReadOnly")
+
+// EmitGeneration builds a Program for one emit of p's current state, so a
+// resident host can keep p while linked plugins change what they emit
+// (samchon/ttsc#2312). p must have been loaded with ReadOnly. The caller closes
+// the result before it closes or advances p.
+//
+// The generation takes p's declaration files, which no plugin may change, and
+// parses the project's own sources again unless no linked plugin changes trees.
+//
+// A one-shot build checks the whole Program before its plugins run, and its
+// emit then reads what that check resolved: a rewritten specifier no longer
+// names the module its import was resolved to. The generation therefore resolves
+// the same before it is returned. When every tree-changing plugin projects
+// source text, an emit whose output is dropped asks exactly those questions.
+// Any other plugin may ask more, as noEmitOnError and build information do, and
+// then the whole generation is checked; CheckedFiles counts those files.
+//
+// The caller takes the diagnostics from p, whose answer costs only the files an
+// edit affects.
+//
+// @evidence contracts/common.md#principled-implementation The compiler's own check or emit resolves the unmodified trees before any plugin changes them, the order of a one-shot build.
+// @evidence contracts/common.md#clear-and-simple-design One owner builds the disposable generation; the kept Program answers diagnostics and is never emitted.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Plugins qualify by the hooks they implement, not by name, and an unknown hook gets the whole check.
+// @evidence contracts/common.md#meaningful-documentation Native prose states ownership, what is shared, and why resolution precedes the plugins.
+// @evidence contracts/portability.md#os-neutral-implementation Files come through the kept Program's filesystem and compiler host; no path is interpreted here.
+// @evidence contracts/performance.md#efficient-algorithms Each project source is parsed once, and checked only where an emit cannot resolve what a check would.
+// @evidence contracts/performance.md#reuse-equivalent-work Declaration files, options and content mappers of the kept Program serve the generation.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Close releases the generation's checker; the kept Program still owns the shared files and mapper processes.
+func (p *Program) EmitGeneration() (*Program, error) {
+  if p == nil || p.TSProgram == nil {
+    return nil, errors.New("driver: nil program")
+  }
+  if !p.readOnly {
+    return nil, errors.New("driver: an emit generation needs a Program loaded with ReadOnly")
+  }
+  plugins, err := loadLinkedPluginState(p.plugins.cwd, p.plugins.tsconfig, &p.plugins.entries)
+  if err != nil {
+    return nil, err
+  }
+  // The preamble hooks ran for p, in this same process environment.
+  p.plugins.inputs.mu.Lock()
+  plugins.inputs.environment = maps.Clone(p.plugins.inputs.environment)
+  p.plugins.inputs.mu.Unlock()
+
+  host := projectHost(p.hosts, p.plugins.cwd, p.compilerFS())
+  lent, endLending := shimcompiler.LendParsedFiles(p.TSProgram, host)
+  if plugins.changesTrees() {
+    lent = &declarationHost{CompilerHost: host, lent: lent, program: p.TSProgram}
+  }
+  program, err := createProgramFromConfig(p.ParsedConfig, lent)
+  endLending()
+  if err != nil {
+    return nil, err
+  }
+  checker, release := program.GetTypeChecker(context.Background())
+  generation := &Program{
+    TSProgram:      program,
+    ParsedConfig:   p.ParsedConfig,
+    Checker:        checker,
+    checkerRelease: release,
+    Host:           host,
+    mapped:         p.mapped,
+    FS:             p.FS,
+    inputObserver:  p.inputObserver,
+    SourcePreamble: p.SourcePreamble,
+    plugins:        plugins,
+  }
+  generation.resolveBeforePlugins()
+  return generation, nil
+}
+
+// resolveBeforePlugins has the checker resolve on the parsed trees what an emit
+// after the plugins reads.
+func (p *Program) resolveBeforePlugins() {
+  options := p.TSProgram.Options()
+  if options.NoEmit.IsTrue() || !p.plugins.changesTrees() {
+    return
+  }
+  ctx := context.Background()
+  // A report that ends before the semantic stage checks no file, and the
+  // plugins of a one-shot build then run over unresolved trees too.
+  if len(p.TSProgram.GetConfigFileParsingDiagnostics()) != 0 ||
+    len(p.TSProgram.GetSyntacticDiagnostics(ctx, nil)) != 0 ||
+    len(p.TSProgram.GetProgramDiagnostics()) != 0 ||
+    len(p.TSProgram.GetGlobalDiagnostics(ctx)) != 0 {
+    return
+  }
+  if !p.plugins.projectsSourceText() || options.NoEmitOnError.IsTrue() || p.emitsBuildInfo() {
+    for _, file := range p.TSProgram.SourceFiles() {
+      if !p.TSProgram.SkipTypeChecking(file, false) {
+        p.checkedFiles++
+      }
+    }
+    p.TSProgram.GetSemanticDiagnostics(ctx, nil)
+    return
+  }
+  var files []*shimast.SourceFile
+  for _, file := range shimcompiler.SourceFilesToEmit(&pluginEmitHost{program: p.TSProgram, checker: p.Checker}) {
+    if !p.TSProgram.SkipTypeChecking(file, false) {
+      files = append(files, file)
+    }
+  }
+  if len(files) == 0 {
+    return
+  }
+  p.TSProgram.Emit(ctx, shimcompiler.EmitOptions{
+    TargetSourceFiles: files,
+    WriteFile:         func(shimtspath.RootedFilePath, string, *shimcompiler.WriteFileData) error { return nil },
+  })
+}
+
+// changesTrees reports whether a linked hook may change syntax trees in place
+// during a build.
+func (state linkedPluginState) changesTrees() bool {
+  return state.hasBuildHook(func(plugin any) bool {
+    _, program := plugin.(ProgramPlugin)
+    _, emit := plugin.(EmitTransformPlugin)
+    return program || emit
+  })
+}
+
+// projectsSourceText reports whether every hook changesTrees names also states
+// its effect as a source projection. Such a plugin rewrites or removes source
+// text and adds no question about types.
+func (state linkedPluginState) projectsSourceText() bool {
+  return !state.hasBuildHook(func(plugin any) bool {
+    if _, emit := plugin.(EmitTransformPlugin); emit {
+      return true
+    }
+    _, program := plugin.(ProgramPlugin)
+    _, projection := plugin.(sourceTransformPlugin)
+    return program && !projection
+  })
+}
+
+func (state linkedPluginState) hasBuildHook(matches func(plugin any) bool) bool {
+  for index := range state.entries {
+    if runs, _ := state.transformScopes.hooks(index); !runs {
+      continue
+    }
+    if plugin, ok := state.pluginAt(index); ok && matches(plugin) {
+      return true
+    }
+  }
+  return false
+}
+
+// declarationHost lends a kept Program's declaration files and parses every
+// other file.
+type declarationHost struct {
+  shimcompiler.CompilerHost
+  lent    shimcompiler.CompilerHost
+  program *shimcompiler.Program
+}
+
+func (h *declarationHost) GetSourceFile(opts shimast.SourceFileParseOptions) *shimast.SourceFile {
+  if held := h.program.GetSourceFileByPath(opts.PathKey); held != nil && held.IsDeclarationFile {
+    return h.lent.GetSourceFile(opts)
+  }
+  return h.CompilerHost.GetSourceFile(opts)
+}

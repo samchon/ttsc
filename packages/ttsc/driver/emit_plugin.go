@@ -354,7 +354,9 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   }
   for _, sf := range selected.files {
     paths := shimcompiler.OutputPathsFor(sf, options, host)
-    if paths.JsFilePath() != "" && !p.outputEscapesOutDir(paths.JsFilePath()) {
+    // The compiler blocks an output that would overwrite an input or that two
+    // inputs share, and its own emitter skips it (samchon/ttsc#2337).
+    if paths.JsFilePath() != "" && !host.IsEmitBlocked(paths.JsFilePath()) && !p.outputEscapesOutDir(paths.JsFilePath()) {
       ec := shimprinter.NewEmitContext()
       out := sf
       for _, transform := range selected.chainFor(sf) {

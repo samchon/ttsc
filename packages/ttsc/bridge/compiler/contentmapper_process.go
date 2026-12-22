@@ -7,6 +7,10 @@ import (
   "time"
 )
 
+// startContentMapper starts a mapper for every host built here. It is a variable
+// so that a test can answer the mapper protocol in its own process.
+var startContentMapper = spawnContentMapper
+
 // spawnContentMapper starts one content-mapper process, the way the tsc
 // command does: command runs in dir, the mapper package's directory, with its
 // stderr written to stderr. The returned value reads the process's stdout and

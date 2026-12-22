@@ -24,7 +24,7 @@ func TestProgramLinkedDiagnosticsUseTheCurrentChecker(t *testing.T) {
 
   root := t.TempDir()
   write := residentFixtureWriter(t, root)
-  write("tsconfig.json", `{"compilerOptions":{"strict":true,"types":[]},"files":["index.ts"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"strict":true,"types":[],"lib":["es5"],"skipDefaultLibCheck":true},"files":["index.ts"]}`)
   original := "export let value = false;\nexport const checked: number = value;\n"
   file := write("index.ts", original)
   session := newIncrementalSession(t, root)

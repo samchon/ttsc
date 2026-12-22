@@ -67,6 +67,8 @@ type hostOptions struct {
   // lendFrom is driver.LoadProgramOptions' LendFrom: resident check-serve's
   // dropped Program, whose unchanged files its reload takes.
   lendFrom *driver.Program
+  // readOnly is driver.LoadProgramOptions' ReadOnly; resident build-serve sets it.
+  readOnly bool
   // checkLinkedPluginsOnly restricts a resident check to the analysis hooks.
   checkLinkedPluginsOnly bool
   // parsedFiles is driver.LoadProgramOptions' ParsedFiles: the parse cache
@@ -298,12 +300,18 @@ func RunBuildWithIO(args []string, stdout, stderr io.Writer) int {
     }
     return 0
   }
+  return emitProgram(opts, prog, len(entries), diags)
+}
+
+// emitProgram reports diags and emits prog as one build does. prog carries the
+// linked plugins the emit runs, entries of them.
+func emitProgram(opts hostOptions, prog *driver.Program, entries int, diags []driver.Diagnostic) int {
   writeProgramDiagnostics(opts, prog, diags)
   if opts.verbose {
     opts.quiet = false // --verbose overrides the default --quiet=true
   }
   if !opts.quiet {
-    fmt.Fprintf(opts.stdout, "// ttsc utility: plugins=%d emit=%v\n", len(entries), !opts.noEmit)
+    fmt.Fprintf(opts.stdout, "// ttsc utility: plugins=%d emit=%v\n", entries, !opts.noEmit)
   }
   writeFile, finishPreamble := makeSourcePreambleWriteFile(prog)
   var snapshot func() map[string][]string
@@ -775,6 +783,7 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
     SourceOutput:           opts.residentTransform,
     LendFrom:               opts.lendFrom,
     CheckLinkedPluginsOnly: opts.checkLinkedPluginsOnly,
+    ReadOnly:               opts.readOnly,
     ParsedFiles:            opts.parsedFiles,
     CountParses:            opts.residentTransform,
   })

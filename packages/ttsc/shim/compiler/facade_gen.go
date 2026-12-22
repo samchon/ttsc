@@ -211,6 +211,10 @@ func ResolutionsOf(p0 *tsccompiler.Program) tsccompiler.ProgramResolutions {
 // exposes (github.com/microsoft/TypeScript/tsc/internal/module.ResolvedModule).
 var ResolveModuleName = tsccompiler.ResolveModuleName
 
+func ReuseProgram(p0 *tsccompiler.Program, p1 tsctspath.PathKey, p2 tsccompiler.CompilerHost) (*tsccompiler.Program, bool) {
+  return tsccompiler.ReuseProgram(p0, p1, p2)
+}
+
 func ShareParsedFiles(p0 *tsccompiler.ParsedFileCache, p1 tsccompiler.CompilerHost) tsccompiler.CompilerHost {
   return tsccompiler.ShareParsedFiles(p0, p1)
 }

@@ -10,6 +10,7 @@ import (
   "path/filepath"
   "strings"
 
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/diagnosticcompletion"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
@@ -36,7 +37,8 @@ type checkServeTelemetry struct {
   // IncrementalDiagnostics reports that the resident Program carries per-file
   // semantic diagnostics to its next generation (#2011).
   IncrementalDiagnostics bool `json:"incrementalDiagnostics,omitempty"`
-  // CheckedFiles counts the files this cycle type-checked; an edit costs the
+  // CheckedFiles counts the files this cycle type-checked, including those a
+  // build-serve emit checked again for its plugins; an edit costs the
   // files it affects, not the project.
   CheckedFiles int `json:"checkedFiles"`
 }
@@ -64,12 +66,16 @@ type checkServeResponse struct {
   WorkspaceInputs  map[string]string `json:"workspaceInputs,omitempty"`
 }
 
-// checkServeState owns at most one resident Program. A Program is never kept
+// checkServeState owns at most one resident Program. check-serve never keeps one
 // while a linked ProgramPlugin lacks CheckProgram: that hook can only answer by
 // mutating the parsed ASTs, so each cycle loads a fresh Program, as one-shot
 // check does.
 type checkServeState struct {
+  // command is check-serve, or build-serve, whose cycles emit.
+  command string
   base    hostOptions
+  // entries is how many linked plugins the resident Program was loaded with.
+  entries int
   session *driver.Session
   // retired is the session apply dropped. The next load takes its unchanged
   // files, as tsc's watch builds a new Program after files were added or
@@ -95,25 +101,40 @@ type checkServeState struct {
 //
 // @evidence contracts/common.md#principled-implementation Every request reports the current generation's diagnostics, linked check workspace inputs and hook outcome with check's status policy; residency is limited to Programs whose linked ProgramPlugins all answer through the non-mutating CheckProgram, and unknown or unreadable paths reload rather than guess.
 // @evidence contracts/common.md#clear-and-simple-design The loop owns the stream protocol while checkServeState owns the one resident Program and its reload policy.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Incremental updates use the upstream UpdateProgram through driver.Session; hooks that mutate ASTs never see a reused Program.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Incremental updates use the upstream ReuseProgram through driver.Session; hooks that mutate ASTs never see a reused Program.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs state the request semantics, the residency limit and the exit statuses.
-// @evidence contracts/portability.md#os-neutral-implementation Request paths are made absolute with filepath.Abs and read with os.ReadFile; Program file names pass through as the compiler spells them.
+// @evidence contracts/portability.md#os-neutral-implementation Request paths are made absolute with filepath.Abs and read through the compiler's filesystem, which decodes them as a load does; Program file names pass through as the compiler spells them.
 // @evidence contracts/performance.md#efficient-algorithms A resident cycle re-parses each changed member and re-checks through the compiler's updated Program; diagnostics and file listing are linear in Program files. A reload costs one full load.
 // @evidence contracts/performance.md#reuse-equivalent-work One loaded Program serves every compatible cycle of a watch session.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits; invalidation, reload and stream end close it. Once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137); exit does not wait for it, since exit returns all memory. Request and response buffers are per line, without a byte cap.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
-  base, ok := parseHostOptions("check-serve", args, io.Discard, os.Stderr)
+  return serveChecks("check-serve", in, out, args)
+}
+
+// newAnswerMemory makes the releaser each resident host keeps for its answers.
+// It is a variable so that a test can observe a host's releases.
+var newAnswerMemory = func() *residentmemory.Releaser {
+  return residentmemory.New(nil, residentmemory.IdlePeriod)
+}
+
+// serveChecks runs the request loop check-serve and build-serve share.
+func serveChecks(command string, in io.Reader, out io.Writer, args []string) int {
+  base, ok := parseHostOptions(command, args, io.Discard, os.Stderr)
   if !ok {
     return 2
   }
-  base.noEmit = true
-  state := &checkServeState{base: base}
+  if command == "build-serve" && base.noEmit {
+    fmt.Fprintln(os.Stderr, "ttsc utility build-serve: --noEmit needs check-serve")
+    return 2
+  }
+  base.noEmit = command == "check-serve"
+  state := &checkServeState{command: command, base: base}
   defer state.close()
   // A running release is not joined on return: exit returns the memory
   // anyway, and the launcher allows a host one second to exit after EOF. The
   // loop calls BeforeRequest when a request arrives and AfterAnswer once its
   // answer is written (#2017).
-  memory := residentmemory.New(nil, residentmemory.IdlePeriod)
+  memory := newAnswerMemory()
   encoder := json.NewEncoder(out)
   reader := bufio.NewReader(in)
   for {
@@ -121,14 +142,14 @@ func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
     if line := strings.TrimSpace(raw); line != "" {
       memory.BeforeRequest()
       if err := encoder.Encode(state.handle(line)); err != nil {
-        fmt.Fprintf(os.Stderr, "ttsc utility check-serve: write error: %v\n", err)
+        fmt.Fprintf(os.Stderr, "ttsc utility %s: write error: %v\n", command, err)
         return 2
       }
       memory.AfterAnswer()
     }
     if readErr != nil {
       if readErr != io.EOF {
-        fmt.Fprintf(os.Stderr, "ttsc utility check-serve: read error: %v\n", readErr)
+        fmt.Fprintf(os.Stderr, "ttsc utility %s: read error: %v\n", command, readErr)
         return 2
       }
       return 0
@@ -170,7 +191,7 @@ func (s *checkServeState) handle(line string) (response checkServeResponse) {
       s.close()
       response = checkServeResponse{
         Status: 2,
-        Stderr: fmt.Sprintf("ttsc utility check-serve: request panicked: %v\n", recovered),
+        Stderr: fmt.Sprintf("ttsc utility %s: request panicked: %v\n", s.command, recovered),
       }
     }
     response.Telemetry.PID = os.Getpid()
@@ -179,7 +200,7 @@ func (s *checkServeState) handle(line string) (response checkServeResponse) {
   }()
   var req checkServeRequest
   if err := json.Unmarshal([]byte(line), &req); err != nil {
-    response.Stderr = fmt.Sprintf("ttsc utility check-serve: invalid request: %v\n", err)
+    response.Stderr = fmt.Sprintf("ttsc utility %s: invalid request: %v\n", s.command, err)
     return response
   }
   reused := s.apply(req)
@@ -187,8 +208,9 @@ func (s *checkServeState) handle(line string) (response checkServeResponse) {
 }
 
 // apply moves the resident Program to the request's filesystem state, or drops
-// it when only a fresh load can: an invalidation, a path that is not a Program
-// member and not a declared external input, or a change that cannot be read.
+// it when only a fresh load can: an invalidation, a change that
+// driver.Session.Accepts refuses and that is not an external input outside the
+// Program, or a change that cannot be read.
 // The fresh load still takes every file the dropped Program parsed that reads
 // the same.
 func (s *checkServeState) apply(req checkServeRequest) bool {
@@ -210,7 +232,9 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
     }
   }
   // Every file is read before the first one is applied, so a file that cannot be
-  // read leaves the resident generation untouched for the reload.
+  // read leaves the resident generation untouched for the reload. The compiler's
+  // filesystem decodes the text as a load does (samchon/ttsc#2221).
+  disk := driver.DefaultFS()
   edits := make([]driver.SessionEdit, 0, len(req.Changed))
   for _, location := range req.Changed {
     resolved, err := filepath.Abs(location)
@@ -219,21 +243,21 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
       return false
     }
     resolved = filepath.Clean(resolved)
-    if !s.session.Contains(resolved) {
-      if _, declared := external[resolved]; declared {
-        continue
-      }
+    if _, declared := external[resolved]; declared && !s.session.Contains(resolved) {
+      continue
+    }
+    if !s.session.Accepts(resolved) {
       s.retire()
       return false
     }
-    content, err := os.ReadFile(resolved)
-    if err != nil {
+    content, ok := disk.ReadFile(shimtspath.RootedFilePathFromAbsolute(resolved))
+    if !ok {
       s.retire()
       return false
     }
-    edits = append(edits, driver.SessionEdit{Path: resolved, Content: string(content)})
+    edits = append(edits, driver.SessionEdit{Path: resolved, Content: content})
   }
-  // A load here is UpdateProgram reconstructing the Program, not a reuse.
+  // A load here is the session reconstructing the Program, not a reuse.
   updates, loads := s.session.ApplyAll(edits)
   s.updates += updates
   s.loads += loads
@@ -247,7 +271,8 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
   opts := s.base
   // A resident Program re-checks only what upstream marks affected (#2011).
   opts.incrementalDiagnostics = true
-  opts.checkLinkedPluginsOnly = true
+  emits := s.command == "build-serve"
+  opts.checkLinkedPluginsOnly, opts.readOnly = !emits, emits
   opts.stdout = &stdout
   opts.stderr = &stderr
   opts.diagnosticReport = diagnosticcompletion.Request{}
@@ -259,7 +284,7 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
     if s.retired != nil {
       opts.lendFrom = s.retired.Program()
     }
-    loaded, _, loadDiags, ok := loadUtilityProgramWithDiagnostics(opts)
+    loaded, entries, loadDiags, ok := loadUtilityProgramWithDiagnostics(opts)
     s.closeRetired()
     if !ok || loaded == nil {
       driver.WritePrettyDiagnostics(&stderr, loadDiags, opts.cwd)
@@ -268,8 +293,9 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
     s.loads++
     reused = false
     prog = loaded
+    s.entries = len(entries)
     diags = loadDiags
-    if !loaded.HasMutatingLinkedCheckPlugins() {
+    if emits || !loaded.HasMutatingLinkedCheckPlugins() {
       s.session = driver.NewSessionFromProgram(opts.cwd, overlay, loaded)
     } else {
       defer loaded.Close()
@@ -284,7 +310,11 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
   }
   response.Telemetry.Reused = reused
   response.Telemetry.CheckedFiles = prog.CheckedFiles()
-  response.Status = reportAnalysisCheck(opts, prog, diags)
+  if emits {
+    response.Status = s.emit(opts, prog, diags, &response.Telemetry)
+  } else {
+    response.Status = reportAnalysisCheck(opts, prog, diags)
+  }
   response.WorkspaceOwner, response.WorkspaceConfigs, response.WorkspaceInputs = prog.LinkedWorkspaceChecks()
   // Read after the plugins ran: a hook that applies linked plugins withdraws
   // the Program from the incremental path for every later generation.

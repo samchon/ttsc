@@ -378,6 +378,58 @@ func (fs *inputObservationFS) reread(files []shimtspath.RootedFilePath) {
   }
 }
 
+// renew forgets every answer except those about the first kept paths, which the
+// config parse asked and a rebuilt Program does not ask again. It returns the
+// answers held until now. A Program built over the new disk state would
+// contradict them.
+func (fs *inputObservationFS) renew(kept int) *inputObservationFS {
+  fs.mu.Lock()
+  defer fs.mu.Unlock()
+  replaced := &inputObservationFS{
+    FS:                   fs.FS,
+    caseSensitivity:      fs.caseSensitivity,
+    observations:         fs.observations,
+    observationOrder:     fs.observationOrder,
+    observationSpellings: fs.observationSpellings,
+  }
+  fs.observations, fs.observationOrder, fs.observationSpellings = map[string]observedInput{}, nil, map[string]string{}
+  for _, key := range replaced.observationOrder[:kept] {
+    fs.take(key, replaced)
+  }
+  return replaced
+}
+
+// adopt joins the answers replaced holds about paths, as mergeFrom does.
+func (fs *inputObservationFS) adopt(paths []string, replaced *inputObservationFS) {
+  fs.mu.Lock()
+  defer fs.mu.Unlock()
+  for _, path := range paths {
+    fs.take(fs.observationKey(path), replaced)
+  }
+}
+
+// take joins replaced's answers about key while the caller holds fs.mu. The
+// text of a linked file is recorded under its physical path as well.
+func (fs *inputObservationFS) take(key string, replaced *inputObservationFS) {
+  observed, found := replaced.observations[key]
+  if !found {
+    return
+  }
+  if spelling, spelled := replaced.observationSpellings[key]; spelled {
+    if _, known := fs.observationSpellings[key]; !known {
+      fs.observationSpellings[key] = spelling
+      fs.observationOrder = append(fs.observationOrder, key)
+    }
+  }
+  fs.mergeObservation(key, observed)
+  if realpath := observed.proof.Realpath; realpath != nil && realpath.OK {
+    physical := fs.observationKey(realpath.Path)
+    if target, found := replaced.observations[physical]; found && physical != key {
+      fs.mergeObservation(physical, target)
+    }
+  }
+}
+
 func (fs *inputObservationFS) observationKey(path string) string {
   if !filepath.IsAbs(path) {
     return ""

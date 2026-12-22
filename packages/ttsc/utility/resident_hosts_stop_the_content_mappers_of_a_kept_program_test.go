@@ -4,12 +4,12 @@ import (
   "bytes"
   "encoding/json"
   "io"
-  "os"
   "path/filepath"
   "strings"
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/test/contentmapper"
 )
 
 // TestResidentHostsStopTheContentMappersOfAKeptProgram verifies a resident
@@ -29,10 +29,10 @@ import (
 //     closed, and the generation's Program to stay kept for lending.
 //  3. Build and rebuild the same project in a serve host and require the same.
 //
-// @evidence contracts/testing.md#behavioral-verification The real transform-serve request handler and serve rebuild load the project through a real Node mapper speaking the compiler's protocol; the mapper's own request log is read after each answer, and the kept Program is read from the host state.
+// @evidence contracts/testing.md#behavioral-verification The real transform-serve request handler and serve rebuild load the project through a mapper speaking the compiler's protocol; its request log is read after each answer, and the kept Program is read from the host state.
 // @evidence contracts/testing.md#independent-expectations A one-shot run closes every project it opens before it exits, so the oracle is that the mapper has received one closeProject per openProject when an answer is out; a successful status needs the mapper, because index.ts reads a column only the mapped text declares.
 // @evidence contracts/testing.md#distinguishing-cases The first generation separates a kept Program whose mappers stopped from one that kept them; the edited second generation separates a host whose next load reopened mappers from one that reused stopped ones, and the kept Program separates releasing mappers from dropping the lender.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project built only on the TypeScript 7.1 target, which alone has content mappers; it starts its own Node mapper through the compiler and closes both host states.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project built only on the TypeScript 7.1 target, which alone has content mappers; it answers for the mapper in process and closes both host states.
 func TestResidentHostsStopTheContentMappersOfAKeptProgram(t *testing.T) {
   root := t.TempDir()
   write := func(name, text string) {
@@ -40,7 +40,7 @@ func TestResidentHostsStopTheContentMappersOfAKeptProgram(t *testing.T) {
     writeCheckServeFile(t, filepath.Join(root, name), text)
   }
   write("tsconfig.json", `{
-  "compilerOptions": { "module": "esnext", "moduleResolution": "bundler", "target": "es2020", "strict": true },
+  "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "esnext", "moduleResolution": "bundler", "target": "es2020", "strict": true },
   "files": ["index.ts"],
   "contentMappers": [{ "package": "sql-mapper", "extensions": [".sql"] }]
 }
@@ -50,30 +50,20 @@ func TestResidentHostsStopTheContentMappersOfAKeptProgram(t *testing.T) {
   write("node_modules/sql-mapper/package.json", `{
   "name": "sql-mapper",
   "version": "1.0.0",
-  "typescript": { "contentMapper": { "exec": ["node", "./mapper.js"] } }
+  "typescript": { "contentMapper": { "exec": ["mapper"] } }
 }
 `)
-  write("node_modules/sql-mapper/mapper.js", residentContentMapperScript)
-  mapperLog := filepath.Join(root, "node_modules", "sql-mapper", "mapper.log")
+  serveMapper := func() *contentmapper.Log {
+    return contentmapper.Serve(t, contentmapper.Mapper{Transform: func(_, content string) string {
+      return contentmapper.Query(content, "string")
+    }})
+  }
+  log := serveMapper()
   args := []string{"--cwd", root, "--tsconfig", "tsconfig.json", "--tsgo-args", `["--runExternalCode"]`}
   requireClosed := func(label string, opened int) {
     t.Helper()
-    text, err := os.ReadFile(mapperLog)
-    if err != nil {
-      t.Fatalf("%s: the mapper never ran: %v", label, err)
-    }
-    methods := strings.Fields(string(text))
-    count := func(method string) int {
-      total := 0
-      for _, logged := range methods {
-        if logged == method {
-          total++
-        }
-      }
-      return total
-    }
-    if count("openProject") != opened || count("closeProject") != opened {
-      t.Fatalf("%s: %d mapper projects opened and %d closed before the answer, want %d of each:\n%s", label, count("openProject"), count("closeProject"), opened, text)
+    if log.Count("openProject") != opened || log.Count("closeProject") != opened {
+      t.Fatalf("%s: %d mapper projects opened and %d closed before the answer, want %d of each: %s", label, log.Count("openProject"), log.Count("closeProject"), opened, log.Methods())
     }
   }
 
@@ -94,9 +84,7 @@ func TestResidentHostsStopTheContentMappersOfAKeptProgram(t *testing.T) {
   }
   state.close()
 
-  if err := os.Remove(mapperLog); err != nil {
-    t.Fatal(err)
-  }
+  log = serveMapper()
   opts, ok := parseHostOptions("serve", args, io.Discard, io.Discard)
   if !ok {
     t.Fatal("serve options were refused")
@@ -119,33 +107,3 @@ func TestResidentHostsStopTheContentMappersOfAKeptProgram(t *testing.T) {
     t.Fatal("serve edit: the host kept no Program to lend")
   }
 }
-
-// residentContentMapperScript is a content mapper speaking the compiler's
-// JSON-RPC protocol over stdio. It maps a `.sql` file naming one column into a
-// module exporting a `query` with that string property, and appends every
-// request method it receives to mapper.log beside itself.
-const residentContentMapperScript = `"use strict";
-const fs = require("node:fs");
-const path = require("node:path");
-let buffer = Buffer.alloc(0);
-process.stdin.on("data", (chunk) => {
-  buffer = Buffer.concat([buffer, chunk]);
-  for (;;) {
-    const headerEnd = buffer.indexOf("\r\n\r\n");
-    if (headerEnd === -1) return;
-    const length = Number(/Content-Length: *(\d+)/i.exec(buffer.subarray(0, headerEnd).toString("ascii"))[1]);
-    if (buffer.length < headerEnd + 4 + length) return;
-    const message = JSON.parse(buffer.subarray(headerEnd + 4, headerEnd + 4 + length).toString("utf8"));
-    buffer = buffer.subarray(headerEnd + 4 + length);
-    if (message.id === undefined || message.id === null) continue;
-    fs.appendFileSync(path.join(__dirname, "mapper.log"), message.method + "\n");
-    let result = null;
-    if (message.method === "initialize") result = { positionEncoding: "utf-16", diagnosticSource: "sql" };
-    if (message.method === "openProject") result = { configIdentity: "" };
-    if (message.method === "transform") result = { text: "export declare const query: { " + message.params.content.trim() + ": string };\n", extension: ".ts" };
-    const body = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }), "utf8");
-    process.stdout.write("Content-Length: " + body.length + "\r\n\r\n");
-    process.stdout.write(body);
-  }
-});
-`

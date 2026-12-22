@@ -19,8 +19,9 @@ import (
 // is relative to its answer, so it omits a file that went back to the text
 // the answer saw. moved therefore names every file the Program advanced by
 // since that answer, and the next advance reads them again too. A failed
-// generation that loaded a Program drifted: no change set relative to the
-// answer describes that Program, and the next generation loads one.
+// generation that loaded or reconstructed a Program drifted: that Program
+// depends on inputs the answer did not name, so no change set relative to the
+// answer describes it, and the next generation loads one.
 type transformGeneration struct {
   session *driver.Session
   args    []string
@@ -33,7 +34,8 @@ type transformGeneration struct {
   answer transformAnswer
 
   // moved holds the Program's names of the files it advanced by since the
-  // answer named id, and drifted marks a Program loaded since then.
+  // answer named id, and drifted marks a Program loaded or reconstructed since
+  // then.
   moved   []string
   drifted bool
 }

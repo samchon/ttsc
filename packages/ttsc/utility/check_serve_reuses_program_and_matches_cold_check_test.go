@@ -105,7 +105,7 @@ func writeCheckServeProject(t *testing.T, main string) string {
   t.Helper()
   root := t.TempDir()
   writeCheckServeFile(t, filepath.Join(root, "tsconfig.json"),
-    `{"compilerOptions":{"strict":true,"noEmit":true,"skipLibCheck":true},"include":["src"]}`)
+    `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"noEmit":true,"skipLibCheck":true},"include":["src"]}`)
   writeCheckServeFile(t, filepath.Join(root, "src", "main.ts"), main)
   return root
 }

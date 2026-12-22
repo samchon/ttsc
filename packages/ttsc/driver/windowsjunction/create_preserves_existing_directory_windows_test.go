@@ -20,7 +20,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Create returns an error for an occupied link and leaves both caller-owned directories' sentinel bytes intact.
 // @evidence contracts/testing.md#independent-expectations Independently authored occupied and target bytes establish the preservation contract; a failed junction operation cannot replace caller-owned data.
 // @evidence contracts/testing.md#distinguishing-cases This negative case owns an already-existing link location and checks both the rejected destination and untouched target; the metacharacter case owns successful creation.
-// @evidence contracts/testing.md#execution-ownership Go test discovers this Windows Test entry and directly invokes the owning filesystem operation with its necessary mklink builtin, without an installed consumer, native build or product host.
+// @evidence contracts/testing.md#execution-ownership Go test discovers this Windows Test entry and directly invokes the owning filesystem operation, without an installed consumer, native build or product host.
 func TestCreatePreservesExistingDirectory(t *testing.T) {
   root := t.TempDir()
   link := filepath.Join(root, "occupied")

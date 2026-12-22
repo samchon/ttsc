@@ -1,4 +1,4 @@
-// Package residentmemory returns the memory a resident check host's finished
+// Package residentmemory returns the memory a resident host's finished
 // answers no longer need to the operating system once the host idles
 // (samchon/ttsc#2017), and between the answers of a host that never idles
 // (samchon/ttsc#2137).

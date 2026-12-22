@@ -26,11 +26,11 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Real Session generations answer, with the checked-file count and diagnostic identities read after each edit.
 // @evidence contracts/testing.md#independent-expectations Three files is the provider plus its two erroneous consumers; the moved positions come from a cold load.
 // @evidence contracts/testing.md#distinguishing-cases Two stale owners differ from clean importers of the same file and from unrelated errors, across repeated edits and a syntax error.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project with one in-process Session the test closes; no native binary starts.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory project with one in-process Session the test closes; no native binary starts.
 func TestSessionDiagnosticsRecheckOnlyOwnersOfStaleLocations(t *testing.T) {
-  root := t.TempDir()
+  root := newMemoryProject(t)
   write := residentFixtureWriter(t, root)
-  write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[]},"include":["src"]}`)
+  write("tsconfig.json", memoryConfig)
   provider := func(body string) string {
     return body + "export interface Options { retries: number }\nexport function normalize(options: Options): Options {\n  return { retries: options.retries };\n}\n"
   }

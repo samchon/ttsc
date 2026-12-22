@@ -347,10 +347,16 @@ type Program struct {
   compilationSnapshot *compilationSnapshotFS
   snapshotWrites      int
   inputObserver       *inputObservationFS
-  sourceInputs        *inputObservationFS
-  sourceTransforms    []sourceTransformSlot
-  sourceProjections   []*sourceProjection
-  projectedSources    []*ast.SourceFile
+  // configInputs is how many paths inputObserver was asked about before the
+  // compiler Program was built.
+  configInputs int
+  // replacedInputs holds the answers a reconstruction by AdvanceContent
+  // withdrew, until the graph takes those of the files it does not replay.
+  replacedInputs    *inputObservationFS
+  sourceInputs      *inputObservationFS
+  sourceTransforms  []sourceTransformSlot
+  sourceProjections []*sourceProjection
+  projectedSources  []*ast.SourceFile
 
   // SourcePreamble is the injected text used when correcting authored positions.
   SourcePreamble string
@@ -361,6 +367,8 @@ type Program struct {
   // borrowedForCheck keeps mutation off a Program that borrowed trees for a
   // check whose declared hooks leave them untouched.
   borrowedForCheck bool
+  // readOnly keeps mutation off this Program for good (LoadProgramOptions).
+  readOnly         bool
   pluginsApplyErr  error
 
   // incrementalDiagnostics enables the wrapper below (LoadProgramOptions).
@@ -483,6 +491,12 @@ type LoadProgramOptions struct {
   // hook after borrowing. Checks that must mutate still load private trees.
   CheckLinkedPluginsOnly bool
 
+  // ReadOnly keeps every linked plugin from changing this Program's ASTs, so a
+  // resident host can keep and lend a Program whose plugins mutate.
+  // ApplyLinkedPlugins and the mutating form of a check fail on it; an emit runs
+  // on EmitGeneration instead (samchon/ttsc#2312).
+  ReadOnly bool
+
   // ParsedFiles is a parse cache a resident host shares among the Programs of
   // several projects, as TypeScript-Go's language server shares parsed files
   // across its projects: the load takes any file another Program parsed from
@@ -514,9 +528,10 @@ func (p *Program) lends() bool {
 
 // astsClean reports whether every AST p parsed still holds what the compiler
 // parsed. Source projections write to separate trees. Other programs can
-// lend only before a ProgramPlugin runs and without mutating checks.
+// lend only before a ProgramPlugin runs and without mutating checks, or when
+// they were loaded ReadOnly.
 func (p *Program) astsClean() bool {
-  return p.sourceInputs != nil || !p.plugins.hasMutatingCheckPlugins() && (!p.pluginsApplied || !p.plugins.hasProgramPlugins())
+  return p.readOnly || p.sourceInputs != nil || !p.plugins.hasMutatingCheckPlugins() && (!p.pluginsApplied || !p.plugins.hasProgramPlugins())
 }
 
 // CanLend reports whether a later load given p as LoadProgramOptions.LendFrom
@@ -1021,6 +1036,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     forceSingleChecker(parsed)
   }
   hosts := shimcompiler.NewProjectHosts(parsed)
+  configInputs := len(inputObserver.observationOrder)
   var sourceTransforms []sourceTransformSlot
   // Content mappers stay off this path. Their host replaces file text after
   // the snapshot read, and a retained Program releases those processes, so a
@@ -1057,7 +1073,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     }
     constructionHost := countSourceLoads(host, parses)
     if options.ParsedFiles != nil || options.LendFrom != nil {
-      if sourceInputs != nil || pluginState.keepsASTs() {
+      if options.ReadOnly || sourceInputs != nil || pluginState.keepsASTs() {
         if options.ParsedFiles != nil {
           constructionHost = shimcompiler.ShareParsedFiles(options.ParsedFiles, constructionHost)
         }
@@ -1099,11 +1115,13 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     FS:                     fs,
     compilationSnapshot:    snapshot,
     inputObserver:          inputObserver,
+    configInputs:           configInputs,
     sourceInputs:           sourceInputs,
     sourceTransforms:       sourceTransforms,
     SourcePreamble:         options.SourcePreamble,
     incrementalDiagnostics: options.IncrementalDiagnostics,
     borrowedForCheck:       borrowedForCheck,
+    readOnly:               options.ReadOnly,
   }
   prog.plugins = pluginState
   if reused {
@@ -1367,6 +1385,10 @@ func (p *Program) ApplyLinkedPlugins() error {
   if p.linkedAnalysisActive {
     return nil
   }
+  // Not latched: a refused pass changed nothing a report must name.
+  if p.readOnly && p.plugins.hasProgramPlugins() {
+    return errReadOnlyProgram
+  }
   p.pluginsApplied = true
   if p.borrowedForCheck {
     p.pluginsApplyErr = errors.New("ttsc driver: cannot apply linked plugins to a Program that borrowed ASTs for read-only checks")
@@ -1400,6 +1422,9 @@ func (p *Program) ApplyLinkedPlugins() error {
 func (p *Program) CheckLinkedPlugins() error {
   if p == nil || p.linkedAnalysisActive {
     return nil
+  }
+  if p.readOnly && p.plugins.hasMutatingCheckPlugins() {
+    return errReadOnlyProgram
   }
   defer p.beginLinkedAnalysis()()
   return p.plugins.check(p)

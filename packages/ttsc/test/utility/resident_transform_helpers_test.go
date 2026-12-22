@@ -170,11 +170,16 @@ func (host *residentTransform) ask(label string, request residentTransformReques
   return host.askWith(label, request, document)
 }
 
+// askWith is ask under the snapshot document given, or under none when it is
+// empty.
 func (host *residentTransform) askWith(label string, request residentTransformRequest, document string) residentTransformReply {
   t := host.t
   t.Helper()
   request.Nonce, request.Args = "n-"+label, host.args()
-  request.Environment = map[string]*string{"TTSC_COMPILATION_SNAPSHOT": &document}
+  request.Environment = map[string]*string{"TTSC_COMPILATION_SNAPSHOT": nil}
+  if document != "" {
+    request.Environment["TTSC_COMPILATION_SNAPSHOT"] = &document
+  }
   line, err := json.Marshal(request)
   if err != nil {
     t.Fatal(err)
@@ -201,7 +206,7 @@ func (host *residentTransform) askWith(label string, request residentTransformRe
     t.Fatalf("%s: envelope %q: %v", label, envelope, err)
   }
 
-  expected := host.oneShot(label, reply.Status)
+  expected := host.oneShot(label, reply.Status, document != "")
   merged := mergeResidentEnvelope(t, label, host, reply.raw, request.WholeGraph)
   normalizeResidentEnvelope(merged)
   if !reflect.DeepEqual(merged, expected) {
@@ -215,10 +220,13 @@ func (host *residentTransform) askWith(label string, request residentTransformRe
   return reply
 }
 
-// oneShot runs `transform` over the same files and returns its envelope.
-func (host *residentTransform) oneShot(label string, status int) map[string]any {
+// oneShot runs `transform` over the same files, under a snapshot document of its
+// own if snapshot is set, and returns its envelope.
+func (host *residentTransform) oneShot(label string, status int, snapshot bool) map[string]any {
   host.t.Helper()
-  host.t.Setenv("TTSC_COMPILATION_SNAPSHOT", residentSnapshotDocument(host.t, `{}`))
+  if snapshot {
+    host.t.Setenv("TTSC_COMPILATION_SNAPSHOT", residentSnapshotDocument(host.t, `{}`))
+  }
   var out, errOut bytes.Buffer
   if code := utility.RunTransformWithIO(host.args(), &out, &errOut); code != status {
     host.t.Fatalf("%s: resident status %d, one-shot %d: %s", label, status, code, errOut.String())

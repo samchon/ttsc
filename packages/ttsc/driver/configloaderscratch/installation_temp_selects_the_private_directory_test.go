@@ -2,11 +2,12 @@ package configloaderscratch
 
 import (
   "os"
-  "os/exec"
   "path/filepath"
   "runtime"
   "strings"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
 // TestInstallationTempSelectsThePrivateDirectory verifies the private
@@ -31,7 +32,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Calls InstallationTemp and SameVolumeInstallationTemp on authored trees and asserts the created directory or the refusal.
 // @evidence contracts/testing.md#independent-expectations The documented node_modules/.cache/ttsc/temp layout below the fixture's own installation and its links and files define every expected result.
 // @evidence contracts/testing.md#distinguishing-cases A nested config, a config reached through a directory link, a linked .cache, a blocked .cache/ttsc, a tree without an installation, and a cross-volume junction installation that only the unrestricted selector accepts.
-// @evidence contracts/testing.md#execution-ownership This Go unit exercises the selector in-process on its own temporary tree. On Windows the fixture creates a junction through cmd mklink /J, which does not execute the behavior under test.
+// @evidence contracts/testing.md#execution-ownership This Go unit exercises the selector in-process on its own temporary tree. On Windows the fixture creates its junction in process.
 func TestInstallationTempSelectsThePrivateDirectory(t *testing.T) {
   root, err := canonicalDirectory(t.TempDir())
   if err != nil {
@@ -145,8 +146,8 @@ func TestInstallationTempSelectsThePrivateDirectory(t *testing.T) {
 func linkDirectory(t *testing.T, target, path string) {
   t.Helper()
   if runtime.GOOS == "windows" {
-    if out, err := exec.Command("cmd", "/c", "mklink", "/J", path, target).CombinedOutput(); err != nil {
-      t.Fatalf("mklink /J failed: %v: %s", err, out)
+    if err := windowsjunction.Create(path, target); err != nil {
+      t.Fatalf("junction failed: %v", err)
     }
     t.Cleanup(func() { _ = os.Remove(path) })
     return
