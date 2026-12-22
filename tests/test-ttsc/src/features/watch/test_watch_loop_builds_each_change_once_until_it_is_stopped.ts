@@ -216,9 +216,7 @@ async function verifyBuilds(): Promise<void> {
     assert.deepEqual(builds.splice(0), [{ changed: [at("peer.ts")] }]);
     watch.edit("peer.ts");
     assert.equal(await watch.settle(), 16);
-    assert.deepEqual(builds.splice(0), [
-      { changed: [at("peer.ts")], complete: true },
-    ]);
+    assert.deepEqual(builds.splice(0), [{ changed: [at("peer.ts")] }]);
     // One that ends again without an event waits for the next build.
     for (const _ of [1, 2]) {
       watch.fail(new Error("ended"));
@@ -229,10 +227,7 @@ async function verifyBuilds(): Promise<void> {
     assert.equal(await watch.settle(), 17);
     watch.edit("main.ts");
     assert.equal(await watch.settle(), 18);
-    assert.deepEqual(builds.splice(0).at(-1), {
-      changed: [at("main.ts")],
-      complete: true,
-    });
+    assert.deepEqual(builds.splice(0).at(-1), { changed: [at("main.ts")] });
     assert.equal(watch.errors.splice(0).length, 3);
   } finally {
     await watch.stop();
