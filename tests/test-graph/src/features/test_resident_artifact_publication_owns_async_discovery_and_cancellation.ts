@@ -18,9 +18,11 @@ import { TestProject } from "../../../utils/src/TestProject";
  *    without publication.
  * 2. Publish through direct fallback and require both ordered phases and original
  *    proof freshness.
- * 3. Cancel two fallback commands and require every command to settle before proof
+ * 3. Publish from publishers that name documents or only configuration, and call
+ *    the answer unsettled exactly when one that names documents gave none.
+ * 4. Cancel two fallback commands and require every command to settle before proof
  *    release.
- * 4. Cancel a daemon request and join its close before releasing publication
+ * 5. Cancel a daemon request and join its close before releasing publication
  *    authority.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual publishArtifactsResident and artifactsAreStaleResident with explicit SDK/daemon contract implementations. Late cancelled discovery must release once without running verbs; direct fallback preserves argv and phase order, freshness calls the original proof, and cancelled publisher phases join every owner before release.
@@ -135,6 +137,44 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
   assert.equal(freshnessCalls, 2);
   await published.discovery.release();
   assert.equal(releaseCount, 2);
+
+  // An answer is unsettled only while a publisher that names documents gave
+  // none, whatever its sibling gave and however it said so.
+  const node = JSON.stringify([{ address: "docs/sale.md#pricing" }]);
+  const documents = JSON.stringify({ globs: ["docs/*.md"] });
+  for (const [expected, ...answers] of [
+    [false, [documents, node]],
+    [true, [documents, "[]"]],
+    [true, [JSON.stringify({ files: ["sale.md"] }), "not json"]],
+    [false, [JSON.stringify({ reloadFiles: ["lint.config.ts"] }), "[]"]],
+    [true, [documents, node], [documents, "[]"]],
+    [false, [documents, node], ["{}", "[]"]],
+  ] as [boolean, ...[string, string][]][]) {
+    const answered = await publishArtifactsResident(
+      options,
+      (publisher) => ({
+        ask: async (verb) =>
+          answers[Number(publisher.binary)]![
+            verb === "project-inputs" ? 0 : 1
+          ],
+        close: async () => undefined,
+      }),
+      {
+        resolve: async () => ({
+          ...proof,
+          plugins: answers.map((_, index) => ({
+            ...plugin,
+            binary: String(index),
+          })),
+          release: async () => undefined,
+        }),
+        runCommand: async () => {
+          throw new Error("an answering daemon must not enter fallback");
+        },
+      },
+    );
+    assert.equal(answered.unsettled, expected, JSON.stringify(answers));
+  }
   for (const status of ["resolved", "unavailable"] as const) {
     const absent = await publishArtifactsResident(
       options,

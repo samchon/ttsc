@@ -91,6 +91,7 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
       return frame;
     },
     beforeRequest: async () => {},
+    afterChange: async () => false,
     artifacts: () => "",
     close: async () => {},
   });

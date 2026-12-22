@@ -131,7 +131,8 @@ export async function publishArtifactsResident(
   try {
     options.signal?.throwIfAborted();
     const plugins = discovery.plugins;
-    if (plugins.length === 0) return unpublished(options, discovery);
+    if (plugins.length === 0)
+      return { ...unpublished(options, discovery), unsettled: false };
     // The first request of a republish drops the daemon's warm Program. The
     // artifacts depend on which sources exist and what they declare — that is
     // what activates a claim — and between two republishes the developer has
@@ -140,21 +141,19 @@ export async function publishArtifactsResident(
     // stale answer of exactly the kind this whole mechanism removes. What the
     // daemon still saves is the process, the plugin load, and the configuration
     // evaluation, which is most of the cost.
-    const inputs = readInputs(
-      await joinedPublications(
-        plugins.map(async (plugin) =>
-          askVerb(
-            plugin,
-            "project-inputs",
-            invocation,
-            await daemon(plugin, invocation.environment),
-            true,
-            resolver,
-          ),
+    const snapshots = await joinedPublications(
+      plugins.map(async (plugin) =>
+        askVerb(
+          plugin,
+          "project-inputs",
+          invocation,
+          await daemon(plugin, invocation.environment),
+          true,
+          resolver,
         ),
       ),
-      options,
     );
+    const inputs = readInputs(snapshots, options);
     const fingerprint = fingerprintInputs(inputs);
     const outputs = await joinedPublications(
       plugins.map(async (plugin) =>
@@ -169,7 +168,14 @@ export async function publishArtifactsResident(
       ),
     );
     options.signal?.throwIfAborted();
-    return assemble(invocation, inputs, fingerprint, outputs, discovery);
+    return {
+      ...assemble(invocation, inputs, fingerprint, outputs, discovery),
+      unsettled: snapshots.some(
+        (snapshot, index) =>
+          readsDocuments(snapshot) &&
+          publishedNodes(outputs[index]!).length === 0,
+      ),
+    };
   } catch (error) {
     try {
       await discovery.release();
@@ -319,6 +325,36 @@ async function askVerb(
     : result.stdout;
 }
 
+/** The nodes one `graph-nodes` output carries; none when it is no answer. */
+function publishedNodes(output: string | null): readonly unknown[] {
+  if (output === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(output);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether a `project-inputs` snapshot names documents its rules read, apart
+ * from the configuration files every sidecar names.
+ */
+function readsDocuments(output: string | null): boolean {
+  if (output === null) return false;
+  try {
+    const snapshot = JSON.parse(output) as {
+      files?: string[];
+      globs?: string[];
+    };
+    return (
+      (snapshot.files ?? []).length > 0 || (snapshot.globs ?? []).length > 0
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** The artifact answer, from each sidecar's `graph-nodes` output. */
 function assemble<
   Discovery extends
@@ -332,16 +368,9 @@ function assemble<
   discovery: Discovery,
 ): Omit<IPublishedArtifacts, "discovery"> & { discovery: Discovery } {
   const published: unknown[] = [];
-  for (const output of outputs) {
-    if (output === null) continue;
-    try {
-      const parsed: unknown = JSON.parse(output);
-      if (Array.isArray(parsed))
-        for (const entryToAppend of parsed) published.push(entryToAppend);
-    } catch {
-      continue;
-    }
-  }
+  for (const output of outputs)
+    for (const entryToAppend of publishedNodes(output))
+      published.push(entryToAppend);
   if (published.length === 0)
     return { file: null, fingerprint, inputs, discovery };
 

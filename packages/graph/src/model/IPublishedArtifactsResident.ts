@@ -21,4 +21,14 @@ export interface IPublishedArtifactsResident extends Omit<
 > {
   /** Owning asynchronous discovery authority, released by the session. */
   discovery: CapabilityPluginResolver.Resolution;
+
+  /**
+   * Whether a publisher that reads documents published nothing.
+   *
+   * A sidecar succeeds with an empty set while a source does not parse, a rule
+   * rejects the Program, or no source activates a claim. None of these is an
+   * input of the publication, so while this holds, a source change alone can
+   * bring the documents back.
+   */
+  unsettled: boolean;
 }

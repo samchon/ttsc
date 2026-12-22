@@ -58,9 +58,10 @@ export interface IPublishedArtifacts {
    * itself.
    *
    * The artifacts describe documents the compiler's Program never read, so a
-   * source edit does not move them and a document edit does not move the code
-   * graph. Refreshing them is therefore a second invalidation with its own
-   * inputs, and these are those inputs.
+   * document edit does not move the code graph. Refreshing them is therefore a
+   * second invalidation with its own inputs, and these are those inputs. The
+   * sources decide only whether a publisher publishes at all, which a resident
+   * session follows separately.
    */
   inputs: IArtifactInputs;
 

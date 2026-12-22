@@ -32,6 +32,7 @@ export async function test_graph_session_waits_for_retirement_before_recovery_an
     let fail!: () => void;
     const state = new TtscGraphSessionState({
       beforeRequest: async () => undefined,
+      afterChange: async () => false,
       artifacts: () => "",
       decode: TtscGraphProtocol.decode,
       close: () => undefined,

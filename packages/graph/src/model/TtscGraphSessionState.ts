@@ -50,6 +50,8 @@ export class TtscGraphSessionState {
     | undefined;
   private current: TtscGraphMemory | undefined;
   private shardStore = new TtscGraphShardStore();
+  /** Whether a generation arrived that the host has not been told about. */
+  private changed = false;
   private closed = false;
   private closing: Promise<void> | undefined;
   private readonly retirements = new Set<Promise<void>>();
@@ -208,6 +210,17 @@ export class TtscGraphSessionState {
     // The protocol version and envelope shape were settled by the host decoder,
     // before this frame was ever routed here.
     await this.host.beforeRequest(signal);
+    const graph = await this.advance(signal);
+    if (!this.changed) return graph;
+    // The host asks after the native session read the sources, so its answer is
+    // of them or newer. A failure leaves the question to the next request.
+    const replaced = await this.host.afterChange(signal);
+    this.changed = false;
+    return replaced ? this.advance(signal) : graph;
+  }
+
+  /** Ask the native session once and apply what it answers. */
+  private async advance(signal?: AbortSignal): Promise<TtscGraphMemory> {
     if (this.closed) throw new Error("@ttsc/graph: native session is closed");
     const response = await this.request(signal);
     this.assertResponseSemantics(response);
@@ -215,6 +228,7 @@ export class TtscGraphSessionState {
       throw new Error(`@ttsc/graph: ${response.error}`);
     }
     if (response.changed) {
+      this.changed = true;
       if (response.snapshot !== undefined) {
         try {
           this.current = this.shardStore.applyProjection(
@@ -496,6 +510,21 @@ export namespace TtscGraphSessionState {
      * @evidenceExclude contracts/portability.md#os-neutral-implementation signature only: the implementer owns any path or process work.
      */
     beforeRequest(signal?: AbortSignal): Promise<void>;
+
+    /**
+     * Complete the artifacts after the native session reported a change, and
+     * say whether it must be asked again to read them.
+     *
+     * @evidence contracts/common.md#principled-implementation The question follows the native generation that saw the change, so the answer cannot describe older sources than that generation.
+     * @evidence contracts/common.md#clear-and-simple-design State decides when a change arrived; the facade alone knows whether its artifacts depend on it.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts The declared operation requires the real capability; no canned response or substitute validator belongs to this contract.
+     * @evidence contracts/common.md#meaningful-documentation The native member comment states when it is asked and what its answer causes.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms This capability signature declares its result; its actual host implementation and graph operation own processing cost.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The signature describes a dependency; the actual artifact owner decides when a published set is asked for again.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signature acquires no resource itself; its actual implementation and state close control lifetime.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation signature only: the implementer owns any path or process work.
+     */
+    afterChange(signal?: AbortSignal): Promise<boolean>;
 
     /**
      * Current artifact answer; an empty string explicitly withdraws it.

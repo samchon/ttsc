@@ -88,6 +88,7 @@ export class TtscGraphSession {
       open: (events) => this.open(events),
       decode: TtscGraphProtocol.decode,
       beforeRequest: (signal) => this.republishArtifacts(signal),
+      afterChange: (signal) => this.completeArtifacts(signal),
       artifacts: () =>
         this.artifacts === undefined ? undefined : (this.artifacts.file ?? ""),
       close: async () => {
@@ -179,6 +180,32 @@ export class TtscGraphSession {
    * evaluation per verb. An already-cancelled request does not start one.
    */
   private async republishArtifacts(signal?: AbortSignal): Promise<void> {
+    const active = await this.admitPublication(signal);
+    if (
+      this.artifacts !== undefined &&
+      !(await artifactsAreStaleResident(this.artifacts, { signal: active }))
+    )
+      return;
+    await this.publish(active);
+  }
+
+  /**
+   * Ask again after the sources changed, while a publisher that reads documents
+   * published nothing, and say whether the native session must read the answer.
+   *
+   * A settled set is not asked for: a source edit moves none of its documents,
+   * and asking costs the sidecar a Program.
+   */
+  private async completeArtifacts(signal?: AbortSignal): Promise<boolean> {
+    if (this.artifacts?.unsettled !== true) return false;
+    const partial = this.artifacts.file !== null;
+    await this.publish(await this.admitPublication(signal));
+    // A session closed meanwhile holds none, and its next request says so.
+    return partial || this.artifacts?.file !== null;
+  }
+
+  /** Join retired sidecars, and bound a publication by the session's life. */
+  private async admitPublication(signal?: AbortSignal): Promise<AbortSignal> {
     const active =
       signal === undefined
         ? this.shutdown.signal
@@ -186,11 +213,11 @@ export class TtscGraphSession {
     active.throwIfAborted();
     await Promise.all(this.retiredDaemons);
     active.throwIfAborted();
-    if (
-      this.artifacts !== undefined &&
-      !(await artifactsAreStaleResident(this.artifacts, { signal: active }))
-    )
-      return;
+    return active;
+  }
+
+  /** Replace the published set, its discovery proof and its sidecars. */
+  private async publish(active: AbortSignal): Promise<void> {
     const publishers = new Set<string>();
     let next: IPublishedArtifactsResident | undefined;
     let failure: unknown;

@@ -24,6 +24,7 @@ export interface StatePort {
 export function sessionState(
   firstRetirement?: Promise<void>,
   beforeRequest: () => Promise<void> = async () => undefined,
+  afterChange: () => Promise<boolean> = async () => false,
 ) {
   const ports: StatePort[] = [];
   let closed = 0;
@@ -31,6 +32,7 @@ export function sessionState(
   const session = new TtscGraphSessionState({
     decode: TtscGraphProtocol.decode,
     beforeRequest,
+    afterChange,
     artifacts: () => artifact,
     close: () => {
       closed++;

@@ -18,15 +18,29 @@ import { admitted, emptyResponse, sessionState } from "./internal/sessionState";
  *    their two writes to carry artifacts equal to "".
  * 3. Publish "artifact path.json", then withdraw it with "", completing each
  *    request with an unchanged reply and checking its written artifacts field.
- * 4. Require all four requests to use the same port.
+ * 4. Require all four requests to use the same port, and the host to have been
+ *    told of the one changed generation only.
+ * 5. Let the host complete its artifacts after a changed generation, and require a
+ *    second write that names them before the request settles.
+ * 6. Fail that completion, and require the next request to ask again although its
+ *    own generation did not change.
  *
- * @evidence contracts/testing.md#behavioral-verification TtscGraphNativeArguments.serve("/fixture", "tsconfig.json", null) must not include "--artifacts"; four graph() requests must stay on one port and forward host artifacts "", "", "artifact path.json", "" in order, after an initial response and then unchanged responses.
- * @evidence contracts/testing.md#independent-expectations The expected artifact answers, the absence of the flag and the port count of one are authored literals; the first two writes are counted before the host answer changes. The host stub supplies every answer, so the test verifies forwarding rather than real artifact discovery.
- * @evidence contracts/testing.md#distinguishing-cases Initial and unchanged requests are both checked, so a client that stated its artifacts only on the first request would fail. Subsequent unchanged requests forward a non-empty path containing a space and then an empty withdrawal on the same peer. An undefined answer is not covered.
+ * @evidence contracts/testing.md#behavioral-verification TtscGraphNativeArguments.serve("/fixture", "tsconfig.json", null) must not include "--artifacts"; four graph() requests must stay on one port and forward host artifacts "", "", "artifact path.json", "" in order, after an initial response and then unchanged responses. A change the host answers with completed artifacts costs exactly one more write, which carries them.
+ * @evidence contracts/testing.md#independent-expectations The expected artifact answers, the absence of the flag, the write counts and the port count of one are authored literals; the first two writes are counted before the host answer changes. The host stub supplies every answer, so the test verifies forwarding rather than real artifact discovery.
+ * @evidence contracts/testing.md#distinguishing-cases Initial and unchanged requests are both checked, so a client that stated its artifacts only on the first request would fail. Subsequent unchanged requests forward a non-empty path containing a space and then an empty withdrawal on the same peer. Unchanged generations never ask the host to complete anything, while a completion that failed is owed until it is answered. An undefined answer is not covered.
  * @evidence contracts/testing.md#execution-ownership Runs TtscGraphNativeArguments.serve and TtscGraphSessionState in the test process against the recorded line ports of internal/sessionState with typed responses passed to receive; no plugin discovery, native process or decoder is involved.
  */
 export async function test_ttscgraph_session_states_its_artifacts_on_every_request(): Promise<void> {
-  const { session, ports, setArtifacts } = sessionState();
+  let asked = 0;
+  let complete = async (): Promise<boolean> => false;
+  const { session, ports, setArtifacts } = sessionState(
+    undefined,
+    undefined,
+    () => {
+      asked++;
+      return complete();
+    },
+  );
   try {
     const args = TtscGraphNativeArguments.serve(
       "/fixture",
@@ -60,6 +74,43 @@ export async function test_ttscgraph_session_states_its_artifacts_on_every_reque
       session.receive(port.peer, emptyResponse(Number(request.id), false));
       await refresh;
     }
+    assert.equal(ports.length, 1);
+
+    // Only the initial generation was a change, so the host was told once.
+    assert.equal(asked, 1);
+    complete = async () => {
+      setArtifacts("completed.json");
+      return true;
+    };
+    const completed = session.graph();
+    void completed.catch(() => undefined);
+    await admitted(ports, 5);
+    assert.equal(port.writes[4]!.artifacts, "");
+    session.receive(port.peer, emptyResponse(Number(port.writes[4]!.id)));
+    await admitted(ports, 6);
+    assert.equal(port.writes[5]!.artifacts, "completed.json");
+    session.receive(
+      port.peer,
+      emptyResponse(Number(port.writes[5]!.id), false),
+    );
+    await completed;
+    assert.equal(asked, 2);
+
+    complete = async () => {
+      throw new Error("publisher failed");
+    };
+    for (const changed of [true, false]) {
+      const failed = session.graph();
+      void failed.catch(() => undefined);
+      await admitted(ports, port.writes.length + 1);
+      session.receive(
+        port.peer,
+        emptyResponse(Number(port.writes.at(-1)!.id), changed),
+      );
+      await assert.rejects(failed, /publisher failed/);
+    }
+    assert.equal(asked, 4);
+    assert.equal(port.writes.length, 8);
     assert.equal(ports.length, 1);
   } finally {
     await session.close();
