@@ -1,27 +1,86 @@
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "slices"
 
-// noEval: forbid `eval(...)` calls and the indirect calls that run the same
-// function in the global scope: `(0, eval)(...)` and `globalThis.eval(...)`.
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
+
+// noEval: forbid `eval(...)` calls and every other read of the global function:
+// `const run = eval`, `(0, eval)(...)` and `globalThis.eval`. A call by the bare
+// name counts whatever declares it. Any other use counts for the global alone.
 // https://eslint.org/docs/latest/rules/no-eval
 type noEval struct{}
 
-func (noEval) Name() string           { return "no-eval" }
-func (noEval) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindCallExpression} }
+func (noEval) Name() string { return "no-eval" }
+func (noEval) Visits() []shimast.Kind {
+  return []shimast.Kind{
+    shimast.KindIdentifier,
+    shimast.KindPropertyAccessExpression,
+    shimast.KindElementAccessExpression,
+  }
+}
 func (noEval) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil {
-    return
+  call := callOfFunction(node)
+  if node.Kind == shimast.KindIdentifier {
+    if identifierText(node) != "eval" || !isValueReference(node) || call == nil && !namesGlobal(ctx, node) {
+      return
+    }
+  } else {
+    member, ok := referenceMemberParts(node)
+    if !ok || member.private || member.staticKey == nil || *member.staticKey != "eval" ||
+      !isGlobalObject(ctx, member.object, "window", "globalThis", "global") {
+      return
+    }
   }
-  callee := stripParens(call.Expression)
-  for callee != nil && callee.Kind == shimast.KindBinaryExpression &&
-    callee.AsBinaryExpression().OperatorToken.Kind == shimast.KindCommaToken {
-    callee = stripParens(callee.AsBinaryExpression().Right)
+  if call != nil {
+    node = call
   }
-  if globalFunctionName(callee, "window", "globalThis", "global") == "eval" {
-    ctx.Report(node, "eval can be harmful.")
+  ctx.Report(node, "eval can be harmful.")
+}
+
+// callOfFunction returns the call that has function as its callee, or nil.
+func callOfFunction(function *shimast.Node) *shimast.Node {
+  parent := function.Parent
+  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
+    function, parent = parent, parent.Parent
   }
+  if parent != nil && parent.Kind == shimast.KindCallExpression && parent.AsCallExpression().Expression == function {
+    return parent
+  }
+  return nil
+}
+
+// isGlobalObject reports whether node reads the global object: by one of names,
+// through a member such as `window.window`, or as `this` at the top of a script.
+func isGlobalObject(ctx *Context, node *shimast.Node, names ...string) bool {
+  node = stripParens(node)
+  if node == nil {
+    return false
+  }
+  if node.Kind == shimast.KindThisKeyword {
+    return ctx.File.ExternalModuleIndicator == nil && !hasThisBindingAncestor(node)
+  }
+  if member, ok := referenceMemberParts(node); ok {
+    return member.staticKey != nil && !member.private && slices.Contains(names, *member.staticKey) &&
+      isGlobalObject(ctx, member.object, *member.staticKey)
+  }
+  return slices.Contains(names, identifierText(node)) && namesGlobal(ctx, node)
+}
+
+// namesGlobal reports whether the identifier reads a global: the file declares
+// nothing for it, or only says by an ambient declaration that it exists.
+func namesGlobal(ctx *Context, identifier *shimast.Node) bool {
+  binding := lexicalScopesOf(ctx, identifier).bindingOf(identifier)
+  if binding == nil {
+    return true
+  }
+  for node := binding.declaration; node != nil; node = node.Parent {
+    if node.Flags&shimast.NodeFlagsAmbient != 0 || node.ModifierFlags()&shimast.ModifierFlagsAmbient != 0 {
+      return true
+    }
+  }
+  return false
 }
 
 // globalFunctionName returns the name of a global function that callee reads,

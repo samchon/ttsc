@@ -51,7 +51,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-empty-pattern`](#rule-no-empty-pattern): Reject empty destructuring patterns.
 - [`no-empty-static-block`](#rule-no-empty-static-block): Reject uncommented empty `static {}` class initialization blocks.
 - [`no-eq-null`](#rule-no-eq-null): Reject loose null comparisons.
-- [`no-eval`](#rule-no-eval): Reject `eval(...)` and indirect `eval` calls, almost always a security or correctness bug.
+- [`no-eval`](#rule-no-eval): Reject `eval(...)` and every other read of the global function, almost always a security or correctness bug.
 - [`no-ex-assign`](#rule-no-ex-assign): Reject reassigning the parameter of a `catch` clause.
 - [`no-extend-native`](#rule-no-extend-native): Reject assignments to a built-in prototype such as `Array.prototype.foo = bar`.
 - [`no-extra-bind`](#rule-no-extra-bind): Reject `.bind(thisArg)` when the function cannot use the bound receiver.
@@ -1338,7 +1338,7 @@ function f(value: string | null) {
 
 ### `no-eval`
 
-Reject `eval(...)` and indirect `eval` calls, almost always a security or correctness bug.
+Reject `eval(...)` and every other read of the global function, such as `const run = eval` and `globalThis.eval`, almost always a security or correctness bug.
 
 Example:
 

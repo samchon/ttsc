@@ -567,8 +567,9 @@ export interface ITtscLintCoreRules {
   "no-eq-null"?: TtscLintRuleSetting;
 
   /**
-   * Reject calls whose syntactically recognized callee name is eval. This
-   * native rule does not resolve arbitrary aliases of the eval function.
+   * Reject calls of `eval` and every other read of the global function, such as
+   * `const run = eval` and `globalThis.eval`. The read that makes an alias is
+   * reported, not the calls of the alias.
    *
    * @reference https://eslint.org/docs/latest/rules/no-eval
    */

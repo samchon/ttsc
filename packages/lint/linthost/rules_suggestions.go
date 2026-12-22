@@ -12,7 +12,9 @@ import (
 )
 
 // noAlert: `alert()` / `confirm()` / `prompt()`. Rarely the right
-// answer in production code.
+// answer in production code. A function of the file with such a name, or an
+// imported one, is not the browser's.
+// https://eslint.org/docs/latest/rules/no-alert
 type noAlert struct{}
 
 func (noAlert) Name() string           { return "no-alert" }
@@ -22,9 +24,17 @@ func (noAlert) Check(ctx *Context, node *shimast.Node) {
   if call == nil {
     return
   }
-  switch name := globalFunctionName(call.Expression, "window", "globalThis"); name {
+  function := stripParens(call.Expression)
+  name := identifierText(function)
+  member, isMember := referenceMemberParts(function)
+  if isMember && member.staticKey != nil && !member.private {
+    name = *member.staticKey
+  }
+  switch name {
   case "alert", "confirm", "prompt":
-    ctx.Report(node, "Unexpected "+name+".")
+    if isMember && isGlobalObject(ctx, member.object, "window", "globalThis") || !isMember && namesGlobal(ctx, function) {
+      ctx.Report(node, "Unexpected "+name+".")
+    }
   }
 }
 

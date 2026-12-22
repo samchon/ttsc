@@ -68,8 +68,10 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"no-throw-literal", "async function* f() { throw await a; throw yield a; throw import('a'); }", nil},
     {"no-throw-literal", "function f() { throw ('a', b); throw a = b; throw a ??= 'b'; throw 'a' && b; throw a || 'b'; throw 'a' ?? b; throw a ? b : 'c'; }", nil},
 
-    {"no-eval", "eval(a); (eval)(a); eval?.(a); (0, eval)(a); globalThis.eval(a); window['eval'](a); global.eval(a);", []string{"eval(a)", "(eval)(a)", "eval?.(a)", "(0, eval)(a)", "globalThis.eval(a)", "window['eval'](a)", "global.eval(a)"}},
-    {"no-eval", "a.eval(b); evaluate(a); window[eval](a); (eval, a)(b); this.eval(a); new Function(a);", nil},
+    {"no-eval", "eval(a); (eval)(a); eval?.(a); (0, eval)(a); globalThis.eval(a); window['eval'](a); global.eval(a);", []string{"eval(a)", "(eval)(a)", "eval?.(a)", "eval", "globalThis.eval(a)", "window['eval'](a)", "global.eval(a)"}},
+    {"no-eval", "const b = eval; b(a); f({ eval }); window.window.eval; this.eval(a); (() => this.eval(a))(); function g(eval) { eval(a); }", []string{"eval", "eval", "window.window.eval", "this.eval(a)", "this.eval(a)", "eval(a)"}},
+    {"no-eval", "a.eval(b); evaluate(a); a.window.eval(b); f({ eval: a }); class A { #eval; eval() { this.eval(a); this.#eval(a); } } new Function(a);", nil},
+    {"no-eval", "export {}; this.eval(a); function g(eval, window) { f(eval); window.eval(a); }", nil},
 
     {"typescript/no-non-null-asserted-nullish-coalescing", "a! ?? b; (a.b!) ?? c; a! ?? b!;", []string{"a!", "a.b!", "a!"}},
     {"typescript/no-non-null-asserted-nullish-coalescing", "a ?? b!; a!.b ?? c; a! || b; a! && b;", nil},

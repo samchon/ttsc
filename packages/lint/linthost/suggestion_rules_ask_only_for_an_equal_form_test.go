@@ -72,6 +72,9 @@ func TestSuggestionRulesAskOnlyForAnEqualForm(t *testing.T) {
 
     {"no-alert", "alert(); window.confirm(); globalThis['prompt']();", "", []string{"alert()", "window.confirm()", "globalThis['prompt']()"}},
     {"no-alert", "a.alert(); window.open(); window[alert](); window.alert;", "", nil},
+    {"no-alert", "import { confirm } from 'a'; import b, { type prompt } from 'b'; confirm(); prompt(); { const alert = b; alert(); } alert(); this.alert();", "", []string{"prompt()", "alert()"}},
+    {"no-alert", "function f(window) { window.alert(); globalThis.alert(); } this.alert(); class A { prompt() { this.prompt(); } }", "", []string{"globalThis.alert()", "this.alert()"}},
+    {"no-alert", "declare const window: any; declare function confirm(): void; window.alert(); confirm();", "", []string{"window.alert()", "confirm()"}},
 
     {"no-delete-var", "delete a; delete (b); delete c.d;", "", []string{"delete a", "delete (b)"}},
   } {
