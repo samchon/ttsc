@@ -21,8 +21,8 @@ import { fileURLToPath } from "node:url";
  * 3. Compare a packed module's names, cycle, companions and thrown position with
  *    the authored text.
  * 4. Require a dynamic import to be refused, since the pack cannot serve it.
- * 5. Install another version under the loaded entry, then remove the package:
- *    what the entry loads afterwards is still of its own version.
+ * 5. Install another version under the loaded entry, then remove the package: what
+ *    the entry loads afterwards is still of its own version.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped entries are read as built, and the production packer writes a package that Node loads through its ordinary loader.
  * @evidence contracts/testing.md#independent-expectations A module absent from disk can only come from the pack, and the authored module text decides each name, line and column.

@@ -175,9 +175,9 @@ function strip(file, source) {
  * running process. Its bytes stay outside the heap of V8, which gets only the
  * text of the modules that run.
  *
- * WARNING (samchon/ttsc#2483): the pack is a copy, so an edit of a separate file
- * by a patch tool or by hand did nothing. Each module therefore runs from its
- * separate file when `contents` finds another text there.
+ * WARNING (samchon/ttsc#2483): the pack is a copy, so an edit of a separate
+ * file by a patch tool or by hand did nothing. Each module therefore runs from
+ * its separate file when `contents` finds another text there.
  */
 function load(native, owner) {
   const Module = native("node:module");
@@ -273,17 +273,17 @@ function load(native, owner) {
  * tool and no time tells an edit: tools leave no common mark, and they write
  * right behind the installer, often without changing the length of a file.
  *
- * WARNING (samchon/ttsc#2483): reading every file on every start would cost what
- * the pack saves. A content is therefore kept with the size, the modification
- * time and the change time of its file, and an unchanged file costs one `stat`.
- * A program cannot set the change time. A file changed within the last two
- * seconds could change again without moving it, so its content is not kept. FAT
- * and exFAT have no change time, which reads there as zero or less, so nothing
- * on them is kept either.
+ * WARNING (samchon/ttsc#2483): reading every file on every start would cost
+ * what the pack saves. A content is therefore kept with the size, the
+ * modification time and the change time of its file, and an unchanged file
+ * costs one `stat`. A program cannot set the change time. A file changed within
+ * the last two seconds could change again without moving it, so its content is
+ * not kept. FAT and exFAT have no change time, which reads there as zero or
+ * less, so nothing on them is kept either.
  *
  * The contents are kept in the `identities` part of the ttsc cache, whose
- * collection and `ttsc clean` then cover them: the absolute `TTSC_CACHE_DIR`, or
- * the default cache of the outermost `node_modules` that holds the package.
+ * collection and `ttsc clean` then cover them: the absolute `TTSC_CACHE_DIR`,
+ * or the default cache of the outermost `node_modules` that holds the package.
  * Where nothing can be written, each process reads the files it asks about.
  *
  * Another version installed under a running process changes the separate files
@@ -292,8 +292,8 @@ function load(native, owner) {
  * holds the digests of this one.
  *
  * `label` names every edit together, for whoever stores what this code made. An
- * added file runs only when an edited one loads it, so an unedited package never
- * looks for one, and the label of an edited package covers each.
+ * added file runs only when an edited one loads it, so an unedited package
+ * never looks for one, and the label of an edited package covers each.
  */
 function contents(native, owner, digests, now, configured) {
   const fs = native("node:fs");

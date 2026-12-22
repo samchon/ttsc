@@ -26,8 +26,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Ask while the files are fresh, without a change time or a cache, below a
  *    linked cache and with a broken record: nothing is kept or trusted, and
  *    every answer holds.
- * 5. Add files beside an edited one: the label follows the text of each that
- *    code can load.
+ * 5. Add files beside an edited one: the label follows the text of each that code
+ *    can load.
  *
  * @evidence contracts/testing.md#distinguishing-cases Each edit stands beside the same package without it, and the equal-length edit keeps the length and time of the packed file.
  * @evidence contracts/testing.md#independent-expectations The edited text decides which copy ran, and a comment that only separate files keep tells the copy of the other modules.
@@ -283,8 +283,8 @@ function author(root: string): string {
 }
 
 /**
- * The check of one new process, with the files it reads and its stats. `changed`
- * is the change time that its file system reports for every file.
+ * The check of one new process, with the files it reads and its stats.
+ * `changed` is the change time that its file system reports for every file.
  */
 function ask(
   root: string,
