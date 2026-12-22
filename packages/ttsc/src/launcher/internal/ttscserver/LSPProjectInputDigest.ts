@@ -4,7 +4,6 @@ import path from "node:path";
 
 import { type ProjectInputPathIdentityContext } from "../../../internal/pathIdentity/ProjectInputPathIdentityContext";
 import { createProjectInputPathIdentityContext } from "../../../internal/pathIdentity/createProjectInputPathIdentityContext";
-import { resolveProjectInputPath } from "../../../internal/pathIdentity/resolveProjectInputPath";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import { RuntimeFilesystem } from "../runtime/RuntimeFilesystem";
 
@@ -107,8 +106,7 @@ export namespace LSPProjectInputDigest {
     const missing: Buffer[] = [];
     while (true) {
       try {
-        const realpath = fs.realpathSync.native ?? fs.realpathSync;
-        const physical = realpath(Buffer.from(existing), {
+        const physical = fs.realpathSync.native(Buffer.from(existing), {
           encoding: "buffer",
         });
         const segments: Buffer[] = [physical];
@@ -285,55 +283,5 @@ export namespace LSPProjectInputDigest {
     } catch {
       return createHash("sha256").update("missing\0").digest("hex");
     }
-  }
-
-  /**
-   * Physical path of a location whose leaf may not exist yet.
-   *
-   * Both ends go through the shared spelling rule rather than `path.resolve`
-   * alone. Windows hands back extended-length paths from a native realpath, and
-   * a record written as `\?\C:\project` never matches a lookup for `C:\project`
-   * even though one file is meant — the split identity every other consumer on
-   * this branch was taught to avoid.
-   */
-  function realLSPProjectInputPath(location: string): string {
-    const absolute = resolveProjectInputPath(location);
-    let probe = absolute;
-    const suffix: string[] = [];
-    for (;;) {
-      try {
-        const resolved = resolveProjectInputPath(fs.realpathSync.native(probe));
-        return path.join(resolved, ...suffix.reverse());
-      } catch {
-        const parent = path.dirname(probe);
-        if (parent === probe) return path.normalize(absolute);
-        suffix.push(path.basename(probe));
-        probe = parent;
-      }
-    }
-  }
-
-  /**
-   * Best-effort resolved spelling of an entry's parent joined with its own
-   * basename, preserving the leaf link rather than resolving its target. Failed
-   * parent probes retain unresolved suffixes; if every probe fails, the
-   * normalized lexical spelling is returned. This does not pin identity.
-   *
-   * @evidence contracts/common.md#principled-implementation Resolving available parent ancestors and reattaching the basename preserves the leaf coordinate used by exact reload-file fingerprints. Failed resolution falls back to lexical spelling rather than certifying a physical identity.
-   * @evidence contracts/common.md#clear-and-simple-design Parent canonicalization stays with one private resolver; this public adapter expresses the leaf-preserving operation in one native join.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts All failed realpath probes are treated as unresolved, including failures other than absence. Suffixes remain beneath a resolved ancestor, or the normalized original path is returned when no ancestor resolves.
-   * @evidence contracts/common.md#meaningful-documentation The native paragraph explains why the leaf differs from its ancestors, and separated tags follow the documentation skill.
-   * @evidence contracts/portability.md#os-neutral-implementation Shared native spelling normalization handles extended Windows paths while native dirname/basename/join preserve POSIX names; no unconditional case folding is used.
-   * @evidence contracts/performance.md#efficient-algorithms The ancestor walk makes one native realpath probe per visited parent until success or root. Repeated dirname/basename/path normalization and the final join depend on path text lengths; retained suffix strings and joined spelling are local, with no directory traversal.
-   *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Ancestor aliases may retarget between captures, so this current resolver owns no reusable validity proof or persistent canonicalization cache.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only local path components are retained through the synchronous walk; no handle or cross-call path history survives.
-   */
-  export function realLSPProjectInputEntryPath(location: string): string {
-    const absolute = resolveProjectInputPath(location);
-    return path.join(
-      realLSPProjectInputPath(path.dirname(absolute)),
-      path.basename(absolute),
-    );
   }
 }

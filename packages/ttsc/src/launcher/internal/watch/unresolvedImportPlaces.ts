@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isOutsideRelativePath } from "../../../compiler/internal/isOutsideRelativePath";
 import { UnresolvedImportPlace } from "./UnresolvedImportPlace";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import { WatchPaths } from "./WatchPaths";
@@ -165,12 +166,7 @@ function awaitsNothingAbove(root: string): (location: string) => boolean {
   const exists = new Map<string, boolean>();
   const above = (directory: string): boolean => {
     const relative = path.relative(directory, root);
-    return (
-      relative !== "" &&
-      relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative)
-    );
+    return relative !== "" && !isOutsideRelativePath(relative);
   };
   return (location) => {
     let missing = location;

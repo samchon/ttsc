@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { realPath } from "../../../internal/pathIdentity/realPath";
 import { WatchFileSnapshot } from "../watch/WatchFileSnapshot";
 import { changedBeforeRead } from "../watch/planCompilerDirectoryWatchEvent";
 
@@ -40,7 +41,7 @@ export function witnessLSPReloadInputs(project: string): (inputs: {
   const since = Date.now();
   const known = new Map<string, string>();
   const start = path.resolve(project);
-  for (const spelling of [start, realpath(start)])
+  for (const spelling of [start, realPath(start)])
     for (let location = spelling; ; ) {
       const stats = inspect(location);
       if (stats?.isDirectory()) known.set(location, identity(stats));
@@ -137,14 +138,6 @@ function follow(location: string): fs.BigIntStats | undefined {
     return fs.statSync(location, { bigint: true });
   } catch {
     return undefined;
-  }
-}
-
-function realpath(location: string): string {
-  try {
-    return fs.realpathSync.native(location);
-  } catch {
-    return location;
   }
 }
 

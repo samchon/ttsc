@@ -12,6 +12,7 @@ import { type ProjectInputPathIdentityContext } from "../../../internal/pathIden
 import { createCaseSensitivityObservations } from "../../../internal/pathIdentity/createCaseSensitivityObservations";
 import { createProjectInputPathIdentityContext } from "../../../internal/pathIdentity/createProjectInputPathIdentityContext";
 import { isProjectInputPathIdentityWithin } from "../../../internal/pathIdentity/isProjectInputPathIdentityWithin";
+import { realPath } from "../../../internal/pathIdentity/realPath";
 import { resolveFilesystemPath } from "../../../internal/pathIdentity/resolveFilesystemPath";
 import { resolveProjectInputPath } from "../../../internal/pathIdentity/resolveProjectInputPath";
 import { pluginInputAliasEntries } from "../../../plugin/internal/load/pluginInputAliasEntries";
@@ -7590,14 +7591,12 @@ function pluginInputState(
  * resolved through symlinks, so `/var` and `/private/var` must not be mixed
  * either. Resolving here keeps every backend comparing two canonical spellings
  * while callers keep resolving events against what they declared.
+ *
+ * A location that does not resolve keeps its declared spelling. A vanished
+ * target makes `fs.watch` throw anyway, which `syncWatchers` routes to the error
+ * path; one below an unreadable ancestor is better watched under its declared
+ * spelling than not watched at all.
  */
 function watcherRegistrationPath(location: string): string {
-  try {
-    return fs.realpathSync.native?.(location) ?? fs.realpathSync(location);
-  } catch {
-    // A vanished target makes fs.watch throw anyway, which syncWatchers already
-    // routes to the error path; an unreadable ancestor is better watched under
-    // its declared spelling than not watched at all.
-    return location;
-  }
+  return realPath(location);
 }

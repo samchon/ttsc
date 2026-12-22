@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 
+import { isPathWithin } from "../../../plugin/internal/source/isPathWithin";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 
 /**
@@ -271,7 +272,7 @@ function deliver(stream: Stream, file: string, flags: number): void {
     return;
   }
   const target = path.resolve(file);
-  if (!isWithin(stream.root, target)) {
+  if (!isPathWithin(target, stream.root)) {
     // The stream reported a path it cannot place, so its observations may be
     // incomplete. The unplugin broker treats the same case as a gap.
     deliverGap(stream);
@@ -297,7 +298,7 @@ function deliver(stream: Stream, file: string, flags: number): void {
   const deliveries: Array<{ name: string; watch: Watch }> = [];
   let directory = path.dirname(target);
   let depth = 0;
-  while (isWithin(stream.root, directory)) {
+  while (isPathWithin(directory, stream.root)) {
     const watches = stream.watches.get(directory);
     if (watches !== undefined) {
       const name = path.relative(directory, target);
@@ -334,14 +335,4 @@ function* strictAncestors(location: string): Iterable<string> {
     if (parent === ancestor) break;
     ancestor = parent;
   }
-}
-
-function isWithin(parent: string, child: string): boolean {
-  const relative = path.relative(parent, child);
-  return (
-    relative === "" ||
-    (relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative))
-  );
 }
