@@ -37,6 +37,8 @@ func (p countedProjection) SourceTransform(ctx PluginContext) (func(*shimast.Sou
 //     read, one reconstruction and one projected file with the new text.
 //  3. Require the updated graph to state the inputs and proofs of a cold load, to
 //     name the second document, and that the document's own answers are released.
+//  4. Load again over the unchanged disk with the advanced Program as the lender:
+//     require its compiler Program and checked result, and the same graph.
 //
 // @evidence contracts/testing.md#behavioral-verification Session.AdvanceContent moves a loaded Program over files on disk; its sources and its updated graph are read back.
 // @evidence contracts/testing.md#independent-expectations A cold load of the edited disk states every input and proof, and the counts follow from one edited file.
@@ -55,13 +57,16 @@ func TestSessionAdvanceKeepsTheProofOfARebuiltProgram(t *testing.T) {
   }
   t.Setenv("TTSC_COMPILATION_SNAPSHOT_PUBLISH", "0")
   projected := 0
-  open := func(id string) *Session {
+  open := func(id string, lender *Program) *Session {
     t.Helper()
     t.Setenv("TTSC_COMPILATION_SNAPSHOT", document(id))
-    session := openResidentSession(t, root, LoadProgramOptions{SourceOutput: true, LinkedPlugins: &[]PluginEntry{
+    session := openResidentSession(t, root, LoadProgramOptions{SourceOutput: true, LendFrom: lender, LinkedPlugins: &[]PluginEntry{
       {Name: "projecting", Stage: "transform", Plugin: countedProjection{files: &projected}},
     }})
     t.Cleanup(func() { _ = session.Close() })
+    if loaded := session.Program(); lender != nil && (loaded.TSProgram != lender.TSProgram || loaded.wholeDiagnosticsOf != loaded.TSProgram) {
+      t.Errorf("%s: a load over equal inputs compiled or checked the project again", id)
+    }
     if diagnostics := session.Program().Diagnostics(); len(diagnostics) != 0 {
       t.Fatalf("%s: %v", id, diagnostics)
     }
@@ -78,7 +83,7 @@ func TestSessionAdvanceKeepsTheProofOfARebuiltProgram(t *testing.T) {
     return ""
   }
 
-  session := open("first")
+  session := open("first", nil)
   program := session.Program()
   graph := NewTransformGraph(program, root)
   if before := text(program); !strings.Contains(before, "one = 1") || projected != 3 {
@@ -107,22 +112,28 @@ func TestSessionAdvanceKeepsTheProofOfARebuiltProgram(t *testing.T) {
     t.Errorf("the session still holds the answers of the document it followed: %+v", snapshot)
   }
 
-  cold := NewTransformGraph(open("cold").Program(), root)
-  for _, section := range []struct {
-    name      string
-    got, want any
-  }{
-    {"edges", updated.Edges, cold.Edges},
-    {"configs", updated.Configs, cold.Configs},
-    {"candidates", updated.Candidates, cold.Candidates},
-    {"resolution inputs", updated.ResolutionInputs, cold.ResolutionInputs},
-    {"proof failures", updated.InputProofFailures, cold.InputProofFailures},
-    {"hashes", updated.InputHashes, cold.InputHashes},
-    {"realpaths", updated.InputRealpaths, cold.InputRealpaths},
-    {"observations", updated.InputObservations, cold.InputObservations},
-  } {
-    if !reflect.DeepEqual(section.got, section.want) {
-      t.Errorf("%s of the updated graph are %+v, of a cold one %+v", section.name, section.got, section.want)
+  cold := NewTransformGraph(open("cold", nil).Program(), root)
+  kept := NewTransformGraph(open("kept", program).Program(), root)
+  for _, resident := range []struct {
+    name string
+    *TransformGraph
+  }{{"updated", updated}, {"kept", kept}} {
+    for _, section := range []struct {
+      name      string
+      got, want any
+    }{
+      {"edges", resident.Edges, cold.Edges},
+      {"configs", resident.Configs, cold.Configs},
+      {"candidates", resident.Candidates, cold.Candidates},
+      {"resolution inputs", resident.ResolutionInputs, cold.ResolutionInputs},
+      {"proof failures", resident.InputProofFailures, cold.InputProofFailures},
+      {"hashes", resident.InputHashes, cold.InputHashes},
+      {"realpaths", resident.InputRealpaths, cold.InputRealpaths},
+      {"observations", resident.InputObservations, cold.InputObservations},
+    } {
+      if !reflect.DeepEqual(section.got, section.want) {
+        t.Errorf("%s of the %s graph are %+v, of a cold one %+v", section.name, resident.name, section.got, section.want)
+      }
     }
   }
 }
