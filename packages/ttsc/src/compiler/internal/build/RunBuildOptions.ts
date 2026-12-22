@@ -242,6 +242,13 @@ export type RunBuildOptions = TtscBuildOptions & {
   lastProgramFile?: { file?: string };
 
   /**
+   * Hear each file that decides which compiler is selected, just before it is
+   * read, absent ones included. Only a watch, which has to notice another
+   * compiler later, sets it.
+   */
+  onCompilerInput?: (file: string) => void;
+
+  /**
    * Allow the native driver used by an emitting watch transform host to leave
    * byte-identical regular outputs in place. Only the watch coordinator sets
    * this for a one-shot emit cycle; other builds and check commands clear the

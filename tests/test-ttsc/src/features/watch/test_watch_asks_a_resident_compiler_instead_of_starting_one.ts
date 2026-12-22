@@ -5,6 +5,7 @@ import path from "node:path";
 import type { ResidentCheckProcessOptions } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessOptions";
 import type { ResidentCheckRequest } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckRequest";
 import type { ResidentCheckResult } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckResult";
+import { CompilerInputs } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerInputs";
 import type { ResidentCheckWatchChange } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchChange";
 import { ResidentCheckWatchSession } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchSession";
 import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
@@ -39,6 +40,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 7. Install another compiler during the watch (samchon/ttsc#2729): the next edit
  *    ends the former host and starts one for the new compiler, or fails while
  *    none is installed.
+ * 8. Count what an edit asks the filesystem to prove its compiler: one stat for
+ *    each place that decided it, at three depths of the project.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, plan and build policy run whole cycles over an installed package; processes, the plugin load and their answers are supplied and recorded.
  * @evidence contracts/testing.md#independent-expectations Each start, request and compiler run follows from the authored edits and answers, and the arguments are the compiler's command line.
@@ -127,6 +130,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
 
     const log: string[] = [];
     const replies = new Map<string, Reply[]>();
+    const stamped: string[] = [];
     const starts: ResidentCheckProcessOptions[] = [];
     let program: readonly string[] = [index, other];
     let state: string | undefined;
@@ -194,6 +198,10 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
           waitForExit: async () => {},
         };
       },
+      stamp: (file) => {
+        stamped.push(file);
+        return CompilerInputs.stamp(file);
+      },
       spawn: (_binary, args) => {
         log.push(args.includes("--listFilesOnly") ? "list" : "compile");
         const position = args.indexOf("--tsBuildInfoFile");
@@ -215,7 +223,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       change: ResidentCheckWatchChange,
       options: RunBuildOptions = {},
     ) => {
-      log.length = 0;
+      log.length = stamped.length = 0;
       return session.run(
         {
           binary: compiler,
@@ -243,6 +251,8 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       run,
       setProgram: (files: readonly string[]) => (program = files),
       setStatus: (next: number) => (status = next),
+      /** The files one cycle asked about to prove its compiler. */
+      stamped,
       starts,
       state: () => state,
       /** What one cycle asked and started, in order. */
@@ -524,5 +534,44 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     assert.deepEqual(await replaced.steps(change), ["tsc ends", "compile"]);
   } finally {
     await replaced.close();
+  }
+
+  // 8. Two more for each directory below the installation, and none for a file.
+  const modules = path.join("node_modules", "@typescript", platform);
+  for (const levels of [["."], [".", "apps"], [".", "apps", "apps/view"]]) {
+    const proved = open();
+    try {
+      const declare = (manifest: Record<string, unknown>): void =>
+        fs.writeFileSync(
+          proved.at("package.json"),
+          JSON.stringify({ devDependencies: { typescript: "7" }, ...manifest }),
+        );
+      declare({});
+      const tsconfig = proved.at(levels.at(-1)!, "tsconfig.json");
+      fs.mkdirSync(path.dirname(tsconfig), { recursive: true });
+      fs.writeFileSync(tsconfig, "{}");
+      const expected = [
+        ...levels.flatMap((level) => [
+          path.join(level, "package.json"),
+          path.join(level, "node_modules", "typescript", "package.json"),
+        ]),
+        path.join("node_modules", "typescript", modules, "package.json"),
+        path.join(modules, "package.json"),
+        path.join(modules, "lib", executable),
+      ]
+        .map((file) => proved.at(file))
+        .sort();
+      const change = { changed: [proved.index] };
+      await proved.run({}, { tsconfig });
+      for (const text of ["a save", "a save after an edited manifest"]) {
+        assert.deepEqual(await proved.steps(change, { tsconfig }), [edited]);
+        assert.deepEqual([...proved.stamped].sort(), expected, text);
+        // The same compiler of an edited manifest keeps its host.
+        declare({ name: "edited" });
+        assert.deepEqual(await proved.steps(change, { tsconfig }), [edited]);
+      }
+    } finally {
+      await proved.close();
+    }
   }
 }

@@ -4,6 +4,7 @@ import type { ResidentCheckProcessOptions } from "../ResidentCheckProcessOptions
 import type { ResidentCheckProcessPool } from "../ResidentCheckProcessPool";
 import type { buildNativeCompiler } from "../buildNativeCompiler";
 import type { spawnNative } from "../spawnNative";
+import type { CompilerInputs } from "./CompilerInputs";
 
 /**
  * Where a build leaves this process: the programs it runs, the hosts it keeps
@@ -37,6 +38,12 @@ export interface BuildEdges {
 
   /** Build ttsc's own compiler host, or find the built one. */
   readonly compiler?: typeof buildNativeCompiler;
+
+  /**
+   * Stamp one file that decided which compiler a watch selected. The unchanged
+   * ones are all that a warm cycle asks the filesystem about its compiler.
+   */
+  readonly stamp?: typeof CompilerInputs.stamp;
 
   /**
    * Remove the private output directory of an in-memory compile.

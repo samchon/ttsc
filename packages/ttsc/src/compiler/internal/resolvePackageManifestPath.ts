@@ -14,6 +14,9 @@ import path from "node:path";
  *
  * Throws what Node throws for a package it cannot find.
  *
+ * @param onInput Hears each looked up place before it is read, up to the one
+ *   that holds the package.
+ *
  * @evidence contracts/common.md#principled-implementation Node names the lookup directories and their order, and the first one that holds the manifest is what a fresh process would select.
  * @evidence contracts/common.md#clear-and-simple-design One function answers for the compiler package and its platform package.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Node's private path cache is neither read nor edited, and no package location is guessed.
@@ -26,15 +29,21 @@ import path from "node:path";
 export function resolvePackageManifestPath(
   requireFrom: NodeJS.Require,
   name: string,
+  onInput?: (file: string) => void,
 ): string {
   const request = `${name}/package.json`;
-  const answer = requireFrom.resolve(request);
-  if (process.versions.pnp !== undefined) return answer;
   const installed = requireFrom.resolve
     .paths(request)
     ?.map((directory) => path.join(directory, request))
-    .find((file) => fs.existsSync(file));
-  if (installed === undefined) return answer;
+    .find((file) => {
+      onInput?.(file);
+      return fs.existsSync(file);
+    });
+  const answer = requireFrom.resolve(request);
+  if (installed === undefined || process.versions.pnp !== undefined) {
+    onInput?.(answer);
+    return answer;
+  }
   const physical = fs.realpathSync(installed);
   return fs.existsSync(answer) && fs.realpathSync(answer) === physical
     ? answer

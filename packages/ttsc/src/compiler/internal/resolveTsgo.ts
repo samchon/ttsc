@@ -62,6 +62,12 @@ export function resolveTsgo(
     env?: NodeJS.ProcessEnv;
 
     /**
+     * Hear each file that decides the answer just before it is read, absent
+     * ones included. While all of them are unchanged, the answer is too.
+     */
+    onCompilerInput?: (file: string) => void;
+
+    /**
      * Absolute filename used to anchor fallback resolution when the package is
      * absent at cwd. Pass a package.json or module filename, not a directory.
      */
@@ -90,6 +96,7 @@ export function resolveTsgo(
 } {
   const explicit = overridden(opts, host.platform);
   if (explicit === undefined) return resolveInstalled(opts, host);
+  opts.onCompilerInput?.(explicit);
   return (
     installedAt(explicit, opts, host) ?? {
       binary: explicit,
@@ -175,14 +182,21 @@ function installedAt(
 
 /** Discover the installed compiler, ignoring every override. */
 function resolveInstalled(
-  opts: { cwd?: string; resolveFrom?: string },
+  opts: {
+    cwd?: string;
+    onCompilerInput?: (file: string) => void;
+    resolveFrom?: string;
+  },
   host: Pick<NodeJS.Process, "arch" | "platform">,
 ) {
   const cwd = path.resolve(opts.cwd ?? process.cwd());
   const selected =
-    resolveNativeTypeScriptPackage(path.join(cwd, "package.json")) ??
+    resolveNativeTypeScriptPackage(
+      path.join(cwd, "package.json"),
+      opts.onCompilerInput,
+    ) ??
     (opts.resolveFrom
-      ? resolveNativeTypeScriptPackage(opts.resolveFrom)
+      ? resolveNativeTypeScriptPackage(opts.resolveFrom, opts.onCompilerInput)
       : undefined);
   if (!selected) {
     throw new Error(
@@ -204,6 +218,7 @@ function resolveInstalled(
     platformPackageJson = resolvePackageManifestPath(
       platformResolver,
       platformPackage,
+      opts.onCompilerInput,
     );
   } catch {
     throw new Error(
@@ -220,6 +235,7 @@ function resolveInstalled(
     "lib",
     host.platform === "win32" ? "tsc.exe" : "tsc",
   );
+  opts.onCompilerInput?.(binary);
   if (!fs.existsSync(binary)) {
     throw new Error(`ttsc: TypeScript executable not found: ${binary}`);
   }

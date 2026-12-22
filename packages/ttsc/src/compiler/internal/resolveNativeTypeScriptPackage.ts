@@ -18,6 +18,9 @@ import { resolvePackageManifestPath } from "./resolvePackageManifestPath";
  * ambiguous and require an explicit binary. Read and parse errors propagate,
  * except a disappeared manifest is treated as an absent candidate.
  *
+ * @param onInput Hears each file that decides the answer before it is read,
+ *   absent ones included.
+ *
  * @evidence contracts/common.md#principled-implementation Project and ancestor dependency maps supply npm aliases by their declared target; Node resolves those arbitrary names from the caller's filename, and installed name/version metadata verifies native identity. Distinct native alias installs are rejected as ambiguous rather than selected by spelling or declaration order.
  * @evidence contracts/common.md#clear-and-simple-design One owner selects manifest metadata for executable resolution and plugin version keys so they cannot choose different package names.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The real package identity and npm alias syntax define discovery; no particular alias, consumer identity or guessed executable is embedded.
@@ -30,6 +33,7 @@ import { resolvePackageManifestPath } from "./resolvePackageManifestPath";
  */
 export function resolveNativeTypeScriptPackage(
   from: string,
+  onInput?: (file: string) => void,
 ): { packageJson: string; manifest: Record<string, unknown> } | undefined {
   const requireFrom = createRequire(from);
   const aliases = new Set<string>();
@@ -38,7 +42,9 @@ export function resolveNativeTypeScriptPackage(
     ;
     directory = path.dirname(directory)
   ) {
-    const project = readManifest(path.join(directory, "package.json"));
+    const declaring = path.join(directory, "package.json");
+    onInput?.(declaring);
+    const project = readManifest(declaring);
     let declaresTypeScript = false;
     for (const field of [
       "dependencies",
@@ -66,7 +72,7 @@ export function resolveNativeTypeScriptPackage(
     if (name === "typescript" && selected) return selected;
     let packageJson: string;
     try {
-      packageJson = resolvePackageManifestPath(requireFrom, name);
+      packageJson = resolvePackageManifestPath(requireFrom, name, onInput);
     } catch {
       continue;
     }

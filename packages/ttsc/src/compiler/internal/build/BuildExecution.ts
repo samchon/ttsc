@@ -2697,6 +2697,7 @@ export namespace BuildExecution {
   export function resolveExecutionContext(
     options: TtscCommonOptions & {
       emit?: boolean;
+      onCompilerInput?: (file: string) => void;
       onWatchInputs?: TtscPluginSourceInputsHandler;
       resolvedProject?: ITtscParsedProjectConfig;
       tsconfig?: string;
@@ -2748,7 +2749,7 @@ export namespace BuildExecution {
     const project = compilerSelection.project;
     const tsconfig = project.path;
     const projectRoot = project.root;
-    const { executable, tsgo } = selectCompiler(options, projectRoot);
+    const tsgo = selectCompiler(options, projectRoot);
     let pluginSetupFailure: TtscBuildResult | undefined;
     let nativePlugins: ITtscLoadedNativePlugin[] = [];
     let pluginLoad: ReturnType<typeof loadProjectPlugins> | undefined;
@@ -2765,7 +2766,6 @@ export namespace BuildExecution {
       compilerSelection,
       cwd,
       ...(options.edges === undefined ? {} : { edges: options.edges }),
-      executable,
       ...(identities === undefined ? {} : { identities }),
       nativePlugins,
       ...(pluginLoad === undefined ? {} : { pluginLoad }),
@@ -2848,52 +2848,29 @@ export namespace BuildExecution {
   }
 
   /**
-   * Whether a new selection would find the compiler `execution` holds, with the
-   * same package metadata and the same executable. A compiler that cannot be
-   * selected any more is not that one, and the next selection says why.
+   * Select the compiler of the project at `projectRoot`, as it is installed.
+   * Throws the resolver's error when there is none.
    *
-   * A path alone does not tell it: npm writes another version to the same path,
-   * and pnpm keeps the former one for another package of the workspace
-   * (samchon/ttsc#2729).
+   * @evidence contracts/common.md#principled-implementation A first selection and a watch's later one follow the same options and environment, so their answers are comparable.
+   * @evidence contracts/common.md#clear-and-simple-design One place gives the resolver its directory and complete environment.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing compiler stays an error; no former one is returned.
+   * @evidence contracts/common.md#meaningful-documentation The summary states the directory and the failure.
+   * @evidence contracts/portability.md#os-neutral-implementation The resolver owns native paths, executable names and environment spelling.
+   * @evidence contracts/performance.md#efficient-algorithms One resolution.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The watch session decides when a former answer stands.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is kept.
    */
-  export function compilerStands(
+  export function selectCompiler(
     options: RunBuildOptions,
-    execution: Pick<
-      ReturnType<typeof resolveExecutionContext>,
-      "executable" | "projectRoot" | "tsgo"
-    >,
-  ): boolean {
-    const { executable, projectRoot, tsgo } = execution;
-    try {
-      return (
-        JSON.stringify(selectCompiler(options, projectRoot)) ===
-        JSON.stringify({ executable, tsgo })
-      );
-    } catch {
-      return false;
-    }
-  }
-
-  /** Select the project's compiler and stamp the executable it is now. */
-  function selectCompiler(options: RunBuildOptions, projectRoot: string) {
-    const tsgo = resolveTsgo({
+    projectRoot: string,
+  ): ReturnType<typeof resolveTsgo> {
+    return resolveTsgo({
       ...options,
       cwd: projectRoot,
       // Public options carry overrides; resolver env is a complete snapshot.
       // Keep the original overrides for per-invocation channel ownership.
       env: compilerEnv(options.env),
     });
-    const stat = fs.statSync(tsgo.binary, { bigint: true });
-    return {
-      executable: [
-        stat.dev,
-        stat.ino,
-        stat.size,
-        stat.mtimeNs,
-        stat.ctimeNs,
-      ].join(":"),
-      tsgo,
-    };
   }
 
   /**
