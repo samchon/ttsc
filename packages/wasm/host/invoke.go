@@ -42,7 +42,7 @@ type PluginInvocation struct {
   // parsed. It is nil for a direct InvokePlugin, and can be used either way.
   Files *ParsedFiles
 
-  childrenMu    sync.Mutex
+  childrenMu     sync.Mutex
   children       sync.WaitGroup
   acceptingChild bool
 }
