@@ -429,15 +429,14 @@ func lintIncrementalConfigHash(opts *subcommandOpts, prog *program, rules RuleRe
   return hex.EncodeToString(sum[:]), true
 }
 
+// dehydrateFindings copies kept findings, among which is no engine failure: a
+// file whose rule failed keeps none.
 func dehydrateFindings(in []*Finding) []persistedFinding {
   if len(in) == 0 {
     return nil
   }
   out := make([]persistedFinding, 0, len(in))
   for _, f := range in {
-    if f == nil || f.engineFailure {
-      continue
-    }
     out = append(out, persistedFinding{
       Rule:               f.Rule,
       Severity:           f.Severity,

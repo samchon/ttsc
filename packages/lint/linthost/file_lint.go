@@ -116,7 +116,7 @@ type filePass struct {
 }
 
 func (p *filePass) collect(finding *Finding) {
-  if finding != nil && finding.engineFailure {
+  if finding.engineFailure {
     p.failed = true
   }
   p.found = append(p.found, passFinding{visit: p.visit, order: p.rule.order, scope: p.rule.scope, finding: finding})

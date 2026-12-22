@@ -344,7 +344,8 @@ func (l *siblingLint) finish(targets uint64) {
   if l.state == nil {
     return
   }
-  if engine.hasUncacheableRules || !l.state.projectResults.keeps(engine) || l.run.unwatched || hasEngineFailure(l.findings) {
+  failed := slices.ContainsFunc(l.findings, func(finding *Finding) bool { return finding.engineFailure })
+  if failed || engine.hasUncacheableRules || !l.state.projectResults.keeps(engine) || l.run.unwatched {
     l.state.clearWholeCache()
     return
   }
@@ -354,15 +355,6 @@ func (l *siblingLint) finish(targets uint64) {
   l.state.cachedUnknown = slices.Clone(l.unknown)
   l.state.cachedValid = true
   l.state.cachedTargets = targets
-}
-
-func hasEngineFailure(findings []*Finding) bool {
-  for _, f := range findings {
-    if f != nil && f.engineFailure {
-      return true
-    }
-  }
-  return false
 }
 
 // missingCompiledContributor reports whether an active unknown rule in engine

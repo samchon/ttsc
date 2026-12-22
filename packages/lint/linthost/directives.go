@@ -91,15 +91,12 @@ type lintDisableState struct {
 // directives once via parseLintInlineDirectives and reuse them for any
 // other passes (e.g., Engine.collectUnknownDirectiveRules).
 func filterInlineDisabledFindingsWithDirectives(file *shimast.SourceFile, findings []*Finding, directives *lintInlineDirectives) []*Finding {
-  if len(findings) == 0 || file == nil {
-    return findings
-  }
-  if directives.empty() {
+  if directives == nil {
     return findings
   }
   filtered := findings[:0]
   for _, finding := range findings {
-    if finding == nil || finding.engineFailure || !directives.suppresses(file, finding) {
+    if finding.engineFailure || !directives.suppresses(file, finding) {
       filtered = append(filtered, finding)
     }
   }
@@ -167,20 +164,11 @@ func parseLintInlineDirectives(file *shimast.SourceFile, comments *sharedFileCom
   return directives
 }
 
-// empty reports whether no directives were found in the file, allowing the
-// caller to skip the filtering step entirely.
-func (d *lintInlineDirectives) empty() bool {
-  return d == nil || (len(d.lines) == 0 && len(d.events) == 0 && len(d.records) == 0)
-}
-
 // suppresses reports whether the directive set causes `finding` to be
 // suppressed. It checks the per-line map first (disable-line and
 // disable-next-line directives), then replays the ordered event list to
 // compute the range-style disable/enable state at the finding's position.
 func (d *lintInlineDirectives) suppresses(file *shimast.SourceFile, finding *Finding) bool {
-  if d == nil || finding == nil || file == nil {
-    return false
-  }
   line := shimscanner.GetECMALineOfPosition(file, finding.Pos)
   for _, rules := range d.lines[line] {
     if rules.matches(finding.Rule) {
