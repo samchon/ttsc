@@ -20,8 +20,9 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Each subtest runs LoadProgram, complete Program diagnostics and EmitAllRaw over one authored view.tsx and requires zero configuration, program and emit diagnostics plus nonempty view.js. The emitted text must then call the factory its jsx mode selects: classic calls the jsxFactory h with the Fragment factory, react-jsxdev calls jsxDEV from myjsx/jsx-dev-runtime, reactNamespace R calls R.createElement, and react-jsx calls jsx and jsxs from myjsx/jsx-runtime. The emitted text is not executed here.
 // @evidence contracts/testing.md#independent-expectations The expected call forms follow from the documented meaning of the TypeScript jsx, jsxFactory, jsxFragmentFactory, reactNamespace and jsxImportSource options, not from a captured emit: classic output names the configured factory, development output names the development runtime entry, and automatic output names the production runtime entry. Each profile also lists tokens that belong to a different mode and must be absent.
 // @evidence contracts/testing.md#distinguishing-cases Four profiles differ in jsx mode or its option: factory classic, react-jsxdev with import source, namespace classic, and react-jsx with import source. A required token proves the intended mode ran and a forbidden token proves a neighbouring mode did not, so a build that ignored the jsx option or applied one mode to every profile fails at least one subtest. The preserved and already-react request variants and the response-file root consumer are not exercised by this Go test.
-// @evidence contracts/testing.md#execution-ownership One named Go unit in the physical driver-unit package writes one temporary workspace and loads four distinct compiler programs in the existing unit test process through driver.LoadProgram. It builds or launches no product binary, consumer installation or host and runs no Node process; each Program is closed by its subtest and the temporary directory is owned by t.TempDir.
+// @evidence contracts/testing.md#execution-ownership One driver unit writes one temporary workspace and loads four distinct compiler programs in process through driver.LoadProgram. It builds or launches no product binary, consumer installation or host and runs no Node process; each Program is closed by its subtest and the temporary directory is owned by t.TempDir.
 func TestRuntimeJsxProfiles(t *testing.T) {
+  runBesideOthers(t)
   bytes, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "test-ttsc", "src", "internal", "runtime-jsx-fixture.json"))
   if err != nil {
     t.Fatal(err)
@@ -37,18 +38,8 @@ func TestRuntimeJsxProfiles(t *testing.T) {
     t.Fatal("empty authored JSX fixture")
   }
   root := t.TempDir()
-  write := func(name, text string) {
-    t.Helper()
-    file := filepath.Join(root, filepath.FromSlash(name))
-    if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-      t.Fatal(err)
-    }
-    if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
-      t.Fatal(err)
-    }
-  }
   for name, text := range fixture.Files {
-    write(name, text)
+    writeProjectFile(t, root, name, text)
   }
   for _, profile := range []struct {
     name         string
@@ -73,16 +64,16 @@ func TestRuntimeJsxProfiles(t *testing.T) {
       }
       files := []string{"view.tsx"}
       directory := "profiles/" + profile.name + "/"
-      write(directory+"view.tsx", profile.prefix+fixture.Source)
+      writeProjectFile(t, root, directory+"view.tsx", profile.prefix+fixture.Source)
       if profile.global {
-        write(directory+"jsx.d.ts", "declare namespace JSX { type Element = string; interface IntrinsicElements { [name: string]: { children?: unknown } } }\n")
+        writeProjectFile(t, root, directory+"jsx.d.ts", "declare namespace JSX { type Element = string; interface IntrinsicElements { [name: string]: { children?: unknown } } }\n")
         files = append(files, "jsx.d.ts")
       }
       config, err := json.Marshal(map[string]any{"compilerOptions": options, "files": files})
       if err != nil {
         t.Fatal(err)
       }
-      write(directory+"tsconfig.json", string(config))
+      writeProjectFile(t, root, directory+"tsconfig.json", string(config))
       program, diagnostics, err := driver.LoadProgram(root, directory+"tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, TsgoArgs: []string{}})
       if err != nil {
         t.Fatal(err)

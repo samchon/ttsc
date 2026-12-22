@@ -27,7 +27,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Calls ParseTSConfig directly and rejects partial configs, missing syntax errors, duplicate diagnostics and read-error panics.
 // @evidence contracts/testing.md#independent-expectations The native parser's complete diagnostic accessor defines order and content; literal malformed inputs independently require rejection while valid JSONC requires admission.
 // @evidence contracts/testing.md#distinguishing-cases Valid comments, syntax-only, option-only, combined errors, unavailable reads, missing files and byte repair distinguish each parser result shape.
-// @evidence contracts/testing.md#execution-ownership One discoverable driver-unit Go entry invokes the owning adapter and upstream parser in process with temporary files and a declared VFS read boundary, without building or launching a product host.
+// @evidence contracts/testing.md#execution-ownership One driver unit invokes the owning adapter and upstream parser in process with temporary files and a declared VFS read boundary, without building or launching a product host.
 func TestParseTSConfigPreservesNativeDiagnostics(t *testing.T) {
   root := filepath.ToSlash(t.TempDir())
   config := root + "/tsconfig.json"

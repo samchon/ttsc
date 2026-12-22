@@ -23,13 +23,14 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Each successful emission subtest writes a tsconfig and the authored decorator fixture, runs driver.LoadProgram with the profile's target and CLI overlay, requires zero configuration, program and emit diagnostics, and captures index.js from EmitAllRaw. The emitted text must keep the ?. optional-chaining operator when the effective target is ES2020 or later, lower it at ES2019, and use the standard decorator helpers (__esDecorate, __runInitializers) or the legacy __decorate helper according to experimentalDecorators. The emitted program is not executed here. Five rejecting rows call the same LoadProgram path and require TS1329 for an invalid decorator, TS2318 for empty lib/config noLib/forwarded noLib, and TS6046 with no Program for an invalid target; authored input bytes remain unchanged.
 // @evidence contracts/testing.md#independent-expectations Optional chaining is an ES2020 feature, so the fixture's value?.answer must survive at the default target and ES2025 and be lowered at ES2019. Standard TC39 decorators lower to __esDecorate and __runInitializers while experimentalDecorators lowers to __decorate; these are the TypeScript helper names and not values captured from this build. The members subtest asserts only helper selection, diagnostics and nonempty output; its initializer ordering and private-field values are not checked in Go. The literal diagnostic identifiers follow the invalid decorator signature, missing global-library types and unsupported target value rather than observed output.
 // @evidence contracts/testing.md#distinguishing-cases Seven subtests differ in the effective target source: default, ES2025 in tsconfig, ES2019 in tsconfig, tsconfig ESNext overridden by CLI -t es2019, tsconfig ESNext cleared by CLI --target null, legacy decorators at ESNext, and an ES2025 member fixture. The optional-chaining check separates the lowering targets from the retaining ones, and the three helper checks (__esDecorate, __decorate, __runInitializers) separate standard from legacy emission in both directions. The rejecting matrix distinguishes a semantic decorator error, three independent library-selection inputs and command-line rejection before Program construction.
-// @evidence contracts/testing.md#execution-ownership This named Go test calls driver.LoadProgram and Program.EmitAllRaw in the existing unit test process over temporary compiler inputs and the shared decorator fixture file. It builds or launches no product binary, consumer installation or host and runs no Node process. Each constructed Program is closed and each subtest owns its t.TempDir workspace. Four additional diagnostic Programs and one parser-only invalid-target call do not execute emit, user effects or the runtime launcher.
+// @evidence contracts/testing.md#execution-ownership This driver unit calls driver.LoadProgram and Program.EmitAllRaw in process over temporary compiler inputs and the shared decorator fixture file. It builds or launches no product binary, consumer installation or host and runs no Node process. Each constructed Program is closed and each subtest owns its t.TempDir workspace. Four additional diagnostic Programs and one parser-only invalid-target call do not execute emit, user effects or the runtime launcher.
 // The rejecting matrix additionally calls the same LoadProgram API four times
 // with incompatible library inputs, then once for an invalid target that must
 // return no Program. Literal TS1329, TS2318 and TS6046 distinguish decorator,
 // global-library and command-line admission. These checks do not execute emit
 // or user effects and do not certify the runtime launcher's abort ordering.
 func TestRuntimeDecoratorTargetProfiles(t *testing.T) {
+  runBesideOthers(t)
   fixtureBytes, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "tests", "test-ttsc", "src", "internal", "runtime-decorator-fixture.json"))
   if err != nil {
     t.Fatal(err)
@@ -63,16 +64,6 @@ func TestRuntimeDecoratorTargetProfiles(t *testing.T) {
   for _, c := range cases {
     t.Run(c.name, func(t *testing.T) {
       root := t.TempDir()
-      write := func(name, text string) {
-        t.Helper()
-        file := filepath.Join(root, filepath.FromSlash(name))
-        if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-          t.Fatal(err)
-        }
-        if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
-          t.Fatal(err)
-        }
-      }
       options := map[string]any{"module": "commonjs", "outDir": "dist", "strict": true}
       if c.target != "" {
         options["target"] = c.target
@@ -84,7 +75,7 @@ func TestRuntimeDecoratorTargetProfiles(t *testing.T) {
       if err != nil {
         t.Fatal(err)
       }
-      write("tsconfig.json", string(config))
+      writeProjectFile(t, root, "tsconfig.json", string(config))
       source := fixture.Source + `
 export {};
 function optional(value?: { answer: number }) { return value?.answer; }
@@ -102,7 +93,7 @@ export function optional(value?: { answer: number }) { return value?.answer; }
       if c.members {
         source = fixture.MemberSource + "\nexport {};"
       }
-      write("index.ts", source)
+      writeProjectFile(t, root, "index.ts", source)
       args := append([]string{}, c.args...)
       prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, TsgoArgs: args})
       if err != nil {
@@ -173,13 +164,8 @@ export function optional(value?: { answer: number }) { return value?.answer; }
       if err != nil {
         t.Fatal(err)
       }
-      if err := os.WriteFile(filepath.Join(root, "tsconfig.json"), config, 0o644); err != nil {
-        t.Fatal(err)
-      }
-      sourceFile := filepath.Join(root, "index.ts")
-      if err := os.WriteFile(sourceFile, []byte(c.source), 0o644); err != nil {
-        t.Fatal(err)
-      }
+      writeProjectFile(t, root, "tsconfig.json", string(config))
+      writeProjectFile(t, root, "index.ts", c.source)
       prog, diagnostics, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceNoEmit: true, TsgoArgs: append([]string{}, c.args...)})
       if err != nil {
         t.Fatal(err)
@@ -206,7 +192,7 @@ export function optional(value?: { answer: number }) { return value?.answer; }
       if !found || driver.CountErrors(diagnostics) == 0 {
         t.Fatalf("expected error TS%d: %#v", c.code, diagnostics)
       }
-      unchanged, err := os.ReadFile(sourceFile)
+      unchanged, err := os.ReadFile(filepath.Join(root, "index.ts"))
       if err != nil {
         t.Fatal(err)
       }

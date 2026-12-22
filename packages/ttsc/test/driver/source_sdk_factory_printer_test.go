@@ -22,7 +22,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification NewNodeFactory.NewConditionalExpression accepts the typed ColonToken surface and NewPrinter.Write prints its three branches; NewStringLiteral must emit the original "TSGO (tsgo)" literal and escape adjacent empty/quote/backslash/newline inputs correctly.
 // @evidence contracts/testing.md#independent-expectations Exact authored JavaScript expression and quoted literal strings define the oracle independently of factory/printer output; TSTrue and TSFalse must remain distinct. No fixture regex or printer-generated snapshot supplies the expected text.
 // @evidence contracts/testing.md#distinguishing-cases Conditional branch order distinguishes swapped operands; original nonempty, empty and quote/backslash/newline literals distinguish delimiter and escape defects. The source-plugin fixture's nonnil constructor check is strengthened to actual emission.
-// @evidence contracts/testing.md#execution-ownership This Go entry owns all named rows and directly exercises ast/core/printer public shims in one driver-unit process, creating neither consumer nor native host. Canonical runtime-plugin E2E owns bundled shim module import resolution and real producer emission.
+// @evidence contracts/testing.md#execution-ownership This driver unit owns all named rows and directly exercises ast/core/printer public shims in process, creating neither consumer nor native host.
 func TestSourceSDKFactoryPrinter(t *testing.T) {
   if shimcore.TSTrue == shimcore.TSFalse {
     t.Fatal("public tristate true/false collapsed")

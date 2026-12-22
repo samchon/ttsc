@@ -2,7 +2,6 @@ package driver_test
 
 import (
   "context"
-  "os"
   "path/filepath"
   "testing"
 
@@ -31,7 +30,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification NewCompilerHost, GetParsedCommandLineOfConfigFile, NewProgram, SourceFiles and GetTypeChecker must produce the configured consumer source and resolve its __typeText<User>() and __typeText<string[]>() arguments as User and string[]; a nil checker, altered source or included excluded/main.ts fails.
 // @evidence contracts/testing.md#independent-expectations The authored interface and array type arguments independently specify literal User and string[] results; exact consumer text and an independently written excluded/main.ts establish source selection. No fixture regex manufactures the expected type names.
 // @evidence contracts/testing.md#distinguishing-cases Two distinct types, the same-basename excluded source outside files, and the exact normalized src/main.ts path distinguish a wrong graph or source lookup. The checker lease is released by cleanup even when an assertion fails.
-// @evidence contracts/testing.md#execution-ownership This named Go entry and its private sourceSDKProgram helper exercise public shim operations in the single driver-unit process over temporary compiler inputs; no consumer installation, native plugin build or product host is started. Canonical source-plugin runtime E2E owns module-overlay linkage and host/build transport.
+// @evidence contracts/testing.md#execution-ownership This driver unit and its private sourceSDKProgram helper exercise public shim operations in process over temporary compiler inputs; no consumer installation, native plugin build or product host is started.
 func TestSourceSDKProgramChecker(t *testing.T) {
   source := "interface User {\n  id: number;\n  email: string;\n}\n\nexport const userTypeName: string = __typeText<User>();\nexport const arrayTypeName: string = __typeText<string[]>();\nconsole.log(userTypeName, arrayTypeName);\n"
   program, checker, root := sourceSDKProgram(t, source)
@@ -82,20 +81,10 @@ func TestSourceSDKProgramChecker(t *testing.T) {
 func sourceSDKProgram(t *testing.T, source string) (*shimcompiler.Program, *shimchecker.Checker, string) {
   t.Helper()
   root := t.TempDir()
-  write := func(name, text string) {
-    t.Helper()
-    file := filepath.Join(root, filepath.FromSlash(name))
-    if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-      t.Fatal(err)
-    }
-    if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
-      t.Fatal(err)
-    }
-  }
-  write("tsconfig.json", `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true,"outDir":"dist","rootDir":"src"},"files":["src/main.ts","src/functions.d.ts"]}`)
-  write("src/main.ts", source)
-  write("src/functions.d.ts", "declare function __typeText<T>(): string;\ndeclare function typeProperties<T>(): readonly string[];\n")
-  write("excluded/main.ts", "export const shouldNotBeLoaded = 1;\n")
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true,"outDir":"dist","rootDir":"src"},"files":["src/main.ts","src/functions.d.ts"]}`)
+  writeProjectFile(t, root, "src/main.ts", source)
+  writeProjectFile(t, root, "src/functions.d.ts", "declare function __typeText<T>(): string;\ndeclare function typeProperties<T>(): readonly string[];\n")
+  writeProjectFile(t, root, "excluded/main.ts", "export const shouldNotBeLoaded = 1;\n")
   fs := bundled.WrapFS(cachedvfs.From(osvfs.FS()))
   host := shimcompiler.NewHost(tspath.RootedDirectoryPath(root), fs, tspath.RootedDirectoryPath(bundled.LibPath()))
   parsed, _ := tsoptions.GetParsedCommandLineOfConfigFile(tspath.RootedFilePathFromAbsolute(filepath.Join(root, "tsconfig.json")), &core.CompilerOptions{}, nil, tsoptions.NewParseConfigHost(fs, tspath.RootedDirectoryPath(root)), nil)
