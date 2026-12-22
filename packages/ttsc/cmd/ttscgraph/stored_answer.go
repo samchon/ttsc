@@ -123,11 +123,15 @@ type storedAnswer struct {
   settings   [sha256.Size]byte
   proof      storedProof
   shards     map[string]storedShard
+
+  // cut tells that the file goes on with what cannot be read.
+  cut bool
 }
 
 // openStoredAnswers selects the file of a project, or returns nil when the
 // answer depends on more than its proof names: compiler arguments, plugins, and
-// artifacts given at the start.
+// artifacts given at the start. No proof names the code of a content mapper
+// either, and only a compiler argument permits one to run.
 func openStoredAnswers(cwd, tsconfig string, artifacts []graph.Artifact, host serveHost, options driver.LoadProgramOptions) *storedAnswers {
   if host.executable == "" || len(artifacts) != 0 || options.TsgoArgs != nil {
     return nil
@@ -198,6 +202,10 @@ func (a *storedAnswers) restore(named *string) *graphSession {
   session.graphStore = store
   session.restored = answer
   a.generation, a.settings = answer.generation, answer.settings
+  if answer.cut {
+    // No reader would get to a step behind it.
+    a.replace(answer.whole(a.host.executable))
+  }
   now := time.Now()
   _ = os.Chtimes(a.path, now, now)
   return session
@@ -443,7 +451,8 @@ func (a *storedAnswers) load() *storedAnswer {
   }
   a.first, a.size = 0, len(content)
   var answer *storedAnswer
-  for rest := content; ; {
+  rest := content
+  for len(rest) != 0 {
     step, next, complete := readStoredStep(rest)
     if !complete {
       break
@@ -464,7 +473,8 @@ func (a *storedAnswers) load() *storedAnswer {
   if answer == nil {
     return nil
   }
-  shards := slices.Collect(maps.Values(answer.shards))
+  answer.cut = len(rest) != 0
+  shards :=slices.Collect(maps.Values(answer.shards))
   var damaged atomic.Bool
   forEachConcurrently(len(shards), func(index int) {
     if sum := sha256.Sum256(shards[index].encoded); hex.EncodeToString(sum[:]) != shards[index].Digest {

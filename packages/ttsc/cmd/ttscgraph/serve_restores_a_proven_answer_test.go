@@ -32,7 +32,8 @@ import (
 //  4. Edit a source behind a restored answer: one shard follows on its base.
 //  5. Edit a source of a loaded session many times. The next server restores the
 //     last state, and the file stays in proportion to the answer. A step that
-//     another server wrote too is passed over.
+//     another server wrote too is passed over, and a torn one does not hide the
+//     steps after it.
 //  6. Let two servers write under different manifests. The step of one does not
 //     follow from the answer of the other.
 //
@@ -287,6 +288,13 @@ func TestServeRestoresAProvenAnswer(t *testing.T) {
     t.Errorf("the file grew from %d to %d bytes", sizes[0], largest)
   }
   restores("the edits of a loaded session")
+  torn, err := os.ReadFile(stored)
+  if err != nil {
+    t.Fatal(err)
+  }
+  writeGraphFile(t, stored, string(torn)+"torn")
+  serve(host, driver.LoadProgramOptions{}, edits(1, func(int) { writeGraphFile(t, source, text(count+1)) }))
+  restores("an edit behind a torn step")
 
   // 6. A second server gives the same generation under another manifest, and the
   //    first one goes on behind it.
@@ -299,7 +307,7 @@ func TestServeRestoresAProvenAnswer(t *testing.T) {
     writeGraphFile(t, manifest, `{"name":"two"}`)
     first(host)
     writeGraphFile(t, manifest, `{"name":"one"}`)
-    writeGraphFile(t, source, text(count+1))
+    writeGraphFile(t, source, text(count+2))
   })))
   if len(shared) != 2 || shared[1].Mode != serveModeIncremental {
     t.Fatalf("the first server answered %+v", shared)
