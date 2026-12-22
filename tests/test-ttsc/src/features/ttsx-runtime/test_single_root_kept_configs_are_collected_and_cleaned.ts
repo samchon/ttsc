@@ -118,6 +118,12 @@ export function test_single_root_kept_configs_are_collected_and_cleaned(): void 
     fs.writeFileSync(second, "export {};\n");
     assert.equal(keep(second).length, 2);
     assert.equal(fs.readFileSync(file, "utf8"), text);
+    // Dependencies above that place would join the config's type search.
+    const foreign = path.join(path.dirname(kept), "node_modules");
+    fs.mkdirSync(foreign);
+    fs.rmSync(file);
+    assert.equal(keep(script).includes(own!), false);
+    fs.rmdirSync(foreign);
 
     // 4. Both clean lanes remove the part, and the command removes the recorded
     //    answers of the package's installation whatever cache it is given.

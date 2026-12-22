@@ -99,6 +99,9 @@ export function test_single_root_type_search_survives_a_private_config(): void {
   const local = allocate(run, owners);
   assert.equal(path.dirname(local), run);
   assert.deepEqual(mirrored(local), expected);
+  // The owner already searches what lies above this run.
+  const inside = directory("workspace", "run");
+  assert.equal(path.dirname(allocate(inside, owners)), inside);
 
   // 3. A run whose own dependencies the owner does not search.
   const foreign = directory("foreign-run");
