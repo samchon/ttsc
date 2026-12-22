@@ -361,6 +361,8 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
   const rows = Object.entries(unproved);
   assert.equal(rows.length, 15);
   edit();
+  // The failed checks above asked the compiler for its own diagnostics.
+  compiler.taken();
   let before = "the edit";
   for (const [name, variant] of [
     ...rows.flatMap((row) =>
