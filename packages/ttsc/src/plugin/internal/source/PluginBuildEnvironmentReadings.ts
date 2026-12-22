@@ -8,6 +8,7 @@ import { workerModuleUrl } from "../../../internal/workerModuleUrl";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "./PluginContentIdentities";
 import { pluginBuildEnvironment } from "./pluginBuildEnvironment";
+import { projectClockReferences } from "./projectClockReferences";
 
 /**
  * Share native build-environment observations between synchronous clients and
@@ -194,7 +195,7 @@ export namespace PluginBuildEnvironmentReadings {
         undefined,
         projectRoot,
       );
-      promote(witness, directory, projectRoot, env);
+      promote(witness, directory, projectRoot, env, scope);
       if (PluginBuildEnvironmentWitness.hasChanged(witness)) continue;
       readings.set(key(directory, env), { environment, witness });
       return environment;
@@ -250,7 +251,7 @@ export namespace PluginBuildEnvironmentReadings {
       projectRoot = anchorDirectory(projectRoot, scope);
     const request = (async () => {
       const reading = await observe(directory, env, projectRoot, start);
-      promote(reading.witness, directory, projectRoot, env);
+      promote(reading.witness, directory, projectRoot, env, scope);
       if (
         identity !== key(directory, scope.env) ||
         !PluginBuildEnvironmentWitness.holds(reading.witness)
@@ -276,6 +277,7 @@ export namespace PluginBuildEnvironmentReadings {
     directory: string,
     projectRoot: string | undefined,
     env: NodeJS.ProcessEnv,
+    scope: Scope,
   ): void {
     PluginBuildEnvironmentWitness.promoteExecutables(witness, () => {
       const store =
@@ -286,7 +288,7 @@ export namespace PluginBuildEnvironmentReadings {
               env,
               sources: [directory],
             });
-      return store?.references ?? PluginContentIdentities.mintReference();
+      return store?.references ?? projectClockReferences(scope.cwd());
     });
   }
 

@@ -600,8 +600,7 @@ export namespace PluginContentIdentities {
    * on another device, leaves nothing separable, and the proof reads the
    * files.
    *
-   * @param directory Cache-owned directory, or omit to use the private per-user
-   *   temporary probe.
+   * @param directory Cache-owned directory.
    * @evidence contracts/common.md#principled-implementation A unique freshly-written file supplies its native device/mtime reference; acquisition failure clears the witness, and observers require a matching device and strictly older reported stamp under the metadata policy.
    * @evidence contracts/common.md#clear-and-simple-design The function returns only device-to-stamp evidence and owns its transient probe from creation through cleanup.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Random probe identity avoids borrowing a concurrent call's witness; failed acquisition does not substitute wall-clock guesses for device evidence.
@@ -612,11 +611,9 @@ export namespace PluginContentIdentities {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The unique call-owned probe is removed in finally even after acquisition failure; removal is best effort and the returned map contains at most its single observed device.
    */
   export function mintReference(
-    directory?: string,
+    directory: string,
   ): ReadonlyMap<bigint, bigint> {
-    return directory === undefined
-      ? temporaryReference(process.cwd(), new Map()).references
-      : mint(directory).references;
+    return mint(directory).references;
   }
 
   /**
