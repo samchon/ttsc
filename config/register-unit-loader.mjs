@@ -2,9 +2,8 @@ import fs from "node:fs";
 import { createRequire, registerHooks } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
 
-import { load, resolve } from "./typescript-loader.mjs";
+import { load, resolve, store } from "./typescript-loader.mjs";
 
 // Workspace unit tests execute the authored TypeScript export, before a build.
 // Dependencies keep their normal runtime exports and package integration stays
@@ -27,18 +26,11 @@ const RE_EXPORT_STAR =
   /__exportStar\(require\(("[^"]+"|'[^']+')\)\s*,\s*exports\)/g;
 const exportNameCache = new Map();
 
-function transpileCommonjs(filename, inlineSourceMap) {
-  return ts.transpileModule(fs.readFileSync(filename, "utf8"), {
-    compilerOptions: {
-      esModuleInterop: true,
-      ...(inlineSourceMap
-        ? { inlineSourceMap: true, inlineSources: true }
-        : {}),
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ESNext,
-    },
-    fileName: filename,
-  }).outputText;
+function transpileCommonjs(filename) {
+  return store.transpile(filename, {
+    module: "CommonJS",
+    esModuleInterop: true,
+  });
 }
 
 function typescriptReExportTarget(filename, specifier) {
@@ -79,7 +71,7 @@ function collectExportNames(filename, visiting = new Set()) {
   if (cached !== undefined) return cached;
   if (visiting.has(filename)) return [];
   visiting.add(filename);
-  const output = transpileCommonjs(filename, false);
+  const output = transpileCommonjs(filename);
   const names = directExportNames(output);
   for (const match of output.matchAll(RE_EXPORT_STAR)) {
     const target = typescriptReExportTarget(filename, match[1].slice(1, -1));
@@ -121,8 +113,7 @@ function rewriteCommonJsReExports(filename, source) {
 }
 
 function compileCommonjs(filename) {
-  const output = transpileCommonjs(filename, true);
-  return rewriteCommonJsReExports(filename, output);
+  return rewriteCommonJsReExports(filename, transpileCommonjs(filename));
 }
 
 // A `require()` inside a CommonJS module does not pass through registerHooks,

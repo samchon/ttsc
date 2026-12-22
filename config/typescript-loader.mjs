@@ -6,18 +6,23 @@
  * (one declaration per file). `load` compiles each `.ts`, `.mts` and `.cts`
  * module with the TypeScript compiler's single-file transpiler, so the
  * namespaces, enums, and parameter properties the repository's conventions use
- * run on every supported Node. Node 26 removed `--experimental-transform-types`
- * and the `transform` mode of `module.stripTypeScriptTypes`, and its type
- * stripping rejects that syntax, so Node alone can no longer run these sources
- * (samchon/ttsc#1574).
+ * run on every supported Node. The output comes from the transpile store, so a
+ * process loads the compiler only for a source that changed. Node 26 removed
+ * `--experimental-transform-types` and the `transform` mode of
+ * `module.stripTypeScriptTypes`, and its type stripping rejects that syntax, so
+ * Node alone can no longer run these sources (samchon/ttsc#1574).
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import ts from "typescript";
+
+import { openTranspileStore } from "./transpile-store.mjs";
 
 const extensions = [".ts", ".js", ".mjs", ".cjs"];
+
+/** The transpile store of this process, shared with the unit loader. */
+export const store = openTranspileStore();
 
 /** Bind the ordinary E2E entry before its native carrier inherits it. */
 export async function initializeTestEnvironment() {
@@ -59,17 +64,13 @@ export function load(url, context, nextLoad) {
   const filename = fileURLToPath(url);
   const format = typescriptFormat(filename);
   if (format === undefined) return nextLoad(url, context);
-  const output = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
-    compilerOptions: {
-      inlineSourceMap: true,
-      inlineSources: true,
-      module:
-        format === "module" ? ts.ModuleKind.ESNext : ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ESNext,
-    },
-    fileName: filename,
-  });
-  return { format, shortCircuit: true, source: output.outputText };
+  return {
+    format,
+    shortCircuit: true,
+    source: store.transpile(filename, {
+      module: format === "module" ? "ESNext" : "CommonJS",
+    }),
+  };
 }
 
 export function resolve(specifier, context, nextResolve) {
@@ -123,12 +124,7 @@ function typescriptFormat(filename) {
   }
   const type = packageType(path.dirname(filename));
   if (type === "module" || type === "commonjs") return type;
-  const file = ts.createSourceFile(
-    filename,
-    fs.readFileSync(filename, "utf8"),
-    ts.ScriptTarget.ESNext,
-  );
-  return file.externalModuleIndicator === undefined ? "commonjs" : "module";
+  return store.isModule(filename) ? "module" : "commonjs";
 }
 
 /** The `"type"` of the nearest `package.json` at or above `directory`. */
