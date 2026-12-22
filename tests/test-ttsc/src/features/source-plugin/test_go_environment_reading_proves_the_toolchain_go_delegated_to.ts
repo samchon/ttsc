@@ -20,7 +20,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * appearing earlier on `PATH`, and keep building with the previous one.
  *
  * 1. Record an answer of a delegated toolchain, in another SDK and in the
- *    launcher's own; then let an earlier `PATH` candidate appear.
+ *    launcher's own; then let an earlier `PATH` candidate appear. Only an answer
+ *    served without Go lends its observations to the caller.
  * 2. Give a second answer that names another version.
  * 3. Look the launcher itself up through `PATH`.
  * 4. On POSIX, report a GOROOT whose bytes JSON cannot carry.
@@ -61,6 +62,7 @@ export function test_go_environment_reading_proves_the_toolchain_go_delegated_to
   };
   const ask = () => {
     const witness: PluginBuildEnvironmentWitness.Record = new Map();
+    const readings = new Map<string, string>();
     const { commands, value } = go.record(() =>
       GoEnvironmentReading.recorded(
         go.binary,
@@ -73,9 +75,15 @@ export function test_go_environment_reading_proves_the_toolchain_go_delegated_to
           cacheDir: path.join(root, "cache"),
           env,
         }),
+        undefined,
+        undefined,
+        readings,
       ),
     );
-    return { asked: commands.length !== 0, value, witness };
+    const asked = commands.length !== 0;
+    // What was seen before Go ran says nothing about the time after it.
+    assert.deepEqual([...readings.keys()], asked ? [] : [...witness.keys()]);
+    return { asked, value, witness };
   };
 
   // 1. The candidates of the selected version belong to the answer.
