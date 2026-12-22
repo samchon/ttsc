@@ -25,6 +25,8 @@ import (
 //  3. Assert a Decorator targets the class with name "Controller" / literal
 //     "users", one targets the method with name "Get" / literal ":id", and the
 //     undecorated method has no fact.
+//  4. Assert the same for a class expression bound inside a namespace, and for a
+//     decorator written as `@Routes.Get`.
 //
 // @evidence contracts/testing.md#behavioral-verification Build exposes matching Controller and Get facts on the expected class/method targets with one string argument each, and no decorator fact targets the plain method.
 // @evidence contracts/testing.md#independent-expectations The decorator names and string values users and :id are authored literals. The first matching fact is checked, not duplicate-fact absence; target IDs use nodeID and the Program-reported path, so their grammar is not independently certified.
@@ -47,6 +49,13 @@ export class UsersController {
   @Get(":id")
   find(): void {}
   plain(): void {}
+}
+const Routes = { Get };
+export namespace Inner {
+  export const Bound = (@Controller("bound") class {
+    @Get("field") field = 1;
+    @Routes.Get(":bound") press(): void {}
+  });
 }
 `)
 
@@ -80,6 +89,24 @@ export class UsersController {
   }
   if len(methodDec.Arguments) != 1 || methodDec.Arguments[0].Literal != ":id" {
     t.Fatalf("@Get args: want one literal \":id\", got %v", methodDec.Arguments)
+  }
+
+  // A class expression carries its decorators on its variable and its members,
+  // and a name written through an object keeps its path.
+  for _, want := range []struct {
+    target        string
+    kind          NodeKind
+    name, literal string
+  }{
+    {"Inner.Bound", NodeVariable, "Controller", "bound"},
+    {"Inner.Bound.field", NodeVariable, "Get", "field"},
+    {"Inner.Bound.press", NodeMethod, "Routes.Get", ":bound"},
+  } {
+    id := nodeID(string(path), want.target, want.kind)
+    dec := findDecorator(graph, id, want.name)
+    if graph.Nodes[id] == nil || dec == nil || len(dec.Arguments) != 1 || dec.Arguments[0].Literal != want.literal {
+      t.Errorf("%s: want @%s(%q), got %+v", want.target, want.name, want.literal, dec)
+    }
   }
 
   // Negative twin: an undecorated method contributes no decorator fact, so a
