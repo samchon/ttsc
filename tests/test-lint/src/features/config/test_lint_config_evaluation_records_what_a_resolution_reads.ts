@@ -124,12 +124,15 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
       );
 
   // A marked manifest names a `main` outside its package that does not exist
-  // yet, so Node falls back to `index.js`.
+  // yet, so Node falls back to `index.js`. An absolute one leads to the root of
+  // the volume, whose listing no evaluation may read.
   const marked = LintConfigCase.tree({
     "first/entry.txt": "",
     "project/package.json": "{}\n",
     "project/lint.config.cjs":
-      'module.exports = { plugins: { root: require("contributor"), sub: require("contributor/sub") } };\n',
+      'module.exports = { plugins: { root: require("contributor"), sub: require("contributor/sub"), rooted: require("rooted") } };\n',
+    "project/node_modules/rooted/package.json":
+      '{"main":"/ttsc-absent/entry.cjs"}\n',
     "project/node_modules/contributor/package.json":
       '\uFEFF{"main":"../../vendor/root/entry.cjs"}\n',
     "project/node_modules/contributor/sub/package.json":
@@ -137,14 +140,14 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     "project/vendor/root/readme.txt": "",
     "project/vendor/sub/readme.txt": "",
   });
-  for (const directory of ["contributor", "contributor/sub"])
+  for (const directory of ["contributor", "contributor/sub", "rooted"])
     fs.writeFileSync(
       path.join(marked, "project/node_modules", directory, "index.js"),
       exported(path.join(marked, "first")),
     );
-  await judge(
+  const fallen = await judge(
     path.join(marked, "project/lint.config.cjs"),
-    ["root", "sub"].map((namespace) => ({
+    ["root", "sub", "rooted"].map((namespace) => ({
       namespace,
       source: path.join(marked, "first"),
     })),
@@ -159,20 +162,59 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
       ],
     },
   );
+  const volume = path.parse(marked).root;
+  assert.deepEqual(
+    fallen
+      .dependencies!.filter(
+        (dependency) =>
+          dependency.path === volume ||
+          dependency.path === path.join(volume, "ttsc-absent"),
+      )
+      .map((dependency) => [dependency.kind, dependency.path]),
+    [["entry", path.join(volume, "ttsc-absent")]],
+  );
 
   // A nearer package without an entry is passed over until it gets one. A
   // relative request names a directory, whose `main` does not exist yet. An
   // absolute request, which starts with a drive on Windows, probes its own path.
+  // A `main` may leave out its extension or name a directory; the package's own
+  // index has no say while that `main` leads somewhere.
+  const mains = {
+    script: ["./lib/entry", "lib/entry.js"],
+    data: ["./data", "data.json"],
+    folder: ["./folder", "folder/index.js"],
+    records: ["./records", "records/index.json"],
+  };
   const legacy = LintConfigCase.tree({
     "first/entry.txt": "",
     "project/package.json": "{}\n",
-    "project/nested/lint.config.cjs":
-      'module.exports = { plugins: { near: require("near"), local: require("./helper"), absolute: require(__dirname + "/absolute/index") } };\n',
+    "project/nested/lint.config.cjs": `module.exports = { plugins: { near: require("near"), local: require("./helper"), bare: require("./bare"), absolute: require(__dirname + "/absolute/index"), ${Object.keys(
+      mains,
+    )
+      .map((name) => `${name}: require("${name}")`)
+      .join(", ")} } };\n`,
     "project/nested/helper/package.json": '{"main":"./main.cjs"}\n',
+    "project/nested/bare/package.json": '{"main":"./entry"}\n',
+    ...Object.fromEntries(
+      Object.entries(mains).map(([name, [main]]) => [
+        `project/node_modules/${name}/package.json`,
+        JSON.stringify({ name, main }),
+      ]),
+    ),
   });
+  for (const [name, [, file]] of Object.entries(mains)) {
+    const location = path.join(legacy, "project/node_modules", name, file!);
+    const source = path.join(legacy, "first");
+    fs.mkdirSync(path.dirname(location), { recursive: true });
+    fs.writeFileSync(
+      location,
+      file!.endsWith(".json") ? JSON.stringify({ source }) : exported(source),
+    );
+  }
   for (const directory of [
     "node_modules/near",
     "nested/helper",
+    "nested/bare",
     "nested/absolute",
   ]) {
     fs.mkdirSync(path.join(legacy, "project", directory), { recursive: true });
@@ -186,17 +228,47 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
   });
   await judge(
     path.join(legacy, "project/nested/lint.config.cjs"),
-    ["near", "local", "absolute"].map((namespace) => ({
-      namespace,
-      source: path.join(legacy, "first"),
-    })),
+    ["near", "local", "bare", "absolute", ...Object.keys(mains)].map(
+      (namespace) => ({
+        namespace,
+        source: path.join(legacy, "first"),
+      }),
+    ),
     {
       unread: [
         create(legacy, "project/nested/helper/unrelated.cjs"),
         create(legacy, "project/nested/node_modules/far/index.js"),
+        ...Object.keys(mains).map((name) =>
+          create(legacy, `project/node_modules/${name}/index.js`),
+        ),
       ],
       read: [
-        create(legacy, "project/nested/node_modules/near/index.js"),
+        ...[".js", ".json", ".node"].map((extension) =>
+          create(
+            legacy,
+            `project/nested/node_modules/near/index${extension}`,
+          ),
+        ),
+        // Outside an installation a TypeScript source or declaration answers for
+        // the name as well.
+        ...[
+          "",
+          ".js",
+          ".json",
+          ".node",
+          ".ts",
+          ".tsx",
+          ".mts",
+          ".cts",
+          ".d.ts",
+          ".d.mts",
+          ".d.cts",
+          ".jsx",
+          ".mjs",
+          ".cjs",
+        ].map((extension) =>
+          create(legacy, `project/nested/bare/entry${extension}`),
+        ),
         create(legacy, "project/nested/node_modules/near/package.json"),
         create(legacy, "project/nested/absolute/index"),
         create(legacy, "project/nested/helper.js"),
@@ -217,8 +289,8 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     // A key may continue after its wildcard, for exports and for imports.
     bare: "@scope/pack/suffix/other",
     trailed: "@scope/pack/suffix/one.js",
-    "own-bare": "#local/other",
-    "own-trailed": "#local/one.js",
+    own_bare: "#local/other",
+    own_trailed: "#local/one.js",
     // `default` always holds, a target is a URL, and a list goes on after a
     // target that leaves the package or enters an installation.
     fallback: "@scope/pack/conditional",

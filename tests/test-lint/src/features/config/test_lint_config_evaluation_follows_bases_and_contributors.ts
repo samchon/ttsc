@@ -25,7 +25,7 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  *
  * @evidence contracts/testing.md#behavioral-verification The evaluation the loader processes run imports each authored config and returns its entries, value and records.
  * @evidence contracts/testing.md#independent-expectations Authored directories, literal values and the documented limit of 32 define every answer.
- * @evidence contracts/testing.md#distinguishing-cases Script, JSON, packaged and typed bases, a string and an object contributor, seven export forms, a default that leads back to its own object, 32 against 33 configs, and each malformed value have an expectation of their own.
+ * @evidence contracts/testing.md#distinguishing-cases Script, JSON, packaged, linked and typed bases, a string and an object contributor, seven export forms, a default that leads back to its own object, 32 against 33 configs, and each malformed value have an expectation of their own.
  * @evidence contracts/testing.md#execution-ownership Runs in the test process over trees of its own and starts nothing. The factory's use of the answer belongs to test_lint_descriptor_decides_from_supplied_evaluations.
  */
 export async function test_lint_config_evaluation_follows_bases_and_contributors(): Promise<void> {
@@ -42,6 +42,7 @@ export async function test_lint_config_evaluation_follows_bases_and_contributors
           ? '{"rules":{"no-var":"error"}}'
           : JSON.stringify({ extends: `./${i + 1}.json` });
   }
+  const typedBases = ["base.mts", "base.ts", "base.cts", "upper.TS"];
   const root = LintConfigCase.tree({
     ...chain,
     "package.json": "{}\n",
@@ -63,9 +64,18 @@ export async function test_lint_config_evaluation_follows_bases_and_contributors
     "packaged/node_modules/base-package/base.json": JSON.stringify({
       plugins: { packaged: { source: "/authored/source" } },
     }),
-    "typed/lint.config.cjs":
-      'module.exports = { extends: "../typed-base/base.mts", plugins: { own: { source: "/authored/source" } } };\n',
-    "typed-base/base.mts": 'throw new Error("evaluated here");\n',
+    ...Object.fromEntries(
+      typedBases.flatMap((base) => [
+        [
+          `typed/${base}.cjs`,
+          `module.exports = { extends: "../typed-base/${base}", plugins: { own: { source: "/authored/source" } } };\n`,
+        ],
+        [`typed-base/${base}`, 'throw new Error("evaluated here");\n'],
+      ]),
+    ),
+    "alias/lint.config.json": '{"extends":"./linked/base.cjs"}',
+    "target/base.cjs": 'module.exports = { rules: require("./part.cjs") };\n',
+    "target/part.cjs": 'module.exports = { "no-var": "error" };\n',
     "alone/lint.config.cjs":
       'module.exports = { extends: "./missing.json", plugins: { demo: "missing" }, rules: {} };\n',
   });
@@ -102,14 +112,29 @@ export async function test_lint_config_evaluation_follows_bases_and_contributors
   // Naming the file makes it an input, wherever it is.
   watched(packaged, [at("packaged/node_modules/base-package", "base.json")]);
 
-  const typed = at("typed", "lint.config.cjs");
-  const typedBase = at("typed-base", "base.mts");
-  const asking = await LintConfigCase.evaluate(typed, ["outer.json", typed]);
-  assert.deepEqual(asking.entries, [
-    { configFile: typedBase, chain: ["outer.json", typed, typedBase] },
-    { namespace: "own", source: "/authored/source" },
+  for (const base of typedBases) {
+    const typed = at("typed", `${base}.cjs`);
+    const typedBase = at("typed-base", base);
+    const asking = await LintConfigCase.evaluate(typed, ["outer.json", typed]);
+    assert.deepEqual(
+      asking.entries,
+      [
+        { configFile: typedBase, chain: ["outer.json", typed, typedBase] },
+        { namespace: "own", source: "/authored/source" },
+      ],
+      base,
+    );
+    watched(asking, [typed, typedBase]);
+  }
+
+  // Node names a module by its physical path, so what a base below a linked
+  // directory imports hangs from another URL than the one it was asked by.
+  fs.symlinkSync(at("target"), at("alias", "linked"), "junction");
+  watched(await LintConfigCase.evaluate(at("alias", "lint.config.json")), [
+    at("alias", "linked", "base.cjs"),
+    at("target", "base.cjs"),
+    at("target", "part.cjs"),
   ]);
-  watched(asking, [typed, typedBase]);
 
   const alone = await LintConfigCase.evaluate(
     at("alone", "lint.config.cjs"),
@@ -198,6 +223,11 @@ export async function test_lint_config_evaluation_follows_bases_and_contributors
     ["plugin-object.json", '{"plugins":{"demo":{}}}', contributor],
     ["plugin-source.json", '{"plugins":{"demo":{"source":""}}}', contributor],
     ["plugin-module.json", '{"plugins":{"demo":"./empty.cjs"}}', contributor],
+    [
+      "plugin-cyclic.cjs",
+      "exports.default = exports; module.exports = { plugins: { demo: exports } };",
+      contributor,
+    ],
     [
       "plugin-missing.json",
       '{"plugins":{"demo":"./absent.cjs"}}',

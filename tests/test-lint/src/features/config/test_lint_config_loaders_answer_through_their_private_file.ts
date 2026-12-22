@@ -24,7 +24,7 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the complete text of each program, from its first statement to the file it leaves.
  * @evidence contracts/testing.md#independent-expectations The authored config values, the documented `__ttscLoaderError` envelope and Node's argument order define each file.
- * @evidence contracts/testing.md#distinguishing-cases A config that evaluates contrasts with one that throws, and with a value JSON cannot hold beside contributors it can. The stdin program returns no contributors, and the loader returns them.
+ * @evidence contracts/testing.md#distinguishing-cases A config that evaluates contrasts with one that throws an error, a text or null, and with a value JSON cannot hold beside contributors it can. The stdin program returns no contributors, and the loader returns them.
  * @evidence contracts/testing.md#execution-ownership Both programs run in the test process. The stdin program gets a process object of its own, so its exit is observed and not taken.
  */
 export async function test_lint_config_loaders_answer_through_their_private_file(): Promise<void> {
@@ -34,6 +34,8 @@ export async function test_lint_config_loaders_answer_through_their_private_file
       'module.exports = { plugins: { demo: "./plugin.cjs" }, rules: { "no-var": "error" } };\n',
     "plugin.cjs": "module.exports = { source: __dirname };\n",
     "bad.cjs": 'throw new Error("authored reason");\n',
+    "text.cjs": 'throw "authored text";\n',
+    "null.cjs": "throw null;\n",
     "circular.cjs":
       "const rules = {}; rules.self = rules; module.exports = { plugins: { demo: { source: __dirname } }, rules };\n",
   });
@@ -100,6 +102,17 @@ export async function test_lint_config_loaders_answer_through_their_private_file
     bad.stderr,
     /^Error: authored reason\n[\s\S]*bad\.cjs[\s\S]*\n$/,
   );
+
+  // A thrown value need not be an error, nor have a stack or a message.
+  for (const [name, reason] of [
+    ["text.cjs", "authored text"],
+    ["null.cjs", "null"],
+  ] as const) {
+    const thrown = await plain(name);
+    assert.equal(thrown.code, 1, name);
+    assert.deepEqual(thrown.result, { __ttscLoaderError: reason }, name);
+    assert.equal(thrown.stderr, `${reason}\n`, name);
+  }
 
   const circular = await plain("circular.cjs");
   assert.equal(circular.code, 1);
