@@ -129,7 +129,8 @@ declare var String: { (value?: any): string };
 `
 
 // oracleSeeds are the histories this test replays, three under each option set.
-// Together they take every kind of step oracleKinds names.
+// Each opens with its share of oracleFiles, so that every file is edited and
+// deleted whatever the random steps choose.
 var oracleSeeds = []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
 
 // oracleKinds are the steps the seeds must cover: a new text in place and a
@@ -157,9 +158,10 @@ func oracleKinds() []string {
 // generations without a question.
 //
 //  1. Load a project whose files declare each kind of dependency.
-//  2. For each seed, take steps: edit files in place, or create, delete or
-//     reconfigure and load a Program that borrows from the last one or starts
-//     from its build information.
+//  2. For each seed, edit and delete its share of the files, then take random
+//     steps: edit files in place, or create, delete or reconfigure and load a
+//     Program that borrows from the last one or starts from its build
+//     information.
 //  3. After most steps require the report, with its related locations, to equal
 //     a cold load's. A failure prints the seed and the history.
 //  4. Require the histories to have reused most results and to have taken every
@@ -170,7 +172,7 @@ func oracleKinds() []string {
 // @evidence contracts/testing.md#distinguishing-cases Signature and body edits, barrels whose target appears, moves or disappears, global and module augmentation, ambient modules, JSON, JavaScript, circular inference, syntax errors, option changes and unasked generations combine under four option sets, and oracleKinds fails a seed list that leaves one out. The bound on checked files catches a session that stops reusing.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory disk; no native binary starts.
 func TestSessionDiagnosticsMatchColdLoadsAcrossRandomEdits(t *testing.T) {
-  const steps = 24
+  const steps = 21
   oracles := make([]*sessionOracle, len(oracleSeeds))
   // The histories share nothing: each has its own disk and session. The group
   // ends once all of them have.
@@ -179,6 +181,9 @@ func TestSessionDiagnosticsMatchColdLoadsAcrossRandomEdits(t *testing.T) {
       t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
         t.Parallel()
         oracle := newSessionOracle(t, seed)
+        for file := index; file < len(oracleFiles); file += len(oracleSeeds) {
+          oracle.open(oracleFiles[file])
+        }
         for range steps {
           oracle.step()
         }
@@ -266,6 +271,23 @@ func (o *sessionOracle) note(format string, values ...any) {
   o.history = append(o.history, fmt.Sprintf(format, values...))
 }
 
+// open edits file in place and deletes it, asking for each generation. A file
+// the project starts without is created first.
+func (o *sessionOracle) open(file oracleFile) {
+  if !o.present[file.name] {
+    o.toggle(file)
+    o.reload()
+    o.ask()
+  }
+  if len(file.variants) > 1 {
+    o.apply(o.rewrite(file, 1))
+    o.ask()
+  }
+  o.toggle(file)
+  o.reload()
+  o.ask()
+}
+
 // step moves the project once and asks for most of the generations.
 func (o *sessionOracle) step() {
   switch roll := o.random.IntN(10); {
@@ -292,14 +314,24 @@ func (o *sessionOracle) edit() {
     if !o.present[file.name] {
       continue
     }
-    variant := o.random.IntN(len(file.variants))
-    o.note("%s#%d", file.name, variant)
-    path := o.write(file.name, file.variants[variant])
-    if o.session.Contains(path) {
-      edits = append(edits, SessionEdit{Path: path, Content: file.variants[variant]})
-      o.kinds["edit "+file.name] = true
-    }
+    edits = append(edits, o.rewrite(file, o.random.IntN(len(file.variants)))...)
   }
+  o.apply(edits)
+}
+
+// rewrite gives file a text and returns the edit a session that holds it takes.
+func (o *sessionOracle) rewrite(file oracleFile, variant int) []SessionEdit {
+  o.note("%s#%d", file.name, variant)
+  path := o.write(file.name, file.variants[variant])
+  if !o.session.Contains(path) {
+    return nil
+  }
+  o.kinds["edit "+file.name] = true
+  return []SessionEdit{{Path: path, Content: file.variants[variant]}}
+}
+
+// apply advances the session by one batch.
+func (o *sessionOracle) apply(edits []SessionEdit) {
   if len(edits) == 0 {
     return
   }
@@ -325,19 +357,23 @@ func (o *sessionOracle) relocate() {
     o.note("esm=%v", o.esm)
     o.configure()
   default:
-    file := oracleFiles[o.random.IntN(len(oracleFiles))]
-    if o.present[file.name] {
-      o.note("-%s", file.name)
-      o.kinds["delete "+file.name] = true
-      memoryDisk(o.root).remove(o.root + "/" + file.name)
-    } else {
-      variant := o.random.IntN(len(file.variants))
-      o.note("+%s#%d", file.name, variant)
-      o.kinds["create"] = true
-      o.write(file.name, file.variants[variant])
-    }
-    o.present[file.name] = !o.present[file.name]
+    o.toggle(oracleFiles[o.random.IntN(len(oracleFiles))])
   }
+}
+
+// toggle deletes a present file and creates an absent one.
+func (o *sessionOracle) toggle(file oracleFile) {
+  if o.present[file.name] {
+    o.note("-%s", file.name)
+    o.kinds["delete "+file.name] = true
+    memoryDisk(o.root).remove(o.root + "/" + file.name)
+  } else {
+    variant := o.random.IntN(len(file.variants))
+    o.note("+%s#%d", file.name, variant)
+    o.kinds["create"] = true
+    o.write(file.name, file.variants[variant])
+  }
+  o.present[file.name] = !o.present[file.name]
 }
 
 // reload replaces the session as a resident host does after such a change.

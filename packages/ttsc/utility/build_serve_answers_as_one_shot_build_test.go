@@ -71,12 +71,13 @@ func (buildServeProjectionProbe) SourceTransform(driver.PluginContext) (func(*sh
 //  2. Move the project through a body edit, a changed signature, a type error, a
 //     syntax error, a repair, a new file and a deletion.
 //  3. After each step compare status, both streams and every output with a
-//     one-shot build, and require the first load to serve every edit.
+//     one-shot build, which must succeed on every valid project, and require the
+//     first load to serve every edit.
 //  4. Require the body edit to check one file, and every file only where the
 //     plugin or the option needs it.
 //
 // @evidence contracts/testing.md#behavioral-verification Drives the real host state and the one-shot build over one project and compares files written to disk.
-// @evidence contracts/testing.md#independent-expectations The one-shot build is the contract; the load and check counts are authored.
+// @evidence contracts/testing.md#independent-expectations The one-shot build is the contract; its exit statuses and the load and check counts are authored.
 // @evidence contracts/testing.md#distinguishing-cases Projection, unknown mutation, noEmitOnError and no plugin each cross edits that keep, change and break types and that change the file list.
 // @evidence contracts/testing.md#execution-ownership The Go utility unit owns each temporary project, the host state it closes and the plan its environment names.
 func TestBuildServeAnswersAsOneShotBuild(t *testing.T) {
@@ -126,12 +127,13 @@ func TestBuildServeAnswersAsOneShotBuild(t *testing.T) {
       for index, step := range []struct {
         name, file, text string
         loads, checked   int
+        status           int
       }{
         {name: "first build", loads: 1},
         {name: "body edit", file: "main.ts", text: main("export function local() { return 1; }\n"), loads: 1, checked: test.checked},
         {name: "changed signature", file: "dep.ts", text: dep("string"), loads: 1},
-        {name: "type error", file: "main.ts", text: main("export const wrong: number = \"text\";\n"), loads: 1},
-        {name: "syntax error", file: "main.ts", text: main("export const = ;\n"), loads: 1},
+        {name: "type error", file: "main.ts", text: main("export const wrong: number = \"text\";\n"), loads: 1, status: 2},
+        {name: "syntax error", file: "main.ts", text: main("export const = ;\n"), loads: 1, status: 2},
         {name: "repair", file: "main.ts", text: main(""), loads: 1},
         {name: "new file", file: "added.ts", text: "export { size } from \"@/main\";\n", loads: 2},
         {name: "deletion", file: "added.ts", loads: 3},
@@ -152,6 +154,9 @@ func TestBuildServeAnswersAsOneShotBuild(t *testing.T) {
         var stdout, stderr bytes.Buffer
         status := RunBuildWithIO(args, &stdout, &stderr)
         fresh := takeBuildOutput(t, root)
+        if status != step.status {
+          t.Errorf("%s: the one-shot build ended with %d, want %d: %s", step.name, status, step.status, stderr.String())
+        }
         if resident.Status != status || resident.Stdout != stdout.String() || resident.Stderr != stderr.String() {
           t.Errorf("%s: resident (%d, %q, %q), one-shot (%d, %q, %q)", step.name, resident.Status, resident.Stdout, resident.Stderr, status, stdout.String(), stderr.String())
         }
