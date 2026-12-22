@@ -83,7 +83,7 @@ func (noInferrableTypes) Check(ctx *Context, node *shimast.Node) {
     typeNode = decl.Type
     init = decl.Initializer
   }
-  if typeNode == nil || init == nil {
+  if typeNode == nil || init == nil || isJSDocGraft(typeNode) {
     return
   }
   if !isInferrablePair(typeNode, init) {
@@ -274,7 +274,7 @@ func preferAsConstAssertionEdits(file *shimast.SourceFile, typeNode *shimast.Nod
 // suggestion, not an autofix: it removes the annotation and appends `as const`
 // after the initializer while `eslint --fix` leaves the declaration alone.
 func preferAsConstCheckAnnotation(ctx *Context, declaration, init, typeNode *shimast.Node) {
-  if init == nil || !preferAsConstLiteralsMatch(ctx.File, init, typeNode) {
+  if init == nil || isJSDocGraft(typeNode) || !preferAsConstLiteralsMatch(ctx.File, init, typeNode) {
     return
   }
   annotationStart := preferAsConstAnnotationStart(ctx.File, declaration, typeNode)

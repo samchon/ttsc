@@ -100,11 +100,14 @@ func (f passFinding) before(other passFinding) bool {
 type filePass struct {
   visit  int32
   rule   *boundRule
+  // binding holds the tables of the walk while it runs.
+  binding *ruleBinding
   found  []passFinding
   scopes ruleScopes
   failed bool
   // grafted holds while the walk is inside a subtree the parser copied out of a
-  // JSDoc comment. See isJSDocGraft.
+  // JSDoc comment, or at the assertion it made of one. See isJSDocGraft and
+  // isJSDocCast.
   grafted bool
   // external records what the observed rules of this walk read.
   external externalReads
@@ -122,15 +125,20 @@ func (p *filePass) collect(finding *Finding) {
 // the quarantine covers later nodes and later registered kinds without leaking
 // into the next source file.
 //
-// A format rule lays out the tokens of the code, and the tokens of a graft are
-// text inside a comment, so it never sees one.
+// The tokens of a graft are text inside a comment. A format rule lays out the
+// tokens of the code, and a built-in lint rule judges what the code spells, so
+// neither sees one.
 func (p *filePass) check(bound *boundRule, node *shimast.Node) {
-  if bound.ctx.quarantined || p.grafted && bound.ctx.isFormat {
+  if p.grafted && bound.authoredOnly {
+    return
+  }
+  ctx := p.binding.context(bound)
+  if ctx.quarantined {
     return
   }
   p.rule = bound
-  if runRuleCheck(bound.rule, bound.ctx, node, bound.ctx.collect) {
-    bound.ctx.quarantined = true
+  if runRuleCheck(bound.rule, ctx, node, ctx.collect) {
+    ctx.quarantined = true
   }
 }
 
@@ -284,17 +292,19 @@ func (f *fileLint) run(passes rulePasses) {
   }
   binding := f.lint.engine.bindFileRules(f, pass, passes)
   pass.scopes = binding.scopes
-  if binding.bound != 0 {
+  if len(binding.rules) != 0 {
     pass.walk(f, binding)
   }
   f.complete(1)
 }
 
-func (p *filePass) walk(f *fileLint, binding fileRuleBinding) {
-  if release := attachFileChecker(f.file, f.lint.checkers, binding.checkerContexts); release != nil {
+func (p *filePass) walk(f *fileLint, binding *ruleBinding) {
+  if release := binding.lease(); release != nil {
     defer release()
   }
-  walkBoundFileRules(f.file, p, binding)
+  p.binding = binding
+  walkBoundFileRules(f.file, p, binding.ruleTable)
+  p.binding = nil
 }
 
 // complete records ended passes and assembles the findings after the last one.

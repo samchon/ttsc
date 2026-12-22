@@ -214,14 +214,39 @@ func unicornNoUnnecessaryPolyfillsSpecifier(node *shimast.Node) *shimast.Node {
   return nil
 }
 
-// unicornNoUnnecessaryPolyfillsUnavailableSet resolves the targets for the
-// linted file (option → Browserslist config discovery → package.json
-// engines) and returns the cached unavailable-feature set. `ok` is false when
-// no targets resolve, which silences the rule like upstream's early returns
-// and catch blocks.
+// unicornNoUnnecessaryPolyfillsTargets names what decides the unavailable set
+// within one cycle: discovery starts at the file's directory.
+type unicornNoUnnecessaryPolyfillsTargets struct {
+  dirname, currentDirectory, targets string
+}
+
+// unicornNoUnnecessaryPolyfillsUnavailableSet returns the unavailable-feature
+// set of the linted file's targets. `ok` is false when no targets resolve.
+//
+// Every import that names a polyfill asks, and discovery reads the disk at each
+// directory up to the root, so the files of one directory share one answer
+// within a cycle. The next cycle reads the disk again.
 func unicornNoUnnecessaryPolyfillsUnavailableSet(ctx *Context, options unicornNoUnnecessaryPolyfillsOptions) (map[string]struct{}, bool) {
   ctx.readsUnwatchedState()
-  dirname := filepath.Dir(string(ctx.File.FileName()))
+  key := unicornNoUnnecessaryPolyfillsTargets{
+    dirname:          filepath.Dir(string(ctx.File.FileName())),
+    currentDirectory: ctx.CurrentDirectory,
+    targets:          string(options.Targets),
+  }
+  if known, ok := ctx.cycleValue(key); ok {
+    set := known.(map[string]struct{})
+    return set, set != nil
+  }
+  set, _ := unicornNoUnnecessaryPolyfillsResolveSet(ctx, key.dirname, options)
+  ctx.setCycleValue(key, set)
+  return set, set != nil
+}
+
+// unicornNoUnnecessaryPolyfillsResolveSet resolves the targets for dirname
+// (option → Browserslist config discovery → package.json engines) and returns
+// the cached unavailable-feature set. `ok` is false when no targets resolve,
+// which silences the rule like upstream's early returns and catch blocks.
+func unicornNoUnnecessaryPolyfillsResolveSet(ctx *Context, dirname string, options unicornNoUnnecessaryPolyfillsOptions) (map[string]struct{}, bool) {
   browserslistOptions := browserslistOpts{path: dirname, env: "production"}
 
   var targets interface{}

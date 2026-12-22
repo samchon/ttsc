@@ -120,7 +120,7 @@ func (boundariesDependencies) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
   }
-  decoded, err := boundaryDependenciesOptionsCache.get(ctx.Options)
+  decoded, err := boundaryDependenciesOptionsCache.getForContext(ctx)
   if err != nil {
     return
   }

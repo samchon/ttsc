@@ -67,7 +67,7 @@ func (preferReturnThisType) Check(ctx *Context, node *shimast.Node) {
   // NOT already `this`. The rewrite-target is the existing annotation;
   // without one, adding `this` would force a new annotation that the
   // upstream rule does not propose.
-  if decl.Type == nil {
+  if decl.Type == nil || isJSDocGraft(decl.Type) {
     return
   }
   if decl.Type.Kind == shimast.KindThisType {

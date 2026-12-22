@@ -72,6 +72,14 @@ func isJSDocGraft(node *shimast.Node) bool {
   return node != nil && node.Flags&shimast.NodeFlagsReparsed != 0
 }
 
+// isJSDocCast reports whether node is the assertion the parser wrapped around an
+// expression for a `/** @type {T} */` or `@satisfies` comment. Its type is a
+// graft, and the expression inside is the code's own.
+func isJSDocCast(node *shimast.Node) bool {
+  return (node.Kind == shimast.KindAsExpression || node.Kind == shimast.KindSatisfiesExpression) &&
+    isJSDocGraft(node.Type())
+}
+
 // authoredNodes returns the nodes the code itself spells, without the grafts.
 func authoredNodes(nodes []*shimast.Node) []*shimast.Node {
   if !slices.ContainsFunc(nodes, isJSDocGraft) {
