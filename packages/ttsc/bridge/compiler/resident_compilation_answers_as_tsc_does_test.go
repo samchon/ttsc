@@ -86,11 +86,12 @@ var residentSources = map[string][]string{
 //  3. For the steps in place require how many files were parsed and checked.
 //  4. Take further steps at random over the same files.
 //  5. Repeat under each kind of build: emitting, checking only, incremental,
-//     without outputs after an error, and with a coloured report.
+//     without outputs after an error, with a coloured report, and without a
+//     check, as a watch emits what @ttsc/lint has checked.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual ResidentCompilation runs whole histories on a disk it also writes to; status, text, files and counts are its own answers.
 // @evidence contracts/testing.md#independent-expectations Upstream's execute.CommandLine, the function its executable calls, is the oracle for each step. The counts are the edited files and their importers, read off the sources.
-// @evidence contracts/testing.md#distinguishing-cases In-place and structural edits, broken and repaired files, five kinds of build and a random order separate a stale result, a missed output and a load where an update would do.
+// @evidence contracts/testing.md#distinguishing-cases In-place and structural edits, broken and repaired files, six kinds of build and a random order separate a stale result, a missed output and a load where an update would do.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory disk; no process starts.
 func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
   type step struct {
@@ -129,6 +130,7 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
     {name: "incremental", options: `"strict":true,"incremental":true`},
     {name: "no emit on error", args: []string{"--noEmitOnError"}, options: `"strict":true`},
     {name: "pretty", args: []string{"--pretty"}, options: `"strict":true`},
+    {name: "unchecked", args: []string{"--noCheck"}, options: `"strict":true`},
   } {
     t.Run(c.name, func(t *testing.T) {
       t.Parallel()
@@ -159,8 +161,12 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
         if result.Loaded != s.loaded || result.Parsed != s.parsed {
           t.Errorf("%s: loaded=%v parsed=%d, want %v and %d", s.name, result.Loaded, result.Parsed, s.loaded, s.parsed)
         }
-        if s.checked >= 0 && result.Checked != s.checked {
-          t.Errorf("%s: checked %d files, want %d", s.name, result.Checked, s.checked)
+        checked := s.checked
+        if slices.Contains(c.args, "--noCheck") {
+          checked = 0
+        }
+        if checked >= 0 && result.Checked != checked {
+          t.Errorf("%s: checked %d files, want %d", s.name, result.Checked, checked)
         }
       }
       names := slices.Sorted(maps.Keys(residentSources))
