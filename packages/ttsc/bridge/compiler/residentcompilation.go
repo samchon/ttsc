@@ -123,8 +123,8 @@ type ResidentCompilationResult struct {
 //   - In a project that writes no declarations, tsc can list more files for a
 //     check while another file has a syntax error. It has no declaration to
 //     compare that file with, so it lists every importer. The state here knows
-//     that the declaration stayed and keeps their results. The next change of
-//     the broken file marks its importers in both.
+//     that the declaration stayed and keeps their results. An edit that changes
+//     the declaration marks the importers in both.
 //   - tsc can repeat a diagnostic from build information that the edit outdated,
 //     in its report too. It compares declarations as text, so it keeps the
 //     results of the importers of a barrel whose target was deleted, and a place
