@@ -236,7 +236,9 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
     }
     normalizeFunctionParameterComma(ctx, ct.Parameters, mode == "all")
   case shimast.KindTypeParameter:
-    if node.Parent == nil {
+    // `infer U` and `[K in T]` hold one type parameter outside a list.
+    if node.Parent == nil || node.Parent.Kind == shimast.KindInferType ||
+      node.Parent.Kind == shimast.KindMappedType {
       return
     }
     list := node.Parent.TypeParameterList()

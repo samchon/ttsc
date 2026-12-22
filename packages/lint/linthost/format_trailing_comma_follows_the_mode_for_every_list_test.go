@@ -117,6 +117,12 @@ func TestFormatTrailingCommaFollowsTheModeForEveryList(t *testing.T) {
     {name: "array hole", options: `{"mode":"none"}`, src: "const a = [b, ,];\nconst c = [,];\n"},
     {name: "element behind an array hole", options: `{"mode":"none"}`, src: "const a = [, b,];\n", want: "const a = [, b];\n"},
 
+    {
+      name: "list beside type parameters without one",
+      src:  "type A<T> = T extends Array<infer U> ? { [K in keyof U]: U[K] } : never;\nconst xs = [\n  1\n];\n",
+      want: "type A<T> = T extends Array<infer U> ? { [K in keyof U]: U[K] } : never;\nconst xs = [\n  1,\n];\n",
+    },
+
     // Lists that take none under "all".
     {name: "type arguments", src: "pick<\n  FirstType,\n  SecondType\n>(value);\n"},
     {name: "dynamic import", src: "const m = import(\n  \"./mod\"\n);\n"},
