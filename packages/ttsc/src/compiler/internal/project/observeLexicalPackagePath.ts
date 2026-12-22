@@ -5,7 +5,7 @@ import {
 } from "node:worker_threads";
 
 import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
-import { TrustedPreloadGraph } from "../../../internal/TrustedPreloadGraph";
+import { LexicalResolverThread } from "./LexicalResolverThread";
 
 /**
  * Observe Node's package selection before it canonicalizes symlinks. The caller
@@ -27,7 +27,11 @@ export function observeLexicalPackagePath(
   conditions?: readonly string[],
 ): string | undefined {
   if (unavailable) return undefined;
-  const options = resolverOptions(conditions);
+  const options = LexicalResolverThread.options(conditions, {
+    allowed: process.allowedNodeEnvironmentFlags,
+    execArgv: process.execArgv,
+    nodeOptions: process.env.NODE_OPTIONS,
+  });
   const optionsKey = JSON.stringify(options);
   let active: Worker;
   try {
@@ -73,13 +77,10 @@ function retireWorker(active: Worker): void {
 
 /** Retain an idle worker without extending the owning process lifetime. */
 function acquireWorker(options: readonly string[], optionsKey: string): Worker {
-  const env = { ...process.env };
-  delete env.NODE_OPTIONS;
-  const created = new Worker(RESOLVE, {
-    env,
-    eval: true,
-    execArgv: ["--preserve-symlinks", ...options],
-  });
+  const created = new Worker(
+    RESOLVE,
+    LexicalResolverThread.workerOptions(options, process.env),
+  );
   const forget = () => {
     if (worker?.instance === created) {
       worker = undefined;
@@ -92,54 +93,6 @@ function acquireWorker(options: readonly string[], optionsKey: string): Worker {
   worker = { instance: created, optionsKey };
   return created;
 }
-
-/** Project the active native conditions, with argv fallback on older hooks. */
-function resolverOptions(conditions: readonly string[] | undefined): string[] {
-  if (conditions !== undefined) {
-    const defaults = new Set(["node", "require", "node-addons", "module-sync"]);
-    const result = conditions
-      .filter((condition) => !defaults.has(condition))
-      .map((condition) => `--conditions=${condition}`);
-    if (!conditions.includes("node-addons")) result.push("--no-addons");
-    if (!conditions.includes("module-sync"))
-      result.push(
-        process.allowedNodeEnvironmentFlags.has("--no-require-module")
-          ? "--no-require-module"
-          : "--no-experimental-require-module",
-      );
-    return result;
-  }
-  const result: string[] = [];
-  for (const argv of [
-    TrustedPreloadGraph.parse(process.env.NODE_OPTIONS ?? "") ?? [],
-    process.execArgv,
-  ]) {
-    for (let index = 0; index < argv.length; index++) {
-      const argument = argv[index]!;
-      const equals = argument.indexOf("=");
-      const name = (
-        equals === -1 ? argument : argument.slice(0, equals)
-      ).replaceAll("_", "-");
-      if (name === "--conditions" || name === "-C") {
-        const value =
-          equals === -1 ? argv[++index] : argument.slice(equals + 1);
-        if (value !== undefined) result.push(`--conditions=${value}`);
-      } else if (equals === -1 && CONDITION_SWITCHES.has(name)) {
-        result.push(name);
-      }
-    }
-  }
-  return result;
-}
-
-const CONDITION_SWITCHES = new Set([
-  "--addons",
-  "--no-addons",
-  "--require-module",
-  "--no-require-module",
-  "--experimental-require-module",
-  "--no-experimental-require-module",
-]);
 
 const RESOLVE = `
 const { createRequire, registerHooks } = require("node:module");

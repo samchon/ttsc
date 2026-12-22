@@ -1,105 +1,155 @@
-import { spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { createRequire, registerHooks } from "node:module";
+import path from "node:path";
 
+import { LexicalResolverThread } from "../../../../../packages/ttsc/src/compiler/internal/project/LexicalResolverThread";
+import { observeLexicalPackagePath } from "../../../../../packages/ttsc/src/compiler/internal/project/observeLexicalPackagePath";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { assert, fs, path, workspaceRoot } from "../../internal/script-unit";
 
 /**
- * Verifies isolated Node package lookup keeps conditions and omits preloads.
+ * Verifies the thread that looks up a package path keeps the conditions of its
+ * process and runs none of its preloads.
  *
- * 1. Supply different condition and preload flags through argv and NODE_OPTIONS.
- * 2. Ask one worker to resolve startup conditions and two per-request sets.
- * 3. Verify only the caller ran either preload and each supported set selects.
+ * The thread starts with the process's options by default. A preload it ran
+ * again would execute the user's code twice, and a dropped condition would name
+ * another file than the one the process loads.
  *
- * @evidence contracts/testing.md#behavioral-verification The actor uses the maintained lexical observer and Node resolves both native require exports with a V8 startup flag on the actor.
- * @evidence contracts/testing.md#independent-expectations Two independently authored exports identify each condition and the preload marker records every actual evaluation.
- * @evidence contracts/testing.md#distinguishing-cases Environment and CLI conditions retain distinct exports. One package request selects different branches after initialization, or returns no alternate proof on a Node version that bypasses require.resolve hooks. A preload at either position would append a second marker.
- * @evidence contracts/testing.md#execution-ownership The unit uses a bounded Node actor and owns its project and preload files. It does not change the unit runner's environment or run Go.
+ * 1. Project startup options from the environment and the command line, in each
+ *    spelling Node admits, and conditions a hook reported, for both generations
+ *    of the `require(esm)` switch.
+ * 2. Build the options of the thread from an environment that carries preloads.
+ * 3. Ask the real thread for one package under two condition sets, and for one
+ *    behind a link.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The projection and options are the ones the observer starts its thread with, and Node's own resolver answers in that thread.
+ * @evidence contracts/testing.md#independent-expectations Each argument list is a literal from Node's option rules, and each condition selects its own authored file.
+ * @evidence contracts/testing.md#distinguishing-cases Environment and command line, joined and separate values, quoted and unterminated text, preloads before and after a condition, present and absent default conditions, and either variable spelling.
+ * @evidence contracts/testing.md#execution-ownership A unit with one worker thread in one temporary project; no process starts.
  */
 export function test_lexical_package_worker_keeps_conditions_without_replaying_preloads(): void {
-  const root = TestProject.tmpdir("ttsc-lexical-worker-");
-  const preset = path.join(root, "node_modules", "preset");
-  const marker = path.join(root, "preloads.txt");
-  const preloads = ["environment", "argv"].map((source) => {
-    const file = path.join(root, `${source}.cjs`);
-    fs.writeFileSync(
-      file,
-      `require("node:fs").appendFileSync(${JSON.stringify(marker)}, ${JSON.stringify(`${source}\n`)});`,
-    );
-    return file;
-  });
-  fs.mkdirSync(preset, { recursive: true });
-  fs.writeFileSync(
-    path.join(preset, "package.json"),
-    JSON.stringify({
-      exports: {
-        "./env": { "env condition": "./env.json", default: "./default.json" },
-        "./cli": { "cli-condition": "./cli.json", default: "./default.json" },
-        "./context": {
-          "request-one": "./one.json",
-          "request-two": "./two.json",
-          default: "./default.json",
-        },
-      },
-    }),
-  );
-  for (const name of ["env", "cli", "default", "one", "two"])
-    fs.writeFileSync(path.join(preset, `${name}.json`), "{}");
-  const observer = path.join(
-    workspaceRoot,
-    "packages/ttsc/src/compiler/internal/project/observeLexicalPackagePath.ts",
-  );
-  const from = path.join(root, "tsconfig.json");
-  const actor = path.join(root, "actor.cjs");
-  fs.writeFileSync(
-    actor,
-    `const { createRequire, registerHooks } = require("node:module");
-    const { observeLexicalPackagePath } = require(${JSON.stringify(observer)});
-    const from = ${JSON.stringify(from)};
-    const startup = ["preset/env", "preset/cli"].map((specifier) => observeLexicalPackagePath(from, specifier));
-    let observesRequire = false;
-    const hook = registerHooks({ resolve(specifier, context, next) {
-      observesRequire = true;
-      return next(specifier, context);
-    } });
-    try { createRequire(from).resolve("preset/context"); }
-    finally { hook.deregister(); }
-    const requests = ["request-one", "request-two"].map((condition) =>
-      observeLexicalPackagePath(from, "preset/context", ["node", "require", condition]));
-    process.stdout.write(JSON.stringify({ startup, observesRequire, requests }));`,
-  );
-  const result = spawnSync(
-    process.execPath,
+  // 1. The arguments.
+  const modern = new Set(["--no-require-module"]);
+  const project = (
+    nodeOptions: string | undefined,
+    execArgv: string[],
+    conditions?: string[],
+    allowed: ReadonlySet<string> = modern,
+  ) =>
+    LexicalResolverThread.options(conditions, {
+      allowed,
+      execArgv,
+      nodeOptions,
+    });
+  for (const [nodeOptions, execArgv, expected] of [
+    [undefined, [], []],
     [
-      "--max-old-space-size=512",
-      "--conditions=cli-condition",
-      "--require",
-      preloads[1]!,
-      "--import",
-      pathToFileURL(path.join(workspaceRoot, "config/register-unit-loader.mjs"))
-        .href,
-      actor,
+      '--conditions="env condition" --require="/preload one.cjs"',
+      ["--max-old-space-size=512", "--conditions=cli", "--import", "file:///x"],
+      ["--conditions=env condition", "--conditions=cli"],
     ],
+    [
+      "-r /preload.cjs -C env",
+      ["-C", "cli", "--require", "/preload.cjs"],
+      ["--conditions=env", "--conditions=cli"],
+    ],
+    [
+      "--no_addons",
+      ["--experimental-require-module", "--no-warnings"],
+      ["--no-addons", "--experimental-require-module"],
+    ],
+    ['--conditions="open', ["--conditions"], []],
+  ] as const)
+    assert.deepEqual(
+      project(nodeOptions, [...execArgv]),
+      expected,
+      `${nodeOptions} ${execArgv.join(" ")}`,
+    );
+  for (const [conditions, allowed, expected] of [
+    [["node", "require", "module-sync", "node-addons"], modern, []],
+    [
+      ["require", "custom", "node", "module-sync"],
+      modern,
+      ["--conditions=custom", "--no-addons"],
+    ],
+    [["node", "node-addons"], modern, ["--no-require-module"]],
+    [
+      ["node", "node-addons"],
+      new Set<string>(),
+      ["--no-experimental-require-module"],
+    ],
+  ] as const)
+    assert.deepEqual(
+      project("--conditions=ignored", ["-C", "ignored"], [...conditions], allowed),
+      expected,
+    );
+
+  // 2. The thread's options.
+  const environment = { KEPT: "1", NODE_OPTIONS: "--require=/preload.cjs" };
+  assert.deepEqual(
+    LexicalResolverThread.workerOptions(["--conditions=cli"], environment),
     {
-      env: {
-        ...process.env,
-        NODE_OPTIONS: `--conditions="env condition" --require=${JSON.stringify(preloads[0])}`,
-      },
-      encoding: "utf8",
-      timeout: 120_000,
+      env: { KEPT: "1" },
+      eval: true,
+      execArgv: ["--preserve-symlinks", "--conditions=cli"],
     },
   );
-  assert.equal(result.status, 0, result.stderr);
-  const observed = JSON.parse(result.stdout);
-  assert.deepEqual(
-    observed.startup,
-    ["env", "cli"].map((name) => path.join(preset, `${name}.json`)),
+  assert.equal(environment.NODE_OPTIONS, "--require=/preload.cjs");
+
+  // 3. The real thread.
+  const root = TestProject.physicalPath(
+    TestProject.createProject({
+      "node_modules/preset/default.json": "{}",
+      "node_modules/preset/one.json": "{}",
+      "node_modules/preset/package.json": JSON.stringify({
+        exports: {
+          "./context": {
+            "request-one": "./one.json",
+            "request-two": "./two.json",
+            default: "./default.json",
+          },
+        },
+      }),
+      "node_modules/preset/two.json": "{}",
+      "store/linked/index.json": "{}",
+      "store/linked/package.json": '{"main":"index.json"}',
+    }),
   );
-  assert.deepEqual(
-    observed.requests,
-    observed.observesRequire
-      ? ["one", "two"].map((name) => path.join(preset, `${name}.json`))
-      : [null, null],
+  const from = path.join(root, "tsconfig.json");
+  fs.symlinkSync(
+    path.join(root, "store", "linked"),
+    path.join(root, "node_modules", "linked"),
+    "junction",
   );
-  assert.equal(fs.readFileSync(marker, "utf8"), "environment\nargv\n");
+  // Node versions whose hooks never see `require.resolve` apply no condition.
+  let hooked = false;
+  const hook = registerHooks({
+    resolve: (specifier, context, next) => {
+      hooked = true;
+      return next(specifier, context);
+    },
+  });
+  try {
+    createRequire(from).resolve("preset/context");
+  } finally {
+    hook.deregister();
+  }
+  const base = ["node", "require", "node-addons", "module-sync"];
+  for (const [conditions, file] of [
+    [["request-one"], "preset/one.json"],
+    [["request-two"], "preset/two.json"],
+    [[], "preset/default.json"],
+    // A link keeps its own spelling.
+    [[], "linked/index.json"],
+  ] as const) {
+    const observed = observeLexicalPackagePath(
+      from,
+      file.startsWith("linked") ? "linked" : "preset/context",
+      [...base, ...conditions],
+    );
+    // Without the hook, only the conditions the thread started with answer.
+    if (hooked || observed !== undefined)
+      assert.equal(observed, path.join(root, "node_modules", file));
+  }
+  assert.equal(observeLexicalPackagePath(from, "absent", base), undefined);
 }
