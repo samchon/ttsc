@@ -162,8 +162,13 @@ export const under = COMPILED_UNDER;
     type: "module",
     exports: "./index.ts",
   });
+  // Its own option would withhold its output for the error it holds.
   write("node_modules/owned/tsconfig.json", {
-    compilerOptions: { module: "nodenext", target: "es2020" },
+    compilerOptions: {
+      module: "nodenext",
+      noEmitOnError: true,
+      target: "es2020",
+    },
   });
   write(
     "node_modules/owned/index.ts",
@@ -267,6 +272,15 @@ export const under = COMPILED_UNDER;
   assert.deepEqual(first.reports, expected);
   assert.equal(first.compiled, 1);
   assert.equal(lowered(first), 1);
+  // The project itself gave that output, not a second compile of the file.
+  assert.equal(
+    first.commands.filter(
+      (args) =>
+        args.includes("--listEmittedFiles") &&
+        args.some((arg) => arg.startsWith(at("node_modules/owned"))),
+    ).length,
+    1,
+  );
   // A file outside `include` is compiled by a config kept elsewhere, where the
   // paths of the project's own config must still lead to the project.
   const configs = at("node_modules/.cache/ttsc/ttsx-configs");
