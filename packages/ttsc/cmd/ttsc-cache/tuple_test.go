@@ -3,60 +3,82 @@ package main
 import (
   "crypto/sha256"
   "encoding/hex"
+  "encoding/json"
+  "errors"
   "os"
-  "os/exec"
   "path/filepath"
-  "runtime"
+  "strings"
   "testing"
 )
 
-// TestReadGoTuple verifies the selected stock-Go tool and effective build mode.
+// TestReadGoTuple verifies which Go environments may select published packs.
 //
-// Verifies: an eligible native tuple names the actual tool bytes and reported architecture, while unsupported flags and CGO retain source-build selection.
-// 1. Probe the host Go executable with CGO disabled and no ambient GOFLAGS.
-// 2. Compare its digest and version with independent Go and file readings.
-// 3. Set GOFLAGS and CGO independently and require tuple rejection.
+//  1. Answer the probe with a complete CGO=0 environment and six tool versions,
+//     and require the tuple with the digest of the executable's bytes.
+//  2. Change one answer at a time: flags, CGO, version, target and a tool.
+//  3. Require a refusal for each, and another tool digest for another version.
 //
-// @evidence contracts/testing.md#behavioral-verification Calls the production tuple probe against the actual installed Go command and observes both eligible fields and rejected environments.
-// @evidence contracts/testing.md#independent-expectations Direct file SHA-256 and runtime's Go version provide independent tool expectations; Go's effective environment, not a caller's guessed default, decides CGO eligibility.
-// @evidence contracts/testing.md#distinguishing-cases Covers a complete CGO=0 tuple, an effective flag override and CGO=1; release manifest authentication is covered by the parser test.
-// @evidence contracts/testing.md#execution-ownership Runs bounded local Go identity probes without building source modules, downloading packages or writing repository files.
+// @evidence contracts/testing.md#behavioral-verification Calls the production tuple decision with authored answers in place of the Go executable, and reads the returned tuple or refusal.
+// @evidence contracts/testing.md#independent-expectations SHA-256 of literal executable bytes and the authored answers name every tuple field; published packs were recorded only by stock Go 1.26 and 1.27 with CGO=0 and no flags.
+// @evidence contracts/testing.md#distinguishing-cases Each refused environment differs from the accepted one in one answer, so no other rule can refuse it.
+// @evidence contracts/testing.md#execution-ownership The test writes one small file and starts no process; an E2E case reads the tuple of the shipped Go through the shipped helper.
 func TestReadGoTuple(t *testing.T) {
-  if !supportedGoVersion.MatchString(runtime.Version()) {
-    t.Skip("the artifact tuple requires a stock Go 1.26 or 1.27 patch release")
+  goBinary := filepath.Join(t.TempDir(), "go")
+  if err := os.WriteFile(goBinary, []byte("go executable"), 0600); err != nil {
+    t.Fatal(err)
   }
-  goBinary, err := exec.LookPath("go")
+  read := func(changed map[string]string, tool string, toolErr error) (string, error) {
+    values := map[string]string{
+      "GOVERSION": "go1.27.3", "GOOS": "linux", "GOARCH": "amd64", "GOAMD64": "v1",
+      "GOARM64": "", "CGO_ENABLED": "0", "GOEXPERIMENT": "", "GOFLAGS": "",
+    }
+    for name, value := range changed {
+      values[name] = value
+    }
+    tuple, err := readGoTupleFrom(goBinary, func(binary string, arguments ...string) ([]byte, error) {
+      if binary != goBinary {
+        t.Fatalf("probe ran %s", binary)
+      }
+      if arguments[0] == "env" {
+        return json.Marshal(values)
+      }
+      if arguments[1] == "link" {
+        return []byte(tool), toolErr
+      }
+      return []byte(arguments[1] + " version"), nil
+    })
+    if err != nil {
+      return "", err
+    }
+    digest := sha256.Sum256([]byte("go executable"))
+    if tuple.GoToolSHA256 != hex.EncodeToString(digest[:]) || tuple.GoVersion != "go1.27.3" ||
+      tuple.GOOS != "linux" || tuple.GOARCH != "amd64" || tuple.CGOEnabled != "0" ||
+      len(tuple.Architecture) != 1 || tuple.Architecture["GOAMD64"] != "v1" ||
+      strings.Join(tuple.BuildFlags, " ") != "-trimpath" {
+      t.Fatalf("tuple differs from the answers: %+v", tuple)
+    }
+    return tuple.ToolIDsSHA256, nil
+  }
+  first, err := read(nil, "link version", nil)
   if err != nil {
     t.Fatal(err)
   }
-  goBinary, err = filepath.Abs(goBinary)
-  if err != nil {
-    t.Fatal(err)
+  if second, err := read(nil, "another version", nil); err != nil || first == second {
+    t.Fatalf("another tool kept the tool identity: %s %v", second, err)
   }
-  t.Setenv("CGO_ENABLED", "0")
-  t.Setenv("GOFLAGS", "")
-  t.Setenv("GOOS", runtime.GOOS)
-  t.Setenv("GOARCH", runtime.GOARCH)
-  t.Setenv("GOTOOLCHAIN", "local")
-  tuple, err := readGoTuple(goBinary)
-  if err != nil {
-    t.Fatal(err)
+  for name, changed := range map[string]map[string]string{
+    "flags":       {"GOFLAGS": "-tags=foreign"},
+    "cgo":         {"CGO_ENABLED": "1"},
+    "older":       {"GOVERSION": "go1.25.9"},
+    "newer":       {"GOVERSION": "go1.28.0"},
+    "development": {"GOVERSION": "devel go1.27-abcdef"},
+    "target":      {"GOARCH": ""},
+  } {
+    if _, err := read(changed, "link version", nil); err == nil {
+      t.Errorf("%s was admitted", name)
+    }
   }
-  raw, err := os.ReadFile(goBinary)
-  if err != nil {
-    t.Fatal(err)
-  }
-  digest := sha256.Sum256(raw)
-  if tuple.GoToolSHA256 != hex.EncodeToString(digest[:]) || tuple.GoVersion != runtime.Version() || tuple.GOOS != runtime.GOOS || tuple.GOARCH != runtime.GOARCH || tuple.CGOEnabled != "0" || tuple.ToolIDsSHA256 == "" {
-    t.Fatalf("reported tuple differs from the selected Go tool: %+v", tuple)
-  }
-  t.Setenv("GOFLAGS", "-tags=foreign")
-  if _, err := readGoTuple(goBinary); err == nil {
-    t.Fatal("GOFLAGS override was admitted")
-  }
-  t.Setenv("GOFLAGS", "")
-  t.Setenv("CGO_ENABLED", "1")
-  if _, err := readGoTuple(goBinary); err == nil {
-    t.Fatal("effective CGO mode was admitted")
+  if _, err := read(nil, "", errors.New("tool is missing")); err == nil {
+    t.Error("a missing tool was admitted")
   }
 }

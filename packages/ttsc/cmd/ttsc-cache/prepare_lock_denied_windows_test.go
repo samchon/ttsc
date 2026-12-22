@@ -7,6 +7,7 @@ import (
   "path/filepath"
   "testing"
   "time"
+  "unsafe"
 
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
   "golang.org/x/sys/windows"
@@ -17,7 +18,9 @@ import (
 // for a lock that can never settle.
 //
 // Windows reports both a denied create and a create over a delete-pending name
-// as access denied. Only the pending deletion clears by itself.
+// as access denied. Only the pending deletion clears by itself. An administrator's
+// process may hold the restore privilege, which Git Bash enables and its children
+// inherit; it bypasses access rules, so the test turns it off for itself.
 //
 //  1. Deny file creation in the store's staging directory.
 //  2. Prepare one pack under a context that outlives a few retries only.
@@ -26,8 +29,9 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Calls production pack preparation against a real store whose staging directory carries a deny-create access rule. Asserts the returned error class and the elapsed time.
 // @evidence contracts/testing.md#independent-expectations The authored access rule denies adding a file, so the lock name never exists and no deletion is pending. The preparation must therefore end with the operating system's permission error.
 // @evidence contracts/testing.md#distinguishing-cases A denied create with no lock name present contrasts with TestAccountArtifactStoreDeletePending, where access denial comes from a pending deletion that clears by itself.
-// @evidence contracts/testing.md#execution-ownership This Windows Go test owns a temporary store, restores the directory's access rule before cleanup and starts no child or transfer.
+// @evidence contracts/testing.md#execution-ownership This Windows Go test owns a temporary store, restores the access rule and the privilege, and starts no child or transfer.
 func TestPrepareSelectedPackReportsDeniedLockCreation(t *testing.T) {
+  disableRestorePrivilege(t)
   store, err := openArtifactStore(t.TempDir(), nil)
   if err != nil {
     t.Fatal(err)
@@ -64,5 +68,38 @@ func setDirectoryACL(t *testing.T, directory, sddl string) {
     windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
     nil, nil, acl, nil); err != nil {
     t.Fatal(err)
+  }
+}
+
+// disableRestorePrivilege makes the file system apply access rules to this
+// process until the test ends.
+func disableRestorePrivilege(t *testing.T) {
+  t.Helper()
+  var token windows.Token
+  if err := windows.OpenProcessToken(windows.CurrentProcess(),
+    windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+    t.Fatal(err)
+  }
+  t.Cleanup(func() { token.Close() })
+  name, err := windows.UTF16PtrFromString("SeRestorePrivilege")
+  if err != nil {
+    t.Fatal(err)
+  }
+  disabled := windows.Tokenprivileges{PrivilegeCount: 1}
+  if err := windows.LookupPrivilegeValue(nil, name, &disabled.Privileges[0].Luid); err != nil {
+    t.Fatal(err)
+  }
+  var previous windows.Tokenprivileges
+  var length uint32
+  if err := windows.AdjustTokenPrivileges(token, false, &disabled,
+    uint32(unsafe.Sizeof(previous)), &previous, &length); err != nil {
+    t.Fatal(err)
+  }
+  if previous.PrivilegeCount != 0 {
+    t.Cleanup(func() {
+      if err := windows.AdjustTokenPrivileges(token, false, &previous, 0, nil, nil); err != nil {
+        t.Error(err)
+      }
+    })
   }
 }

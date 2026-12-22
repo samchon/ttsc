@@ -71,6 +71,12 @@ func SealRecordedActions(opts sealOptions) error {
   if err != nil {
     return err
   }
+  return sealActionsOf(tuple, opts, os.Stdout)
+}
+
+// sealActionsOf seals what the overlay recorded under one Go tuple, and writes
+// the receipt with the manifest digest to the given output.
+func sealActionsOf(tuple packageartifacts.Tuple, opts sealOptions, output io.Writer) error {
   graphRaw, err := readBoundedFile(opts.actionGraph, 16<<20)
   if err != nil {
     return err
@@ -264,7 +270,7 @@ func SealRecordedActions(opts sealOptions) error {
   if writeErr != nil || syncErr != nil || closeErr != nil {
     return errors.Join(writeErr, syncErr, closeErr)
   }
-  return json.NewEncoder(os.Stdout).Encode(struct {
+  return json.NewEncoder(output).Encode(struct {
     ManifestSHA256  string `json:"manifestSHA256"`
     Pack            string `json:"pack"`
     Actions         int    `json:"actions"`

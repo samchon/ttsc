@@ -2,7 +2,6 @@ package main
 
 import (
   "archive/zip"
-  "bufio"
   "bytes"
   "context"
   "crypto/sha256"
@@ -11,7 +10,6 @@ import (
   "net/http"
   "net/http/httptest"
   "os"
-  "os/exec"
   "path/filepath"
   "strings"
   "testing"
@@ -20,38 +18,23 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
 )
 
-// TestPreparationGuardEndsWithItsHolder verifies that a killed preparation
+// TestPreparationGuardEndsWithItsHolder verifies that an ended preparation
 // neither delays the next one nor leaves its partial download behind, while a
 // running one keeps its guard and its files (samchon/ttsc#2247).
 //
-//  1. Let a child process take a pack's guard and leave a partial download, and
-//     require that nobody else gets the guard while it runs.
-//  2. Kill the child, and prepare the pack under a deadline far below the wait
-//     for a held guard.
+//  1. Take a pack's guard beside a partial download, and require that nobody else
+//     gets the guard meanwhile.
+//  2. Close only its handle, as the system does for a killed process, and prepare
+//     the pack under a deadline far below the wait for a held guard.
 //  3. Require the admitted pack, the removal of every download without a holder
 //     and of the day-old stray, and the survival of the held one and the recent
 //     stray.
 //
-// @evidence contracts/testing.md#behavioral-verification Runs the production guard in a real child process that is killed, then the production preparation over the same root, and reads the admitted pack and both staging directories.
-// @evidence contracts/testing.md#independent-expectations The operating system ends the child, so nothing in it releases the guard; the directory listing names exactly the entries that still have a holder or are recent.
+// @evidence contracts/testing.md#behavioral-verification Takes the production guard, runs the production preparation over the same root, and reads the admitted pack and both staging directories.
+// @evidence contracts/testing.md#independent-expectations The operating system frees a file lock with its handle, so nothing but the closed handle releases the guard; the directory listing names exactly the entries that still have a holder or are recent.
 // @evidence contracts/testing.md#distinguishing-cases The prepared pack's own leftover, another pack's leftover, another pack's download with a live holder, and strays on both sides of a day take different branches; TestPreparePacks covers two running preparations of one pack.
-// @evidence contracts/testing.md#execution-ownership The test owns one temporary root, one loopback server and one child of its own test binary, which it kills and awaits.
+// @evidence contracts/testing.md#execution-ownership The test owns one temporary root and one loopback server, and starts no process.
 func TestPreparationGuardEndsWithItsHolder(t *testing.T) {
-  if root := os.Getenv("TTSC_TEST_GUARD_ROOT"); root != "" {
-    store, err := openArtifactStore(root, nil)
-    if err != nil {
-      t.Fatal(err)
-    }
-    guard, err := holdPreparation(store, os.Getenv("TTSC_TEST_GUARD_NAME"))
-    if err != nil {
-      t.Fatal(err)
-    }
-    os.Stdout.WriteString("held\n")
-    time.Sleep(time.Minute)
-    guard.Close()
-    return
-  }
-
   body := []byte("package archive bytes")
   bodyHash := sha256.Sum256(body)
   outputID := hex.EncodeToString(bodyHash[:])
@@ -114,21 +97,9 @@ func TestPreparationGuardEndsWithItsHolder(t *testing.T) {
   }
   defer running.Close()
 
-  child := exec.Command(os.Args[0], "-test.run=^TestPreparationGuardEndsWithItsHolder$")
-  child.Env = append(os.Environ(), "TTSC_TEST_GUARD_ROOT="+store.path, "TTSC_TEST_GUARD_NAME="+name)
-  stdout, err := child.StdoutPipe()
+  holder, err := holdPreparation(store, name)
   if err != nil {
     t.Fatal(err)
-  }
-  if err := child.Start(); err != nil {
-    t.Fatal(err)
-  }
-  defer func() {
-    child.Process.Kill()
-    child.Wait()
-  }()
-  if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != "held\n" {
-    t.Fatalf("child did not take the guard: %q %v", line, err)
   }
   if guard, err := holdPreparation(store, name); !errors.Is(err, errPreparationHeld) {
     if guard != nil {
@@ -136,10 +107,10 @@ func TestPreparationGuardEndsWithItsHolder(t *testing.T) {
     }
     t.Fatalf("a second preparation took a held guard: %v", err)
   }
-  if err := child.Process.Kill(); err != nil {
+  // The system closes the handles of a process that ends, however it ends.
+  if err := holder.Close(); err != nil {
     t.Fatal(err)
   }
-  child.Wait()
 
   ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
   defer cancel()
