@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -9,6 +8,7 @@ import { runBuild } from "../../../../../packages/ttsc/src/compiler/internal/bui
 import type { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { signDiagnosticsReceipt } from "../../internal/signDiagnosticsReceipt";
 
 /**
  * Verifies which programs a one-shot build runs, in which order, and what it
@@ -102,26 +102,10 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
           assert.deepEqual(args.slice(0, 2), ["-p", at("tsconfig.json")]);
         const answer = answers[request] ?? {};
         const env = spawned!.env!;
-        const command = createHash("sha256");
-        for (const part of [
-          ...args,
-          ...[
-            "TTSC_TSGO_ARGS",
-            "TTSC_TSGO_ARGS_CWD",
-            "TTSC_SEMANTIC_CONFIG_PATH",
-            "TTSC_PLUGIN_CONFIG_DIR",
-            "TTSC_COMPILATION_SNAPSHOT",
-            "TTSC_LINKED_PLUGINS_JSON",
-          ].map((name) => env[name] ?? ""),
-        ])
-          command.update(part, "utf8").update("\0");
         const receipt =
           answer.receipt === undefined
             ? ""
-            : `\n${env.TTSC_DIAGNOSTICS_COMPLETION_TOKEN} ${JSON.stringify({
-                command: command.digest("hex"),
-                pid: answer.receipt === "own" ? 7 : 8,
-              })}\n`;
+            : signDiagnosticsReceipt(args, env, answer.receipt === "own" ? 7 : 8);
         const ended = answer.error === undefined && answer.signal === undefined;
         return {
           ...(answer.error === undefined ? {} : { error: answer.error }),

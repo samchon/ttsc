@@ -9,6 +9,7 @@ import type { ITtscCompilerTransformation } from "../../structures/ITtscCompiler
 import type { ITtscParsedProjectConfig } from "../../structures/internal/ITtscParsedProjectConfig";
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 import { PrivateCompilerOutput } from "./PrivateCompilerOutput";
+import type { BuildEdges } from "./build/BuildEdges";
 import { runBuild } from "./build/runBuild";
 import { buildNativeCompiler } from "./buildNativeCompiler";
 import { outputText } from "./outputText";
@@ -58,6 +59,9 @@ export function compileProjectInMemory(
   options: ITtscCompilerContext & {
     /** Emit only upstream incremental affected files when build info is set. */
     incrementalEmit?: boolean;
+
+    /** Answers in place of the programs this compile would start. */
+    edges?: BuildEdges;
   },
 ): {
   /** Emitted content under the project's native API output-key convention. */
@@ -77,7 +81,7 @@ export function compileProjectInMemory(
   }
   const tsconfig = project.path;
   const env = inheritedSidecarEnv(options.env, options.binary);
-  const binary = buildNativeCompiler({
+  const binary = (options.edges?.compiler ?? buildNativeCompiler)({
     cacheBaseDir: project.root,
     cacheDir:
       options.cacheDir ??
@@ -85,7 +89,7 @@ export function compileProjectInMemory(
     env,
     packageRoot: packageRootDir(),
   });
-  const res = spawnNative(
+  const res = (options.edges?.spawn ?? spawnNative)(
     binary,
     [
       "api-compile",
@@ -166,7 +170,7 @@ function shouldUsePluginBuild(
  * read back every file the build wrote so they can be returned as strings.
  */
 function compileProjectWithPlugins(
-  options: ITtscCompilerContext,
+  options: Parameters<typeof compileProjectInMemory>[0],
   cwd: string,
   project: ITtscParsedProjectConfig,
 ): {

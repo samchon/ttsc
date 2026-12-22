@@ -1641,6 +1641,7 @@ export namespace BuildExecution {
         env,
         plugins: [],
         cacheDir: options.cacheDir,
+        edges: options.edges,
         incrementalEmit: incremental,
       });
       const rendered = CompilerDiagnostics.renderSilentFailure(compiled.result);

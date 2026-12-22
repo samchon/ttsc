@@ -2,6 +2,7 @@ import type { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import type { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
 import type { ResidentCheckProcessOptions } from "../ResidentCheckProcessOptions";
 import type { ResidentCheckProcessPool } from "../ResidentCheckProcessPool";
+import type { buildNativeCompiler } from "../buildNativeCompiler";
 import type { spawnNative } from "../spawnNative";
 
 /**
@@ -33,6 +34,9 @@ export interface BuildEdges {
 
   /** Load the project's plugins, building the ones without a binary. */
   readonly plugins?: typeof loadProjectPlugins.steps;
+
+  /** Build ttsc's own compiler host, or find the built one. */
+  readonly compiler?: typeof buildNativeCompiler;
 }
 
 type StartResident = (
