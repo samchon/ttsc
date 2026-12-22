@@ -8,6 +8,7 @@
 // entries change: their first line replaces `require` by the one of the pack.
 // A build by the plain compiler rewrites the entries, so it leaves no entry
 // that reads a pack older than its modules.
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -40,9 +41,9 @@ const COMPANIONS = [
 const PACK = "lib/pack.js";
 
 /** Tells who patches the installed package which copy runs. */
-const NOTICE = `// Generated. Do not patch this file. Patch the separate file of the module: a
-// package that a patch tool marked runs its separate files. If you edit without
-// such a tool, create a file named .patched beside package.json.
+const NOTICE = `// Generated. Do not patch this file. Patch the separate file of the module: it
+// runs in place of its copy here. A file named .patched beside package.json makes
+// every module run from its separate file.
 `;
 
 /**
@@ -54,14 +55,21 @@ const NOTICE = `// Generated. Do not patch this file. Patch the separate file of
  */
 function pack(root, entries, companions) {
   const sources = {};
+  const stamps = {};
   const modules = fs
     .readdirSync(path.join(root, "lib"), { recursive: true })
     .map((file) => `lib/${file.split(path.sep).join("/")}`)
     .filter((file) => file.endsWith(".js"))
     .sort();
   for (const file of [...modules, ...companions])
-    if (file !== PACK && !entries.includes(file))
-      sources[file] = strip(file, fs.readFileSync(path.join(root, file), "utf8"));
+    if (file !== PACK && !entries.includes(file)) {
+      const bytes = fs.readFileSync(path.join(root, file));
+      sources[file] = strip(file, bytes.toString("utf8"));
+      stamps[file] = [
+        bytes.length,
+        crypto.createHash("sha256").update(bytes).digest("base64"),
+      ];
+    }
 
   // Text beyond ASCII would make V8 keep the whole pack in two-byte strings.
   const table = JSON.stringify(sources, null, 1).replace(
@@ -70,7 +78,7 @@ function pack(root, entries, companions) {
   );
   fs.writeFileSync(
     path.join(root, PACK),
-    `"use strict";\n${NOTICE}module.exports = (${load.toString()})(require, module, ${table});\n`,
+    `"use strict";\n${NOTICE}module.exports = (${load.toString()})(require, module, ${table}, ${JSON.stringify(stamps)});\n`,
   );
 
   const directive = /^"use strict";/m;
@@ -152,8 +160,16 @@ function strip(file, source) {
  * `node-modules` linker names the patch only in the state file of the project.
  * Both hold for every copy of ttsc there. The stores name a patched package by
  * the same marks (`packageBuildLabel`); change both together.
+ *
+ * WARNING (samchon/ttsc#2483): an edit by hand, or by a tool with a patch folder
+ * of another name, leaves no mark. Each module therefore asks once for the size
+ * and time of its separate file before it runs from the pack, one request where
+ * Node's loader makes several and reads the file. Another size is an edit. A
+ * file written later than the pack is compared by content. The slack covers an
+ * installer that writes the files one after another, and a file beyond it costs
+ * one read. So one edit stays unseen: same length, and no later than the slack.
  */
-function load(native, owner, sources) {
+function load(native, owner, sources, stamps) {
   const Module = native("node:module");
   const path = native("node:path");
   const vm = native("node:vm");
@@ -206,15 +222,35 @@ function load(native, owner, sources) {
     return undefined;
   };
 
+  const SLACK = 2_000;
+  let written;
+  /** Whether the separate file of a packed module no longer holds its text. */
+  const edited = (filename, key) => {
+    const stat = fs.statSync(filename, { throwIfNoEntry: false });
+    if (stat === undefined) return false;
+    const [size, digest] = stamps[key];
+    if (stat.size !== size) return true;
+    written ??= fs.statSync(owner.filename).mtimeMs;
+    return (
+      stat.mtimeMs > written + SLACK &&
+      native("node:crypto")
+        .createHash("sha256")
+        .update(fs.readFileSync(filename))
+        .digest("base64") !== digest
+    );
+  };
+
   const evaluate = (filename) => {
     const cached = cache[filename];
     if (cached !== undefined) return cached.exports;
+    const key = filename.slice(root.length).split(path.sep).join("/");
+    // Node loads the edited file, and what that file requires, from the disk.
+    if (edited(filename, key)) return native(filename);
     const module = new Module(filename, owner);
     module.filename = filename;
     module.paths = owner.paths;
     cache[filename] = module;
     try {
-      const key = filename.slice(root.length).split(path.sep).join("/");
       vm.compileFunction(
         sources[key],
         ["exports", "require", "module", "__filename", "__dirname"],

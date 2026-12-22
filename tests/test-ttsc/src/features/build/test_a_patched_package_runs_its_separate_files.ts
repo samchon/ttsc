@@ -9,7 +9,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
  * Verifies that an installed package a patch tool marked runs its separate
- * files, and that an unmarked one keeps its pack.
+ * files, and that an unmarked one keeps its pack but for the edited modules.
  *
  * The executables start from one packed copy of every module. A consumer who
  * patched a separate file changed nothing and was not told (samchon/ttsc#2522).
@@ -19,6 +19,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    another module loads.
  * 3. Take the label that stored records carry around the edit: it moves exactly
  *    where the edit runs, so no patched ttsc serves the unpatched one's builds.
+ * 4. Edit, touch and remove one file of a package without a mark: the edited text
+ *    runs, and every other module still comes from the pack.
  *
  * @evidence contracts/testing.md#distinguishing-cases Each tool's mark stands alone, beside names and folders that only resemble one.
  * @evidence contracts/testing.md#independent-expectations The edited text decides which copy ran.
@@ -122,7 +124,14 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     );
     const before = packageBuildLabel(root);
     assert.equal(packageBuildLabel(root), before);
-    write("lib/inner.js", 'exports.value = "edited";');
+    // An edit of equal length and time shows in nothing but its content, which
+    // an unmarked package does not read.
+    const { mtime } = fs.statSync(path.join(root, "lib/pack.js"));
+    fs.utimesSync(
+      write("lib/inner.js", 'exports.value = "edited";'),
+      mtime,
+      mtime,
+    );
     assert.deepEqual(require(entry), { value: expected }, `${place} ${mark}`);
     // The code that runs names what it stores (samchon/ttsc#2625).
     const after = packageBuildLabel(root);
@@ -133,5 +142,44 @@ export function test_a_patched_package_runs_its_separate_files(): void {
       assert.match(after, /^1\.2\.3\+patched\.[0-9a-f]{64}$/, place);
       assert.notEqual(after, before, place);
     }
+  }
+
+  // Without a mark, each module is asked for its own file (samchon/ttsc#2483).
+  for (const [name, seconds, text, expected] of [
+    ["untouched", 0, undefined, ["first", "packed", "last"]],
+    ["written-late", 60, undefined, ["first", "packed", "last"]],
+    ["written-early", -60, undefined, ["first", "packed", "last"]],
+    ["longer", 0, "edited by hand", ["first", "edited by hand", "file"]],
+    ["longer-early", -60, "edited by hand", ["first", "edited by hand", "file"]],
+    ["same-length-late", 60, "edited", ["first", "edited", "file"]],
+    ["removed", 0, null, ["first", "packed", "last"]],
+  ] as const) {
+    const root = path.join(parent, "unmarked", name);
+    const write = (file: string, body: string): string => {
+      const location = path.join(root, file);
+      fs.mkdirSync(path.dirname(location), { recursive: true });
+      fs.writeFileSync(location, `"use strict";\n${body}\n`);
+      return location;
+    };
+    // Only a separate file still has its comment, so the text tells the copy.
+    const copy = (packed: string): string =>
+      `String(() => {\n// comment\n}).includes("comment") ? "file" : "${packed}"`;
+    const inner = (value: string): string =>
+      `exports.values = ["${value}", require("./last").value];`;
+    const entry = write(
+      "lib/launcher/entry.js",
+      'exports.values = [require("../first").value, ...require("../inner").values];',
+    );
+    write("lib/first.js", `exports.value = ${copy("first")};`);
+    write("lib/last.js", `exports.value = ${copy("last")};`);
+    const file = write("lib/inner.js", inner("packed"));
+    pack(root, ["lib/launcher/entry.js"], []);
+    const written = fs.statSync(path.join(root, "lib/pack.js")).mtimeMs / 1_000;
+    if (text === null) fs.rmSync(file);
+    else {
+      if (text !== undefined) write("lib/inner.js", inner(text));
+      fs.utimesSync(file, written + seconds, written + seconds);
+    }
+    assert.deepEqual(require(entry), { values: expected }, name);
   }
 }
