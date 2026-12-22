@@ -55,6 +55,8 @@ func TestMatchAnyPatternAcceptsNativeAndSlashSeparators(t *testing.T) {
     filepath.Join(above, "a.ts"):               false,
     filepath.Join(above, "other", "a.ts"):      false,
     filepath.Join(above, "projects", "a.ts"):   false,
+    // Another drive on Windows, a relative path elsewhere.
+    "Q:/other/a.ts": false,
   } {
     if got := matchAnyPattern(base, []string{"*.ts"}, file); got != want {
       t.Errorf("matchAnyPattern(%q) = %t, want %t", file, got, want)

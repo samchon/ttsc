@@ -1051,7 +1051,7 @@ type ConfigEntry struct {
 // @evidence contracts/common.md#clear-and-simple-design A global-ignore phase precedes the ordered file-scope fold; ConfigEntry owns pattern predicates and the result distinguishes ignored from out-of-scope.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No options are borrowed from nonmatching entries and no consumer name bypasses selection.
 // @evidence contracts/common.md#meaningful-documentation Native prose documents global-ignore ordering, precedence and severity-only inheritance before a separate tag paragraph.
-// @evidence contracts/portability.md#os-neutral-implementation Selector helpers use native filepath identities and symlink/junction ancestor resolution, then slash-normalized glob spelling. Stored-case fallback requires the actual path to exist and a unique on-disk case-fold match; it does not infer case policy from the OS name. Relative paths escaping the resolved base are rejected; resolution failures preserve lexical spelling, and a failed relative-path calculation disables stored-case fallback.
+// @evidence contracts/portability.md#os-neutral-implementation Selector helpers use native filepath identities and symlink/junction ancestor resolution, then slash-normalized glob spelling. Stored-case fallback requires the actual path to exist and a unique on-disk case-fold match; it does not infer case policy from the OS name. Relative paths escaping the resolved base are rejected; resolution failures preserve lexical spelling, and a file no relative path reaches, such as one on another Windows drive, is outside the base.
 // @evidence contracts/performance.md#efficient-algorithms Up to two passes inspect e entries with per-call deduplication of native ancestor resolution for the target file and entry base directories, then fold or look up the pure result for the matched entry set and return a fresh caller-owned copy (O(u) rules plus final payload bytes). Global ignores return early.
 // @evidence contracts/performance.md#reuse-equivalent-work File/glob matching and native path resolution remain uncached across calls because native topology can change between invocations. Only the pure fold of immutable store entries for a matched entry index set is shared via a store-owned bounded fold cache before copying for external callers, while internal Engine execution reads the immutable folded maps directly.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned maps are new and owned by the caller and option bytes are copied. The store's pure fold cache is bounded to 1024 matched-entry combinations and released when the store is collected; no handle or task is acquired.
@@ -2586,10 +2586,7 @@ func loadCachedConfigEvaluationWithPolicy(
   return evaluated, nil
 }
 
-// readConfigDiskCache returns the cached config object for `key`, or
-// (nil, false) on any miss — a missing file, an unreadable file, or
-// content that no longer parses as a config object. Every failure is a
-// soft miss: the caller re-evaluates rather than surfacing a cache fault.
+// evaluatedConfigFileFromCache is the evaluation a cache record stands for.
 func evaluatedConfigFileFromCache(cached cachedConfigEvaluation) evaluatedConfigFile {
   dependencies, directories, entries := configWatchInputs(cached.Dependencies)
   return evaluatedConfigFile{
@@ -2822,6 +2819,9 @@ func cachedConfigEvaluationIsCurrent(cached cachedConfigEvaluation) bool {
   return ok && configDependencyDigestsAreCurrent(normalized)
 }
 
+// readConfigDiskCache returns the cached evaluation for `key`, or false on any
+// miss: a missing or unreadable file, or content that no longer parses as a
+// config object. The caller then evaluates again.
 func readConfigDiskCache(location, key string) (cachedConfigEvaluation, bool) {
   dir := configCacheDir(location)
   if dir == "" {
@@ -4041,14 +4041,12 @@ func matchAnyPatternWith(baseDir string, patterns []string, fileName string, mat
   if baseDir != "" {
     base = matchCtx.resolveBase(baseDir)
     file := matchCtx.resolveFile(fileName)
-    if candidate, err := filepath.Rel(base, file); err == nil {
-      if candidate == ".." || strings.HasPrefix(candidate, ".."+string(filepath.Separator)) {
-        return false
-      }
-      rel = filepath.ToSlash(candidate)
-    } else {
-      base = ""
+    // No relative path leads to another Windows drive.
+    candidate, err := filepath.Rel(base, file)
+    if err != nil || candidate == ".." || strings.HasPrefix(candidate, ".."+string(filepath.Separator)) {
+      return false
     }
+    rel = filepath.ToSlash(candidate)
   }
   rel = strings.TrimPrefix(rel, "./")
   if matchAnyGlob(patterns, rel) {
