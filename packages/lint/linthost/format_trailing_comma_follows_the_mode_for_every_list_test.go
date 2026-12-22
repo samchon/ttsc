@@ -114,6 +114,8 @@ func TestFormatTrailingCommaFollowsTheModeForEveryList(t *testing.T) {
       src:  "function pick<\n  T extends object,\n  K extends keyof T\n>(obj: T, key: K): T[K] {\n  return obj[key];\n}\n",
       want: "function pick<\n  T extends object,\n  K extends keyof T,\n>(obj: T, key: K): T[K] {\n  return obj[key];\n}\n",
     },
+    {name: "array hole", options: `{"mode":"none"}`, src: "const a = [b, ,];\nconst c = [,];\n"},
+    {name: "element behind an array hole", options: `{"mode":"none"}`, src: "const a = [, b,];\n", want: "const a = [, b];\n"},
 
     // Lists that take none under "all".
     {name: "type arguments", src: "pick<\n  FirstType,\n  SecondType\n>(value);\n"},

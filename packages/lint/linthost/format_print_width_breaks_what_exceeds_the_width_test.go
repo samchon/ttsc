@@ -109,6 +109,18 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       src:     "import D, { alpha, bravo, charlie } from \"x\";\n",
       want:    "import D, {\n  alpha,\n  bravo,\n  charlie,\n} from \"x\";\n",
     },
+    {
+      name:    "imports with a keyword",
+      options: `{"printWidth":20}`,
+      src:     "import type { alpha, bravo } from \"x\";\nimport type E, { charlie, delta } from \"x\";\nimport defer { echo, foxtrot } from \"x\";\n",
+      want:    "import type {\n  alpha,\n  bravo,\n} from \"x\";\nimport type E, {\n  charlie,\n  delta,\n} from \"x\";\nimport defer {\n  echo,\n  foxtrot,\n} from \"x\";\n",
+    },
+    {name: "import of nothing", options: `{"printWidth":10}`, src: "import {} from \"some-long-module\";\nimport D, {} from \"some-long-module\";\n"},
+    {
+      name:    "import with a commented clause",
+      options: `{"printWidth":20}`,
+      src:     "import type /* a */ { alpha, bravo } from \"x\";\nimport D /* b */, { charlie, delta } from \"x\";\nimport D, /* c */ { charlie, delta } from \"x\";\n",
+    },
     {name: "namespace import", options: `{"printWidth":10}`, src: "import * as someVeryLongNamespaceAlias from \"x\";\n"},
     {
       name:    "named exports",

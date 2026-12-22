@@ -34,6 +34,11 @@ func TestFormatSemiStripsOnlyWhatTheParserRestores(t *testing.T) {
     {name: "before while", src: "do f(); while (x);\n", want: "do f(); while (x)\n"},
     {name: "before a bracket", src: "const a = 1;\n[1, 2].forEach((n) => n);\n", want: "const a = 1;\n[1, 2].forEach((n) => n)\n"},
     {name: "before a regular expression", src: "const a = b;\n/re/.test(c);\n", want: "const a = b;\n/re/.test(c)\n"},
+    {name: "before a parenthesis", src: "a;\n(b);\n", want: "a;\n(b)\n"},
+    {name: "before a template", src: "a;\n`b`;\n", want: "a;\n`b`\n"},
+    {name: "before a plus", src: "a;\n+b;\n", want: "a;\n+b\n"},
+    {name: "before a minus", src: "a;\n-b;\n", want: "a;\n-b\n"},
+    {name: "before jsx", ext: ".tsx", src: "a;\n<b />;\n", want: "a;\n<b />\n"},
     {
       name: "object literal accessor",
       src:  "const holder = {\n  get first(): string {\n    return \"first\";\n  },\n};\n",
@@ -48,12 +53,29 @@ func TestFormatSemiStripsOnlyWhatTheParserRestores(t *testing.T) {
       src:  "class F {\n  a = 1;\n  [\"x\"]() {}\n  b = 2;\n}\n",
       want: "class F {\n  a = 1;\n  [\"x\"]() {}\n  b = 2\n}\n",
     },
+    {name: "field before a generator", src: "class F {\n  a = 1;\n  *b() {}\n}\n"},
+    {
+      name: "field before a member named like an operator",
+      src:  "class F {\n  a = 1;\n  in;\n  b = 1;\n  instanceof;\n  c = 1;\n  input;\n}\n",
+      want: "class F {\n  a = 1;\n  in\n  b = 1;\n  instanceof\n  c = 1\n  input\n}\n",
+    },
+    {
+      name: "field named like a modifier",
+      src:  "class F {\n  get;\n  a;\n  set;\n  b;\n  static;\n  c;\n  get = 1;\n  \"set\";\n  d;\n}\n",
+      want: "class F {\n  get;\n  a\n  set;\n  b\n  static;\n  c\n  get = 1\n  \"set\"\n  d\n}\n",
+    },
 
     // Type members.
     {name: "members", src: "interface A {\n  a: number;\n  b: string;\n}\n", want: "interface A {\n  a: number\n  b: string\n}\n"},
     {name: "bare members", src: "interface A {\n  a: number\n  b: string\n}\n"},
     {name: "member behind a space", src: "interface I {\n  a: number ;\n}\n", want: "interface I {\n  a: number \n}\n"},
     {name: "member before a call signature", src: "interface D {\n  a: number;\n  (): void;\n}\n", want: "interface D {\n  a: number;\n  (): void\n}\n"},
+    {name: "member before a generic call signature", src: "interface D {\n  a: number;\n  <T>(): void;\n}\n", want: "interface D {\n  a: number;\n  <T>(): void\n}\n"},
+    {
+      name: "member named like a modifier",
+      src:  "interface D {\n  get;\n  a;\n  \"set\";\n  b;\n  static;\n  c;\n  get: 1;\n  d;\n}\n",
+      want: "interface D {\n  get;\n  a\n  \"set\";\n  b\n  static;\n  c\n  get: 1\n  d\n}\n",
+    },
     {name: "flat members", src: "type T = { a: number; b: string };\n", want: "type T = { a: number; b: string }\n"},
     {name: "last flat member", src: "type Flat = { alpha: number; };\n", want: "type Flat = { alpha: number }\n"},
     {

@@ -30,6 +30,18 @@ func TestFormatQuotePropsFollowTheMode(t *testing.T) {
     {name: "as-needed field", options: asNeeded, src: "class C { \"field\" = 1; \"run\"() {} }\n", want: "class C { \"field\" = 1; run() {} }\n"},
     {name: "as-needed proto field", options: asNeeded, src: "class C { \"__proto__\" = 1; \"run\"() {} }\n", want: "class C { \"__proto__\" = 1; run() {} }\n"},
     {name: "as-needed name with a dash", options: asNeeded, src: "const b = { foo: 1, \"bar-baz\": 2 };\n"},
+    {
+      name:    "as-needed name of a construct signature",
+      options: asNeeded,
+      src:     "interface A { \"new\"(): void; \"a\": 1 }\ntype B = { \"new\"<T>(): T; \"new\": 1 };\nclass C { \"new\"() {} }\n",
+      want:    "interface A { \"new\"(): void; a: 1 }\ntype B = { \"new\"<T>(): T; new: 1 };\nclass C { new() {} }\n",
+    },
+    {
+      name:    "as-needed name of a modifier",
+      options: asNeeded,
+      src:     "interface A {\n  \"get\"\n  a: 1\n  \"set\"\n  b: 1\n  \"static\"\n  c: 1\n  \"get\": 1\n  \"set\"?: 1\n  \"static\"(): 1\n}\n",
+      want:    "interface A {\n  \"get\"\n  a: 1\n  \"set\"\n  b: 1\n  \"static\"\n  c: 1\n  get: 1\n  set?: 1\n  static(): 1\n}\n",
+    },
     {name: "as-needed number", options: asNeeded, src: "const e = { \"123\": 1 };\n"},
 
     {name: "consistent identifiers", options: consistent, src: "const a = { \"a\": 1, \"b\": 2 };\n", want: "const a = { a: 1, b: 2 };\n"},
