@@ -65,15 +65,6 @@ export namespace CompilerProgramFiles {
    * and `--diagnostics` prints the number after the list, which proves that the
    * list is whole ({@link known}). A build is not asked for the number, because
    * the compiler collects its garbage twice to print it.
-   *
-   * @evidence contracts/common.md#principled-implementation The compiler's own options select the plain list and its count.
-   * @evidence contracts/common.md#clear-and-simple-design One constant serves every listing that ttsc starts for itself.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts No text of the compiler is rewritten and no count is guessed.
-   * @evidence contracts/common.md#meaningful-documentation The prose says why each option is needed and why a build omits the last.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation Option names are the same on every system.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms A constant processes nothing.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A constant computes nothing.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A constant holds no resource.
    */
   export const LISTING_ARGS: readonly string[] = [
     "--listFilesOnly",

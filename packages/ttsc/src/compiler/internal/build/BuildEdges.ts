@@ -38,7 +38,18 @@ export interface BuildEdges {
   /** Build ttsc's own compiler host, or find the built one. */
   readonly compiler?: typeof buildNativeCompiler;
 
-  /** Remove the private output directory of an in-memory compile. */
+  /**
+   * Remove the private output directory of an in-memory compile.
+   *
+   * @evidence contracts/common.md#principled-implementation The removal is the last effect of an in-memory compile, so its refusal can be answered from outside like every other effect.
+   * @evidence contracts/common.md#clear-and-simple-design One effect on one directory; which directory it is stays with the compile.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A substitute throws the refusal instead of reporting a removal that did not happen.
+   * @evidence contracts/common.md#meaningful-documentation The comment names the directory and its owner.
+   * @evidence contracts/portability.md#os-neutral-implementation The directory is a native path, and a refusal by any system arrives as a thrown error.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only and chooses no strategy.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only and shares no work.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The member declares a signature only and holds no resource.
+   */
   readonly remove?: (directory: string) => void;
 }
 

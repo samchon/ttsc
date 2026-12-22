@@ -62,15 +62,6 @@ export interface TtscSingleFileEmitOptions extends TtscCommonOptions {
    * The end of the list the watch's previous build reported, which its owner
    * keeps from build to build so a failing build's list can be known to be
    * whole (samchon/ttsc#2461).
-   *
-   * @evidence contracts/common.md#principled-implementation An equal end of two independent runs proves that neither list was cut.
-   * @evidence contracts/common.md#clear-and-simple-design The owner hands over one record and never reads it.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Without it a failing build's list is refused, not trusted.
-   * @evidence contracts/common.md#meaningful-documentation The comment names the owner, the lifetime and the purpose.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation A record of one reported path decides nothing by platform.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms A record chooses no processing strategy.
-   * @evidence contracts/performance.md#reuse-equivalent-work It spares a listing after every failing build of one Program.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One path lives as long as the watch.
    */
   lastProgramFile?: { file?: string };
 }

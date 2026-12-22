@@ -44,10 +44,6 @@ export namespace findNearestNodeModules {
    *
    * @param location The path to test.
    * @returns False for a missing location and for a file.
-   * @evidence contracts/common.md#principled-implementation Existence is asked first, so a missing location is an answer and not an error.
-   * @evidence contracts/common.md#clear-and-simple-design Two questions to the filesystem.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Another failure is thrown instead of being read as a missing directory.
-   * @evidence contracts/common.md#meaningful-documentation The result states both negative cases.
    */
   export function leadsToDirectory(location: string): boolean {
     return fs.existsSync(location) && fs.statSync(location).isDirectory();

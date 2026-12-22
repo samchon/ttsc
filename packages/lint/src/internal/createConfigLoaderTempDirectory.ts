@@ -286,14 +286,7 @@ function createCanonicalTempDirectory(
  * @evidence contracts/common.md#meaningful-documentation The summary states what the type describes.
  */
 export namespace createConfigLoaderTempDirectory {
-  /**
-   * What the allocator asks of the volumes it chooses between.
-   *
-   * @evidence contracts/common.md#principled-implementation Each member is one question or effect of the filesystem, under the path rules that belong to it.
-   * @evidence contracts/common.md#clear-and-simple-design The members are what the placement asks and no more.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A refusal keeps the system's own code, which decides whether another place is tried.
-   * @evidence contracts/common.md#meaningful-documentation Each member states how it treats links and missing entries.
-   */
+  /** What the allocator asks of the volumes it chooses between. */
   export interface IVolume {
     /** The path rules of the system the volumes belong to. */
     path: typeof path;

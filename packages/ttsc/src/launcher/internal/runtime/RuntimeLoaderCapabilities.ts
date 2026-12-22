@@ -117,10 +117,32 @@ export namespace RuntimeLoaderCapabilities {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The supplier owns the stored answers.
    */
   export interface IAnswers {
-    /** The kept answer, or undefined without one. */
+    /**
+     * The kept answer, or undefined without one.
+     *
+     * @evidence contracts/common.md#principled-implementation The full identity selects the answer, so facts that differ find none.
+     * @evidence contracts/common.md#clear-and-simple-design One question; where the answer lies is the supplier's.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts The result stays unknown, so the caller checks its type before use.
+     * @evidence contracts/common.md#meaningful-documentation The comment states the answer and its absence.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The member declares a signature only and performs no native operation.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only and chooses no strategy.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work `recall` owns the reuse of what is read.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The supplier owns the stored answers.
+     */
     read: (identity: unknown) => unknown;
 
-    /** Keep an answer. */
+    /**
+     * Keep an answer.
+     *
+     * @evidence contracts/common.md#principled-implementation The answer is kept under the full identity it was given for.
+     * @evidence contracts/common.md#clear-and-simple-design One effect with nothing to report back.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts Only a boolean can be kept, so a probe without an answer cannot be recorded.
+     * @evidence contracts/common.md#meaningful-documentation The interface states what an answer is kept under and the comment states the effect.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The member declares a signature only and performs no native operation.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only and chooses no strategy.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work `recall` owns the reuse of what is written.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The supplier owns the stored answers.
+     */
     write: (identity: unknown, value: boolean) => void;
   }
 

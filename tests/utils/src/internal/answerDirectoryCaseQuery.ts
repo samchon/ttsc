@@ -1,3 +1,4 @@
+import type { NonSharedBuffer } from "node:buffer";
 import type { SpawnSyncReturns } from "node:child_process";
 
 /**
@@ -24,7 +25,7 @@ import type { SpawnSyncReturns } from "node:child_process";
 export function answerDirectoryCaseQuery(
   command: unknown,
   args: unknown,
-): SpawnSyncReturns<Buffer> | undefined {
+): SpawnSyncReturns<NonSharedBuffer> | undefined {
   if (
     command !== "fsutil.exe" ||
     !Array.isArray(args) ||
