@@ -94,7 +94,7 @@ func PhysicalSources(g *Graph) []string {
 // @evidence contracts/common.md#meaningful-documentation The comment states every empty result and why repositories are asked apart.
 // @evidence contracts/portability.md#os-neutral-implementation Each repository is named in the compiler's own spelling, and the -z protocol carries filenames without quoting.
 // @evidence contracts/performance.md#efficient-algorithms One command per repository evaluates all of its files, so a project inside one repository starts one process.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work A caller that keeps the answer observes GitIgnoreInputs to know when to ask again.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A caller that keeps the answer observes GitIgnoreInputs and ReadGitConfiguration to know when to ask again.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The command owns its process until it returns. The returned substrings can retain the complete output.
 func GitIgnoredPaths(files []string, git GitCommand) map[string]bool {
   ignored := map[string]bool{}
@@ -118,27 +118,28 @@ func GitIgnoredPaths(files []string, git GitCommand) map[string]bool {
 
 // GitIgnoreInputs lists, in ascending order, the paths whose content decides
 // GitIgnoredPaths for the files: each .gitignore from a file's directory up to
-// its worktree root, and the exclude file and index of its repository. For a
-// file no repository holds they are the places a .git could appear. The paths
+// its worktree root, the exclude file and index of its repository, and the
+// places a .git could appear that would give the file another one. The paths
 // need not exist.
 //
-// A rule file named by Git's own configuration (core.excludesFile) is not
-// listed.
+// The worktree roots are returned beside them. What Git's configuration adds
+// for each is ReadGitConfiguration's.
 //
 // @evidence contracts/common.md#principled-implementation The list follows gitignore's documented sources of patterns, and the index, because Git never ignores a tracked file.
 // @evidence contracts/common.md#clear-and-simple-design The same grouping that decides which repository is asked decides which files to observe.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The user-wide exclude file is stated as unlisted instead of being guessed from environment names.
-// @evidence contracts/common.md#meaningful-documentation The comment names each listed path and the one exception.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The user-wide exclude file is left to the function that asks Git for it instead of being guessed here.
+// @evidence contracts/common.md#meaningful-documentation The comment names each listed path and where the user-wide ones come from.
 // @evidence contracts/portability.md#os-neutral-implementation Directories are walked with filepath, which ends at a drive or filesystem root on every system.
 // @evidence contracts/performance.md#efficient-algorithms Each directory is visited once, however many files it holds.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller keeps the list with the answer it belongs to.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing outlives the returned list.
-func GitIgnoreInputs(files []string) []string {
+func GitIgnoreInputs(files []string) (paths, worktrees []string) {
   repositories := newGitRepositories()
   inputs := map[string]bool{}
   visited := map[string]bool{}
   for top, owned := range repositories.group(files) {
     if top != "" {
+      worktrees = append(worktrees, top)
       common, private := gitDirectories(top)
       inputs[filepath.Join(common, "info", "exclude")] = true
       inputs[filepath.Join(private, "index")] = true
@@ -154,10 +155,13 @@ func GitIgnoreInputs(files []string) []string {
         if directory == top {
           break
         }
+        // A repository created here takes the files below it.
+        inputs[filepath.Join(directory, ".git")] = true
       }
     }
   }
-  return slices.Sorted(maps.Keys(inputs))
+  slices.Sort(worktrees)
+  return slices.Sorted(maps.Keys(inputs)), worktrees
 }
 
 // gitRepositories finds the worktree root that holds a directory, asking the

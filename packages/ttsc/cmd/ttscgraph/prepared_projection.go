@@ -1,6 +1,8 @@
 package main
 
 import (
+  "os"
+
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
 
@@ -39,14 +41,15 @@ func publishShardProjection(prepared *preparedShardProjection, ignored *ignoredM
   }
 }
 
-
 // serveHost is what a resident server takes from outside its process: the Git
-// command that judges ignored sources, and the name its snapshots carry.
+// command that judges ignored sources, the variables that place its
+// configuration, and the name its snapshots carry.
 type serveHost struct {
-  git      graph.GitCommand
-  producer graph.Producer
+  git         graph.GitCommand
+  environment func(string) string
+  producer    graph.Producer
 }
 
 func nativeServeHost() serveHost {
-  return serveHost{git: graph.RunGit, producer: serveProducer()}
+  return serveHost{git: graph.RunGit, environment: os.Getenv, producer: serveProducer()}
 }

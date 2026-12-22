@@ -29,6 +29,8 @@ import (
 //  3. Edit, restore, break and repair the project over one resident session.
 //  4. Reword .gitignore, write an index, and then ignore the second source too,
 //     alone and together with a source edit.
+//  5. Write the user's ignore file, name another one in the user's configuration,
+//     and create a repository below the first (samchon/ttsc#2409).
 //
 // @evidence contracts/testing.md#behavioral-verification The real dump command and the resident adapters build their graphs with TypeScript-Go and publish them; the encoded dump and the committed shard store are read back after each request.
 // @evidence contracts/testing.md#independent-expectations The names in .gitignore state which nodes must be ignored. The modes and the number of questions follow from each edit: unmoved rules need no question, and rules that moved without a different answer publish nothing.
@@ -50,21 +52,44 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
   visible := filepath.Join(root, "src", "visible.ts")
   writeGraphFile(t, visible, "import { Generated } from './generated code'; export function Visible(): number { return Generated(); }\n")
 
-  questions := 0
+  // The user's configuration is written as the bare path of its ignore file.
+  home := t.TempDir()
+  configuration := filepath.Join(home, ".gitconfig")
+  excludes := filepath.Join(home, ".config", "git", "ignore")
+
+  questions, listings, reads := 0, 0, 0
   git := func(arguments []string, input string) ([]byte, error) {
-    questions++
-    if len(arguments) != 5 || arguments[0] != "-C" || !sameDirectory(arguments[1], root) ||
-      !slices.Equal(arguments[2:], []string{"check-ignore", "--stdin", "-z"}) {
+    named, configured := os.ReadFile(configuration)
+    if arguments[0] == "var" {
+      return nil, errors.New("exit status 129")
+    }
+    if len(arguments) < 3 || arguments[0] != "-C" ||
+      !sameDirectory(arguments[1], root) && !sameDirectory(arguments[1], filepath.Join(root, "src")) {
       t.Errorf("Git was asked %q", arguments)
     }
-    content, err := os.ReadFile(rules)
-    if err != nil {
-      t.Fatal(err)
+    if arguments[2] == "config" {
+      listings++
+      if configured != nil {
+        return nil, nil
+      }
+      return []byte("file:" + configuration + "\x00core.excludesfile\n" + strings.TrimSpace(string(named)) + "\x00"), nil
     }
+    questions++
+    if !slices.Equal(arguments[2:], []string{"check-ignore", "--stdin", "-z"}) {
+      t.Errorf("Git was asked %q", arguments)
+    }
+    // A missing file has no rules.
+    content, _ := os.ReadFile(filepath.Join(arguments[1], ".gitignore"))
+    userWide := excludes
+    if configured == nil {
+      userWide = strings.TrimSpace(string(named))
+    }
+    more, _ := os.ReadFile(userWide)
+    content = slices.Concat(content, []byte("\n"), more)
     var ignored strings.Builder
     for _, file := range strings.Split(strings.TrimSuffix(input, "\x00"), "\x00") {
       for _, rule := range strings.Split(strings.TrimSpace(string(content)), "\n") {
-        if strings.HasSuffix(filepath.ToSlash(file), "/"+rule) {
+        if rule != "" && strings.HasSuffix(filepath.ToSlash(file), "/"+rule) {
           ignored.WriteString(file + "\x00")
         }
       }
@@ -93,6 +118,20 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
     }
   }
 
+  supply := func(session *graphSession) {
+    session.ignored.git = git
+    session.ignored.environment = func(name string) string {
+      if name == "HOME" {
+        return home
+      }
+      return ""
+    }
+    session.ignored.read = func(path string) ([]byte, error) {
+      reads++
+      return os.ReadFile(path)
+    }
+  }
+
   t.Run("dump command", func(t *testing.T) {
     var output, diagnostics bytes.Buffer
     priorOut, priorErr := stdout, stderr
@@ -114,7 +153,7 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
       t.Fatal(err)
     }
     defer session.Close()
-    session.ignored.git = git
+    supply(session)
     dump, mode, changed, err := session.Snapshot()
     if err != nil || dump == nil || mode != serveModeInitial || !changed {
       t.Fatalf("resident dump: mode=%s changed=%v error=%v", mode, changed, err)
@@ -135,7 +174,7 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
       t.Fatal(err)
     }
     defer session.Close()
-    session.ignored.git = git
+    supply(session)
     // A rule file written within the clock's own tick is asked about again.
     // Let the clock pass it, so each stage counts its own questions only.
     settle := func() {
@@ -155,9 +194,9 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
         }
       }
     }
-    verify := func(stage, expectedMode string, expectedQuestions int, ignored ...string) {
+    verify := func(stage, expectedMode string, expectedQuestions, expectedListings int, ignored ...string) {
       t.Helper()
-      questions = 0
+      questions, listings, reads = 0, 0, 0
       snapshot, mode, changed, _, _, err := session.snapshotShardsWithTiming()
       if err != nil {
         t.Fatalf("%s: %v", stage, err)
@@ -169,6 +208,12 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
       if questions != expectedQuestions {
         t.Errorf("%s asked %d times, want %d", stage, questions, expectedQuestions)
       }
+      if listings != expectedListings {
+        t.Errorf("%s listed the configuration %d times, want %d", stage, listings, expectedListings)
+      }
+      if questions == 0 && reads != 0 {
+        t.Errorf("%s read %d files without a question", stage, reads)
+      }
       if session.graphStore == nil {
         t.Fatal(stage + " has no committed store")
       }
@@ -179,40 +224,69 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
       checkNodes(t, stage, nodes, ignored...)
       settle()
     }
-    verify("full", serveModeInitial, 1, "Generated")
-    verify("unchanged", serveModeUnchanged, 0, "Generated")
+    verify("full", serveModeInitial, 1, 1, "Generated")
+    verify("unchanged", serveModeUnchanged, 0, 0, "Generated")
     writeGraphFile(t, generated, "export function Generated(): number { return 2; }\n")
-    verify("partial", serveModeIncremental, 1, "Generated")
+    verify("partial", serveModeIncremental, 1, 0, "Generated")
     writeGraphFile(t, generated, source)
-    verify("restored", serveModeIncremental, 1, "Generated")
+    verify("restored", serveModeIncremental, 1, 0, "Generated")
     writeGraphFile(t, filepath.Join(root, "tsconfig.json"), "{")
     if snapshot, _, changed, _, _, err := session.snapshotShardsWithTiming(); err == nil || snapshot != nil || changed {
       t.Error("an invalid config did not fail closed")
     }
     writeGraphFile(t, filepath.Join(root, "tsconfig.json"), config)
-    verify("recovered prior config", serveModeUnchanged, 0, "Generated")
+    verify("recovered prior config", serveModeUnchanged, 0, 0, "Generated")
 
     writeGraphFile(t, rules, "src/generated code.ts\nbuild\n")
     settle()
-    verify("reworded rules", serveModeUnchanged, 1, "Generated")
+    verify("reworded rules", serveModeUnchanged, 1, 0, "Generated")
     writeGraphFile(t, filepath.Join(root, ".git", "index"), "index")
     settle()
-    verify("written index", serveModeUnchanged, 1, "Generated")
-    verify("unchanged rules", serveModeUnchanged, 0, "Generated")
+    verify("written index", serveModeUnchanged, 1, 0, "Generated")
+    verify("unchanged rules", serveModeUnchanged, 0, 0, "Generated")
 
     // One question finds the difference and one marks the new generation.
     writeGraphFile(t, rules, "src/generated code.ts\nsrc/visible.ts\n")
     settle()
-    verify("both ignored", serveModeRebuild, 2, "Generated", "Visible")
-    verify("both ignored, unchanged", serveModeUnchanged, 0, "Generated", "Visible")
+    verify("both ignored", serveModeRebuild, 2, 1, "Generated", "Visible")
+    verify("both ignored, unchanged", serveModeUnchanged, 0, 0, "Generated", "Visible")
     writeGraphFile(t, rules, "src/visible.ts\n")
     writeGraphFile(t, visible, "import { Generated } from './generated code'; export function Visible(): number { return Generated() + 1; }\n")
     settle()
-    verify("rules and source edited", serveModeRebuild, 2, "Visible")
+    verify("rules and source edited", serveModeRebuild, 2, 1, "Visible")
+
+    // The user's own files decide too, and one can name another.
+    writeGraphFile(t, excludes, "src/generated code.ts\n")
+    settle()
+    verify("user-wide rules", serveModeRebuild, 2, 1, "Generated", "Visible")
+    verify("user-wide rules, unchanged", serveModeUnchanged, 0, 0, "Generated", "Visible")
+    other := filepath.Join(home, "other")
+    writeGraphFile(t, configuration, other)
+    settle()
+    verify("another user-wide file, missing", serveModeRebuild, 2, 2, "Visible")
+    writeGraphFile(t, other, "src/generated code.ts\n")
+    settle()
+    verify("another user-wide file, written", serveModeRebuild, 2, 1, "Generated", "Visible")
+    writeGraphFile(t, configuration, other+"\n")
+    settle()
+    verify("reworded configuration", serveModeUnchanged, 1, 1, "Generated", "Visible")
 
     // Without a clock past them, equal metadata does not exclude a later write.
+    // The configuration is small, so its content answers without Git.
     clear(session.disk.references)
-    verify("rules no clock has passed", serveModeUnchanged, 1, "Visible")
-    verify("rules the clock passed again", serveModeUnchanged, 0, "Visible")
+    verify("rules no clock has passed", serveModeUnchanged, 1, 0, "Generated", "Visible")
+    if reads == 0 {
+      t.Error("nothing stood for a configuration no clock has passed")
+    }
+    verify("rules the clock passed again", serveModeUnchanged, 0, 0, "Generated", "Visible")
+
+    // A repository of their own takes the sources, and brings its own rules.
+    if err := os.Mkdir(filepath.Join(root, "src", ".git"), 0o755); err != nil {
+      t.Fatal(err)
+    }
+    verify("new repository", serveModeRebuild, 2, 2, "Generated")
+    writeGraphFile(t, filepath.Join(root, "src", ".gitignore"), "visible.ts\n")
+    settle()
+    verify("rules of the new repository", serveModeRebuild, 2, 1, "Generated", "Visible")
   })
 }

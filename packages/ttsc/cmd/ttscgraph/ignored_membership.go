@@ -1,25 +1,53 @@
 package main
 
 import (
+  "crypto/sha256"
   "maps"
+  "os"
   "slices"
 
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
 
 // ignoredMembership is what Git last answered about a session's sources, with
-// the metadata of the files that decided it. No compiler input stands for
-// those files, so without them an unchanged request would keep the flags of an
-// older .gitignore (samchon/ttsc#2352).
+// the state of the files that decided it. No compiler input stands for those
+// files, so without them an unchanged request would keep the flags of an older
+// .gitignore (samchon/ttsc#2352) or Git configuration (samchon/ttsc#2409).
 type ignoredMembership struct {
   // files holds each source asked about and whether Git ignores it.
   files map[string]bool
 
-  // rules is the metadata each deciding file had before Git was asked.
-  rules map[string]diskMetadata
+  // rules is the state each deciding file had before Git was asked.
+  rules map[string]ignoreRule
+
+  // configurations is what Git's configuration adds for each worktree.
+  configurations map[string]graph.GitConfiguration
+
+  // system is where Git keeps the system's configuration, once asked.
+  system []string
 
   // git is the command that answers.
   git graph.GitCommand
+
+  // environment is the variable lookup Git's own process inherits.
+  environment func(string) string
+
+  // read reads a configuration or user-wide ignore file.
+  read func(string) ([]byte, error)
+}
+
+// ignoreRule is one deciding file as it was before Git was asked.
+type ignoreRule struct {
+  metadata diskMetadata
+
+  // hash is the content of a user-wide file. Such a file can lie on a device
+  // whose clock no reference covers, where metadata alone never stands for it.
+  hash   [sha256.Size]byte
+  hashed bool
+}
+
+func newIgnoredMembership() ignoredMembership {
+  return ignoredMembership{git: graph.RunGit, environment: os.Getenv, read: os.ReadFile}
 }
 
 // answer asks Git about the sources of a graph being published. A full
@@ -27,23 +55,65 @@ type ignoredMembership struct {
 func (m *ignoredMembership) answer(built *graph.Graph, full bool) map[string]bool {
   if full || m.files == nil {
     m.files = map[string]bool{}
-    m.rules = map[string]diskMetadata{}
+    m.rules = map[string]ignoreRule{}
+    m.configurations = map[string]graph.GitConfiguration{}
   }
   sources := graph.PhysicalSources(built)
-  unknown := []string{}
-  for _, path := range graph.GitIgnoreInputs(sources) {
-    // A rule file known already keeps its older metadata: the other sources
-    // were judged by it, so a move since then must still be found.
-    if _, known := m.rules[path]; !known {
-      unknown = append(unknown, path)
-    }
-  }
-  maps.Copy(m.rules, readDiskMetadataOf(unknown))
-  ignored := graph.GitIgnoredPaths(sources, m.git)
+  ignored := m.judge(sources)
   for _, source := range sources {
     m.files[source] = ignored[source]
   }
   return ignored
+}
+
+// judge records what decides the sources, then asks Git about them.
+func (m *ignoredMembership) judge(sources []string) map[string]bool {
+  paths, worktrees := graph.GitIgnoreInputs(sources)
+  for _, top := range worktrees {
+    if _, known := m.configurations[top]; !known {
+      m.configure(top)
+    }
+  }
+  m.observe(paths, false)
+  return graph.GitIgnoredPaths(sources, m.git)
+}
+
+// configure learns the configuration of a worktree. Git names files the
+// session did not know, such as an include. Their state is taken and Git is
+// asked again, so an edit between the two cannot pass unseen.
+func (m *ignoredMembership) configure(top string) {
+  if m.system == nil {
+    m.system = graph.GitSystemConfiguration(m.git)
+  }
+  m.observe(graph.GitConfigurationFiles(top, m.system, m.variable), true)
+  for {
+    configuration := graph.ReadGitConfiguration(top, m.system, m.git, m.variable)
+    if m.observe(configuration.Files, true) == 0 {
+      m.observe(configuration.Excludes, true)
+      m.configurations[top] = configuration
+      return
+    }
+  }
+}
+
+// observe records the state of each file not known yet, and counts them. A
+// known one keeps its older state: the other sources were judged by it, so a
+// move since then must still be found.
+func (m *ignoredMembership) observe(paths []string, content bool) int {
+  unknown := []string{}
+  for _, path := range paths {
+    if _, known := m.rules[path]; !known {
+      unknown = append(unknown, path)
+    }
+  }
+  for path, metadata := range readDiskMetadataOf(unknown) {
+    rule := ignoreRule{metadata: metadata}
+    if content && metadata.status == diskFile {
+      rule.hash, rule.hashed = m.hash(path)
+    }
+    m.rules[path] = rule
+  }
+  return len(unknown)
 }
 
 // moved reports whether the current rules judge a known source differently.
@@ -53,26 +123,72 @@ func (m *ignoredMembership) moved(disk *diskWitness) bool {
   if len(m.files) == 0 {
     return false
   }
-  rules := readDiskMetadataOf(slices.Collect(maps.Keys(m.rules)))
-  current := true
-  for path, metadata := range rules {
-    if metadata != m.rules[path] || metadata.status == diskUnknown ||
-      metadata.status == diskFile && (disk == nil || !disk.separable(metadata)) {
-      current = false
-      break
+  moved := map[string]bool{}
+  for path, metadata := range readDiskMetadataOf(slices.Collect(maps.Keys(m.rules))) {
+    if !m.stands(path, metadata, disk) {
+      moved[path] = true
     }
   }
-  if current {
+  if len(moved) == 0 {
     return false
   }
-  ignored := graph.GitIgnoredPaths(slices.Sorted(maps.Keys(m.files)), m.git)
+
+  // The files that decide can be others now: a configuration can name another
+  // exclude file, and a new repository has rules of its own. A configuration
+  // none of whose files moved is not asked for again.
+  next := *m
+  next.rules = map[string]ignoreRule{}
+  next.configurations = map[string]graph.GitConfiguration{}
+  for top, configuration := range m.configurations {
+    if slices.ContainsFunc(configuration.Files, func(path string) bool { return moved[path] }) {
+      continue
+    }
+    next.configurations[top] = configuration
+    for _, path := range configuration.Files {
+      next.rules[path] = m.rules[path]
+    }
+    next.observe(configuration.Excludes, true)
+  }
+  ignored := next.judge(slices.Sorted(maps.Keys(m.files)))
   for source, known := range m.files {
     if ignored[source] != known {
       return true
     }
   }
-  m.rules = rules
+  *m = next
   return false
+}
+
+// stands reports whether a deciding file still is what Git was asked with.
+func (m *ignoredMembership) stands(path string, metadata diskMetadata, disk *diskWitness) bool {
+  rule := m.rules[path]
+  if metadata != rule.metadata || metadata.status == diskUnknown {
+    return false
+  }
+  if metadata.status != diskFile || disk != nil && disk.separable(metadata) {
+    return true
+  }
+  if !rule.hashed {
+    return false
+  }
+  hash, ok := m.hash(path)
+  return ok && hash == rule.hash
+}
+
+func (m *ignoredMembership) hash(path string) ([sha256.Size]byte, bool) {
+  if m.read == nil {
+    return [sha256.Size]byte{}, false
+  }
+  content, err := m.read(path)
+  return sha256.Sum256(content), err == nil
+}
+
+// variable is a variable of the environment, which a supplied host may lack.
+func (m *ignoredMembership) variable(name string) string {
+  if m.environment == nil {
+    return ""
+  }
+  return m.environment(name)
 }
 
 func readDiskMetadataOf(paths []string) map[string]diskMetadata {

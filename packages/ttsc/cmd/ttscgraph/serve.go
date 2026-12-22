@@ -262,7 +262,7 @@ func newGraphSessionWithArtifacts(
     tsconfig:    tsconfig,
     artifacts:   artifacts,
     loadOptions: options,
-    ignored:     ignoredMembership{git: graph.RunGit},
+    ignored:     newIgnoredMembership(),
     producer:    serveProducer(),
   }
   if err := session.reload(); err != nil {
@@ -1407,6 +1407,7 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
         continue
       }
       created.ignored.git = host.git
+      created.ignored.environment = host.environment
       created.producer = host.producer
       session = created
     }

@@ -80,33 +80,37 @@ func TestGitIgnoreAsksEachRepositoryAboutItsOwnSources(t *testing.T) {
   }
 
   for _, scene := range []struct {
-    file   string
-    inputs []string
+    file     string
+    worktree string
+    inputs   []string
   }{
-    {odd, []string{
+    {odd, at("app"), []string{
       at("app", ".git", "index"),
       at("app", ".git", "info", "exclude"),
       at("app", ".gitignore"),
+      at("app", "src", ".git"),
       at("app", "src", ".gitignore"),
+      at("app", "src", "deep", ".git"),
       at("app", "src", "deep", ".gitignore"),
     }},
-    {submodule, []string{
+    {submodule, at("app", "vendor", "lib"), []string{
       at("app", ".git", "modules", "lib", "index"),
       at("app", ".git", "modules", "lib", "info", "exclude"),
       at("app", "vendor", "lib", ".gitignore"),
     }},
-    {linked, []string{
+    {linked, at("side"), []string{
       at("app", ".git", "info", "exclude"),
       at("app", ".git", "worktrees", "side", "index"),
       at("side", ".gitignore"),
     }},
   } {
     slices.Sort(scene.inputs)
-    if inputs := GitIgnoreInputs([]string{scene.file}); !slices.Equal(inputs, scene.inputs) {
-      t.Errorf("%s is decided by %v, want %v", scene.file, inputs, scene.inputs)
+    if inputs, worktrees := GitIgnoreInputs([]string{scene.file}); !slices.Equal(inputs, scene.inputs) ||
+      !slices.Equal(worktrees, []string{scene.worktree}) {
+      t.Errorf("%s is decided by %v in %v, want %v", scene.file, inputs, worktrees, scene.inputs)
     }
   }
-  if inputs := GitIgnoreInputs([]string{loose}); outer == "" && !slices.Contains(inputs, at("loose", ".git")) {
+  if inputs, _ := GitIgnoreInputs([]string{loose}); outer == "" && !slices.Contains(inputs, at("loose", ".git")) {
     t.Errorf("a new repository would go unseen: %v", inputs)
   }
 

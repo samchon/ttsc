@@ -37,7 +37,7 @@ func sourceServeHost() serveHost {
 }
 
 func snapshotGraphState(session *graphSession) (*graph.Dump, string, bool, error) {
-  session.ignored.git = noGit
+  session.ignored.git, session.ignored.environment = noGit, nil
   return session.Snapshot()
 }
 
@@ -68,7 +68,7 @@ func projectFullGraphShards(session *graphSession) (*serveGraphSnapshot, *serveG
 }
 
 func snapshotGraphShardState(session *graphSession) (*serveGraphSnapshot, string, bool, error) {
-  session.ignored.git = noGit
+  session.ignored.git, session.ignored.environment = noGit, nil
   snapshot, mode, changed, _, _, err := session.snapshotShardsWithTiming()
   return snapshot, mode, changed, err
 }

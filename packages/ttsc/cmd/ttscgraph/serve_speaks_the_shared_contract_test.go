@@ -105,6 +105,9 @@ func TestServeSpeaksTheSharedContract(t *testing.T) {
     return json.RawMessage(bytes.TrimSpace(directory.ReplaceAll(output, []byte("/project"))))
   }
   git := func(asked []string, input string) ([]byte, error) {
+    if !slices.Contains(asked, "check-ignore") {
+      return nil, os.ErrNotExist
+    }
     if len(asked) != 5 || !sameDirectory(asked[1], root) ||
       !slices.Equal([]string{asked[0], asked[2], asked[3], asked[4]}, []string{"-C", "check-ignore", "--stdin", "-z"}) {
       t.Errorf("Git was asked %q", asked)
