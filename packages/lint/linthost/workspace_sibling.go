@@ -676,11 +676,8 @@ func readTsconfigPlugins(
 // the extended config cache instead of reading it.
 //
 // The parser gets no config name. With one, it would answer a config that
-// extends itself without asking the cache, and hide the cycle.
-//
-// @evidence contracts/common.md#principled-implementation The compiler's own resolver answers, so exports, the tsconfig field and its folder form need no second rule here.
-// @evidence contracts/common.md#clear-and-simple-design One parse of an object with only extends and an empty files list resolves every entry and lists no directory.
-// @evidence contracts/common.md#meaningful-documentation The comment states why the config name is withheld.
+// extends itself without asking the cache, and hide the cycle. The empty files
+// list keeps it from listing a directory.
 func siblingTsconfigBases(configPath string, extends any, consulted *consultedWorkspaceInputs) []string {
   if extends == nil {
     return nil
