@@ -125,7 +125,10 @@ export function createLoaderPoolWorker(props: {
       stdio: ["pipe", "pipe", "pipe"],
       env: {
         ...process.env,
-        NODE_ENV: props.mode === "turbopack" ? "development" : "production",
+        // Turbopack watches in development alone. The workers of one host have
+        // one environment, without which they share no compile of a plugin
+        // that leaves its reads undeclared (samchon/ttsc#2746).
+        NODE_ENV: "development",
         TTSC_CACHE_DIR: props.cache,
         TTSC_UNPLUGIN_TRANSFORM_SESSION: props.session,
         TTSC_E2E_TRACE: props.traceRoot,
