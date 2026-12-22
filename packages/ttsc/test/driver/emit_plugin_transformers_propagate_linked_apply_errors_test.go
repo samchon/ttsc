@@ -34,18 +34,16 @@ func (*linkedApplyError) Error() string { return "linked apply boom" }
 // surface to the host (which reports emit failure) and must not let a
 // half-mutated program emit as if nothing happened.
 //
-// 1. Register a linked ProgramPlugin whose ApplyProgram always errors.
-// 2. Emit through EmitWithPluginTransformers.
-// 3. Assert the emit returns that error and writes no output.
+//  1. Link a ProgramPlugin whose ApplyProgram always errors.
+//  2. Emit through EmitWithPluginTransformers.
+//  3. Assert the emit returns that error and writes no output, and that
+//     ApplyLinkedPlugins answers the same error.
+//
 // @evidence contracts/testing.md#behavioral-verification Calls actual emission with a failing registered ProgramPlugin and requires linked apply boom plus zero captured output.
 // @evidence contracts/testing.md#independent-expectations The authored plugin returns a literal linked apply boom error; independent zero writes defines failure publication.
 // @evidence contracts/testing.md#distinguishing-cases First application failure contrasts the adjacent previously-latched failure and clean linked-hook cases.
-// @evidence contracts/testing.md#execution-ownership The owning driver Go unit invokes actual registered in-process plugin/compiler APIs with private Program cleanup and test-scoped manifest; no canned producer or subprocess.
+// @evidence contracts/testing.md#execution-ownership The owning driver Go unit invokes actual in-process plugin/compiler APIs with private Program cleanup; no canned producer or subprocess.
 func TestEmitWithPluginTransformersPropagateLinkedApplyErrors(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"boom","stage":"transform","config":{}}]`)
-  driver.RegisterPlugin(applyErrorProgramPlugin{})
-
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "outDir": "bin", "strict": true },
@@ -53,7 +51,7 @@ func TestEmitWithPluginTransformersPropagateLinkedApplyErrors(t *testing.T) {
 }
 `)
   writeProjectFile(t, root, "index.ts", "export const a = 0;\n")
-  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, LinkedPlugins: linkedPlugins(applyErrorProgramPlugin{})})
   if err != nil {
     t.Fatal(err)
   }
@@ -76,6 +74,9 @@ func TestEmitWithPluginTransformersPropagateLinkedApplyErrors(t *testing.T) {
   if len(emitted) != 0 {
     t.Fatalf("emit produced output despite linked apply failure: %#v", emitted)
   }
+  if err := prog.ApplyLinkedPlugins(); err != errLinkedApplyBoom {
+    t.Fatalf("a direct application lost the hook's error: %v", err)
+  }
 }
 
 // TestEmitWithPluginTransformersReportLatchedLinkedApplyErrors Verifies an earlier ignored
@@ -92,13 +93,9 @@ func TestEmitWithPluginTransformersPropagateLinkedApplyErrors(t *testing.T) {
 // @evidence contracts/testing.md#behavioral-verification Calls SourceFiles to trigger the real failing hook before emission; emission must return the same authored error and write nothing, with exactly one hook invocation across both calls.
 // @evidence contracts/testing.md#independent-expectations Literal hook error and zero output are independently required after the known first application attempt.
 // @evidence contracts/testing.md#distinguishing-cases A read-only initial trigger contrasts first-trigger emission, detecting loss of failure through once-only hook state.
-// @evidence contracts/testing.md#execution-ownership The owning Go driver unit uses actual source access and emitter operations on a private Program with captured writes and deferred close and scoped manifest; no plugin binary runs.
+// @evidence contracts/testing.md#execution-ownership The owning Go driver unit uses actual source access and emitter operations on a private Program with captured writes and deferred close; no plugin binary runs.
 func TestEmitWithPluginTransformersReportLatchedLinkedApplyErrors(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"boom","stage":"transform","config":{}}]`)
   applyCalls := 0
-  driver.RegisterPlugin(applyErrorProgramPlugin{calls: &applyCalls})
-
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "outDir": "bin", "strict": true },
@@ -106,7 +103,7 @@ func TestEmitWithPluginTransformersReportLatchedLinkedApplyErrors(t *testing.T) 
 }
 `)
   writeProjectFile(t, root, "index.ts", "export const a = 0;\n")
-  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, LinkedPlugins: linkedPlugins(applyErrorProgramPlugin{calls: &applyCalls})})
   if err != nil {
     t.Fatal(err)
   }

@@ -34,22 +34,19 @@ func (sharedFilesCheckingProbe) CheckProgram(*driver.Program, driver.PluginConte
 //  1. Load a project and then a second one importing its source over one
 //     cache; require the second to take the first's source and default
 //     library.
-//  2. Register a ProgramPlugin and load the second project again with a clean
+//  2. Load the second project again with a ProgramPlugin linked and a clean
 //     donor; require it to parse its own copy.
 //  3. Borrow the clean tree for a declared read-only check and reject apply.
 //  4. Load the second project with ReadOnly under each plugin; require it to
 //     share the tree, run only a declared read-only check and refuse to apply.
-//  5. Unregister the plugin and load a third project over the cache; require it
+//  5. Load a third project without a plugin over the cache; require it
 //     to take the first project's tree, not the copy the plugin's Program made.
 //
 // @evidence contracts/testing.md#behavioral-verification Real Programs load over one parse cache, and sharing is observed through their SourceFile pointers.
 // @evidence contracts/testing.md#independent-expectations The expected sharing follows from which loads have a ProgramPlugin registered, stated per step.
 // @evidence contracts/testing.md#distinguishing-cases Programs without plugins share, a Program with a ProgramPlugin parses its own copy, and a later Program takes the clean tree rather than that copy.
-// @evidence contracts/testing.md#execution-ownership External driver test over temporary projects; the plugin registry and manifest variable are reset by the test.
+// @evidence contracts/testing.md#execution-ownership External driver test over temporary projects; each load is handed its own plugins.
 func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
-  runAlone(t)
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
   root := t.TempDir()
   config := `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler"},"include":["src"]}`
   writeProjectFile(t, root, "alpha/tsconfig.json", config)
@@ -59,9 +56,9 @@ func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
     writeProjectFile(t, root, name+"/src/index.ts", "import { alpha } from \"../../alpha/src/index\";\nexport const value = alpha;\n")
   }
   cache := shimcompiler.NewParsedFileCache()
-  load := func(name string, donor *driver.Program, checkOnly bool) *driver.Program {
+  load := func(name string, donor *driver.Program, checkOnly bool, plugins ...any) *driver.Program {
     t.Helper()
-    prog, diags, err := driver.LoadProgram(filepath.Join(root, name), "tsconfig.json", driver.LoadProgramOptions{ParsedFiles: cache, LendFrom: donor, CheckLinkedPluginsOnly: checkOnly})
+    prog, diags, err := driver.LoadProgram(filepath.Join(root, name), "tsconfig.json", driver.LoadProgramOptions{ParsedFiles: cache, LendFrom: donor, CheckLinkedPluginsOnly: checkOnly, LinkedPlugins: linkedPlugins(plugins...)})
     if err != nil || len(diags) != 0 {
       t.Fatalf("%s: load: %v %v", name, err, diags)
     }
@@ -79,16 +76,12 @@ func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
     t.Fatal("a second project parsed the default library again")
   }
 
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"mutating","stage":"transform"}]`)
-  driver.RegisterPlugin(sharedFilesMutatingProbe{})
-  mutating := load("beta", beta, false)
+  mutating := load("beta", beta, false, sharedFilesMutatingProbe{})
   if sourceFile(t, mutating, alphaSource) == sourceFile(t, alpha, alphaSource) {
     t.Fatal("a Program whose plugin may rewrite ASTs took another project's tree")
   }
 
-  resetLinkedPluginRegistry()
-  driver.RegisterPlugin(sharedFilesCheckingProbe{})
-  checked := load("beta", beta, true)
+  checked := load("beta", beta, true, sharedFilesCheckingProbe{})
   if sourceFile(t, checked, alphaSource) != sourceFile(t, beta, alphaSource) {
     t.Fatal("the read-only check did not borrow an unchanged source")
   }
@@ -104,9 +97,7 @@ func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
     plugin any
     checks bool
   }{{"checking", sharedFilesCheckingProbe{}, true}, {"mutating", sharedFilesMutatingProbe{}, false}} {
-    resetLinkedPluginRegistry()
-    driver.RegisterPlugin(c.plugin)
-    kept, diags, err := driver.LoadProgram(filepath.Join(root, "beta"), "tsconfig.json", driver.LoadProgramOptions{ParsedFiles: cache, ReadOnly: true})
+    kept, diags, err := driver.LoadProgram(filepath.Join(root, "beta"), "tsconfig.json", driver.LoadProgramOptions{ParsedFiles: cache, ReadOnly: true, LinkedPlugins: linkedPlugins(c.plugin)})
     if err != nil || len(diags) != 0 {
       t.Fatalf("%s: read-only load: %v %v", c.name, err, diags)
     }
@@ -124,8 +115,6 @@ func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
     }
   }
 
-  resetLinkedPluginRegistry()
-  t.Setenv(driver.LinkedPluginsEnv, "")
   gamma := load("gamma", nil, false)
   if got := sourceFile(t, gamma, alphaSource); got != sourceFile(t, alpha, alphaSource) || got == sourceFile(t, mutating, alphaSource) {
     t.Fatal("a later project did not take the tree of the Program without plugins")

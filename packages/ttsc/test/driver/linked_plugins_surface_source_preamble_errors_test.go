@@ -30,9 +30,6 @@ func (linkedPreambleErrorPlugin) SourcePreamble(driver.PluginContext) (string, e
 // @evidence contracts/testing.md#distinguishing-cases One failing hook is covered; any partial Program is closed but its absence is not asserted.
 // @evidence contracts/testing.md#execution-ownership Go unit TestDriverLinkedPluginsSurfaceSourcePreambleErrors is discovered by go test in test/driver and invokes source/shim operations directly. Temporary filesystem inputs do not install a consumer or build a host artifact.
 func TestDriverLinkedPluginsSurfaceSourcePreambleErrors(t *testing.T) {
-  resetLinkedPluginRegistry()
-  driver.RegisterPlugin(linkedPreambleErrorPlugin{})
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"bad","stage":"transform","config":{}}]`)
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020" },
@@ -42,7 +39,7 @@ func TestDriverLinkedPluginsSurfaceSourcePreambleErrors(t *testing.T) {
   writeProjectFile(t, root, "index.ts", `export const value = 1;
 `)
 
-  prog, _, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{})
+  prog, _, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{LinkedPlugins: linkedPlugins(linkedPreambleErrorPlugin{})})
   if prog != nil {
     _ = prog.Close()
   }

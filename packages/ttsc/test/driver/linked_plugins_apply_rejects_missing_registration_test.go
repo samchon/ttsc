@@ -7,6 +7,9 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
+// linkedNoopPlugin implements no linked hook.
+type linkedNoopPlugin struct{}
+
 // TestDriverLinkedPluginsApplyRejectsMissingRegistration Verifies that missing
 // registrations are checked during ApplyProgram too.
 //

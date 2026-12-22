@@ -41,12 +41,8 @@ func (preambleEmitPlugin) SourcePreamble(driver.PluginContext) (string, error) {
 // @evidence contracts/testing.md#behavioral-verification Registers a real preamble plugin and emits through the actual identity-transform route, decoding source-map JSON/VLQ and requiring mappings to both authored zero/one lines and no shifted lines.
 // @evidence contracts/testing.md#independent-expectations Literal two authored lines and four injected lines independently establish permitted original mapping coordinates; test-local decoding does not call production map correction.
 // @evidence contracts/testing.md#distinguishing-cases Applied preamble presence plus nonempty mappings and both source-line controls prevent vacuous success from absent preamble or map output.
-// @evidence contracts/testing.md#execution-ownership The owning Go driver unit executes actual registered plugin/compiler/emitter APIs with test-scoped manifest, private Program cleanup and local writes, without building a transform host.
+// @evidence contracts/testing.md#execution-ownership The owning Go driver unit executes actual registered plugin/compiler/emitter APIs with private Program cleanup and local writes, without building a transform host.
 func TestEmitWithPluginTransformerCorrectsPreambleShift(t *testing.T) {
-  resetLinkedPluginRegistry()
-  driver.RegisterPlugin(preambleEmitPlugin{})
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"preamble","stage":"transform","config":{}}]`)
-
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
@@ -61,7 +57,7 @@ func TestEmitWithPluginTransformerCorrectsPreambleShift(t *testing.T) {
 }
 `)
   writeProjectFile(t, root, "index.ts", "export const a = 0;\nexport const b = 1;\n")
-  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, LinkedPlugins: linkedPlugins(preambleEmitPlugin{})})
   if err != nil {
     t.Fatal(err)
   }

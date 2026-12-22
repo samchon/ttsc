@@ -52,6 +52,7 @@ const preambleHashbangLine = "#!/usr/bin/env node"
 // @evidence contracts/testing.md#distinguishing-cases BOM enabled/disabled and inline-map correction distinguish ordering and trailer-splice interactions with the real injected preamble.
 // @evidence contracts/testing.md#execution-ownership Named owning Go driver unit rows call actual registered-plugin/compiler operations, each with private Program cleanup and captured writes; no script execution or compiled host.
 func TestEmitPluginTransformEmitBOMPrecedesTheSourcePreamble(t *testing.T) {
+  runBesideOthers(t)
   t.Run("emit_bom_marks_the_file_ahead_of_the_shebang", func(t *testing.T) {
     js := emitHashbangWithPreamble(t, `"emitBOM": true`)
     if !strings.HasPrefix(js, utf8BOM) {
@@ -136,10 +137,6 @@ func assertInlineSourceMapDecodes(t *testing.T, js string) {
 // the hand-assembled plugin-transform lane, and returns the emitted JavaScript.
 func emitHashbangWithPreamble(t *testing.T, options string) string {
   t.Helper()
-  resetLinkedPluginRegistry()
-  driver.RegisterPlugin(preambleEmitPlugin{})
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"preamble","stage":"transform","config":{}}]`)
-
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
@@ -154,7 +151,7 @@ func emitHashbangWithPreamble(t *testing.T, options string) string {
 }
 `)
   writeProjectFile(t, root, "index.ts", preambleHashbangSource)
-  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, LinkedPlugins: linkedPlugins(preambleEmitPlugin{})})
   if err != nil {
     t.Fatal(err)
   }

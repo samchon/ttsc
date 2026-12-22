@@ -29,12 +29,8 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Runs actual host and linked numeric transforms through EmitWithPluginTransformers, requires one host invocation for the sole source, and requires stalled 100 while rejecting 200.
 // @evidence contracts/testing.md#independent-expectations Authored initial zero, host 100-to-200 and linked zero-to-100 imply literal 100 for host-first ordering.
 // @evidence contracts/testing.md#distinguishing-cases Two dependent transforms distinguish host-first from linked-first ordering; 200 is an explicit forbidden result.
-// @evidence contracts/testing.md#execution-ownership The owning Go driver unit registers the actual in-process linked transform with test-scoped manifest and closes its private Program after captured emission; no plugin binary executes.
+// @evidence contracts/testing.md#execution-ownership The owning Go driver unit hands the actual in-process linked transform to its private Program and closes it after captured emission; no plugin binary executes.
 func TestEmitWithPluginTransformersChainLinkedTransformsAfterHost(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"linked","stage":"transform","config":{}}]`)
-  driver.RegisterPlugin(&numericRewritePlugin{from: "0", to: "100"})
-
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "outDir": "bin", "strict": true },
@@ -42,7 +38,7 @@ func TestEmitWithPluginTransformersChainLinkedTransformsAfterHost(t *testing.T) 
 }
 `)
   writeProjectFile(t, root, "index.ts", "export const a = 0;\n")
-  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, LinkedPlugins: linkedPlugins(&numericRewritePlugin{from: "0", to: "100"})})
   if err != nil {
     t.Fatal(err)
   }

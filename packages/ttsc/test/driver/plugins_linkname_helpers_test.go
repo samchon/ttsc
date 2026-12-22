@@ -22,3 +22,14 @@ func driverApplyRewrites(outputName, text string, rs *driver.RewriteSet, cursors
 func resetLinkedPluginRegistry() {
   driverPluginRegistry = nil
 }
+
+// linkedPlugins is a transform-stage manifest that carries its plugins, in
+// order. A test that loads through it leaves the registry and the environment
+// alone, so it runs beside others.
+func linkedPlugins(plugins ...any) *[]driver.PluginEntry {
+  entries := make([]driver.PluginEntry, 0, len(plugins))
+  for _, plugin := range plugins {
+    entries = append(entries, driver.PluginEntry{Name: "linked", Stage: "transform", Plugin: plugin})
+  }
+  return &entries
+}

@@ -36,6 +36,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A mid-line marker and a line-start marker followed by more code, under external maps where no inline map exists and under inline maps where only the final trailer is one.
 // @evidence contracts/testing.md#execution-ownership The owning Go driver unit loads each temporary project in process through the actual registered plugin, compiler and emitter APIs, records writes in memory and closes each Program.
 func TestEmitWithPluginTransformerKeepsASourceMapMarkerTheProgramHolds(t *testing.T) {
+  runBesideOthers(t)
   const marker = "//# sourceMappingURL=data:application/json;base64,"
   source := "export const trailer = \"" + marker + "\" + \"AAAA\";\n" +
     "export const lines = `\n" +
@@ -44,9 +45,6 @@ func TestEmitWithPluginTransformerKeepsASourceMapMarkerTheProgramHolds(t *testin
     "export const after = 1;\n"
   for _, mode := range []string{"sourceMap", "inlineSourceMap"} {
     t.Run(mode, func(t *testing.T) {
-      resetLinkedPluginRegistry()
-      driver.RegisterPlugin(preambleEmitPlugin{})
-      t.Setenv(driver.LinkedPluginsEnv, `[{"name":"preamble","stage":"transform","config":{}}]`)
       root := t.TempDir()
       writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
@@ -61,7 +59,7 @@ func TestEmitWithPluginTransformerKeepsASourceMapMarkerTheProgramHolds(t *testin
 }
 `)
       writeProjectFile(t, root, "index.ts", source)
-      prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+      prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, LinkedPlugins: linkedPlugins(preambleEmitPlugin{})})
       if err != nil {
         t.Fatal(err)
       }

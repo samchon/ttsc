@@ -64,12 +64,9 @@ func rewriteStringLiterals(node *shimast.Node, from, to string) {
 // @evidence contracts/testing.md#behavioral-verification Calls actual host-owned transform emission with a registered linked ProgramPlugin; output must contain linked-applied and host numeric replacement 100.
 // @evidence contracts/testing.md#independent-expectations Authored string and numeric replacement literals independently prove both plugin phases ran; no expected output is printed by another compiler.
 // @evidence contracts/testing.md#distinguishing-cases ProgramPlugin mutation and host emit transformation coexist in one source, detecting omission of either phase.
-// @evidence contracts/testing.md#execution-ownership The owning Go driver unit runs actual in-process registered hooks and compiler with test-scoped manifest, private Program and captured writes and deferred close.
+// @evidence contracts/testing.md#execution-ownership The owning Go driver unit runs actual in-process hooks and compiler with private Program and captured writes and deferred close.
 func TestEmitWithPluginTransformersAppliesLinkedProgramPlugins(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"rewrite","stage":"transform","config":{}}]`)
-  driver.RegisterPlugin(&stringRewriteProgramPlugin{from: "linked-pending", to: "linked-applied"})
-
+  plugins := linkedPlugins(&stringRewriteProgramPlugin{from: "linked-pending", to: "linked-applied"})
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "outDir": "bin", "strict": true },
@@ -77,7 +74,7 @@ func TestEmitWithPluginTransformersAppliesLinkedProgramPlugins(t *testing.T) {
 }
 `)
   writeProjectFile(t, root, "index.ts", "export const spec = \"linked-pending\";\nexport const a = 0;\n")
-  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, LinkedPlugins: plugins})
   if err != nil {
     t.Fatal(err)
   }

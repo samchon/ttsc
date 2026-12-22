@@ -50,13 +50,12 @@ func (p *numericRewritePlugin) EmitTransform(_ driver.PluginContext) (driver.Plu
 // @evidence contracts/testing.md#behavioral-verification Runs actual registered emit transforms through EmitLinkedTransforms and requires exports.a = 200 while rejecting the stalled 100 output.
 // @evidence contracts/testing.md#independent-expectations Authored stages replace 0 with 100 and 100 with 200, so sequential A then B independently owes 200; no expected output is obtained from a reference emitter.
 // @evidence contracts/testing.md#distinguishing-cases The two-stage dependency makes registration order observable; the adjacent reversed-registration entry must stall at 100.
-// @evidence contracts/testing.md#execution-ownership This direct driver Go unit executes registered in-process transforms on a private Program and write map, closes its Program and scopes its manifest environment; it installs or builds no plugin executable.
+// @evidence contracts/testing.md#execution-ownership This direct driver Go unit executes registered in-process transforms on a private Program and write map, and closes its Program; it installs or builds no plugin executable.
 func TestEmitLinkedTransformsApplyInRegistrationOrder(t *testing.T) {
-  resetLinkedPluginRegistry()
-  // Two manifest entries paired by registration order to the two plugins below.
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"stageA","stage":"transform","config":{}},{"name":"stageB","stage":"transform","config":{}}]`)
-  driver.RegisterPlugin(&numericRewritePlugin{from: "0", to: "100"})   // stage A, registered first
-  driver.RegisterPlugin(&numericRewritePlugin{from: "100", to: "200"}) // stage B, registered second
+  plugins := linkedPlugins(
+    &numericRewritePlugin{from: "0", to: "100"},   // stage A first
+    &numericRewritePlugin{from: "100", to: "200"}, // stage B second
+  )
 
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
@@ -65,7 +64,7 @@ func TestEmitLinkedTransformsApplyInRegistrationOrder(t *testing.T) {
 }
 `)
   writeProjectFile(t, root, "index.ts", "export const a = 0;\n")
-  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, LinkedPlugins: plugins})
   if err != nil {
     t.Fatal(err)
   }
@@ -107,12 +106,12 @@ func TestEmitLinkedTransformsApplyInRegistrationOrder(t *testing.T) {
 // @evidence contracts/testing.md#behavioral-verification Runs B then A through the actual registered-transform emitter and requires exports.a = 100 while rejecting 200.
 // @evidence contracts/testing.md#independent-expectations B cannot replace the authored initial zero, then A replaces zero with 100; literal 100 and absent 200 independently define this reversed order.
 // @evidence contracts/testing.md#distinguishing-cases Reversed registration contrasts the adjacent A-then-B positive, detecting order-insensitive chaining or sorting by plugin name.
-// @evidence contracts/testing.md#execution-ownership This owning Go unit loads and closes one in-process Program and captures real emitted writes with a fresh registry and test-scoped manifest; no compiler host or installed plugin runs.
+// @evidence contracts/testing.md#execution-ownership This owning Go unit loads and closes one in-process Program and captures real emitted writes; no compiler host or installed plugin runs.
 func TestEmitLinkedTransformsReversedRegistrationStalls(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"stageB","stage":"transform","config":{}},{"name":"stageA","stage":"transform","config":{}}]`)
-  driver.RegisterPlugin(&numericRewritePlugin{from: "100", to: "200"}) // stage B first
-  driver.RegisterPlugin(&numericRewritePlugin{from: "0", to: "100"})   // stage A second
+  plugins := linkedPlugins(
+    &numericRewritePlugin{from: "100", to: "200"}, // stage B first
+    &numericRewritePlugin{from: "0", to: "100"},   // stage A second
+  )
 
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
@@ -121,7 +120,7 @@ func TestEmitLinkedTransformsReversedRegistrationStalls(t *testing.T) {
 }
 `)
   writeProjectFile(t, root, "index.ts", "export const a = 0;\n")
-  prog, _, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  prog, _, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, LinkedPlugins: plugins})
   if err != nil {
     t.Fatal(err)
   }

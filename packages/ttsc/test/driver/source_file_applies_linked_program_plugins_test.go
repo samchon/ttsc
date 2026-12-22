@@ -27,11 +27,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The host fetches only SourceFile; the registered hook itself traverses SourceFiles to rewrite literals. Whole-program host access has separate coverage.
 // @evidence contracts/testing.md#execution-ownership Go unit TestSourceFileAppliesLinkedProgramPlugins is discovered by go test in test/driver and invokes source/shim operations directly. Temporary filesystem inputs do not install a consumer or build a host artifact.
 func TestSourceFileAppliesLinkedProgramPlugins(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"rewrite","stage":"transform","config":{}}]`)
-  driver.RegisterPlugin(&stringRewriteProgramPlugin{from: "linked-pending", to: "linked-applied"})
-
+  plugins := linkedPlugins(&stringRewriteProgramPlugin{from: "linked-pending", to: "linked-applied"})
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020" },
@@ -39,7 +35,7 @@ func TestSourceFileAppliesLinkedProgramPlugins(t *testing.T) {
 }
 `)
   writeProjectFile(t, root, "index.ts", "export const spec = \"linked-pending\";\n")
-  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{})
+  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{LinkedPlugins: plugins})
   if err != nil {
     t.Fatal(err)
   }

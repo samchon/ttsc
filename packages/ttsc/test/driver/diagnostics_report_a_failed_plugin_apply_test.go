@@ -35,12 +35,8 @@ func (diagnosticsApplyErrorPlugin) ApplyProgram(*driver.Program, driver.PluginCo
 // @evidence contracts/testing.md#behavioral-verification Calls SourceFiles to perform the actual failing registered plugin application, then Diagnostics must expose apply boom as an error alongside at least one compiler diagnostic.
 // @evidence contracts/testing.md#independent-expectations The authored plugin returns apply boom, while a literal string-to-number assignment independently owes a compiler error; neither expectation comes from the returned diagnostic list.
 // @evidence contracts/testing.md#distinguishing-cases Plugin failure and a separate semantic error coexist, rejecting replacement of compiler findings by the plugin error; the adjacent clean-plugin entry is the negative control.
-// @evidence contracts/testing.md#execution-ownership This owning driver Go unit runs an in-process registered plugin and Program, closes its Program and uses a test-scoped environment with a freshly reset registry; no built plugin or compiler host executes.
+// @evidence contracts/testing.md#execution-ownership This owning driver Go unit hands an in-process plugin to its own Program and closes it; no built plugin or compiler host executes.
 func TestDriverDiagnosticsReportAFailedPluginApply(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"diagnostics-apply-error","stage":"transform","config":{}}]`)
-  driver.RegisterPlugin(diagnosticsApplyErrorPlugin{})
-
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "strict": true },
@@ -52,7 +48,7 @@ func TestDriverDiagnosticsReportAFailedPluginApply(t *testing.T) {
   writeProjectFile(t, root, "index.ts", `export const value: number = "not a number";
 `)
 
-  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{})
+  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{LinkedPlugins: linkedPlugins(diagnosticsApplyErrorPlugin{})})
   if err != nil {
     t.Fatal(err)
   }
@@ -89,22 +85,21 @@ func TestDriverDiagnosticsReportAFailedPluginApply(t *testing.T) {
 // TestDriverDiagnosticsStaySilentWhenPluginsApply Verifies clean linked-plugin application
 // adds no plugin diagnostic to compiler results.
 //
-// The failure-reporting companion registers a plugin that rejects application. This clean
-// no-op plugin separates that failure from registration itself: an otherwise valid project
-// must not acquire a diagnostic merely because its linked plugin ran.
+// The failure-reporting companion links a plugin that rejects application. A plugin whose
+// hook does nothing and one that implements no hook at all separate that failure from the
+// link itself: a package may register only hooks this pass does not call, and an otherwise
+// valid project must not fail or acquire a diagnostic because of it.
 //
-// 1. Load the clean fixture and register the no-op plugin.
-// 2. Call SourceFiles to apply it, then require the complete Diagnostics list to stay empty.
+//  1. Load the clean fixture with a no-op plugin and a plugin without hooks.
+//  2. Require the load to report nothing.
+//  3. Call SourceFiles to apply them, then require the application to have
+//     succeeded and the complete Diagnostics list to stay empty.
 //
-// @evidence contracts/testing.md#behavioral-verification Calls SourceFiles to apply a real registered no-op plugin and requires the complete Diagnostics list to be empty for the clean authored project.
-// @evidence contracts/testing.md#independent-expectations A no-op ApplyProgram and valid exported numeric declaration independently owe no plugin or compiler diagnostic.
-// @evidence contracts/testing.md#distinguishing-cases Clean application contrasts the adjacent failing plugin plus compiler-error entry; the complete empty-list assertion rejects any spurious diagnostic, not only one error-message spelling.
-// @evidence contracts/testing.md#execution-ownership This owning driver Go unit runs the actual in-process plugin and Program with test-scoped environment and a fresh registry, and closes its Program without a product process or installed plugin.
+// @evidence contracts/testing.md#behavioral-verification Loads and applies a real no-op plugin beside one without hooks, and requires a silent load, a nil application outcome and an empty Diagnostics list for the clean authored project.
+// @evidence contracts/testing.md#independent-expectations A no-op ApplyProgram, a value without hooks and a valid exported numeric declaration independently owe no error and no plugin or compiler diagnostic.
+// @evidence contracts/testing.md#distinguishing-cases Clean application contrasts the adjacent failing plugin plus compiler-error entry, and an absent hook contrasts an idle one; the complete empty-list assertion rejects any spurious diagnostic, not only one error-message spelling.
+// @evidence contracts/testing.md#execution-ownership This owning driver Go unit hands the in-process plugins to its own Program and closes it without a product process or installed plugin.
 func TestDriverDiagnosticsStaySilentWhenPluginsApply(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"diagnostics-apply-ok","stage":"transform","config":{}}]`)
-  driver.RegisterPlugin(diagnosticsApplyOKPlugin{})
-
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020" },
@@ -114,13 +109,19 @@ func TestDriverDiagnosticsStaySilentWhenPluginsApply(t *testing.T) {
   writeProjectFile(t, root, "index.ts", `export const value = 1;
 `)
 
-  prog, _, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{})
+  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{LinkedPlugins: linkedPlugins(diagnosticsApplyOKPlugin{}, linkedNoopPlugin{})})
   if err != nil {
     t.Fatal(err)
+  }
+  if len(diags) != 0 {
+    t.Fatalf("unexpected load diagnostics: %#v", diags)
   }
   defer prog.Close()
 
   _ = prog.SourceFiles()
+  if err := prog.ApplyLinkedPlugins(); err != nil {
+    t.Fatalf("plugins without a failing hook must apply: %v", err)
+  }
   if diagnostics := prog.Diagnostics(); len(diagnostics) != 0 {
     t.Fatalf("a clean project and plugin must report no diagnostics: %#v", diagnostics)
   }
