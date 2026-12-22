@@ -167,9 +167,9 @@ import("selected")
   );
   assert.equal((await evaluate(undefined)).complete, false, "no file");
 
-  // 3.The compiler's output names the content of each import it read, as an
+  // 3. The compiler's output names the content of each import it read, as an
   // inlined `const enum` does.
-  fs.writeFileSync(at("source/word.ts"),'export const word = "one";\n');
+  fs.writeFileSync(at("source/word.ts"), 'export const word = "one";\n');
   configure("three", 'import { word } from "./word";\n');
   assert.equal((await evaluate(at("emits.ndjson"))).complete, false);
 }
