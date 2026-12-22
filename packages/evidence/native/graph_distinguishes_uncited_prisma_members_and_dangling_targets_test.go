@@ -3,6 +3,8 @@ package evidence
 import (
   "strings"
   "testing"
+
+  "github.com/samchon/ttsc/packages/lint/rule"
 )
 
 /**
@@ -20,8 +22,6 @@ import (
  * @evidence contracts/testing.md#execution-ownership The Go unit executes the graph rule in process over prepared TypeScript and authored parsed models. No Node parser, consumer installation or compiler host starts.
  */
 func TestGraphDistinguishesUncitedPrismaMembersAndDanglingTargets(t *testing.T) {
-  root := t.TempDir()
-  rememberDecodedPrismaSchema(t, root, map[string]string{"prisma/schema.prisma": prismaBridgeSchema}, decodedPrismaBridgeModels()...)
   files := map[string]string{
     "prisma/schema.prisma": prismaBridgeSchema,
     "src/sale.ts": `/**
@@ -43,13 +43,17 @@ export interface ISale {}
       t.Fatalf("expected the Seller and Seller.sales obligations plus %d other findings:\n%s", extra, strings.Join(problems, "\n"))
     }
   }
-  member := runIndexRuleAtRoot(t, root, files, config)
-  owed(t, member, 0)
+  check := func() []string {
+    project := newMemoryProject("", files)
+    rememberDecodedPrismaSchema(t, project, []string{"prisma/schema.prisma"}, decodedPrismaBridgeModels()...)
+    return project.check(config, rule.SeverityError).messages
+  }
+  owed(t, check(), 0)
 
   files["src/discount.ts"] = `/** @evidence prisma:Discount The discount row. */
 export interface IDiscount {}
 `
-  dangling := runIndexRuleAtRoot(t, root, files, config)
+  dangling := check()
   assertProblemContains(t, dangling, "Unresolved evidence target 'prisma:Discount'")
   owed(t, dangling, 1)
 }

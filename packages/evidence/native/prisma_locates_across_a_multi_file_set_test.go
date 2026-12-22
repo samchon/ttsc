@@ -1,10 +1,6 @@
 package evidence
 
-import (
-  "os"
-  "path/filepath"
-  "testing"
-)
+import "testing"
 
 /**
  * Verifies a set spanning files locates each model in the file that declares
@@ -25,22 +21,14 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestPrismaLocatesAcrossAMultiFileSet is one native Go unit entry in this file. The repository runner selects it in its unit population and calls the rule/parser/cache owner in the shared Go test process; authored inventories or fixture files establish inputs without installing a consumer or starting a product host.
  */
 func TestPrismaLocatesAcrossAMultiFileSet(t *testing.T) {
-  root := t.TempDir()
-  write := func(relative string, content string) {
-    absolute := filepath.Join(root, filepath.FromSlash(relative))
-    if err := os.MkdirAll(filepath.Dir(absolute), 0o755); err != nil {
-      t.Fatal(err)
-    }
-    if err := os.WriteFile(absolute, []byte(content), 0o644); err != nil {
-      t.Fatal(err)
-    }
-  }
-  write("prisma/sale.prisma", "model Sale {\n  id String @id\n}\n")
-  write("prisma/seller.prisma", "model Seller {\n  id String @id\n}\n")
-  locations, _ := locatePrismaDeclarations(root, []string{
+  project := newMemoryProject("", map[string]string{
+    "prisma/sale.prisma":   "model Sale {\n  id String @id\n}\n",
+    "prisma/seller.prisma": "model Seller {\n  id String @id\n}\n",
+  })
+  locations, _ := locatePrismaDeclarations(project.root, []string{
     "prisma/sale.prisma",
     "prisma/seller.prisma",
-  })
+  }, newPrismaCapture(project.inputReader()))
   if locations["Sale"].Path != "prisma/sale.prisma" || locations["Sale"].Line != 1 {
     t.Fatalf("Sale located at %+v", locations["Sale"])
   }

@@ -16,7 +16,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification prismaPartsOf returns the code, the comment, its form and whether a block comment is still open. prismaBlockHead returns a keyword and a name or refuses the line. locatePrismaDeclarations keeps the first place of a repeated name.
  * @evidence contracts/testing.md#independent-expectations Every half is written out as a literal from the comment and string rules of the Prisma grammar.
  * @evidence contracts/testing.md#distinguishing-cases Marks inside a string and a string's escaped quote, a comment between code, a comment opened on an earlier line, a third and a fourth slash and an opener that only looks closed differ. A name may hold a hyphen or an underscore but not open with one.
- * @evidence contracts/testing.md#execution-ownership TestPrismaReadsALineByItsMarks is a Go unit entry that calls the locator in the native test process over two temporary files.
+ * @evidence contracts/testing.md#execution-ownership TestPrismaReadsALineByItsMarks is a Go unit entry that calls the locator in the native test process over two files in memory.
  */
 func TestPrismaReadsALineByItsMarks(t *testing.T) {
   for _, c := range []struct {
@@ -65,12 +65,11 @@ func TestPrismaReadsALineByItsMarks(t *testing.T) {
     }
   }
 
-  root := t.TempDir()
-  writeMarkdownCaptureFiles(t, root, map[string]string{
+  project := newMemoryProject("", map[string]string{
     "a.prisma": "\nmodel Sale {\n  id Int @id\n}\n",
     "b.prisma": "model Sale {\n  id Int @id\n}\n",
   })
-  locations, _ := locatePrismaDeclarations(root, []string{"a.prisma", "absent.prisma", "b.prisma"})
+  locations, _ := locatePrismaDeclarations(project.root, []string{"a.prisma", "absent.prisma", "b.prisma"}, newPrismaCapture(project.inputReader()))
   if len(locations) != 2 || locations["Sale"] != (prismaLocation{Path: "a.prisma", Line: 2}) || locations["Sale.id"] != (prismaLocation{Path: "a.prisma", Line: 3}) {
     t.Errorf("a repeated name moved: %+v", locations)
   }

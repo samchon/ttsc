@@ -1,6 +1,10 @@
 package evidence
 
-import "testing"
+import (
+  "testing"
+
+  "github.com/samchon/ttsc/packages/lint/rule"
+)
 
 /**
  * Verifies TypeScript, Markdown and Prisma hosts activate separate obligations.
@@ -16,23 +20,23 @@ import "testing"
  */
 func TestGraphActivatesEachSelectedHostKind(t *testing.T) {
   const model = "model contract {\n  id String @id\n}\n"
-  root := t.TempDir()
-  rememberDecodedPrismaSchema(t, root, map[string]string{"prisma/main.prisma": model},
-    prismaModel{Name: "contract", Fields: []prismaField{{Name: "id", Symbol: "column"}}})
-
-  findings := runIndexRuleAtRoot(t, root, map[string]string{
+  project := newMemoryProject("", map[string]string{
     "src/claim.ts":       "export const run = (): void => {};\n",
     "docs/claim.md":      "## Claim\n",
     "docs/reference.md":  "## Requirement\n",
     "prisma/main.prisma": model,
-  }, `{"claims":[
+  })
+  rememberDecodedPrismaSchema(t, project, []string{"prisma/main.prisma"},
+    prismaModel{Name: "contract", Fields: []prismaField{{Name: "id", Symbol: "column"}}})
+
+  findings := project.check(`{"claims":[
     {"type":"typescript","files":["src/**"],"symbol":"function",
      "reference":{"type":"markdown","files":["docs/reference.md"],"symbol":"h2"}},
     {"type":"markdown","files":["docs/claim.md"],"symbol":"h2",
      "reference":{"type":"prisma","files":["prisma/main.prisma"],"symbol":"model"}},
     {"type":"prisma","files":["prisma/main.prisma"],"symbol":"model",
      "reference":{"type":"markdown","files":["docs/reference.md"],"symbol":"h2"}}
-  ]}`)
+  ]}`, rule.SeverityError).messages
   if count := countProblemsContaining(findings, "Missing acknowledgement for 'docs/reference.md#requirement'"); count != 2 {
     t.Errorf("the callable and model must each owe the heading, got %d: %v", count, findings)
   }

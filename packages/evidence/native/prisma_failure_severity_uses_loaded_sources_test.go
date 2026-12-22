@@ -1,11 +1,9 @@
 package evidence
 
 import (
-  "encoding/json"
-  "github.com/samchon/ttsc/packages/lint/rule"
-  "os"
-  "path/filepath"
   "testing"
+
+  "github.com/samchon/ttsc/packages/lint/rule"
 )
 
 /**
@@ -27,19 +25,13 @@ func TestPrismaFailureSeverityUsesLoadedSources(t *testing.T) {
   previous := prismaSchemas
   prismaSchemas = newPrismaCache()
   t.Cleanup(func() { prismaSchemas = previous })
-  root := t.TempDir()
-  if err := os.WriteFile(filepath.Join(root, "schema.prisma"), []byte("model Item {\n  id Int @id\n}\n"), 0o644); err != nil {
-    t.Fatal(err)
-  }
-  config, problems := decodeGraphConfig(json.RawMessage(`{"claims":[{"type":"typescript","files":["src/**"],"reference":[
+  project := newMemoryProject("", map[string]string{"schema.prisma": "model Item {\n  id Int @id\n}\n"})
+  config := project.config(t, `{"claims":[{"type":"typescript","files":["src/**"],"reference":[
     {"type":"prisma","files":["schema.prisma"],"severity":"warning"},
     {"type":"prisma","files":["absent.prisma"],"severity":"error"}
-  ]}]}`))
-  assertNoProblems(t, problems)
+  ]}]}`)
   resolveGraphSeverities(&config, rule.SeverityError)
-  config.bridge = noProcess
-  resolveGraphBases(root, &config)
-  _, findings := loadPrismaInventories(root, config)
+  _, findings := loadPrismaInventories(project.root, config)
   if len(findings) != 1 || findings[0].Severity != rule.SeverityWarn {
     t.Fatalf("unmatched reference promoted loader failure: %#v", findings)
   }

@@ -1,65 +1,46 @@
 package evidence
 
-import (
-  "testing"
-)
+import "testing"
 
 /**
- * Verifies the set digest answers for the whole set rather than for any one
- * file.
+ * Verifies the set digest answers for the whole set and for nothing else.
  *
  * A schema folder is parsed as a unit, so reuse is only sound when the key
- * covers every input to that parse. Each of the three changes below leaves at
- * least one file byte-identical, and a key that hashed files independently or
- * ignored their paths would hit on a schema that no longer means what it did —
- * returning models that were deleted and omitting ones that were added, with
- * nothing red anywhere.
+ * covers every input to that parse. A key that hashed files independently or
+ * ignored their paths would hit on a schema that no longer means what it did.
+ * One that named the project's place would miss in every other checkout, and
+ * one of a partly readable set would describe a parse that never happened.
  *
- *  1. Digest a two-file set.
- *  2. Change one file's bytes, then add a file, then rename one.
- *  3. Assert every change produces a different key.
+ *  1. Digest a two-file set in two projects, and require one key.
+ *  2. Change one byte, add a file and rename one, and require another key.
+ *  3. Name a file that does not exist, and require none.
  *
- * @evidence contracts/testing.md#behavioral-verification prismaContentDigest changes after byte edit,file addition or source rename and starts nonempty.
- * @evidence contracts/testing.md#independent-expectations Deliberate mutations independently establish three identity changes.
- * @evidence contracts/testing.md#distinguishing-cases Three mutations of a two-file baseline must each change the key: an edit that adds a field to one file, an added third file, and one file renamed with identical bytes. There is no same-input control asserting that identical sets digest equally, and the edit changes length, so a same-length content change is not distinguished.
- * @evidence contracts/testing.md#execution-ownership TestPrismaDigestCoversTheWholeSet is one native Go unit entry in this file. The repository runner selects it in its unit population and calls the rule/parser/cache owner in the shared Go test process; authored inventories or fixture files establish inputs without installing a consumer or starting a product host.
+ * @evidence contracts/testing.md#behavioral-verification prismaContentDigest gives equal bytes under equal names one nonempty key in two roots, another key after each change and an empty one for an absent member.
+ * @evidence contracts/testing.md#independent-expectations Each row states whether its set is the first one, and no digest is written down.
+ * @evidence contracts/testing.md#distinguishing-cases The edit keeps the length, the added file keeps both others and the renamed file keeps its bytes, so each change is visible in one part of the key only.
+ * @evidence contracts/testing.md#execution-ownership TestPrismaDigestCoversTheWholeSet is a Go unit entry that calls the digest in the native test process over files in memory.
  */
 func TestPrismaDigestCoversTheWholeSet(t *testing.T) {
-  base := prismaDigestRoot(t, map[string]string{
-    "prisma/a.prisma": "model A {\n  id String @id\n}\n",
-    "prisma/b.prisma": "model B {\n  id String @id\n}\n",
-  })
-  original := prismaContentDigest(base, []string{"prisma/a.prisma", "prisma/b.prisma"})
-  if original == "" {
-    t.Fatal("a readable set must digest")
+  const first, second = "model A {\n  id String @id\n}\n", "model B {\n  id String @id\n}\n"
+  digest := func(files map[string]string, sources ...string) string {
+    project := newMemoryProject("", files)
+    return prismaContentDigest(project.root, sources, newPrismaCapture(project.inputReader()))
   }
-
-  edited := prismaDigestRoot(t, map[string]string{
-    "prisma/a.prisma": "model A {\n  id String @id\n  extra Int\n}\n",
-    "prisma/b.prisma": "model B {\n  id String @id\n}\n",
-  })
-  if prismaContentDigest(edited, []string{"prisma/a.prisma", "prisma/b.prisma"}) == original {
-    t.Fatal("editing one file of the set must change the key")
+  set := map[string]string{"prisma/a.prisma": first, "prisma/b.prisma": second}
+  original := digest(set, "prisma/a.prisma", "prisma/b.prisma")
+  if original == "" || digest(set, "prisma/a.prisma", "prisma/b.prisma") != original {
+    t.Fatal("equal bytes in another project have no equal key")
   }
-
-  grown := prismaDigestRoot(t, map[string]string{
-    "prisma/a.prisma": "model A {\n  id String @id\n}\n",
-    "prisma/b.prisma": "model B {\n  id String @id\n}\n",
-    "prisma/c.prisma": "model C {\n  id String @id\n}\n",
-  })
-  if prismaContentDigest(grown, []string{
-    "prisma/a.prisma",
-    "prisma/b.prisma",
-    "prisma/c.prisma",
-  }) == original {
-    t.Fatal("adding a file to the set must change the key")
+  for name, changed := range map[string]string{
+    "an edit":        digest(map[string]string{"prisma/a.prisma": "model A {\n  ix String @id\n}\n", "prisma/b.prisma": second}, "prisma/a.prisma", "prisma/b.prisma"),
+    "an added file":  digest(map[string]string{"prisma/a.prisma": first, "prisma/b.prisma": second, "prisma/c.prisma": first}, "prisma/a.prisma", "prisma/b.prisma", "prisma/c.prisma"),
+    "a renamed file": digest(map[string]string{"prisma/a.prisma": first, "prisma/other.prisma": second}, "prisma/a.prisma", "prisma/other.prisma"),
+  } {
+    if changed == "" || changed == original {
+      t.Errorf("%s left the key as it was, or none: %q", name, changed)
+    }
   }
-
-  renamed := prismaDigestRoot(t, map[string]string{
-    "prisma/a.prisma":     "model A {\n  id String @id\n}\n",
-    "prisma/other.prisma": "model B {\n  id String @id\n}\n",
-  })
-  if prismaContentDigest(renamed, []string{"prisma/a.prisma", "prisma/other.prisma"}) == original {
-    t.Fatal("moving a model between files must change the key")
+  if absent := digest(set, "prisma/a.prisma", "prisma/absent.prisma"); absent != "" {
+    t.Errorf("a set with an absent member has the key %q", absent)
   }
 }

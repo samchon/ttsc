@@ -29,18 +29,25 @@ import (
 func TestPrismaClaimWithOnlyTheBenchmarkScaffoldIsInactive(t *testing.T) {
   const schemaPath = "prisma/schema/main.prisma"
   const model = "model target {\n  id String @id\n}\n"
-  scaffoldRoot, modelRoot := t.TempDir(), t.TempDir()
-  rememberDecodedPrismaSchema(t, scaffoldRoot, map[string]string{schemaPath: emptyPrismaScaffold})
-  rememberDecodedPrismaSchema(t, modelRoot, map[string]string{schemaPath: model},
-    prismaModel{Name: "target", Fields: []prismaField{{Name: "id", Symbol: "column"}}})
-  for root, claims := range map[string]int{scaffoldRoot: 0, modelRoot: 1} {
-    config := decodeInventoryConfig(t, root, `{"claims":[{
+  // remember stores what the schema of a project parses to.
+  remember := func(project memoryProject, schema string) {
+    t.Helper()
+    models := []prismaModel{}
+    if schema == model {
+      models = append(models, prismaModel{Name: "target", Fields: []prismaField{{Name: "id", Symbol: "column"}}})
+    }
+    rememberDecodedPrismaSchema(t, project, []string{schemaPath}, models...)
+  }
+  for schema, claims := range map[string]int{emptyPrismaScaffold: 0, model: 1} {
+    project := newMemoryProject("", map[string]string{schemaPath: schema})
+    remember(project, schema)
+    config := project.config(t, `{"claims":[{
       "type":"prisma",
       "files":["prisma/schema/**/*.prisma"],
       "symbol":"model",
       "reference":{"type":"markdown","root":"missing-docs","files":["**/*.md"],"symbol":"h2"}
     }]}`)
-    inventories, problems := loadPrismaInventories(root, config)
+    inventories, problems := loadPrismaInventories(project.root, config)
     if len(problems) != 0 {
       t.Fatalf("the schema must load cleanly: %v", problems)
     }
@@ -56,23 +63,24 @@ func TestPrismaClaimWithOnlyTheBenchmarkScaffoldIsInactive(t *testing.T) {
   ]}`
   for _, scenario := range []struct {
     name        string
-    root        string
     schema      string
     source      string
     document    string
     missingRoot string
   }{
-    {"three-inactive-hosts", scaffoldRoot, emptyPrismaScaffold, "export const value = 1;\n", "# Claim\n", ""},
-    {"function-activates-reference", scaffoldRoot, emptyPrismaScaffold, "export const value = 1;\nexport function selected(): void {}\n", "# Claim\n", "missing-typescript-docs"},
-    {"heading-activates-reference", scaffoldRoot, emptyPrismaScaffold, "export const value = 1;\n", "# Claim\n## Selected\n", "missing-markdown-prisma"},
-    {"model-activates-reference", modelRoot, model, "export const value = 1;\n", "# Claim\n", "missing-prisma-docs"},
+    {"three-inactive-hosts", emptyPrismaScaffold, "export const value = 1;\n", "# Claim\n", ""},
+    {"function-activates-reference", emptyPrismaScaffold, "export const value = 1;\nexport function selected(): void {}\n", "# Claim\n", "missing-typescript-docs"},
+    {"heading-activates-reference", emptyPrismaScaffold, "export const value = 1;\n", "# Claim\n## Selected\n", "missing-markdown-prisma"},
+    {"model-activates-reference", model, "export const value = 1;\n", "# Claim\n", "missing-prisma-docs"},
   } {
     t.Run(scenario.name, func(t *testing.T) {
-      result := runIndexRuleAtSeverity(t, scenario.root, map[string]string{
+      project := newMemoryProject("", map[string]string{
         "src/claim.ts":  scenario.source,
         "docs/claim.md": scenario.document,
         schemaPath:      scenario.schema,
-      }, wholeConfig, rule.SeverityError)
+      })
+      remember(project, scenario.schema)
+      result := project.check(wholeConfig, rule.SeverityError)
       if result.failed != (scenario.missingRoot != "") {
         t.Errorf("unexpected failure state %v: %v", result.failed, result.messages)
       }
