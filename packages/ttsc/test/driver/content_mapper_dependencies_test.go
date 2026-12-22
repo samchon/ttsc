@@ -3,6 +3,7 @@ package driver_test
 import (
   "os"
   "path/filepath"
+  "strings"
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -17,7 +18,8 @@ import (
 //
 //  1. Load one dynamic mapper with an external schema and require both inputs.
 //  2. Change and remove the schema across fresh Programs and inspect mapped types.
-//  3. Reject a malformed upstream watched-file declaration and close every load.
+//  3. Declare a relative watched file: require the named error ahead of every
+//     other finding and the manifest that repairs it, then close every load.
 //
 // @evidence contracts/testing.md#behavioral-verification Real LoadProgram and NewTransformGraph expose manifest/schema inputs for both the source and mapped member; fresh loads read changed or absent schema and invalid declarations produce errors. Every acquired Program is closed through cleanup and explicit closure.
 // @evidence contracts/testing.md#independent-expectations Literal upstream manifest and schema paths are the expected dependency set; authored string/number text and TS2322 diagnostics distinguish mapper answers independently of reported hashes.
@@ -116,14 +118,14 @@ func TestContentMapperDependenciesFollowTheUpstreamProject(t *testing.T) {
   }
   watched = "relative.txt"
   program, diags, err := driver.LoadProgram(root, "tsconfig.json", options)
-  if err != nil {
-    t.Fatal(err)
+  if err != nil || program == nil || len(diags) != 0 {
+    t.Fatalf("load with a relative watched file: %v %#v", err, diags)
   }
-  if program != nil {
-    defer program.Close()
-    diags = append(diags, program.Diagnostics()...)
+  defer program.Close()
+  if findings := program.Diagnostics(); len(findings) == 0 || !findings[0].IsError() || !strings.HasPrefix(findings[0].Message, "driver: content mapper dependencies: ") {
+    t.Fatalf("a relative watched file gave %#v", findings)
   }
-  if driver.CountErrors(diags) == 0 {
-    t.Fatal("invalid mapper watchedFiles was accepted")
+  if inputs := driver.NewTransformGraph(program, root).ContentMapperInputs; len(inputs) != 1 || filepath.Base(filepath.FromSlash(inputs[0])) != "package.json" {
+    t.Fatalf("the refused mapper keeps the inputs %q, want its manifest", inputs)
   }
 }
