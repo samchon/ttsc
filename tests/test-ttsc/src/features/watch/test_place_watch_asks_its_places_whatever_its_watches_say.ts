@@ -25,6 +25,10 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  * 5. End the watch of a directory that was removed or replaced: nothing is
  *    reported and the nearest directory is watched.
  * 6. Refuse one of two watches: it is asked for and reported once.
+ * 7. Create a place together with the one its owner waits at next, where no watch
+ *    has to open: both are told.
+ * 8. Wait below a folder missing from the root of the disk: the root gets no
+ *    watch.
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner decides over real directories; only the backend's watches are authored.
  * @evidence contracts/testing.md#independent-expectations The authored tree fixes the nearest directory and what stands; the counts follow from one attempt per failure.
@@ -204,4 +208,34 @@ export async function test_place_watch_asks_its_places_whatever_its_watches_say(
   assert.deepEqual(partly.active(), [standing]);
   assert.equal(partly.watch.incomplete, true);
   partly.watch.close();
+
+  // 7.
+  const holder = at("whole", "holder");
+  const inner = path.join(holder, "inner");
+  fs.mkdirSync(path.dirname(holder));
+  const told: string[] = [];
+  const whole = new PlaceWatch<{ path: string }>({
+    hears: () => () => true,
+    moved: ({ path: location }) => fs.existsSync(location),
+    onError: (error) => assert.fail(String(error)),
+    onMoved: (gone) => {
+      told.push(...gone.map(({ path: location }) => location));
+      return told.at(-1) === holder ? [{ path: inner }] : [];
+    },
+    openDirectoryWatch: () => assert.fail("the topology hears it all"),
+  });
+  whole.expect([{ path: holder }]);
+  whole.settle();
+  fs.mkdirSync(inner, { recursive: true });
+  assert.equal(whole.hear(holder), true);
+  await turn();
+  assert.deepEqual(told, [holder, inner]);
+  whole.close();
+
+  // 8.
+  const disk = open([
+    path.join(path.parse(base).root, "ttsc-no-such-folder", "place"),
+  ]);
+  assert.deepEqual(disk.active(), []);
+  disk.watch.close();
 }

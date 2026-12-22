@@ -37,6 +37,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 8. Follow a member of a package that is itself linked, as a workspace does. Once
  *    its manifest names a linked package that is not built, that one is given to
  *    be heard (samchon/ttsc#2626).
+ * 9. Rewrite only the manifest of that package while a build runs: it is told as an
+ *    arrival, and it is not when nothing changed.
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner reads real directories and links; the listing is counted at its own parameter.
  * @evidence contracts/testing.md#independent-expectations Node's resolution fixes which directories can supply the package; the counts follow from which directories moved.
@@ -252,6 +254,8 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
     const startedAt = Date.now();
     const during = path.join(packages, "during");
     create(path.join(during, "index.d.ts"));
+    // A store an install makes at the same time is no package.
+    create(path.join(packages, ".during", "entry"));
     raced.watch.follow(members(), startedAt);
     assert.deepEqual(raced.arrivals(), [during], "installed during the build");
   } finally {
@@ -272,6 +276,9 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
   const stray = path.join(packages, "stray");
   for (const name of ["linked", "built", "stray"])
     create(at("packages", name, "src", "index.ts"));
+  // Neither can supply anything while the package itself does not.
+  for (const name of [".git", "node_modules"])
+    create(at("packages", "linked", name, "inner", "index.d.ts"));
   create(path.join(plain, "lib", "index.js"));
   point(linked, at("packages", "linked"));
   point(stray, at("packages", "stray"));
@@ -327,5 +334,26 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
     );
   } finally {
     workspace.watch.close();
+  }
+
+  // 9.
+  const entry = at("packages", "late", "package.json");
+  fs.writeFileSync(entry, "{}", "utf8");
+  await waitPastFileTimeSlack(base);
+  const settled = open(false);
+  try {
+    settled.watch.follow(members(), Date.now());
+    assert.deepEqual(settled.arrivals(), []);
+  } finally {
+    settled.watch.close();
+  }
+  const built = open(false);
+  try {
+    const startedAt = Date.now();
+    fs.writeFileSync(entry, '{ "main": "src/index.ts" }', "utf8");
+    built.watch.follow(members(), startedAt);
+    assert.deepEqual(built.arrivals(), [late], "its manifest changed");
+  } finally {
+    built.watch.close();
   }
 }
