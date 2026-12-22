@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { collectClockProbes } from "../../../../../packages/ttsc/src/plugin/internal/source/collectClockProbes";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { withoutSystemTemp } from "../../../../utils/src/withoutSystemTemp";
 
 /**
  * Verifies the clock probes of killed processes are collected, each directory
@@ -16,6 +18,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    probe, another file and a directory of a probe's name stay.
  * 2. A second look at the directory removes nothing, even a year later.
  * 3. A missing directory is no error.
+ * 4. The first clock reference minted in a user's shared directory collects what
+ *    lies there and leaves none of its own.
  *
  * @evidence contracts/testing.md#behavioral-verification The collection runs over real files with real stamps, and the listing shows what it removed.
  * @evidence contracts/testing.md#independent-expectations The ages are set by the case, one second on each side of ten minutes.
@@ -51,4 +55,24 @@ export function test_clock_probes_of_killed_processes_are_collected_once(): void
   );
 
   collectClockProbes(path.join(root, "missing"), now);
+
+  // The first mint in the shared directory of this user collects it.
+  const project = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-clock-mint-"),
+  );
+  const uid = process.getuid?.();
+  const shared = path.join(
+    project,
+    "node_modules/.cache/ttsc/temp",
+    `ttsc-clock-references${uid === undefined ? "" : `-${uid}`}`,
+  );
+  fs.mkdirSync(shared, { mode: 0o700, recursive: true });
+  const left = path.join(shared, "clock-ab.probe");
+  fs.writeFileSync(left, "");
+  fs.utimesSync(left, new Date(1000), new Date(1000));
+  const { references } = withoutSystemTemp(() =>
+    PluginContentIdentities.temporaryReference(project, new Map()),
+  );
+  assert.equal(references.size, 1);
+  assert.deepEqual(fs.readdirSync(shared), []);
 }
