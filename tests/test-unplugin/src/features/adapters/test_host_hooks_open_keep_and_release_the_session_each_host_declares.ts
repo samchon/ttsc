@@ -681,6 +681,7 @@ async function assertRestarts(): Promise<void> {
     const project = createSuppliedCompilerProject();
     const store = TestProject.tmpdir("ttsc-unplugin-restart-");
     const options = { project: path.join(project.root, "tsconfig.json") };
+    let background = 0;
     let opened = 0;
     /** One process: deliver both modules, edit one if asked, and end. */
     const start = async (edit?: string): Promise<number> => {
@@ -723,32 +724,49 @@ async function assertRestarts(): Promise<void> {
           watchMode: watches,
         },
       };
+      const optimizeDeps: {
+        rolldownOptions?: {
+          plugins: { transform(source: string, file: string): unknown }[];
+        };
+      } = {};
       if (framework === "vite")
         await run(block.configResolved, context, {
           command: "serve",
-          optimizeDeps: {},
+          optimizeDeps,
           resolve: { alias: [] },
           root: project.root,
           server: { watch: watches ? {} : null },
         });
+      const publishing = (): boolean =>
+        fs.readdirSync(store).some((name) => name.endsWith(".lock"));
+      const deliver = async (
+        name: string,
+        transform: (source: string, file: string) => unknown,
+      ): Promise<void> => {
+        const result = (await transform(
+          project.read(name),
+          project.file(name),
+        )) as { code: string };
+        // A publication takes many turns of the event loop and holds its lock
+        // meanwhile, so a delivery that waited for it never meets the lock.
+        if (publishing()) background += 1;
+        assert.equal(result.code, `/* compiled */ ${project.read(name)}`);
+      };
       const pass = async () => {
         if (framework === "rollup") await run(raw.buildStart, context);
-        for (const name of ["a.ts", "b.ts"]) {
-          const result = (await run(
-            raw.transform,
-            context,
-            project.read(name),
-            project.file(name),
-          )) as { code: string };
-          assert.equal(result.code, `/* compiled */ ${project.read(name)}`);
-        }
-        // A publication is complete once its lock is gone.
-        await waitFor(
-          () => !fs.readdirSync(store).some((name) => name.endsWith(".lock")),
-          "the background publication",
-        );
+        for (const name of ["a.ts", "b.ts"])
+          await deliver(name, (source, file) =>
+            run(raw.transform, context, source, file),
+          );
+        await waitFor(() => !publishing(), "the background publication");
       };
-      if (framework === "vite") await run(raw.buildStart, context);
+      if (framework === "vite") {
+        await run(raw.buildStart, context);
+        // The dependency scan asks for the first module of a server.
+        await deliver("b.ts", (source, file) =>
+          optimizeDeps.rolldownOptions!.plugins[0]!.transform(source, file),
+        );
+      }
       await pass();
       if (edit !== undefined) {
         project.write("a.ts", edit);
@@ -762,6 +780,7 @@ async function assertRestarts(): Promise<void> {
     try {
       const label = `${framework} ${watches ? "with" : "without"} a watcher`;
       assert.equal(await start(), 1, label);
+      assert.equal(background !== 0, watches, `${label}: no delivery waits`);
       assert.equal(await start(), watches ? 0 : 1, `${label}, restarted`);
       if (watches) {
         assert.equal(
