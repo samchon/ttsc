@@ -127,6 +127,20 @@ func readsNodeGlobal(ctx *Context, node *shimast.Node, name, module string, path
   return source != nil && strings.TrimPrefix(source.module, "node:") == module && slices.Equal(source.path, path)
 }
 
+// readsUndefined reports whether node is the name `undefined`. The name alone
+// decides: a scope that gives it another value is what
+// `no-shadow-restricted-names` reports.
+func readsUndefined(node *shimast.Node) bool {
+  return identifierText(stripParens(node)) == "undefined"
+}
+
+// readsRequire reports whether node is the name `require`. The name alone
+// decides: a file that makes its own by `createRequire` loads modules with it
+// too. A rule about the global loader asks readsBareGlobal.
+func readsRequire(node *shimast.Node) bool {
+  return identifierText(stripParens(node)) == "require"
+}
+
 // readsParseInt reports whether node reads `parseInt` or `Number.parseInt`.
 func readsParseInt(ctx *Context, node *shimast.Node) bool {
   return readsGlobal(ctx, node, "parseInt") != "" || readsGlobalMember(ctx, node, "Number", "parseInt")

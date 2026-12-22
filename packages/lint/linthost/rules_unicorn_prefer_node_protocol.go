@@ -98,7 +98,7 @@ func (unicornPreferNodeProtocol) Check(ctx *Context, node *shimast.Node) {
     arguments := node.Arguments()
     callee := node.Expression()
     if len(arguments) == 0 || callee.Kind != shimast.KindImportKeyword &&
-      (identifierText(callee) != "require" || len(arguments) != 1) {
+      (!readsRequire(callee) || len(arguments) != 1) {
       return
     }
     specifier = arguments[0]

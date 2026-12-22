@@ -91,7 +91,7 @@ func unicornIsNoFunction(argument *shimast.Node) bool {
     shimast.KindTypeOfExpression, shimast.KindVoidExpression, shimast.KindDeleteExpression:
     return true
   }
-  return identifierText(argument) == "undefined"
+  return readsUndefined(argument)
 }
 
 // unicornIsSimpleOperation reports whether callback does nothing but return one

@@ -410,7 +410,7 @@ func (validTypeof) Check(ctx *Context, node *shimast.Node) {
   }
   // `typeof x === undefined` compares a type name with the value undefined, so
   // the identifier can never match; ESLint reports it as an invalid value.
-  if identifierText(literal) == "undefined" {
+  if readsUndefined(literal) {
     ctx.Report(literal, "Invalid typeof comparison value.")
     return
   }
@@ -606,7 +606,7 @@ func isConstantExpression(file *shimast.SourceFile, node *shimast.Node, conditio
     shimast.KindOmittedExpression:
     return true
   case shimast.KindIdentifier:
-    return identifierText(node) == "undefined"
+    return readsUndefined(node)
   case
     shimast.KindObjectLiteralExpression,
     shimast.KindClassExpression,

@@ -44,7 +44,7 @@ func unicornIsEmptyCollectionSource(node *shimast.Node) bool {
   case shimast.KindNullKeyword:
     return true
   case shimast.KindIdentifier:
-    return identifierText(node) == "undefined"
+    return readsUndefined(node)
   case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
     return stringLiteralText(node) == ""
   case shimast.KindArrayLiteralExpression:

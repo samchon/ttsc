@@ -933,8 +933,7 @@ func solidShowsConditionally(node *shimast.Node) bool {
     case shimast.KindJsxElement, shimast.KindJsxSelfClosingElement, shimast.KindJsxFragment:
       return true
     }
-    name := identifierText(arm)
-    return name != "" && name != "undefined"
+    return identifierText(arm) != "" && !readsUndefined(arm)
   }
   switch node.Kind {
   case shimast.KindConditionalExpression:

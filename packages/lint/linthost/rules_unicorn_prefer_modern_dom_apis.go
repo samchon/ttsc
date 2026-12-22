@@ -42,7 +42,7 @@ func (unicornPreferModernDomApis) Check(ctx *Context, node *shimast.Node) {
     return
   }
   if reference := stripParens(arguments[1]); method == "insertBefore" &&
-    (reference.Kind == shimast.KindNullKeyword || identifierText(reference) == "undefined") {
+    (reference.Kind == shimast.KindNullKeyword || readsUndefined(reference)) {
     return
   }
   ctx.Report(node, "Prefer "+modern+" over `"+method+"`.")

@@ -512,7 +512,7 @@ func collectBoundaryDependenciesWithSyntax(node *shimast.Node, extended bool) []
       switch {
       case call.Expression.Kind == shimast.KindImportKeyword:
         appendDependency(argument, stringLiteralText(argument), "value", "ImportCall", nil)
-      case identifierText(call.Expression) == "require":
+      case readsRequire(call.Expression):
         appendDependency(argument, stringLiteralText(argument), "value", "RequireCall", nil)
       }
     case shimast.KindImportType:

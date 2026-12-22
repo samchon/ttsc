@@ -579,13 +579,7 @@ func functionReturnsOnlyVoid(node *shimast.Node) bool {
 }
 
 func isUndefinedLike(node *shimast.Node) bool {
-  if node == nil {
-    return true
-  }
-  if identifierText(node) == "undefined" {
-    return true
-  }
-  return node.Kind == shimast.KindVoidExpression
+  return node == nil || readsUndefined(node) || node.Kind == shimast.KindVoidExpression
 }
 
 func runPreferQueryOptions(ctx *Context, root *shimast.Node) {

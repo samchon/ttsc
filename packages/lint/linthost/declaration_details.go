@@ -183,9 +183,5 @@ func hidesBody(node *shimast.Node) bool {
 }
 
 func requiresModule(initializer *shimast.Node) bool {
-  if initializer.Kind != shimast.KindCallExpression {
-    return false
-  }
-  callee := initializer.Expression()
-  return callee != nil && callee.Kind == shimast.KindIdentifier && callee.Text() == "require"
+  return initializer.Kind == shimast.KindCallExpression && readsRequire(initializer.Expression())
 }

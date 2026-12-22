@@ -326,7 +326,7 @@ func refNullCheck(access *shimast.Node) *shimast.Node {
   if other == operand {
     other = binary.Right
   }
-  if !isEqualityOperator(binary.OperatorToken.Kind) || !isNullLiteral(other) && identifierText(stripParens(other)) != "undefined" {
+  if !isEqualityOperator(binary.OperatorToken.Kind) || !isNullLiteral(other) && !readsUndefined(other) {
     return nil
   }
   condition, statement := outsideWrappers(comparison)

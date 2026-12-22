@@ -1165,7 +1165,7 @@ func unicornPreventAbbreviationsStaticRequireModule(node *shimast.Node) (string,
     return "", false
   }
   call := node.AsCallExpression()
-  if call == nil || call.QuestionDotToken != nil || callCalleeName(call) != "require" ||
+  if call == nil || call.QuestionDotToken != nil || !readsRequire(call.Expression) ||
     call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
     return "", false
   }

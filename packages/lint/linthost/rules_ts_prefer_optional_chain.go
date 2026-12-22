@@ -71,8 +71,7 @@ func preferOptionalChainGuard(left *shimast.Node) *shimast.Node {
 }
 
 func preferOptionalChainIsNullish(node *shimast.Node) bool {
-  node = stripParens(node)
-  return node.Kind == shimast.KindNullKeyword || identifierText(node) == "undefined"
+  return isNullLiteral(node) || readsUndefined(node)
 }
 
 // preferOptionalChainReads reports whether the chain at node reads a member of

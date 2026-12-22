@@ -201,7 +201,7 @@ func unicornNoUnnecessaryPolyfillsSpecifier(node *shimast.Node) *shimast.Node {
     }
     // isStaticRequire: a plain, non-optional `require` call with exactly one
     // string-literal argument.
-    if identifierText(call.Expression) != "require" || call.QuestionDotToken != nil {
+    if !readsRequire(call.Expression) || call.QuestionDotToken != nil {
       return nil
     }
     if len(call.Arguments.Nodes) != 1 {

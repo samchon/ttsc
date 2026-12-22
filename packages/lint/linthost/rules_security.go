@@ -341,7 +341,7 @@ func (securityDetectNonLiteralRequire) Visits() []shimast.Kind {
 }
 func (securityDetectNonLiteralRequire) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || callCalleeName(call) != "require" || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+  if call == nil || !readsRequire(call.Expression) || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
     return
   }
   if !isSecurityStaticExpression(ctx, call.Arguments.Nodes[0]) {
@@ -610,7 +610,7 @@ func propertyAccessParts(node *shimast.Node) (*shimast.Node, string, bool) {
 }
 
 func requireCallModule(call *shimast.CallExpression) (string, bool) {
-  if call == nil || callCalleeName(call) != "require" || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+  if call == nil || !readsRequire(call.Expression) || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
     return "", false
   }
   module := stringLiteralText(call.Arguments.Nodes[0])

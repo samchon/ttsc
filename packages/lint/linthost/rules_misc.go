@@ -55,7 +55,7 @@ func (radix) Check(ctx *Context, node *shimast.Node) {
     shimast.KindUndefinedKeyword:
     ctx.Report(radixArg, "Invalid radix parameter.")
   case shimast.KindIdentifier:
-    if identifierText(radixArg) == "undefined" {
+    if readsUndefined(radixArg) {
       ctx.Report(radixArg, "Invalid radix parameter.")
     }
   }

@@ -128,7 +128,7 @@ func jsxAttrValueIsAbsent(node *shimast.Node) bool {
     return false
   }
   expression := unwrapReferenceExpression(node.AsJsxExpression().Expression)
-  return expression == nil || expression.Kind == shimast.KindNullKeyword || identifierText(expression) == "undefined"
+  return expression == nil || expression.Kind == shimast.KindNullKeyword || readsUndefined(expression)
 }
 
 func jsxAttrName(node *shimast.Node) string {
@@ -368,7 +368,7 @@ func jsxExpressionMayRender(container *shimast.Node) bool {
   case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
     return strings.TrimSpace(stringLiteralText(expression)) != ""
   }
-  return identifierText(expression) != "undefined"
+  return !readsUndefined(expression)
 }
 
 // jsxMayHaveDescendantControl reports whether the children hold a control a
@@ -1323,7 +1323,7 @@ func jsxA11yHtmlLangIsStaticallyFalsy(attr jsxAttr) bool {
     number, err := strconv.ParseFloat(value, 64)
     return err == nil && number == 0
   default:
-    return identifierText(expression.Expression) == "undefined"
+    return readsUndefined(expression.Expression)
   }
 }
 
@@ -1448,7 +1448,7 @@ func jsxA11yLangIsInvalid(attr jsxAttr) bool {
     case shimast.KindTrueKeyword, shimast.KindFalseKeyword, shimast.KindNumericLiteral:
       return true
     default:
-      return identifierText(expression.Expression) == "undefined"
+      return readsUndefined(expression.Expression)
     }
   default:
     return false

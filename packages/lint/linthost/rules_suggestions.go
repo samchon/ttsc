@@ -972,7 +972,7 @@ type noUndefined struct{}
 func (noUndefined) Name() string           { return "no-undefined" }
 func (noUndefined) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindIdentifier} }
 func (noUndefined) Check(ctx *Context, node *shimast.Node) {
-  if identifierText(node) != "undefined" {
+  if !readsUndefined(node) {
     return
   }
   parent := node.Parent
@@ -1389,7 +1389,7 @@ func isPlainCallThis(function, thisArgument *shimast.Node) bool {
     return isSameReference(member.object, thisArgument)
   }
   thisArgument = stripParens(thisArgument)
-  return isNullLiteral(thisArgument) || identifierText(thisArgument) == "undefined" ||
+  return isNullLiteral(thisArgument) || readsUndefined(thisArgument) ||
     thisArgument != nil && thisArgument.Kind == shimast.KindVoidExpression
 }
 

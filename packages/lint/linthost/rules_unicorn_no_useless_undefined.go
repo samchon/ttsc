@@ -38,7 +38,7 @@ func (unicornNoUselessUndefined) Check(ctx *Context, node *shimast.Node) {
   if expr == nil {
     return
   }
-  if expr.Kind == shimast.KindUndefinedKeyword || identifierText(expr) == "undefined" {
+  if expr.Kind == shimast.KindUndefinedKeyword || readsUndefined(expr) {
     ctx.Report(node, "Don't `return undefined;` — `return undefined;` and bare `return;` have the same effect.")
     return
   }

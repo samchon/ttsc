@@ -154,7 +154,7 @@ func isInferrablePair(ctx *Context, typeNode, init *shimast.Node) bool {
     literal := typeNode.AsLiteralTypeNode().Literal
     return literal != nil && literal.Kind == shimast.KindNullKeyword && init.Kind == shimast.KindNullKeyword
   case shimast.KindUndefinedKeyword:
-    return identifierText(init) == "undefined" || init.Kind == shimast.KindVoidExpression
+    return readsUndefined(init) || init.Kind == shimast.KindVoidExpression
   }
   return false
 }
@@ -510,8 +510,7 @@ func (noRequireImports) Check(ctx *Context, node *shimast.Node) {
   case shimast.KindCallExpression:
     // A `require` the file makes itself, as by `createRequire`, is no import
     // that `import` could replace.
-    callee := stripParens(node.Expression())
-    if identifierText(callee) != "require" || !namesGlobal(ctx, callee) {
+    if !readsBareGlobal(ctx, node.Expression(), "require") {
       return
     }
     ctx.Report(node, "A `require()` style import is forbidden.")

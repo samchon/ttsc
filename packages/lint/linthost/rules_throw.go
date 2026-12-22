@@ -28,7 +28,7 @@ func couldBeError(node *shimast.Node) bool {
   }
   switch node.Kind {
   case shimast.KindIdentifier:
-    return identifierText(node) != "undefined"
+    return !readsUndefined(node)
   case shimast.KindTemplateExpression,
     shimast.KindObjectLiteralExpression,
     shimast.KindArrayLiteralExpression,

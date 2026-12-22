@@ -30,7 +30,7 @@ func (unicornPreferModule) Visits() []shimast.Kind {
 func (unicornPreferModule) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindCallExpression:
-    if callee := node.Expression(); identifierText(callee) != "require" || !namesGlobal(ctx, callee) {
+    if !readsBareGlobal(ctx, node.Expression(), "require") {
       return
     }
   case shimast.KindIdentifier:
