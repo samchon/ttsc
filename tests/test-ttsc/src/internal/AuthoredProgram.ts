@@ -66,7 +66,6 @@ export namespace AuthoredProgram {
 
   const PRELOADS = [
     "../../../../config/register-unit-loader.mjs",
-    "../../../utils/src/internal/installUnitProcessGuard.ts",
     "./runtime-program-preload.ts",
   ].map((file) => path.resolve(fileURLToPath(new URL(file, import.meta.url))));
 }
