@@ -1952,9 +1952,9 @@ export namespace BuildExecution {
    * The caller supplies the original effective option before internally added
    * reporting flags. Status, diagnostics and other producer facts are
    * preserved. The supported tsgo producer reports absolute emitted paths. When
-   * listing is hidden, remaining stdout uses LF separators and loses trailing
-   * newlines; this transformation does not preserve every original output
-   * byte.
+   * listing is hidden, each of its lines leaves with its own line ending and
+   * every other byte stays, so a diagnostic keeps the newline that separates it
+   * from the next output (samchon/ttsc#2349).
    *
    * @evidence contracts/common.md#principled-implementation TSFILE lines establish reported emitted files, while the original effective boolean alone owns their user-visible display; internal reporting does not enable the user's option.
    * @evidence contracts/common.md#clear-and-simple-design One pure operation separates metadata collection from display and is shared by the actual direct compiler build path.
@@ -2563,7 +2563,7 @@ export namespace BuildExecution {
 
   /**
    * Extract `TSFILE: <path>` lines from tsgo stdout in a single pass and
-   * optionally collect the remaining lines without `TSFILE:` markers.
+   * optionally collect the remaining lines, each with its own line ending.
    */
   function splitEmittedFileListing(
     stdout: string,
@@ -2571,7 +2571,7 @@ export namespace BuildExecution {
   ): { emittedFiles: string[]; stripped: string } {
     const emittedFiles: string[] = [];
     const remaining: string[] | undefined = strip ? [] : undefined;
-    for (const line of stdout.split(/\r?\n/)) {
+    for (const line of stdout.split(/(?<=\n)/)) {
       if (line.startsWith("TSFILE:")) {
         const file = line.slice(7).trim();
         if (file.length !== 0) emittedFiles.push(path.resolve(file));
@@ -2581,10 +2581,7 @@ export namespace BuildExecution {
     }
     return {
       emittedFiles,
-      stripped:
-        remaining === undefined
-          ? stdout
-          : remaining.join("\n").replace(/\n+$/, ""),
+      stripped: remaining === undefined ? stdout : remaining.join(""),
     };
   }
 }
