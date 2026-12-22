@@ -50,6 +50,13 @@ type corruptedFormat struct {
   rules  []string
 }
 
+// What the edits of a refused file did. The first difference follows
+// changedContent.
+const (
+  brokenSyntax   = "gave it a syntax error"
+  changedContent = "changed what it says: "
+)
+
 // report returns the line that a command and the editor print.
 func (c corruptedFormat) report() string {
   return fmt.Sprintf("@ttsc/lint: formatting %s with [%s] %s; the file was left as it was\n",
@@ -334,7 +341,7 @@ func (f fileFormatter) format(file *shimast.SourceFile) formattedSource {
     return result
   }
   if change := syntaxChange(file, last, applied); change != "" {
-    return result.refused("changed what it says: "+change, applied)
+    return result.refused(changedContent+change, applied)
   }
   return result
 }
@@ -369,7 +376,7 @@ func (f fileFormatter) settle(file *shimast.SourceFile, applied map[string]struc
     current = shimparser.ParseSourceFile(file.ParseOptions(), next, file.ScriptKind)
     result.parsed++
     if len(current.Diagnostics()) > 0 {
-      return result.refused("gave it a syntax error", rules), file
+      return result.refused(brokenSyntax, rules), file
     }
     maps.Copy(applied, rules)
     last := sortedKeys(rules)

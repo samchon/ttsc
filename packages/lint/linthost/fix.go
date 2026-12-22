@@ -38,7 +38,7 @@ const maxFixPasses = 10
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The pass cap detects a nonconverging fixer and reports failure instead of hiding repeated edits with retries or expected-source substitutions.
 // @evidence contracts/common.md#meaningful-documentation Native prose distinguishes applying fixes, remaining diagnostics and no JavaScript emission; cascade comments explain ownership and the convergence cap.
 // @evidence contracts/portability.md#os-neutral-implementation RunFix resolves native cwd/config/source paths through shared flag and compiler-host helpers. The cascade resolves writable finding paths with filepath, orders them deterministically and writes each source in the encoding and byte order mark its bytes on disk have, unless those bytes no longer hold the text the findings were made from. Per-finding selection atomicity is not a transactional file-write guarantee; no shell text or OS-name case assumption represents these paths.
-// @evidence contracts/performance.md#efficient-algorithms Flags/config are loaded once, then at most ten lint/edit passes run. A pass that writes files updates that one Program from those files and reparses only the files whose text changed. A path that is not a source file reloads the Program. Final compiler and lint diagnostics follow. Work includes each pass's source/checker/rule visits, grouped edit selection, sorted file paths, transformed and written bytes, and any reload. The pass cap bounds iterations rather than project/byte work or evaluator time; no fixed total command cost is claimed.
+// @evidence contracts/performance.md#efficient-algorithms Flags/config are loaded once, then at most ten lint/edit passes run. A pass that writes files updates that one Program from those files and reparses only the files whose text changed. A path that is not a source file reloads the Program. The text that format rules give a file is parsed once more to compare it with its source. Final compiler and lint diagnostics follow. Work includes each pass's source/checker/rule visits, grouped edit selection, sorted file paths, transformed and written bytes, and any reload. The pass cap bounds iterations rather than project/byte work or evaluator time; no fixed total command cost is claimed.
 // @evidence contracts/performance.md#reuse-equivalent-work The invocation reuses its resolved policy and Engine across cascade passes. Unwritten files keep their AST findings. Type findings stand for files the edit's dependency graph does not reach. Rules that declare no cache scope run again. A converged pass's findings are kept instead of repeating that walk. Config evaluation retains its own dependency-validated reuse policy. Effectful source writes and diagnostics are not shared across invocations merely because flags or edit values match.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Reload closes the old standalone checker before acquiring a new Program, and the final deferred close drops the current checker on every later return. Program, findings and per-file edit/output buffers become reclaimable when otherwise unreferenced; policy/Engine live for the command and global registries/config caches retain separate state. There is no total source/output byte bound, caller deadline or rollback of earlier successful file writes on later failure.
 func RunFix(args []string) int {
@@ -99,8 +99,13 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
   // format-class rules. The dual `ttsc format` subcommand exists for
   // the format-only path; fix is the "run everything" entry point so
   // users don't have to chain two invocations. The engine emits both
-  // kinds of findings in one pass — no filtering needed here.
+  // kinds of findings in one pass, and fixesOfPass orders them.
+  workers := lintWorkers()
+  if opts.singleThreaded {
+    workers = 1
+  }
   cascadeConverged := false
+  var refused []corruptedFormat
   var finalFindings []*Finding
   for pass := 0; pass < maxFixPasses; pass++ {
     engine.resetUnknownDirectives()
@@ -112,10 +117,9 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
     state.finishLintCycle(prog)
     // A file with a syntax error keeps its text: its tree is a guess, and the
     // error is reported below beside its findings.
-    fixed, moved, err := applyFindingFixesTracked(
-      opts.cwd,
-      parsedFormatFindings(prog.projectWritableFindings(findings)),
-    )
+    var fixes []*Finding
+    fixes, refused = fixesOfPass(parsedFormatFindings(prog.projectWritableFindings(findings)), workers)
+    fixed, moved, err := applyFindingFixesTracked(opts.cwd, fixes)
     if err != nil {
       fmt.Fprintln(stderr, err)
       return 3
@@ -148,6 +152,10 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
       "@ttsc/lint: fix cascade did not converge after %d passes; remaining diagnostics are reported below\n",
       maxFixPasses)
   }
+  for _, file := range refused {
+    file.path = absoluteProjectPath(opts.cwd, file.path)
+    fmt.Fprint(stderr, file.report())
+  }
 
   var astDiags []*shimast.Diagnostic
   var lintDiags []*shimdw.LintDiagnostic
@@ -175,10 +183,11 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
   if errCount > 0 {
     return 2
   }
-  if !cascadeConverged {
+  if !cascadeConverged || len(refused) > 0 {
     // Diagnostics may all be warnings (or empty) yet the cascade did
-    // not settle — surface the failure as exit 2 so the warning above
-    // is not lost in a shell `&& echo ok` pipeline.
+    // not settle or a file was left as it was — surface the failure as
+    // exit 2 so the warning above is not lost in a shell `&& echo ok`
+    // pipeline.
     return 2
   }
   if opts.verbose && totalFixes > 0 {
