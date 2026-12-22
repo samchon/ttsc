@@ -451,10 +451,15 @@ func noMisusedPromisesCheckArguments(ctx *Context, node, predicateArgument *shim
   if expression == nil || len(arguments) == 0 || noMisusedPromisesIsPromiseFinally(ctx.Checker, node, expression) {
     return
   }
-  calleeType := ctx.Checker.GetApparentType(ctx.Checker.GetTypeAtLocation(expression))
+  var calleeParts []*shimchecker.Type
   for index, argument := range arguments {
-    if argument == predicateArgument {
+    // The type of the argument is known, while the parameters of every
+    // overload are not, so an argument that is no such function ends here.
+    if argument == predicateArgument || !noMisusedPromisesReturnsThenable(ctx.Checker, argument) {
       continue
+    }
+    if calleeParts == nil {
+      calleeParts = promiseUnionParts(ctx.Checker.GetApparentType(ctx.Checker.GetTypeAtLocation(expression)))
     }
     acceptsThenable := false
     acceptsVoid := false
@@ -468,7 +473,7 @@ func noMisusedPromisesCheckArguments(ctx *Context, node, predicateArgument *shim
         acceptsVoid = true
       }
     }
-    for _, part := range promiseUnionParts(calleeType) {
+    for _, part := range calleeParts {
       for _, signature := range ctx.Checker.GetSignaturesOfType(part, signatureKind) {
         classify(noMisusedPromisesParameterTypeAt(ctx.Checker, expression, signature, index))
       }
@@ -481,7 +486,7 @@ func noMisusedPromisesCheckArguments(ctx *Context, node, predicateArgument *shim
     if !acceptsThenable && !acceptsVoid {
       classify(ctx.Checker.GetContextualTypeForArgumentAtIndex(node, index))
     }
-    if acceptsVoid && !acceptsThenable && noMisusedPromisesReturnsThenable(ctx.Checker, argument) {
+    if acceptsVoid && !acceptsThenable {
       ctx.Report(argument, "Promise returned in a function argument where a void return was expected.")
     }
   }
@@ -674,24 +679,23 @@ func noMisusedPromisesCheckProperty(ctx *Context, node *shimast.Node) {
     }
     value = node
   }
-  if value == nil {
+  if value == nil || !noMisusedPromisesReturnsThenable(ctx.Checker, value) {
     return
   }
   targetType := ctx.Checker.GetContextualTypeForObjectLiteralElement(node, 0)
-  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, value, targetType) &&
-    noMisusedPromisesReturnsThenable(ctx.Checker, value) {
+  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, value, targetType) {
     ctx.Report(value, "Promise-returning function provided to a property where a void return was expected.")
   }
 }
 
 func noMisusedPromisesCheckReturn(ctx *Context, node *shimast.Node) {
   statement := node.AsReturnStatement()
-  if statement == nil || statement.Expression == nil {
+  if statement == nil || statement.Expression == nil ||
+    !noMisusedPromisesReturnsThenable(ctx.Checker, statement.Expression) {
     return
   }
   targetType := ctx.Checker.GetContextualType(statement.Expression, 0)
-  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, statement.Expression, targetType) &&
-    noMisusedPromisesReturnsThenable(ctx.Checker, statement.Expression) {
+  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, statement.Expression, targetType) {
     ctx.Report(statement.Expression, "Promise-returning function returned where a void return was expected.")
   }
 }
@@ -702,12 +706,12 @@ func noMisusedPromisesCheckAttribute(ctx *Context, node *shimast.Node) {
     return
   }
   container := attribute.Initializer.AsJsxExpression()
-  if container == nil || container.Expression == nil {
+  if container == nil || container.Expression == nil ||
+    !noMisusedPromisesReturnsThenable(ctx.Checker, container.Expression) {
     return
   }
   targetType := ctx.Checker.GetContextualTypeForJsxAttribute(node)
-  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, container.Expression, targetType) &&
-    noMisusedPromisesReturnsThenable(ctx.Checker, container.Expression) {
+  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, container.Expression, targetType) {
     ctx.Report(container.Expression, "Promise-returning function provided to an attribute where a void return was expected.")
   }
 }
