@@ -32,6 +32,11 @@ func TestFormatArrowParensFollowsThePreference(t *testing.T) {
 
     {name: "avoid wrapped", options: avoid, src: "const a = (x) => x;\n", want: "const a = x => x;\n"},
     {name: "avoid async", options: avoid, src: "const i = async (x) => x;\n", want: "const i = async x => x;\n"},
+    {
+      name: "avoid behind a touching keyword", options: avoid,
+      src:  "const i = async(x) => x;\nfunction f() {\n  return(x) => x;\n}\nfunction* g() {\n  yield(x) => x;\n}\nexport default(x) => x;\n",
+      want: "const i = async x => x;\nfunction f() {\n  return x => x;\n}\nfunction* g() {\n  yield x => x;\n}\nexport default x => x;\n",
+    },
     {name: "avoid with a comma", options: avoid, src: "const a = (x,) => x;\n", want: "const a = x => x;\n"},
     {name: "avoid async with a comma", options: avoid, src: "const a = async (x,) => x;\n", want: "const a = async x => x;\n"},
     {name: "avoid over lines", options: avoid, src: "const a = (\n  x,\n) => x;\n", want: "const a = x => x;\n"},

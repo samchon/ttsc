@@ -51,6 +51,13 @@ func (formatOrphanSemi) Check(ctx *Context, node *shimast.Node) {
   if opts.Semi == nil || *opts.Semi {
     return
   }
+  // The empty body of a loop, an `if` or a label guards nothing.
+  switch node.Parent.Kind {
+  case shimast.KindSourceFile, shimast.KindBlock, shimast.KindModuleBlock,
+    shimast.KindCaseClause, shimast.KindDefaultClause:
+  default:
+    return
+  }
 
   src := ctx.File.Text()
   semiPos := shimscanner.SkipTrivia(src, node.Pos())

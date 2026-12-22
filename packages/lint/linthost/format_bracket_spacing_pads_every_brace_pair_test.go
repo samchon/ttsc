@@ -30,6 +30,12 @@ func TestFormatBracketSpacingPadsEveryBracePair(t *testing.T) {
       src:     "import data from \"data\" with {type: \"json\"};\n",
       want:    "import data from \"data\" with { type: \"json\" };\n",
     },
+    {
+      name:    "import attributes behind a commented brace",
+      options: off,
+      src:     "import data from \"data\" with /* { a } */ { type: \"json\" };\n",
+      want:    "import data from \"data\" with /* { a } */ {type: \"json\"};\n",
+    },
     {name: "mapped type", options: on, src: "type M<T> = {[K in keyof T]: T[K]};\n", want: "type M<T> = { [K in keyof T]: T[K] };\n"},
     {
       name:    "type literal",

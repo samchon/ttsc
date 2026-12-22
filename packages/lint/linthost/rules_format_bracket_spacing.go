@@ -69,13 +69,14 @@ func (formatBracketSpacing) Check(ctx *Context, node *shimast.Node) {
     return
   }
   // ImportAttributes begins at `with` or `assert`, not at its opening brace.
-  // Every other supported kind begins with `{`. Restrict the fallback search
-  // to that syntax node so a brace in an earlier expression cannot be chosen.
+  // Every other supported kind begins with `{`. A comment may stand between the
+  // keyword and the brace.
   if src[start] != '{' {
-    for start < end && src[start] != '{' {
+    for start < end && isBraceContinuationIdentifierByte(src[start]) {
       start++
     }
-    if start >= end {
+    start = shimscanner.SkipTrivia(src, start)
+    if start >= end || src[start] != '{' {
       return
     }
   }

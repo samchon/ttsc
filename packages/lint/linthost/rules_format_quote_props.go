@@ -122,7 +122,12 @@ func (formatQuoteProps) Check(ctx *Context, node *shimast.Node) {
     }
   } else {
     for _, key := range removable {
-      edits = append(edits, TextEdit{Pos: key.start, End: key.end, Text: key.ident})
+      text := key.ident
+      if isBraceContinuationIdentifierByte(src[key.start-1]) {
+        // A modifier touches the quote (`static"a"() {}`).
+        text = " " + text
+      }
+      edits = append(edits, TextEdit{Pos: key.start, End: key.end, Text: text})
     }
   }
   if len(edits) == 0 {

@@ -107,12 +107,17 @@ func (formatArrowParens) Check(ctx *Context, node *shimast.Node) {
     if !wrapped {
       return // already bare
     }
-    // Replace `( … name … )` with just the name.
+    // Replace `( … name … )` with just the name, apart from a keyword that
+    // touches the parenthesis (`async(x) => x`).
+    name := src[nameStart:nameEnd]
+    if openParen > 0 && isBraceContinuationIdentifierByte(src[openParen-1]) {
+      name = " " + name
+    }
     ctx.ReportRangeFix(
       openParen,
       closeParen+1,
       "Single-parameter arrow should omit parentheses.",
-      TextEdit{Pos: openParen, End: closeParen + 1, Text: src[nameStart:nameEnd]},
+      TextEdit{Pos: openParen, End: closeParen + 1, Text: name},
     )
   default: // always
     if wrapped {

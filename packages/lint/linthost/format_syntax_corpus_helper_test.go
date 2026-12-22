@@ -80,6 +80,8 @@ a = b => c
 a = (b) => ({ c })
 a = async b => await b
 a = async (b, { c }, [d], ...e) => { await b }
+a = async (b) => b, function* () { yield (b) => b; return (b) => b }
+a = { get 'b'() { return 1 }, async 'c'() {}, set "d"(e) {} }
 a = <T>(b: T): b is T => !!b
 a = function () {}, function named() {}, async function () {}, function* () { yield; yield a; yield* b }, async function* () {}
 a = class {}, class Named extends (b) {}
@@ -320,10 +322,6 @@ func syntaxUnits(file *shimast.SourceFile) []syntaxUnit {
   file.AsNode().ForEachChild(collect)
   slices.SortStableFunc(literals, func(a, b syntaxUnit) int { return a.start - b.start })
 
-  word := func(c byte) bool {
-    return c >= 0x80 || c == '_' || c == '$' || c == '#' || c == '\\' ||
-      '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
-  }
   var units []syntaxUnit
   for i := 0; i < len(text); {
     // A node that JSDoc declares lies inside a comment already passed.
@@ -348,8 +346,8 @@ func syntaxUnits(file *shimast.SourceFile) []syntaxUnit {
       }
     case strings.HasPrefix(rest, "/*"):
       comment, end = true, i+strings.Index(rest, "*/")+2
-    case word(text[i]):
-      for end < len(text) && word(text[end]) {
+    case isSyntaxWord(text[i]):
+      for end < len(text) && isSyntaxWord(text[end]) {
         end++
       }
     }
@@ -366,6 +364,12 @@ func syntaxUnits(file *shimast.SourceFile) []syntaxUnit {
     i = end
   }
   return units
+}
+
+// isSyntaxWord reports whether c belongs to a name, a keyword or a number.
+func isSyntaxWord(c byte) bool {
+  return c >= 0x80 || c == '_' || c == '$' || c == '#' || c == '\\' ||
+    '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
 }
 
 // syntaxTree lists the depth and kind of every node. Grouping parentheses and

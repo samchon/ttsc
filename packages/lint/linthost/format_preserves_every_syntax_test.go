@@ -14,7 +14,8 @@ import (
 //
 //  1. Require the corpus to hold every kind of node the parser makes.
 //  2. Take each source and each of its statements alone, and vary them: without
-//     indentation, with CRLF, and with a comment in every gap or on every line.
+//     indentation, with CRLF, with words that touch the punctuation, and with a
+//     comment in every gap or on every line.
 //  3. Format each one under option sets that oppose each other, at widths from
 //     one column to two hundred.
 //  4. Require the same text units and the same tree, and a second format that
@@ -85,8 +86,8 @@ func TestFormatPreservesEverySyntax(t *testing.T) {
 }
 
 // syntaxVariants returns text with other layouts and other comments, each valid
-// syntax with the same tokens. JSX text would take in the comments, so a TSX
-// source gets none.
+// syntax with the same tokens. JSX text would take in the comments and lose its
+// spaces, so a TSX source only gets other line starts and ends.
 func syntaxVariants(t *testing.T, ext, text string) []string {
   t.Helper()
   lines := strings.Split(text, "\n")
@@ -97,22 +98,26 @@ func syntaxVariants(t *testing.T, ext, text string) []string {
   if ext == ".tsx" {
     return variants
   }
-  var gaps, ends strings.Builder
+  var gaps, ends, tight strings.Builder
   last := 0
   for i, unit := range syntaxUnits(parseSourceText(t, "/project/main"+ext, text)) {
     space := text[last:unit.start]
-    gap, end := space, space
+    gap, end, touch := space, space, space
     if last > 0 && space != "" {
       gap = fmt.Sprintf("%s/* gap %d */ ", space, i)
       if strings.Contains(space, "\n") {
         end = fmt.Sprintf(" // end %d%s", i, space)
+      } else if isSyntaxWord(text[last-1]) != isSyntaxWord(text[unit.start]) {
+        // Two words need the space, and two operators could become another one.
+        touch = ""
       }
     }
     gaps.WriteString(gap + text[unit.start:unit.end])
     ends.WriteString(end + text[unit.start:unit.end])
+    tight.WriteString(touch + text[unit.start:unit.end])
     last = unit.end
   }
-  return append(variants, gaps.String()+text[last:], ends.String()+text[last:])
+  return append(variants, gaps.String()+text[last:], ends.String()+text[last:], tight.String()+text[last:])
 }
 
 // requireEveryNodeKind fails for each kind of node that no source of the corpus
