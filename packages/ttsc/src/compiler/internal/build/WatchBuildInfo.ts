@@ -4,8 +4,8 @@ import path from "node:path";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 
 /**
- * One watch session's private upstream build-info files, in a directory it
- * allocates under the OS temporary root on first use.
+ * One watch session's private upstream build-info files and transform plans, in
+ * a directory it allocates under the OS temporary root on first use.
  *
  * Every watch process owns its own, so several watches over the same sources
  * never share compiler state, and the project and its cache stay untouched
@@ -29,13 +29,13 @@ export class WatchBuildInfo {
   private owned: { directory: string; ownership: fs.Stats } | undefined;
 
   /**
-   * The path of one build-info file, or undefined without a private directory.
+   * The path of one file, or undefined without a private directory.
    *
    * @param projectRoot The project the directory must lie outside of.
    * @param additionalProjectRoots Further roots it must lie outside of.
    * @evidence contracts/common.md#principled-implementation The first call allocates outside every given root, and later ones name the same directory.
-   * @evidence contracts/common.md#clear-and-simple-design One call answers the path for both files.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The file itself is left for the compiler to write.
+   * @evidence contracts/common.md#clear-and-simple-design One call answers the path for every file.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The file itself is left for its owner to write.
    * @evidence contracts/common.md#meaningful-documentation The summary states when no path is returned.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The class's temporary directory owner selects the place.
    * @evidenceExclude contracts/performance.md#efficient-algorithms One allocation, then one join.
@@ -116,10 +116,11 @@ export class WatchBuildInfo {
 
 export namespace WatchBuildInfo {
   /**
-   * The state of an analysis check and that of an emit, which never mix.
+   * The state of an analysis check, that of an emit, which never mix, and the
+   * plan a resident transform host reads for each emit, one for each chain.
    *
    * @evidence contracts/common.md#principled-implementation Upstream options differ between a check and an emit, so each has its own file.
-   * @evidence contracts/common.md#clear-and-simple-design Two literals name every file of the directory.
+   * @evidence contracts/common.md#clear-and-simple-design Two literals and one pattern name every file of the directory.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No other name is accepted.
    * @evidence contracts/common.md#meaningful-documentation The summary states what each name is for.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The type executes nothing.
@@ -127,5 +128,8 @@ export namespace WatchBuildInfo {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The type executes nothing.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The type holds nothing.
    */
-  export type Name = "check.tsbuildinfo" | "emit.tsbuildinfo";
+  export type Name =
+    | "check.tsbuildinfo"
+    | "emit.tsbuildinfo"
+    | `plan-${string}.json`;
 }

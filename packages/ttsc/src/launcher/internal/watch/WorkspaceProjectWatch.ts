@@ -580,7 +580,10 @@ export class WorkspaceProjectWatch {
               captured.watchInputs = inputs;
             }) as TtscPluginSourceInputsHandler,
             onWorkspaceInputs: (inputs) => {
-              captured.workspaceInputs = inputs;
+              captured.workspaceInputs = {
+                ...captured.workspaceInputs,
+                ...inputs,
+              };
             },
           }
         : this.publication(watched, topology);

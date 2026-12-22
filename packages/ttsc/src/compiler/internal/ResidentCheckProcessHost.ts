@@ -475,6 +475,9 @@ function parseResidentCheckResult(
   } catch {
     return undefined;
   }
+  // What the linked plugins read for this request (#2429).
+  const inputs = parseHostInputs(value.hostInputs, value.hostInputHashes);
+  if (inputs === undefined) return undefined;
   // A complete Program report needs no independent recovery check (#1869).
   const reported =
     value.typeScriptDiagnosticsReported === true
@@ -489,6 +492,7 @@ function parseResidentCheckResult(
       : {}),
     ...(programFiles === undefined ? {} : { programFiles }),
     ...workspace,
+    ...inputs,
     ...reported,
     status: value.status,
     stderr: value.stderr,
@@ -499,6 +503,37 @@ function parseResidentCheckResult(
       programUpdates: telemetry.programUpdates,
       reused: telemetry.reused,
     },
+  };
+}
+
+/**
+ * The files a host's plugins read with what each held, nothing from a host that
+ * reports none, or undefined for a malformed report.
+ */
+function parseHostInputs(
+  files: unknown,
+  hashes: unknown,
+):
+  | {
+      hostInputs?: string[];
+      hostInputHashes?: Record<string, string | null>;
+    }
+  | undefined {
+  if (files === undefined && hashes === undefined) return {};
+  if (
+    !Array.isArray(files) ||
+    !files.every((file) => typeof file === "string" && path.isAbsolute(file)) ||
+    (hashes !== undefined && !isRecord(hashes))
+  )
+    return undefined;
+  const hostInputHashes: Record<string, string | null> = {};
+  for (const [file, hash] of Object.entries(hashes ?? {})) {
+    if (hash !== null && typeof hash !== "string") return undefined;
+    hostInputHashes[path.resolve(file)] = hash;
+  }
+  return {
+    hostInputs: (files as string[]).map((file) => path.resolve(file)),
+    hostInputHashes,
   };
 }
 

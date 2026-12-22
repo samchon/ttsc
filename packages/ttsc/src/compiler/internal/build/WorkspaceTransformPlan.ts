@@ -1,11 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
+import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { RuntimeProjectOwnership } from "../../../launcher/internal/runtime/RuntimeProjectOwnership";
 import { realPath } from "../../../launcher/internal/runtime/realPath";
-import { HostInputObservationPhase } from "../../../plugin/internal/load/HostInputObservationPhase";
 import type { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
 import { CompilerTarget } from "../../../plugin/internal/source/CompilerTarget";
 import { touchPluginCacheEntryInUse } from "../../../plugin/internal/source/touchPluginCacheEntryInUse";
@@ -18,6 +17,7 @@ import type { BuildExecution } from "./BuildExecution";
 import type { RunBuildOptions } from "./RunBuildOptions";
 import type { WatchInputPublication } from "./WatchInputPublication";
 import { observeWorkspaceInput } from "./observeWorkspaceInput";
+import { recordHostInputs } from "./recordHostInputs";
 import { workspaceInputsChanged } from "./workspaceInputsChanged";
 
 /**
@@ -27,7 +27,8 @@ import { workspaceInputsChanged } from "./workspaceInputsChanged";
  * project's tsconfig governs compiler options and Program membership; each
  * sibling workspace package contributes only its file-scoped emit hooks on that
  * one Program. Unsupported owners (such as whole-Program or preamble hooks)
- * keep the entry chain.
+ * keep the entry chain. In a watch, one resident host serves the combined
+ * chain, and its last Program names the files of the next plan.
  *
  * @evidence contracts/common.md#principled-implementation Physical pnpm membership and the nearest config select each owner's plugin chain while the invoking project owns compiler options and Program membership. The driver validates hook kinds and source coverage before any write.
  * @evidence contracts/common.md#clear-and-simple-design One plan serves watch and one-shot emit. The loader resolves each project's plugins in its own context and links the union once.
@@ -35,8 +36,8 @@ import { workspaceInputsChanged } from "./workspaceInputsChanged";
  * @evidence contracts/common.md#meaningful-documentation The prose identifies discovery, admission and fallback.
  * @evidence contracts/portability.md#os-neutral-implementation Absolute native paths preserve the compiler spelling alongside physical package identity.
  * @evidence contracts/performance.md#efficient-algorithms One directory cache, owner map and registration map serve each invocation. An unrestricted root can reach the workspace root from a child package without listing candidates. At the workspace root, bounded discovery can rule out a compiler listing even with forwarded options.
- * @evidence contracts/performance.md#reuse-equivalent-work The check supplies membership when available and one registration can serve multiple owners with distinct entry options.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Classifications expire with the build. Persistent descriptor and binary reuse belongs to the source loader.
+ * @evidence contracts/performance.md#reuse-equivalent-work The check, or a watch's resident host, supplies membership when available, and one registration can serve multiple owners with distinct entry options.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Classifications expire with the build, and a watched execution's file list with that execution. Persistent descriptor and binary reuse belongs to the source loader.
  */
 export namespace WorkspaceTransformPlan {
   type Execution = ReturnType<typeof BuildExecution.resolveExecutionContext>;
@@ -90,6 +91,9 @@ export namespace WorkspaceTransformPlan {
   // rebuilt from this cycle's actual membership and current package links.
   const admissions = new WeakMap<Execution, Admission>();
 
+  // The files of the Program a watched execution's resident host last held.
+  const programs = new WeakMap<Execution, readonly string[]>();
+
   /**
    * Return undefined when the ordinary upstream emitter owns this build.
    *
@@ -100,7 +104,7 @@ export namespace WorkspaceTransformPlan {
    * @evidence contracts/portability.md#os-neutral-implementation Temporary paths are selected outside the project and removed on success and failure.
    * @evidence contracts/performance.md#efficient-algorithms Each participating owner loads once. Repeated source registrations are indexed by physical source.
    * @evidence contracts/performance.md#reuse-equivalent-work The existing utility binary serves all covered sources. Only new libraries require one combined link.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The plan file is deleted on exit. One validated admission per watched execution survives until its replacement or release.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources A one-shot build's plan file is deleted on exit, and a resident host's belongs to the watch that named it. One validated admission per watched execution survives until its replacement or release.
    */
   export function* emit(
     options: RunBuildOptions,
@@ -108,24 +112,50 @@ export namespace WorkspaceTransformPlan {
     compilers: readonly ITtscLoadedNativePlugin[],
     operations: Operations,
   ): WatchInputPublication.Sequence<TtscBuildResult | undefined> {
-    // The invoking project's own chain. A watch's resident host may answer it;
-    // a runtime build keeps the one run its proof belongs to.
+    const inputs: Record<string, string> | undefined =
+      options.onWorkspaceInputs === undefined ? undefined : {};
+    try {
+      return yield* select(options, execution, compilers, operations, inputs);
+    } finally {
+      if (inputs) options.onWorkspaceInputs!(inputs);
+    }
+  }
+
+  function* select(
+    options: RunBuildOptions,
+    execution: Execution,
+    compilers: readonly ITtscLoadedNativePlugin[],
+    operations: Operations,
+    inputs: Record<string, string> | undefined,
+  ): WatchInputPublication.Sequence<TtscBuildResult | undefined> {
+    // A watch's resident host may answer an emit; a runtime build keeps the one
+    // run its proof belongs to. A host that did not answer is not asked again.
+    let resident =
+      options.residentBuild !== undefined &&
+      options.forceEmitProvenance !== true &&
+      options.runtimeCacheDir === undefined;
+    function* ask(
+      selected: RunBuildOptions,
+      context: Execution,
+    ): WatchInputPublication.Sequence<TtscBuildResult | undefined> {
+      if (!resident) return undefined;
+      const answer: { result?: TtscBuildResult } = {};
+      yield options.residentBuild!(selected, context).then((result) => {
+        answer.result = result;
+      });
+      resident = answer.result !== undefined;
+      return answer.result;
+    }
+    // The invoking project's own chain.
     function* ordinary(): WatchInputPublication.Sequence<
       TtscBuildResult | undefined
     > {
       if (compilers.length === 0) return undefined;
-      if (
-        options.residentBuild !== undefined &&
-        options.forceEmitProvenance !== true &&
-        options.runtimeCacheDir === undefined
-      ) {
-        const resident: { result?: TtscBuildResult } = {};
-        yield options.residentBuild(options, execution).then((result) => {
-          resident.result = result;
-        });
-        if (resident.result !== undefined) return resident.result;
-      }
-      return operations.build(options, execution, compilers);
+      const result =
+        (yield* ask(options, execution)) ??
+        operations.build(options, execution, compilers);
+      if (inputs) recordHostInputs(inputs, result);
+      return result;
     }
     if (
       options.emit === false ||
@@ -142,8 +172,6 @@ export namespace WorkspaceTransformPlan {
     )
       return yield* ordinary();
 
-    const inputs: Record<string, string> | undefined =
-      options.onWorkspaceInputs === undefined ? undefined : {};
     const observe =
       inputs === undefined
         ? undefined
@@ -158,40 +186,71 @@ export namespace WorkspaceTransformPlan {
       execution.tsconfig,
       observe,
     );
-    try {
+    const reachable =
+      scope !== undefined &&
+      (operations.files !== undefined ||
+        canReachOwner(options, execution, scope));
+    // The resident host of a watch reads one plan file again for every emit and
+    // refuses to write a source the plan does not name. Its own last answer can
+    // therefore stand for a listing, which loads the Program a second time
+    // (samchon/ttsc#2427).
+    let plans = resident && options.residentPlanFile !== undefined;
+    let files = reachable
+      ? (operations.files ?? (plans ? programs.get(execution) : undefined))
+      : [];
+    let current = operations.files !== undefined || !reachable;
+    for (;;) {
+      if (files === undefined) {
+        files = operations.sources();
+        current = true;
+      }
       const owners = new Map<string, string[]>();
       const unowned: string[] = [];
-      if (
-        scope !== undefined &&
-        (operations.files !== undefined ||
-          canReachOwner(options, execution, scope))
-      )
-        for (const file of operations.files ?? operations.sources()) {
-          if (/\.d\.[cm]?ts$/i.test(file)) continue;
-          const real = realPath(file);
-          if (real !== file) observe?.([file], "realpath:" + real);
-          const owner = scope.owner(real);
-          if (owner === null) unowned.push(file);
-          else {
-            let sources = owners.get(owner);
-            if (sources === undefined) owners.set(owner, (sources = []));
-            sources.push(file);
-          }
+      for (const file of files) {
+        if (isDeclaration(file)) continue;
+        const real = realPath(file);
+        if (real !== file) observe?.([file], "realpath:" + real);
+        const owner = scope!.owner(real);
+        if (owner === null) unowned.push(file);
+        else {
+          let sources = owners.get(owner);
+          if (sources === undefined) owners.set(owner, (sources = []));
+          sources.push(file);
         }
+      }
+      // The invoking project's chain alone takes a plan too while a resident
+      // host can check it, since the edit may have reached a sibling's source.
+      const alone =
+        plans &&
+        reachable &&
+        compilers[0]?.capabilities?.residentBuild === true;
       if (owners.size === 0) {
+        if (!alone && !current) {
+          files = undefined;
+          continue;
+        }
         admissions.delete(execution);
         if (options.onWorkspaceSources) yield options.onWorkspaceSources([]);
-        return yield* ordinary();
+        if (!alone) return yield* ordinary();
       }
 
-      const admission = yield* prepare(
-        options,
-        execution,
-        compilers,
-        [...owners.keys()],
-        operations,
-        inputs,
-      );
+      const admission =
+        owners.size === 0
+          ? {
+              configs: [],
+              roots: [],
+              entries: compilers.map(() => 0),
+              registrations: compilers.map((_, index) => index),
+              transforms: [...compilers],
+            }
+          : yield* prepare(
+              options,
+              execution,
+              compilers,
+              [...owners.keys()],
+              operations,
+              inputs,
+            );
       const { entries, registrations, transforms } = admission;
       const projects = [
         {
@@ -206,45 +265,100 @@ export namespace WorkspaceTransformPlan {
         if (cwd === undefined) unowned.push(...sources);
         else projects.push({ cwd, tsconfig, sources });
       }
-      if (projects.length === 1 || transforms.length === 0)
-        return yield* ordinary();
-      const directory = systemTempOutsideProject(execution.projectRoot, [
-        path.dirname(execution.tsconfig),
-      ]);
-      const planFile = path.join(
-        directory,
-        `ttsc-transform-plan-${randomUUID()}.json`,
+      if ((projects.length === 1 && !alone) || transforms.length === 0) {
+        if (current) return yield* ordinary();
+        files = undefined;
+        continue;
+      }
+      const plan = JSON.stringify({
+        projects,
+        entries,
+        registrations,
+        default: 0,
+        unowned,
+      });
+      const through = (planFile: string): [RunBuildOptions, Execution] => [
+        {
+          ...options,
+          env: SidecarEnvironment.merge(options.env, {
+            TTSC_LINKED_TRANSFORM_PROJECTS: planFile,
+          }),
+        },
+        { ...execution, nativePlugins: transforms },
+      ];
+      if (compilers.length === 0) options.onWorkspaceEmit?.();
+      const kept = plans
+        ? options.residentPlanFile!(planName(entries, registrations))
+        : undefined;
+      if (kept !== undefined) {
+        fs.writeFileSync(kept, plan);
+        const result: TtscBuildResult | undefined = yield* ask(
+          ...through(kept),
+        );
+        if (result !== undefined) {
+          const members = result.programFiles;
+          if (members !== undefined) {
+            programs.set(execution, members);
+            // The host refused a source that joined its Program. It keeps that
+            // Program, so asking with the completed plan only emits.
+            const named = new Set(files);
+            if (
+              result.status !== 0 &&
+              members.some((file) => !isDeclaration(file) && !named.has(file))
+            ) {
+              files = members;
+              current = true;
+              continue;
+            }
+          }
+          if (inputs) recordHostInputs(inputs, result);
+          return result;
+        }
+      }
+      if (plans) {
+        // No host reads a plan now, so nothing checks a remembered list.
+        plans = false;
+        if (!current) {
+          files = undefined;
+          continue;
+        }
+        if (projects.length === 1) return yield* ordinary();
+      }
+      // The directory's name tells its owner, so a later process removes what a
+      // killed build left.
+      const directory = createProjectTempDirectory(
+        "ttsc-transform-plan-",
+        execution.projectRoot,
+        [path.dirname(execution.tsconfig)],
       );
       try {
-        fs.writeFileSync(
-          planFile,
-          JSON.stringify({
-            projects,
-            entries,
-            registrations,
-            default: 0,
-            unowned,
-          }),
-        );
-        if (compilers.length === 0) options.onWorkspaceEmit?.();
-        const result = operations.build(
-          {
-            ...options,
-            env: SidecarEnvironment.merge(options.env, {
-              TTSC_LINKED_TRANSFORM_PROJECTS: planFile,
-            }),
-          },
-          { ...execution, nativePlugins: transforms },
-          transforms,
-        );
-        if (inputs) recordInputs(inputs, result);
+        const planFile = path.join(directory, "plan.json");
+        fs.writeFileSync(planFile, plan);
+        const result = operations.build(...through(planFile), transforms);
+        if (inputs) recordHostInputs(inputs, result);
         return result;
       } finally {
-        fs.rmSync(planFile, { force: true });
+        fs.rmSync(directory, { force: true, recursive: true });
       }
-    } finally {
-      if (inputs) options.onWorkspaceInputs!(inputs);
     }
+  }
+
+  function isDeclaration(file: string): boolean {
+    return /\.d\.[cm]?ts$/i.test(file);
+  }
+
+  /**
+   * One name per chain. The host keeps the environment it started with, so
+   * another chain names another file and thereby selects another host.
+   */
+  function planName(
+    entries: readonly number[],
+    registrations: readonly number[],
+  ): `plan-${string}.json` {
+    const shape = createHash("sha256")
+      .update(JSON.stringify([entries, registrations]))
+      .digest("hex");
+    return `plan-${shape.slice(0, 16)}.json`;
   }
 
   function* prepare(
@@ -331,7 +445,7 @@ export namespace WorkspaceTransformPlan {
       if (inputs) {
         // A later owner can fail before the plan is complete. Keep the
         // watch current without caching a partially loaded chain.
-        reusable = recordInputs(observed, owner, inputs) && reusable;
+        reusable = recordHostInputs(observed, owner, inputs) && reusable;
         for (const [file, physical] of Object.entries(
           owner.hostInputRealpaths,
         )) {
@@ -413,33 +527,6 @@ export namespace WorkspaceTransformPlan {
     };
     if (reusable) admissions.set(execution, admission);
     return admission;
-  }
-
-  function recordInputs(
-    inputs: Record<string, string>,
-    result: Pick<TtscBuildResult, "hostInputs" | "hostInputHashes">,
-    watch?: Record<string, string>,
-  ): boolean {
-    let complete = true;
-    for (const file of result.hostInputs ?? []) {
-      const hash = result.hostInputHashes?.[file];
-      const observed =
-        hash === HostInputObservationPhase.DIRECTORY_HASH
-          ? "directory"
-          : typeof hash === "string"
-            ? "sha256:" + hash
-            : hash === null
-              ? "missing"
-              : observeWorkspaceInput(file, "sha256:");
-      if (
-        hash === undefined ||
-        (inputs[file] !== undefined && inputs[file] !== observed)
-      )
-        complete = false;
-      inputs[file] = observed;
-      if (watch) watch[file] = observed;
-    }
-    return complete;
   }
 
   /** TypeScript-Go defaults rootDir to the selected config's directory. */

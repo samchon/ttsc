@@ -30,6 +30,7 @@ import { bufferResidentCheckEntryRequests } from "./bufferResidentCheckEntryRequ
 import { normalizeBuildOutput } from "./normalizeBuildOutput";
 import { planResidentCheckEntries } from "./planResidentCheckEntries";
 import { publishConsultedWorkspaceInputs } from "./publishConsultedWorkspaceInputs";
+import { publishHostInputs } from "./publishHostInputs";
 import { residentCheckNeedsRecovery } from "./residentCheckNeedsRecovery";
 import { residentCheckRequest } from "./residentCheckRequest";
 import { rootResultStands } from "./rootResultStands";
@@ -53,7 +54,8 @@ import { withWorkspaceInputFiles } from "./withWorkspaceInputFiles";
  * per cycle. Emitting cycles run resident checks first, then emit through
  * transform hosts or upstream incremental `tsgo` state (`emit.tsbuildinfo`). A
  * transform host that declares `residentBuild` answers that emit from its
- * resident process; any other one runs its `build` once per cycle.
+ * resident process, also when it combines several workspace projects'
+ * transforms; any other one runs its `build` once per cycle.
  *
  * The watch launcher must serialize cycles and use reload when invocation
  * selection or startup environment changes. A session does not independently
@@ -83,7 +85,7 @@ export class ResidentCheckWatchSession {
   /** Undelivered changes keyed by configured check position, not process key. */
   private readonly pendingChanges = new Map<number, ResidentCheckRequest>();
 
-  /** Resident identity of the host that served the last resident emit. */
+  /** Resident identity of the one host that serves this session's emits. */
   private emitHostKey: string | undefined;
 
   /** Latest normalized dependency population, plus declared watch aliases. */
@@ -374,24 +376,14 @@ export class ResidentCheckWatchSession {
       const compilers = execution.nativePlugins.filter(
         (plugin) => plugin.stage === "transform",
       );
-      const emitHost = compilers.find(
-        (plugin) => plugin.capabilities?.residentBuild === true,
-      );
       // A cycle whose checks fail never reaches the emit, so the emitting host
-      // still has to hear of its changes in a later one.
-      if (emitHost !== undefined)
-        bufferResidentCheckEntryRequests(
-          this.pendingChanges,
-          [
-            {
-              args: [],
-              entryIndex: EMIT_HOST_ENTRY,
-              key: "emit",
-              plugin: emitHost,
-            },
-          ],
-          residentCheckRequest(change, execution.projectRoot),
-        );
+      // still has to hear of its changes in a later one. That host may serve
+      // only sibling projects' transforms, which the emit's plan finds.
+      bufferResidentCheckEntryRequests(
+        this.pendingChanges,
+        [{ entryIndex: EMIT_HOST_ENTRY, key: "emit" }],
+        residentCheckRequest(change, execution.projectRoot),
+      );
       const checked = await this.runCheckPlugins(
         buildOptions,
         execution,
@@ -465,6 +457,7 @@ export class ResidentCheckWatchSession {
               "check.tsbuildinfo",
             )
           : undefined;
+      let asked = false;
       const emitted = await WatchInputPublication.runAsync(
         BuildExecution.runPreparedEmitSteps(
           {
@@ -473,16 +466,21 @@ export class ResidentCheckWatchSession {
             watchBuildInfoFile: emitBuildInfo,
             onWorkspaceEmit: () => this.buildInfo.discard("emit.tsbuildinfo"),
             watchCheckBuildInfoFile: checkBuildInfo,
-            residentBuild:
-              emitHost === undefined
-                ? undefined
-                : (selected, context) =>
-                    this.runResidentBuild(
-                      selected,
-                      context,
-                      timing,
-                      generation,
-                    ),
+            residentBuild: (selected, context) => {
+              asked = true;
+              return this.runResidentBuild(
+                selected,
+                context,
+                timing,
+                generation,
+              );
+            },
+            residentPlanFile: (name) =>
+              this.buildInfo.file(
+                execution.projectRoot,
+                additionalProjectRoots,
+                name,
+              ),
           },
           execution,
           withWorkspace,
@@ -491,6 +489,11 @@ export class ResidentCheckWatchSession {
         ),
       );
       this.assertOpen(generation);
+      // An emit another producer owns needs no host, and nothing else would
+      // take the changes kept for one.
+      if (!asked) this.retireEmitHost();
+      if (this.emitHostKey === undefined)
+        this.pendingChanges.delete(EMIT_HOST_ENTRY);
       own.emitted = emitted.status === 0;
       // The emit, not the check before it, reported the root's Program; a
       // replay answers the watch with it instead of a listing.
@@ -977,10 +980,7 @@ export class ResidentCheckWatchSession {
       execution,
       fallback: () =>
         BuildExecution.runSharedNativeCheck(
-          {
-            ...plan,
-            options: { ...plan.options, onWorkspaceInputs: undefined },
-          },
+          plan,
           execution,
           { ...timing, enabled: false },
         ),
@@ -993,6 +993,7 @@ export class ResidentCheckWatchSession {
     });
     if (checked.workspaceInputs !== undefined)
       plan.options.onWorkspaceInputs?.(checked.workspaceInputs);
+    publishHostInputs(plan.options, checked);
     return checked;
   }
 
@@ -1053,6 +1054,7 @@ export class ResidentCheckWatchSession {
         )!),
     });
     if (fallen !== undefined) return fallen;
+    publishHostInputs(options, compiled);
     return BuildExecution.completeNativeTransform(
       checked,
       compiled,
@@ -1067,9 +1069,10 @@ export class ResidentCheckWatchSession {
    * runs the one-shot `build`, which writes every output again.
    *
    * The host hears every change since its last request, including those of
-   * cycles whose checks failed. When the forwarded arguments select another
-   * process than the last emit did, that process may have missed changes, so
-   * its Program is dropped.
+   * cycles whose checks failed. An emit whose plan the host refused asks a
+   * second time in the same cycle, with nothing changed. When the arguments or
+   * the chain select another host than the last emit's, that one ends: it would
+   * hold a second Program and miss every change from here on.
    */
   private async runResidentBuild(
     options: RunBuildOptions,
@@ -1078,8 +1081,8 @@ export class ResidentCheckWatchSession {
     generation: number,
   ): Promise<TtscBuildResult | undefined> {
     const plan = planTransformHost(options, execution);
+    if (plan?.key !== this.emitHostKey) this.retireEmitHost();
     if (plan?.key === undefined) return undefined;
-    const moved = this.emitHostKey !== plan.key;
     this.emitHostKey = plan.key;
     return this.requestResident({
       args: plan.args,
@@ -1101,17 +1104,24 @@ export class ResidentCheckWatchSession {
       generation,
       key: plan.key,
       plugin: plan.host,
-      request: () => {
-        const request = takeResidentCheckEntryRequest(
-          this.pendingChanges,
-          EMIT_HOST_ENTRY,
-        );
-        return moved ? { ...request, invalidate: true } : request;
-      },
+      request: () =>
+        this.pendingChanges.has(EMIT_HOST_ENTRY)
+          ? takeResidentCheckEntryRequest(this.pendingChanges, EMIT_HOST_ENTRY)
+          : {},
       timing,
       timingLabel: plan.timingLabel,
       fallback: () => undefined,
     });
+  }
+
+  /** End the emitting host, which has answered everything it was asked. */
+  private retireEmitHost(): void {
+    const key = this.emitHostKey;
+    this.emitHostKey = undefined;
+    const host = key === undefined ? undefined : this.processes.get(key);
+    if (host === undefined) return;
+    this.processes.delete(key!);
+    void this.trackRetirement(host);
   }
 
   /**
@@ -1202,6 +1212,12 @@ export class ResidentCheckWatchSession {
           ...(reply.workspaceInputs === undefined
             ? {}
             : { workspaceInputs: reply.workspaceInputs }),
+          ...(reply.hostInputs === undefined
+            ? {}
+            : {
+                hostInputs: reply.hostInputs,
+                hostInputHashes: reply.hostInputHashes,
+              }),
           status: reply.status,
           stderr: reply.stderr,
           stdout: reply.stdout,
@@ -1298,7 +1314,7 @@ function planTransformHost(
       (options.emit === false
         ? host.capabilities?.residentCheck
         : host.capabilities?.residentBuild) === true
-        ? `transform\0${host.binary}\0${JSON.stringify(args)}\0${tsgoArgs ?? ""}\0${execution.compilerSelection.compilerArgsCwd}`
+        ? `transform\0${host.binary}\0${JSON.stringify(args)}\0${tsgoArgs ?? ""}\0${execution.compilerSelection.compilerArgsCwd}\0${SidecarEnvironment.read(options.env, "TTSC_LINKED_TRANSFORM_PROJECTS") ?? ""}`
         : undefined,
     timingLabel: NativePluginArguments.transformHostTimingLabel(compilers),
     tsgoArgs,

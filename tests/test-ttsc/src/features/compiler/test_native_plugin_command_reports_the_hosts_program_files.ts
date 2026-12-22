@@ -26,7 +26,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * 3. End the host in each way: a failing exit, a signal, a failed start and a
  *    receipt of its own, another process and a broken one.
  * 4. Make every system temp a project: the report lies in the project's private
- *    directory. In every row it is gone afterwards.
+ *    directory. In every row it is gone afterwards, with the directory that names
+ *    this process as its owner.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual BuildExecution.runNativePluginCommand; the launch owner answers its command, writes the report where the request names it and records the request.
  * @evidence contracts/testing.md#independent-expectations Requests, memberships, texts and statuses are literals, and the receipt's key is hashed here from the arguments and variables the driver hashes.
@@ -72,7 +73,16 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
     const settle = () => {
       assert.equal(commands.length, 1, "one command answers one request");
       const report = commands[0]!.env.TTSC_PROGRAM_FILES;
-      if (report !== undefined) assert.equal(fs.existsSync(report), false);
+      if (report !== undefined) {
+        const directory = path.dirname(report);
+        assert.equal(fs.existsSync(directory), false);
+        // A later process reads the owner from the name and collects the
+        // directory of a killed one (OwnedTempDirectory).
+        assert.match(
+          path.basename(directory),
+          new RegExp(`^ttsc-program-files-p${process.pid}-[0-9a-f]{8}-`),
+        );
+      }
       return commands[0]!;
     };
     let result: ReturnType<typeof BuildExecution.runNativePluginCommand>;
@@ -282,7 +292,7 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
   // 4. No system directory qualifies.
   const inside = withoutSystemTemp(() => run(() => ({ files: [source] })));
   assert.equal(
-    path.dirname(inside.command.env.TTSC_PROGRAM_FILES!),
+    path.dirname(path.dirname(inside.command.env.TTSC_PROGRAM_FILES!)),
     path.join(root, "node_modules", ".cache", "ttsc", "temp"),
   );
   assert.deepEqual(inside.result.programFiles, [source]);

@@ -21,7 +21,7 @@ import type { ResidentCheckEntryPlan } from "./ResidentCheckEntryPlan";
  */
 export function bufferResidentCheckEntryRequests(
   pending: Map<number, ResidentCheckRequest>,
-  checks: readonly ResidentCheckEntryPlan[],
+  checks: readonly Pick<ResidentCheckEntryPlan, "entryIndex" | "key">[],
   request: ResidentCheckRequest,
 ): void {
   for (const check of checks) {

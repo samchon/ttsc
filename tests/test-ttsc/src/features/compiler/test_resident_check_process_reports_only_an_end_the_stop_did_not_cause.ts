@@ -66,6 +66,8 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
                 ...reply,
                 membership: "moved",
                 programFiles: [program, "bundled:///libs/lib.d.ts"],
+                hostInputs: [program],
+                hostInputHashes: { [program]: null },
                 typeScriptDiagnosticsReported: true,
                 unknown: 1,
               },
@@ -90,6 +92,8 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
         diagnostics: [],
         membership: "moved",
         programFiles: [program, "bundled:///libs/lib.d.ts"],
+        hostInputs: [program],
+        hostInputHashes: { [program]: null },
         typeScriptDiagnosticsReported: true,
       },
     ],
@@ -125,6 +129,9 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
     { ...reply, telemetry: { ...telemetry, programLoads: 0.5 } },
     { ...reply, telemetry: { ...telemetry, programUpdates: undefined } },
     { ...reply, telemetry: { ...telemetry, reused: 1 } },
+    { ...reply, hostInputs: ["a.json"] },
+    { ...reply, hostInputHashes: { [program]: null } },
+    { ...reply, hostInputs: [program], hostInputHashes: { [program]: 1 } },
   ]) {
     const { owner, host } = open(answering(malformed));
     const waiting = [owner.request("x\n"), owner.request("y\n")];

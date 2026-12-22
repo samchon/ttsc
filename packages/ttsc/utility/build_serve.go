@@ -32,14 +32,17 @@ func RunBuildServe(in io.Reader, out io.Writer, args []string) int {
   return serveChecks("build-serve", in, out, args)
 }
 
-// emit writes prog's output as one build would.
-func (s *checkServeState) emit(opts hostOptions, prog *driver.Program, diags []driver.Diagnostic, telemetry *checkServeTelemetry) int {
+// emit writes prog's output as one build would and reports what the plugins of
+// this emit read.
+func (s *checkServeState) emit(opts hostOptions, prog *driver.Program, diags []driver.Diagnostic, response *checkServeResponse) int {
   generation, err := prog.EmitGeneration()
   if err != nil {
     fmt.Fprintf(opts.stderr, "ttsc utility: %v\n", err)
     return 2
   }
   defer generation.Close()
-  telemetry.CheckedFiles += generation.CheckedFiles()
-  return emitProgram(opts, generation, s.entries, diags)
+  response.Telemetry.CheckedFiles += generation.CheckedFiles()
+  status := emitProgram(opts, generation, s.entries, diags)
+  response.reportHostInputs(generation)
+  return status
 }

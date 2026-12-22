@@ -59,6 +59,7 @@ import { mergeProjectInputSnapshots } from "./mergeProjectInputSnapshots";
 import { normalizeBuildOutput } from "./normalizeBuildOutput";
 import { parseProjectInputSnapshot } from "./parseProjectInputSnapshot";
 import { privateRuntimeRootDir } from "./privateRuntimeRootDir";
+import { publishHostInputs } from "./publishHostInputs";
 import {
   predictCompiledOutputs,
   runExternalEmitProvenance,
@@ -693,7 +694,7 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No second native check is dispatched here and no missing workspace observation is inferred.
    * @evidence contracts/common.md#meaningful-documentation The comment states the source of the report and which policy belongs to the caller.
    * @evidence contracts/portability.md#os-neutral-implementation Project roots and observation artifacts pass through the native spawn helpers.
-   * @evidence contracts/performance.md#efficient-algorithms One child receives the prepared arguments, plus an observation file when workspace delegation is enabled.
+   * @evidence contracts/performance.md#efficient-algorithms One child receives the prepared arguments, plus an observation file when workspace delegation is enabled or a watch follows the inputs.
    * @evidence contracts/performance.md#reuse-equivalent-work The native check reuses its owning Program for the two stages. This runner does not cache results across requests.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The native observation boundary owns the artifact cleanup; the returned report belongs to the caller.
    */
@@ -714,17 +715,22 @@ export namespace BuildExecution {
         plan.tsgoArgs,
         plan.linked,
       );
-    if (!plan.workspaceProjects) return run([]);
+    if (
+      !plan.workspaceProjects &&
+      plan.options.onWorkspaceInputs === undefined
+    )
+      return run([]);
     const result = runNativeCheckWithObservations(
       plan.host,
       run,
       "check",
       execution.projectRoot,
       [path.dirname(execution.tsconfig), plan.options.cwd ?? process.cwd()],
-      true,
+      plan.workspaceProjects,
     );
     if (result.workspaceInputs !== undefined)
       plan.options.onWorkspaceInputs?.(result.workspaceInputs);
+    publishHostInputs(plan.options, result);
     return result;
   }
 
@@ -896,6 +902,7 @@ export namespace BuildExecution {
       compilers,
       timing,
     );
+    publishHostInputs(buildOptions, compiled);
     return completeNativeTransform(checked, compiled, buildOptions, execution);
   }
 
@@ -1266,7 +1273,7 @@ export namespace BuildExecution {
             TsgoArguments.createNativeBuildTsgoArgs(execution, options),
             manifest.linked,
           ),
-        "build",
+        options.emit === false ? "check" : "build",
         execution.projectRoot,
         [
           path.dirname(execution.tsconfig),
@@ -2335,17 +2342,21 @@ export namespace BuildExecution {
     // The driver writes the files of the Program it loaded for this project
     // there (driver.ProgramFilesEnv); a host that writes none leaves the watch
     // to list. The shared selector keeps it out of the user's repository when
-    // TEMP points inside it (#1888).
-    const programFilesReport =
+    // TEMP points inside it (#1888). It lies in a directory whose name tells its
+    // owner, so a later process removes what a killed watch left.
+    const programFilesDirectory =
       options.reportProgramFiles === true &&
       (label === "ttsc.build" || label === "ttsc.check")
-        ? path.join(
-            systemTempOutsideProject(execution.projectRoot, [
-              path.dirname(execution.tsconfig),
-            ]),
-            `ttsc-program-files-${randomUUID()}.txt`,
+        ? createProjectTempDirectory(
+            "ttsc-program-files-",
+            execution.projectRoot,
+            [path.dirname(execution.tsconfig)],
           )
         : undefined;
+    const programFilesReport =
+      programFilesDirectory === undefined
+        ? undefined
+        : path.join(programFilesDirectory, "files.txt");
     SidecarEnvironment.write(env, PROGRAM_FILES_ENV, programFilesReport);
     SidecarEnvironment.write(
       env,
@@ -2371,8 +2382,8 @@ export namespace BuildExecution {
           execution.tsgo.binary,
         );
     } finally {
-      if (programFilesReport !== undefined)
-        fs.rmSync(programFilesReport, { force: true });
+      if (programFilesDirectory !== undefined)
+        fs.rmSync(programFilesDirectory, { force: true, recursive: true });
     }
     BuildTiming.recordTiming(timing, timingLabel, startedAt);
     if (res.error) {

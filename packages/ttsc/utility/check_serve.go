@@ -6,6 +6,7 @@ import (
   "encoding/json"
   "fmt"
   "io"
+  "maps"
   "os"
   "path/filepath"
   "strings"
@@ -64,6 +65,24 @@ type checkServeResponse struct {
   WorkspaceOwner   string            `json:"workspaceOwner,omitempty"`
   WorkspaceConfigs []string          `json:"workspaceConfigs,omitempty"`
   WorkspaceInputs  map[string]string `json:"workspaceInputs,omitempty"`
+
+  // HostInputs names the files the linked plugins reported to have read, and
+  // HostInputHashes what each held, null for an absent file. An emitting watch
+  // asks for the next build when one changes (samchon/ttsc#2429).
+  HostInputs      []string           `json:"hostInputs,omitempty"`
+  HostInputHashes map[string]*string `json:"hostInputHashes,omitempty"`
+}
+
+// reportHostInputs adds what prog's plugins read. A later report of one file
+// stands for an earlier one.
+func (r *checkServeResponse) reportHostInputs(prog *driver.Program) {
+  r.HostInputs = append(r.HostInputs, prog.PluginHostInputs()...)
+  hashes := prog.PluginHostInputHashes()
+  if r.HostInputHashes == nil {
+    r.HostInputHashes = hashes
+    return
+  }
+  maps.Copy(r.HostInputHashes, hashes)
 }
 
 // checkServeState owns at most one resident Program. check-serve never keeps one
@@ -311,9 +330,12 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
   response.Telemetry.Reused = reused
   response.Telemetry.CheckedFiles = prog.CheckedFiles()
   if emits {
-    response.Status = s.emit(opts, prog, diags, &response.Telemetry)
+    // The preamble hooks ran for the kept Program, the others for each emit.
+    response.reportHostInputs(prog)
+    response.Status = s.emit(opts, prog, diags, &response)
   } else {
     response.Status = reportAnalysisCheck(opts, prog, diags)
+    response.reportHostInputs(prog)
   }
   response.WorkspaceOwner, response.WorkspaceConfigs, response.WorkspaceInputs = prog.LinkedWorkspaceChecks()
   // Read after the plugins ran: a hook that applies linked plugins withdraws

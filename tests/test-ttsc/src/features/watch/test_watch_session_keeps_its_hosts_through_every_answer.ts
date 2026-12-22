@@ -34,7 +34,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 5. Publish project inputs: an equal population keeps the hosts, a moved one
  *    loads the plugins and starts the hosts again.
  * 6. Emit through a resident build: it hears the changes of a cycle whose check
- *    failed, and the one-shot build follows only a broken transport.
+ *    failed, the one-shot build follows only a broken transport, and other
+ *    arguments end the former host.
  * 7. Emit beside a check that reports no TypeScript errors: the compiler checks
  *    once and emits without checking again.
  * 8. Check inside the host of a transform: one process answers both through a
@@ -42,6 +43,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    selected binary starts only after the former host ended.
  * 9. Fail the plugin setup: the compiler still checks, and the next cycle sets the
  *    plugins up again, whatever changed.
+ * 10. Report a file a transform plugin read: every lane has it watched.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session runs whole cycles; hosts, native commands and the plugin load are supplied and record what they were asked.
  * @evidence contracts/testing.md#independent-expectations Each change's delivery, each start and each one-shot command follow from the authored answers.
@@ -61,6 +63,8 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
   );
   const [a, b, c] = [at("src", "a.ts"), at("src", "b.ts"), at("src", "c.ts")];
   for (const file of [a, b, c]) fs.writeFileSync(file, "export {};\n");
+  // Read by a transform plugin, and absent.
+  const schema = at("schema.json");
   const executable = (name: string): string => {
     const file = path.join(base, name);
     fs.writeFileSync(file, "");
@@ -164,6 +168,21 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
       spawn: (binary, args) => {
         const verb = binary === compiler ? flags(args) : args[0];
         log.push(`${path.basename(binary)} runs ${verb}`);
+        // A host that can report what it read does so in the file it is given.
+        const report = args.find((arg) =>
+          arg.startsWith(
+            `--${args[0] === "check" ? "check" : "emit"}-observations-json=`,
+          ),
+        );
+        if (report !== undefined)
+          fs.writeFileSync(
+            report.slice(report.indexOf("=") + 1),
+            JSON.stringify({
+              hostInputHashes: { [schema]: null },
+              hostInputRealpaths: {},
+              hostInputs: [schema],
+            }),
+          );
         return {
           output: [],
           pid: 1,
@@ -368,7 +387,7 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
       "lint starts check-serve",
       "lint {}",
       "compile starts build-serve",
-      'compile {"invalidate":true}',
+      "compile {}",
     ]);
     assert.equal(emitting.starts[1]!.env.TTSC_WATCH_WRITE_IF_CHANGED, "1");
     assert.equal(
@@ -397,6 +416,25 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     assert.equal(log.length, 0, "current outputs need no host");
     await emitting.cycle({ changed: [a] }, emit);
     assert.deepEqual(log.slice(1, 2), ["compile starts build-serve"]);
+    // Other arguments select another host, and only one keeps a Program.
+    await emitting.cycle({ changed: [b] }, { ...emit, outDir: "other" });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(
+      log.filter((line) => line.startsWith("compile ")),
+      [
+        "compile starts build-serve",
+        'compile {"changed":["b.ts"]}',
+        "compile exits",
+      ],
+    );
+    await emitting.cycle({ changed: [a] }, { ...emit, outDir: "other" });
+    assert.deepEqual(log, [
+      'lint {"changed":["a.ts"]}',
+      'compile {"changed":["a.ts"]}',
+    ]);
+    log.length = 0;
+    await emitting.session.close();
+    assert.equal(log.filter((line) => line === "compile exits").length, 1);
   } finally {
     await emitting.session.close();
   }
@@ -488,5 +526,41 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     ]);
   } finally {
     await broken.session.close();
+  }
+
+  // 10. A plugin's own inputs are watched, whichever lane read them.
+  const once = plugin("once", "transform", {
+    checkObservations: true,
+    emitObservations: true,
+  });
+  for (const [name, plugins, options] of [
+    ["a resident emit", [compile], { emit: true }],
+    ["a resident check", [compile], {}],
+    ["a shared check", selected, {}],
+    ["a one-shot emit", [once], { emit: true }],
+    ["a one-shot check", [once], {}],
+  ] satisfies [string, ITtscLoadedNativePlugin[], RunBuildOptions][]) {
+    const reading = open(plugins);
+    const inputs = {
+      hostInputHashes: { [schema]: null },
+      hostInputs: [schema],
+    };
+    for (const host of plugins)
+      reading.answer(path.basename(host.binary), { ...reported, ...inputs });
+    let watched: readonly string[] = [];
+    try {
+      await reading.cycle(
+        {},
+        {
+          ...options,
+          onProjectInputs: ({ files }) => {
+            watched = files;
+          },
+        },
+      );
+      assert.ok(watched.includes(schema), `${name}: ${watched.join(", ")}`);
+    } finally {
+      await reading.session.close();
+    }
   }
 }

@@ -260,6 +260,15 @@ export type RunBuildOptions = TtscBuildOptions & {
     execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
   ) => Promise<TtscBuildResult | undefined>;
 
+  /**
+   * The place of the file transform plan a resident host reads again for each
+   * emit, so a host that serves several projects' chains stays resident
+   * (samchon/ttsc#2427). The name stands for the chain: another chain needs
+   * another host. Undefined means that no private place exists and the emit is
+   * a one-shot build. Only the watch coordinator sets this.
+   */
+  residentPlanFile?: (name: `plan-${string}.json`) => string | undefined;
+
   /** Retire upstream incremental state when a workspace host takes over emit. */
   onWorkspaceEmit?: () => void;
 
