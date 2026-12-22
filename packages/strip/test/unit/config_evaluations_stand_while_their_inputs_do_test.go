@@ -28,7 +28,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The production config loader runs with a counted process whose value names its run, so a stale value and a needless process are both visible.
 // @evidence contracts/testing.md#independent-expectations Run counts are literals. Digests are computed from the bytes each file was written with, and the directory digest is a literal of the recorder's protocol.
-// @evidence contracts/testing.md#distinguishing-cases Content, disappearance, appearance, replacement by a directory and a retargeted link each change one input kind. Another config, resolution root and working directory change only the request. An incomplete observation, a missing hash, a missing physical path and a failure differ in what they lack.
+// @evidence contracts/testing.md#distinguishing-cases Content, disappearance, appearance, replacement by a directory and a retargeted link each change one input kind. Another config, resolution root, working directory, environment, runtime and process change only the request, and a new temporary directory changes nothing. An incomplete observation, a missing hash, a missing physical path and a failure differ in what they lack.
 // @evidence contracts/testing.md#execution-ownership The loader runs in the Go test process over ordinary files, and the process is a supplied function.
 func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
@@ -173,6 +173,10 @@ func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
     }, ""},
     {"another resolution root", func(*fixture) {}, elsewhere},
     {"another working directory", func(f *fixture) { t.Chdir(f.root) }, ""},
+    {"another environment", func(*fixture) { t.Setenv("STRIP_MODE", "changed") }, ""},
+    {"another runtime", func(*fixture) { t.Setenv("TTSC_NODE_BINARY", "another-node") }, ""},
+    // A new process, of this version or of another, begins with nothing.
+    {"another process", func(f *fixture) { f.edge.evaluations = &configevaluations.Store{} }, ""},
   } {
     f := prepare(".cjs")
     expect(scenario.label+", before", f, f.root, "run1", 1)
@@ -200,6 +204,14 @@ func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
     expect(scenario.label, f, f.root, "run1", 1)
     expect(scenario.label+" again", f, f.root, "run2", 2)
   }
+
+  // A transform host names a new temporary directory for every request.
+  request := prepare(".cjs")
+  expect("one request", request, request.root, "run1", 1)
+  for _, name := range []string{"TEMP", "TMP", "TMPDIR"} {
+    t.Setenv(name, elsewhere)
+  }
+  expect("the next request", request, request.root, "run1", 1)
 
   // Two plugin entries can name two configs of one project.
   f := prepare(".cjs")

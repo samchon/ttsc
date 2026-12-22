@@ -188,7 +188,7 @@ func resolveBannerText(edge configLoaderEdge, config map[string]any, cwd, tsconf
     return "", err
   }
   reportBannerConfigInputs(loaded, reporter)
-  text, ok, err := bannerTextFromConfigValue(loaded.Value,filepath.Base(location))
+  text, ok, err := bannerTextFromConfigValue(loaded.Value, filepath.Base(location))
   if err != nil {
     return "", err
   }

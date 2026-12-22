@@ -10,6 +10,9 @@ import (
   "io/fs"
   "os"
   "path/filepath"
+  "runtime"
+  "slices"
+  "strings"
   "sync"
   "syscall"
 )
@@ -44,25 +47,35 @@ type Evaluation struct {
 //
 // A resident host loads a config again for every Program, and an evaluation is a
 // whole process, so a value stands for as long as every input it was made from
-// answers as it did (samchon/ttsc#2442, samchon/ttsc#2627). What the inputs
-// cannot show, such as a file the config reads itself, is seen when the host
-// starts again. The environment needs no comparison, because a host keeps the
-// one it was started with.
+// answers as it did (samchon/ttsc#2442, samchon/ttsc#2627). The working directory
+// and the environment, which also selects the runtime, belong to the request,
+// because a transform host takes both from each of its requests. What neither
+// shows, such as a file the config reads itself or an executable replaced in
+// place, is seen when the host starts again.
+//
+// Nothing is written to disk. A store therefore never meets a value of another
+// ttsc version or an incomplete one: every process starts empty.
 //
 // @evidence contracts/common.md#principled-implementation An entry is addressed by everything a caller can vary and judged by the recorded state of its inputs, never by age.
 // @evidence contracts/common.md#clear-and-simple-design One map behind one lock serves every executable format of every plugin.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts What the inputs cannot show is documented as a limit, and no timer or file name stands in for it.
 // @evidence contracts/common.md#meaningful-documentation The comment states the lifetime of a value, its limits and the zero and nil stores.
-// @evidence contracts/portability.md#os-neutral-implementation Keys are the native paths of the caller, and the working directory is what the operating system reports.
+// @evidence contracts/portability.md#os-neutral-implementation Keys are the native paths of the caller, the working directory is what the operating system reports, and Windows variable names are compared without case.
 // @evidence contracts/performance.md#efficient-algorithms A lookup costs one map access and one check per recorded input.
 // @evidence contracts/performance.md#reuse-equivalent-work A process that would repeat an evaluation with unchanged inputs is not started.
 // @evidence contracts/performance.md#bound-retention-and-release-resources One entry per config file, resolution root and working directory is held, and a new evaluation replaces it.
 type Store struct {
   mu      sync.Mutex
-  entries map[request]Evaluation
+  entries map[request]entry
 }
 
-// request is everything beside the inputs that decides an evaluation.
+// entry is one kept evaluation with the digest of the environment it ran in.
+type entry struct {
+  environment string
+  evaluation  Evaluation
+}
+
+// request names the evaluation a caller asks for.
 type request struct {
   location       string
   resolutionRoot string
@@ -82,7 +95,7 @@ type request struct {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts An unproven answer passes through unkept, and a failure removes the value it replaced.
 // @evidence contracts/common.md#meaningful-documentation The comment states when load runs and which answers are not kept.
 // @evidence contracts/portability.md#os-neutral-implementation A process without a readable working directory evaluates without the store.
-// @evidence contracts/performance.md#efficient-algorithms The comparison stops at the first input that changed.
+// @evidence contracts/performance.md#efficient-algorithms One digest of the environment precedes the inputs, whose comparison stops at the first that changed.
 // @evidence contracts/performance.md#reuse-equivalent-work The lock covers the evaluation, so a second request for the same config waits for its answer.
 // @evidence contracts/performance.md#bound-retention-and-release-resources An outdated entry is dropped before its replacement is evaluated, and the lock is released on every return.
 func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluation, error)) (Evaluation, error) {
@@ -94,20 +107,51 @@ func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluatio
     return load()
   }
   key := request{location: location, resolutionRoot: resolutionRoot, cwd: cwd}
+  environment := environmentDigest(os.Environ(), runtime.GOOS)
   s.mu.Lock()
   defer s.mu.Unlock()
-  if kept, found := s.entries[key]; found && kept.current() {
-    return kept, nil
+  if kept, found := s.entries[key]; found && kept.environment == environment && kept.evaluation.current() {
+    return kept.evaluation, nil
   }
   delete(s.entries, key)
   loaded, err := load()
   if err == nil && loaded.proven() {
     if s.entries == nil {
-      s.entries = map[request]Evaluation{}
+      s.entries = map[request]entry{}
     }
-    s.entries[key] = loaded
+    s.entries[key] = entry{environment: environment, evaluation: loaded}
   }
   return loaded, err
+}
+
+// invocationVariables are the names a host sets anew for each of its requests.
+// They locate that request's own files and say nothing about the project, so a
+// config that reads one keeps the value of its first evaluation.
+var invocationVariables = []string{
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+  "TTSC_COMPILATION_SNAPSHOT",
+  "TTSC_COMPILATION_SNAPSHOT_PUBLISH",
+  "TTSC_LINKED_PLUGINS_JSON",
+  "TTSC_SEMANTIC_CONFIG_PATH",
+}
+
+// environmentDigest names the environment a process started now would inherit,
+// without the variables of the invocation. Windows compares names without case.
+func environmentDigest(environment []string, goos string) string {
+  kept := make([]string, 0, len(environment))
+  for _, variable := range environment {
+    name, _, _ := strings.Cut(variable, "=")
+    if goos == "windows" {
+      name = strings.ToUpper(name)
+    }
+    if !slices.Contains(invocationVariables, name) {
+      kept = append(kept, variable)
+    }
+  }
+  slices.Sort(kept)
+  return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(kept, "\x00"))))
 }
 
 // proven reports that every input of the evaluation was observed with its state.
