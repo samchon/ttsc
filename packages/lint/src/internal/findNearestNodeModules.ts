@@ -30,7 +30,14 @@ export function findNearestNodeModules(
   }
 }
 
-/** The directory test of this system, shared with the scratch allocator. */
+/**
+ * The directory test of this system, shared with the scratch allocator.
+ *
+ * @evidence contracts/common.md#principled-implementation The walk and the allocator must agree on what an installation is, so both ask this one test.
+ * @evidence contracts/common.md#clear-and-simple-design The namespace holds the default of the function's own parameter and nothing else.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The filesystem answers for the location; its name decides nothing.
+ * @evidence contracts/common.md#meaningful-documentation The headline names both users, and the member states the answer for a file and a missing location.
+ */
 export namespace findNearestNodeModules {
   /**
    * Whether a location of this system leads to a directory.

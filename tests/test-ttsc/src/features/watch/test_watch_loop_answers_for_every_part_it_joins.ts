@@ -293,7 +293,11 @@ function requests(root: string): Rows {
       "what is told only on request",
       async () => {
         const place = path.join(root, "src");
-        for (const env of [{ TTSC_WATCH_DEBUG_INPUTS: "1" }, {}]) {
+        const environments: Record<string, string>[] = [
+          { TTSC_WATCH_DEBUG_INPUTS: "1" },
+          {},
+        ];
+        for (const env of environments) {
           const watch = open(root, { env });
           await watch.settle();
           watch.hearing.onInputChange({ kind: "compiler", path: place });

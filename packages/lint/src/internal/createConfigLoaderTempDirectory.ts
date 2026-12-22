@@ -287,7 +287,14 @@ function createCanonicalTempDirectory(
   return physicalDirectory;
 }
 
-/** The volumes the allocator chooses between. */
+/**
+ * The volumes the allocator chooses between.
+ *
+ * @evidence contracts/common.md#principled-implementation Every question whose answer decides a candidate is a member, so another system's volumes can be judged by the same rules.
+ * @evidence contracts/common.md#clear-and-simple-design The namespace holds the one contract between the allocator and a volume.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The members state filesystem facts; none carries a chosen location.
+ * @evidence contracts/common.md#meaningful-documentation Each member states its answer for a link, a missing location or an existing entry where these differ.
+ */
 export namespace createConfigLoaderTempDirectory {
   /** What the allocator asks of the volumes it chooses between. */
   export interface IVolume {

@@ -218,7 +218,8 @@ export function test_tsconfig_state_and_selection_share_read_transactions(): voi
   fs.writeFileSync(evictedCandidate, JSON.stringify({ include: ["src"] }));
   PROJECT_SELECTION_ENTRIES.clear();
   readProjectSelectionEntry(pkgAConfig);
-  const entry = readProjectSelectionEntry(evictedCandidate);
+  readProjectSelectionEntry(evictedCandidate);
+  const entry = PROJECT_SELECTION_ENTRIES.get(path.resolve(evictedCandidate))!;
   for (let i = 0; i < 254; i += 1)
     PROJECT_SELECTION_ENTRIES.set(
       path.join(root, `lru-${i}`, "tsconfig.json"),
