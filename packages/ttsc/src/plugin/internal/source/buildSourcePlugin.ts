@@ -288,17 +288,19 @@ function buildSourcePluginAttempt(
     env,
     environmentWitness,
     goModReader: {
-      read: (directory, diagnosticPlugin) => {
-        // Keying reads the environment before asking Go to interpret local
-        // replacements. A moved toolchain ends the epoch before that second
-        // Go read can observe a different launcher.
-        requireBuildEnvironment(
-          environmentWitness,
-          opts.pluginName,
-          "key-module-reading",
-        );
-        return goModReader.read(directory, diagnosticPlugin);
-      },
+      // Keying reads the environment before asking Go to interpret local
+      // replacements. A moved toolchain ends the epoch before that second
+      // Go read can observe a different launcher. A manifest whose syntax is
+      // already known starts no Go, and the finished key is checked anyway, so
+      // only a read that does start Go observes the toolchain here.
+      read: (directory, diagnosticPlugin) =>
+        goModReader.read(directory, diagnosticPlugin, () =>
+          requireBuildEnvironment(
+            environmentWitness,
+            opts.pluginName,
+            "key-module-reading",
+          ),
+        ),
     },
     filesystem: opts.filesystem,
     goBinary,

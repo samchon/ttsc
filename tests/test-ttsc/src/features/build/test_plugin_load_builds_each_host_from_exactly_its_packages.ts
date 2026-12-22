@@ -7,6 +7,7 @@ import type { ResidentTransformServeHosts } from "../../../../../packages/ttsc/s
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { transformProjectInMemory } from "../../../../../packages/ttsc/src/compiler/internal/transformProjectInMemory";
 import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
+import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
@@ -22,7 +23,8 @@ import type { answerCommands } from "../../internal/answerCommands";
  *
  * 1. Load a check with each kind of transform. Compare every build's entry and
  *    packages in Go's initialization order, and each plugin's binary.
- * 2. Decline the omission of the check's own binary, then load again unchanged.
+ * 2. Decline the omission of the check's own binary, then load again unchanged and
+ *    count how often the disk is asked for a large SDK.
  * 3. Fail a build, and let Go see a program where a library is linked. No binary
  *    may come of either, and the next load builds again.
  * 4. Transform with the check alone, and compare the request to its host with the
@@ -223,6 +225,29 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
     host: beside(taking),
   });
   assert.deepEqual(load(["check", "linked"]).builds, []);
+
+  // An SDK that is no ttsc package is proven file by file. An unchanged load
+  // asks the disk for it once for all selections and the report of its sources,
+  // and once for each finished key.
+  const population = 600;
+  for (let index = 0; index < population; ++index)
+    fs.writeFileSync(file(`sdk/src/runtime/unit${index}.go`), "package x\n");
+  AuthoredGoTool.settle();
+  for (const [names, keys] of [
+    [["check", "host"], 1],
+    [["check", "legacy"], 2],
+  ] as const) {
+    load(names);
+    const start = PluginBuildEnvironmentWitness.observations();
+    assert.deepEqual(load(names).builds, []);
+    assert.equal(
+      Math.floor(
+        (PluginBuildEnvironmentWitness.observations() - start) / population,
+      ),
+      1 + keys,
+      names.join(),
+    );
+  }
 
   // 3. Neither a failed build nor a program in place of a library is served.
   fs.writeFileSync(file("host/main.go"), "package main\n\n// edited\n");

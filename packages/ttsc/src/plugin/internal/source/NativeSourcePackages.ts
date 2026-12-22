@@ -108,6 +108,8 @@ export namespace NativeSourcePackages {
      * batch of package selections; never reused across yields or builds. They
      * serve the checks that decide whether a recorded reading or answer
      * replaces a new one; a check that follows a new reading observes again.
+     * `propose` and `ownPackages` open their own batch when it is absent; a
+     * load that runs several selections in one step lends them one.
      */
     currentWitnessReadings?: Map<string, string>;
   }
@@ -403,7 +405,11 @@ export namespace NativeSourcePackages {
     const batchReadings: SelectionReadings | undefined =
       readings === undefined
         ? undefined
-        : { ...readings, currentWitnessReadings: new Map() };
+        : {
+            ...readings,
+            currentWitnessReadings:
+              readings.currentWitnessReadings ?? new Map(),
+          };
     for (const group of groups.values()) {
       const first = inputs[group[0]!.index]!;
       const observations = inspect({
@@ -466,7 +472,11 @@ export namespace NativeSourcePackages {
     const batchReadings: SelectionReadings | undefined =
       readings === undefined
         ? undefined
-        : { ...readings, currentWitnessReadings: new Map() };
+        : {
+            ...readings,
+            currentWitnessReadings:
+              readings.currentWitnessReadings ?? new Map(),
+          };
     for (const group of groups.values()) {
       const first = inputs[group[0]!.index]!;
       const observations = inspect({

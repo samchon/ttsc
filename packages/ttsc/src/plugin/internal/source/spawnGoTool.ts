@@ -17,6 +17,7 @@ import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProce
 import { spawnSyncResilient } from "../../../internal/spawnSyncResilient";
 import { GO_TOOL_SCRATCH_VARIABLES } from "./GO_TOOL_SCRATCH_VARIABLES";
 import { GoToolResolution } from "./GoToolResolution";
+import { GoToolRuns } from "./GoToolRuns";
 import { windowsGoCommandArgs } from "./windowsGoCommandArgs";
 
 /**
@@ -54,6 +55,7 @@ export function spawnGoTool(
   },
   captureDirectory?: string,
 ): SpawnSyncReturns<string> {
+  GoToolRuns.begin();
   // The child's streams go to files rather than pipes, so no output ceiling
   // applies: `spawnSync` only bounds what it must hold in this process's
   // memory, and a `go build` that says a great deal is not a failure to invent

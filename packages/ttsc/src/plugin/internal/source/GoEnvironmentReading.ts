@@ -572,6 +572,8 @@ export namespace GoEnvironmentReading {
    * @param currentReadings Receives the native observations a served answer was
    *   checked with, for the caller's check of the same synchronous step; left
    *   empty when Go ran.
+   * @param beforeGo Runs right before Go is started, and not at all when the
+   *   record answers; a caller refuses a moved toolchain here.
    * @returns The parsed object, or `undefined` when Go could not answer.
    * @evidence contracts/common.md#principled-implementation A recorded answer is served only under every variable the tool receives and the metadata of every file that selects its toolchain or environment; Go answers whenever either moved.
    * @evidence contracts/common.md#clear-and-simple-design The shared witnessed-answer owner carries the proof; this member only names what Go reads.
@@ -592,6 +594,7 @@ export namespace GoEnvironmentReading {
     projectRoot?: string,
     additionalProjectRoots?: readonly string[],
     currentReadings?: Map<string, string>,
+    beforeGo?: () => void,
   ): Record<string, unknown> | undefined {
     const identity = [
       2,
@@ -616,6 +619,7 @@ export namespace GoEnvironmentReading {
     }
     // Go runs below, so nothing observed before it may answer a later check.
     currentReadings?.clear();
+    beforeGo?.();
     const observed: PluginBuildEnvironmentWitness.Record = new Map();
     witnessToolchain(goBinary, cwd, env, observed);
     const reading = read(

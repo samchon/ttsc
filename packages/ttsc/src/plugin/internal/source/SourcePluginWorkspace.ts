@@ -365,6 +365,9 @@ export namespace SourcePluginWorkspace {
      * Observe the module at this native directory within the reader context.
      * The optional diagnostic owner overrides the creating caller's label only;
      * it changes no selected-tool, environment or byte-content authority.
+     * `beforeGo` runs right before the reader starts Go and not at all when it
+     * already holds the answer, so a caller can refuse a moved toolchain
+     * without observing it for a read that asks Go nothing.
      *
      * @evidence contracts/common.md#principled-implementation The signature associates a native directory with the selected reader's Go-owned module and replacement observation.
      * @evidence contracts/common.md#clear-and-simple-design A directory and optional diagnostic label expose manifest policy without treating the label as native cache authority.
@@ -375,7 +378,11 @@ export namespace SourcePluginWorkspace {
      * @evidence contracts/performance.md#reuse-equivalent-work Implementations supply observations within their selected tool/environment scope; this signature establishes no cross-context memo.
      * @evidence contracts/performance.md#bound-retention-and-release-resources The signature acquires no resource; record retention belongs to the reader's enclosing load or materialized build.
      */
-    read(dir: string, diagnosticPlugin?: string): GoModInfo;
+    read(
+      dir: string,
+      diagnosticPlugin?: string,
+      beforeGo?: () => void,
+    ): GoModInfo;
   }
 
   interface GoModJson {
@@ -439,8 +446,8 @@ export namespace SourcePluginWorkspace {
     const existing = readers?.get(goBinary);
     if (existing !== undefined)
       return {
-        read: (dir, diagnosticPlugin = pluginName) =>
-          existing.read(dir, diagnosticPlugin),
+        read: (dir, diagnosticPlugin = pluginName, beforeGo) =>
+          existing.read(dir, diagnosticPlugin, beforeGo),
       };
     // WARNING (#1712): parse identical bytes once in this pinned tool/load
     // context, including early replacement watch projection and copied scratch
@@ -463,7 +470,7 @@ export namespace SourcePluginWorkspace {
     // witness; undefined without a store or a provable tool.
     let toolIdentity: unknown;
     const reader: GoModReader = {
-      read(dir, diagnosticPlugin = pluginName) {
+      read(dir, diagnosticPlugin = pluginName, beforeGo) {
         OwnedSynchronousProcess.checkpoint();
         const resolved = path.resolve(dir);
         const manifest = path.join(resolved, "go.mod");
@@ -525,6 +532,7 @@ export namespace SourcePluginWorkspace {
                   projectRoot ?? resolved,
                   [resolved],
                   readings,
+                  beforeGo,
                 )
               : undefined;
           if (
@@ -589,6 +597,7 @@ export namespace SourcePluginWorkspace {
           cache.set(byteKey, recalled);
           return recalled;
         }
+        beforeGo?.();
         const info = readGoModInfo(
           resolved,
           goBinary,

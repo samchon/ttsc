@@ -27,6 +27,7 @@ import { pluginDescriptorFailureReason } from "../pluginDescriptorFailureReason"
 import { pluginDescriptorProcessFailure } from "../pluginDescriptorProcessFailure";
 import { CompilerTarget } from "../source/CompilerTarget";
 import { GoEnvironmentReading } from "../source/GoEnvironmentReading";
+import { GoToolRuns } from "../source/GoToolRuns";
 import { NativeSourcePackages } from "../source/NativeSourcePackages";
 import { PluginBuildEnvironmentWitness } from "../source/PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "../source/PluginContentIdentities";
@@ -712,6 +713,20 @@ export namespace loadProjectPlugins {
       witnesses: environmentWitnesses,
       overlays: overlayDirs,
     };
+    // Every selection of this load, and its report of the sources, checks the
+    // same toolchain, thousands of files where the SDK is not a ttsc package.
+    // Steps that nothing separates share one observation of it; a handoff or a
+    // Go command between two of them ends the sharing. A build does not take
+    // part: it observes the toolchain after its key was read.
+    let settled = new Map<string, string>();
+    let settledRuns = GoToolRuns.count();
+    const selectionReadings = () => {
+      if (settledRuns !== GoToolRuns.count()) {
+        settled = new Map();
+        settledRuns = GoToolRuns.count();
+      }
+      return { ...readings, currentWitnessReadings: settled };
+    };
     // Records describing sources must never land inside one, so the store is
     // admitted for source proofs only once every source of the load is known.
     const sourceIdentities = PluginContentIdentities.outside(identities, [
@@ -785,7 +800,7 @@ export namespace loadProjectPlugins {
       effectiveEnv,
       packageReaders,
       sourceIdentities,
-      readings,
+      selectionReadings(),
       project.root,
     );
     const linkedName = (index: number) =>
@@ -908,11 +923,13 @@ export namespace loadProjectPlugins {
       options.onWatchInputs === undefined
         ? undefined
         : sourceWatchInputs(buildDirectories);
-    if (selectedWatchInputs !== undefined)
+    if (selectedWatchInputs !== undefined) {
       yield options.onWatchInputs?.(
         selectedWatchInputs,
         effectiveSourceIdentities,
       );
+      settled = new Map();
+    }
     const keyedDirectories = new Set(buildDirectories);
     // Every host compiles the linked sources under its own module/tool context.
     // Equivalent entries in one module share this metadata command and reader;
@@ -953,7 +970,7 @@ export namespace loadProjectPlugins {
       }
       for (const record of transformHosts)
         contexts.get(record.moduleRoot)!.records.push(record);
-      const hostWitnessReadings = new Map<string, string>();
+      const hostReadings = selectionReadings();
       for (const host of contexts.values()) {
         const moduleHosts = host.records;
         const hostEntries = moduleHosts.map((record) => ({
@@ -975,11 +992,10 @@ export namespace loadProjectPlugins {
           readers: packageReaders,
           identities: effectiveSourceIdentities,
           readings: {
-            ...readings,
+            ...hostReadings,
             overlays: includesSharedCheck
               ? hostOverlays(host.moduleRoot)
               : overlayDirs,
-            currentWitnessReadings: hostWitnessReadings,
           },
           packages: [
             ...hostEntries,
@@ -1019,7 +1035,7 @@ export namespace loadProjectPlugins {
       effectiveEnv,
       packageReaders,
       effectiveSourceIdentities,
-      readings,
+      selectionReadings(),
       project.root,
     );
     standaloneCandidates.forEach((candidate, index) => {
@@ -1235,12 +1251,14 @@ export namespace loadProjectPlugins {
             project.root,
           );
     const workspaceInputs = environment();
-    if (selectedWatchInputs !== undefined)
+    if (selectedWatchInputs !== undefined) {
       yield options.onWatchInputs?.(
         selectedWatchInputs,
         effectiveSourceIdentities,
         workspaceInputs ?? {},
       );
+      settled = new Map();
+    }
     const finalPhase = HostInputObservationPhase.create();
     const currentWorkspaceReadings = new Map<string, string>();
     const workspacesQualified = workspaceWitnesses.every((witness) =>
@@ -1309,9 +1327,11 @@ export namespace loadProjectPlugins {
       // The directories the watch inputs named before the builds, as the builds
       // read them. Package selection shares these readings and also reads a
       // linked plugin's module root, which no build keys on, so only the build
-      // directories are reported.
+      // directories are reported. A directory no build read the environment of
+      // is answered from the observations of the same step: like the builds'
+      // own readings, its state is the one this load started from.
       pluginSources: (() => {
-        const currentWitnessReadings = new Map<string, string>();
+        const { currentWitnessReadings } = selectionReadings();
         return Object.fromEntries(
           [...sourceDigests]
             .filter(([directory]) => keyedDirectories.has(directory))

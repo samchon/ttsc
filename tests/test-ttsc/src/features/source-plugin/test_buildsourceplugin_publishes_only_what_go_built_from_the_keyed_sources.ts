@@ -230,12 +230,12 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
   const observed = PluginBuildEnvironmentWitness.observations() - start;
   assert.equal(reused.binary, first.binary);
   assert.deepEqual(commands, [], "a published binary needs no Go");
-  // The recorded reading, the step before the manifest and the finished key
-  // check these inputs once each; the cache hit shares the key's observations.
-  // The manifest reader checks its own fewer inputs, the toolchain files above
-  // the temporary folder, once more. A second check of either reaches four.
+  // The recorded reading and the finished key check these inputs once each; the
+  // cache hit shares the key's observations, and a manifest whose syntax is
+  // recorded needs no check. Its reader checks its own fewer inputs, the
+  // toolchain files above the temporary folder, once more.
   assert.ok(
-    observed < 4 * witnessed,
+    observed < 3 * witnessed,
     `${observed} observations of ${witnessed} toolchain inputs`,
   );
 
@@ -309,6 +309,16 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
   build("tools");
   assert.equal(builds().length, 2);
   assert.equal(published("tools").length, 1);
+  // One exchanged while Go reports its settings is not asked for the manifest.
+  once("env", () => append(go.binary));
+  build("settings");
+  assert.equal(
+    commands.filter(
+      ({ args }) =>
+        args[2] === "-json" && args[3] === path.join(source, "go.mod"),
+    ).length,
+    1,
+  );
   before = (command) => {
     if (step(command) === "build") append(go.binary);
   };
