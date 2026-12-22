@@ -27,10 +27,10 @@ interface Edges {
  * still, and leaves it with every path in the new run's folder.
  *
  * A build that was refused once must not answer later, when the same request
- * would be admitted. So each refused build is asked for again by a request that
- * nothing refuses, and that request must build.
+ * would be admitted. So the same request follows each refused build, and it must
+ * build again.
  *
- * 1. Refuse or move one fact while a build is published; ask again.
+ * 1. Refuse or move one fact after another while a build is published, then none.
  * 2. Ask for another request's build, for a build whose input moved and for one
  *    without a store: each builds, and only the moved one is replaced.
  * 3. Rewrite the outputs between two reads of a deferred publication, and let one
@@ -121,7 +121,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
   const outside = path.join(root, "outside");
   fs.mkdirSync(outside);
   const rows: [name: string, reason: string, change: Partial<Edges>][] = [
-    ["nothing", "recorded", {}],
+    // This one builds whatever the store holds, so no row stands before it.
     [
       "a refused producer",
       "not-recorded producer-proof-refused",
@@ -168,18 +168,27 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       { answers: ["main.ts"] },
     ],
   ];
-  for (const proof of ["snapshot", "replay"] as const)
-    for (const [name, reason, change] of proof === "replay"
-      ? [...rows, ...replayed]
-      : rows)
-      ledger.row(`${name}, ${proof}`, () => {
-        const directory = store();
-        const first = request(directory, { proof, ...change });
-        assert.deepEqual([first.built, first.decisions.at(-1)], [true, reason]);
-        const second = request(directory, { proof });
-        assert.equal(second.built, name !== "nothing");
-        assert.equal(second.result.status, 0);
+  // The rows of a proof ask one store the same request, so a build it kept in
+  // spite of its refusal answers the next row.
+  for (const proof of ["snapshot", "replay"] as const) {
+    const directory = store();
+    let before = "an empty store";
+    for (const [name, reason, change] of [
+      ...rows,
+      ...(proof === "replay" ? replayed : []),
+      ["nothing", "recorded", {}] satisfies (typeof rows)[number],
+    ]) {
+      ledger.row(`${name}, ${proof}, after ${before}`, () => {
+        const { built, decisions } = request(directory, { proof, ...change });
+        assert.deepEqual([built, decisions.at(-1)], [true, reason]);
       });
+      before = name;
+    }
+    ledger.row(`the admitted build, ${proof}`, () => {
+      const { built, result } = request(directory, { proof });
+      assert.deepEqual([built, result.status], [false, 0]);
+    });
+  }
 
   // 2. A stored build answers its own request alone.
   for (const proof of ["snapshot", "replay"] as const)

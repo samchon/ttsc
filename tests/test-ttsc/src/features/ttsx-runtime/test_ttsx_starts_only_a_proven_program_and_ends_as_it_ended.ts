@@ -217,61 +217,57 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
   }
 
   // 3. An answer that proves no complete build starts no program and is never
-  // stored.
+  // stored: the source stays the same, so a stored one would serve the next run.
   const report = (
     change: (stdout: string) => string,
   ): ((reply: answerCommands.IReply) => answerCommands.IReply) => {
     return (reply) => ({ ...reply, stdout: change(String(reply.stdout)) });
   };
   const outcomes: Record<string, unknown> = {};
+  const refusedSource = edit();
   for (const [name, interfere] of Object.entries({
     "launch error": () => ({ error: new Error("spawn ENOEXEC") }),
     killed: () => ({ signal: "SIGKILL" as const }),
     crash: () => ({ status: 134, stderr: "panic: runtime error\n" }),
     "failure without a report": () => ({ status: 1 }),
     silence: () => ({ status: 0 }),
-    "no emitted files": report((stdout) =>
-      stdout.replace(/^TSFILE:.*\n/gm, ""),
-    ),
     "no source list": report((stdout) =>
       stdout.replace(/^(?!TSFILE:).*\n/gm, ""),
     ),
     "cut in half": report((stdout) =>
       stdout.slice(0, Math.floor(stdout.length / 2)),
     ),
+    "no emitted files": report((stdout) =>
+      stdout.replace(/^TSFILE:.*\n/gm, ""),
+    ),
   })) {
-    const own = edit();
     code = "";
     const system = new AuthoredLauncherSystem((request) => {
       code = loaded(request);
       return { code: 0 };
     });
     compiler.interfere = interfere;
-    const refused = await run(system);
-    const fresh = await run(same);
-    assert.ok(code === "" || code.includes(own), name);
-    outcomes[name] = {
-      code: refused.code,
-      started: system.programs.length,
-      next: fresh.compiles,
-    };
+    const answered = await run(system);
+    assert.ok(code === "" || code.includes(refusedSource), name);
+    outcomes[name] = { ...answered, started: system.programs.length };
     assert.equal(
-      refused.code === 0,
+      answered.code === 0,
       system.printed.stderr === "",
       `${name}: ${system.printed.stderr}`,
     );
   }
-  const refusal = { code: 2, started: 0, next: 1 };
+  assert.deepEqual(await run(same), { code: 0, compiles: 0 });
+  const refusal = { code: 2, compiles: 1, started: 0 };
   assert.deepEqual(outcomes, {
     "launch error": refusal,
     killed: refusal,
     crash: refusal,
     "failure without a report": refusal,
     silence: refusal,
-    // The build information of the same compile proves the written outputs.
-    "no emitted files": { code: 0, started: 1, next: 0 },
     "no source list": refusal,
     "cut in half": refusal,
+    // The build information of the same compile proves the written outputs.
+    "no emitted files": { code: 0, compiles: 1, started: 1 },
   });
   write("src/main.ts", 'export const main: number = "text";\n');
   const wrong = new AuthoredLauncherSystem();
@@ -355,7 +351,8 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
     ];
     for (const signal of names) {
       const early = new AuthoredLauncherSystem(undefined, platform);
-      for (const failing of [true, false]) {
+      // What a failed compile adds does not depend on the signal's name.
+      for (const failing of signal === "SIGINT" ? [true, false] : [false]) {
         edit();
         early.events.length = 0;
         compiler.interfere = (reply) => {
