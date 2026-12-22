@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import vm from "node:vm";
 
 import { runLookup } from "../../../../packages/graph/src/server/runLookup";
 import { runTour } from "../../../../packages/graph/src/server/runTour";
@@ -17,6 +18,10 @@ import {
  * 1. Rank a small graph by lookup and by tour, counting the splits.
  * 2. Add four hundred unrelated names to the same file and rank again.
  * 3. Require the same answers and the same number of splits.
+ * 4. Ask for a name that starts with an acronym: its two words find a name that
+ *    holds them the other way around, by lookup and before another flow by tour.
+ * 5. Ask for a very long run of capitals: it is read once, not once from each of
+ *    its letters (samchon/ttsc#2620).
  *
  * @evidence contracts/testing.md#behavioral-verification The real runLookup and runTour rank an authored graph. The first hit and the tour's flow are asserted, so a ranking that splits nothing and matches nothing fails.
  * @evidence contracts/testing.md#independent-expectations The matching names and the four hundred unrelated ones are authored. The count comes from the split built-in, not from a counter in the product.
@@ -35,6 +40,56 @@ export function test_ttscgraph_ranking_splits_only_names_that_hold_a_term(): voi
   ]);
   assert.ok(small.splits > 0);
   assert.deepEqual(rank(200), small);
+
+  // 4.
+  const other = declaration("function", "alphaStart", 1);
+  const server = declaration("function", "serverOfHttp", 2);
+  const [otherEnd, serverEnd] = [
+    declaration("function", "alphaEnd", 3),
+    declaration("function", "betaEnd", 4),
+  ];
+  const graph = createSyntheticGraph(
+    [other, server, otherEnd, serverEnd],
+    [
+      { from: other.id, to: otherEnd.id, kind: "calls" },
+      { from: server.id, to: serverEnd.id, kind: "calls" },
+    ],
+  );
+  const lookup = (query: string): string[] =>
+    runLookup(graph, { type: "lookup", query }).result.hits.map(
+      ({ name }) => name,
+    );
+  const tour = (name: string): string[] | undefined =>
+    runTour(graph, { type: "tour", reinterpretations: [name] }, "Follow it")
+      .result.primaryFlow[0]?.steps;
+  assert.deepEqual(lookup("HTTPServer"), ["serverOfHttp"]);
+  assert.deepEqual(tour("HTTPServer"), ["serverOfHttp -[calls]-> betaEnd"]);
+
+  // 5.
+  const long = "A".repeat(400_000);
+  for (const run of [() => lookup(long).length, () => tour(long)?.length])
+    vm.runInNewContext("run()", { run }, { timeout: 30_000 });
+  assert.deepEqual(lookup(long), []);
+}
+
+const file = "src/shop.ts";
+
+function declaration(
+  kind: ResolverGraphNode["kind"],
+  name: string,
+  line: number,
+  owner?: string,
+): ResolverGraphNode {
+  const qualifiedName = owner === undefined ? name : `${owner}.${name}`;
+  return {
+    id: `${file}#${qualifiedName}:${kind}`,
+    kind,
+    name,
+    ...(owner === undefined ? {} : { qualifiedName }),
+    file,
+    external: false,
+    evidence: { startLine: line },
+  };
 }
 
 /** Rank one graph with pairs of unrelated names, and count the splits. */
@@ -43,24 +98,6 @@ function rank(pairs: number): {
   flows: string[][];
   splits: number;
 } {
-  const file = "src/shop.ts";
-  const declaration = (
-    kind: ResolverGraphNode["kind"],
-    name: string,
-    line: number,
-    owner?: string,
-  ): ResolverGraphNode => {
-    const qualifiedName = owner === undefined ? name : `${owner}.${name}`;
-    return {
-      id: `${file}#${qualifiedName}:${kind}`,
-      kind,
-      name,
-      ...(owner === undefined ? {} : { qualifiedName }),
-      file,
-      external: false,
-      evidence: { startLine: line },
-    };
-  };
   const service = declaration("class", "OrderService", 1);
   const cancel = declaration("method", "cancelOrder", 2, "OrderService");
   const charge = declaration("function", "chargeOrderCard", 3);
