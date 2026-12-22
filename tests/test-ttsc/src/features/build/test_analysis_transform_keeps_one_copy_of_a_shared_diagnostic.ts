@@ -7,6 +7,7 @@ import { BuildTiming } from "../../../../../packages/ttsc/src/compiler/internal/
 import { normalizeBuildOutput } from "../../../../../packages/ttsc/src/compiler/internal/build/normalizeBuildOutput";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 import { answerCommands } from "../../internal/answerCommands";
 
 /**
@@ -33,16 +34,20 @@ export function test_analysis_transform_keeps_one_copy_of_a_shared_diagnostic():
       "main.ts": "export const x = 1;\nexport const y = 2;\n",
       "tsconfig.json": JSON.stringify({ files: ["main.ts"] }),
       host: "",
+      node: "",
       tsc: "",
     }),
   );
   const host = path.join(root, "host");
   const compiler = path.join(root, "tsc");
+  // Every analysis reads its Node whole, so a small file stands for it.
+  const node = path.join(root, "node");
   const analyze = (reply: answerCommands.IReply | undefined) => {
     const options = {
       binary: compiler,
       cwd: root,
       emit: false,
+      env: { TTSC_NODE_BINARY: node },
       plugins: false as const,
     };
     const execution = BuildExecution.resolveExecutionContext(options);
@@ -76,6 +81,7 @@ export function test_analysis_transform_keeps_one_copy_of_a_shared_diagnostic():
           ),
           BuildTiming.createBuildTiming(options),
         ),
+      () => AuthoredDescriptorEvaluator.runtime(node),
     );
     return { binaries: commands.map(({ binary }) => binary), commands, result };
   };

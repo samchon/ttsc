@@ -8,6 +8,7 @@ import type { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
+import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
 
 /**
@@ -38,6 +39,9 @@ export async function test_ttscservice_asks_its_one_host_for_exactly_what_it_was
   const main = path.join(root, "src", "main.ts");
   const outside = path.join(parent, "outside.ts");
   for (const file of [main, outside]) fs.writeFileSync(file, "");
+  // Every service reads its Node whole, so a small file stands for it.
+  const node = path.join(parent, "authored-node");
+  fs.writeFileSync(node, "authored node", { mode: 0o755 });
 
   const lines: unknown[] = [];
   let answer = "";
@@ -67,9 +71,13 @@ export async function test_ttscservice_asks_its_one_host_for_exactly_what_it_was
     compiler.run(
       () =>
         new TtscService(
-          { cwd: root, env: { TTSC_PROBE: "given" } },
+          { cwd: root, env: { TTSC_NODE_BINARY: node, TTSC_PROBE: "given" } },
           { plugins, start: starter.start },
         ),
+      (command) => {
+        assert.equal(command.binary, node);
+        return AuthoredDescriptorEvaluator.runtime(node);
+      },
     );
   const said = async <T>(reply: unknown, ask: () => Promise<T>): Promise<T> => {
     answer = typeof reply === "string" ? reply : JSON.stringify(reply);
@@ -90,7 +98,7 @@ export async function test_ttscservice_asks_its_one_host_for_exactly_what_it_was
   assert.equal(options.cwd, root);
   assert.equal(options.env!.TTSC_PROBE, "given");
   assert.equal(options.env!.TTSC_TSGO_BINARY, compiler.binary);
-  assert.equal(options.env!.TTSC_NODE_BINARY, process.execPath);
+  assert.equal(options.env!.TTSC_NODE_BINARY, node);
 
   // 2. One line for each call, a batch included.
   assert.equal(
