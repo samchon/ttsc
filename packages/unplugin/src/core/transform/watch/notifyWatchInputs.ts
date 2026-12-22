@@ -76,6 +76,9 @@ export function notifyWatchInputs(
       false,
       () => generationWatchInputs(cached),
       routedInputs,
+      cached.result.type === "success"
+        ? groupedWatchMatcher(cached, cached.result, state)
+        : undefined,
     )
   ) {
     hooks.markVolatile?.();
@@ -156,9 +159,9 @@ const GROUPED_MATCHERS = new WeakMap<
 >();
 
 /**
- * Share a generation's routing inputs among Vite importers. Importers can keep
- * this matcher after eviction, so its closure takes no cached transform or
- * compiler result.
+ * Share a generation's routing inputs among Vite importers and the bridge of a
+ * build host. Both can keep this matcher after eviction, so its closure takes
+ * no cached transform or compiler result.
  */
 function groupedWatchMatcher(
   cached: TtscCachedProjectTransform,

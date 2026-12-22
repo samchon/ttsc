@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { prepareProjectRecordDirectory } from "./prepareProjectRecordDirectory";
 import { privateProjectRecordAvailable } from "./privateProjectRecordAvailable";
+import { projectSignals } from "./projectSignals";
 import { readProjectRecordFile } from "./readProjectRecordFile";
 import { writeProjectRecordFile } from "./writeProjectRecordFile";
 
@@ -37,8 +38,11 @@ let bare = 0;
  * an invalidation before the host restores cached output. A watching bridge's
  * later signals remain retryable.
  *
- * @returns Whether the file moved, which a host that does not watch the record
- *   is then told (`openHostWatchBridge`).
+ * The project's signal file moves with it (`projectSignals`), first, because
+ * that is the file the module hosts depend on.
+ *
+ * @returns Whether either file moved, which a host that does not watch them is
+ *   then told (`openHostWatchBridge`).
  * @throws When startup requires a signal and the native update fails.
  * @evidence contracts/common.md#principled-implementation A readable record preserves its project proof while choosing a distinct finite signal even beyond safe-integer precision; an unreadable existing file receives a bare marker without creating a deleted project's file.
  * @evidence contracts/common.md#clear-and-simple-design The operation advances the number where the writer always puts it, uses the shared reader and writer for a file whose end it cannot read, and a bounded in-place write for an undecodable one.
@@ -54,9 +58,11 @@ export function signalProjectRecordFile(
   privateStorage = false,
   required = false,
 ): boolean {
+  let moved = false;
   try {
     if (privateStorage && !privateProjectRecordAvailable(file))
       throw new Error(`unavailable private project record: ${file}`);
+    moved = projectSignals.move(projectSignals.ofProject(file), privateStorage);
     if (advanceInPlace(file, privateStorage)) return true;
     const record = readProjectRecordFile(file);
     if (record === undefined) {
@@ -87,7 +93,7 @@ export function signalProjectRecordFile(
       );
     // A record that cannot be written signals nothing. The host's next pass
     // still re-proves the generation against the filesystem.
-    return false;
+    return moved;
   }
 }
 

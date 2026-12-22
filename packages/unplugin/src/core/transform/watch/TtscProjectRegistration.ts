@@ -29,6 +29,22 @@ export interface TtscProjectRegistration {
   [MANAGED_PROJECT_RECORDS]?: true;
 
   /**
+   * Whether one of the `changed` inputs, in the spelling of {@link inputs}, can
+   * change what `file` compiles to. A successful generation supplies it, so a
+   * bridge can run the modules a change reaches instead of all of them.
+   *
+   * @evidence contracts/common.md#principled-implementation The generation that produced the outputs answers from its own import graph and declared dependencies.
+   * @evidence contracts/common.md#clear-and-simple-design One predicate, the one a dev server's importers are matched by, serves both kinds of host.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A generation that cannot answer supplies none, and its host runs every module.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the question, the spelling and who supplies the answer.
+   * @evidence contracts/portability.md#os-neutral-implementation Inputs keep their registered native spelling, and files compare by the generation's filesystem identity.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The declaration selects no algorithm; `selectAffectedFiles` owns it.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The declaration computes nothing; the matcher owns its memo per change.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The declaration retains nothing; the bridge owns how long it keeps one.
+   */
+  affected?: (file: string, changed: ReadonlySet<string>) => boolean;
+
+  /**
    * The digest of snapshot bytes this process wrote or found identical in
    * {@link record} for the delivery's revision (`projectRecordDigest`), or
    * `undefined` when persistence accepted no bytes for that revision. A host

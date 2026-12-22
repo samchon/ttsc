@@ -7,6 +7,7 @@ import type { HostWatchBridge } from "./HostWatchBridge";
 import { PROJECT_RECORD_DIRECTORY } from "./PROJECT_RECORD_DIRECTORY";
 import { fallbackRecordStorage } from "./fallbackRecordStorage";
 import { privateProjectRecordAvailable } from "./privateProjectRecordAvailable";
+import { projectSignals } from "./projectSignals";
 import { refreshProjectRecordFile } from "./refreshProjectRecordFile";
 import { shareInputProofs } from "./shareInputProofs";
 
@@ -99,6 +100,19 @@ export function refreshProjectRecordFiles(
       records.some((file) => !privateProjectRecordAvailable(file)))
   )
     throw unsafe();
+  // A signal without its record has no state to prove, while a host may still
+  // restore modules that depend on it.
+  const recorded = new Set(records);
+  for (const name of names) {
+    const signal = path.join(directory, name);
+    const record = projectSignals.recordOf(signal);
+    if (record === undefined || recorded.has(record)) continue;
+    try {
+      projectSignals.move(signal, privateStorage);
+    } catch (error) {
+      if (privateStorage) throw error;
+    }
+  }
   const holds = shareInputProofs();
   for (const file of records) {
     refreshProjectRecordFile(

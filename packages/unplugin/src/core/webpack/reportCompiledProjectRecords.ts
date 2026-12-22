@@ -1,16 +1,14 @@
 import type { HostWatchBridge } from "../bridge/HostWatchBridge";
 
 /**
- * Tell a watching webpack or Rspack compiler's bridge which project records the
- * compile that just ended depends on (`HostWatchBridge.compiled`), read from
- * the compilation's own file dependencies.
+ * Tell a watching webpack or Rspack compiler's bridge that its compile ended,
+ * and which of the bridge's files it depends on (`HostWatchBridge.compiled`),
+ * read from the compilation's own file dependencies.
  *
  * The host's completed-compilation dependency collection determines which
- * registered records its watcher is expected to hear. The bridge suspends
- * repeated moves for records absent from that collection; input observation and
- * owed signals remain. A reintroduced watched record with an owed signal can
- * resume signaling. This report does not prove a generation's inputs or
- * acknowledge that a signal has been answered.
+ * files its watcher is expected to hear. The bridge forgets the modules absent
+ * from that collection; input observation remains. This report does not prove a
+ * generation's inputs or acknowledge that a run has been answered.
  *
  * Membership uses the host collection's native record spelling exactly. Its
  * inclusion of restored modules' dependencies is a host premise, not a
@@ -29,9 +27,8 @@ import type { HostWatchBridge } from "../bridge/HostWatchBridge";
  *   substitutes for the dependency representation the host actually supplied.
  * @evidence contracts/performance.md#efficient-algorithms
  *   A supplied has operation avoids copying N dependencies; otherwise one
- *   Set materializes them. Delegated compiled checks R registered records,
- *   with native spelling/host lookup costs and possible signal/timer work
- *   when previously unwatched owed records rejoin. Missing bridge does no work.
+ *   Set materializes them. Delegated compiled looks up one file per delivered
+ *   module. Missing bridge does no work.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   All record queries in this report share one supplied has operation or
  *   materialized dependency Set. A later compilation supplies a new population;

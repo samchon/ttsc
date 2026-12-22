@@ -27,7 +27,6 @@ import { resolveOptions } from "./options/resolveOptions";
 import type { TtscRollupDelivery } from "./rollup/TtscRollupDelivery";
 import { createRollupCachedModuleProof } from "./rollup/createRollupCachedModuleProof";
 import { rollupDeliveryOptions } from "./rollup/rollupDeliveryOptions";
-import { selectRollupCachedModuleTransform } from "./rollup/selectRollupCachedModuleTransform";
 import type { TtscTransformResult } from "./transform/TtscTransformResult";
 import { createAliasPaths } from "./transform/alias/createAliasPaths";
 import type { TtscTransformCache } from "./transform/cache/TtscTransformCache";
@@ -223,6 +222,17 @@ export function createTtscPluginOptions(
         viteLifecycle.usePolling,
       ),
       farmRoot === undefined ? undefined : farmUpdates.request,
+      {
+        // Rollup, Rolldown and a Vite build visit every module in each build,
+        // so one signal for all of them starts it, and Rollup asks which of
+        // them must run. The others run only what depends on a moved file.
+        modules:
+          meta.framework === "webpack" ||
+          meta.framework === "rspack" ||
+          meta.framework === "farm",
+        // Farm reports no end of an update.
+        passes: meta.framework !== "farm",
+      },
     );
   const closeBridge = async (): Promise<void> => {
     const open = bridge;
@@ -304,7 +314,8 @@ export function createTtscPluginOptions(
     name,
     includes,
     currentDeliveryOptions,
-    () => bridge === undefined,
+    () => bridge,
+    stripQuery,
   );
   const answersRollupCache = (context: {
     getNativeBuildContext?: () => NativeBuildContext | undefined;
@@ -314,18 +325,32 @@ export function createTtscPluginOptions(
     context.getNativeBuildContext?.() === undefined &&
     context.meta?.rollupVersion !== undefined &&
     context.meta.rolldownVersion === undefined;
-  // A module Rollup would serve from its cache runs again while the bridge
-  // owes the signal of a record it moved (samchon/ttsc#1460), and wherever its
-  // delivery's record moved since (`createRollupCachedModuleProof`).
+  // A module Rollup would serve from its cache runs again once a change reached
+  // it (samchon/ttsc#1460), and in a build without a watching session wherever
+  // its delivery's record moved since (`createRollupCachedModuleProof`).
   const shouldTransformCachedModule = (module: {
     id: string;
     meta?: Record<string, unknown>;
-  }): true | null =>
-    selectRollupCachedModuleTransform(bridge, cachedModules, module);
+  }): true | null => (cachedModules.moved(module) ? true : null);
 
-  const endOneShotBuild = function (this: {
-    meta?: { watchMode?: boolean };
-  }): void {
+  // The project signals a Rollup, Rolldown or Vite build watches, and the
+  // plugin context of the build in progress. A file watched through a
+  // transform's context belongs to that module, and Rollup drops the cached
+  // output of every module such a file belongs to. Watched through the plugin's
+  // context, it starts a build and leaves the question of each module to
+  // `shouldTransformCachedModule`. Rollup forgets it with each build.
+  const projectSignalFiles = new Set<string>();
+  let buildContext: { addWatchFile(file: string): void } | undefined;
+  const hearHostChange = (id: string): void =>
+    bridge?.changed(stripQuery(id));
+  const endBuild = (error: unknown): void =>
+    bridge?.compiled(undefined, error === undefined);
+
+  const endRollupBuild = function (
+    this: { meta?: { watchMode?: boolean } },
+    error?: unknown,
+  ): void {
+    endBuild(error);
     if (this.meta?.watchMode !== true) rollupSessions?.end();
   };
   const closeBuildWatcher = async (): Promise<void> => {
@@ -346,11 +371,20 @@ export function createTtscPluginOptions(
           }) => void,
         ): void;
       };
+      invalid?: {
+        tap(name: string, callback: (file: string | null) => void): void;
+      };
       watchClose: { tap(name: string, callback: () => void): void };
       shutdown: { tap(name: string, callback: () => void): void };
     };
   }): void => {
     registerTtscSourceMapLoader(compiler);
+    // Called at the first event of a change, before the build that the host
+    // delays by its aggregation time. The signals of the modules the change
+    // reaches then move in time for that build.
+    compiler.hooks.invalid?.tap(name, (file) => {
+      if (typeof file === "string") hearHostChange(file);
+    });
     compiler.hooks.done.tap(name, (stats) => {
       reportCompiledProjectRecords(bridge, stats.compilation.fileDependencies);
     });
@@ -448,6 +482,7 @@ export function createTtscPluginOptions(
         serveInputs.attach(server);
       },
       watchChange(id, change) {
+        hearHostChange(id);
         if (change.event === "delete") serveInputs.forget(stripQuery(id));
       },
       // Vite calls buildEnd when the dev server closes, and Rollup calls it at
@@ -465,7 +500,8 @@ export function createTtscPluginOptions(
       // fixing one of the two sites alone left this host recompiling the whole
       // project per edit (samchon/ttsc#1301). The watching build hands its
       // teardown to `closeWatcher` below instead.
-      async buildEnd() {
+      async buildEnd(error) {
+        endBuild(error);
         if (viteLifecycle.end(this)) {
           await serveInputs.dispose();
         }
@@ -510,22 +546,24 @@ export function createTtscPluginOptions(
     // which repeats per rebuild, so those hosts would start discarding a valid
     // generation on every edit, which is samchon/ttsc#1300 again.
     rollup: {
-      buildEnd: endOneShotBuild,
+      buildEnd: endRollupBuild,
       closeWatcher: closeBuildWatcher,
-      // Rollup asks here before it serves a module from its cache. A record
+      // Rollup asks here before it serves a module from its cache. A file
       // moved while Rollup is building invalidates the cache that build
       // started from, and the build's own result then replaces it, so the
       // modules were served from the cache on the rerun and stayed on their
-      // old output (samchon/ttsc#1460): while the bridge owes a signal every
-      // module is transformed instead, which registers the record and answers
-      // it. A build handed a cache has no watcher at all, and its modules run
-      // again wherever their delivery's record moved since, which that build
-      // proves first.
+      // old output (samchon/ttsc#1460). The bridge knows the state each output
+      // was delivered under instead, and answers for each module. A build
+      // handed a cache has no watcher at all, and its modules run again
+      // wherever their delivery's record moved since, which that build proves
+      // first.
       shouldTransformCachedModule,
+      watchChange: hearHostChange,
     },
     rolldown: {
-      buildEnd: endOneShotBuild,
+      buildEnd: endRollupBuild,
       closeWatcher: closeBuildWatcher,
+      watchChange: hearHostChange,
     },
 
     // These hosts map a top-level buildEnd to a per-compilation hook, so use
@@ -613,6 +651,10 @@ export function createTtscPluginOptions(
           bridge = openBridge(this.getNativeBuildContext?.());
         }
         passStartedAt = bridge?.begin();
+        if (this.getNativeBuildContext?.() === undefined) {
+          buildContext = this;
+          for (const file of projectSignalFiles) this.addWatchFile(file);
+        }
         if (restoresUnanswered(this)) {
           const identity = captureCompilerArguments(
             resolveCompilerEnvironment(options.runExternalCode),
@@ -666,17 +708,27 @@ export function createTtscPluginOptions(
             this.getNativeBuildContext?.(),
           )).begin())
         : undefined;
-      // A build host takes the project's record, and nothing else, through
-      // the same channel that watches the module itself: Farm relates a watch
-      // file to the module that named it, the webpack and Rspack loader
-      // contexts hold the module-level channel (a compilation-level one
-      // schedules a pass without invalidating the module), and every other
-      // host has one `addWatchFile`.
+      // A build host takes the module's and the project's signal, and nothing
+      // else, through the same channel that watches the module itself: Farm
+      // relates a watch file to the module that named it, and the webpack and
+      // Rspack loader contexts hold the module-level channel (a
+      // compilation-level one schedules a pass without invalidating the
+      // module). Every other host takes the project's signal alone, for its
+      // build instead of the module.
       const { addWatchFile, loaderContext } = createBuildWatchFile(
         this,
         native,
         file,
       );
+      const watchForBuild = (signal: string): void => {
+        projectSignalFiles.add(signal);
+        try {
+          (buildContext ?? this).addWatchFile(signal);
+        } catch {
+          // Another build of this instance has ended since it began.
+          addWatchFile(signal);
+        }
+      };
       const toolDirectory = hostToolDirectory(hostRoot());
       const viteServeHooks = createViteServeWatchHooks(
         viteLifecycle.command,
@@ -702,7 +754,7 @@ export function createTtscPluginOptions(
       // What the delivery was handed, for Rollup's cache to be answered by:
       // the record, or that no cache may serve the module.
       const handed: {
-        record?: { digest: string; file: string; privateStorage?: true };
+        record?: NonNullable<NonNullable<TtscRollupDelivery>["record"]>;
         unprovable: boolean;
       } = { unprovable: false };
       const result = await transformTtsc(
@@ -720,8 +772,16 @@ export function createTtscPluginOptions(
           ...(viteServeHooks ?? {
             project: {
               register: (registration: TtscProjectRegistration) => {
-                registerProjectRecord({
+                const state = registerProjectRecord({
                   addWatchFile,
+                  module:
+                    native === undefined
+                      ? { file, watchProject: watchForBuild }
+                      : {
+                          file,
+                          watchModule: addWatchFile,
+                          watchProject: addWatchFile,
+                        },
                   ...(bridge !== undefined && bridgeStartedAt !== undefined
                     ? {
                         bridge: {
@@ -740,6 +800,7 @@ export function createTtscPluginOptions(
                     ...(registration[MANAGED_PROJECT_RECORDS] === true
                       ? { privateStorage: true as const }
                       : {}),
+                    ...(state === undefined ? {} : { state }),
                   };
               },
               toolDirectory,

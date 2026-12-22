@@ -81,24 +81,24 @@ export function runTurbopackLoader(
     callback(undefined, source);
     return;
   }
-  // The project's record goes into Turbopack's `fileDependencies` set beside
-  // the module, and nothing else does: the record moves when any input of the
-  // generation does, so an edit to a type-only input the compile consulted
-  // re-runs this loader. `addDependency` is bound so the webpack loader
+  // The project's signal and the module's own go into Turbopack's
+  // `fileDependencies` set beside the module, and nothing else does: the bridge
+  // moves the module's when an input that reaches it changes, so an edit to a
+  // type-only input the compile consulted re-runs this loader
+  // (`projectSignals`). `addDependency` is bound so the webpack loader
   // context stays `this` inside it; the hook fires on cache hits too, which is
   // required because the shared transform cache lives for the worker lifetime
   // across requests. A module the plugin declared volatile is marked
   // uncacheable through the same loader contract.
   //
-  // The record lives in the tool directory of the root Turbopack resolved
+  // The signals live in the tool directory of the root Turbopack resolved
   // (`rootContext`), inside its project filesystem root, which Turbopack
   // rejects a dependency outside of (samchon/ttsc#1422) and whose watcher
-  // hears the record move. Turbopack
-  // takes a dependency's state as its baseline only when the loader returns,
-  // so a change landing before then never re-runs the module
-  // (samchon/ttsc#1423); the bridge observes every input from the compile on
-  // and moves the record again until a registration proves a delivery read
-  // the changed state.
+  // hears them move. Turbopack takes a dependency's state as its baseline only
+  // when the loader returns, so a change landing before then never re-runs the
+  // module (samchon/ttsc#1423); the bridge observes every input from the
+  // compile on and moves the module's signal again until a registration, in
+  // this worker or another, proves a delivery read the changed state.
   const bindings = createTurbopackLoaderBindings(context);
   const { addDependency, emitError } = bindings;
   const watching = worker.environment.NODE_ENV !== "production";
@@ -138,6 +138,11 @@ export function runTurbopackLoader(
                   ? { bridge: { instance: bridge, startedAt: bridgeStartedAt } }
                   : {}),
                 registration,
+                module: {
+                  file,
+                  watchModule: addDependency,
+                  watchProject: addDependency,
+                },
               }),
             toolDirectory,
             // Turbopack takes no record outside its root, so a watching worker

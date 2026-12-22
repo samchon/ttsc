@@ -14,6 +14,7 @@ import { pathIdentityKey } from "../filesystem/pathIdentityKey";
 import { hostInputStateHash } from "../inputs/hostInputStateHash";
 import { MISSING_INPUT_STATE } from "../validation/MISSING_INPUT_STATE";
 import { RECOVERY_TREE_DIGEST } from "./RECOVERY_TREE_DIGEST";
+import type { TtscProjectRegistration } from "./TtscProjectRegistration";
 import type { TtscTransformHooks } from "./TtscTransformHooks";
 import type { TtscWatchInput } from "./TtscWatchInput";
 import { projectMembershipInput } from "./projectMembershipInput";
@@ -111,6 +112,8 @@ const HANDED = new WeakMap<
  * @param inputs The generation's inputs, derived on first call.
  * @param additionalInputs This delivery's config-selection inputs, which can
  *   differ between modules served from the same generation.
+ * @param matcher Which modules of a successful generation a changed input
+ *   reaches (`TtscProjectRegistration.affected`).
  * @returns Whether the host was handed the record.
  * @throws {TtscProjectRecordUnwritableError} When a watching session's
  *   successful delivery can be handed no record.
@@ -129,6 +132,7 @@ export function notifyProjectRecord(
   failed: boolean,
   inputs: () => readonly TtscWatchInput[],
   additionalInputs: readonly TtscWatchInput[] = [],
+  matcher?: TtscProjectRegistration["affected"],
 ): boolean {
   // A fresh-only result has no complete dependency closure to persist. A
   // current read cannot manufacture the evaluation-time facts it lacks.
@@ -218,8 +222,19 @@ export function notifyProjectRecord(
     written.privateStorage === record.privateStorage
       ? written.digest
       : undefined;
+  const { routed } = handed;
   project.register({
     ...(digest === undefined ? {} : { digest }),
+    // The compiler never read a config that only routed modules, so its graph
+    // names no module for one, while its edit can route any of them elsewhere.
+    ...(matcher === undefined
+      ? {}
+      : {
+          affected: (file: string, changed: ReadonlySet<string>) => {
+            for (const input of changed) if (routed.has(input)) return true;
+            return matcher(file, changed);
+          },
+        }),
     ...(record.privateStorage
       ? { [MANAGED_PROJECT_RECORDS]: true as const }
       : {}),

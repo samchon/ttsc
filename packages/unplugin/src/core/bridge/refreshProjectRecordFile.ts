@@ -7,6 +7,7 @@ import { privateProjectRecordAvailable } from "./privateProjectRecordAvailable";
 import { projectRecordArgumentsMatch } from "./projectRecordArgumentsMatch";
 import { projectRecordMoved } from "./projectRecordMoved";
 import { projectRecordWatchInputs } from "./projectRecordWatchInputs";
+import { projectSignals } from "./projectSignals";
 import { readProjectRecordFile } from "./readProjectRecordFile";
 import { signalProjectRecordFile } from "./signalProjectRecordFile";
 
@@ -113,6 +114,8 @@ export function refreshProjectRecordFile(
   // going away, and it ends there.
   if (!filesystem.exists(record.tsconfig)) {
     try {
+      // The signals first: a record left behind brings the next proof here.
+      projectSignals.remove(file);
       fs.rmSync(file, { force: true });
     } catch (cause) {
       if (required)
