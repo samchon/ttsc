@@ -1,0 +1,165 @@
+// Package configevaluations keeps what executable plugin configs evaluated to,
+// so a resident host starts a config process only after an input of the config
+// changed.
+package configevaluations
+
+import (
+  "crypto/sha256"
+  "errors"
+  "fmt"
+  "io/fs"
+  "os"
+  "path/filepath"
+  "sync"
+  "syscall"
+)
+
+// Evaluation is an evaluated config value with the inputs its evaluation read.
+//
+// @evidence contracts/common.md#principled-implementation An input keeps its digest and its physical path apart from its name, so a missing proof stays distinct from a proven absence.
+// @evidence contracts/common.md#clear-and-simple-design One value carries what a loader observed, for the reports of a plugin and for the store alike.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Every observation comes from the loader that ran the config, and none is derived from the config's name or format.
+// @evidence contracts/common.md#meaningful-documentation Each member states what its presence, absence and nil value mean.
+// @evidence contracts/portability.md#os-neutral-implementation Paths keep the native spelling of the loader, beside the physical path the operating system gave.
+// @evidenceExclude contracts/performance.md#efficient-algorithms A type declaration chooses no processing strategy.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A type declaration computes nothing. Store decides the reuse.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A type declaration acquires and holds no runtime resource.
+type Evaluation struct {
+  // Complete reports whether the loader could observe every resolution. It says
+  // nothing about the stability of a single input.
+  Complete bool
+  // Hashes holds the SHA-256 digest of each input, and nil for an absent one. An
+  // input without an entry moved during the evaluation and has no proof.
+  Hashes map[string]*string
+  // Inputs lists every path the evaluation read or looked for.
+  Inputs []string
+  // Realpaths holds the physical path of each input, under the rules of Hashes.
+  Realpaths map[string]*string
+  // Value is the decoded JSON of what the config exported.
+  Value any
+}
+
+// Store keeps the evaluations of one process. The zero value is ready, and a nil
+// Store keeps nothing.
+//
+// A resident host loads a config again for every Program, and an evaluation is a
+// whole process, so a value stands for as long as every input it was made from
+// answers as it did (samchon/ttsc#2442, samchon/ttsc#2627). What the inputs
+// cannot show, such as a file the config reads itself, is seen when the host
+// starts again. The environment needs no comparison, because a host keeps the
+// one it was started with.
+//
+// @evidence contracts/common.md#principled-implementation An entry is addressed by everything a caller can vary and judged by the recorded state of its inputs, never by age.
+// @evidence contracts/common.md#clear-and-simple-design One map behind one lock serves every executable format of every plugin.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts What the inputs cannot show is documented as a limit, and no timer or file name stands in for it.
+// @evidence contracts/common.md#meaningful-documentation The comment states the lifetime of a value, its limits and the zero and nil stores.
+// @evidence contracts/portability.md#os-neutral-implementation Keys are the native paths of the caller, and the working directory is what the operating system reports.
+// @evidence contracts/performance.md#efficient-algorithms A lookup costs one map access and one check per recorded input.
+// @evidence contracts/performance.md#reuse-equivalent-work A process that would repeat an evaluation with unchanged inputs is not started.
+// @evidence contracts/performance.md#bound-retention-and-release-resources One entry per config file, resolution root and working directory is held, and a new evaluation replaces it.
+type Store struct {
+  mu      sync.Mutex
+  entries map[request]Evaluation
+}
+
+// request is everything beside the inputs that decides an evaluation.
+type request struct {
+  location       string
+  resolutionRoot string
+  // cwd is where the loader process starts, which a config can ask for. A host
+  // that serves several projects changes it between them.
+  cwd string
+}
+
+// Evaluate returns the kept evaluation of a config while it is current, and else
+// what load returns.
+//
+// A failure, an incomplete observation and an input that moved during the
+// evaluation prove nothing, so such an answer is given once and not kept.
+//
+// @evidence contracts/common.md#principled-implementation A value is kept only with a complete proof of its inputs and returned only while that proof holds.
+// @evidence contracts/common.md#clear-and-simple-design The caller supplies the evaluation as a function, so the store knows no format and no process.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An unproven answer passes through unkept, and a failure removes the value it replaced.
+// @evidence contracts/common.md#meaningful-documentation The comment states when load runs and which answers are not kept.
+// @evidence contracts/portability.md#os-neutral-implementation A process without a readable working directory evaluates without the store.
+// @evidence contracts/performance.md#efficient-algorithms The comparison stops at the first input that changed.
+// @evidence contracts/performance.md#reuse-equivalent-work The lock covers the evaluation, so a second request for the same config waits for its answer.
+// @evidence contracts/performance.md#bound-retention-and-release-resources An outdated entry is dropped before its replacement is evaluated, and the lock is released on every return.
+func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluation, error)) (Evaluation, error) {
+  if s == nil {
+    return load()
+  }
+  cwd, err := os.Getwd()
+  if err != nil {
+    return load()
+  }
+  key := request{location: location, resolutionRoot: resolutionRoot, cwd: cwd}
+  s.mu.Lock()
+  defer s.mu.Unlock()
+  if kept, found := s.entries[key]; found && kept.current() {
+    return kept, nil
+  }
+  delete(s.entries, key)
+  loaded, err := load()
+  if err == nil && loaded.proven() {
+    if s.entries == nil {
+      s.entries = map[request]Evaluation{}
+    }
+    s.entries[key] = loaded
+  }
+  return loaded, err
+}
+
+// proven reports that every input of the evaluation was observed with its state.
+func (e Evaluation) proven() bool {
+  if !e.Complete || len(e.Inputs) == 0 {
+    return false
+  }
+  for _, input := range e.Inputs {
+    hash, hashed := e.Hashes[input]
+    realpath, resolved := e.Realpaths[input]
+    if !hashed || !resolved || (hash == nil) != (realpath == nil) {
+      return false
+    }
+  }
+  return true
+}
+
+// current reports that every input still has the state the evaluation saw.
+func (e Evaluation) current() bool {
+  for _, input := range e.Inputs {
+    if !inputIsCurrent(input, e.Hashes[input], e.Realpaths[input]) {
+      return false
+    }
+  }
+  return true
+}
+
+// inputIsCurrent compares one path with its observation: absent, or a file or
+// directory of that digest at that physical path.
+func inputIsCurrent(input string, hash, realpath *string) bool {
+  if hash == nil || realpath == nil {
+    // A link without a target is not absent: Lstat still finds it.
+    _, err := os.Lstat(input)
+    return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+  }
+  stat, err := os.Stat(input)
+  if err != nil {
+    return false
+  }
+  // The recorder gives every directory one digest, whatever it holds.
+  body := []byte("ttsc:host-input:directory\x00")
+  if !stat.IsDir() {
+    if !stat.Mode().IsRegular() {
+      return false
+    }
+    if body, err = os.ReadFile(input); err != nil {
+      return false
+    }
+  }
+  if fmt.Sprintf("%x", sha256.Sum256(body)) != *hash {
+    return false
+  }
+  physical := PhysicalPath(input)
+  return physical != nil && *physical == filepath.Clean(*realpath)
+}

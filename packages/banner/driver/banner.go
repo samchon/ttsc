@@ -16,6 +16,7 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
   "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
   "github.com/samchon/ttsc/packages/ttsc/driver/resolutioninputs"
@@ -72,8 +73,9 @@ func validateBannerConfig(config map[string]any) error {
 // parsing and formatting process the config/banner bytes linearly.
 //
 // JSON loads need no child. Executable config uses a child process and TypeScript
-// also owns a temporary directory, removed by defer. stderr streams to the
-// parent; stdout has no byte cap and evaluation has no deadline. Cleanup errors
+// also owns a temporary directory, removed by defer. The value serves every later
+// Program of this process until an input of the config changes, so an edit of the
+// project starts no child. stderr streams to the parent; stdout has no byte cap and evaluation has no deadline. Cleanup errors
 // are not reported. Successful loader output must carry dependency observations;
 // unsupported public resolution observation is reported separately from input
 // mutation, so fresh evaluation can succeed without claiming reusable inputs.
@@ -186,7 +188,7 @@ func resolveBannerText(edge configLoaderEdge, config map[string]any, cwd, tsconf
     return "", err
   }
   reportBannerConfigInputs(loaded, reporter)
-  text, ok, err := bannerTextFromConfigValue(loaded.value, filepath.Base(location))
+  text, ok, err := bannerTextFromConfigValue(loaded.Value,filepath.Base(location))
   if err != nil {
     return "", err
   }
@@ -283,123 +285,56 @@ func tsconfigBaseDir(cwd, tsconfigPath string) string {
   return driver.PluginConfigBaseDir(cwd, tsconfigPath)
 }
 
-type bannerLoadedConfig struct {
-  // complete concerns resolution capability; missing per-input proofs still signal instability.
-  complete bool
-
-  hashes    map[string]*string
-  inputs    []string
-  realpaths map[string]*string
-  value     any
-}
-
 // loadBannerConfigFileWithInputs loads and evaluates a banner config file and
 // returns its exported value with the input observations of the load. The file
 // must be named banner.config.{ts,cts,mts,js,cjs,mjs,json}; JS/CJS/MJS variants
 // run under Node, TypeScript variants compile and run via ttsx in a temp
-// directory, and JSON files are parsed natively. The value is validated by
+// directory, and JSON files are parsed natively. A process starts only when
+// edge.evaluations holds no current value. The value is validated by
 // bannerTextFromConfigValue, not here.
 //
 // resolutionRoot is the project directory the TypeScript branch anchors its
 // toolchain resolution on when the config file's own ancestry answers nothing;
 // see configToolAnchors. The JSON and JS branches spawn no ttsx and ignore it.
-func loadBannerConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (bannerLoadedConfig, error) {
+func loadBannerConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (configevaluations.Evaluation, error) {
   if !isBannerConfigFileName(filepath.Base(location)) {
-    return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: config file must be named banner.config.{ts,cts,mts,js,cjs,mjs,json}: %s", location)
+    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: config file must be named banner.config.{ts,cts,mts,js,cjs,mjs,json}: %s", location)
   }
   ext := strings.ToLower(filepath.Ext(location))
   switch ext {
   case ".json":
     body, err := os.ReadFile(location)
     if err != nil {
-      return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: read config file %s: %w", location, err)
+      return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: read config file %s: %w", location, err)
     }
     value, err := parseBannerJSONConfigFile(location, body)
     digest := fmt.Sprintf("%x", sha256.Sum256(body))
-    return bannerLoadedConfig{complete: true, hashes: map[string]*string{location: &digest}, inputs: []string{location}, realpaths: map[string]*string{location: physicalHostInput(location)}, value: value}, err
+    return configevaluations.Evaluation{Complete: true, Hashes: map[string]*string{location: &digest}, Inputs: []string{location}, Realpaths: map[string]*string{location: configevaluations.PhysicalPath(location)}, Value: value}, err
   case ".js", ".cjs", ".mjs":
-    output, err := edge.run(bannerScriptConfigLoaderCommand(location))
-    return settleBannerConfigLoader("config file", location, output, err)
+    return edge.evaluations.Evaluate(location, resolutionRoot, func() (configevaluations.Evaluation, error) {
+      output, err := edge.run(bannerScriptConfigLoaderCommand(location))
+      return settleBannerConfigLoader("config file", location, output, err)
+    })
   }
-  return loadBannerTypeScriptConfigFileWithInputs(edge, location, resolutionRoot)
+  return edge.evaluations.Evaluate(location, resolutionRoot, func() (configevaluations.Evaluation, error) {
+    return loadBannerTypeScriptConfigFileWithInputs(edge, location, resolutionRoot)
+  })
 }
 
 // reportBannerConfigInputs reports every input of one load. An input without a
 // proof is reported by its path alone, which declines its reuse.
-func reportBannerConfigInputs(loaded bannerLoadedConfig, reporter hostInputReporter) {
-  for _, input := range loaded.inputs {
+func reportBannerConfigInputs(loaded configevaluations.Evaluation, reporter hostInputReporter) {
+  for _, input := range loaded.Inputs {
     reporter.ReportHostInput(input)
-    if hash, ok := loaded.hashes[input]; ok {
+    if hash, ok := loaded.Hashes[input]; ok {
       reporter.ReportHostInputHash(input, hash)
     }
-    if realpath, ok := loaded.realpaths[input]; ok {
+    if realpath, ok := loaded.Realpaths[input]; ok {
       reporter.ReportHostInputRealpath(input, realpath)
     }
   }
-  if !loaded.complete {
+  if !loaded.Complete {
     reporter.ReportObservationIncomplete()
-  }
-}
-
-func physicalHostInput(file string) *string {
-  resolved, err := filepath.Abs(file)
-  if err != nil {
-    return nil
-  }
-  resolved = filepath.Clean(resolved)
-  seen := make(map[string]struct{})
-  for range 255 {
-    if _, exists := seen[resolved]; exists {
-      return nil
-    }
-    seen[resolved] = struct{}{}
-    if evaluated, evalErr := filepath.EvalSymlinks(resolved); evalErr == nil {
-      evaluated, evalErr = filepath.Abs(evaluated)
-      if evalErr != nil {
-        return nil
-      }
-      evaluated = filepath.Clean(evaluated)
-      if _, statErr := os.Stat(evaluated); statErr != nil {
-        return nil
-      }
-      return &evaluated
-    }
-    next, ok := resolveHostInputLinkAncestor(resolved)
-    if !ok {
-      return nil
-    }
-    resolved = next
-  }
-  return nil
-}
-
-// resolveHostInputLinkAncestor follows the nearest link-like ancestor and
-// reattaches its remaining suffix. Windows junction children can be opened and
-// os.Readlink exposes the junction itself even when EvalSymlinks rejects the
-// complete child path.
-func resolveHostInputLinkAncestor(location string) (string, bool) {
-  probe := filepath.Clean(location)
-  suffix := make([]string, 0)
-  for {
-    if target, err := os.Readlink(probe); err == nil {
-      if !filepath.IsAbs(target) {
-        target = filepath.Join(filepath.Dir(probe), target)
-      }
-      for i := len(suffix) - 1; i >= 0; i-- {
-        target = filepath.Join(target, suffix[i])
-      }
-      absolute, absErr := filepath.Abs(target)
-      if absErr != nil {
-        return "", false
-      }
-      return filepath.Clean(absolute), true
-    }
-    parent := filepath.Dir(probe)
-    if parent == probe {
-      return "", false
-    }
-    suffix = append(suffix, filepath.Base(probe))
-    probe = parent
   }
 }
 
@@ -447,6 +382,8 @@ var configEvaluation string
 type configLoaderEdge struct {
   // createDirectory creates the private directory of one TypeScript loader.
   createDirectory func(location string) (string, error)
+  // evaluations keeps the values of earlier processes. nil keeps none.
+  evaluations *configevaluations.Store
   // linkModules gives a loader directory the node_modules nearest the config.
   linkModules func(tempDir, sourceDir string) error
   // run starts a prepared process and returns its standard output at its end.
@@ -455,11 +392,16 @@ type configLoaderEdge struct {
   writeFile func(name string, data []byte, mode os.FileMode) error
 }
 
+// sharedConfigEvaluations belongs to the process, as the plugin's hook has no
+// owner that outlives one Program.
+var sharedConfigEvaluations = &configevaluations.Store{}
+
 func nativeConfigLoaderEdge() configLoaderEdge {
   return configLoaderEdge{
     createDirectory: func(location string) (string, error) {
       return configloaderscratch.CreateLoaderTempDir(location, os.TempDir(), os.Getenv("TTSC_NATIVE_PLUGIN_RECORD_ROOT"), "ttsc-banner-config-")
     },
+    evaluations: sharedConfigEvaluations,
     linkModules: linkNearestNodeModules,
     run:         (*exec.Cmd).Output,
     writeFile:   os.WriteFile,
@@ -500,16 +442,16 @@ func bannerScriptConfigLoaderCommand(location string) *exec.Cmd {
 // could not put there is a reason a caller can act on, so that arrives through
 // the payload channel instead, and only a process without one is described by
 // how it ended.
-func settleBannerConfigLoader(kind, location string, output []byte, failure error) (bannerLoadedConfig, error) {
+func settleBannerConfigLoader(kind, location string, output []byte, failure error) (configevaluations.Evaluation, error) {
   if failure != nil {
     if reason := loaderFailureReason(output); reason != "" {
-      return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: load %s %s: %s", kind, location, reason)
+      return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: load %s %s: %s", kind, location, reason)
     }
-    return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: load %s %s: %w", kind, location, failure)
+    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: load %s %s: %w", kind, location, failure)
   }
   loaded, err := decodeBannerConfigLoaderOutput(output)
   if err != nil {
-    return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: parse %s %s output: %w", kind, location, err)
+    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: parse %s %s output: %w", kind, location, err)
   }
   return loaded, nil
 }
@@ -518,7 +460,7 @@ func settleBannerConfigLoader(kind, location string, output []byte, failure erro
 // the executed loader. Accepting a bare value would report complete dependency
 // observations even though no observations were returned. Missing probe values
 // remain legitimate nullable entries inside the snapshot maps.
-func decodeBannerConfigLoaderOutput(output []byte) (bannerLoadedConfig, error) {
+func decodeBannerConfigLoaderOutput(output []byte) (configevaluations.Evaluation, error) {
   var envelope struct {
     Complete *bool `json:"complete"`
 
@@ -529,19 +471,19 @@ func decodeBannerConfigLoaderOutput(output []byte) (bannerLoadedConfig, error) {
     Value     json.RawMessage    `json:"value"`
   }
   if err := json.Unmarshal(output, &envelope); err != nil {
-    return bannerLoadedConfig{}, err
+    return configevaluations.Evaluation{}, err
   }
   if envelope.Error != "" {
-    return bannerLoadedConfig{}, fmt.Errorf("%s", envelope.Error)
+    return configevaluations.Evaluation{}, fmt.Errorf("%s", envelope.Error)
   }
   if len(envelope.Value) == 0 || envelope.Complete == nil || envelope.Inputs == nil || envelope.Hashes == nil || envelope.Realpaths == nil {
-    return bannerLoadedConfig{}, fmt.Errorf("config loader must return a value with dependency observations")
+    return configevaluations.Evaluation{}, fmt.Errorf("config loader must return a value with dependency observations")
   }
   var value any
   if err := json.Unmarshal(envelope.Value, &value); err != nil {
-    return bannerLoadedConfig{}, err
+    return configevaluations.Evaluation{}, err
   }
-  return bannerLoadedConfig{complete: *envelope.Complete, hashes: envelope.Hashes, inputs: envelope.Inputs, realpaths: envelope.Realpaths, value: value}, nil
+  return configevaluations.Evaluation{Complete: *envelope.Complete, Hashes: envelope.Hashes, Inputs: envelope.Inputs, Realpaths: envelope.Realpaths, Value: value}, nil
 }
 
 // loadBannerTypeScriptConfigFileWithInputs compiles and runs a TypeScript banner
@@ -554,19 +496,19 @@ func decodeBannerConfigLoaderOutput(output []byte) (bannerLoadedConfig, error) {
 // resolved from the project rather than from the process environment alone; see
 // configToolAnchors. When TEMP is on another volume, an already-open identity
 // store can hold the loader without changing the config directory's metadata.
-func loadBannerTypeScriptConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (bannerLoadedConfig, error) {
+func loadBannerTypeScriptConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (configevaluations.Evaluation, error) {
   if !filepath.IsAbs(location) {
-    return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: resolve relative config import %s: expected an absolute config path", location)
+    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: resolve relative config import %s: expected an absolute config path", location)
   }
   tempDir, err := edge.createDirectory(location)
   if err != nil {
-    return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: create config loader tempdir: %w", err)
+    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: create config loader tempdir: %w", err)
   }
   defer os.RemoveAll(tempDir)
 
   loader, tsconfig, err := prepareBannerTypeScriptConfigLoader(edge, tempDir, location)
   if err != nil {
-    return bannerLoadedConfig{}, err
+    return configevaluations.Evaluation{}, err
   }
   output, err := edge.run(bannerTypeScriptConfigLoaderCommand(tempDir, loader, tsconfig, location, resolutionRoot))
   return settleBannerConfigLoader("TypeScript config file", location, output, err)

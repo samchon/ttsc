@@ -11,22 +11,14 @@ import (
   _ "unsafe"
 
   _ "github.com/samchon/ttsc/packages/banner/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
-
-// bannerLoadedConfig mirrors the driver's unexported result of one config load
-// field for field; the linknamed functions below return it by value.
-type bannerLoadedConfig struct {
-  complete  bool
-  hashes    map[string]*string
-  inputs    []string
-  realpaths map[string]*string
-  value     any
-}
 
 // ConfigLoaderEdge mirrors the driver's unexported configLoaderEdge field for
 // field: everything a config load does outside the memory of its process.
 type ConfigLoaderEdge struct {
   CreateDirectory func(location string) (string, error)
+  Evaluations     *configevaluations.Store
   LinkModules     func(tempDir, sourceDir string) error
   Run             func(command *exec.Cmd) ([]byte, error)
   WriteFile       func(name string, data []byte, mode os.FileMode) error
@@ -94,7 +86,7 @@ func BannerResolveBannerTextWithReporters(edge ConfigLoaderEdge, config map[stri
 }
 
 //go:linkname BannerLoadConfigFileWithInputs github.com/samchon/ttsc/packages/banner/driver.loadBannerConfigFileWithInputs
-func BannerLoadConfigFileWithInputs(edge ConfigLoaderEdge, location, resolutionRoot string) (bannerLoadedConfig, error)
+func BannerLoadConfigFileWithInputs(edge ConfigLoaderEdge, location, resolutionRoot string) (configevaluations.Evaluation, error)
 
 //go:linkname bannerTtsxCommandContext github.com/samchon/ttsc/packages/banner/driver.ttsxCommandContext
 func bannerTtsxCommandContext(ctx context.Context, anchors []string, args ...string) *exec.Cmd

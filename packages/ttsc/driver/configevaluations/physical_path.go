@@ -1,0 +1,82 @@
+package configevaluations
+
+import (
+  "os"
+  "path/filepath"
+)
+
+// PhysicalPath returns the absolute path of a config input behind every link, as
+// Node's realpath names it, or nil when nothing exists there.
+//
+// Windows opens files below a junction although filepath.EvalSymlinks may refuse
+// the whole path, so a refused path is followed link by link.
+//
+// @evidence contracts/common.md#principled-implementation The operating system resolves the path, and only a path it refuses is followed through the links it reports.
+// @evidence contracts/common.md#clear-and-simple-design One resolver serves the proof a plugin reports for a JSON config and the comparison of a kept evaluation.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A path without a target answers nil, never its own spelling.
+// @evidence contracts/common.md#meaningful-documentation The comment states the result, the missing case and why links are followed by hand.
+// @evidence contracts/portability.md#os-neutral-implementation Links are recognized by os.Readlink on every platform, which covers junctions without a test of the platform.
+// @evidence contracts/performance.md#efficient-algorithms An ordinary path takes one resolution. A linked one takes one more per link, at most 255.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is an observation of the present state, so an earlier one cannot replace it.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No handle outlives the call and nothing is retained.
+func PhysicalPath(file string) *string {
+  resolved, err := filepath.Abs(file)
+  if err != nil {
+    return nil
+  }
+  resolved = filepath.Clean(resolved)
+  seen := make(map[string]struct{})
+  for range 255 {
+    if _, exists := seen[resolved]; exists {
+      return nil
+    }
+    seen[resolved] = struct{}{}
+    if evaluated, evalErr := filepath.EvalSymlinks(resolved); evalErr == nil {
+      evaluated, evalErr = filepath.Abs(evaluated)
+      if evalErr != nil {
+        return nil
+      }
+      evaluated = filepath.Clean(evaluated)
+      if _, statErr := os.Stat(evaluated); statErr != nil {
+        return nil
+      }
+      return &evaluated
+    }
+    next, ok := followNearestLink(resolved)
+    if !ok {
+      return nil
+    }
+    resolved = next
+  }
+  return nil
+}
+
+// followNearestLink follows the nearest link-like ancestor and reattaches its
+// remaining suffix. Windows junction children can be opened and os.Readlink
+// exposes the junction itself even when EvalSymlinks rejects the complete child
+// path.
+func followNearestLink(location string) (string, bool) {
+  probe := filepath.Clean(location)
+  suffix := make([]string, 0)
+  for {
+    if target, err := os.Readlink(probe); err == nil {
+      if !filepath.IsAbs(target) {
+        target = filepath.Join(filepath.Dir(probe), target)
+      }
+      for i := len(suffix) - 1; i >= 0; i-- {
+        target = filepath.Join(target, suffix[i])
+      }
+      absolute, absErr := filepath.Abs(target)
+      if absErr != nil {
+        return "", false
+      }
+      return filepath.Clean(absolute), true
+    }
+    parent := filepath.Dir(probe)
+    if parent == probe {
+      return "", false
+    }
+    suffix = append(suffix, filepath.Base(probe))
+    probe = parent
+  }
+}

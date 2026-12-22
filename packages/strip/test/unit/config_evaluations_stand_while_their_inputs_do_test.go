@@ -11,6 +11,7 @@ import (
   "testing"
 
   shared "github.com/samchon/ttsc/packages/strip/test/internal/shared"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
 // TestConfigEvaluationsStandWhileTheirInputsDo verifies when a resident host
@@ -66,7 +67,7 @@ func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
     // A resolution also looks below a file, where nothing can be.
     below := filepath.Join(f.module, "package.json")
     f.edge = stripNativeConfigLoaderEdge()
-    f.edge.evaluations = &configEvaluations{}
+    f.edge.evaluations = &configevaluations.Store{}
     f.edge.run = func(*exec.Cmd) ([]byte, error) {
       f.runs++
       if f.failure != nil {

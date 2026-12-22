@@ -9,28 +9,21 @@ import (
   "os"
   "os/exec"
   "strings"
-  "sync"
   _ "unsafe"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   _ "github.com/samchon/ttsc/packages/strip/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
 // configLoaderEdge mirrors the driver's own type field for field: everything a
 // config load does outside the memory of its process.
 type configLoaderEdge struct {
   createDirectory func(location string) (string, error)
-  evaluations     *configEvaluations
+  evaluations     *configevaluations.Store
   linkModules     func(tempDir, sourceDir string) error
   run             func(command *exec.Cmd) ([]byte, error)
   writeFile       func(name string, data []byte, mode os.FileMode) error
-}
-
-// configEvaluations mirrors the driver's own type field for field. A case only
-// allocates one, and the driver fills it.
-type configEvaluations struct {
-  mu      sync.Mutex
-  entries map[struct{ location, resolutionRoot, cwd string }]stripLoadedConfig
 }
 
 //go:linkname stripNativeConfigLoaderEdge github.com/samchon/ttsc/packages/strip/driver.nativeConfigLoaderEdge
@@ -170,19 +163,8 @@ func stripLinkNodeModules(goos, nodeModules, link string, symlink, junction func
 //go:linkname stripTtsxCommandContext github.com/samchon/ttsc/packages/strip/driver.stripTtsxCommandContext
 func stripTtsxCommandContext(ctx context.Context, anchors []string, args ...string) *exec.Cmd
 
-//go:linkname stripPhysicalHostInput github.com/samchon/ttsc/packages/strip/driver.stripPhysicalHostInput
-func stripPhysicalHostInput(location string) *string
-
-type stripLoadedConfig struct {
-  complete  bool
-  hashes    map[string]*string
-  inputs    []string
-  realpaths map[string]*string
-  value     any
-}
-
 //go:linkname stripLoadStripConfigFileWithInputs github.com/samchon/ttsc/packages/strip/driver.loadStripConfigFileWithInputs
-func stripLoadStripConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (stripLoadedConfig, error)
+func stripLoadStripConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (configevaluations.Evaluation, error)
 
 //go:linkname stripRelativeImportSpecifier github.com/samchon/ttsc/packages/strip/driver.stripRelativeImportSpecifier
 func stripRelativeImportSpecifier(fromDir, location string) (string, error)

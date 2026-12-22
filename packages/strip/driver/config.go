@@ -16,6 +16,7 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
   "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
   "github.com/samchon/ttsc/packages/ttsc/driver/resolutioninputs"
@@ -114,7 +115,7 @@ func loadStripConfigMap(edge configLoaderEdge, pluginConfig map[string]any, cwd,
     return nil, err
   }
   reportStripConfigInputs(loaded, reporter)
-  cfg, ok := loaded.value.(map[string]any)
+  cfg, ok := loaded.Value.(map[string]any)
   if !ok {
     return nil, fmt.Errorf("@ttsc/strip: config file %s must export an object", configFilePath)
   }
@@ -174,18 +175,6 @@ func resolveStripConfigFilePath(configPath, cwd, tsconfigPath string) string {
   return filepath.Join(stripDiscoveryBaseDir(cwd, tsconfigPath), configPath)
 }
 
-// stripLoadedConfig is an evaluated config value with the inputs its
-// evaluation read.
-type stripLoadedConfig struct {
-  // complete concerns resolution capability, independently of per-input stability.
-  complete bool
-
-  hashes    map[string]*string
-  inputs    []string
-  realpaths map[string]*string
-  value     any
-}
-
 // loadStripConfigFileWithInputs loads and deserializes a strip config file at
 // location together with the inputs its evaluation read. The format is
 // determined by extension: .json is parsed natively; .js/.cjs/.mjs run through
@@ -196,107 +185,45 @@ type stripLoadedConfig struct {
 // toolchain resolution on when the config file's own ancestry answers nothing;
 // see stripConfigToolAnchors. The JSON and JS branches spawn no ttsx and
 // ignore it.
-func loadStripConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (stripLoadedConfig, error) {
+func loadStripConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (configevaluations.Evaluation, error) {
   ext := strings.ToLower(filepath.Ext(location))
   switch ext {
   case ".json":
     body, err := os.ReadFile(location)
     if err != nil {
-      return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: read config file %s: %w", location, err)
+      return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/strip: read config file %s: %w", location, err)
     }
     value, err := parseStripJSONConfigFile(location, body)
     digest := fmt.Sprintf("%x", sha256.Sum256(body))
-    return stripLoadedConfig{complete: true, hashes: map[string]*string{location: &digest}, inputs: []string{location}, realpaths: map[string]*string{location: stripPhysicalHostInput(location)}, value: value}, err
+    return configevaluations.Evaluation{Complete: true, Hashes: map[string]*string{location: &digest}, Inputs: []string{location}, Realpaths: map[string]*string{location: configevaluations.PhysicalPath(location)}, Value: value}, err
   case ".js", ".cjs", ".mjs":
-    return edge.evaluations.evaluate(location, resolutionRoot, func() (stripLoadedConfig, error) {
+    return edge.evaluations.Evaluate(location, resolutionRoot, func() (configevaluations.Evaluation, error) {
       output, err := edge.run(stripScriptConfigLoaderCommand(location))
       return settleStripConfigLoader("config file", location, output, err)
     })
   case ".ts", ".cts", ".mts":
-    return edge.evaluations.evaluate(location, resolutionRoot, func() (stripLoadedConfig, error) {
+    return edge.evaluations.Evaluate(location, resolutionRoot, func() (configevaluations.Evaluation, error) {
       return loadStripTypeScriptConfigFileWithInputs(edge, location, resolutionRoot)
     })
   default:
-    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: unsupported config file extension %q for %s", ext, location)
+    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/strip: unsupported config file extension %q for %s", ext, location)
   }
 }
 
 // reportStripConfigInputs reports every input of one load. An input without a
 // proof is reported by its path alone, which declines its reuse.
-func reportStripConfigInputs(loaded stripLoadedConfig, reporter hostInputReporter) {
-  for _, input := range loaded.inputs {
+func reportStripConfigInputs(loaded configevaluations.Evaluation, reporter hostInputReporter) {
+  for _, input := range loaded.Inputs {
     reporter.ReportHostInput(input)
-    if hash, ok := loaded.hashes[input]; ok {
+    if hash, ok := loaded.Hashes[input]; ok {
       reporter.ReportHostInputHash(input, hash)
     }
-    if realpath, ok := loaded.realpaths[input]; ok {
+    if realpath, ok := loaded.Realpaths[input]; ok {
       reporter.ReportHostInputRealpath(input, realpath)
     }
   }
-  if !loaded.complete {
+  if !loaded.Complete {
     reporter.ReportObservationIncomplete()
-  }
-}
-
-func stripPhysicalHostInput(file string) *string {
-  resolved, err := filepath.Abs(file)
-  if err != nil {
-    return nil
-  }
-  resolved = filepath.Clean(resolved)
-  seen := make(map[string]struct{})
-  for range 255 {
-    if _, exists := seen[resolved]; exists {
-      return nil
-    }
-    seen[resolved] = struct{}{}
-    if evaluated, evalErr := filepath.EvalSymlinks(resolved); evalErr == nil {
-      evaluated, evalErr = filepath.Abs(evaluated)
-      if evalErr != nil {
-        return nil
-      }
-      evaluated = filepath.Clean(evaluated)
-      if _, statErr := os.Stat(evaluated); statErr != nil {
-        return nil
-      }
-      return &evaluated
-    }
-    next, ok := stripResolveHostInputLinkAncestor(resolved)
-    if !ok {
-      return nil
-    }
-    resolved = next
-  }
-  return nil
-}
-
-// stripResolveHostInputLinkAncestor follows the nearest link-like ancestor and
-// reattaches its remaining suffix. Windows junction children can be opened and
-// os.Readlink exposes the junction itself even when EvalSymlinks rejects the
-// complete child path.
-func stripResolveHostInputLinkAncestor(location string) (string, bool) {
-  probe := filepath.Clean(location)
-  suffix := make([]string, 0)
-  for {
-    if target, err := os.Readlink(probe); err == nil {
-      if !filepath.IsAbs(target) {
-        target = filepath.Join(filepath.Dir(probe), target)
-      }
-      for i := len(suffix) - 1; i >= 0; i-- {
-        target = filepath.Join(target, suffix[i])
-      }
-      absolute, absErr := filepath.Abs(target)
-      if absErr != nil {
-        return "", false
-      }
-      return filepath.Clean(absolute), true
-    }
-    parent := filepath.Dir(probe)
-    if parent == probe {
-      return "", false
-    }
-    suffix = append(suffix, filepath.Base(probe))
-    probe = parent
   }
 }
 
@@ -323,7 +250,7 @@ type configLoaderEdge struct {
   // createDirectory creates the private directory of one TypeScript loader.
   createDirectory func(location string) (string, error)
   // evaluations keeps the values of earlier processes. nil keeps none.
-  evaluations *configEvaluations
+  evaluations *configevaluations.Store
   // linkModules gives a loader directory the node_modules nearest the config.
   linkModules func(tempDir, sourceDir string) error
   // run starts a prepared process and returns its standard output at its end.
@@ -331,6 +258,10 @@ type configLoaderEdge struct {
   // writeFile writes one file of a loader directory.
   writeFile func(name string, data []byte, mode os.FileMode) error
 }
+
+// sharedConfigEvaluations belongs to the process, as the plugin's hooks have no
+// owner that outlives one Program.
+var sharedConfigEvaluations = &configevaluations.Store{}
 
 func nativeConfigLoaderEdge() configLoaderEdge {
   return configLoaderEdge{
@@ -378,16 +309,16 @@ func stripScriptConfigLoaderCommand(location string) *exec.Cmd {
 // could not put there is a reason a caller can act on, so that arrives through
 // the payload channel instead, and only a process without one is described by
 // how it ended.
-func settleStripConfigLoader(kind, location string, output []byte, failure error) (stripLoadedConfig, error) {
+func settleStripConfigLoader(kind, location string, output []byte, failure error) (configevaluations.Evaluation, error) {
   if failure != nil {
     if reason := loaderFailureReason(output); reason != "" {
-      return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: load %s %s: %s", kind, location, reason)
+      return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/strip: load %s %s: %s", kind, location, reason)
     }
-    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: load %s %s: %w", kind, location, failure)
+    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/strip: load %s %s: %w", kind, location, failure)
   }
   loaded, err := decodeStripConfigLoaderOutput(output)
   if err != nil {
-    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: parse %s %s output: %w", kind, location, err)
+    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/strip: parse %s %s output: %w", kind, location, err)
   }
   return loaded, nil
 }
@@ -396,7 +327,7 @@ func settleStripConfigLoader(kind, location string, output []byte, failure error
 // the executed loader. Accepting a bare value would report complete dependency
 // observations even though no observations were returned. Missing probe values
 // remain legitimate nullable entries inside the snapshot maps.
-func decodeStripConfigLoaderOutput(output []byte) (stripLoadedConfig, error) {
+func decodeStripConfigLoaderOutput(output []byte) (configevaluations.Evaluation, error) {
   var envelope struct {
     Complete *bool `json:"complete"`
 
@@ -407,19 +338,19 @@ func decodeStripConfigLoaderOutput(output []byte) (stripLoadedConfig, error) {
     Value     json.RawMessage    `json:"value"`
   }
   if err := json.Unmarshal(output, &envelope); err != nil {
-    return stripLoadedConfig{}, err
+    return configevaluations.Evaluation{}, err
   }
   if envelope.Error != "" {
-    return stripLoadedConfig{}, fmt.Errorf("%s", envelope.Error)
+    return configevaluations.Evaluation{}, fmt.Errorf("%s", envelope.Error)
   }
   if len(envelope.Value) == 0 || envelope.Complete == nil || envelope.Inputs == nil || envelope.Hashes == nil || envelope.Realpaths == nil {
-    return stripLoadedConfig{}, fmt.Errorf("config loader must return a value with dependency observations")
+    return configevaluations.Evaluation{}, fmt.Errorf("config loader must return a value with dependency observations")
   }
   var value any
   if err := json.Unmarshal(envelope.Value, &value); err != nil {
-    return stripLoadedConfig{}, err
+    return configevaluations.Evaluation{}, err
   }
-  return stripLoadedConfig{complete: *envelope.Complete, hashes: envelope.Hashes, inputs: envelope.Inputs, realpaths: envelope.Realpaths, value: value}, nil
+  return configevaluations.Evaluation{Complete: *envelope.Complete, Hashes: envelope.Hashes, Inputs: envelope.Inputs, Realpaths: envelope.Realpaths, Value: value}, nil
 }
 
 // loadStripTypeScriptConfigFileWithInputs evaluates a .ts/.cts/.mts config file by writing
@@ -435,19 +366,19 @@ func decodeStripConfigLoaderOutput(output []byte) (stripLoadedConfig, error) {
 // resolved from the project rather than from the process environment alone;
 // see stripConfigToolAnchors. An already-open identity store can hold the
 // loader on a cross-volume TEMP setup without moving the config directory.
-func loadStripTypeScriptConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (stripLoadedConfig, error) {
+func loadStripTypeScriptConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (configevaluations.Evaluation, error) {
   if !filepath.IsAbs(location) {
-    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: resolve relative config import %s: expected an absolute config path", location)
+    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/strip: resolve relative config import %s: expected an absolute config path", location)
   }
   tempDir, err := edge.createDirectory(location)
   if err != nil {
-    return stripLoadedConfig{}, fmt.Errorf("@ttsc/strip: create config loader tempdir: %w", err)
+    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/strip: create config loader tempdir: %w", err)
   }
   defer os.RemoveAll(tempDir)
 
   loader, tsconfig, err := prepareStripTypeScriptConfigLoader(edge, tempDir, location)
   if err != nil {
-    return stripLoadedConfig{}, err
+    return configevaluations.Evaluation{}, err
   }
   output, err := edge.run(stripTypeScriptConfigLoaderCommand(tempDir, loader, tsconfig, location, resolutionRoot))
   return settleStripConfigLoader("TypeScript config file", location, output, err)
