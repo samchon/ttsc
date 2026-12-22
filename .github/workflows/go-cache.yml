@@ -62,7 +62,7 @@ jobs:
       # and race binaries of its unit jobs, and the hosts the cells build.
       - run: pnpm install --frozen-lockfile
         if: ${{ steps.go-objects.outputs.hit != 'true' }}
-      - run: pnpm run build --host-graph
+      - run: pnpm run build --host
         if: ${{ steps.go-objects.outputs.hit != 'true' }}
       - run: pnpm run test:go
         if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner != 'ubuntu-24.04-arm' }}

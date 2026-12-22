@@ -126,7 +126,7 @@ jobs:
       - name: Build what the boundary cells run
         id: native-build
         if: ${{ !cancelled() && steps.unit-build.outcome == 'success' && (runner.os == 'Windows' || steps.go-objects.outputs.hit != 'true') }}
-        run: pnpm run build --host-graph
+        run: pnpm run build --host
       - name: Save Completed Native Go Caches
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' && steps.go-objects.outputs.primary-key != '' && steps.go-objects.outputs.hit != 'true' }}
         uses: actions/cache/save@v4
@@ -208,7 +208,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($second -ne $env:GOTOOLCHAIN) { throw "Expected Go $env:GOTOOLCHAIN, observed $second" }
           "TTSC_CI_SECOND_GO_VERSION=$second" >> $env:GITHUB_ENV
-      - run: pnpm run build --host-graph
+      - run: pnpm run build --host
         shell: pwsh
       - name: Run compatibility boundaries
         id: compatibility
