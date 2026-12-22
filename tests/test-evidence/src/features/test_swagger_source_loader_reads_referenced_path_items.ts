@@ -21,7 +21,7 @@ import { TestProject } from "../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification loadSwaggerOperations reads real files. Every form gives exactly the operations of the inline document, and every reference without an answer refuses its document. A document outcome lists the other files it was read from with their digests.
  * @evidence contracts/testing.md#independent-expectations The inline document says what each form means under OpenAPI's reference object, and its own operations are named as literals. The messages are literals. A schema name means the schema of the file that writes it, as RFC 3986 resolves it.
- * @evidence contracts/testing.md#distinguishing-cases A component, another path, a chain and an own method that wins over the referred one are separate, in 3.0, 3.1 and 3.2. A specification extension under paths may hold any reference. Both files define the same schema name differently. A failed URL leaves no digest, a missing file does, and a served document may not name a local file.
+ * @evidence contracts/testing.md#distinguishing-cases A component, another path, a chain and an own method that wins over the referred one are separate, in 3.0, 3.1 and 3.2. A specification extension under paths may hold any reference. Both files define the same names differently, in 2.0 too, and only the main one defines what an own method uses. One pointer in several files is no cycle until they name each other. A file that opens last or does not parse is listed with its digest. A failed URL leaves no digest, a missing file does, and a served document may not name a local file.
  * @evidence contracts/testing.md#execution-ownership The unit runner calls the maintained loader in its own process over one temporary directory. No consumer, native build or child process takes part.
  */
 export async function test_swagger_source_loader_reads_referenced_path_items(): Promise<void> {
@@ -48,12 +48,14 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
     },
     extension: { ...inline, "x-origin": { $ref: "./origin.yaml" } },
   };
-  // Nothing, a scalar, the path itself, whole documents and foreign schemes.
+  // Nothing, a scalar, the path itself, a list, whole documents and foreign schemes.
   const references: Array<[string, RegExp]> = [
     ["#/components/pathItems/Missing", /$/u],
     ["#/info/title", /$/u],
     ["#/paths/~1orders", /$/u],
     ["#", /$/u],
+    ["#/tags", /$/u],
+    ["whole.json", /$/u],
     ["refused-0.json", /$/u],
     ["refused-0.json#/paths/~1missing", /$/u],
     ["ftp://example.com/orders.yaml", /: only local files and http: and https: URLs are supported$/u],
@@ -72,6 +74,7 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
         JSON.stringify({
           openapi,
           info: { title: "Path items", version: "1" },
+          tags: [{ name: "orders" }],
           paths,
           components: {
             pathItems: {
@@ -109,6 +112,10 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
       );
     }
 
+    fs.writeFileSync(
+      path.join(root, "whole.json"),
+      JSON.stringify({ swagger: "2.0", paths: {} }),
+    );
     const { documents, problems } = await loadSwaggerOperations({
       root,
       sources: references.map(([reference], index) =>
@@ -145,10 +152,54 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
         },
       },
     };
+    // Only the main document defines `Own`, for a method beside a reference.
+    const own = {
+      responses: {
+        "200": {
+          description: "Own",
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/Own" },
+            },
+          },
+        },
+      },
+    };
     const definitions = (type: string) => ({
       schemas: { Order: { type } },
       parameters: { Page: { name: type, in: "query", schema: { type } } },
     });
+    const withOwn = (type: string) => ({
+      ...definitions(type),
+      schemas: { Order: { type }, Own: { type: "boolean" } },
+    });
+    // The same in 2.0, which keeps its definitions in three other places.
+    const legacy = {
+      get: {
+        parameters: [{ $ref: "#/parameters/Page" }],
+        responses: { "200": { $ref: "#/responses/Listed" } },
+      },
+    };
+    const legacyOwn = {
+      responses: {
+        "200": { description: "Own", schema: { $ref: "#/definitions/Own" } },
+      },
+    };
+    const legacyDefinitions = (type: string) => ({
+      definitions: { Order: { type } },
+      parameters: { Page: { name: type, in: "query", type } },
+      responses: {
+        Listed: { description: type, schema: { $ref: "#/definitions/Order" } },
+      },
+    });
+    const legacyMain = (type: string, paths: object): string =>
+      JSON.stringify({
+        swagger: "2.0",
+        info: { title: "Legacy", version: "1" },
+        ...legacyDefinitions(type),
+        definitions: { Order: { type }, Own: { type: "boolean" } },
+        paths,
+      });
     const main = (components: object, paths: object): string =>
       JSON.stringify({
         openapi: "3.1.0",
@@ -170,18 +221,44 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
       item: { get: body },
     });
     const files: Record<string, string> = {
-      "inline.json": main(definitions("string"), {
+      "inline.json": main(withOwn("string"), {
         "/a": { get: body },
         "/b": { get: body, summary: "Own" },
         "/c": { get: body },
+        "/d": { get: body, post: own },
+        "/e": { get: body },
       }),
-      "split.json": main(definitions("number"), {
+      "split.json": main(withOwn("number"), {
         "/a": { $ref: "parts/my%20holder.json#/items/a~1b" },
         "/b": { $ref: "parts/hop.yaml", summary: "Own" },
         "/c": { $ref: "./parts/../parts/my%20holder.json#/item" },
+        "/d": { $ref: "parts/hop.yaml?v=1", post: own },
+        "/e": { $ref: "parts/one.yaml#/item" },
       }),
       "parts/my holder.json": holder,
       "parts/hop.yaml": "$ref: my%20holder.json#/item\nsummary: Hop\n",
+      // One pointer in three files is no cycle, and in two that name each other it is.
+      "parts/one.yaml": "item: { $ref: two.yaml#/item }\n",
+      "parts/two.yaml": "item: { $ref: my%20holder.json#/item }\n",
+      "ring.json": main({}, { "/a": { $ref: "parts/ring.yaml#/item" } }),
+      "parts/ring.yaml": "item: { $ref: knot.yaml#/item }\n",
+      "parts/knot.yaml": "item: { $ref: ring.yaml#/item }\n",
+      "late.json": main(definitions("number"), {
+        "/a": { $ref: "parts/absent.yaml" },
+        "/b": { $ref: "parts/my%20holder.json#/item" },
+      }),
+      "torn.json": main({}, { "/a": { $ref: "parts/torn.yaml" } }),
+      "parts/torn.yaml": "get: {\n",
+      "legacy-inline.json": legacyMain("string", {
+        "/a": { ...legacy, post: legacyOwn },
+      }),
+      "legacy-split.json": legacyMain("number", {
+        "/a": { $ref: "parts/legacy.json#/item", post: legacyOwn },
+      }),
+      "parts/legacy.json": JSON.stringify({
+        ...legacyDefinitions("string"),
+        item: legacy,
+      }),
       "back.json": main(definitions("string"), {
         "/a": { $ref: "parts/back.yaml" },
         "/b": { get: body },
@@ -194,8 +271,15 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
     fs.mkdirSync(path.join(root, "parts"));
     for (const [name, text] of Object.entries(files))
       fs.writeFileSync(path.join(root, name), text);
-    const load = async (sources: string[], answers: Record<string, string>) => {
+    // `slow` names a file that opens only after another one could not.
+    const load = async (
+      sources: string[],
+      answers: Record<string, string>,
+      slow?: string,
+    ) => {
       const reads: string[] = [];
+      let fail = (): void => {};
+      const failed = new Promise<void>((resolve) => (fail = resolve));
       const result = await loadSwaggerOperations(
         { root, sources },
         {
@@ -207,9 +291,16 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
           },
           deadline: () => new AbortController().signal,
         },
-        (location: string, flags: "r") => {
-          reads.push(path.relative(root, location).replaceAll("\\", "/"));
-          return fs.promises.open(location, flags);
+        async (location: string, flags: "r") => {
+          const name = path.relative(root, location).replaceAll("\\", "/");
+          reads.push(name);
+          if (name === slow) await failed;
+          try {
+            return await fs.promises.open(location, flags);
+          } catch (error) {
+            fail();
+            throw error;
+          }
         },
       );
       return { ...result, reads: reads.sort() };
@@ -235,18 +326,52 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
       "parts/back.yaml",
       "parts/hop.yaml",
       "parts/my holder.json",
+      "parts/one.yaml",
+      "parts/two.yaml",
       "split.json",
     ]);
+    const referred = (name: string) => ({
+      location: path.join(root, name),
+      digest: sha(name),
+    });
     assert.equal(inlined!.references, undefined);
-    assert.deepEqual(parted!.references, [
-      {
-        location: path.join(root, "parts", "hop.yaml"),
-        digest: sha("parts/hop.yaml"),
-      },
-      {
-        location: path.join(root, "parts", "my holder.json"),
-        digest: sha("parts/my holder.json"),
-      },
+    assert.deepEqual(
+      parted!.references,
+      [
+        "parts/hop.yaml",
+        "parts/my holder.json",
+        "parts/one.yaml",
+        "parts/two.yaml",
+      ].map(referred),
+    );
+
+    const legacies = await load(["legacy-inline.json", "legacy-split.json"], {});
+    assert.deepEqual(legacies.problems, []);
+    assert.equal(legacies.documents[0]!.operations.length, 2);
+    assert.deepEqual(
+      legacies.documents[1]!.operations,
+      legacies.documents[0]!.operations,
+    );
+
+    const ring = await load(["ring.json"], {});
+    assert.equal(
+      ring.problems[0]!.message,
+      "OpenAPI path '/a' refers to 'ring.yaml#/item', which names no path item",
+    );
+
+    // A refusal answers from memory only while each file it saw stays the same.
+    const late = await load(["late.json"], {}, "parts/my holder.json");
+    assert.deepEqual(late.problems[0]!.references, [
+      { location: path.join(root, "parts", "absent.yaml"), digest: "" },
+      referred("parts/my holder.json"),
+    ]);
+    const torn = await load(["torn.json"], {});
+    assert.match(
+      torn.problems[0]!.message,
+      /^OpenAPI path '\/a' refers to 'parts\/torn\.yaml', which names no path item: /u,
+    );
+    assert.deepEqual(torn.problems[0]!.references, [
+      referred("parts/torn.yaml"),
     ]);
 
     const address = "https://user:pass@example.com/items.json?key=1";

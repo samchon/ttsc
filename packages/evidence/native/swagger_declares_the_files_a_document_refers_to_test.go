@@ -20,7 +20,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification swaggerReferredFiles answers for one text, and graphRule.ProjectInputs for a temporary tree with a chain, a cycle and a missing file.
 // @evidence contracts/testing.md#independent-expectations Each row names the file its reference means under RFC 3986, and the tree lists every file that some reference names.
-// @evidence contracts/testing.md#distinguishing-cases Quoted, escaped, plain, commented and flow values are separate. A fragment of the same document, a URL and a value that is no reference name no file. A missing file is declared, because its appearance is what matters.
+// @evidence contracts/testing.md#distinguishing-cases Quoted, escaped, plain, commented and flow values are separate. A fragment of the same document, a URL and a value that is no reference name no file. A missing file is declared, because its appearance is what matters. A document that only a disabled reference names declares nothing.
 // @evidence contracts/testing.md#execution-ownership In-process functions over text and t.TempDir.
 func TestSwaggerDeclaresTheFilesADocumentRefersTo(t *testing.T) {
   directory := filepath.Join(t.TempDir(), "api")
@@ -63,15 +63,17 @@ func TestSwaggerDeclaresTheFilesADocumentRefersTo(t *testing.T) {
 
   root := t.TempDir()
   writeMarkdownCaptureFiles(t, root, map[string]string{
-    "api/main.yaml":         "/orders: { $ref: paths/orders.yaml }\n/late: { $ref: paths/late.yaml }\n",
-    "api/paths/orders.yaml": "get: { $ref: ../schemas/order.yaml }\npost: { $ref: ../schemas/order.yaml }\n",
+    "api/main.yaml":          "/orders: { $ref: paths/orders.yaml }\n/late: { $ref: paths/late.yaml }\n",
+    "api/paths/orders.yaml":  "get: { $ref: ../schemas/order.yaml }\npost: { $ref: ../schemas/order.yaml }\n",
     "api/schemas/order.yaml": "$ref: ../main.yaml#/components\n",
+    "api/unused.yaml":        "/old: { $ref: paths/old.yaml }\n",
   })
   inputs := graphRule{}.ProjectInputs(rule.NewProjectInputContext(
     rule.ProjectIdentity{PhysicalProjectRoot: root}, rule.SeverityError,
     json.RawMessage(`{"claims":[{"type":"typescript","files":["src/**"],"reference":[
       {"type":"swagger","file":"api/main.yaml"},
-      {"type":"swagger","file":"https://example.com/openapi.json"}
+      {"type":"swagger","file":"https://example.com/openapi.json"},
+      {"type":"swagger","file":"api/unused.yaml","severity":"off"}
     ]}]}`),
   ))
   if len(inputs) != 4 {

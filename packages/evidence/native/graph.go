@@ -1600,6 +1600,8 @@ func materializeEntryReference(
   }
   entry, problem := resolveReferenceEntry(claim, reference, loader)
   if problem != "" {
+    // What the package publishes is unknown, not empty.
+    state.Healthy = false
     return state, []string{problem}
   }
   state.Paths = []string{entry}

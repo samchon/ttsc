@@ -566,7 +566,7 @@ const redactSwaggerUrls = (message: string, source: string): string => {
 const withResolvedReferences = (
   value: unknown,
   normalized: INormalizedDocument,
-  resolvedTargets: Map<string, unknown> =new Map<string, unknown>(),
+  resolvedTargets: Map<string, unknown> = new Map<string, unknown>(),
 ): unknown =>
   resolveReferences(value, normalized, new Set<string>(), resolvedTargets)
     .value;
