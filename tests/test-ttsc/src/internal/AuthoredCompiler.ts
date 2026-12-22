@@ -1,7 +1,3 @@
-      if (file.endsWith(".d.ts") || typeof options.outDir !== "string")
-        continue;
-      // Of an installed package, the compiler emits only what it was asked to.
-      if (/[\\/]node_modules[\\/]/.test(file) && !roots.includes(file)) continue;
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -220,6 +216,8 @@ export class AuthoredCompiler {
         );
       if (file.endsWith(".d.ts") || typeof options.outDir !== "string")
         continue;
+      // Of an installed package, the compiler emits only what it was asked to.
+      if (/[\\/]node_modules[\\/]/.test(file) && !roots.includes(file)) continue;
       const output = path.join(
         at(options.outDir),
         path
