@@ -1586,9 +1586,10 @@ export namespace BuildExecution {
    * Whether the watch's resident compiler host may answer this selection's
    * compiler runs (samchon/ttsc#2601).
    *
-   * Its state covers the outputs of an ordinary build. A runtime proof belongs to
-   * one process, a private output place and a printed trace too, a print request
-   * is no build, and a user's list of emitted files has to be that of a full run.
+   * Its state covers the outputs of an ordinary build. A runtime proof belongs
+   * to one process, a private output place and a printed trace too, a print
+   * request is no build, and a user's list of emitted files has to be that of a
+   * full run.
    */
   function residentCompileServes(
     execution: ReturnType<typeof resolveExecutionContext>,

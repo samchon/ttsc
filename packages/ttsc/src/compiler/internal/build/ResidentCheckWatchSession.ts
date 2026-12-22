@@ -1164,9 +1164,9 @@ export class ResidentCheckWatchSession {
    * The host is ttsc's helper binary, which holds the same compiler source. It
    * compares the commit it was built from with the one the installed package
    * declares, so a compiler without a declared commit, as every custom one is,
-   * is not asked about. A host that declined, or that ended before its first answer, would do
-   * so again, so no other one starts before the next reset. One that ended later
-   * is replaced in the next cycle.
+   * is not asked about. A host that declined, or that ended before its first
+   * answer, would do so again, so no other one starts before the next reset. One
+   * that ended later is replaced in the next cycle.
    */
   private async runResidentCompile(
     command: Parameters<NonNullable<RunBuildOptions["residentCompile"]>>[0],

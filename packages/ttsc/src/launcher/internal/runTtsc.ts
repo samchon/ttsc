@@ -135,7 +135,8 @@ function runCompatibleBuild(
     normalizeTtscBuildOptions(parseTtscBuildArgs(argv)),
     mode,
   );
-  if (options.watch) return runWatch(options, checkOnly, (request) =>
+  if (options.watch)
+    return runWatch(options, checkOnly, (request) =>
       runSingleFile(request, runSingleFileEmit.async),
     );
   if (options.files.length !== 0) return runSingleFile(options);
