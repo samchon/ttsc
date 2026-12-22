@@ -12,7 +12,6 @@ import (
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentcwd"
-  "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
 // transformServeRequest asks the resident transform host for one generation:

@@ -13,7 +13,6 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
 // serveRequest is one newline-delimited request the resident host reads from its
