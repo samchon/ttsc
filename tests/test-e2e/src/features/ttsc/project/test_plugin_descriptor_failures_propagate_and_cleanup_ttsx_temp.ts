@@ -149,8 +149,8 @@ export const test_plugin_descriptor_failures_propagate_and_cleanup_ttsx_temp =
     const apiCases = [
       {
         mode: "nonzero",
-        // The descriptor's own lines reach stderr as it writes them, so they
-        // are present in the output but not folded into the failure message.
+        // The descriptor's own lines are replayed on stderr, so they are present
+        // in the output but not folded into the failure message.
         pattern: /descriptor failure 7[\s\S]*failed with exit code 2/,
       },
       {

@@ -14,7 +14,7 @@ When an incremental emit leaves an old output untouched, `ttsx` checks its owner
 
 `ttsc` compiles source plugins to native binaries. A plugin such as `typia` ships Go source, and the first build in a fresh environment compiles it, which is the cost this cache exists to remove. The cache holds compiled plugin binaries under `<root>/plugins` and Go objects under `<root>/go-build`. An opted-in publisher package cache uses `<root>/package-artifacts`.
 
-The same root also keeps plugin descriptor evaluation results under `<root>/descriptors`. An uncached CommonJS descriptor runs in a separate runtime process. Its answer can be kept together with the content and physical path of every module it loaded and every candidate it probed.
+The same root also keeps plugin descriptor evaluation results under `<root>/descriptors`. An uncached descriptor runs in a separate runtime process, or through `ttsx` when Node cannot load its TypeScript source directly. Its answer can be kept together with the content and physical path of every module it loaded, every candidate it probed and every `tsconfig.json` that `ttsx` compiled it under.
 
 During warm validation, a few selected files per directory resolve directly. Larger selections share a directory scan bounded by a budget proportional to the selected inputs. Ambiguous spellings and directories beyond the budget use native resolution.
 

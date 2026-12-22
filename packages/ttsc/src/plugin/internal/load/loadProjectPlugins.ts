@@ -1,4 +1,4 @@
-import childProcess from "node:child_process";
+import type childProcess from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -8,7 +8,6 @@ import { projectConsumerRoots } from "../../../compiler/internal/project/project
 import { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { TtsxNodeOptions } from "../../../internal/TtsxNodeOptions";
 import { createCanonicalTempDirectory } from "../../../internal/createCanonicalTempDirectory";
@@ -1774,6 +1773,10 @@ function loadPluginEntry(
  * dependency), so the descriptor's own — possibly self-hosting — transform
  * never runs and cannot deadlock. A package that loads directly (a compiled
  * descriptor, or Bun's native `.ts`) never reaches the fallback.
+ *
+ * Both evaluators keep their answer in one cache entry, the one the first
+ * attempt looked up: the recorded inputs decide which evaluator answers, so an
+ * unchanged TypeScript descriptor starts neither (samchon/ttsc#2298).
  */
 function loadPluginDescriptor(
   request: string,
@@ -1801,6 +1804,7 @@ function loadPluginDescriptor(
       context,
       effectiveEnv,
       descriptorCache,
+      error.entry,
     );
     if (loaded === undefined) {
       throw error;
@@ -1836,14 +1840,54 @@ interface IsolatedPluginDescriptor {
   verifiedPhase?: HostInputObservationPhase.Phase;
 }
 
+/** The cache entry one descriptor's evaluation may be kept in. */
+interface DescriptorCacheEntry {
+  /** What the entry's key was computed from. */
+  authority: Parameters<typeof PluginDescriptorEvaluationCache.locate>[0];
+
+  /** The entry's file. */
+  file: string;
+}
+
 class CommonJsDescriptorLoadError extends Error {
   public constructor(
     message: string,
     public readonly retryWithTtsx: boolean,
+    public readonly entry: DescriptorCacheEntry | undefined,
   ) {
     super(message);
     this.name = "CommonJsDescriptorLoadError";
   }
+}
+
+/**
+ * Keep a finished evaluation for later launches. A hit replays no diagnostics,
+ * so one that printed is not kept. `preloads` is the startup module graph the
+ * evaluator reported; the key must still name the same entry with it.
+ */
+function keepDescriptorEvaluation(
+  entry: DescriptorCacheEntry | undefined,
+  evaluation: IsolatedPluginDescriptor,
+  diagnostics: string,
+  preloads: unknown,
+): void {
+  if (
+    entry === undefined ||
+    !Array.isArray(preloads) ||
+    fs.statSync(diagnostics).size !== 0 ||
+    PluginDescriptorEvaluationCache.locate({
+      ...entry.authority,
+      expectedPreloadGraph: preloads,
+    }) !== entry.file
+  )
+    return;
+  PluginDescriptorEvaluationCache.write(
+    entry.file,
+    evaluation,
+    !entry.authority.cacheDir && !entry.authority.env.TTSC_CACHE_DIR
+      ? path.dirname(path.dirname(entry.file))
+      : undefined,
+  );
 }
 
 /**
@@ -1945,6 +1989,10 @@ function loadCommonJsDescriptor(
       ...cached,
       verifiedPhase: cachedPhase,
     };
+  const entry: DescriptorCacheEntry | undefined =
+    cacheFile === null
+      ? undefined
+      : { authority: cacheAuthority, file: cacheFile };
   const dir = createProjectTempDirectory(
     "ttsc-plugin-descriptor-",
     descriptorCache.projectRoot,
@@ -2038,6 +2086,7 @@ function loadCommonJsDescriptor(
       throw new CommonJsDescriptorLoadError(
         reason === "" ? failure.message : `${failure.message}\n${reason}`,
         retryWithTtsx,
+        entry,
       );
     }
     replayEvaluationDiagnostics(diagnostics);
@@ -2129,25 +2178,12 @@ function loadCommonJsDescriptor(
       ].sort(),
       verifiedPhase: postEvalPhase,
     };
-    // A hit replays no diagnostics. Publication also needs the child's actual
-    // preload graph proof in addition to the parent's cache key.
-    if (
-      cacheFile !== null &&
-      Array.isArray(parsed.startupPreloadFiles) &&
-      fs.statSync(diagnostics).size === 0 &&
-      PluginDescriptorEvaluationCache.locate({
-        ...cacheAuthority,
-        expectedPreloadGraph: parsed.startupPreloadFiles,
-      }) === cacheFile
-    ) {
-      PluginDescriptorEvaluationCache.write(
-        cacheFile,
-        evaluation,
-        !descriptorCache.cacheDir && !effectiveEnv.TTSC_CACHE_DIR
-          ? path.dirname(path.dirname(cacheFile))
-          : undefined,
-      );
-    }
+    keepDescriptorEvaluation(
+      entry,
+      evaluation,
+      diagnostics,
+      parsed.startupPreloadFiles,
+    );
     return evaluation;
   } finally {
     removeEvaluationTempDir(dir);
@@ -2379,13 +2415,21 @@ const TS_SOURCE_PATTERN = /\.(?:[cm]?ts|tsx)$/i;
  * factory with `context`, and writes the descriptor as JSON; `ttsx` runs the
  * shim with plugins disabled across the whole graph. Returns `undefined` when
  * `ttsx` is unavailable, so the caller can rethrow the original load error.
+ *
+ * The answer is kept in `entry` under the rules of the CommonJS path. The child
+ * does not report a startup preload graph, so an evaluation under preloads is
+ * not kept.
  */
 function loadDescriptorViaTtsx(
   request: string,
   context: ITtscPluginFactoryContext,
-  effectiveEnv: NodeJS.ProcessEnv,
+  loadEnv: NodeJS.ProcessEnv,
   descriptorCache: DescriptorCacheOptions,
+  entry: DescriptorCacheEntry | undefined,
 ): IsolatedPluginDescriptor | undefined {
+  // The options the entry's key names, without an enclosing run's preloads
+  // (#1740); ttsx appends its own to them.
+  const effectiveEnv = TtsxNodeOptions.forHelpers(loadEnv);
   // Binary discovery prefers the instance environment, then the ambient
   // process.env (where `withPluginLoaderEnv` injects ttsc's own node/ttsx paths
   // just before this runs), then the running interpreter.
@@ -2410,6 +2454,7 @@ function loadDescriptorViaTtsx(
   );
   const out = path.join(dir, "descriptor.json");
   const inputsOut = path.join(dir, "descriptor-inputs.ndjson");
+  const diagnostics = path.join(dir, "descriptor.stderr");
   const shim = path.join(dir, "load-descriptor.mts");
   // ttsx type-checks and builds the shim's own project, so it needs a tsconfig
   // to anchor on; a minimal one is enough (the shim is `@ts-nocheck`).
@@ -2426,62 +2471,60 @@ function loadDescriptorViaTtsx(
       }),
     );
     fs.writeFileSync(shim, PLUGIN_DESCRIPTOR_SHIM_SOURCE);
-    const trace = E2ETrace.begin(
-      node,
-      [ttsx, "--no-plugins", shim],
-      { cwd: descriptorCache.projectRoot },
-      "plugin-descriptor",
-    );
-    const evaluationOptions: childProcess.SpawnSyncOptionsWithStringEncoding = {
-      cwd: descriptorCache.projectRoot,
-      encoding: "utf8",
-      env: {
-        ...descriptorRecordEnvironment(
-          effectiveEnv,
-          descriptorCache.identities?.root,
-        ),
-        // Carry ttsc's own node/ttsx locators explicitly so the child (which
-        // may recurse into further descriptor loads) finds them even when the
-        // instance-env snapshot predates `withPluginLoaderEnv`.
-        TTSC_NODE_BINARY: node,
-        TTSC_TTSX_BINARY: ttsx,
-        TTSC_PLUGIN_CONTEXT: JSON.stringify({
-          binary: context.binary,
-          cwd: context.cwd,
-          dirname: context.dirname,
-          filename: context.filename,
-          plugin: context.plugin,
-          pluginConfigDir: context.pluginConfigDir,
-          projectRoot: context.projectRoot,
-          tsconfig: context.tsconfig,
-        }),
-        TTSC_PLUGIN_DESCRIPTOR_LOAD: "1",
-        TTSC_PLUGIN_DESCRIPTOR_OUT: out,
-        // The generated shim arms its own descriptor observation only after
-        // its bootstrap imports have completed, even under an armed caller.
-        TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE: "0",
-        TTSC_PLUGIN_DESCRIPTOR_INPUTS_OUT: inputsOut,
-        TTSC_PLUGIN_ENTRY: request,
-      },
-      // Both child streams are human output, and they go straight to this
-      // process's stderr as they are written. The descriptor itself travels
-      // through a file, so nothing here needs collecting, and streaming the
-      // human output needs no output ceiling.
-      stdio: ["ignore", 2, 2],
-      windowsHide: true,
-    };
-    const result = spawnOwnedDescriptor(
-      node,
-      [ttsx, "--no-plugins", shim],
-      evaluationOptions,
-      additionalProjectRoots,
-    );
-    E2ETrace.result(trace, result);
+    const diagnosticsFd = fs.openSync(diagnostics, "w");
+    let result: ReturnType<typeof childProcess.spawnSync>;
+    try {
+      result = spawnSyncResilient(
+        node,
+        [ttsx, "--no-plugins", shim],
+        {
+          additionalProjectRoots,
+          cwd: descriptorCache.projectRoot,
+          env: {
+            ...descriptorRecordEnvironment(
+              effectiveEnv,
+              descriptorCache.identities?.root,
+            ),
+            // Carry ttsc's own node/ttsx locators explicitly so the child
+            // (which may recurse into further descriptor loads) finds them
+            // even when the instance-env snapshot predates
+            // `withPluginLoaderEnv`.
+            TTSC_NODE_BINARY: node,
+            TTSC_TTSX_BINARY: ttsx,
+            TTSC_PLUGIN_CONTEXT: JSON.stringify({
+              binary: context.binary,
+              cwd: context.cwd,
+              dirname: context.dirname,
+              filename: context.filename,
+              plugin: context.plugin,
+              pluginConfigDir: context.pluginConfigDir,
+              projectRoot: context.projectRoot,
+              tsconfig: context.tsconfig,
+            }),
+            TTSC_PLUGIN_DESCRIPTOR_LOAD: "1",
+            TTSC_PLUGIN_DESCRIPTOR_OUT: out,
+            // The generated shim arms its own descriptor observation only
+            // after its bootstrap imports have completed, even under an armed
+            // caller.
+            TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE: "0",
+            TTSC_PLUGIN_DESCRIPTOR_INPUTS_OUT: inputsOut,
+            TTSC_PLUGIN_ENTRY: request,
+          },
+          // Both child streams are human output. They pass through a file, which
+          // has no output ceiling and shows whether the answer may be kept.
+          stdio: ["ignore", diagnosticsFd, diagnosticsFd],
+          windowsHide: true,
+        },
+        { stderr: diagnostics, stdout: diagnostics },
+      );
+    } finally {
+      fs.closeSync(diagnosticsFd);
+      replayEvaluationDiagnostics(diagnostics);
+    }
     const processFailure = pluginDescriptorProcessFailure(result, request);
     if (processFailure) {
-      // The descriptor's stack already reached the user's stderr as it ran.
-      // What it could not put there is a reason a caller can act on, so that
-      // arrives through the result file instead.
+      // The descriptor's stack is on the user's stderr by now. A reason a
+      // caller can act on arrives through the result file instead.
       const reason = pluginDescriptorFailureReason(out);
       throw reason === ""
         ? processFailure
@@ -2494,6 +2537,7 @@ ${reason}`);
       );
     }
     const text = fs.readFileSync(out, "utf8");
+    let evaluation: IsolatedPluginDescriptor;
     try {
       const parsed: unknown = JSON.parse(text);
       if (!PluginPackageResolution.isRecord(parsed)) {
@@ -2506,7 +2550,7 @@ ${reason}`);
         parsed.observation,
         postEvalPhase,
       );
-      return {
+      evaluation = {
         descriptor: parsed.descriptor,
         observationsComplete: inputSnapshot.complete,
         hostInputHashes: omitUnstableHostInputHashes(
@@ -2522,6 +2566,14 @@ ${reason}`);
         `ttsc: plugin descriptor "${request}" produced invalid JSON: ${errorMessage(error)}`,
       );
     }
+    // The key names the two runtimes of the first attempt; another one's answer
+    // does not belong under it.
+    if (
+      node === entry?.authority.runtime ||
+      node === entry?.authority.additionalRuntime
+    )
+      keepDescriptorEvaluation(entry, evaluation, diagnostics, []);
+    return evaluation;
   } finally {
     removeEvaluationTempDir(dir);
   }
@@ -2992,25 +3044,4 @@ function removeEvaluationTempDir(directory: string): void {
   } catch {
     // Best effort.
   }
-}
-
-/**
- * Delegate an owned resolver's descriptor process without changing ordinary
- * callers.
- */
-function spawnOwnedDescriptor(
-  command: string,
-  args: readonly string[],
-  options: childProcess.SpawnSyncOptionsWithStringEncoding,
-  additionalProjectRoots: readonly string[],
-): childProcess.SpawnSyncReturns<string> {
-  // A child wait keeps a launcher's termination listeners: an interrupt ends
-  // the evaluation, and then the listeners clean up.
-  return HeldTerminationSignals.whileChildRuns(
-    () =>
-      OwnedSynchronousProcess.launch<string>(command, args, {
-        ...options,
-        additionalProjectRoots,
-      }) ?? childProcess.spawnSync(command, args, options),
-  );
 }

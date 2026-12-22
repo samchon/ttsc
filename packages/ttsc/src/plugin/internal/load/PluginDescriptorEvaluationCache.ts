@@ -16,8 +16,8 @@ import { hashHostInputPaths } from "./hashHostInputPaths";
 import { realpathHostInputPaths } from "./realpathHostInputPaths";
 
 /**
- * The persistent answers of isolated CommonJS descriptor evaluations, each
- * recorded with the state it was computed from.
+ * The persistent answers of isolated descriptor evaluations, each recorded with
+ * the state it was computed from.
  *
  * Isolated evaluation loads the descriptor graph in a fresh runtime module
  * cache. Its recorded module/candidate content and physical paths, plus the

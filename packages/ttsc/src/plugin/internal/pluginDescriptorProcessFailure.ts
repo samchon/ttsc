@@ -1,8 +1,8 @@
 /**
  * Classify the ways the isolated TypeScript descriptor evaluator can stop.
  *
- * The ttsx loader routes any child stdout/stderr directly to the parent's
- * stderr; a failed process need not have printed a diagnostic. This classifier
+ * The ttsx loader replays any child stdout/stderr on the parent's stderr before
+ * it asks for a classification; a failed process need not have printed a diagnostic. This classifier
  * formats the reported error, signal or nonzero status without proving a
  * signal's origin or collecting the child's stream bytes.
  *
@@ -11,9 +11,9 @@
  * lifetime remain with the loader.
  *
  * @evidence contracts/common.md#principled-implementation Launch error, signal and nonzero status are classified in causal order from the child-process result; only a zero-status run without either earlier failure has no process error.
- * @evidence contracts/common.md#clear-and-simple-design The classifier returns an error without owning spawning, streamed diagnostics or descriptor decoding, keeping those responsibilities with the loader.
+ * @evidence contracts/common.md#clear-and-simple-design The classifier returns an error without owning spawning, replayed diagnostics or descriptor decoding, keeping those responsibilities with the loader.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No descriptor-name exception, fixed runtime deadline or output threshold replaces the actual process result.
- * @evidence contracts/common.md#meaningful-documentation Native JSDoc explains the already-streamed child output and remaining process-level information; separate paragraphs and a blank line before tags follow the documentation skill.
+ * @evidence contracts/common.md#meaningful-documentation Native JSDoc explains the already-replayed child output and remaining process-level information; separate paragraphs and a blank line before tags follow the documentation skill.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The classifier acquires no child or stream; a returned Error transfers to the caller and no helper-owned history is retained.
  * @evidence contracts/performance.md#efficient-algorithms A fixed precedence chain formats at most one Error. Request and reported-message text affect allocation/formatting; text length is uncapped and no child-output population is collected here.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work One supplied result is classified without coordinating completed or in-flight evaluations.
