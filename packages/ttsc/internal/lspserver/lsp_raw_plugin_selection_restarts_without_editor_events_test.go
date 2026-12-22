@@ -202,19 +202,34 @@ func assertLSPRawPluginSelectionRestart(
     UpstreamOut: upstreamOut,
     Source:      source,
   })
+  tick := make(chan time.Time)
+  proxy.selectionTick = tick
   done := make(chan error, 1)
   go func() { done <- proxy.Run(context.Background()) }()
   if err := WriteFrame(editorWrite, []byte(`{"jsonrpc":"2.0","method":"initialized","params":{}}`)); err != nil {
     t.Fatal(err)
   }
-  change()
-  select {
-  case err := <-done:
-    if !errors.Is(err, ErrLSPPluginSelectionChanged) {
-      t.Fatalf("proxy result = %v, want plugin selection restart", err)
+  // The proxy takes a tick only after it has handled the one before.
+  for range 3 {
+    select {
+    case tick <- time.Time{}:
+    case err := <-done:
+      t.Fatalf("an unchanged selection ended the session: %v", err)
     }
-  case <-time.After(5 * time.Second):
-    t.Fatal("the proxy did not restart after a change at a non-UTF-8 path")
+  }
+  change()
+  deadline := time.After(30 * time.Second)
+  for restarted := false; !restarted; {
+    select {
+    case tick <- time.Time{}:
+    case err := <-done:
+      if !errors.Is(err, ErrLSPPluginSelectionChanged) {
+        t.Fatalf("proxy result = %v, want plugin selection restart", err)
+      }
+      restarted = true
+    case <-deadline:
+      t.Fatal("the proxy did not restart after a change at a non-UTF-8 path")
+    }
   }
   _, body, err := NewFrameReader(&editorOut).Read()
   if err != nil {

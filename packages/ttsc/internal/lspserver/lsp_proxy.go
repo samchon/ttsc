@@ -162,6 +162,10 @@ type Proxy struct {
   upstreamWriteMu sync.Mutex // serializes writes to upstreamIn
   asyncErrCh      chan error
 
+  // selectionTick asks for a check of the polled selection inputs. Without one a
+  // session checks every second.
+  selectionTick <-chan time.Time
+
   // Polling and editor notifications may both find a stale selection. Every
   // shutdown path waits for the result of the same editor write.
   pluginSelectionChangeOnce sync.Once
@@ -401,11 +405,11 @@ func (p *Proxy) Run(ctx context.Context) error {
   go func() { editorDone <- p.pumpEditorToUpstream(ctx) }()
   go func() { upstreamDone <- p.pumpUpstreamToEditor(ctx) }()
 
-  var polledSelectionTick <-chan time.Time
+  polledSelectionTick := p.selectionTick
   var polledSelectionCurrent func() bool
   if source, ok := p.source.(interface{ polledPluginSelectionCheck() func() bool }); ok {
     polledSelectionCurrent = source.polledPluginSelectionCheck()
-    if polledSelectionCurrent != nil {
+    if polledSelectionCurrent != nil && polledSelectionTick == nil {
       ticker := time.NewTicker(time.Second)
       defer ticker.Stop()
       polledSelectionTick = ticker.C
