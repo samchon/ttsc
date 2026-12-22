@@ -37,9 +37,10 @@ const fixture = (retirement?: Promise<void>) => {
 const admitted = async (
   ports: ReturnType<typeof fixture>["ports"],
   count: number,
+  index = 0,
 ) => {
   for (let turn = 0; turn < 20; turn++) {
-    const port = ports[0];
+    const port = ports[index];
     if (port !== undefined && port.writes.length >= count) return port;
     await Promise.resolve();
   }
@@ -63,8 +64,11 @@ const admitted = async (
  *    after the first reply arrives.
  * 4. Reply with no object, fail the start and the write, and send a line nobody
  *    waits for: each asks for the direct command and none throws.
- * 5. Release the Program between two verbs, granted, refused and without a reply,
- *    and before the first and after the last.
+ * 5. Release the Program between two verbs, granted, refused and answered with
+ *    something else, and before the first and after the last.
+ * 6. End a sidecar that had answered, idle and with an open question. The next
+ *    question starts another once it is gone, until one ends without an answer
+ *    (samchon/ttsc#2605).
  *
  * @evidence contracts/testing.md#behavioral-verification TtscLintDaemonState.ask returns parsed supported code-0 replies and literal invalidate flags, while a code-1 reply retires once and yields null. An unsupported-sidecar exit(2, null) keeps pending and queued fallback asks unsettled until release settles either way, then yields null without another port. Concurrent supported asks write one at a time. Native lint arguments retain lsp-serve and the four target/config/plugin/context flags.
  * @evidence contracts/testing.md#independent-expectations Verbs, servedBy marker, flags, reply/exit codes, null results, opener/close count one and unchanged write count one are authored literals. Deferred release and its refusal are declared transport inputs; replies are authored JSON lines, not daemon output. Null is the owning fallback signal, not proof of actual direct-command execution.
@@ -81,6 +85,7 @@ export async function test_ttscgraph_lint_daemon_answers_or_says_it_cannot(): Pr
     verifyMalformedReplies,
     verifyLostTransport,
     verifyRelease,
+    verifyReplaced,
   ]) {
     try {
       await run();
@@ -257,16 +262,67 @@ async function verifyConcurrent(): Promise<void> {
   }
 }
 
+/** One that worked and ended is replaced; one that ends at once is the last. */
+async function verifyReplaced(): Promise<void> {
+  for (const open of [false, true]) {
+    let gone!: () => void;
+    let refuse!: (error: Error) => void;
+    const { daemon, ports } = fixture(
+      new Promise<void>((resolve, reject) => {
+        gone = resolve;
+        refuse = reject;
+      }),
+    );
+    try {
+      const first = daemon.ask("project-inputs", true);
+      const port = await admitted(ports, 1);
+      port.events.line('{"code":0,"result":1}');
+      let left: ReturnType<typeof daemon.ask> | undefined;
+      if (open) {
+        left = daemon.ask("graph-nodes", false);
+        await admitted(ports, 2);
+      }
+      // Idle, it ends in the moment of its answer.
+      port.events.exit(null, "SIGKILL");
+      assert.deepEqual(await first, { result: "1" });
+      const next = daemon.ask("project-inputs", true);
+      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+      assert.equal(ports.length, 1, "a sidecar ran beside its predecessor");
+      if (open) refuse(new Error("authored end by a signal"));
+      else gone();
+      if (left !== undefined) assert.equal(await left, null);
+      const second = await admitted(ports, 1, 1);
+      port.events.line('{"code":0,"result":"from the dead"}');
+      port.events.exit(null, "SIGKILL");
+      second.events.line('{"code":0,"result":2}');
+      assert.deepEqual(await next, { result: "2" });
+
+      second.events.exit(1, null);
+      const last = daemon.ask("project-inputs", true);
+      (await admitted(ports, 1, 2)).events.exit(1, null);
+      assert.equal(await last, null);
+      assert.equal(await daemon.ask("graph-nodes", false), null);
+      assert.deepEqual(
+        ports.map(({ closed }) => closed),
+        [1, 1, 1],
+      );
+    } finally {
+      gone();
+      // Nobody waits for how a sidecar ended that nobody closed.
+      await daemon.close();
+    }
+  }
+}
+
 /**
  * A release starts no sidecar, waits its turn, and ends the sidecar only when
- * its reply is lost.
+ * its reply is no answer.
  */
 async function verifyRelease(): Promise<void> {
   for (const [name, reply, retired] of [
     ["released", '{"code":0,"result":null}', false],
     ["refused", '{"code":2,"result":null}', false],
     ["malformed", "not JSON", true],
-    ["ended", undefined, true],
   ] as const) {
     const { daemon, ports } = fixture();
     try {
@@ -281,8 +337,7 @@ async function verifyRelease(): Promise<void> {
       port.events.line('{"code":0,"result":[]}');
       assert.deepEqual(await nodes, { result: "[]" }, name);
       await admitted(ports, 2);
-      if (reply === undefined) port.events.exit(1, null);
-      else port.events.line(reply);
+      port.events.line(reply);
       await released;
       if (!retired) {
         await admitted(ports, 3);

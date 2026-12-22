@@ -19,9 +19,10 @@ import { TtscLintDaemonState } from "./TtscLintDaemonState";
  *
  * Everything here degrades rather than fails. A sidecar built before these
  * verbs joined the daemon rejects them, an older one does not know `lsp-serve`
- * at all, and a daemon can die mid-session; each of those closes this one and
- * leaves the caller to spawn per verb, which is the behaviour that existed
- * before this and is still correct — only slower.
+ * at all; each of those closes this one and leaves the caller to spawn per
+ * verb, which is the behaviour that existed before this and is still correct —
+ * only slower. A sidecar that dies after it answered leaves only its open
+ * question to the caller, and the next one starts another.
  *
  * @evidence contracts/common.md#principled-implementation Serialized line requests match FIFO responses; unsupported or failed daemon replies return null so callers can use the same direct verb contract.
  * @evidence contracts/common.md#clear-and-simple-design This facade owns one sidecar's launch identity; daemon state owns FIFO replies/fallback and the shared line adapter owns its native transport.

@@ -6,9 +6,10 @@ import { TtscGraphLinePeer } from "./TtscGraphLinePeer";
  *
  * Replies have no request id, so admission is serialized. Null means the
  * resident protocol cannot answer and its process is retired; callers retain
- * their direct verb fallback.
+ * their direct verb fallback. A sidecar that had answered before it ended is
+ * replaced at the next question; one that never did, or that declined, is not.
  *
- * @evidence contracts/common.md#principled-implementation Serialized requests and FIFO replies preserve the sidecar protocol; failed and unsupported answers permanently retire this owner.
+ * @evidence contracts/common.md#principled-implementation Serialized requests and FIFO replies preserve the sidecar protocol; an unsupported answer retires this owner for good, and the end of a working sidecar only that sidecar.
  * @evidence contracts/common.md#clear-and-simple-design Line parsing and queue/failure transitions are local; the declared opener owns actual process transport.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Null requests a real direct fallback, never an invented empty result or fake success.
  * @evidence contracts/common.md#meaningful-documentation Prose explains no-id serialization and the null fallback contract; ask and close document acquisition and retirement.
@@ -21,7 +22,12 @@ export class TtscLintDaemonState {
   private child: TtscGraphLinePeer.Connection | undefined;
   private readonly pending: ((reply: IReply | null) => void)[] = [];
   private queue: Promise<unknown> = Promise.resolve();
+  /** No sidecar is started any more. */
   private failed = false;
+  /** Whether the current sidecar has answered a request. */
+  private answered = false;
+  /** Settles once no earlier sidecar runs. It never rejects. */
+  private ended: Promise<void> = Promise.resolve();
   private closing: Promise<void> | undefined;
 
   public constructor(
@@ -72,7 +78,7 @@ export class TtscLintDaemonState {
    *
    * @evidence contracts/common.md#principled-implementation The bare invalidate of the sidecar protocol takes the same queue as every verb, since replies carry no request id.
    * @evidence contracts/common.md#clear-and-simple-design One control request without a verb; ask keeps the rules for answers.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A lost or malformed reply retires the sidecar as it does for a verb, and only a stated refusal is passed over.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A lost or malformed reply ends the sidecar as it does for a verb, and only a stated refusal is passed over.
    * @evidence contracts/common.md#meaningful-documentation Native prose states why the Program serves nobody, what stays and what a refusal means.
    * @evidence contracts/performance.md#efficient-algorithms One line is written and one read; no Program is built.
    * @evidence contracts/performance.md#reuse-equivalent-work Process, plugin load and configuration stay for the next publication, which rebuilds the Program with or without this request.
@@ -81,9 +87,9 @@ export class TtscLintDaemonState {
    */
   public release(): Promise<void> {
     const run = this.queue.then(async () => {
-      if (this.child === undefined) return;
-      if ((await this.exchange(this.child, "", true)) === null)
-        await this.retire();
+      const child = this.child;
+      if (child === undefined) return;
+      if ((await this.exchange(child, "", true)) === null) this.decline(child);
     });
     this.queue = run.catch(() => undefined);
     return this.queue.then(() => undefined);
@@ -107,11 +113,8 @@ export class TtscLintDaemonState {
   public close(): Promise<void> {
     if (this.closing !== undefined) return this.closing;
     this.failed = true;
-    for (const settle of this.pending.splice(0)) settle(null);
-    const child = this.child;
-    this.child = undefined;
-    this.closing = Promise.resolve(child?.close(true));
-    void this.closing.catch(() => undefined);
+    // One that is gone already has no failure left to report.
+    this.closing = this.child === undefined ? this.ended : this.end();
     return this.closing;
   }
 
@@ -119,18 +122,18 @@ export class TtscLintDaemonState {
     verb: string,
     invalidate: boolean,
   ): Promise<ITtscLintDaemonAnswer | null> {
-    if (this.failed) return this.retire();
+    await this.ended;
     const child = this.start();
     if (child === undefined) return null;
     const reply = await this.exchange(child, verb, invalidate);
-    if (reply === null || reply.code !== 0) {
-      // A nonzero code is the sidecar declining, and this client cannot tell
-      // "unknown verb" from "the rule failed". Closing rather than retrying
-      // through the daemon is what makes the caller fall back to the direct
-      // command, where a real failure surfaces the same way it always did.
-      return this.retire();
-    }
-    return reply.answer;
+    if (reply !== null && reply.code === 0) return reply.answer;
+    // A nonzero code is the sidecar declining, and this client cannot tell
+    // "unknown verb" from "the rule failed". Retiring it for good rather than
+    // retrying through the daemon is what makes the caller fall back to the
+    // direct command, where a real failure surfaces the same way it always did.
+    this.decline(child);
+    await this.ended;
+    return null;
   }
 
   /** Write one request line and take its reply; null when none can be read. */
@@ -143,32 +146,57 @@ export class TtscLintDaemonState {
       this.pending.push(resolve);
       child.write(`${JSON.stringify({ invalidate, verb })}\n`, (error) => {
         if (error === null || error === undefined) return;
-        this.fail();
+        this.lose(child);
       });
     });
   }
 
   /**
-   * Hand the question to the direct command once the sidecar is gone. How it
-   * ended does not matter to that command, and is not an error of a later
-   * shutdown either.
+   * End the current sidecar and hand its open question to the direct command.
+   * How it ended does not matter to that command, nor to a later shutdown: only
+   * the returned promise carries it.
    */
-  private async retire(): Promise<null> {
-    await this.close().catch(() => undefined);
-    this.closing = Promise.resolve();
-    return null;
+  private end(): Promise<void> {
+    for (const settle of this.pending.splice(0)) settle(null);
+    const child = this.child;
+    this.child = undefined;
+    this.answered = false;
+    const ending = Promise.resolve(child?.close(true));
+    this.ended = ending.catch(() => undefined);
+    return ending;
+  }
+
+  /** Retire a sidecar that does not speak the protocol, for good. */
+  private decline(child: TtscGraphLinePeer.Connection): void {
+    if (this.child !== child) return;
+    this.failed = true;
+    void this.end();
+  }
+
+  /**
+   * Take the end of a sidecar. One that had answered ended for a reason of its
+   * own, so the next question starts another (samchon/ttsc#2605). One that had
+   * not would end again.
+   */
+  private lose(child: TtscGraphLinePeer.Connection): void {
+    if (this.child !== child) return;
+    this.failed = !this.answered;
+    void this.end();
   }
 
   private start(): TtscGraphLinePeer.Connection | undefined {
     if (this.child !== undefined) return this.child;
     if (this.failed) return undefined;
     try {
-      this.child = this.open({
-        line: (line) => this.onLine(line),
-        error: () => this.fail(),
-        exit: () => this.fail(),
+      const child = this.open({
+        line: (line) => {
+          if (this.child === child) this.onLine(line);
+        },
+        error: () => this.lose(child),
+        exit: () => this.lose(child),
       });
-      return this.child;
+      this.child = child;
+      return child;
     } catch {
       this.failed = true;
       return undefined;
@@ -185,15 +213,13 @@ export class TtscLintDaemonState {
       settle(null);
       return;
     }
+    // Here rather than after the wait, since the end can follow at once.
+    if (envelope?.code === 0) this.answered = true;
     settle(
       typeof envelope?.code === "number"
         ? { code: envelope.code, answer: answerOf(envelope) }
         : null,
     );
-  }
-
-  private fail(): void {
-    this.close();
   }
 }
 
