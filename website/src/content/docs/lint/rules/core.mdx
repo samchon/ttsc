@@ -2228,15 +2228,14 @@ function f(a: number) {
 
 ### `no-sequences`
 
-Reject comma expressions (`a, b`) outside the heads of `for` statements.
+Reject comma expressions (`a, b`) outside the initializer and the update of `for` statements. Parentheses the syntax does not need, as in `return (a, b)`, mark the sequence as intended.
 
 Example:
 
 ```ts
-function f(index: number) {
-  // reports: no-sequences (error)
-  return (index++, index);
-}
+let index = 0;
+// reports: no-sequences (error)
+const next = () => (index++, index);
 ```
 
 <a id="rule-no-setter-return"></a>
@@ -2555,7 +2554,7 @@ function deadStore(): number {
 
 ### `no-useless-call`
 
-Reject unnecessary `.call()` / `.apply()` calls (such as `f.call(undefined, x)`).
+Reject `.call()` / `.apply()` calls that pass the same `this` as a plain call, such as `f.call(undefined, x)` and `a.f.call(a, x)`. `a.f.call(undefined, x)` changes `this` and is allowed.
 
 Example:
 

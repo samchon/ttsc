@@ -22,9 +22,17 @@ func (noAlert) Check(ctx *Context, node *shimast.Node) {
   if call == nil {
     return
   }
-  switch callCalleeName(call) {
+  name := callCalleeName(call)
+  if member, ok := referenceMemberParts(stripParens(call.Expression)); ok && member.staticKey != nil {
+    // The browser's global object holds the same functions.
+    switch identifierText(stripParens(member.object)) {
+    case "window", "globalThis":
+      name = *member.staticKey
+    }
+  }
+  switch name {
   case "alert", "confirm", "prompt":
-    ctx.Report(node, "Unexpected "+callCalleeName(call)+".")
+    ctx.Report(node, "Unexpected "+name+".")
   }
 }
 
@@ -139,7 +147,7 @@ func (noDeleteVar) Check(ctx *Context, node *shimast.Node) {
   if del == nil {
     return
   }
-  if del.Expression != nil && del.Expression.Kind == shimast.KindIdentifier {
+  if identifierText(stripParens(del.Expression)) != "" {
     ctx.Report(node, "Variables should not be deleted.")
   }
 }
@@ -384,13 +392,6 @@ func (noLoneBlocks) Check(ctx *Context, node *shimast.Node) {
     // statement list (another Block, SourceFile, or ModuleBlock).
     return
   }
-  // isFunctionLikeKind returns false for all three parent kinds above
-  // (Block/SourceFile/ModuleBlock are never function-like), so this guard
-  // is a no-op. It is left in place to document intent: if the switch were
-  // ever widened to admit function-body containers, this guard would fire.
-  if isFunctionLikeKind(parent) {
-    return
-  }
   block := node.AsBlock()
   if block == nil || block.Statements == nil {
     return
@@ -446,24 +447,29 @@ func (noLonelyIf) Check(ctx *Context, node *shimast.Node) {
   ctx.Report(node, "Unexpected if as the only statement in an else block.")
 }
 
-// noMultiAssign: `a = b = 1`. Confusing right-to-left chains.
+// noMultiAssign: `a = b = 1`, and `const a = b = 1` or a class field alike.
+// Confusing right-to-left chains.
 type noMultiAssign struct{}
 
-func (noMultiAssign) Name() string           { return "no-multi-assign" }
-func (noMultiAssign) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindBinaryExpression} }
+func (noMultiAssign) Name() string { return "no-multi-assign" }
+func (noMultiAssign) Visits() []shimast.Kind {
+  return []shimast.Kind{shimast.KindBinaryExpression, shimast.KindVariableDeclaration, shimast.KindPropertyDeclaration}
+}
 func (noMultiAssign) Check(ctx *Context, node *shimast.Node) {
-  expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
-    return
-  }
-  if expr.OperatorToken.Kind != shimast.KindEqualsToken {
-    return
-  }
-  if expr.Right != nil && expr.Right.Kind == shimast.KindBinaryExpression {
-    inner := expr.Right.AsBinaryExpression()
-    if inner != nil && inner.OperatorToken != nil && inner.OperatorToken.Kind == shimast.KindEqualsToken {
-      ctx.Report(node, "Unexpected chained assignment.")
+  var value *shimast.Node
+  switch node.Kind {
+  case shimast.KindVariableDeclaration:
+    value = node.AsVariableDeclaration().Initializer
+  case shimast.KindPropertyDeclaration:
+    value = node.AsPropertyDeclaration().Initializer
+  default:
+    if !isAssignmentExpression(node) {
+      return
     }
+    value = node.AsBinaryExpression().Right
+  }
+  if isAssignmentExpression(stripParens(value)) {
+    ctx.Report(node, "Unexpected chained assignment.")
   }
 }
 
@@ -692,7 +698,9 @@ func regexHasMultipleSpaces(src string) bool {
     return false
   }
   body := src[:end]
-  inClass := false
+  // Only the `v` flag lets one class hold another.
+  nested := strings.ContainsRune(src[end+1:], 'v')
+  depth := 0
   run := 0
   for i := 0; i < len(body); i++ {
     c := body[i]
@@ -701,13 +709,17 @@ func regexHasMultipleSpaces(src string) bool {
       i++
       run = 0
     case '[':
-      inClass = true
+      if depth == 0 || nested {
+        depth++
+      }
       run = 0
     case ']':
-      inClass = false
+      if depth > 0 {
+        depth--
+      }
       run = 0
     case ' ':
-      if inClass {
+      if depth > 0 {
         run = 0
         continue
       }
@@ -752,17 +764,23 @@ func (noReturnAssign) Check(ctx *Context, node *shimast.Node) {
 }
 
 // noReturnAssignFlags reports whether a return/arrow operand should be flagged.
-// Under the default `except-parens` an explicitly parenthesized assignment
-// (`return (a = 1)`) is allowed, so the operand is tested as written: a
-// wrapping ParenthesizedExpression is not a BinaryExpression and fails the
-// assignment test. Under `always` the parentheses are stripped first so the
-// wrapped assignment is flagged too. This matches ESLint no-return-assign's
-// default and the parenthesis exemption `no-cond-assign` already applies.
+// As in ESLint, an assignment anywhere in the operand counts, as in
+// `return ok ? a = 1 : b`, unless a function or class of its own holds it.
+// Under the default `except-parens` an assignment directly inside parentheses
+// (`return (a = 1)`) is allowed; `always` flags it as well.
 func noReturnAssignFlags(expr *shimast.Node, always bool) bool {
-  if always {
-    return isAssignmentExpression(stripParens(expr))
+  if isFunctionLikeKind(expr) || expr.Kind == shimast.KindClassExpression {
+    return false
   }
-  return isAssignmentExpression(expr)
+  if isAssignmentExpression(expr) && (always || expr.Parent.Kind != shimast.KindParenthesizedExpression) {
+    return true
+  }
+  found := false
+  expr.ForEachChild(func(child *shimast.Node) bool {
+    found = noReturnAssignFlags(child, always)
+    return found
+  })
+  return found
 }
 
 var noReturnAssignAlwaysCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (bool, error) {
@@ -811,16 +829,26 @@ func (noSequences) Check(ctx *Context, node *shimast.Node) {
   if expr.OperatorToken.Kind != shimast.KindCommaToken {
     return
   }
-  // `for (a; b; c)` headers naturally use the comma operator;
-  // suppress when the parent is a ForStatement initializer/incrementor.
   parent := node.Parent
-  if parent != nil && parent.Kind == shimast.KindForStatement {
-    return
-  }
-  // Allow when wrapped in parens (the canonical "I really mean it"
-  // idiom).
-  if parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    return
+  switch {
+  case parent == nil:
+  case parent.Kind == shimast.KindForStatement:
+    // The initializer and the update of a `for` naturally use the comma
+    // operator, its condition does not.
+    if parent.AsForStatement().Condition != node {
+      return
+    }
+  case parent.Kind == shimast.KindBinaryExpression:
+    // `a, b, c` is one sequence. Its outermost comma answers for it.
+    if parent.AsBinaryExpression().OperatorToken.Kind == shimast.KindCommaToken {
+      return
+    }
+  case parent.Kind == shimast.KindParenthesizedExpression:
+    // Parentheses are the canonical "I really mean it" idiom. An arrow body
+    // needs one pair for its syntax, so only a second one says that.
+    if parent.Parent == nil || parent.Parent.Kind != shimast.KindArrowFunction {
+      return
+    }
   }
   ctx.Report(node, "Unexpected use of comma operator.")
 }
@@ -831,19 +859,21 @@ type noShadowRestrictedNames struct{}
 
 func (noShadowRestrictedNames) Name() string { return "no-shadow-restricted-names" }
 func (noShadowRestrictedNames) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindVariableDeclaration, shimast.KindParameter, shimast.KindFunctionDeclaration}
+  return []shimast.Kind{
+    shimast.KindVariableDeclaration,
+    shimast.KindBindingElement,
+    shimast.KindParameter,
+    shimast.KindFunctionDeclaration,
+    shimast.KindFunctionExpression,
+    shimast.KindClassDeclaration,
+    shimast.KindClassExpression,
+    shimast.KindImportClause,
+    shimast.KindImportSpecifier,
+    shimast.KindNamespaceImport,
+  }
 }
 func (noShadowRestrictedNames) Check(ctx *Context, node *shimast.Node) {
-  var nameNode *shimast.Node
-  switch node.Kind {
-  case shimast.KindVariableDeclaration:
-    nameNode = node.AsVariableDeclaration().Name()
-  case shimast.KindParameter:
-    nameNode = node.AsParameterDeclaration().Name()
-  case shimast.KindFunctionDeclaration:
-    nameNode = node.AsFunctionDeclaration().Name()
-  }
-  name := identifierText(nameNode)
+  name := identifierText(node.Name())
   if name == "" {
     return
   }
@@ -871,24 +901,24 @@ func (noUndefined) Check(ctx *Context, node *shimast.Node) {
   // covers that), or a member-access / object-key position
   // (`x.undefined`, `{ undefined: 1 }`).
   switch parent.Kind {
-  case shimast.KindParameter:
-    decl := parent.AsParameterDeclaration()
-    if decl != nil && decl.Name() != nil && nodesShareLoc(decl.Name(), node) {
+  case shimast.KindParameter,
+    shimast.KindVariableDeclaration,
+    shimast.KindPropertyAccessExpression,
+    shimast.KindPropertyAssignment,
+    shimast.KindPropertyDeclaration,
+    shimast.KindPropertySignature,
+    shimast.KindMethodDeclaration,
+    shimast.KindMethodSignature,
+    shimast.KindGetAccessor,
+    shimast.KindSetAccessor,
+    shimast.KindEnumMember,
+    shimast.KindJsxAttribute:
+    if parent.Name() == node {
       return
     }
-  case shimast.KindVariableDeclaration:
-    decl := parent.AsVariableDeclaration()
-    if decl != nil && decl.Name() != nil && nodesShareLoc(decl.Name(), node) {
-      return
-    }
-  case shimast.KindPropertyAccessExpression:
-    access := parent.AsPropertyAccessExpression()
-    if access != nil && access.Name() != nil && nodesShareLoc(access.Name(), node) {
-      return
-    }
-  case shimast.KindPropertyAssignment:
-    assign := parent.AsPropertyAssignment()
-    if assign != nil && assign.Name() != nil && nodesShareLoc(assign.Name(), node) {
+  case shimast.KindBindingElement:
+    // `{ undefined: x }` reads a property, `{ undefined }` declares the name.
+    if parent.AsBindingElement().PropertyName == node || parent.Name() == node {
       return
     }
   }
@@ -1215,49 +1245,62 @@ func noUnusedExpressionsIsStringStatement(stmt *shimast.Node, seeThroughParens b
   return expr != nil && expr.Kind == shimast.KindStringLiteral
 }
 
-// noUselessCall: `func.call(undefined, ...args)` / `func.apply(undefined, args)`
-// — call/apply with no this binding is just a regular call.
+// noUselessCall: `func.call(undefined, a)` / `func.apply(undefined, [a])`
+// — call/apply with the `this` a plain call passes is just that call. An
+// `apply` with a variable list spreads it and belongs to prefer-spread.
 type noUselessCall struct{}
 
 func (noUselessCall) Name() string           { return "no-useless-call" }
 func (noUselessCall) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindCallExpression} }
 func (noUselessCall) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  if call == nil || call.Expression == nil || call.Arguments == nil {
     return
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  method := identifierText(access.Name())
-  if method != "call" && method != "apply" {
+  function, method, ok := promisePropertyAccessParts(call.Expression)
+  if !ok || method != "call" && method != "apply" {
     return
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+  arguments := call.Arguments.Nodes
+  if method == "apply" && (len(arguments) != 2 || stripParens(arguments[1]).Kind != shimast.KindArrayLiteralExpression) {
     return
   }
-  first := call.Arguments.Nodes[0]
-  first = stripParens(first)
-  if first == nil {
-    return
-  }
-  if first.Kind == shimast.KindNullKeyword || identifierText(first) == "undefined" {
+  if len(arguments) != 0 && isPlainCallThis(function, arguments[0]) {
     ctx.Report(node, "Unnecessary "+method+"().")
   }
 }
 
-// noUselessComputedKey: `{ ["foo"]: 1 }` could be `{ foo: 1 }`.
+// isPlainCallThis reports whether calling function directly passes the same
+// `this` as thisArgument: its receiver for a member, nothing for any other.
+func isPlainCallThis(function, thisArgument *shimast.Node) bool {
+  if member, ok := referenceMemberParts(stripParens(function)); ok {
+    return sameReferenceExpression(member.object, thisArgument)
+  }
+  thisArgument = stripParens(thisArgument)
+  return isNullLiteral(thisArgument) || identifierText(thisArgument) == "undefined" ||
+    thisArgument != nil && thisArgument.Kind == shimast.KindVoidExpression
+}
+
+// noUselessComputedKey: `{ ["foo"]: 1 }` could be `{ foo: 1 }`. A key whose
+// plain form means something else stays computed: `__proto__` in an object,
+// `constructor` in a class and `prototype` among its static members.
 type noUselessComputedKey struct{}
 
 func (noUselessComputedKey) Name() string { return "no-useless-computed-key" }
 func (noUselessComputedKey) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindPropertyAssignment, shimast.KindMethodDeclaration}
+  return []shimast.Kind{
+    shimast.KindPropertyAssignment,
+    shimast.KindPropertyDeclaration,
+    shimast.KindMethodDeclaration,
+    shimast.KindGetAccessor,
+    shimast.KindSetAccessor,
+    shimast.KindBindingElement,
+  }
 }
 func (noUselessComputedKey) Check(ctx *Context, node *shimast.Node) {
-  var name *shimast.Node
-  switch node.Kind {
-  case shimast.KindPropertyAssignment:
-    name = node.AsPropertyAssignment().Name()
-  case shimast.KindMethodDeclaration:
-    name = node.AsMethodDeclaration().Name()
+  name := node.Name()
+  if node.Kind == shimast.KindBindingElement {
+    name = node.AsBindingElement().PropertyName
   }
   if name == nil || name.Kind != shimast.KindComputedPropertyName {
     return
@@ -1275,8 +1318,24 @@ func (noUselessComputedKey) Check(ctx *Context, node *shimast.Node) {
     shimast.KindNoSubstitutionTemplateLiteral,
     shimast.KindNumericLiteral,
     shimast.KindBigIntLiteral:
-    ctx.Report(name, "Unnecessarily computed property key.")
+    if !computedKeyChangesMeaning(node, stringLiteralText(expr)) {
+      ctx.Report(name, "Unnecessarily computed property key.")
+    }
   }
+}
+
+// computedKeyChangesMeaning reports whether member would mean something else
+// with key written as a plain name.
+func computedKeyChangesMeaning(member *shimast.Node, key string) bool {
+  switch member.Parent.Kind {
+  case shimast.KindObjectLiteralExpression:
+    return key == "__proto__"
+  case shimast.KindClassDeclaration, shimast.KindClassExpression:
+    static := hasModifier(member, shimast.KindStaticKeyword)
+    return static && key == "prototype" ||
+      key == "constructor" && (!static || member.Kind == shimast.KindPropertyDeclaration)
+  }
+  return false
 }
 
 // noUselessRename: `import { x as x } from ...` / `const { x: x } = obj`
@@ -1420,29 +1479,28 @@ func (operatorAssignment) Check(ctx *Context, node *shimast.Node) {
   if expr.OperatorToken.Kind != shimast.KindEqualsToken {
     return
   }
-  if expr.Right == nil || expr.Right.Kind != shimast.KindBinaryExpression {
+  value := stripParens(expr.Right)
+  if value == nil || value.Kind != shimast.KindBinaryExpression {
     return
   }
-  right := expr.Right.AsBinaryExpression()
-  if right == nil || right.OperatorToken == nil {
+  operation := value.AsBinaryExpression()
+  if operation == nil || operation.OperatorToken == nil {
     return
   }
-  if !isCompoundEligibleOperator(right.OperatorToken.Kind) {
+  commutes := false
+  switch operation.OperatorToken.Kind {
+  case shimast.KindAsteriskToken, shimast.KindAmpersandToken, shimast.KindBarToken, shimast.KindCaretToken:
+    commutes = true
+  case shimast.KindPlusToken, shimast.KindMinusToken, shimast.KindSlashToken, shimast.KindPercentToken,
+    shimast.KindAsteriskAsteriskToken, shimast.KindLessThanLessThanToken,
+    shimast.KindGreaterThanGreaterThanToken, shimast.KindGreaterThanGreaterThanGreaterThanToken:
+  default:
     return
   }
-  if nodeText(ctx.File, expr.Left) == nodeText(ctx.File, right.Left) {
+  // A target with a call in it runs once in the compound form, twice in the long one.
+  if sameReferenceExpression(expr.Left, operation.Left) || commutes && sameReferenceExpression(expr.Left, operation.Right) {
     ctx.Report(node, "Assignment can be replaced with compound operator.")
   }
-}
-
-func isCompoundEligibleOperator(kind shimast.Kind) bool {
-  switch kind {
-  case shimast.KindPlusToken, shimast.KindAsteriskToken, shimast.KindSlashToken,
-    shimast.KindAsteriskAsteriskToken, shimast.KindAmpersandToken, shimast.KindBarToken,
-    shimast.KindCaretToken:
-    return true
-  }
-  return false
 }
 
 // preferExponentiationOperator: `Math.pow(a, b)` → `a ** b`.
@@ -1470,26 +1528,19 @@ func (preferSpread) Name() string           { return "prefer-spread" }
 func (preferSpread) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindCallExpression} }
 func (preferSpread) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
+  if call == nil || call.Expression == nil || call.Arguments == nil || len(call.Arguments.Nodes) != 2 {
     return
   }
-  if call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  function, method, ok := promisePropertyAccessParts(call.Expression)
+  if !ok || method != "apply" {
     return
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Name()) != "apply" {
+  // An array literal needs no spread; no-useless-call reports that call.
+  switch stripParens(call.Arguments.Nodes[1]).Kind {
+  case shimast.KindArrayLiteralExpression, shimast.KindSpreadElement:
     return
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) != 2 {
-    return
-  }
-  first := stripParens(call.Arguments.Nodes[0])
-  if first == nil {
-    return
-  }
-  // ESLint default: only fire when the `this` arg is null/undefined,
-  // which is the canonical "I just want to spread" pattern.
-  if first.Kind == shimast.KindNullKeyword || identifierText(first) == "undefined" {
+  if isPlainCallThis(function, call.Arguments.Nodes[0]) {
     ctx.Report(node, "Use the spread operator instead of '.apply()'.")
   }
 }
@@ -1776,7 +1827,8 @@ func (requireYield) Check(ctx *Context, node *shimast.Node) {
     return
   }
   body := node.Body()
-  if body == nil {
+  // An empty generator is a deliberate empty iteration.
+  if body == nil || len(parentStatements(body)) == 0 {
     return
   }
   if !subtreeContainsYield(body) {
@@ -1824,18 +1876,17 @@ func subtreeContainsYield(node *shimast.Node) bool {
 }
 
 // varsOnTop: `var` declarations should appear at the top of their
-// function/script scope.
+// function/script scope, after directives and imports.
 type varsOnTop struct{}
 
 func (varsOnTop) Name() string           { return "vars-on-top" }
-func (varsOnTop) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindVariableStatement} }
+func (varsOnTop) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindVariableDeclarationList} }
 func (varsOnTop) Check(ctx *Context, node *shimast.Node) {
-  stmt := node.AsVariableStatement()
-  if stmt == nil || stmt.DeclarationList == nil {
+  if !shimast.IsVar(node) || node.Parent == nil {
     return
   }
-  if !shimast.IsVar(stmt.DeclarationList) {
-    return
+  if node.Parent.Kind == shimast.KindVariableStatement {
+    node = node.Parent
   }
   parent := node.Parent
   if parent == nil {
@@ -1845,7 +1896,7 @@ func (varsOnTop) Check(ctx *Context, node *shimast.Node) {
   case shimast.KindSourceFile, shimast.KindModuleBlock:
   case shimast.KindBlock:
     grand := parent.Parent
-    if grand == nil || !isFunctionLikeKind(grand) {
+    if grand == nil || !isFunctionLikeKind(grand) && grand.Kind != shimast.KindClassStaticBlockDeclaration {
       ctx.Report(node, "All 'var' declarations must be at the top of the function scope.")
       return
     }
@@ -1855,12 +1906,23 @@ func (varsOnTop) Check(ctx *Context, node *shimast.Node) {
   }
   // Same-block: must be the first non-trivial statement.
   siblings := parentStatements(parent)
+  prologue := true
   for _, sib := range siblings {
     if sib == node {
       return
     }
     if sib.Kind == shimast.KindVariableStatement {
+      prologue = false
       continue
+    }
+    if prologue {
+      switch sib.Kind {
+      case shimast.KindImportDeclaration, shimast.KindImportEqualsDeclaration:
+        continue
+      }
+      if noUnusedExpressionsIsStringStatement(sib, false) {
+        continue
+      }
     }
     ctx.Report(node, "All 'var' declarations must be at the top of the function scope.")
     return
