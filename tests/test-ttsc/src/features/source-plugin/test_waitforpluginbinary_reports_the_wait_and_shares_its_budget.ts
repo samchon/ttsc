@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
+import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
 import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
 import { waitForPluginBinary } from "../../../../../packages/ttsc/src/plugin/internal/source/waitForPluginBinary";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -17,7 +19,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Wait 100 seconds for a live holder: a line at 30, 60 and 90 seconds, then the
  *    timeout. A quiet wait writes none.
  * 2. Begin a wait whose budget has run for 40 seconds, and change the holder at 50:
- *    it still ends at 100.
+ *    it still ends at 100. A wait with 20 milliseconds left sleeps no longer.
+ * 3. Publish the binary and release the lock between the wait's look at the binary
+ *    and its look at the lock: the wait returns the binary.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped wait runs against real leases; the case records each status line with the instant it was written and the instant of the timeout.
  * @evidence contracts/testing.md#independent-expectations The documented half minute and the supplied budget give every instant by hand.
@@ -35,34 +39,39 @@ export function test_waitforpluginbinary_reports_the_wait_and_shares_its_budget(
   let lease = acquire();
   let clock = 0;
   const written: [number, string][] = [];
+  const asked: number[] = [];
+  const binary = path.join(root, "plugin");
   const wait = (
     options: Partial<Parameters<typeof waitForPluginBinary>[0]> & {
       quiet: boolean;
     },
     slept: () => void = () => undefined,
+    inspect?: typeof inspectPluginBuildLock,
   ) =>
     waitForPluginBinary(
       {
-        binaryPath: path.join(root, "plugin"),
+        binaryPath: binary,
         lockDir,
         lockInfo: {
           label: "source plugin",
           pluginName: "wait-test",
           quiet: options.quiet,
         },
-        timeoutMs: 100_000,
+        timeoutMs: options.timeoutMs ?? 100_000,
         idle: options.idle,
       },
       {
         now: () => clock,
         // A busy machine wakes the waiter late.
-        sleep: () => {
+        sleep: (milliseconds) => {
+          asked.push(milliseconds);
           clock += 5_000;
           assert.ok(clock <= 200_000, "the wait outlives its budget");
           slept();
         },
       },
       (line) => written.push([clock, line]),
+      inspect,
     );
 
   try {
@@ -106,6 +115,19 @@ export function test_waitforpluginbinary_reports_the_wait_and_shares_its_budget(
     assert.equal(clock, 100_000);
     assert.notEqual(lease.generation, first);
     assert.equal(idle.generation, lease.generation);
+
+    asked.length = 0;
+    assert.throws(() => wait({ quiet: true, timeoutMs: 20 }), /timed out/);
+    assert.deepEqual(asked, [20], "the wait does not sleep past its budget");
+
+    assert.deepEqual(
+      wait({ quiet: true }, undefined, (...looked) => {
+        fs.writeFileSync(binary, "");
+        releasePluginBuildLock(lockDir, lease);
+        return inspectPluginBuildLock(...looked);
+      }),
+      { outcome: "published" },
+    );
   } finally {
     releasePluginBuildLock(lockDir, lease);
   }

@@ -50,6 +50,10 @@ export function test_pluginbinaryuse_dates_its_record_to_every_use(): void {
   assert.equal(used(), start, "a use within a day writes nothing");
   assert.equal(PluginBinaryUse.holds(entry, first, start + day + 1), true);
   assert.equal(used(), start + day + 1, "a later use dates the record");
+  age(start);
+  assert.equal(PluginBinaryUse.holds(entry, first, start + day + 2), true);
+  assert.equal(used(), start, "the day counts from the latest writing");
+  age(start + day + 1);
 
   const late = start + 60 * day;
   assert.equal(PluginBinaryUse.holds(entry, second, late), false);

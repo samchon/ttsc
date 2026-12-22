@@ -11,8 +11,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * and that a process never adopts another one's reservation.
  *
  * 1. Ask with no readers, with each kind of reader record, and with a reader
- *    directory that is a file or a link. Only the ended reader's record goes.
- * 2. Put another process's record into this process's own reservation: the next
+ *    directory that is a file or a link. Only the ended reader's record goes,
+ *    and one a machine crash emptied.
+ * 2. Register readers that differ in one part of their identity: each gets its
+ *    own record, and the one of an ended reader goes.
+ * 3. Put another process's record into this process's own reservation: the next
  *    registration refuses it.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped questions run over real reader directories; the answers and the remaining records are compared.
@@ -56,6 +59,17 @@ export function test_pluginbinaryuse_keeps_a_binary_for_every_unproven_reader():
     kept: true,
     records: ["a"],
   });
+  assert.deepEqual(ask("emptied", { a: "" }), { kept: false, records: [] });
+
+  // A record that is a link to one of an ended reader.
+  const elsewhere = path.join(root, "elsewhere");
+  fs.mkdirSync(elsewhere);
+  fs.writeFileSync(path.join(elsewhere, "owner.json"), ended);
+  const aliased = path.join(root, "aliased", ".binary-users");
+  fs.mkdirSync(aliased, { recursive: true });
+  fs.symlinkSync(elsewhere, path.join(aliased, "a"), "junction");
+  assert.equal(PluginBinaryUse.hasLiveOwners(path.dirname(aliased)), true);
+  assert.deepEqual(fs.readdirSync(aliased), ["a"]);
 
   const stray = path.join(root, "stray");
   fs.mkdirSync(path.join(stray, ".binary-users"), { recursive: true });
@@ -67,14 +81,34 @@ export function test_pluginbinaryuse_keeps_a_binary_for_every_unproven_reader():
   fs.writeFileSync(path.join(file, ".binary-users"), "");
   assert.equal(PluginBinaryUse.hasLiveOwners(file), true);
 
-  const elsewhere = path.join(root, "elsewhere");
-  fs.mkdirSync(elsewhere);
+  const nobody = path.join(root, "nobody");
+  fs.mkdirSync(nobody);
   const linked = path.join(root, "linked");
   fs.mkdirSync(linked);
-  fs.symlinkSync(elsewhere, path.join(linked, ".binary-users"), "junction");
+  fs.symlinkSync(nobody, path.join(linked, ".binary-users"), "junction");
   assert.equal(PluginBinaryUse.hasLiveOwners(linked), true);
 
-  // 2. Another process's record in this process's place.
+  // 2. One record for each process, and none left of an ended one.
+  const shared = path.join(root, "shared");
+  ask("shared", { a: JSON.stringify(living) });
+  fs.writeFileSync(
+    path.join(shared, ".binary-users", "a", "owner.json"),
+    ended,
+  );
+  const remote = { ...living, scope: "elsewhere" };
+  for (const reader of [
+    living,
+    remote,
+    { ...remote, start: "another start" },
+    { ...remote, pid: living.pid + 1 },
+    { ...remote, hostname: "another-host" },
+  ])
+    PluginBinaryUse.retain(shared, new Map(), Date.now(), reader);
+  const tokens = fs.readdirSync(path.join(shared, ".binary-users"));
+  assert.equal(tokens.length, 5);
+  assert.equal(tokens.includes("a"), false, "the ended reader's record stayed");
+
+  // 3. Another process's record in this process's place.
   const entry = path.join(root, "taken");
   fs.mkdirSync(entry);
   PluginBinaryUse.retain(entry, new Map());

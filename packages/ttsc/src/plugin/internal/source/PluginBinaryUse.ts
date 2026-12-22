@@ -50,6 +50,7 @@ export namespace PluginBinaryUse {
    * @param cacheDir Cache entry whose binary is returned.
    * @param held Reservations of this module instance.
    * @param now Current time in milliseconds.
+   * @param owner The process the binary is returned to, this one by default.
    * @evidence contracts/common.md#principled-implementation Caller-held key ownership serializes reader publication with GC; records named after the whole process identity share one current-process reader across module instances and keep the readers of two containers with one host name apart.
    * @evidence contracts/common.md#clear-and-simple-design One reservation per physical key avoids per-call reader generations; process facts reuse the shared owner parser and liveness policy.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Publication failures throw rather than returning an unprotected path; no exit callback pretends the process has ended while later callbacks may still consume its binary.
@@ -63,42 +64,21 @@ export namespace PluginBinaryUse {
     cacheDir: string,
     held: Reservations = reservations,
     now: number = Date.now(),
+    owner: ProcessIdentity.IOwner = ProcessIdentity.of(),
   ): void {
     if (holds(cacheDir, held, now)) return;
     const identity = createFilesystemPathIdentityContext().resolve(cacheDir);
     const root = path.join(identity.path, ".binary-users");
     fs.mkdirSync(root, { recursive: true });
-    const stats = fs.lstatSync(root);
-    if (!stats.isDirectory() || stats.isSymbolicLink()) {
+    // A link is no directory here, whatever it points at.
+    if (!fs.lstatSync(root).isDirectory()) {
       throw new Error(`ttsc: invalid plugin binary reader directory: ${root}`);
     }
     hasLiveOwners(identity.path);
-    const owner = ProcessIdentity.of();
-    const token = path.join(
-      root,
-      crypto
-        .createHash("sha256")
-        .update(
-          JSON.stringify([
-            owner.hostname.toLowerCase(),
-            owner.pid,
-            owner.scope,
-            owner.start,
-          ]),
-        )
-        .digest("hex"),
-    );
+    const token = path.join(root, tokenName(owner));
     if (fs.existsSync(token)) {
       const previous = PluginBuildLockOwner.read(token);
-      const stats = fs.lstatSync(token);
-      if (
-        !stats.isDirectory() ||
-        stats.isSymbolicLink() ||
-        previous?.pid !== owner.pid ||
-        previous.hostname.toLowerCase() !== owner.hostname.toLowerCase() ||
-        previous.scope !== owner.scope ||
-        previous.start !== owner.start
-      ) {
+      if (previous === null || tokenName(previous) !== tokenName(owner)) {
         throw new Error(
           `ttsc: invalid plugin binary reader ownership: ${token}`,
         );
@@ -158,6 +138,21 @@ export namespace PluginBinaryUse {
     return true;
   }
 
+  /** The name of a reader's record, which tells its whole identity. */
+  function tokenName(owner: ProcessIdentity.IOwner): string {
+    return crypto
+      .createHash("sha256")
+      .update(
+        JSON.stringify([
+          owner.hostname.toLowerCase(),
+          owner.pid,
+          owner.scope,
+          owner.start,
+        ]),
+      )
+      .digest("hex");
+  }
+
   /** Date a reader's record to its latest use. */
   function renew(token: string, now: number): void {
     try {
@@ -191,17 +186,12 @@ export namespace PluginBinaryUse {
   export function hasLiveOwners(cacheDir: string): boolean {
     const root = path.join(cacheDir, ".binary-users");
     try {
-      let stats: fs.Stats;
-      try {
-        stats = fs.lstatSync(root);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-        return true;
-      }
-      if (!stats.isDirectory() || stats.isSymbolicLink()) return true;
+      const stats = fs.lstatSync(root, { throwIfNoEntry: false });
+      if (stats === undefined) return false;
+      if (!stats.isDirectory()) return true;
       let protectedOwner = false;
       for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-        if (!entry.isDirectory() || entry.isSymbolicLink()) {
+        if (!entry.isDirectory()) {
           protectedOwner = true;
           continue;
         }

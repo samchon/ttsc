@@ -129,14 +129,14 @@ function inspectV3PluginBuildLock(
   }
   const fence: PluginBuildLockFence = { protocol: "v3", generation };
   const owner = PluginBuildLockOwner.read(generationDir);
-  const outputBytes =
-    observeOutput && owner?.generation === generation
-      ? observeBuildOutput(generationDir)
-      : undefined;
+  const outputBytes = observeOutput
+    ? observeBuildOutput(generationDir)
+    : undefined;
   const lost =
     owner?.generation !== generation && LockRecord.lost(generationDir);
-  // Owner and generation are read through a mutable current pathname. A
-  // replacement must not inherit an earlier generation's liveness decision.
+  // Registration, owner and output went through a mutable current pathname. A
+  // replacement must not inherit an earlier generation's liveness decision, and
+  // a claim that landed in it is collected when this process exits.
   if (LockRecord.generation(generationDir) !== generation) {
     return { state: "released" };
   }
@@ -222,6 +222,8 @@ function buildOutputFile(generationDir: string): string {
  * Publish this process's fence ownership before returning an observation. A
  * claim moves with current into its tombstone. Retirement prevents further
  * claims from entering that old generation, so collection sees a closed set.
+ * `false` when the generation is gone. The caller still has to confirm that no
+ * successor took its place.
  */
 function registerPluginBuildLockObserver(
   protocolDir: string,
@@ -274,9 +276,7 @@ function registerPluginBuildLockObserver(
       fs.rmSync(candidate, { force: true, recursive: true });
     }
   }
-  // A claim accidentally published into a successor cannot authorize the old
-  // fence. Its harmless extra record is collected when this process exits.
-  return LockRecord.generation(generationDir) === generation;
+  return true;
 }
 
 function inspectLegacyPluginBuildLock(
@@ -380,14 +380,13 @@ function captureLegacyPluginBuildLockFence(
   }
 
   // A stale observer can resume after the legacy holder released or another
-  // process retired the path. Confirm both the legacy layout and token after
-  // publication; v3 ownership is kept in the orthogonal sibling directory.
-  const confirmed =
-    PluginBuildLockProtocol.readLegacyPluginBuildLockFence(fenceDir);
+  // process retired the path. Confirm the legacy layout and that a fence stands
+  // after publication; v3 ownership is kept in the orthogonal sibling
+  // directory. A fence of a later lock makes this one refuse at retirement,
+  // which compares the token (`reclaimPluginBuildLock`).
   if (
     PluginBuildLockProtocol.isPluginBuildLockProtocolV3(lockDir) ||
-    confirmed === null ||
-    confirmed.fence.generation !== captured.fence.generation
+    PluginBuildLockProtocol.readLegacyPluginBuildLockFence(fenceDir) === null
   ) {
     return null;
   }

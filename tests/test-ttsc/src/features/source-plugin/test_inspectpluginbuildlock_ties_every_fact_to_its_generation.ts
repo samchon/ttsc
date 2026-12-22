@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
+import { LockRecord } from "../../../../../packages/ttsc/src/internal/LockRecord";
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/internal/ProcessIdentity";
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
 import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
@@ -17,7 +20,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    generation's build, a directory, or a link to another place.
  * 3. Look repeatedly: one observer record, no candidate left, and no further
  *    entry made in the lock's directory.
- * 4. Look twice at a lock of the oldest protocol: both looks return one fence. A
+ * 4. Release the lock during a look, once with a successor: the look reports it
+ *    released. An id that is unreadable for a moment is read again, and a place
+ *    that cannot be asked is not free.
+ * 5. Look at a holder of another process table without signs of life: a fresh build
+ *    output keeps it, an old one does not.
+ * 6. Look twice at a lock of the oldest protocol: both looks return one fence. A
  *    malformed fence refuses, and no candidate is left.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped inspector runs over real leases and lock directories; its answers and the directories it leaves are compared.
@@ -119,7 +127,80 @@ export function test_inspectpluginbuildlock_ties_every_fact_to_its_generation():
     );
   });
 
-  // 4. The fence of the oldest protocol.
+  // 4. A generation that changes while it is looked at.
+  const looking = (
+    lock: string,
+    look: (directory: string) => string | null,
+    identify?: () => object,
+  ) => inspectPluginBuildLock(lock, false, 0, look, identify).state;
+  held("briefly-unreadable", (lock) => {
+    let looks = 0;
+    assert.equal(
+      looking(lock, (directory) =>
+        ++looks < 5 ? null : LockRecord.generation(directory),
+      ),
+      "active",
+    );
+  });
+  const taken = path.join(root, "taken.lock");
+  const first = acquirePluginBuildLock(taken);
+  assert.ok(first);
+  assert.equal(
+    looking(taken, (directory) => {
+      const generation = LockRecord.generation(directory);
+      releasePluginBuildLock(taken, first);
+      return generation;
+    }),
+    "released",
+    "the holder released before the observer was registered",
+  );
+  const second = acquirePluginBuildLock(taken);
+  assert.ok(second);
+  let successor: typeof second | null = null;
+  assert.equal(
+    looking(taken, LockRecord.generation, () => {
+      releasePluginBuildLock(taken, second);
+      successor = acquirePluginBuildLock(taken);
+      fs.mkdirSync(path.join(current(taken), "observers"));
+      return ProcessIdentity.of();
+    }),
+    "released",
+    "a successor inherited the look at its predecessor",
+  );
+  assert.ok(successor);
+  assert.equal(releasePluginBuildLock(taken, successor), true);
+  // A held place that cannot be asked is not a free one.
+  if (process.platform !== "win32") {
+    fs.symlinkSync("current", current(taken));
+    let looks = 0;
+    assert.throws(
+      () => looking(taken, () => (++looks === 1 ? null : "0".repeat(32))),
+      { code: "ELOOP" },
+    );
+  }
+
+  // 5. A holder of another process table that shows no signs of life. The
+  // output of its build is a trace of it.
+  const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  for (const fresh of [true, false])
+    held(`unsigned-${fresh}`, (lock) => {
+      const generation = LockRecord.generation(current(lock));
+      assert.ok(generation);
+      LockHolder.drop(`${lock}.v3`, generation);
+      rewrite(lock, { scope: "elsewhere" });
+      fs.utimesSync(path.join(current(lock), "owner.json"), old, old);
+      fs.mkdirSync(output(lock));
+      const stderr = path.join(output(lock), "stderr");
+      fs.writeFileSync(stderr, "");
+      if (!fresh) fs.utimesSync(stderr, old, old);
+      assert.equal(inspectPluginBuildLock(lock, false, 0).state, "active");
+      assert.equal(
+        inspectPluginBuildLock(lock, false, 1).state,
+        fresh ? "active" : "abandoned",
+      );
+    });
+
+  // 6. The fence of the oldest protocol.
   const oldest = path.join(root, "oldest.lock");
   fs.mkdirSync(oldest);
   const { fence } = active(oldest);

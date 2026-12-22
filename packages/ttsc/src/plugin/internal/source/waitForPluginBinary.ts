@@ -28,6 +28,7 @@ import { inspectPluginBuildLock } from "./inspectPluginBuildLock";
  * @param time The monotonic clock and the sleep between two polls. A test
  *   supplies its own to pass a budget without waiting for it.
  * @param report Receives each status line of a wait that is not quiet.
+ * @param inspect Looks at the lock. A test lets the holder act right before it.
  * @evidence contracts/common.md#principled-implementation Polling first refuses unknown/malformed native guards, suppresses publication while pending and rechecks after observed release; actual abandoned-owner observations retain their exact generation, while budget expiry fails without revoking a possibly active payload task.
  * @evidence contracts/common.md#clear-and-simple-design The loop separates publication, release, retirement and periodic status reporting; the inspector pairs observed diagnostics with their generation and the caller shares the idle budget across admission loops.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Budget expiry throws instead of retiring a live-looking generation and compensating for concurrent callbacks; status output never substitutes for ownership evidence.
@@ -61,6 +62,7 @@ export function waitForPluginBinary(
   report: (line: string) => void = (line) => {
     process.stderr.write(line);
   },
+  inspect: typeof inspectPluginBuildLock = inspectPluginBuildLock,
 ): PluginBinaryWaitResult {
   const startedAt = time.now();
   const idle = opts.idle ?? { lastProgressAt: startedAt };
@@ -77,7 +79,7 @@ export function waitForPluginBinary(
       OwnedSynchronousProcess.checkpoint();
       return { outcome: "published" };
     }
-    const lock = inspectPluginBuildLock(opts.lockDir, true);
+    const lock = inspect(opts.lockDir, true);
     OwnedSynchronousProcess.checkpoint();
     if (lock.state === "released") {
       // The holder retired its generation between the binary check above and
