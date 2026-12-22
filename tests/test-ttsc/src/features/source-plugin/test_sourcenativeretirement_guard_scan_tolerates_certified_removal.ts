@@ -18,7 +18,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Observe absence through admission, protection, generations and diagnostics.
  * 3. Preserve an independent pending guard and refuse a read error that stays.
  * 4. Answer the readings of one guard as they fall into its creation and its
- *    removal: empty, refused as Windows does, then complete or gone.
+ *    removal: empty, refused as Windows does, then complete or gone. One that
+ *    stays is waited for once, and not at all when it is an hour old.
  * 5. Let a waiter look at the guard during its removal, and require that it adopts
  *    the published binary instead of refusing the key.
  *
@@ -163,6 +164,7 @@ export function test_sourcenativeretirement_guard_scan_tolerates_certified_remov
       ["refused for a moment", [refuse("EPERM"), real], "pending"],
       ["left empty", [() => ""], "refused"],
       ["left refused", [refuse("EPERM")], "refused"],
+      ["empty for an hour", [() => ""], "refused"],
       ["another failure", [refuse("EIO"), real], "refused"],
       ["malformed", [() => "{", real], "refused"],
     ] as const) {
@@ -177,6 +179,12 @@ export function test_sourcenativeretirement_guard_scan_tolerates_certified_remov
         });
         SourceNativeRetirement.begin("boundary");
       });
+      if (name === "empty for an hour") {
+        const guards = path.join(directory, ".ttsc-native-retirements");
+        const old = new Date(Date.now() - 60 * 60 * 1000);
+        for (const guard of fs.readdirSync(guards))
+          fs.utimesSync(path.join(guards, guard), old, old);
+      }
       let readings = 0;
       let pauses = 0;
       const observer = SourceNativeRetirement.createScope("observer");
@@ -203,9 +211,23 @@ export function test_sourcenativeretirement_guard_scan_tolerates_certified_remov
             );
           }
         });
-        if (name.startsWith("left"))
+        if (name.startsWith("left")) {
           assert.deepEqual([readings, pauses], [200, 199]);
-        else if (expected === "refused") assert.equal(pauses, 0);
+          SourceNativeRetirement.run(observer, () => {
+            for (let look = 0; look < 30; ++look)
+              assert.equal(SourceNativeRetirement.isProtected(directory), true);
+          });
+          assert.deepEqual(
+            [readings, pauses],
+            [230, 199],
+            "nobody waits twice for a guard that stays",
+          );
+          assert.deepEqual(
+            SourceNativeRetirement.protectedGenerations(directory),
+            new Set(["live"]),
+            "a completed guard is read again",
+          );
+        } else if (expected === "refused") assert.equal(pauses, 0);
       } catch (error) {
         failures.push(new Error(name, { cause: error }));
       } finally {

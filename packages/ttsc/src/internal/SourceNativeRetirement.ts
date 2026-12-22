@@ -1131,27 +1131,56 @@ function readGuards(
  * empty or refused reading is repeated until the owner had time to finish. A
  * guard that stays so belongs to a writer that ended or is really unreadable:
  * its refusal is thrown and its empty text returned, and both protect.
+ *
+ * Such a guard stays for good, so nobody waits for it twice: this process
+ * remembers the guards it has waited for, and an empty one written more than a
+ * minute ago gets no wait at all.
  */
 function readGuard(file: string): string | undefined {
   const operations = current?.guardFileOperations;
   const read = operations?.readFileSync ?? fs.readFileSync;
   const pause = operations?.pause ?? pauseReading;
+  const readings = waited.has(file) ? 1 : GUARD_READINGS;
   for (let attempt = 1; ; ++attempt) {
     try {
       const text = read(file, "utf8");
-      if (text.length !== 0 || attempt === GUARD_READINGS) return text;
+      if (text.length !== 0) return text;
+      if (attempt === readings || abandoned(file)) {
+        waited.add(file);
+        return text;
+      }
     } catch (error) {
       if (missing(error)) return undefined;
       const code = (error as NodeJS.ErrnoException).code;
-      if (
-        attempt === GUARD_READINGS ||
-        (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")
-      )
+      if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")
         throw error;
+      if (attempt === readings) {
+        waited.add(file);
+        throw error;
+      }
     }
     pause();
   }
 }
+
+/**
+ * Whether the writer of an empty guard had far more time than it needs. The
+ * minute leaves room for the clock of a remote file system.
+ */
+function abandoned(file: string): boolean {
+  try {
+    return Date.now() - fs.lstatSync(file).mtimeMs > 60_000;
+  } catch {
+    // Removed since the reading, which the next one reports.
+    return false;
+  }
+}
+
+/**
+ * Guards that did not change while this process waited for them. A name belongs
+ * to one admission and never comes back.
+ */
+const waited = new Set<string>();
 
 /** Sleep without the listeners a blocked thread could not serve. */
 function pauseReading(): void {
