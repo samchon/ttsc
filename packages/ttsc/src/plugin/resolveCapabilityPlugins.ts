@@ -101,14 +101,14 @@ export function resolveCapabilityPlugins(options: {
  */
 export function resolveCapabilityPluginResolution(
   options: {
-  /** Capability name that selected sidecars must explicitly declare true. */
-  capability: string;
+    /** Capability name that selected sidecars must explicitly declare true. */
+    capability: string;
 
-  /** Invocation directory for native project/config resolution. */
-  cwd?: string;
+    /** Invocation directory for native project/config resolution. */
+    cwd?: string;
 
-  /** Explicit config relative to cwd, or the resolver's default discovery. */
-  tsconfig?: string;
+    /** Explicit config relative to cwd, or the resolver's default discovery. */
+    tsconfig?: string;
   },
   scope: ICapabilityScope = { binary: resolveBinary, env: process.env },
 ): ITtscCapabilityPluginResolution {
@@ -401,8 +401,7 @@ function capabilityRuntimeAuthorityComplete(
     return false;
   }
   const runtime =
-    SidecarEnvironment.read(env, "TTSC_NODE_BINARY") ??
-    process.execPath;
+    SidecarEnvironment.read(env, "TTSC_NODE_BINARY") ?? process.execPath;
   if (!path.isAbsolute(runtime)) {
     E2ETrace.capabilityResolution("runtime-authority", {
       cwd,
