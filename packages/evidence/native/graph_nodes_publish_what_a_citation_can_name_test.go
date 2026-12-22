@@ -2,6 +2,7 @@ package evidence
 
 import (
   "github.com/samchon/ttsc/packages/lint/rule"
+  "slices"
   "strings"
   "testing"
 )
@@ -27,12 +28,12 @@ import (
 //  3. Assert the document and its headings arrive with their kinds, readable
 //     names, and containment.
 //
-// @evidence contracts/testing.md#behavioral-verification runGraphNodes runs the graph rule over docs/pricing.md (an H1 and an H2 with anchor sale-price) and a cited TypeScript interface, requires a silent graph, and then requires GraphNodes to publish docs/pricing.md as a Markdown document with a file, and docs/pricing.md#sale-price as a Markdown section whose readable name contains `Sale Price`, whose line is positive and whose parent is the document or its H1.
+// @evidence contracts/testing.md#behavioral-verification runGraphNodes runs the graph rule over docs/pricing.md (an H1 and an H2 with anchor sale-price) and a cited TypeScript interface, requires a silent graph, and then requires GraphNodes to publish docs/pricing.md as a Markdown document with a file, and docs/pricing.md#sale-price as a Markdown section whose readable name contains `Sale Price`, whose line is positive and whose parent is the document or its H1. A new heading text at the same anchor keeps the addresses and changes the name.
 // @evidence contracts/testing.md#independent-expectations The graph reports; the linter judges. What crosses this boundary is what an artifact IS — its address, what kind of thing it is, its readable name, where it lives, and what contains it. What must never cross is what this rule concluded about it: coverage, exclusions, cardinality, a diagnostic. A consumer holding any of those would hold a second answer to a question this rule already answers as a compile error, and only one of the two would be maintained. Literal document and heading addresses, heading text, kinds, and allowed parents independently constrain the published nodes. The negative guard checks verdict words in addresses; it does not prove the absence of every possible verdict encoding.
 // @evidence contracts/testing.md#distinguishing-cases The document node and the heading node are asserted separately (kind, file or readable name, line, containment), and the final loop checks that no published address spells a verdict word (covered, uncovered, excluded, missing); withdrawn units are owned by TestGraphNodesOmitAWithdrawnUnit.
 // @evidence contracts/testing.md#execution-ownership TestGraphNodesPublishWhatACitationCanName is the selectable Go test entry; its local loops and closures remain owned by this entry. It calls runGraphNodes within the native Go test process. Authored fixture files are rule inputs, not a consumer build or product host.
 func TestGraphNodesPublishWhatACitationCanName(t *testing.T) {
-  nodes, messages := runGraphNodes(t, map[string]string{
+  files := map[string]string{
     "docs/pricing.md": "# Pricing\n\n## Sale Price {#sale-price}\n",
     "src/sale.ts": `/**
  * @evidence docs/pricing.md Implements the pricing document.
@@ -41,11 +42,13 @@ export interface ISale {
   price: number;
 }
 `,
-  }, `{"claims":[{
+  }
+  const config = `{"claims":[{
   "type":"typescript",
   "files":["src/**"],
   "reference":{"type":"markdown","files":["docs/**"],"symbol":["file","h1","h2"]}
-}]}`)
+}]}`
+  nodes, messages := runGraphNodes(t, files, config)
   assertSilent(t, messages)
 
   byAddress := map[string]rule.GraphNode{}
@@ -82,6 +85,19 @@ export interface ISale {
   }
   if section.Parent != "docs/pricing.md#pricing" && section.Parent != "docs/pricing.md" {
     t.Fatalf("the heading is contained by %q, which is neither its document nor its H1", section.Parent)
+  }
+
+  // A heading that changes its text keeps the address and gives a new name.
+  files["docs/pricing.md"] = "# Pricing\n\n## Offered Price {#sale-price}\n"
+  renamed, messages := runGraphNodes(t, files, config)
+  assertSilent(t, messages)
+  if !slices.Equal(sortedAddresses(renamed), sortedAddresses(nodes)) {
+    t.Fatalf("a renamed heading changed the addresses: %v", sortedAddresses(renamed))
+  }
+  for _, node := range renamed {
+    if node.Address == section.Address && (!strings.Contains(node.Readable, "Offered Price") || strings.Contains(node.Readable, "Sale Price")) {
+      t.Fatalf("the renamed heading arrived as %q", node.Readable)
+    }
   }
 
   // Nothing this rule decided travels. The published shape has no field for a
