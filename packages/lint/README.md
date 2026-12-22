@@ -1156,6 +1156,8 @@ Contributor lint rules run on declaration files (`.d.ts`, `.d.mts`, `.d.cts`) by
 
 Contributor rules also keep accepting options by default because `rule.Context.Options` predates the options-capability contract. A contributor that is genuinely optionless can implement `rule.OptionsRule` with `AcceptsTtscLintOptions() bool { return false }`; the host then rejects any payload before calling the rule. The domain-specific method name avoids capturing an unrelated `AcceptsOptions` method on an existing contributor. The same marker applies to `rule.ProjectRule` implementations.
 
+A contributor rule that declares nothing else runs over every file again on each save of a watch or editor session. A rule whose findings depend only on the visited file implements `rule.CacheableFileRule` with `FileCacheScope()` returning `rule.FileCacheAST`, beside `NeedsTypeChecker() bool { return false }`; then only changed files run. `rule.FileCacheTypes` is the scope for a rule that also uses the types a file can see. Leave the declaration out when the rule reads the disk, the environment, or `ctx.ProjectResult`. See [Keep findings between watch cycles](https://ttsc.dev/docs/development/walkthroughs/lint#keep-findings-between-watch-cycles).
+
 A typed contributor package publishes an ordinary exported interface that maps each rule name to its options object, or to `void` for a severity-only rule. The user passes it, or an intersection of several, as the generic argument of `ITtscLintConfig`; the listed rules then get exact option checking and a payload on a `void` rule is rejected. A namespace that is not passed keeps the open fallback that accepts an unknown payload.
 
 ```ts
@@ -1230,6 +1232,8 @@ Relative patterns are anchored to `ctx.Identity.PhysicalProjectRoot`. Exact file
 
 For reusable check results, read external inputs through the optional `ctx.Inputs` reader and implement `rule.ProjectInputObservationRule` with `UsesProjectInputReader() bool` returning `true`. The reader belongs to the current Program: its `ReadFile` returns raw bytes and its native directory/path operations preserve their normal results. Keep the existing OS operations when `ctx.Inputs == nil`, as in manually constructed contexts. Call `ctx.Inputs.Unavailable()` when an external bridge or other operation consumes inputs the reader cannot observe. The capability declaration and `ProjectInputs` topology do not certify consumed bytes; unsupported, conflicting or incomplete observations prevent reuse of that check result.
 
+A project rule runs again on each save of a watch or editor session, unless it implements `rule.ProjectResultReuseRule`. The host then asks `ReuseProjectState(state, changes)` whether the last result still holds for the sources that moved, repeats the reads made through `ctx.Inputs`, and skips `Check` when both stand. Such a rule also returns `false` from `NeedsTypeChecker` and `true` from `UsesProjectInputReader`. See [Keep a project result between watch cycles](https://ttsc.dev/docs/development/walkthroughs/lint#keep-a-project-result-between-watch-cycles).
+
 Use `ctx.SetState(value)` when a later file rule needs the exact project binding selected during that check. The host returns the same value without interpreting or serializing it:
 
 ```go
@@ -1258,7 +1262,7 @@ func (guardedFileRule) Check(ctx *rule.Context, node *ast.Node) {
 
 `ProjectResult` is a snapshot of the current status and findings, while its `Report` and `Fail` methods remain live until file dispatch finishes. Call `ctx.ProjectResult(name)` again to observe a failure reported by an earlier helper. Equal messages are deduplicated, distinct messages are sorted, and finalized project findings stay ahead of file findings. `absent`, `off`, and `not_evaluated` results expose no state and their mutation methods do nothing.
 
-State belongs to one project evaluation cycle. When a resident request evaluates project rules, it starts a new cycle even if it reuses the loaded Program. The host does not carry it into a watch or LSP rebuild: the new project check attaches that cycle's value and receives a new reporter. A reporter retained past file dispatch is inert. The host synchronizes status changes and finding deduplication across concurrent files. The contributor must create any required fresh state and synchronize mutable data inside its own value.
+State belongs to one project evaluation cycle. When a resident request evaluates project rules, it starts a new cycle even if it reuses the loaded Program. The host does not carry it into a watch or LSP rebuild: the new project check attaches that cycle's value and receives a new reporter. Only a `rule.ProjectResultReuseRule` hands its state on. A reporter retained past file dispatch is inert. The host synchronizes status changes and finding deduplication across concurrent files. The contributor must create any required fresh state and synchronize mutable data inside its own value.
 
 Project rules use the normal `rules` map and `extends` order, but only global config entries may configure them. Any entry that contains `files`, including `files: []` or an `off` value, is rejected. Global `ignores` remain source-file filters rather than project-rule selectors. A later bare severity preserves the last explicit tuple options while replacing severity.
 

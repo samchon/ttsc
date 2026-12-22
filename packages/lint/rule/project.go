@@ -545,7 +545,9 @@ type ProjectSourceChanges struct {
 // options, its project's identity without LifecycleID, the compiler options of
 // the Program, the reads it made through ProjectContext.Inputs and the sources
 // ReuseProjectState answers for, which include a module that enters. The host
-// confirms all but the last. A rule that uses the checker cannot promise this.
+// confirms all but the last. A rule that uses the checker cannot promise this,
+// so the host asks only a rule whose NeedsTypeChecker returns false and whose
+// UsesProjectInputReader returns true.
 //
 // @evidence contracts/common.md#principled-implementation The host compares what it can observe, and the rule answers for the sources it selected, which only it knows.
 // @evidence contracts/common.md#clear-and-simple-design One optional method extends ProjectRule; other rules keep running in every cycle.
