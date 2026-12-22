@@ -236,23 +236,10 @@ func (r *projectInputReader) ReadDir(name string) ([]os.DirEntry, error) {
   records := make([][]byte, 0, len(entries))
   complete := beforeErr == nil && physicalBefore != nil
   for _, entry := range entries {
-    info, infoErr := entry.Info()
-    if infoErr != nil {
-      complete = false
-      continue
-    }
-    kind, target := "other", ""
-    entryPath := filepath.Join(name, entry.Name())
-    if link, linkErr := os.Readlink(entryPath); linkErr == nil {
-      // Readlink recognizes junctions whose Go FileMode lacks ModeSymlink.
-      kind, target = "symlink", link
-    } else if info.Mode()&os.ModeSymlink != 0 {
+    kind, target := configEntryKind(filepath.Join(name, entry.Name()), entry.Type(), os.Readlink)
+    if kind == "symlink" && target == unreadableLinkTarget {
       // A consumed link whose target bytes cannot be observed has no proof.
       complete = false
-    } else if info.IsDir() {
-      kind = "directory"
-    } else if info.Mode().IsRegular() {
-      kind = "file"
     }
     records = append(records, []byte(entry.Name()+"\x00"+kind+"\x00"+target))
   }

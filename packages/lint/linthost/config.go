@@ -2688,31 +2688,9 @@ func configDependencyDigest(
     }
     h := sha256.New()
     for index, entry := range entries {
-      kind := "other"
-      info, err := entry.Info()
-      if err != nil {
-        return "", err
-      }
-      target := ""
-      entryPath := filepath.Join(dependency.Path, entry.Name())
-      if linked, linkErr := os.Readlink(entryPath); linkErr == nil {
-        // Node reports Windows junctions as symbolic links even though Go's
-        // FileMode does not carry ModeSymlink for the same reparse point. The
-        // loader writes Node's classification, so validation must ask the link
-        // itself before falling back to FileMode or an unchanged junction will
-        // make every cache lookup miss.
-        kind = "symlink"
-        target = linked
-      } else {
-        switch {
-        case info.Mode()&os.ModeSymlink != 0:
-          kind, target = "symlink", "<unreadable>"
-        case info.IsDir():
-          kind = "directory"
-        case info.Mode().IsRegular():
-          kind = "file"
-        }
-      }
+      kind, target := configEntryKind(
+        filepath.Join(dependency.Path, entry.Name()), entry.Type(), os.Readlink,
+      )
       h.Write([]byte(entry.Name()))
       h.Write([]byte{0})
       h.Write([]byte(kind))
@@ -2764,21 +2742,39 @@ func configEntryDigest(location string) string {
   if err != nil {
     return hash("missing\x00")
   }
-  // Keep the entry form in the same Windows-junction vocabulary as the
-  // directory form and the Node loader that produced the digest.
-  if target, err := os.Readlink(location); err == nil {
-    return hash("symlink\x00" + target)
+  kind, target := configEntryKind(location, info.Mode(), os.Readlink)
+  return hash(kind + "\x00" + target)
+}
+
+// unreadableLinkTarget stands for the target of a link that cannot be read, in
+// the encoding the Node loader shares.
+const unreadableLinkTarget = "<unreadable>"
+
+// configEntryKind returns the kind the Node loader gives an entry of this mode,
+// and the target of a link. Node calls a Windows junction a symbolic link, for
+// which Go has only an irregular mode. Go never reports a link as a plain file
+// or directory, so those are not asked for a target.
+func configEntryKind(
+  location string,
+  mode os.FileMode,
+  readlink func(string) (string, error),
+) (kind, target string) {
+  switch mode.Type() {
+  case 0:
+    return "file", ""
+  case os.ModeDir:
+    return "directory", ""
+  }
+  if target, err := readlink(location); err == nil {
+    return "symlink", target
   }
   switch {
-  case info.Mode()&os.ModeSymlink != 0:
-    return hash("symlink\x00<unreadable>")
-  case info.IsDir():
-    return hash("directory\x00")
-  case info.Mode().IsRegular():
-    return hash("file\x00")
-  default:
-    return hash("other\x00")
+  case mode&os.ModeSymlink != 0:
+    return "symlink", unreadableLinkTarget
+  case mode.IsDir():
+    return "directory", ""
   }
+  return "other", ""
 }
 
 // readConfigDiskCache returns the cached evaluation for `key`, or false on any
