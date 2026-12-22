@@ -8,11 +8,13 @@ import (
   "maps"
   "math/rand/v2"
   "path"
+  "runtime"
   "slices"
   "strings"
   "sync"
   "testing"
   "time"
+  "weak"
 
   "github.com/microsoft/TypeScript/tsc/internal/execute"
   "github.com/microsoft/TypeScript/tsc/internal/tspath"
@@ -175,9 +177,14 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //
 //  1. Delete the project's build information, and let another tsc build an edit
 //     first. After each, the resident answer and files equal a new process's.
-//  2. Edit the output of a referenced project, which the Program reads.
-//  3. Name an edited file as somebody else's input: the Program does not move.
-//  4. Give commands that print, trace or name no config. Each is declined and
+//  2. Edit and delete the output of a referenced project, which the Program
+//     reads, and edit a config the project extends.
+//  3. Delete an output: it stays away until its source changes.
+//  4. Rename a file in letter case alone on a disk that ignores case: the answer
+//     has the new spelling.
+//  5. Edit in place and load again: the previous Program is garbage afterwards.
+//  6. Name an edited file as somebody else's input: the Program does not move.
+//  7. Give commands that print, trace or name no config. Each is declined and
 //     writes nothing, and a broken config does not end the host.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual ResidentCompilation meets a disk that moved without it; its answers, files and refusals are observed.
@@ -225,6 +232,70 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     broken := project.compile("another type", ResidentChange{Complete: true, Paths: []string{declaration}})
     if broken.Status == 0 {
       t.Errorf("the referenced type did not reach the project: %+v", broken)
+    }
+    // A referenced project that failed to build may have written nothing.
+    delete(project.disk.files, declaration)
+    project.compile("no output", ResidentChange{Complete: true, Paths: []string{declaration}})
+  })
+  t.Run("extended config", func(t *testing.T) {
+    project := newResidentProject(t, nil)
+    base := "/project/base.json"
+    project.disk.write(base, `{"compilerOptions":{"strict":true,"noLib":true,"types":[],"rootDir":"src","outDir":"dist"}}`)
+    project.disk.write("/project/tsconfig.json", `{"extends":"./base.json","include":["src"]}`)
+    project.edit("src/value.ts", 0)
+    project.compile("first", ResidentChange{})
+    project.disk.write(base, `{"compilerOptions":{"strict":true,"noLib":true,"types":[],"rootDir":"src","outDir":"other","declaration":true}}`)
+    if moved := project.compile("changed", ResidentChange{Complete: true, Paths: []string{base}}); !moved.Loaded {
+      t.Errorf("the extended config was not read again: %+v", moved)
+    }
+  })
+  t.Run("deleted output", func(t *testing.T) {
+    project := open(t, nil, `"strict":true`)
+    project.compile("first", ResidentChange{})
+    output := "/project/dist/other.js"
+    delete(project.disk.files, output)
+    // As with tsc --watch, only its source brings it back.
+    if result := project.host.Compile(ResidentChange{Complete: true}); result.Declined {
+      t.Errorf("nothing changed: %+v", result)
+    }
+    if _, ok := project.disk.files[output]; ok {
+      t.Error("an unchanged source was written again")
+    }
+    project.compile("its source changed", ResidentChange{Complete: true, Paths: []string{project.edit("src/other.ts", 1)}})
+  })
+  t.Run("letter case", func(t *testing.T) {
+    project := open(t, nil, `"strict":true,"incremental":true`)
+    project.disk.folds = true
+    project.compile("first", ResidentChange{})
+    for name := range project.disk.files {
+      if strings.HasSuffix(name, ".tsbuildinfo") {
+        // tsc trusts the spelling its build information holds, although the
+        // disk has another. The answer is that of a build without it.
+        project.forgotten = name
+      }
+    }
+    text := project.disk.files["/project/src/value.ts"].text
+    delete(project.disk.files, "/project/src/value.ts")
+    project.disk.write("/project/src/Value.ts", text)
+    renamed := project.compile("renamed", ResidentChange{Complete: true, Paths: []string{"/project/src/Value.ts"}})
+    if !slices.Contains(renamed.ProgramFiles, "/project/src/Value.ts") {
+      t.Errorf("the former spelling stayed: %v", renamed.ProgramFiles)
+    }
+  })
+  t.Run("released", func(t *testing.T) {
+    project := open(t, nil, `"strict":true`)
+    project.compile("first", ResidentChange{})
+    for _, c := range []struct {
+      name    string
+      file    string
+      variant int
+    }{{"in place", "src/value.ts", 1}, {"loaded", "src/reader.ts", 1}} {
+      previous := weak.Make(project.host.program)
+      project.compile(c.name, ResidentChange{Complete: true, Paths: []string{project.edit(c.file, c.variant)}})
+      runtime.GC()
+      if previous.Value() != nil {
+        t.Errorf("%s: the previous Program is still held", c.name)
+      }
     }
   })
   t.Run("foreign input", func(t *testing.T) {
@@ -284,6 +355,8 @@ type residentProject struct {
   disk    *residentDisk
   options ResidentCompilationOptions
   host    *ResidentCompilation
+  // forgotten names a file the compared tsc process does not find.
+  forgotten string
 }
 
 func newResidentProject(t *testing.T, args []string) *residentProject {
@@ -332,7 +405,9 @@ func (p *residentProject) tsc(disk *residentDisk, args []string) (int, string) {
 func (p *residentProject) compile(name string, change ResidentChange) ResidentCompilationResult {
   p.t.Helper()
   copied := func() *residentDisk {
-    return &residentDisk{files: maps.Clone(p.disk.files), clock: p.disk.clock}
+    files := maps.Clone(p.disk.files)
+    delete(files, p.forgotten)
+    return &residentDisk{files: files, clock: p.disk.clock, folds: p.disk.folds}
   }
   _, listing := p.tsc(copied(), append(slices.Clone(p.options.Args), "--listFilesOnly", "--pretty", "false"))
   disk := copied()
@@ -374,14 +449,28 @@ type residentDisk struct {
   mutex sync.RWMutex
   files map[string]residentFile
   clock int64
+  // folds makes names equal that differ in letter case alone.
+  folds bool
 }
 
 var _ innervfs.FS = (*residentDisk)(nil)
 
+// spelling returns the name the disk holds file under, or file itself.
+func (d *residentDisk) spelling(file string) string {
+  if _, ok := d.files[file]; !ok && d.folds {
+    for held := range d.files {
+      if strings.EqualFold(held, file) {
+        return held
+      }
+    }
+  }
+  return file
+}
+
 func (d *residentDisk) find(file string) (residentFile, bool) {
   d.mutex.RLock()
   defer d.mutex.RUnlock()
-  found, ok := d.files[file]
+  found, ok := d.files[d.spelling(file)]
   return found, ok
 }
 
@@ -389,10 +478,15 @@ func (d *residentDisk) write(file, text string) {
   d.mutex.Lock()
   defer d.mutex.Unlock()
   d.clock++
-  d.files[file] = residentFile{text: text, modified: time.Unix(d.clock, 0)}
+  d.files[d.spelling(file)] = residentFile{text: text, modified: time.Unix(d.clock, 0)}
 }
 
-func (d *residentDisk) CaseSensitivity() tspath.CaseSensitivity { return tspath.CaseSensitive }
+func (d *residentDisk) CaseSensitivity() tspath.CaseSensitivity {
+  if d.folds {
+    return tspath.CaseInsensitive
+  }
+  return tspath.CaseSensitive
+}
 
 func (d *residentDisk) FileExists(file tspath.RootedFilePath) bool {
   _, ok := d.find(file.AsString())
@@ -471,7 +565,11 @@ func (d *residentDisk) Stat(name tspath.RootedPath) innervfs.FileInfo {
   return nil
 }
 
-func (d *residentDisk) Realpath(name tspath.RootedPath) tspath.RootedPath { return name }
+func (d *residentDisk) Realpath(name tspath.RootedPath) tspath.RootedPath {
+  d.mutex.RLock()
+  defer d.mutex.RUnlock()
+  return tspath.RootedPathFromAbsolute(d.spelling(name.AsString()))
+}
 
 type residentFileInfo struct {
   residentFile

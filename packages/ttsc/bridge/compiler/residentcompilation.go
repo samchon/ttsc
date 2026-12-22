@@ -250,7 +250,7 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
       }
       return nil, false
     }
-    if c.configures(file) {
+    if c.configures(file) || c.respelled(file, name) {
       return nil, false
     }
     text, ok := host.FS().ReadFile(file.FileName())
@@ -279,6 +279,23 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     return loadOver(ctx, c.config, next, parsedHost), true
   }
   return next, false
+}
+
+// respelled reports whether file's name changed in letter case alone, which a
+// disk that ignores case shows as the same file with the same text. The compiler
+// reports names and compares import spellings by case. Not every system's
+// Realpath answers with the spelling on the disk, so the reported one counts too.
+func (c *ResidentCompilation) respelled(file *innerast.SourceFile, reported tspath.RootedFilePath) bool {
+  held := file.FileName().BaseName()
+  for _, now := range []string{
+    reported.BaseName(),
+    tspath.RootedFilePathFromPath(c.options.FS.Realpath(file.FileName().AsPath())).BaseName(),
+  } {
+    if now != held && strings.EqualFold(now, held) {
+      return true
+    }
+  }
+  return false
 }
 
 // configures reports whether file, a member of the Program, also decides what
