@@ -80,14 +80,6 @@ export function runView(
     closeRequested = true;
     server.close();
   };
-  const interrupt = (): void => {
-    host.complete(130);
-    stop();
-  };
-  const terminate = (): void => {
-    host.complete(143);
-    stop();
-  };
   server.on("connection", (connection) => {
     connections.add(connection);
     connection.once("close", () => connections.delete(connection));
@@ -114,11 +106,21 @@ export function runView(
   });
   // Held, so a synchronous wait for another process during preparation, such
   // as a plugin build lock, sets them aside and a signal then ends the viewer
-  // at once instead of after the wait.
-  signalReleases.push(
-    HeldTerminationSignals.hold("SIGINT", interrupt),
-    HeldTerminationSignals.hold("SIGTERM", terminate),
-  );
+  // at once instead of after the wait. A closed terminal or console window
+  // sends SIGHUP, and Ctrl+Break sends SIGBREAK on Windows; elsewhere nothing
+  // sends that.
+  for (const [signal, status] of [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+    ["SIGBREAK", 149],
+  ] as const)
+    signalReleases.push(
+      HeldTerminationSignals.hold(signal, () => {
+        host.complete(status);
+        stop();
+      }),
+    );
   try {
     server.listen(opts.port, "127.0.0.1", () => {
       if (state === "closing") {

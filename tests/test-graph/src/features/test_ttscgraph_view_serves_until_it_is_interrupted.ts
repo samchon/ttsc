@@ -16,7 +16,7 @@ import {
 } from "./internal/suppliedGraphHost";
 
 const PRODUCER = path.resolve("/producer/ttscgraph");
-const SIGNALS = ["SIGINT", "SIGTERM"] as const;
+const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const;
 
 /**
  * Verifies the viewer serves its page and graph, opens each platform's browser
@@ -29,14 +29,15 @@ const SIGNALS = ["SIGINT", "SIGTERM"] as const;
  * 1. View on every platform, with a browser that starts, fails later or cannot be
  *    started, and fetch each address.
  * 2. Ask for the port in use, and run without the bundled page.
- * 3. Interrupt and terminate the running viewers, each while it reads a request.
+ * 3. Stop the running viewers by termination, a closed terminal and Ctrl+Break,
+ *    each while it reads a request.
  * 4. Run the shared wait of a plugin build in a starting viewer and count its
  *    listeners around it, then interrupt it before it prepared anything.
  * 5. Interrupt a viewer whose graph was just built.
  * 6. Ask for every address without a graph.
  *
  * @evidence contracts/testing.md#behavioral-verification The launcher builds the page from a supplied dump and serves it on a real loopback port; the responses, the opener request, the status and Node's own list of signal listeners are read.
- * @evidence contracts/testing.md#independent-expectations Each opener command is its platform's documented one, and 130 and 143 are the statuses of a process ended by SIGINT and SIGTERM.
+ * @evidence contracts/testing.md#independent-expectations Each opener command is its platform's documented one, and every status is 128 plus its signal's number: 2, 15, 1 and Windows' 21.
  * @evidence contracts/testing.md#distinguishing-cases Three platforms and three ways a browser start ends all keep the page served, while a taken port and a missing page end the viewer; the listeners are counted before, during and after the wait and after the end. A stop comes before the preparation, right after it and while a visitor's request is half sent.
  * @evidence contracts/testing.md#execution-ownership In process, with supplied programs and no signal sent; the listeners the viewer installed are called directly. Every server is joined before the temporary directory is removed.
  */
@@ -90,10 +91,16 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
   };
   try {
     // 1. The page, on every platform and whatever the browser does.
-    for (const [platform, opener, child] of [
-      ["win32", ["cmd", "/c", "start", ""], new SuppliedChild()],
-      ["darwin", ["open"], new SuppliedChild()],
-      ["linux", ["xdg-open"], undefined],
+    for (const [platform, opener, child, signal, ended] of [
+      [
+        "win32",
+        ["cmd", "/c", "start", ""],
+        new SuppliedChild(),
+        "SIGBREAK",
+        149,
+      ],
+      ["darwin", ["open"], new SuppliedChild(), "SIGTERM", 143],
+      ["linux", ["xdg-open"], undefined, "SIGHUP", 129],
     ] as const) {
       const supplied = view(platform, child);
       const url = await ready(supplied);
@@ -160,10 +167,6 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
       // 3. A stopped viewer ends a request it is still reading, and releases its
       // port and its listeners.
       while (count().some((length) => length > 1)) await settle(1);
-      const [signal, ended] =
-        platform === "darwin"
-          ? (["SIGTERM", 143] as const)
-          : (["SIGINT", 130] as const);
       const visitor = net.connect(Number(new URL(url).port), "127.0.0.1");
       visitor.on("error", () => undefined);
       try {
@@ -205,7 +208,10 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
         interrupt!();
       }),
     );
-    assert.deepEqual([installed, aside, turned], [[1, 1], [0, 0], [1, 1]]);
+    assert.deepEqual(
+      [installed, aside, turned],
+      [1, 0, 1].map((length) => SIGNALS.map(() => length)),
+    );
     while (count().some((length) => length > 0)) await settle(1);
     assert.deepEqual([waiting.statuses, waiting.ran], [[130], []]);
 
