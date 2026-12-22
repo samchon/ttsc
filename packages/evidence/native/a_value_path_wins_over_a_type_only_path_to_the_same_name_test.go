@@ -21,7 +21,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification assertReexportedFrom runs the graph rule twice over one module reached through a type-only barrel (`export type *`) and a value barrel (`export *`) forwarded from a middle barrel in both statement orders and re-exported by name from the entry; each run must report exactly IPlain, IPlain.rate, Sale, Sale.prototype.charge, Sale.prototype.price and run.
  * @evidence contracts/testing.md#independent-expectations The expected list is an authored literal of everything the declaring file publishes: a population is the union of its paths, so a value path to the same declaration must win over a type-only path whatever the statement order.
  * @evidence contracts/testing.md#distinguishing-cases The two statement orders are the distinguishing variable; a traversal that kept whichever path it saw first would withhold the value members in the type-only-first order and fail that run. The type-only-only case is owned by sibling entries.
- * @evidence contracts/testing.md#execution-ownership TestAValuePathWinsOverATypeOnlyPathToTheSameName is a Go unit entry in the native test process; assertReexportedFrom calls runIndexRule over temp fixture files for each order and compares the Missing-acknowledgement targets, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestAValuePathWinsOverATypeOnlyPathToTheSameName is a Go unit entry in the native test process; assertReexportedFrom calls runIndexRule over fixtures in memory for each order and compares the Missing-acknowledgement targets, with no consumer install or product host.
  */
 func TestAValuePathWinsOverATypeOnlyPathToTheSameName(t *testing.T) {
   layout := func(middle string) map[string]string {

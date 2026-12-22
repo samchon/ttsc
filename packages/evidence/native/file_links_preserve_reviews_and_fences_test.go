@@ -18,7 +18,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs a requireReview property reference over a review.md holding a `@link` to `src/example.ts#value` and a fenced example link to `missing.ts#Never`; the fingerprint the graph asks for is taken from its output and written as an `@evidenceReview`, which must give no diagnostics, and after the value changes from 1 to 2 the result must contain `Stale @evidenceReview`.
  * @evidence contracts/testing.md#independent-expectations The review lifecycle (valid, then stale after a content change) is authored from the review contract; the fingerprint is read from the rule's own message, so this checks acceptance and expiry rather than the hash algorithm.
  * @evidence contracts/testing.md#distinguishing-cases A fenced invalid link sits beside the real link: it must neither fail resolution nor demand a review of its target, and a value change must expire the accepted review.
- * @evidence contracts/testing.md#execution-ownership TestFileLinksPreserveReviewsAndFences is a Go unit entry in the native test process; it calls the graph rule three times through runIndexRule over temp fixture files, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestFileLinksPreserveReviewsAndFences is a Go unit entry in the native test process; it calls the graph rule three times through runIndexRule over fixtures in memory, with no consumer install or product host.
  */
 func TestFileLinksPreserveReviewsAndFences(t *testing.T) {
   files := map[string]string{

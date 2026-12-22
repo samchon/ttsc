@@ -18,7 +18,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule twice with a TypeScript claim over src/**\/*.ts and a Markdown reference over docs/**\/*.md: with only docs/spec.md present (the claim matches no file) assertNoProblems requires an empty list; with only src/ref.ts present (the reference matches no file) the diagnostics must contain `reference 1` and `matched no markdown files`.
  * @evidence contracts/testing.md#independent-expectations The expectations are authored from the activation contract: a healthy claim with no selected host is inactive even when its glob matches nothing, while an active claim whose reference population is empty must diagnose that emptiness.
  * @evidence contracts/testing.md#distinguishing-cases The same configuration with the file that exists swapped: an empty claim population (silent) against an empty reference population under an active claim (reported).
- * @evidence contracts/testing.md#execution-ownership TestGlobEmptyClaimIsInactiveWhileEmptyReferenceReports is a Go unit entry in the native test process; it calls the graph rule twice through runIndexRule over temp fixture files, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestGlobEmptyClaimIsInactiveWhileEmptyReferenceReports is a Go unit entry in the native test process; it calls the graph rule twice through runIndexRule over fixtures in memory, with no consumer install or product host.
  */
 func TestGlobEmptyClaimIsInactiveWhileEmptyReferenceReports(t *testing.T) {
   claimMessages := runIndexRule(t, map[string]string{
