@@ -146,10 +146,11 @@ function strip(file, source) {
  *
  * WARNING (samchon/ttsc#2522): the pack is a copy, so an edit of a separate file
  * did nothing. A patched package therefore gets Node's own `require`. pnpm and
- * Yarn name the folder of a patched package after the patch, and the other tools
- * leave a file in the package, so one listing per start tells. Yarn's
- * `node-modules` linker names the patch only in the state file of the project,
- * which holds for every copy of ttsc there. The stores name a patched package by
+ * Yarn name the folder of a patched package after the patch, and Bun leaves a
+ * file in the package. `patch-package`, and pnpm with hoisted packages, leave
+ * nothing there, so the `patches` folder beside the `node_modules` tells. Yarn's
+ * `node-modules` linker names the patch only in the state file of the project.
+ * Both hold for every copy of ttsc there. The stores name a patched package by
  * the same marks (`packageBuildLabel`); change both together.
  */
 function load(native, owner, sources) {
@@ -170,7 +171,17 @@ function load(native, owner, sources) {
       return true;
     let folder = path.dirname(root);
     while (folder !== path.dirname(folder)) {
+      const installed = path.basename(folder) === "node_modules";
       folder = path.dirname(folder);
+      const patches = path.join(folder, "patches");
+      if (
+        installed &&
+        fs.statSync(patches, { throwIfNoEntry: false })?.isDirectory() &&
+        fs
+          .readdirSync(patches)
+          .some((name) => /(?:^|\+\+)ttsc[+@.].*patch$/.test(name))
+      )
+        return true;
       const state = path.join(folder, "node_modules", ".yarn-state.yml");
       if (fs.existsSync(state))
         return fs.readFileSync(state, "utf8").includes('\n"ttsc@patch:');

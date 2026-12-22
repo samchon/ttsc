@@ -267,14 +267,14 @@ npx ttsc clean
 
 ## A Patch of the Installed `ttsc` Has No Effect
 
-`ttsc`, `ttsx` and `ttscserver` load their modules from one file, `lib/pack.js`. The separate `lib/**/*.js` files hold the same code. The executables use them only when the package carries the mark of a patch tool:
+`ttsc`, `ttsx` and `ttscserver` load their modules from one file, `lib/pack.js`. The separate `lib/**/*.js` files hold the same code. The executables use them only when a patch tool left its mark:
 
 - the folder name `pnpm patch` or Yarn's `patch:` protocol gives the package
 - the entry `ttsc@patch:` in `node_modules/.yarn-state.yml`, which Yarn writes with `nodeLinker: node-modules`
-- the `.patch-package.json` file of `patch-package` 8 or later
 - the `.bun-tag-*` file of `bun patch`
+- a patch file of `ttsc` in the `patches` folder beside the `node_modules` that holds the package, such as `patches/ttsc+1.0.0.patch` of `patch-package`
 
-Always patch the separate file, never `lib/pack.js`. If the edit still has no effect, your tool left no such mark. This happens with an edit by hand, an older `patch-package`, and `pnpm patch` with `nodeLinker: hoisted`. Create a file named `.patched` beside the `package.json` of `ttsc`, and make it part of the patch.
+Always patch the separate file, never `lib/pack.js`. If the edit still has no effect, your tool left no such mark. This happens with an edit by hand and with another `--patch-dir` of `patch-package`. Create a file named `.patched` beside the `package.json` of `ttsc`, and make it part of the patch.
 
 ## `version` is a smoke verb
 

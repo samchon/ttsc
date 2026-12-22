@@ -24,7 +24,7 @@ import { ConfigJsonText } from "../../../internal/ConfigJsonText";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Contents are hashed, not times or sizes, and an unreadable file is an error rather than a plain label.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state the label, the defect it prevents and the rule it shares with the pack.
  * @evidence contracts/portability.md#os-neutral-implementation Names in the digest use forward slashes and are sorted, so the label does not depend on the platform's listing order.
- * @evidence contracts/performance.md#efficient-algorithms An ordinary installation costs one manifest read, one listing and one existence check per parent directory; one below a Yarn state file also reads that file, and a marked one its JavaScript files, once.
+ * @evidence contracts/performance.md#efficient-algorithms An ordinary installation costs one manifest read, one listing and one existence check per parent directory, with one more for the patches beside each node_modules; one below a Yarn state file also reads that file, and a marked one its JavaScript files, once.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The process-wide owner of the label (`ttscBuildLabel`) keeps it.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
  */
@@ -59,10 +59,22 @@ function isPatched(root: string): boolean {
       .some((name) => /^\.(?:patched$|patch-package\.json$|bun-tag-)/.test(name))
   )
     return true;
-  // Yarn's `node-modules` linker names a patch only in the project's state file.
+  // `patch-package`, and pnpm with hoisted packages, leave only the patch file
+  // of the project. Yarn's `node-modules` linker names a patch only in the
+  // project's state file.
   let folder = path.dirname(root);
   while (folder !== path.dirname(folder)) {
+    const installed = path.basename(folder) === "node_modules";
     folder = path.dirname(folder);
+    const patches = path.join(folder, "patches");
+    if (
+      installed &&
+      fs.statSync(patches, { throwIfNoEntry: false })?.isDirectory() === true &&
+      fs
+        .readdirSync(patches)
+        .some((name) => /(?:^|\+\+)ttsc[+@.].*patch$/.test(name))
+    )
+      return true;
     const state = path.join(folder, "node_modules", ".yarn-state.yml");
     if (fs.existsSync(state))
       return fs.readFileSync(state, "utf8").includes('\n"ttsc@patch:');

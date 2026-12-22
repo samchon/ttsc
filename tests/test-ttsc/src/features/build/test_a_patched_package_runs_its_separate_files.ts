@@ -58,6 +58,31 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     ["package/ttsc", ".patch-package.json", "edited"],
     ["bun/ttsc", ".bun-tag-0a1b", "edited"],
     ["hand/ttsc", ".patched", "edited"],
+    // `patch-package` and pnpm's hoisted linker leave only the patch file.
+    ...[
+      ["ttsc+1.0.0.patch", "edited"],
+      ["ttsc+1.0.0+001+first.dev.patch", "edited"],
+      ["a++ttsc+1.0.0.patch", "edited"],
+      ["ttsc@1.0.0.patch", "edited"],
+      ["ttsc.patch", "edited"],
+      ["@ttsc+lint+1.0.0.patch", "packed"],
+      ["ttsc-x+1.0.0.patch", "packed"],
+      ["ttsc+1.0.0.md", "packed"],
+    ].map(
+      ([name, expected], index) =>
+        [
+          `patches-${index}/node_modules/ttsc`,
+          `../../patches/${name}`,
+          expected!,
+        ] as const,
+    ),
+    // Another project's folder of that name says nothing about this package.
+    [
+      "beside/packages/a/node_modules/ttsc",
+      "../../../../patches/ttsc.patch",
+      "packed",
+    ],
+    ["file/node_modules/ttsc", "../../patches", "packed"],
     // Yarn's `node-modules` linker marks only the state file of the project.
     [
       "yarn/node_modules/ttsc",
