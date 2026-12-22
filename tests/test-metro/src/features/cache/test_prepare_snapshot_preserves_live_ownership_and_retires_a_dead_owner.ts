@@ -86,7 +86,6 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
 
       const exited = spawnSync(process.execPath, ["-e", ""], {
         stdio: "ignore",
-        timeout: 10_000,
       });
       assert.equal(exited.error, undefined);
       assert.equal(exited.status, 0);

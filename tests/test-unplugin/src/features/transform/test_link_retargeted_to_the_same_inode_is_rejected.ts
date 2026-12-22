@@ -48,41 +48,19 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * @evidence contracts/testing.md#execution-ownership Unit test: literal tracker records run in process; no watcher, compiler or host starts.
  */
 export async function test_link_retargeted_to_the_same_inode_is_rejected(): Promise<void> {
-  for (const form of ["graph", "observed", "universal"] as const)
-    for (const state of [
-      "healthy",
-      "gap",
-      "lost",
-      "failed",
-      "withdrawn",
-    ] as const) {
-      const scene = createScene(form);
-      try {
-        const label = `${form}, ${state}`;
-        assert.equal(await scene.deliver(), true, `${label}: first`);
-        assert.equal(await scene.deliver(), true, `${label}: witnessed`);
-        const { cached, host, project } = scene;
-        const enter = () => {
-          if (state === "gap") project.unverified = true;
-          if (state === "lost") host.unverified = true;
-          if (state === "failed") project.failed = host.failed = true;
-          if (state === "withdrawn") {
-            cached.projectMutationTracker = undefined;
-            cached.hostInputMutationTracker = undefined;
-          }
-        };
-        enter();
-        assert.equal(await scene.deliver(), true, `${label}: unmoved`);
-        scene.retarget("b");
-        enter();
-        assert.equal(await scene.deliver(), false, `${label}: moved`);
-        scene.retarget("a");
-        enter();
-        assert.equal(await scene.deliver(), true, `${label}: restored`);
-      } finally {
-        scene.dispose();
-      }
-    }
+  // Each scene owns its files and trackers, so their clock waits overlap.
+  const retargets = await Promise.allSettled(
+    (["graph", "observed", "universal"] as const).flatMap((form) =>
+      (["healthy", "gap", "lost", "failed", "withdrawn"] as const).map(
+        (state) => assertRetargetRejects(form, state),
+      ),
+    ),
+  );
+  const failures = retargets.flatMap((scene) =>
+    scene.status === "rejected" ? [scene.reason as unknown] : [],
+  );
+  if (failures.length !== 0)
+    throw new AggregateError(failures, "Retargeted link scenes failed");
 
   // 3. A quiet round resolves the linked directory once and no other.
   const quiet = createScene("graph");
@@ -174,6 +152,39 @@ export async function test_link_retargeted_to_the_same_inode_is_rejected(): Prom
     assert.equal(await paired.deliver(), false, "the moved link");
   } finally {
     paired.dispose();
+  }
+}
+
+/** Move and restore the link of one recorded form under one tracker state. */
+async function assertRetargetRejects(
+  form: "graph" | "observed" | "universal",
+  state: "healthy" | "gap" | "lost" | "failed" | "withdrawn",
+): Promise<void> {
+  const scene = createScene(form);
+  try {
+    const label = `${form}, ${state}`;
+    assert.equal(await scene.deliver(), true, `${label}: first`);
+    assert.equal(await scene.deliver(), true, `${label}: witnessed`);
+    const { cached, host, project } = scene;
+    const enter = () => {
+      if (state === "gap") project.unverified = true;
+      if (state === "lost") host.unverified = true;
+      if (state === "failed") project.failed = host.failed = true;
+      if (state === "withdrawn") {
+        cached.projectMutationTracker = undefined;
+        cached.hostInputMutationTracker = undefined;
+      }
+    };
+    enter();
+    assert.equal(await scene.deliver(), true, `${label}: unmoved`);
+    scene.retarget("b");
+    enter();
+    assert.equal(await scene.deliver(), false, `${label}: moved`);
+    scene.retarget("a");
+    enter();
+    assert.equal(await scene.deliver(), true, `${label}: restored`);
+  } finally {
+    scene.dispose();
   }
 }
 

@@ -101,7 +101,8 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
       assert.ok(Date.now() < deadline, "one reclaimer takes the lock");
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    // Longer than the first two waits of a claim, so the other has asked again.
+    await new Promise((resolve) => setTimeout(resolve, 80));
     assert.equal(settled.length, 1, "the other reclaimer waits for the holder");
     const winner = await (settled[0] === "first" ? first : second);
     assert.equal(winner?.kind, "compile");

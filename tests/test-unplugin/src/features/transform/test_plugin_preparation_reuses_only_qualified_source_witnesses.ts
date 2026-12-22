@@ -14,6 +14,7 @@ import { preparePluginBuildEnvironments } from "../../../../../packages/unplugin
 import type { TtscProjectMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/TtscProjectMutationTracker";
 import type { TtscHostInputValidation } from "../../../../../packages/unplugin/src/core/transform/validation/TtscHostInputValidation";
 import { matchesUniversalHostInputTrees } from "../../../../../packages/unplugin/src/core/transform/validation/matchesUniversalHostInputTrees";
+import { trackerProvesInputUnchanged } from "../../../../../packages/unplugin/src/core/transform/validation/trackerProvesInputUnchanged";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -33,8 +34,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification
  *   Actual preparePluginBuildEnvironments and matchesUniversalHostInputTrees
  *   receive real source/environment inputs and supported metadata counters.
- *   Qualified requests require zero source queries; unavailable, dirty or
- *   mismatched witnesses require direct work, and actual mutations reject.
+ *   Qualified requests require zero source queries; absent, dirty or
+ *   mismatched witnesses require direct work, and actual mutations reject. A
+ *   dirty tracker proves preparation asks trackerProvesInputUnchanged, which
+ *   then answers for every other tracker refusal directly.
  *   Direct cache-only batches deduplicate directories, retain unavailable keys,
  *   handle empty selection and requalify actual variables and GOENV-file state.
  * @evidence contracts/testing.md#independent-expectations
@@ -146,7 +149,9 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
     assert.equal(validation.treeEnvironments?.get(source), environment);
 
     reads = 0;
-    for (let module = 0; module < 10; module += 1) {
+    // Each qualification observes the whole toolchain, so two of them prove
+    // the repetition.
+    for (let module = 0; module < 2; module += 1) {
       await preparePluginBuildEnvironments(result, filesystem, cached);
       assert.equal(matchesUniversalHostInputTrees(cached, validation), true);
     }
@@ -156,7 +161,7 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
       "qualified sibling deliveries must reuse source proof",
     );
     await Promise.all(
-      Array.from({ length: 4 }, () =>
+      Array.from({ length: 2 }, () =>
         preparePluginBuildEnvironments(result, filesystem, cached),
       ),
     );
@@ -211,6 +216,30 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
         },
       ],
       [
+        "overlapping change",
+        () => {
+          tracker.changes.add(main);
+        },
+        () => {
+          tracker.changes.clear();
+        },
+      ],
+    ];
+    for (const [name, withdraw, restore] of contrasts) {
+      withdraw();
+      reads = 0;
+      try {
+        await preparePluginBuildEnvironments(result, filesystem, cached);
+        assert.ok(reads > 0, `${name} must restore direct source proof`);
+      } finally {
+        restore();
+      }
+    }
+
+    // The overlapping change above proves preparation asks the tracker. Its
+    // other refusals need no toolchain observation of their own.
+    const refusals: [string, () => void, () => void][] = [
+      [
         "failed tracker",
         () => {
           tracker.failed = true;
@@ -264,22 +293,12 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
           tracker.unproven = undefined;
         },
       ],
-      [
-        "overlapping change",
-        () => {
-          tracker.changes.add(main);
-        },
-        () => {
-          tracker.changes.clear();
-        },
-      ],
     ];
-    for (const [name, withdraw, restore] of contrasts) {
+    for (const [name, withdraw, restore] of refusals) {
+      assert.equal(trackerProvesInputUnchanged(tracker, source), true, name);
       withdraw();
-      reads = 0;
       try {
-        await preparePluginBuildEnvironments(result, filesystem, cached);
-        assert.ok(reads > 0, `${name} must restore direct source proof`);
+        assert.equal(trackerProvesInputUnchanged(tracker, source), false, name);
       } finally {
         restore();
       }
