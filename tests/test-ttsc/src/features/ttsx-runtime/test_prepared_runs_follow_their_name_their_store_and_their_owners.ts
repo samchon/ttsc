@@ -26,7 +26,7 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  *
  * @evidence contracts/testing.md#behavioral-verification The production preparation names, claims, compiles and cleans up over real files; only the compiler's answers are authored.
  * @evidence contracts/testing.md#independent-expectations The refused names, the directories and the kept file are written out here.
- * @evidence contracts/testing.md#distinguishing-cases Seven names, a stored and three unstored runs, a build freed by a living host, a compiler whose manifest goes during the check, an empty project beside an empty entry, a default cache beside a chosen one, a failure of the program and one of the compiler, a failure with and without another owner, unreported outputs, and a marked run in system temp.
+ * @evidence contracts/testing.md#distinguishing-cases Seven names, a stored and three unstored runs, a build freed by a living host, a compiler whose manifest goes before the check, an empty project beside an empty entry, a default cache beside a chosen one, a failure of the program and one of the compiler, a failure with and without another owner, unreported outputs, and a marked run in system temp.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary project and removes the system cache of that project in finally. The parent of this process stands for another owner, and no process starts.
  */
 export function test_prepared_runs_follow_their_name_their_store_and_their_owners(): void {
@@ -117,20 +117,21 @@ export function test_prepared_runs_follow_their_name_their_store_and_their_owner
   end(host);
   end(next);
 
-  // The compiler that checks the project also compiles the entry and serves the
-  // program, although an installation takes its manifest away meanwhile
-  // (samchon/ttsc#2835).
+  // The run finds its compiler once. That one checks the project, compiles the
+  // entry and serves the program, although an installation takes its manifest
+  // away before the first build (samchon/ttsc#2835).
   write("src/main.ts", "export const main = 4;\n");
   write("scripts/tool.ts", "export const tool = 2;\n");
   const manifest = at("node_modules/typescript/package.json");
   let announced: string | undefined;
-  compiler.interfere = (reply) => {
-    fs.renameSync(manifest, `${manifest}.old`);
-    return reply;
-  };
   const upgraded = prepare(
     "upgraded",
-    { onRuntimeDirectory: (run) => void (announced = run.compiler) },
+    {
+      onRuntimeDirectory: (run) => {
+        announced = run.compiler;
+        fs.renameSync(manifest, `${manifest}.old`);
+      },
+    },
     "scripts/tool.ts",
   );
   fs.renameSync(`${manifest}.old`, manifest);
