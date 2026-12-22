@@ -84,6 +84,7 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
   const evaluate = () => ({ stdout: "evaluated\n" });
   evaluator.reply = evaluate;
   const go = new AuthoredGoTool(file("sdk"));
+  go.authorOverlay();
   const node = go.authorNode();
   go.reply = (query) => {
     if (query.binary !== go.binary) return evaluator.answer(query);

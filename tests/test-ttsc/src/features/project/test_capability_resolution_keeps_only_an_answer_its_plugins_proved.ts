@@ -80,6 +80,7 @@ export function test_capability_resolution_keeps_only_an_answer_its_plugins_prov
     };
   });
   const go = new AuthoredGoTool(file("sdk"));
+  go.authorOverlay();
   const other = file("other");
   AuthoredGoTool.install(other);
   let delegated = false;
