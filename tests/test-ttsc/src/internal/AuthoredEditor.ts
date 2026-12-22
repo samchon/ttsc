@@ -175,7 +175,9 @@ export class AuthoredEditor {
         getWorkspaceFolder: (uri: AuthoredEditor.Uri) =>
           this.folders
             .map(folderOf)
-            .find((folder) => uri.fsPath.startsWith(folder.uri.fsPath + path.sep)),
+            .find((folder) =>
+              uri.fsPath.startsWith(folder.uri.fsPath + path.sep),
+            ),
         // Every discovery asks for the server path of the project it found.
         getConfiguration: (_section: string, uri: AuthoredEditor.Uri) => {
           this.discoveries.push(path.basename(uri.fsPath));
@@ -184,9 +186,7 @@ export class AuthoredEditor {
               this.serverPaths.get(uri.fsPath) ?? otherwise,
           };
         },
-        createFileSystemWatcher: (
-          pattern: AuthoredEditor.RelativePattern,
-        ) => ({
+        createFileSystemWatcher: (pattern: AuthoredEditor.RelativePattern) => ({
           dispose: () =>
             this.log.push(
               `unwatch ${path.basename(pattern.base)}/${pattern.pattern}`,

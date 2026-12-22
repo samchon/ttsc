@@ -147,6 +147,7 @@ func TestTypiaTransformReportsOnTheAuthoredSource(t *testing.T) {
 //  2. Lint a clean source and one with a finding, with and without a command.
 //  3. Turn the rule off through the caller's own payload.
 //  4. Write the rules into an absent directory, release them, and fail to write them.
+//  5. Require that no lint run leaves its rules in the temp directory.
 //
 // @evidence contracts/testing.md#behavioral-verification The registered plugin runs through host.API and the real rule engine lints authored projects.
 // @evidence contracts/testing.md#independent-expectations no-var forbids var declarations, and a source without one has no finding; the plugin names are those the Worker sends.
@@ -205,6 +206,14 @@ func TestLintUsesThePlaygroundRulesUnlessGivenOthers(t *testing.T) {
     t.Fatal(err)
   }
   silent := host.Option{Name: "plugins-json", Value: string(payload)}
+  written := func() []string {
+    entries, err := filepath.Glob(filepath.Join(os.TempDir(), "ttsc-playground-lint-*"))
+    if err != nil {
+      t.Fatal(err)
+    }
+    return entries
+  }
+  before := written()
   for _, command := range []string{"check", ""} {
     for _, row := range []struct {
       root    string
@@ -224,6 +233,9 @@ func TestLintUsesThePlaygroundRulesUnlessGivenOthers(t *testing.T) {
         t.Errorf("command %q: %#v, want no finding", command, response)
       }
     }
+  }
+  if after := written(); !slices.Equal(after, before) {
+    t.Errorf("a lint run leaves its rules behind: %q, was %q", after, before)
   }
 }
 

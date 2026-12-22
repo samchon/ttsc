@@ -42,12 +42,12 @@ type Row = {
  * hosts report decides whether one load stood, and every part of two reports
  * decides whether the second repeats the first.
  *
- * 1. A reload directory, a reload file and a host input without a digest that
- *    move during the load cost a second one; an entry a host does not count, a
+ * 1. A reload directory, a reload file and a host input without a digest that move
+ *    during the load cost a second one; an entry a host does not count, a
  *    deferred input and an input proven by its digest do not.
- * 2. When a second load is needed anyway, a report or a plugin that differs in
- *    any one part starts over, and one that lists the same in another order
- *    does not. A reload file edited after the second report starts over too.
+ * 2. When a second load is needed anyway, a report or a plugin that differs in any
+ *    one part starts over, and one that lists the same in another order does
+ *    not. A reload file edited after the second report starts over too.
  * 3. A config the caller named in another folder is judged from that folder, in
  *    the first attempt and in a later one.
  * 4. A config that is missing starts plainly unless the caller named it.
