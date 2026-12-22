@@ -207,6 +207,9 @@ export function runWatch(
                   }),
             };
             const result = await resident.run(buildOptions, change);
+            // A stopped watch concludes this build with no marker, so its
+            // diagnostics are not printed either.
+            if (closed) return result.status;
             programFiles = result.programFiles;
             diagnostics = result.diagnostics;
             // Watch output is one ordered stream. The diagnostics a build
