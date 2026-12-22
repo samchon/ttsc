@@ -67,10 +67,11 @@ type diskWitness struct {
   mutex    sync.Mutex
   observed map[string]diskMetadata
 
-  // metadata and read are the native operations, replaceable by tests. Workers
-  // call both concurrently.
+  // metadata, read and readlink are the native operations, replaceable by tests.
+  // Workers call them concurrently.
   metadata func(string) diskMetadata
   read     func(string) ([]byte, error)
+  readlink func(string) (string, error)
 }
 
 // diskRow is one file's content hash under the metadata it was read with.
@@ -95,6 +96,7 @@ func newDiskWitness(root string) *diskWitness {
     texts:     map[string]diskText{},
     metadata:  readDiskMetadata,
     read:      os.ReadFile,
+    readlink:  os.Readlink,
   }
 }
 
@@ -254,38 +256,60 @@ func (w *diskWitness) retain(selected func(string) bool) {
   }
 }
 
-// diskAbsence answers whether a path is missing because one of its directories
-// is, asking each directory once. Most resolution candidates lie below
-// directories that do not exist. Concurrent candidates below one directory
-// wait for its single answer instead of asking again.
-type diskAbsence struct {
-  disk        *diskWitness
-  mutex       sync.Mutex
-  directories map[string]*directoryAbsence
+// diskDirectories holds what the paths of one capture ask about their
+// directories, so that each directory is asked once. Concurrent paths below one
+// directory wait for its single answer instead of asking again.
+type diskDirectories struct {
+  disk    *diskWitness
+  mutex   sync.Mutex
+  answers map[string]*diskPathAnswer
 }
 
-// directoryAbsence is one directory's answer, computed once.
-type directoryAbsence struct {
-  once    sync.Once
-  missing bool
+// diskPathAnswer is what one path answered, each part computed once.
+type diskPathAnswer struct {
+  absence  sync.Once
+  missing  bool
+  place    sync.Once
+  realpath string
 }
 
-func (a *diskAbsence) below(path string) bool {
+func (d *diskDirectories) answer(path string) *diskPathAnswer {
+  d.mutex.Lock()
+  defer d.mutex.Unlock()
+  answer := d.answers[path]
+  if answer == nil {
+    answer = &diskPathAnswer{}
+    d.answers[path] = answer
+  }
+  return answer
+}
+
+// lacks reports whether path is missing because one of its directories is. Most
+// resolution candidates lie below directories that do not exist.
+func (d *diskDirectories) lacks(path string) bool {
   directory := filepath.Dir(path)
-  if a.disk == nil || directory == path {
+  if d.disk == nil || directory == path {
     return false
   }
-  a.mutex.Lock()
-  entry := a.directories[directory]
-  if entry == nil {
-    entry = &directoryAbsence{}
-    a.directories[directory] = entry
-  }
-  a.mutex.Unlock()
-  entry.once.Do(func() {
-    entry.missing = a.below(directory) || a.disk.metadata(directory).status == diskMissing
+  answer := d.answer(directory)
+  answer.absence.Do(func() {
+    answer.missing = d.lacks(directory) || d.disk.metadata(directory).status == diskMissing
   })
-  return entry.missing
+  return answer.missing
+}
+
+// realpath is diskRealpath(path), asked once for each path and each directory
+// above it (samchon/ttsc#2791).
+func (d *diskDirectories) realpath(path string) string {
+  answer := d.answer(path)
+  answer.place.Do(func() {
+    readlink := os.Readlink
+    if d.disk != nil {
+      readlink = d.disk.readlink
+    }
+    answer.realpath = diskRealpathBelow(path, readlink, d.realpath)
+  })
+  return answer.realpath
 }
 
 // forEachConcurrently calls visit for each index on a bounded set of workers.

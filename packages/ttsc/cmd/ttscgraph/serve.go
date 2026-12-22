@@ -1199,10 +1199,10 @@ type auxiliaryInput struct {
 // while its metadata stands for the bytes, and an identity-only one is never
 // read (samchon/ttsc#1975).
 func captureDiskStates(disk *diskWitness, inputs []auxiliaryInput) map[string]diskState {
-  absent := &diskAbsence{disk: disk, directories: map[string]*directoryAbsence{}}
+  directories := &diskDirectories{disk: disk, answers: map[string]*diskPathAnswer{}}
   captured := make([]diskState, len(inputs))
   forEachConcurrently(len(inputs), func(index int) {
-    captured[index] = captureDiskState(disk, absent, inputs[index])
+    captured[index] = captureDiskState(disk, directories, inputs[index])
   })
   states := make(map[string]diskState, len(inputs))
   for index, input := range inputs {
@@ -1211,12 +1211,12 @@ func captureDiskStates(disk *diskWitness, inputs []auxiliaryInput) map[string]di
   return states
 }
 
-func captureDiskState(disk *diskWitness, absent *diskAbsence, input auxiliaryInput) diskState {
+func captureDiskState(disk *diskWitness, directories *diskDirectories, input auxiliaryInput) diskState {
   state := diskState{
     DirectoryEntries: input.directoryEntries,
     IdentityOnly:     input.identityOnly,
   }
-  if absent.below(input.path) {
+  if directories.lacks(input.path) {
     return state
   }
   metadata := disk.stat(input.path)
@@ -1226,7 +1226,7 @@ func captureDiskState(disk *diskWitness, absent *diskAbsence, input auxiliaryInp
   hash, proven := disk.proven(input.path, metadata)
   if metadata.status == diskFile && (input.identityOnly || proven) {
     state.Exists = true
-    state.Realpath = diskRealpath(input.path)
+    state.Realpath = directories.realpath(input.path)
     if !input.identityOnly {
       state.Hash = hash
     }
@@ -1236,7 +1236,7 @@ func captureDiskState(disk *diskWitness, absent *diskAbsence, input auxiliaryInp
     _, hash, err := disk.content(input.path, metadata)
     if err == nil {
       state.Exists = true
-      state.Realpath = diskRealpath(input.path)
+      state.Realpath = directories.realpath(input.path)
       if !input.identityOnly {
         state.Hash = hash
       }
@@ -1245,7 +1245,7 @@ func captureDiskState(disk *diskWitness, absent *diskAbsence, input auxiliaryInp
   }
   if info, statErr := os.Stat(input.path); statErr == nil && info.IsDir() {
     state.Exists = true
-    state.Realpath = diskRealpath(input.path)
+    state.Realpath = directories.realpath(input.path)
     if input.directoryEntries {
       state.Hash = accessibleDirectoryEntriesHash(input.path)
     }

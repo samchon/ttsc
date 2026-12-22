@@ -4,6 +4,7 @@ import (
   "os"
   "path/filepath"
   "runtime"
+  "sync"
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
@@ -19,11 +20,14 @@ import (
 //
 // 1. Capture identity-only state through an actual directory alias.
 // 2. Edit source bytes, then recreate the alias against the equal-byte target.
-// 3. Contrast invalidation decisions and content-sensitive duplicate priority.
+// 3. Capture a folder, its file, a file behind the alias and a file link in one
+// call. Each physical path is the native one, and no path is asked twice where
+// it leads (samchon/ttsc#2791).
+// 4. Contrast content-sensitive duplicate priority.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual captureDiskStates and diskStatesChanged observe a lexical directory alias before and after a source-byte edit and a physical retarget; compactAuxiliaryInputs checks duplicate ownership.
-// @evidence contracts/testing.md#independent-expectations Literal equal target bytes define the retarget control, while the first target's changed bytes must not invalidate identity-only state. Explicit duplicate inputs require the content-sensitive entry to win.
-// @evidence contracts/testing.md#distinguishing-cases Source-content edit versus same-byte physical retarget distinguishes content from identity ownership; a duplicate identity-only/content-sensitive path verifies compaction priority.
+// @evidence contracts/testing.md#independent-expectations Literal equal target bytes define the retarget control, while the first target's changed bytes must not invalidate identity-only state. The native resolution of each whole path fixes its physical path. Explicit duplicate inputs require the content-sensitive entry to win.
+// @evidence contracts/testing.md#distinguishing-cases Source-content edit versus same-byte physical retarget distinguishes content from identity ownership. A plain file, a linked folder and a linked file resolve apart, and two files of one folder would ask about it twice without sharing. A duplicate identity-only/content-sensitive path verifies compaction priority.
 // @evidence contracts/testing.md#execution-ownership This Go unit invokes actual disk-state and compaction owners with a native directory alias: POSIX symlink creation, or the windowsjunction helper's system call for a Windows junction. Nothing is started. Only a permission-denied POSIX symlink creation is skipped; other creation errors fail. TempDir owns all fixtures and aliases.
 func TestAuxiliaryIdentityStateTracksRetargetsNotSourceContents(t *testing.T) {
   root := t.TempDir()
@@ -70,6 +74,36 @@ func TestAuxiliaryIdentityStateTracksRetargetsNotSourceContents(t *testing.T) {
   createAuxiliaryDirectoryLink(t, second, link)
   if !diskStatesChanged(disk, previous) {
     t.Fatal("same-byte lexical link retarget did not invalidate its physical identity")
+  }
+
+  inputs := []auxiliaryInput{{path: first}, {path: filepath.Join(first, "selection.ts")}, {path: selected}}
+  if runtime.GOOS != "windows" {
+    alias := filepath.Join(second, "alias.ts")
+    if err := os.Symlink(filepath.Join(first, "selection.ts"), alias); err != nil {
+      t.Fatal(err)
+    }
+    inputs = append(inputs, auxiliaryInput{path: alias}, auxiliaryInput{path: filepath.Join(second, "selection.ts")})
+  }
+  asked := map[string]int{}
+  var mutex sync.Mutex
+  disk.readlink = func(path string) (string, error) {
+    mutex.Lock()
+    asked[path]++
+    mutex.Unlock()
+    return os.Readlink(path)
+  }
+  for path, state := range captureDiskStates(disk, inputs) {
+    if want := diskRealpath(path); want == "" || state.Realpath != want {
+      t.Errorf("%s lies at %q, want %q", path, state.Realpath, want)
+    }
+  }
+  for path, count := range asked {
+    if count != 1 {
+      t.Errorf("one capture asked %d times where %s leads", count, path)
+    }
+  }
+  if runtime.GOOS != "windows" && (asked[root] != 1 || asked[first] != 1 || asked[second] != 1) {
+    t.Errorf("the folders of the inputs were not asked where they lead: %v", asked)
   }
 
   identity, content := auxiliaryInput{path: selected, identityOnly: true, directoryEntries: true}, auxiliaryInput{path: selected}
