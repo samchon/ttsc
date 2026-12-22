@@ -13,7 +13,7 @@ import (
   "path/filepath"
   "slices"
   "strings"
-  "sync/atomic"
+  "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
@@ -163,7 +163,7 @@ func loadSiblings(
     }
     lints = append(lints, lint)
   }
-  loaded, err := loadSiblingsTogether(lints, func(lint *siblingLint) error {
+  loaded, err := loadSiblingsTogether(lints, runWorkers, func(lint *siblingLint) error {
     var err error
     lint.rules, lint.generation, err = lint.state.loadSiblingRules(lint.entry, lint.config, consulted.Stat)
     if err != nil {
@@ -179,25 +179,32 @@ func loadSiblings(
 
 // loadSiblingsTogether calls load for every package, at most siblingConfigLoads
 // at once, because each may wait for a process that evaluates a config. A
-// failure starts no further load. The error of the first failed package in the
-// given order is returned with the packages before it.
-func loadSiblingsTogether(lints []*siblingLint, load func(*siblingLint) error) ([]*siblingLint, error) {
-  errs := make([]error, len(lints))
-  var failed atomic.Bool
-  runWorkers(siblingConfigLoads, len(lints), func(i int) {
-    if failed.Load() {
+// failure starts no further load behind it. The error of the first failed
+// package in the given order is returned with the packages before it, which are
+// all loaded. run calls its task for every index, in any order.
+func loadSiblingsTogether(
+  lints []*siblingLint,
+  run func(workers, count int, task func(int)),
+  load func(*siblingLint) error,
+) ([]*siblingLint, error) {
+  var mu sync.Mutex
+  first, failure := len(lints), error(nil)
+  run(siblingConfigLoads, len(lints), func(i int) {
+    mu.Lock()
+    behind := i > first
+    mu.Unlock()
+    if behind {
       return
     }
-    if errs[i] = load(lints[i]); errs[i] != nil {
-      failed.Store(true)
+    if err := load(lints[i]); err != nil {
+      mu.Lock()
+      defer mu.Unlock()
+      if i < first {
+        first, failure = i, err
+      }
     }
   })
-  for i, err := range errs {
-    if err != nil {
-      return lints[:i], err
-    }
-  }
-  return lints, nil
+  return lints[:first], failure
 }
 
 // runWorkspaceLint lints the consumer's files and each reached sibling

@@ -4,6 +4,7 @@ package linthost
 
 import (
   "errors"
+  "slices"
   "sync"
   "testing"
 )
@@ -18,6 +19,8 @@ import (
 //     the loads that are active together.
 //  2. Let a later package fail before an earlier one, and require the earlier
 //     package's error with the packages before it.
+//  3. Reach the packages in a supplied order, so an early one starts after a
+//     later one failed (#2419).
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the loader every workspace check uses and observes which loads overlap and what it returns.
 // @evidence contracts/testing.md#independent-expectations Four is the documented bound. The rendezvous can only complete if four loads are active, and no duration is compared.
@@ -36,7 +39,7 @@ func TestCheckServeLoadsSiblingConfigsTogether(t *testing.T) {
   var mutex sync.Mutex
   together := make(chan struct{})
   active, most, starts := 0, 0, 0
-  loaded, err := loadSiblingsTogether(six, func(*siblingLint) error {
+  loaded, err := loadSiblingsTogether(six, runWorkers, func(*siblingLint) error {
     mutex.Lock()
     active++
     starts++
@@ -58,7 +61,7 @@ func TestCheckServeLoadsSiblingConfigsTogether(t *testing.T) {
   four := packages(4)
   first, second := errors.New("package one"), errors.New("package three")
   waiting, failed := make(chan struct{}), make(chan struct{})
-  loaded, err = loadSiblingsTogether(four, func(lint *siblingLint) error {
+  loaded, err = loadSiblingsTogether(four, runWorkers, func(lint *siblingLint) error {
     switch lint {
     case four[1]:
       close(waiting)
@@ -73,5 +76,28 @@ func TestCheckServeLoadsSiblingConfigsTogether(t *testing.T) {
   })
   if !errors.Is(err, first) || len(loaded) != 1 || loaded[0] != four[0] {
     t.Fatalf("loaded %d packages with %v, want the first with the error of the second", len(loaded), err)
+  }
+
+  // A worker can reach an early package after a later one failed.
+  for _, row := range []struct {
+    order []int
+    asked []int
+  }{
+    {order: []int{3, 2, 1, 0}, asked: []int{3, 2, 1, 0}},
+    {order: []int{1, 3, 2, 0}, asked: []int{1, 0}},
+  } {
+    var asked []int
+    loaded, err = loadSiblingsTogether(four, func(_, _ int, task func(int)) {
+      for _, i := range row.order {
+        task(i)
+      }
+    }, func(lint *siblingLint) error {
+      i := slices.Index(four, lint)
+      asked = append(asked, i)
+      return map[int]error{1: first, 3: second}[i]
+    })
+    if !errors.Is(err, first) || len(loaded) != 1 || !slices.Equal(asked, row.asked) {
+      t.Fatalf("in the order %v: asked %v, loaded %d packages with %v", row.order, asked, len(loaded), err)
+    }
   }
 }
