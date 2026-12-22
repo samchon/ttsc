@@ -33,8 +33,8 @@ type mappingInput struct {
 }
 
 // beginMapping takes the basis of the load or edit that follows. baseline holds
-// the states the resident Program was built from, when it stays: a file mapped
-// from an older state keeps depending on it.
+// the states the resident Program was built from when an edit starts from it: a
+// file mapped from an older state is reused, and keeps depending on it.
 func (s *graphSession) beginMapping(baseline map[string]diskState) {
   if s.disk == nil {
     s.disk = newDiskWitness(s.cwd)
@@ -54,7 +54,7 @@ func (s *graphSession) beginMapping(baseline map[string]diskState) {
     // The metadata comes first, so a change between the two readings counts.
     metadata := s.disk.metadata(path)
     state, tracked := baseline[path]
-    if !tracked || state.IdentityOnly || state.Superseded {
+    if !tracked {
       input := auxiliaryInput{path: path, directoryEntries: s.auxStates[path].DirectoryEntries}
       state = captureDiskStates(s.disk, []auxiliaryInput{input})[path]
     }

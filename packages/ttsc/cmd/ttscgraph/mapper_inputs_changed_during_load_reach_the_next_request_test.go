@@ -23,7 +23,9 @@ import (
 //  1. Create the mapper's schema right after it was missed by the first load.
 //     Rewrite it during a reload and during an edit of the mapped file.
 //  2. Require one reload with the new schema, and then an unchanged answer.
-//  3. Judge single inputs over supplied metadata: known ones by what they were
+//  3. Move the schema between a request's comparison and its work, and require an
+//     edit to start from the resident state and a reload from the disk.
+//  4. Judge single inputs over supplied metadata: known ones by what they were
 //     before the load, others by the clock reference that precedes it.
 //
 // @evidence contracts/testing.md#behavioral-verification The real session loads, reloads and edits a mapped project, and the published literal type says which schema was read. The basis itself judges the supplied inputs.
@@ -102,6 +104,29 @@ func TestMapperInputsChangedDuringLoadReachTheNextRequest(t *testing.T) {
     }
     if _, mode, changed, err := snapshotGraphState(session); err != nil || changed || mode != serveModeUnchanged {
       t.Fatalf("the second request after %s: mode=%s changed=%v error=%v", stage.name, mode, changed, err)
+    }
+  }
+
+  // An edit starts from what the resident Program was mapped from, even when the
+  // file moved after the request compared it. A reload starts from the disk.
+  writeGraphFile(t, schema, "4")
+  session.disk.begin()
+  for _, start := range []struct {
+    baseline map[string]diskState
+    resident bool
+  }{{session.auxStates, true}, {nil, false}} {
+    session.beginMapping(start.baseline)
+    judged := 0
+    for path, input := range session.mapping.known {
+      if filepath.Base(path) == filepath.Base(schema) {
+        judged++
+        if (input.state == session.auxStates[path]) != start.resident {
+          t.Errorf("the basis knows %+v of the moved schema, want the resident state %v", input.state, start.resident)
+        }
+      }
+    }
+    if judged != 1 {
+      t.Errorf("the basis knows %d schemas, want 1", judged)
     }
   }
 

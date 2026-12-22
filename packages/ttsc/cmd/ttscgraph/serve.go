@@ -602,8 +602,10 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
         continue
       }
       if programWide[path] && !globalinputs.AffectsProgramWideTypes(source) {
-        // A script became a module. Its former users import nothing that leads
-        // here, and the new source no longer tells that they existed.
+        // A script lost its last statement. Its former users import nothing
+        // that leads here, and the new source no longer tells that they
+        // existed. The compiler itself loads again for one that became a
+        // module.
         mode = serveModeRebuild
         full = true
         publicFiles = nil
@@ -741,7 +743,8 @@ func (s *graphSession) captureState() error {
 // structure. Its configs and resolutions are the ones of its load, so the
 // states captured then still describe it. Capturing them again would record a
 // change made since this request compared them as seen, and would replay every
-// resolution for a one-file edit.
+// resolution for a one-file edit. A content mapper named its inputs when it
+// opened the project, which an edit does not repeat (samchon/ttsc#2726).
 func (s *graphSession) captureEdits(paths []string) error {
   program := s.compiler.Program()
   sources := make([]*shimast.SourceFile, 0, len(paths))
@@ -753,20 +756,6 @@ func (s *graphSession) captureEdits(paths []string) error {
   if err != nil {
     return err
   }
-  // Mapping an edited file again can declare another dependency.
-  dependencies, err := program.ContentMapperDependencies()
-  if err != nil {
-    return fmt.Errorf("ttscgraph: content mapper dependencies: %w", err)
-  }
-  inputs := []auxiliaryInput{}
-  for _, path := range dependencies {
-    if state, tracked := s.auxStates[path]; !tracked || state.IdentityOnly && !state.Superseded {
-      inputs = append(inputs, auxiliaryInput{path: path, directoryEntries: state.DirectoryEntries})
-    }
-  }
-  captured := captureDiskStates(s.disk, compactAuxiliaryInputs(inputs))
-  s.mapping.supersede(s.disk, dependencies, captured)
-  maps.Copy(s.auxStates, captured)
   for _, path := range paths {
     delete(s.diskDigests, path)
   }

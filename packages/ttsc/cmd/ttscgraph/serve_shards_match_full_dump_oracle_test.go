@@ -26,7 +26,7 @@ import (
 //     and publish incrementally. Compare both with a full projection of the same
 //     session.
 //  3. Edit a module augmentation and a global script whose readers import
-//     neither, and turn the script into a module. A body edit of the script
+//     neither, and empty the script. A body edit of the script
 //     extracts that file alone. Replace the private object and class behind an
 //     unmoved public shape. Write a syntax error and repair it, add a file, remove and restore the
 //     linked package's folder, delete the file and change a compiler option.
@@ -56,9 +56,11 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   writeGraphFile(t, filepath.Join(root, "src", "impl.ts"), "import { Base } from './base';\nexport class Impl implements Base { run(): void {} }\n")
   writeGraphFile(t, filepath.Join(root, "src", "consumer.ts"), "import { Impl } from './impl';\nexport function consume(): void { new Impl().run(); }\n")
 
-  // Neither reader imports the file that decides what it reads.
+  // Neither reader imports the file that decides what it reads. The compiler
+  // names an augmentation as a reference of whoever imports the augmented
+  // module, but not of one that imports what this module exports again.
   augmentation := func(extra string) string {
-    return "import { One, Two } from './model';\ndeclare module './model' { interface Model { extra: " + extra + " } }\n"
+    return "import { One, Two } from './model';\ndeclare module './barrel' { interface Model { extra: " + extra + " } }\n"
   }
   script := func(result, body string) string {
     return "class GlobalOne { mark = 1; }\nclass GlobalTwo { mark = 2; }\nfunction pickGlobal(): " + result + " { " + body + " }\n"
@@ -66,13 +68,15 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   augment := filepath.Join(root, "src", "augment.ts")
   global := filepath.Join(root, "src", "global.ts")
   writeGraphFile(t, filepath.Join(root, "src", "model.ts"), "export class One { mark = 1; }\nexport class Two { mark = 2; }\nexport interface Model { id: number }\n")
+  writeGraphFile(t, filepath.Join(root, "src", "barrel.ts"), "export * from './model';\n")
   writeGraphFile(t, augment, augmentation("One"))
   writeGraphFile(t, filepath.Join(root, "src", "modelReader.ts"), "import { Model } from './model';\nexport function read(model: Model): number { return model.extra.mark; }\n")
   writeGraphFile(t, global, script("GlobalOne", "return new GlobalOne();"))
   writeGraphFile(t, filepath.Join(root, "src", "globalReader.ts"), "export const globalMark = pickGlobal().mark;\n")
 
   // The public shape of this file prints the members of what each export
-  // returns, and never says which private declaration they belong to.
+  // returns, and never says which private declaration they belong to. Only the
+  // element of an array leads to the class.
   private := filepath.Join(root, "src", "private.ts")
   hidden := func(object, class, returned, body string) string {
     return "const " + object + " = { run(): number { " + body + " } };\n" +
@@ -81,11 +85,11 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
       "interface Holder { held: ReturnType<typeof pick> }\n" +
       "function pick() { return " + returned + "; }\n" +
       "export function make() { return [pick()]; }\n" +
-      "export function build() { return new " + class + "(); }\n" +
+      "export function build() { return [new " + class + "()]; }\n" +
       "export type Held = Holder;\n"
   }
   writeGraphFile(t, private, hidden("first", "Hidden", "first", "return 1;"))
-  writeGraphFile(t, filepath.Join(root, "src", "privateReader.ts"), "import { build, make } from './private';\nexport function readPrivate(): number { return make()[0]!.run() + build().go(); }\n")
+  writeGraphFile(t, filepath.Join(root, "src", "privateReader.ts"), "import { build, make } from './private';\nexport function readPrivate(): number { return make()[0]!.run() + build()[0]!.go(); }\n")
   writeGraphFile(t, filepath.Join(root, "src", "heldReader.ts"), "import type { Held } from './private';\nexport function readHeld(value: Held): number { return value.held.run(); }\n")
 
   // The selected lib has no IterableIterator. Whoever first needs the type of
@@ -191,8 +195,8 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
     {"an edited script", func() error {
       return os.WriteFile(global, []byte(script("GlobalTwo", "return new GlobalTwo();")), 0o644)
     }, serveModeIncremental},
-    {"a script that became a module", func() error {
-      return os.WriteFile(global, []byte(script("GlobalTwo", "return new GlobalTwo();")+"export {};\n"), 0o644)
+    {"an emptied script", func() error {
+      return os.WriteFile(global, nil, 0o644)
     }, serveModeRebuild},
     {"a private body", func() error {
       return os.WriteFile(private, []byte(hidden("first", "Hidden", "first", "const one = 1; return one;")), 0o644)
