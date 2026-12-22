@@ -41,9 +41,9 @@ export namespace CompilerRootNames {
    * config that sets `allowJs`, or `checkJs` without it, makes a new JavaScript
    * file a root, and a listing without its name let a stored build answer for a
    * file nobody checked. A `jsconfig.json` allows JavaScript without saying so,
-   * and hands that on to a config that extends it. A JSON file is a root when an `include` pattern ends
-   * in `.json`, which a module resolution can allow without
-   * `resolveJsonModule`.
+   * and hands that on to a config that extends it. A JSON file is a root when an
+   * `include` pattern ends in `.json`, which a module resolution can allow
+   * without `resolveJsonModule`.
    *
    * @param configPaths The project's config chain, base configs first.
    * @param compilerArgs The compiler arguments the project is compiled with.
@@ -89,7 +89,8 @@ export namespace CompilerRootNames {
 
   /**
    * The compiler options and `include` a config chain declares, with the
-   * `allowJs` that a `jsconfig.json` implies, the nearest one winning, or undefined when a config cannot be read.
+   * `allowJs` that a `jsconfig.json` implies, the nearest one winning, or
+   * undefined when a config cannot be read.
    */
   function declaredOptions(
     configPaths: readonly string[],
