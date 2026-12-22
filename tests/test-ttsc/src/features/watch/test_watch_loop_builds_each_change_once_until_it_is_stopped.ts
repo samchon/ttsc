@@ -1,0 +1,585 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import path from "node:path";
+import type { Worker } from "node:worker_threads";
+
+import type { ResidentCheckWatchChange } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchChange";
+import { parseTtscBuildArgs } from "../../../../../packages/ttsc/src/launcher/internal/parseTtscBuildArgs";
+import { AsyncWatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/AsyncWatchTopology";
+import { SharedWatchTopologyThread } from "../../../../../packages/ttsc/src/launcher/internal/watch/SharedWatchTopologyThread";
+import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
+import type { WatchTopologyWorkerProtocol } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopologyWorkerProtocol";
+import { WorkspaceProjectWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/WorkspaceProjectWatch";
+import { openWatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/openWatchTopology";
+import { runWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/runWatch";
+import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
+import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import {
+  deliverWatchEvent,
+  recordWatchers,
+} from "../../../../utils/src/RecordedWatchers";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+type Edges = NonNullable<Parameters<typeof runWatch>[3]>;
+type Build = (change: ResidentCheckWatchChange) => Partial<TtscBuildResult>;
+
+/**
+ * Verifies the whole watch from its first build to its end: which changes start
+ * a build, how often, what the build is told, what is printed in which order,
+ * and with which status the watch ends.
+ *
+ * The loop, the topology, its port and the workspace watch are the real ones.
+ * File events, builds, signals and the parent's channel are supplied, so every
+ * order they can arrive in is authored. A step ends when the watch answers the
+ * parent's settle request, which also says how many builds there were.
+ *
+ * 1. The first build is told nothing, answers the membership without a listing,
+ *    and its marker follows its diagnostics.
+ * 2. One edit starts one build naming it; several within one batch start one.
+ * 3. A source created and a member edited while a build runs start exactly one
+ *    more build, and the created one is heard afterwards.
+ * 4. A failed build keeps the watch, and so does a throwing one, whose changes
+ *    are not lost: the next build selects everything again.
+ * 5. An edited, a deleted and a recreated config each select everything again.
+ * 6. A delegated project's change alone is told as such.
+ * 7. A lost watcher is reported, and later changes no longer count as complete.
+ * 8. Every way to stop closes each owner once, waits for the running build,
+ *    prints no marker for it, hears no more events, and reports the status of
+ *    the last completed build.
+ * 9. A dead topology, a failing delegated watch and a failing close end the watch
+ *    as a failure, with the cause.
+ * 10. A single-file watch and a check-only watch pass on what they were asked.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The real loop runs with the real topology over a real project; the builds it starts, their change records, the ordered output, the replies and the exit status are observed.
+ * @evidence contracts/testing.md#independent-expectations Each expected change record and build count is written beside the edit that causes it, and the settle reply counts builds independently of the supplied session.
+ * @evidence contracts/testing.md#distinguishing-cases Edits before, during and after builds, failures and throws, config transitions, and each way of ending have rows of their own.
+ * @evidence contracts/testing.md#execution-ownership The unit owns its temporary projects; events, builds and signals are supplied, so no process, thread or native watcher starts.
+ */
+export async function test_watch_loop_builds_each_change_once_until_it_is_stopped(): Promise<void> {
+  await verifyBuilds();
+  await verifyConfigTransitions();
+  await verifyEnds();
+  await verifyFailures();
+  await verifyRequests();
+}
+
+async function verifyBuilds(): Promise<void> {
+  const watch = open("builds");
+  const { at, builds, output } = watch;
+  try {
+    // 1.
+    watch.next(() => ({ stderr: "a warning\n", stdout: "a note\n" }));
+    assert.equal(await watch.settle(), 1);
+    assert.deepEqual(builds.splice(0), [{}]);
+    assert.equal(watch.listings(), 0, "the build answers the membership");
+    assert.deepEqual(output.splice(0), [
+      "[ttsc] watching .\n",
+      "\x1bc",
+      "[ttsc] rebuilding\n",
+      "a note\n",
+      "a warning\n",
+      "[ttsc] watch build complete\n",
+    ]);
+
+    // 2.
+    watch.edit("main.ts");
+    assert.equal(await watch.settle(), 2);
+    assert.deepEqual(builds.splice(0), [
+      { changed: [at("main.ts")], complete: true },
+    ]);
+    watch.edit("peer.ts");
+    watch.edit("main.ts");
+    watch.edit("peer.ts");
+    assert.equal(await watch.settle(), 3);
+    assert.deepEqual(builds.splice(0), [
+      { changed: [at("main.ts"), at("peer.ts")], complete: true },
+    ]);
+    // An event without an edit, as a read produces it.
+    watch.deliver(at("main.ts"), "change");
+    assert.equal(await watch.settle(), 3);
+
+    // 3. The build read its sources before they moved.
+    watch.next(() => {
+      const programFiles = watch.members();
+      watch.edit("peer.ts");
+      fs.writeFileSync(at("added.ts"), "export const added = 1;\n");
+      watch.deliver(at("added.ts"), "rename");
+      return { programFiles };
+    });
+    watch.edit("main.ts");
+    assert.equal(await watch.settle(), 5, "one more build, and no third");
+    assert.deepEqual(builds.splice(0).slice(1), [
+      {
+        changed: [at("added.ts"), at("peer.ts")],
+        complete: true,
+        invalidate: true,
+      },
+    ]);
+    watch.edit("added.ts");
+    assert.equal(await watch.settle(), 6);
+    assert.deepEqual(builds.splice(0), [
+      { changed: [at("added.ts")], complete: true },
+    ]);
+    fs.rmSync(at("added.ts"));
+    watch.deliver(at("added.ts"), "rename");
+    assert.equal(await watch.settle(), 7);
+    assert.deepEqual(builds.splice(0), [
+      { changed: [at("added.ts")], complete: true, invalidate: true },
+    ]);
+    output.length = 0;
+
+    // 4.
+    watch.next(() => ({ status: 1, stdout: "main.ts: error\n" }));
+    watch.edit("main.ts");
+    assert.equal(await watch.settle(), 8);
+    assert.deepEqual(output.splice(0).slice(2), [
+      "main.ts: error\n",
+      "[ttsc] watch build failed\n",
+    ]);
+    watch.next(() => {
+      throw new Error("the plugin does not build");
+    });
+    watch.edit("main.ts");
+    assert.equal(await watch.settle(), 9);
+    assert.deepEqual(output.splice(0).slice(2), [
+      "the plugin does not build\n",
+      "[ttsc] watch build failed\n",
+    ]);
+    builds.length = 0;
+    watch.edit("peer.ts");
+    assert.equal(await watch.settle(), 10);
+    assert.deepEqual(builds.splice(0), [{ reload: true }]);
+    watch.edit("peer.ts");
+    assert.equal(await watch.settle(), 11);
+    assert.deepEqual(builds.splice(0), [
+      { changed: [at("peer.ts")], complete: true },
+    ]);
+
+    // 6.
+    watch.delegate.onChange();
+    assert.equal(await watch.settle(), 12);
+    assert.deepEqual(builds.splice(0), [{ delegated: true }]);
+    watch.delegate.onChange();
+    watch.edit("main.ts");
+    assert.equal(await watch.settle(), 13);
+    assert.deepEqual(builds.splice(0), [
+      { changed: [at("main.ts")], complete: true },
+    ]);
+
+    // 7.
+    watch.fail(new Error("too many files"));
+    assert.equal(await watch.settle(), 13);
+    assert.match(
+      watch.errors.splice(0).join(""),
+      /^\[ttsc\] watch error on \S+: too many files\n/,
+    );
+    watch.edit("main.ts");
+    assert.equal(await watch.settle(), 14);
+    assert.deepEqual(builds.splice(0), [{ changed: [at("main.ts")] }]);
+  } finally {
+    await watch.stop();
+  }
+  assert.deepEqual(watch.errors, []);
+}
+
+/** 5. */
+async function verifyConfigTransitions(): Promise<void> {
+  const watch = open("config");
+  try {
+    await watch.settle();
+    const text = fs.readFileSync(watch.config, "utf8");
+    for (const [name, event, move] of [
+      [
+        "edited",
+        "change",
+        () => fs.writeFileSync(watch.config, text.replace("{", "{ ")),
+      ],
+      ["deleted", "rename", () => fs.rmSync(watch.config)],
+      ["recreated", "rename", () => fs.writeFileSync(watch.config, text)],
+      [
+        "edited again",
+        "change",
+        () => fs.writeFileSync(watch.config, text.replace("{", "{  ")),
+      ],
+    ] as const) {
+      watch.builds.length = 0;
+      if (name === "deleted")
+        watch.next(() => {
+          throw new Error("no config");
+        });
+      const before = await watch.settle();
+      move();
+      watch.deliver(watch.config, event);
+      assert.ok((await watch.settle()) > before, `${name} builds`);
+      assert.deepEqual(watch.builds[0], { reload: true }, name);
+    }
+    watch.builds.length = 0;
+    watch.edit("main.ts");
+    await watch.settle();
+    assert.deepEqual(watch.builds.at(-1)!.changed, [watch.at("main.ts")]);
+  } finally {
+    await watch.stop();
+  }
+}
+
+/** 8. */
+async function verifyEnds(): Promise<void> {
+  for (const [name, end] of [
+    ["SIGINT", (watch) => watch.signal("SIGINT")],
+    ["SIGTERM", (watch) => watch.signal("SIGTERM")],
+    ["disconnect", (watch) => watch.host.emit("disconnect")],
+    [
+      "stop",
+      (watch) =>
+        watch.host.emit("message", { id: "end", type: "ttsc.watch.stop" }),
+    ],
+  ] as [string, (watch: ReturnType<typeof open>) => void][]) {
+    // Idle, after a failed build.
+    const idle = open(`idle-${name}`);
+    idle.next(() => ({ status: 3 }));
+    await idle.settle();
+    for (const message of [
+      undefined,
+      null,
+      "ttsc.watch.stop",
+      { type: "ttsc.watch.stop" },
+      { id: "", type: "ttsc.watch.stop" },
+      { id: 1, type: "ttsc.watch.stop" },
+      { id: "x", type: "other" },
+    ])
+      idle.host.emit("message", message);
+    assert.equal(await idle.settle(), 1, "no other message ends the watch");
+    end(idle);
+    end(idle);
+    await idle.ended;
+    assert.equal(idle.host.exitCode, 3, name);
+    assert.deepEqual(idle.closed, ["session"], name);
+    assert.deepEqual(idle.held(), [], "signals are released");
+    assert.equal(idle.active(), 0, "no watcher stays");
+    assert.deepEqual(
+      [idle.host.listenerCount("message"), idle.host.connected],
+      [0, false],
+    );
+    assert.deepEqual(
+      idle.sent.filter(({ type }) => type === "ttsc.watch.stopped"),
+      name === "stop"
+        ? [{ id: "end", status: 3, type: "ttsc.watch.stopped" }]
+        : [],
+    );
+    assert.deepEqual(idle.errors, []);
+
+    // During a build, whose host the stop ends with a failure.
+    const busy = open(`busy-${name}`);
+    let release!: () => void;
+    const running = new Promise<void>((resolve) => (release = resolve));
+    const started = new Promise<void>((resolve) =>
+      busy.next(async () => {
+        resolve();
+        await running;
+        throw new Error("the host was stopped");
+      }),
+    );
+    await started;
+    busy.output.length = 0;
+    end(busy);
+    let over = false;
+    void busy.ended.then(() => (over = true));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(over, false, `${name} waits for the running build`);
+    release();
+    await busy.ended;
+    assert.deepEqual(
+      [busy.host.exitCode, busy.output, busy.errors, busy.builds.length],
+      [0, [], [], 1],
+      `${name} during a build is no failure`,
+    );
+    if (name === "stop")
+      assert.equal(busy.sent.at(-1)!.status, null, "no build completed");
+  }
+}
+
+/** 9. */
+async function verifyFailures(): Promise<void> {
+  for (const [name, fail, message] of [
+    [
+      "topology",
+      (watch) => watch.thread.emit("error", new Error("out of memory")),
+      /^out of memory\n/,
+    ],
+    [
+      "topology exit",
+      (watch) => watch.thread.emit("exit", 7),
+      /^ttsc: watch topology worker exited with code 7\n/,
+    ],
+    [
+      "delegated watch",
+      (watch) => watch.delegate.onFailure(new Error("no delegated watch")),
+      /^no delegated watch\n$/,
+    ],
+    [
+      "close",
+      (watch) => {
+        watch.refuseClose(new Error("still running"));
+        watch.signal("SIGINT");
+      },
+      /^ttsc: watch shutdown failed: still running\n$/,
+    ],
+  ] as [string, (watch: ReturnType<typeof open>) => void, RegExp][]) {
+    const watch = open(`failure-${name.replace(" ", "-")}`);
+    await watch.settle();
+    fail(watch);
+    await watch.ended;
+    assert.equal(watch.host.exitCode, 2, name);
+    assert.match(watch.errors.join(""), message, name);
+    assert.deepEqual(watch.closed, ["session"], name);
+    assert.deepEqual(watch.held(), [], name);
+  }
+}
+
+/** 10. */
+async function verifyRequests(): Promise<void> {
+  const file = open("file", ["src/main.ts", "--preserveWatchOutput"]);
+  try {
+    assert.equal(await file.settle(), 1);
+    assert.deepEqual(file.files, [["src/main.ts"]]);
+    assert.ok(!file.output.includes("\x1bc"), "the screen is kept");
+    file.edit("main.ts");
+    assert.equal(await file.settle(), 2);
+    assert.deepEqual([file.files.length, file.builds.length], [2, 0]);
+  } finally {
+    await file.stop();
+  }
+  assert.deepEqual(file.closed, [], "it has no session");
+
+  for (const checkOnly of [true, false]) {
+    const watch = open(`check-${checkOnly}`, [], checkOnly);
+    try {
+      await watch.settle();
+      assert.deepEqual(watch.emits, [checkOnly ? false : undefined]);
+    } finally {
+      await watch.stop();
+    }
+  }
+}
+
+/** Start one watch whose events, builds and process are the test's. */
+function open(name: string, argv: string[] = [], checkOnly = false) {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir(`ttsc-watch-loop-${name}-`),
+  );
+  const source = path.join(root, "src");
+  const at = (file: string) => path.join(source, file);
+  const config = path.join(root, "tsconfig.json");
+  fs.mkdirSync(source);
+  for (const file of ["main.ts", "peer.ts"])
+    fs.writeFileSync(at(file), "export {};\n");
+  fs.writeFileSync(
+    config,
+    JSON.stringify({ compilerOptions: { noEmit: true }, include: ["src"] }),
+  );
+  const members = () =>
+    fs
+      .readdirSync(source)
+      .sort()
+      .map((file) => at(file));
+
+  // The process: its channel to the parent, its streams and its signals.
+  const output: string[] = [];
+  const errors: string[] = [];
+  const sent: Record<string, unknown>[] = [];
+  const replies = new EventEmitter();
+  let end!: () => void;
+  const ended = new Promise<void>((resolve) => (end = resolve));
+  const host = Object.assign(new EventEmitter(), {
+    connected: true,
+    disconnect: (): void => {
+      host.connected = false;
+      end();
+    },
+    env: {},
+    exitCode: undefined as number | undefined,
+    send: (
+      message: Record<string, unknown>,
+      done: (error: null) => void,
+    ): boolean => {
+      sent.push(message);
+      done(null);
+      replies.emit(String(message.id), message);
+      return true;
+    },
+    stderr: { write: (text: string) => errors.push(text) },
+    stdout: {
+      write: (text: string) =>
+        output.push(text.replace(/(rebuilding) at .*/, "$1")),
+    },
+  });
+  const signals = new Map<string, () => void>();
+
+  // The topology, on this thread and over recorded watchers.
+  const recorder = recordWatchers(watchDirectoryThroughFsWatch);
+  const failing = new Set<(error: Error) => void>();
+  let listings = 0;
+  const create = (
+    options: WatchTopologyWorkerProtocol.Options,
+    callbacks: ConstructorParameters<typeof WatchTopology>[1],
+  ) =>
+    new WatchTopology(
+      options,
+      callbacks,
+      (location, recursive, listener) => {
+        const watcher = recorder.openDirectoryWatch(
+          location,
+          recursive,
+          listener,
+        );
+        return {
+          close: () => watcher.close(),
+          on: (_event, handler) => failing.add(handler),
+        };
+      },
+      recorder.openFileWatch,
+      fs.readdirSync,
+      () => {
+        ++listings;
+        return members();
+      },
+      undefined,
+      undefined,
+      async () => {
+        ++listings;
+        return members();
+      },
+      async () => ({ files: members(), places: [] }),
+    );
+  const thread = Object.assign(new EventEmitter(), {
+    postMessage: (opening: WatchTopologyWorkerProtocol.Opening): void => {
+      if ("retire" in opening) setImmediate(() => thread.emit("exit", 0));
+      else openWatchTopology(opening.options, opening.port, create);
+    },
+    terminate: async (): Promise<number> => {
+      setImmediate(() => thread.emit("exit", 1));
+      return 1;
+    },
+  });
+  const shared = new SharedWatchTopologyThread(
+    () => thread as unknown as Worker,
+  );
+
+  // The builds.
+  const builds: ResidentCheckWatchChange[] = [];
+  const emits: unknown[] = [];
+  const files: (readonly string[])[] = [];
+  const closed: string[] = [];
+  let planned: Build | (() => Promise<never>) | undefined;
+  let refusal: Error | undefined;
+  const build = async (
+    change: ResidentCheckWatchChange,
+  ): Promise<TtscBuildResult> => {
+    // A build that finds no plan yet still lets its caller author one.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const plan = planned;
+    planned = undefined;
+    return {
+      diagnostics: [],
+      programFiles: members(),
+      status: 0,
+      stderr: "",
+      stdout: "",
+      ...(await plan?.(change)),
+    };
+  };
+  let delegate!: ConstructorParameters<typeof WorkspaceProjectWatch>[1];
+  const edges: Edges = {
+    hold: (signal, listener) => {
+      signals.set(signal, listener);
+      return () => void signals.delete(signal);
+    },
+    host: host as unknown as Edges["host"],
+    session: () => ({
+      close: async () => {
+        closed.push("session");
+        if (refusal !== undefined) throw refusal;
+      },
+      membership: async () => "unknown",
+      run: async (request, change = {}) => {
+        builds.push(change);
+        emits.push(request.emit);
+        return build(change);
+      },
+    }),
+    topology: (options, callbacks) =>
+      new AsyncWatchTopology(options, callbacks, shared.connect),
+    workspace: (options, callbacks) => {
+      delegate = callbacks;
+      return new WorkspaceProjectWatch(options, callbacks);
+    },
+  };
+  assert.equal(
+    runWatch(
+      parseTtscBuildArgs(["--cwd", root, "--watch", ...argv]),
+      checkOnly,
+      async (request) => {
+        files.push(request.files);
+        const { programFiles, status } = await build({});
+        request.onProgramFiles?.(programFiles!);
+        return status;
+      },
+      edges,
+    ),
+    0,
+  );
+
+  const deliver = (file: string, event: string) =>
+    deliverWatchEvent(recorder.watchers, file, event);
+  let questions = 0;
+  let edits = 0;
+  return {
+    active: () => recorder.watchers.filter(({ active }) => active).length,
+    at,
+    builds,
+    closed,
+    config,
+    delegate,
+    deliver,
+    /** Write other bytes to a source and announce it. */
+    edit: (file: string) => {
+      fs.writeFileSync(at(file), `export const edit = ${++edits};\n`);
+      deliver(at(file), "change");
+    },
+    emits,
+    ended,
+    errors,
+    /** Report an error on the watcher of the sources. */
+    fail: (error: Error) => {
+      for (const handler of [...failing].slice(-1)) handler(error);
+    },
+    files,
+    held: () => [...signals.keys()],
+    host,
+    listings: () => listings,
+    members,
+    /** Author the next build. */
+    next: (plan: Build | (() => Promise<never>)) => (planned = plan),
+    output,
+    refuseClose: (error: Error) => (refusal = error),
+    sent,
+    /** Wait until nothing is left to do; answers the builds so far. */
+    settle: async (): Promise<number> => {
+      const id = `settle-${++questions}`;
+      const reply = new Promise<{ builds: number; type: string }>((resolve) =>
+        replies.once(id, resolve),
+      );
+      host.emit("message", { id, type: "ttsc.watch.settle" });
+      const { builds: count, type } = await reply;
+      assert.equal(type, "ttsc.watch.settled");
+      return count;
+    },
+    signal: (name: string) => signals.get(name)?.(),
+    stop: async () => {
+      signals.get("SIGINT")?.();
+      await ended;
+    },
+    thread,
+  };
+}
