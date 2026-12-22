@@ -110,16 +110,11 @@ func filterInlineDisabledFindingsWithDirectives(file *shimast.SourceFile, findin
 // directive markers and returns a structured summary of the per-line and
 // range-style suppressions found. The rules of the file share `comments`.
 func parseLintInlineDirectives(file *shimast.SourceFile, comments *sharedFileComments) *lintInlineDirectives {
-  // Cheap byte-scan short-circuit: a file with no `-disable` or
-  // `-enable` substring cannot contain any recognized directive
-  // (`eslint-disable`, `lint-disable`, `eslint-enable`, `lint-enable`
-  // all match one of these). Running the full TypeScript scanner over
-  // every file just to find comments accounts for ~15 % of the lint
-  // engine's CPU on directive-free codebases; the substring check
-  // turns that into ~50 ns regardless of file size and avoids allocating
-  // a directives struct or map when absent.
+  // Every marker holds `lint-disable` or `lint-enable`, so a file without them
+  // needs no scan for comments. The shorter `-disable` would also match the
+  // `aria-disabled` of many UI sources.
   text := file.Text()
-  if !strings.Contains(text, "-disable") && !strings.Contains(text, "-enable") {
+  if !strings.Contains(text, "lint-disable") && !strings.Contains(text, "lint-enable") {
     return nil
   }
   var directives *lintInlineDirectives
