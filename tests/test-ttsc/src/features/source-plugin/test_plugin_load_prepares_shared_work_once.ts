@@ -375,8 +375,9 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     assert.equal(GoToolRuns.count(), runs, "no Go command ended the sharing");
     assert.notEqual(cache.prepare(), shared, "a wait inside a build ends it");
 
-    // The whole cache can go while a build waits. The build finishes, and only
-    // a root of ttsc's own gets its marker again (samchon/ttsc#2813).
+    // The whole cache can go before a build takes its lock. The build finishes,
+    // and only a root of ttsc's own gets its marker again (samchon/ttsc#2813,
+    // #2853).
     for (const named of [undefined, file("caller")]) {
       const stored = build(alone, named);
       const top = path.dirname(path.dirname(path.dirname(stored)));

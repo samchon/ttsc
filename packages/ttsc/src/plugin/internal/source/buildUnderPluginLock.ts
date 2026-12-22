@@ -54,6 +54,8 @@ import { waitForPluginBinary } from "./waitForPluginBinary";
  *   of a reclaimed lock.
  * @param props.validateAdoption Throws when a published binary may not be used.
  * @param props.touch Records the use of the entry.
+ * @param props.createEntry Creates the entry again when the cache was removed
+ *   before the lock beside it was taken.
  * @param props.build Builds and publishes, given the folder for Go's output.
  * @param props.onReleaseFailure Receives the build's own error, if any, when
  *   the lock could not be released.
@@ -79,6 +81,7 @@ export function buildUnderPluginLock(props: {
   };
   validateAdoption: () => void;
   touch: () => void;
+  createEntry?: () => void;
   build: (captureDirectory: string) => string;
   onReleaseFailure: (buildFailure: unknown) => void;
   wait?: typeof waitForPluginBinary;
@@ -117,7 +120,7 @@ export function buildUnderPluginLock(props: {
     // Registration must serialize with the public collector even when its
     // scheduling is caller-managed. A failed ownership primitive cannot
     // safely return a pathname that another collector may remove.
-    const held = acquirePluginBuildLock(lockDir);
+    const held = acquirePluginBuildLock(lockDir, undefined, props.createEntry);
     if (held === null) {
       const waited = wait({
         binaryPath,

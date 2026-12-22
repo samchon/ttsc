@@ -41,6 +41,9 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * @param prepare Makes the coordination directory exist. The collector may
  *   remove an unused one right after that, which this call answers with
  *   `null`.
+ * @param recreate Creates the folder of the lock again when it was removed, at
+ *   most three times. Without it that removal is an error. No ownership is
+ *   published before, so asking again takes no lock from anybody.
  * @evidence contracts/common.md#principled-implementation Publishing a complete nonempty candidate by directory rename gives one v3 contender ownership; another nonempty current cannot be replaced by that rename.
  * @evidence contracts/common.md#clear-and-simple-design Acquisition owns complete metadata publication and candidate cleanup; the caller owns building and finally release through the returned lease.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A lost publication race returns null; it never force-removes a holder or substitutes uncoordinated success for failed acquisition.
@@ -53,6 +56,7 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
 export function acquirePluginBuildLock(
   lockDir: string,
   prepare: (protocolDir: string) => void = ensurePluginBuildLockProtocol,
+  recreate?: () => void,
 ): PluginBuildLockLease | null {
   // A legacy holder owns the old path. Never publish v3 ownership into that
   // deletable namespace; wait until the legacy generation is released or
@@ -64,7 +68,21 @@ export function acquirePluginBuildLock(
     PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir);
   SourceNativeRetirement.assertAvailable(protocolDir);
   if (SourceNativeRetirement.isProtected(protocolDir)) return null;
-  prepare(protocolDir);
+  for (let removals = 0; ; ++removals) {
+    try {
+      prepare(protocolDir);
+      break;
+    } catch (error) {
+      // `ttsc clean` can remove the whole cache at any time (#2853).
+      if (
+        recreate === undefined ||
+        removals === 3 ||
+        !PluginBuildLockProtocol.isMissingPathError(error)
+      )
+        throw error;
+      recreate();
+    }
+  }
   // Close the initialization window as far as the legacy protocol permits. A
   // legacy holder that appeared while v3 was initialized still blocks this
   // acquisition. (A legacy executable cannot provide a true cross-path CAS.)

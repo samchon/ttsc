@@ -554,11 +554,9 @@ function buildSourcePluginAttempt(
         // once is admitted by the check just made (#2776).
         cache.forget();
         settled = new Map();
-        const waited = (opts.wait ?? waitForPluginBinary)(request);
-        // The next lock is taken below the root, which may be gone.
-        createEntry();
-        return waited;
+        return (opts.wait ?? waitForPluginBinary)(request);
       },
+      createEntry,
       onReleaseFailure: (failure) => {
         if (failure instanceof PluginBuildEnvironmentChangedError)
           failure.retryable = false;
