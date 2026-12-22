@@ -13,7 +13,7 @@ import { answerCommands } from "./answerCommands";
  * reads the project from disk, checks two kinds of error, writes one output per
  * source and prints what `tsc` prints for the same arguments. Every output
  * names everything its compile read: options, module format, and the content of
- * each import. So any stale output differs from a fresh one.
+ * each import of a value. So any stale output differs from a fresh one.
  *
  * This is the one place of the unit suite that states the compiler's report:
  * diagnostics, `TSFILE:` rows, the file list, the resolution trace, the shown
@@ -193,15 +193,16 @@ export class AuthoredCompiler {
       };
       const read: string[] = [];
       for (const match of text.matchAll(
-        /import \{ (\w+) \} from "([^"]+)";/g,
+        /import (type )?\{ (\w+) \} from "([^"]+)";/g,
       )) {
-        if (match[2]!.startsWith("node:") || options.noResolve === true)
-          continue;
-        const [, name, specifier] = match as unknown as [
+        const [, erased, name, specifier] = match as unknown as [
           string,
+          string | undefined,
           string,
           string,
         ];
+        if (specifier.startsWith("node:") || options.noResolve === true)
+          continue;
         const target = AuthoredCompiler.resolve(file, specifier, trace);
         if (target === undefined) {
           report(
@@ -212,8 +213,10 @@ export class AuthoredCompiler {
         }
         pending.push(target);
         const imported = fs.readFileSync(target, "utf8");
-        read.push(`${specifier} ${AuthoredCompiler.digest(imported)}`);
-        if (!new RegExp(`\\bconst ${name}\\b`).test(imported))
+        // A type is checked and leaves nothing in the output.
+        if (erased === undefined)
+          read.push(`${specifier} ${AuthoredCompiler.digest(imported)}`);
+        if (!new RegExp(`\\b(?:const|type) ${name}\\b`).test(imported))
           report(
             match.index + match[0].indexOf(name),
             `TS2305: Module '"${specifier}"' has no exported member '${name}'.`,
@@ -514,8 +517,8 @@ export namespace AuthoredCompiler {
   /**
    * The code of a source under the options of its compile.
    *
-   * The sources of the unit suite use one import and one export form, so this
-   * is all the lowering they need. `COMPILED_UNDER` becomes the target and the
+   * The sources of the unit suite use one import form for values, one for types
+   * and one export form, so this is all the lowering they need. `COMPILED_UNDER` becomes the target and the
    * strictness, by which a running program names the project that compiled it.
    */
   export function lower(
@@ -524,6 +527,7 @@ export namespace AuthoredCompiler {
     options: Record<string, unknown>,
   ): string {
     const code = text
+      .replace(/import type \{ [^}]+ \} from "[^"]+";\n?/g, "")
       .replace(/: (?:number|string)\b/g, "")
       .replace(
         /\bCOMPILED_UNDER\b/g,
