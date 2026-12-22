@@ -4,7 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
+import { HostInputMetadataSignatures } from "../../../../../packages/ttsc/src/plugin/internal/load/HostInputMetadataSignatures";
 import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
+import { readProjectHostInputSnapshot } from "../../../../../packages/ttsc/src/plugin/internal/load/readProjectHostInputSnapshot";
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
@@ -23,13 +25,14 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *    fingerprint or did not hold still, and that two of three plugins agree
  *    on.
  * 3. Give a plugin a config file, and let discovery read the project manifest.
- * 4. Edit the config during the load, and make one manifest candidate a link to
- *    nowhere.
+ * 4. Edit the config during the load. Edit it, add a nearer manifest and move the
+ *    folder behind a link between the two observations of the selection, and
+ *    edit it at every one. Make one manifest candidate a link to nowhere.
  * 5. Break Go's settings file, and refuse the handoffs of the load.
  *
  * @evidence contracts/testing.md#behavioral-verification The loader runs whole with a real project, record store and binary cache; the case reads only its result, its handoffs and its errors.
  * @evidence contracts/testing.md#independent-expectations Digests are computed here from authored bytes, and which input keeps a proof is a literal per row.
- * @evidence contracts/testing.md#distinguishing-cases Each malformed member beside its valid form, an agreeing against a contradicting claim, a file that stood still against one that moved, a named against an unnamed manifest, and a handoff that failed against a build that failed.
+ * @evidence contracts/testing.md#distinguishing-cases Each malformed member beside its valid form, an agreeing against a contradicting claim, a file that stood still against one that moved during the load, once during the selection and at every observation of it, a named against an unnamed manifest, and a handoff that failed against a build that failed.
  * @evidence contracts/testing.md#execution-ownership A unit over one private project; Go and the descriptor runtime are answered here, so no process starts.
  */
 export function test_plugin_load_reports_only_inputs_it_proved(): void {
@@ -38,6 +41,7 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
       "tsconfig.json": '{"files":[]}',
       "package.json": '{"name":"consumer"}',
       "config/note.txt": "",
+      "held/package.json": "{}",
       "lib/go.mod": "module example.com/lib\n",
       "lib/lib.go": "package lib\n",
       "nested/tsconfig.json": '{"files":[]}',
@@ -331,6 +335,62 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
   const absent = load({}, nested);
   assert.equal(absent.hostInputHashes[nearer], null);
   assert.equal(absent.hostInputHashes[manifest], digest(manifest));
+
+  // Nor does the end of a load show what moved while the project was selected.
+  const select = (
+    move: (observation: number) => void,
+    pluginConfigDir?: string,
+  ) => {
+    let observations = 0;
+    const selected = readProjectHostInputSnapshot(
+      { file: nested.tsconfig, includePluginDiscovery: true, pluginConfigDir },
+      (files) => {
+        const seen = HostInputMetadataSignatures.observeAll(files);
+        move(++observations);
+        return seen;
+      },
+    );
+    return { ...selected, observations };
+  };
+  const once = (move: () => void) => (observation: number) => {
+    if (observation === 1) move();
+  };
+  const edit = () => fs.appendFileSync(nested.tsconfig, "\n");
+  assert.equal(select(() => undefined).observations, 2);
+  const edited = select(once(edit));
+  assert.equal(edited.observations, 4);
+  assert.equal(
+    edited.hostInputHashes[nested.tsconfig],
+    digest(nested.tsconfig),
+  );
+  const arrived = select(once(() => fs.writeFileSync(nearer, "{}")));
+  assert.equal(arrived.hostInputHashes[nearer], digest(nearer));
+  assert.equal(arrived.hostInputs.includes(manifest), false);
+  fs.rmSync(nearer);
+  const way = file("way");
+  fs.symlinkSync(file("held"), way, junction);
+  const renamed = select(
+    once(() => {
+      fs.renameSync(file("held"), file("elsewhere"));
+      if (process.platform === "win32") fs.rmdirSync(way);
+      else fs.unlinkSync(way);
+      fs.symlinkSync(file("elsewhere"), way, junction);
+    }),
+    way,
+  );
+  assert.equal(
+    renamed.hostInputRealpaths[path.join(way, "package.json")],
+    file("elsewhere/package.json"),
+  );
+  const restless = select(edit);
+  assert.equal(restless.observations, 6);
+  assert.equal(restless.project.path, nested.tsconfig);
+  assert.ok(restless.hostInputs.includes(nested.tsconfig));
+  assert.deepEqual(
+    [restless.hostInputHashes, restless.hostInputRealpaths],
+    [{}, {}],
+  );
+
   fs.symlinkSync(file("nowhere"), nearer, junction);
   const broken = load({}, nested);
   assert.deepEqual(

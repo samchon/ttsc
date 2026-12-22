@@ -5,12 +5,10 @@ import path from "node:path";
 import { WatchInputPublication } from "../../../compiler/internal/build/WatchInputPublication";
 import { packagedLauncherPath } from "../../../compiler/internal/packagedLauncherPath";
 import { projectConsumerRoots } from "../../../compiler/internal/project/projectConsumerRoots";
-import { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
-import { ParsedTexts } from "../../../internal/ParsedTexts";
 import { TtsxNodeOptions } from "../../../internal/TtsxNodeOptions";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { javascriptRuntimeCapabilities } from "../../../internal/javascriptRuntimeCapabilities";
@@ -44,7 +42,6 @@ import { resolvePluginGoModule } from "../source/resolvePluginGoModule";
 import { selectedRecordIdentityTempParent } from "../source/selectedRecordIdentityTempParent";
 import { ttscBuildLabel } from "../source/ttscBuildLabel";
 import { COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE } from "./COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE";
-import { DiscoveryManifestProjection } from "./DiscoveryManifestProjection";
 import { HostInputMetadataSignatures } from "./HostInputMetadataSignatures";
 import { HostInputObservationPhase } from "./HostInputObservationPhase";
 import { PLUGIN_DESCRIPTOR_SHIM_SOURCE } from "./PLUGIN_DESCRIPTOR_SHIM_SOURCE";
@@ -53,7 +50,6 @@ import { PluginDescriptorEvaluationCache } from "./PluginDescriptorEvaluationCac
 import { PluginPackageResolution } from "./PluginPackageResolution";
 import { ProjectPluginEntries } from "./ProjectPluginEntries";
 import { allocateEvaluationDirectory } from "./allocateEvaluationDirectory";
-import { collectProjectHostInputs } from "./collectProjectHostInputs";
 import { composeNativeHosts } from "./composeNativeHosts";
 import { composePluginSources } from "./composePluginSources";
 import { createResolutionInputRecorder } from "./createResolutionInputRecorder";
@@ -61,6 +57,7 @@ import { declaresHostInputReads } from "./declaresHostInputReads";
 import { descriptorRecordEnvironment } from "./descriptorRecordEnvironment";
 import { hashHostInputPaths } from "./hashHostInputPaths";
 import { pluginLabel } from "./pluginLabel";
+import { readProjectHostInputSnapshot } from "./readProjectHostInputSnapshot";
 import { realpathHostInputPaths } from "./realpathHostInputPaths";
 import { rejectJsTransformFunctions } from "./rejectJsTransformFunctions";
 import { requirePluginSource } from "./requirePluginSource";
@@ -405,7 +402,7 @@ export namespace loadProjectPlugins {
   function* stepsForProject(
     options: Parameters<typeof loadProjectPlugins>[0],
     callerEnv: NodeJS.ProcessEnv,
-    projectSnapshot: ProjectHostInputSnapshot,
+    projectSnapshot: ReturnType<typeof readProjectHostInputSnapshot>,
     additionalProjectRoots: readonly string[],
     onWorkspaceFailure: Parameters<
       typeof buildSourcePlugin
@@ -1414,16 +1411,6 @@ interface EntryLookup {
   request: string;
 }
 
-type ProjectHostInputSnapshot = {
-  discovery?: ProjectPluginEntries.DiscoveryReadings;
-  /** Discovery projections of the manifests discovery alone read. */
-  discoveryManifestProjections: Record<string, string>;
-  hostInputHashes: Record<string, string | null>;
-  hostInputRealpaths: Record<string, string | null>;
-  hostInputs: string[];
-  project: ITtscParsedProjectConfig;
-};
-
 /**
  * Collect exact JavaScript-host files that universally influence the loaded
  * transform. Program files belong to the native reference graph; this list is
@@ -1564,147 +1551,6 @@ function collectHostInputSnapshot(
     hostInputRealpaths,
     hostInputs,
   };
-}
-
-/**
- * Read one project configuration while its complete discovery surface remains
- * unchanged. The first selection names the input set, and a second one inside
- * equal metadata and physical paths of that set proves it. Both, the hashes and
- * discovery take one reading of each file, so what the load decides is what it
- * records, and the disk is asked again only when the load ends and the hashes
- * are revalidated (samchon/ttsc#2482). A repeatedly changing project is still
- * returned so compilation can make progress, but without any cache proof for
- * the ambiguous snapshot.
- */
-function readProjectHostInputSnapshot(options: {
-  cwd?: string;
-  file?: string;
-  includePluginDiscovery: boolean;
-  pluginConfigDir?: string;
-  projectRoot?: string;
-  tsconfig?: string;
-}): ProjectHostInputSnapshot {
-  const { includePluginDiscovery, pluginConfigDir, ...projectOptions } =
-    options;
-  const observedInputs = new Set<string>();
-  for (let attempt = 1; ; attempt++) {
-    const texts = new ParsedTexts();
-    const select = (
-      discovered?: Parameters<typeof collectProjectHostInputs>[3],
-    ) => {
-      const project = readProjectConfig(projectOptions, undefined, texts);
-      const hostInputs = collectProjectHostInputs(
-        project,
-        includePluginDiscovery,
-        pluginConfigDir,
-        discovered,
-        texts,
-      );
-      for (const input of hostInputs) observedInputs.add(input);
-      return { hostInputs, project };
-    };
-    const first = select();
-    const signatures = HostInputMetadataSignatures.observeAll(first.hostInputs);
-    const phase = HostInputObservationPhase.create({
-      readFile: (file, noFollow) => texts.bytes(String(file), noFollow),
-    });
-    const hostInputHashes = hashHostInputPaths(first.hostInputs, phase);
-    const hostInputRealpaths = realpathHostInputPaths(first.hostInputs, phase);
-    const discovered = includePluginDiscovery
-      ? {
-          dependencyManifests: new Map<string, string | undefined>(),
-          projectManifestInput: undefined as string | undefined,
-          texts,
-        }
-      : undefined;
-    const { hostInputs, project } = select(discovered);
-    const settled = HostInputMetadataSignatures.observeAll(hostInputs);
-    if (
-      signatures !== undefined &&
-      settled !== undefined &&
-      equalHostInputLists(first.hostInputs, hostInputs) &&
-      equalHostInputHashes(signatures, settled) &&
-      equalHostInputHashes(
-        hostInputRealpaths,
-        realpathHostInputPaths(hostInputs, HostInputObservationPhase.create()),
-      )
-    )
-      return {
-        discovery: discovered,
-        discoveryManifestProjections: discoveryManifestProjection(
-          discovered?.projectManifestInput,
-          texts,
-          project,
-        ),
-        hostInputHashes,
-        hostInputRealpaths,
-        hostInputs,
-        project,
-      };
-    if (attempt === 3)
-      return {
-        discoveryManifestProjections: {},
-        hostInputHashes: {},
-        hostInputRealpaths: {},
-        hostInputs: [...observedInputs].sort(),
-        project,
-      };
-  }
-}
-
-/**
- * The discovery projection of the project manifest discovery read, keyed by its
- * input spelling, taken from the bytes whose hash the snapshot records
- * (`DiscoveryManifestProjection`). None when discovery read no manifest, or
- * when the project configuration also reads the manifest, whose reader is not
- * bounded by the discovery member set. The package lookup of an `extends` reads
- * only `name` and `exports` of the scope around the config, and discovery's set
- * holds both.
- */
-function discoveryManifestProjection(
-  manifest: string | undefined,
-  texts: ParsedTexts,
-  project: ITtscParsedProjectConfig,
-): Record<string, string> {
-  if (manifest === undefined) return {};
-  const bytes = texts.bytes(manifest);
-  if (
-    bytes === undefined ||
-    (project.configPackageInputs?.get(manifest) !== "scope" &&
-      [...project.configPaths, ...(project.configInputs ?? [])].some(
-        (file) => path.resolve(file) === manifest,
-      ))
-  )
-    return {};
-  const projection = DiscoveryManifestProjection.of(bytes);
-  return projection === undefined ? {} : { [manifest]: projection };
-}
-
-function equalHostInputLists(
-  first: readonly string[],
-  second: readonly string[],
-): boolean {
-  return (
-    first.length === second.length &&
-    first.every(
-      (file, index) => path.resolve(file) === path.resolve(second[index]!),
-    )
-  );
-}
-
-function equalHostInputHashes(
-  first: Readonly<Record<string, string | null>>,
-  second: Readonly<Record<string, string | null>>,
-): boolean {
-  const files = Object.keys(first);
-  return (
-    files.length === Object.keys(second).length &&
-    files.every(
-      (file) =>
-        Object.prototype.hasOwnProperty.call(second, file) &&
-        first[file] === second[file],
-    )
-  );
 }
 
 /** Retain proof only for inputs whose initial and final observations agree. */
