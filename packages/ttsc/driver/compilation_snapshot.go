@@ -12,6 +12,7 @@ import (
   "time"
   "unicode/utf8"
 
+  "github.com/microsoft/typescript-go/shim/bundled"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
 )
@@ -22,8 +23,8 @@ import (
 // read-once compiler view, not an atomic snapshot of the whole physical volume.
 // Writes remain with the underlying filesystem and cannot replace captured reads.
 // The invocation owns the uncapped captured text and removes its document after
-// all stages finish. The mutex serializes native compiler readers within a stage;
-// the owning JS coordinator runs stages sequentially, never concurrent writers.
+// all stages finish. The mutex guards the answers, not the disk requests behind
+// them; the owning JS coordinator runs stages sequentially, never concurrent writers.
 type compilationSnapshotFS struct {
   vfs.FS
   caseSensitivity shimtspath.CaseSensitivity
@@ -273,13 +274,42 @@ func (s *compilationSnapshotFS) realpath(path shimtspath.RootedPath) shimtspath.
   return value
 }
 
-func (s *compilationSnapshotFS) Realpath(path shimtspath.RootedPath) shimtspath.RootedPath {
+// snapshotAnswer returns the answer held about path, or records what ask finds.
+// The disk is asked outside the lock, so lookups do not wait for each other,
+// and the first recorded answer wins. A bundled library is part of every native
+// binary, so its answers do not enter the document (samchon/ttsc#2783).
+func snapshotAnswer[T any](s *compilationSnapshotFS, path string, held func(*compilationSnapshotData) map[string]T, ask func() T) T {
+  if bundled.IsBundled(path) {
+    return ask()
+  }
+  key := s.key(path)
+  s.mu.Lock()
+  value, found := held(&s.data)[key]
+  s.mu.Unlock()
+  if found {
+    return value
+  }
+  value = ask()
   s.mu.Lock()
   defer s.mu.Unlock()
-  return s.realpath(path)
+  answers := held(&s.data)
+  if first, found := answers[key]; found {
+    return first
+  }
+  answers[key] = value
+  s.dirty = true
+  return value
+}
+
+func (s *compilationSnapshotFS) Realpath(path shimtspath.RootedPath) shimtspath.RootedPath {
+  realpaths := func(data *compilationSnapshotData) map[string]string { return data.Realpaths }
+  return shimtspath.RootedPath(snapshotAnswer(s, string(path), realpaths, func() string { return string(s.FS.Realpath(path)) }))
 }
 
 func (s *compilationSnapshotFS) ReadFile(path shimtspath.RootedFilePath) (string, bool) {
+  if bundled.IsBundled(string(path)) {
+    return s.FS.ReadFile(path)
+  }
   s.mu.Lock()
   key := s.key(string(path))
   if value, ok := s.data.Reads[key]; ok {
@@ -327,53 +357,37 @@ func (s *compilationSnapshotFS) ReadFile(path shimtspath.RootedFilePath) (string
 }
 
 func (s *compilationSnapshotFS) FileExists(path shimtspath.RootedFilePath) bool {
-  s.mu.Lock()
-  defer s.mu.Unlock()
-  key := s.key(string(path))
-  if value, ok := s.data.Files[key]; ok {
-    return value
-  }
-  value := s.FS.FileExists(path)
-  s.data.Files[key] = value
-  s.dirty = true
-  if value {
-    s.realpath(shimtspath.RootedPath(path))
-  }
-  return value
+  files := func(data *compilationSnapshotData) map[string]bool { return data.Files }
+  return snapshotAnswer(s, string(path), files, func() bool {
+    exists := s.FS.FileExists(path)
+    if exists {
+      s.Realpath(shimtspath.RootedPath(path))
+    }
+    return exists
+  })
 }
 
 func (s *compilationSnapshotFS) DirectoryExists(path shimtspath.RootedDirectoryPath) bool {
-  s.mu.Lock()
-  defer s.mu.Unlock()
-  key := s.key(string(path))
-  if value, ok := s.data.Directories[key]; ok {
-    return value
-  }
-  value := s.FS.DirectoryExists(path)
-  s.data.Directories[key] = value
-  s.dirty = true
-  if value {
-    s.realpath(shimtspath.RootedPath(path))
-  }
-  return value
+  directories := func(data *compilationSnapshotData) map[string]bool { return data.Directories }
+  return snapshotAnswer(s, string(path), directories, func() bool {
+    exists := s.FS.DirectoryExists(path)
+    if exists {
+      s.Realpath(shimtspath.RootedPath(path))
+    }
+    return exists
+  })
 }
 
 func (s *compilationSnapshotFS) Stat(path shimtspath.RootedPath) vfs.FileInfo {
-  s.mu.Lock()
-  defer s.mu.Unlock()
-  key := s.key(string(path))
-  value, found := s.data.Stats[key]
-  if !found {
+  stats := func(data *compilationSnapshotData) map[string]*compilationSnapshotInfo { return data.Stats }
+  value := snapshotAnswer(s, string(path), stats, func() *compilationSnapshotInfo {
     info := s.FS.Stat(path)
-    if info != nil {
-      value = &compilationSnapshotInfo{Filename: info.Name(), Length: info.Size(), Bits: info.Mode(), Modified: info.ModTime()}
+    if info == nil {
+      return nil
     }
-    s.data.Stats[key] = value
-    s.dirty = true
-    if info != nil {
-      s.realpath(path)
-    }
-  }
+    s.Realpath(path)
+    return &compilationSnapshotInfo{Filename: info.Name(), Length: info.Size(), Bits: info.Mode(), Modified: info.ModTime()}
+  })
   if value == nil {
     return nil
   }
@@ -381,17 +395,13 @@ func (s *compilationSnapshotFS) Stat(path shimtspath.RootedPath) vfs.FileInfo {
 }
 
 func (s *compilationSnapshotFS) GetAccessibleEntries(path shimtspath.RootedDirectoryPath) vfs.Entries {
-  s.mu.Lock()
-  defer s.mu.Unlock()
-  key := s.key(string(path))
-  value, ok := s.data.Entries[key]
-  if !ok {
-    value = s.FS.GetAccessibleEntries(path)
-    value.Files = append([]string{}, value.Files...)
-    value.Directories = append([]string{}, value.Directories...)
-    s.data.Entries[key] = value
-    s.dirty = true
-  }
+  held := func(data *compilationSnapshotData) map[string]vfs.Entries { return data.Entries }
+  value := snapshotAnswer(s, string(path), held, func() vfs.Entries {
+    entries := s.FS.GetAccessibleEntries(path)
+    entries.Files = append([]string{}, entries.Files...)
+    entries.Directories = append([]string{}, entries.Directories...)
+    return entries
+  })
   // The compiler owns its returned slices and may sort them in place.
   value.Files = append([]string{}, value.Files...)
   value.Directories = append([]string{}, value.Directories...)
