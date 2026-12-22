@@ -94,7 +94,8 @@ type ResidentCompilationResult struct {
   Status int
   // Output is what tsc prints to its standard output.
   Output string
-  // ProgramFiles names the Program's files in its own order.
+  // ProgramFiles names the files of a loaded Program in its own order. An
+  // update in place keeps them and leaves this empty.
   ProgramFiles []string
   // Loaded says that a Program was built instead of updated in place.
   Loaded bool
@@ -238,10 +239,13 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   })
   c.recorded = c.buildInfo()
 
-  files := program.GetSourceFiles()
-  names := make([]string, len(files))
-  for index, file := range files {
-    names[index] = file.FileName().AsString()
+  var names []string
+  if loaded {
+    files := program.GetSourceFiles()
+    names = make([]string, len(files))
+    for index, file := range files {
+      names[index] = file.FileName().AsString()
+    }
   }
   return ResidentCompilationResult{
     Status:       int(result.Status),

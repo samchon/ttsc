@@ -24,7 +24,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Emit and check without a plugin: one host, started with the compiler's own
  *    arguments, hears every edit. Its errors, files and emitted files are
- *    reported as the compiler's, and a delegated change asks nothing.
+ *    reported as the compiler's, and a delegated change asks nothing. The list
+ *    of a load stands for the updates after it (samchon/ttsc#2766).
  * 2. Emit behind a check plugin: the host also hears the edits of a cycle whose
  *    check failed.
  * 3. Emit a workspace project without transforms: the host answers until a source
@@ -34,7 +35,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 5. Let the host decline, or end before its first answer: the compiler runs in
  *    that cycle and the next ones, until a reload. A host that ends later is
  *    replaced in the next cycle, and the compiler's own state is dropped once a
- *    host writes.
+ *    host was asked, whatever it answers (samchon/ttsc#2765).
  * 6. Select a compiler without a package or a declared commit, or list emitted
  *    files: no host starts.
  * 7. Install another compiler during the watch (samchon/ttsc#2729): the next edit
@@ -137,6 +138,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     const starts: ResidentCheckProcessOptions[] = [];
     let program: readonly string[] = [index, other];
     let state: string | undefined;
+    let resumed = false;
     let status = 0;
     const text = (request: ResidentCheckRequest): string =>
       JSON.stringify(request, (_key, value: unknown) =>
@@ -211,6 +213,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
         const position = args.indexOf("--tsBuildInfoFile");
         if (position !== -1) {
           state = args[position + 1]!;
+          resumed = fs.existsSync(state);
           fs.writeFileSync(state, "{}");
         }
         return {
@@ -252,6 +255,8 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       index,
       log,
       other,
+      /** Whether the last compiler run found a state of an earlier one. */
+      resumed: () => resumed,
       run,
       setProgram: (files: readonly string[]) => (program = files),
       setStatus: (next: number) => (status = next),
@@ -331,6 +336,25 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
         edited,
       ]);
       assert.deepEqual(await plain.steps({ delegated: true }, { emit }), []);
+
+      // The host names its files only after a load, and an update keeps them.
+      const telemetry = (reused: boolean) => ({
+        pid: 1,
+        programLoads: 1,
+        programUpdates: 0,
+        reused,
+      });
+      for (const [reply, files] of [
+        [{ programFiles: undefined }, [index, other]],
+        [{ programFiles: [index], telemetry: telemetry(false) }, [index]],
+        [{ programFiles: undefined }, [index]],
+        [{ programFiles: undefined, telemetry: telemetry(false) }, undefined],
+        [{ programFiles: undefined }, undefined],
+      ] satisfies [Reply, string[] | undefined][]) {
+        plain.answer("tsc", reply);
+        const kept = await plain.run({ changed: [index] }, { emit });
+        assert.deepEqual(kept.programFiles, files);
+      }
     } finally {
       await plain.close();
     }
@@ -461,6 +485,15 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
         name,
       );
       assert.deepEqual(await refused.steps(change), [edited], name);
+
+      // A host may decline after it wrote some outputs (samchon/ttsc#2765).
+      refused.answer("tsc", new Error("pipe closed"), { declined: true });
+      await refused.steps(change);
+      assert.ok(fs.existsSync(refused.state()!), name);
+      assert.deepEqual(await refused.steps(change), turned, name);
+      assert.equal(refused.resumed(), false, name);
+      assert.deepEqual(await refused.steps(change), ["compile"], name);
+      assert.equal(refused.resumed(), true, name);
     } finally {
       await refused.close();
     }

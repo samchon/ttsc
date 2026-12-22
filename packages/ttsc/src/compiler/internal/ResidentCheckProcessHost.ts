@@ -451,8 +451,9 @@ function parseResidentCheckResult(
   }
   // Optional: the resident Program's files, as absolute native paths or the
   // compiler's bundled default-library names. The session maps the latter to
-  // the selected compiler's own files; a host that omits the list, or sends
-  // anything else, leaves membership to the topology's listing.
+  // the selected compiler's own files. Without a list, or with anything else,
+  // the topology lists the project itself, unless the session still holds the
+  // compiler host's list.
   const programFiles =
     Array.isArray(value.programFiles) &&
     value.programFiles.length !== 0 &&

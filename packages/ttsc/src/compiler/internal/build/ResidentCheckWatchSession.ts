@@ -106,6 +106,9 @@ export class ResidentCheckWatchSession {
   /** False once a compiler host declined, or ended before its first answer. */
   private compilerHostServes = true;
 
+  /** The files of the Program the compiler host holds, as it last named them. */
+  private compilerHostFiles: ResidentCheckResult["programFiles"];
+
   /** What decided the selected execution's compiler. */
   private compilerInputs = new CompilerInputs();
 
@@ -1242,7 +1245,11 @@ export class ResidentCheckWatchSession {
         this.edges?.resident?.(options) ?? new ResidentCheckProcess(options);
       this.processes.set(key, host);
       this.compilerHostKey = key;
+      this.compilerHostFiles = undefined;
     }
+    // Whatever it answers, it may have written some outputs, which no other
+    // state knows.
+    this.buildInfo.discard("emit.tsbuildinfo");
     let reply: ResidentCheckResult;
     try {
       reply = await host.request(
@@ -1263,8 +1270,6 @@ export class ResidentCheckWatchSession {
       await this.replaceFailedHost(key, host, generation);
       this.compilerHostKey = undefined;
       this.compilerHostServes = !first;
-      // It may have written some outputs, which no other state knows.
-      this.buildInfo.discard("emit.tsbuildinfo");
       return undefined;
     }
     this.assertOpen(generation);
@@ -1282,8 +1287,14 @@ export class ResidentCheckWatchSession {
       this.retireCompilerHost();
       return undefined;
     }
-    this.buildInfo.discard("emit.tsbuildinfo");
-    return reply;
+    // An update in place keeps the Program's files, so the host names them only
+    // when it loaded one.
+    this.compilerHostFiles =
+      reply.programFiles ??
+      (reply.telemetry.reused ? this.compilerHostFiles : undefined);
+    return this.compilerHostFiles === undefined
+      ? reply
+      : { ...reply, programFiles: this.compilerHostFiles };
   }
 
   /** End the compiler host, whose state no longer describes the outputs. */

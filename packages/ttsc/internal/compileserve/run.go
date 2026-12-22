@@ -39,14 +39,16 @@ type telemetry struct {
 // response has the shape every resident host answers with, so that the launcher
 // drives them through one transport.
 type response struct {
-  // Declined says that nothing was compiled or written, and that the launcher
-  // has to start the compiler for this cycle.
-  Declined     bool      `json:"declined,omitempty"`
-  Status       int       `json:"status"`
-  Stdout       string    `json:"stdout"`
-  Stderr       string    `json:"stderr"`
-  Telemetry    telemetry `json:"telemetry"`
-  ProgramFiles []string  `json:"programFiles,omitempty"`
+  // Declined says that the launcher has to start the compiler for this cycle. A
+  // compile that panicked may have written some outputs before.
+  Declined  bool      `json:"declined,omitempty"`
+  Status    int       `json:"status"`
+  Stdout    string    `json:"stdout"`
+  Stderr    string    `json:"stderr"`
+  Telemetry telemetry `json:"telemetry"`
+  // ProgramFiles names the files of a Program that was loaded. An update keeps
+  // them, so its answer has none.
+  ProgramFiles []string `json:"programFiles,omitempty"`
 }
 
 // state holds the compilation and counts how it was served.

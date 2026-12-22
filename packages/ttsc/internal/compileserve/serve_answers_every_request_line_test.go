@@ -21,6 +21,7 @@ import (
 //
 //  1. Send a build, an edit, a line that is no request and a build: the edit
 //     updates the Program, and the build after the bad line loads it again.
+//     Only a load names the Program's files.
 //  2. Send a request to a host of another compiler and to one that panics: both
 //     decline, and only the panic is told on the error stream.
 //  3. Break the output and the input: the host ends with status two.
@@ -73,7 +74,7 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
   if len(first) != 2 || first[0].Declined || first[0].Status != 0 || first[0].Telemetry.Reused || len(first[0].ProgramFiles) != 1 {
     t.Fatalf("the first build: %+v", first)
   }
-  if !first[1].Telemetry.Reused || first[1].Telemetry.ParsedFiles != 0 {
+  if !first[1].Telemetry.Reused || first[1].Telemetry.ParsedFiles != 0 || first[1].ProgramFiles != nil {
     t.Fatalf("nothing changed: %+v", first[1])
   }
   write("main.ts", library+"var main = 2;\n")
@@ -85,13 +86,13 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
   if len(next) != 3 {
     t.Fatalf("answers: %+v", next)
   }
-  if !next[0].Telemetry.Reused || next[0].Telemetry.ParsedFiles != 1 || next[0].Telemetry.ProgramLoads != 1 || next[0].Telemetry.ProgramUpdates != 2 {
+  if !next[0].Telemetry.Reused || next[0].Telemetry.ParsedFiles != 1 || next[0].Telemetry.ProgramLoads != 1 || next[0].Telemetry.ProgramUpdates != 2 || next[0].ProgramFiles != nil {
     t.Errorf("the edit: %+v", next[0])
   }
   if !next[1].Declined || !strings.Contains(told, "invalid request") {
     t.Errorf("the bad line: %+v %q", next[1], told)
   }
-  if next[2].Declined || next[2].Telemetry.Reused || next[2].Telemetry.ProgramLoads != 2 {
+  if next[2].Declined || next[2].Telemetry.Reused || next[2].Telemetry.ProgramLoads != 2 || len(next[2].ProgramFiles) != 1 {
     t.Errorf("after the bad line: %+v", next[2])
   }
   if text, err := os.ReadFile(filepath.Join(root, "dist", "main.js")); err != nil || !strings.Contains(string(text), "main = 2") {

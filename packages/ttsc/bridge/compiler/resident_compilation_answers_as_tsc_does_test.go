@@ -85,8 +85,9 @@ var residentSources = map[string][]string{
 //     syntax error, an import, a new and a deleted file, a declaration that
 //     cannot be written, an option, a wrong option, nothing.
 //  2. Before each compile copy the disk and run upstream's own command on the
-//     copy. Require one status, one output, one file list and equal files, but
-//     for what ResidentCompilation says its build information has otherwise.
+//     copy. Require one status, one output and equal files, but for what
+//     ResidentCompilation says its build information has otherwise. The files
+//     the last load named are those tsc lists.
 //  3. For the steps in place require how many files were parsed and checked.
 //  4. Take further steps at random over the same files.
 //  5. Repeat under each kind of build: emitting, checking only, incremental with
@@ -506,6 +507,8 @@ type residentProject struct {
   disk    *residentDisk
   options ResidentCompilationOptions
   host    *ResidentCompilation
+  // members are the Program's files as the last load named them.
+  members []string
   // forgotten names a file the compared tsc process does not find.
   forgotten string
 }
@@ -606,8 +609,13 @@ func (p *residentProject) compile(name string, change ResidentChange) ResidentCo
       listed = append(listed, strings.TrimSpace(line))
     }
   }
-  if !slices.Equal(result.ProgramFiles, listed) {
-    p.t.Errorf("%s: Program files %v, tsc lists %v", name, result.ProgramFiles, listed)
+  if result.Loaded {
+    p.members = result.ProgramFiles
+  } else if result.ProgramFiles != nil {
+    p.t.Errorf("%s: an update named the files again: %v", name, result.ProgramFiles)
+  }
+  if !slices.Equal(p.members, listed) {
+    p.t.Errorf("%s: Program files %v, tsc lists %v", name, p.members, listed)
   }
   for _, file := range slices.Sorted(maps.Keys(disk.files)) {
     want := disk.files[file].text
