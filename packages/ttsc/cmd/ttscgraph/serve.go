@@ -230,16 +230,17 @@ type graphSession struct {
   roots                   []graph.RootFile
   initialized             bool
   disk                    *diskWitness
+  ignored                 ignoredMembership
   graphStore              *serveGraphStore
   requestProtocol         int
   requestProtocolSelected bool
 
   // pending remembers work the next request owes regardless of what the build
   // universe says: a generation whose state was captured but whose selected
-  // projection failed, or an artifact set adopted after the graph carrying the
-  // previous one was built. Until it is discharged, an otherwise unchanged
-  // request retries the recorded invalidation instead of falsely confirming the
-  // older client graph.
+  // projection failed, or an artifact set or ignore membership replaced after
+  // the graph carrying the previous one was built. Until it is discharged, an
+  // otherwise unchanged request retries the recorded invalidation instead of
+  // falsely confirming the older client graph.
   pending *graphChange
 }
 
@@ -352,11 +353,12 @@ func (s *graphSession) Close() error {
 }
 
 func (s *graphSession) Snapshot() (*graph.Dump, string, bool, error) {
+  s.invalidateIgnored()
   prepared, mode, changed, err := s.prepareDumpSnapshot()
   if err != nil || prepared == nil {
     return nil, mode, changed, err
   }
-  dump, err := prepared.publish(graph.GitIgnoredFiles(s.cwd, prepared.built))
+  dump, err := prepared.publish(s.ignored.answer(prepared.built, true))
   if err != nil {
     return nil, "", false, err
   }

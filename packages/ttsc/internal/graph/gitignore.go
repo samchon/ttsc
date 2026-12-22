@@ -1,7 +1,11 @@
 package graph
 
 import (
+  "maps"
+  "os"
   "os/exec"
+  "path/filepath"
+  "slices"
   "strings"
 
   "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
@@ -14,61 +18,75 @@ import (
 // loaded declaration files. Dump projection marks reported matches as Ignored
 // rather than dropping the nodes here; consumer presentation owns de-surfacing.
 //
-// Empty when cwd is unset, the tree is not a git work tree, or git is
-// unavailable. The default check-ignore invocation omits tracked files; empty
-// stdout also hides a failed query because this optional result has no error lane.
-//
-// @evidence contracts/common.md#principled-implementation Git check-ignore supplies membership for unique reported paths using NUL input/output and default tracked-file omission. This optional result preserves nonempty stdout without authenticating query success or acquisition stability.
-// @evidence contracts/common.md#clear-and-simple-design One subprocess batches the graph's unique physical files and returns a membership set for both navigation and dump consumers.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The function uses configured Git semantics rather than a generated-code name heuristic; unavailable Git supplies no invented ignored paths.
-// @evidence contracts/common.md#meaningful-documentation Native paragraphs state de-surfacing behavior and optional Git availability, with documentation-skill prose/tag separation.
-// @evidence contracts/portability.md#os-neutral-implementation Executable and arguments are passed separately through os/exec; the documented Git -z protocol handles filenames independently of OS quoting or separators.
-// @evidence contracts/performance.md#efficient-algorithms One graph-node scan deduplicates string keys and one command evaluates the batch. Path hashing, joined input, native Git index/ignore work, complete stdout capture and parsing contribute; enabled private tracing also adds its own bounded observations.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work This acquisition does not own ignore-rule invalidation or cross-generation caching; a caller must refresh it when Git inputs change.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Cmd.Output owns child wait, copy goroutines and pipe closure when it returns. No context deadline, WaitDelay or stdout/population cap is set here, so a hung child or inherited output can prolong completion. Temporary input/maps are call-local; returned membership substrings can retain the complete decoded stdout backing string. No historical cache is owned, and tracing has a separate sink lifetime.
-func GitIgnoredFiles(cwd string, g *Graph) map[string]bool {
-  if cwd == "" || g == nil {
-    return nil
-  }
-  query := gitIgnoreQuery(g)
-  if query == "" {
-    return nil
-  }
-  cmd := exec.Command("git", "-C", cwd, "check-ignore", "--stdin", "-z")
-  cmd.Stdin = strings.NewReader(query)
-  // check-ignore exits 0 with the ignored paths on stdout, 1 (an error to
-  // Output) with no output when none match, and 128 when git cannot run. Only
-  // stdout matters: parse it whenever it is non-empty, ignore the exit code.
-  observation := e2etrace.BeginCommand(cmd, "Output")
-  out, outputErr := cmd.Output()
-  observation.Result(outputErr)
-  return gitIgnoredAnswer(string(out))
+// @evidence contracts/common.md#principled-implementation The graph's own physical files are the whole question, and GitIgnoredPaths answers it by each file's repository.
+// @evidence contracts/common.md#clear-and-simple-design The one-shot commands ask with a graph; a resident session, which keeps the files, asks GitIgnoredPaths directly.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Membership comes from Git rather than from a generated-code name heuristic.
+// @evidence contracts/common.md#meaningful-documentation The comment states what an ignored source means and who hides it.
+// @evidence contracts/portability.md#os-neutral-implementation Node files keep the compiler's own spelling in the question and the answer.
+// @evidence contracts/performance.md#efficient-algorithms One scan of the nodes collects each file once.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A one-shot dump asks once; the resident session owns reuse.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The file list is local to the call.
+func GitIgnoredFiles(g *Graph) map[string]bool {
+  return GitIgnoredPaths(PhysicalSources(g))
 }
 
-// gitIgnoreQuery is the check-ignore input that asks about each physical source
-// file of the graph once, every path ended by a NUL byte, or "" when the graph
-// has none.
-func gitIgnoreQuery(g *Graph) string {
-  seen := make(map[string]bool)
-  var query strings.Builder
+// PhysicalSources lists each file of the disk that declares a node of the
+// graph once, in ascending order. The compiler's bundled libraries have no
+// file.
+//
+// @evidence contracts/common.md#principled-implementation The node's own file field decides, and only an absent file and the compiler's bundled scheme are left out.
+// @evidence contracts/common.md#clear-and-simple-design One set is collected and sorted.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No path is dropped for its name or extension.
+// @evidence contracts/common.md#meaningful-documentation The comment states the order and the exclusion.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Paths are compared as the compiler spells them and are not interpreted.
+// @evidence contracts/performance.md#efficient-algorithms One pass over the nodes and one sort of the distinct files.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Each graph is a new input; callers keep the list they need.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing outlives the returned list.
+func PhysicalSources(g *Graph) []string {
+  if g == nil {
+    return nil
+  }
+  files := map[string]bool{}
   for _, node := range g.Nodes {
-    f := node.File
-    if f == "" || strings.HasPrefix(f, "bundled:///") || seen[f] {
+    if node.File != "" && !strings.HasPrefix(node.File, "bundled:///") {
+      files[node.File] = true
+    }
+  }
+  return slices.Sorted(maps.Keys(files))
+}
+
+// GitIgnoredPaths returns the files that git ignores, or nil when it ignores
+// none, git is unavailable or no repository holds a file. A tracked file is
+// never ignored.
+//
+// Every repository is asked about its own files only. Git ends check-ignore
+// with a fatal error at the first path outside the repository or inside one of
+// its submodules, and the paths after it would stay unanswered
+// (samchon/ttsc#2353).
+//
+// @evidence contracts/common.md#principled-implementation Git check-ignore decides membership by the ignore rules and index of the repository that holds each file, over its NUL-delimited protocol. A failed query contributes no ignored path, because this optional result has no error lane.
+// @evidence contracts/common.md#clear-and-simple-design The files are grouped, asked and read by one function each, and only this one starts Git.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No answer is guessed for a file Git did not name.
+// @evidence contracts/common.md#meaningful-documentation The comment states every empty result and why repositories are asked apart.
+// @evidence contracts/portability.md#os-neutral-implementation Executable and arguments are passed separately through os/exec, and the -z protocol carries filenames without quoting.
+// @evidence contracts/performance.md#efficient-algorithms One command per repository evaluates all of its files, so a project inside one repository starts one process.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A caller that keeps the answer observes GitIgnoreInputs to know when to ask again.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Cmd.Output owns the child, its pipes and its copy goroutines until it returns. The returned substrings can retain the complete output.
+func GitIgnoredPaths(files []string) map[string]bool {
+  ignored := map[string]bool{}
+  for top, owned := range newGitRepositories().group(files) {
+    if top == "" {
       continue
     }
-    seen[f] = true
-    query.WriteString(f)
-    query.WriteByte(0)
-  }
-  return query.String()
-}
-
-// gitIgnoredAnswer is the set of paths a NUL-delimited check-ignore output
-// names, or nil when it names none.
-func gitIgnoredAnswer(out string) map[string]bool {
-  ignored := make(map[string]bool)
-  for _, path := range strings.Split(out, "\x00") {
-    if path != "" {
+    cmd := exec.Command("git", "-C", top, "check-ignore", "--stdin", "-z")
+    cmd.Stdin = strings.NewReader(gitIgnoreQuery(owned))
+    // check-ignore exits 0 with the ignored paths on stdout, 1 (an error to
+    // Output) with no output when none match, and 128 when git cannot run.
+    // Only stdout matters: read whatever it holds, ignore the exit code.
+    observation := e2etrace.BeginCommand(cmd, "Output")
+    out, outputErr := cmd.Output()
+    observation.Result(outputErr)
+    for _, path := range gitIgnoredAnswer(string(out)) {
       ignored[path] = true
     }
   }
@@ -76,4 +94,128 @@ func gitIgnoredAnswer(out string) map[string]bool {
     return nil
   }
   return ignored
+}
+
+// GitIgnoreInputs lists, in ascending order, the paths whose content decides
+// GitIgnoredPaths for the files: each .gitignore from a file's directory up to
+// its worktree root, and the exclude file and index of its repository. For a
+// file no repository holds they are the places a .git could appear. The paths
+// need not exist.
+//
+// A rule file named by Git's own configuration (core.excludesFile) is not
+// listed.
+//
+// @evidence contracts/common.md#principled-implementation The list follows gitignore's documented sources of patterns, and the index, because Git never ignores a tracked file.
+// @evidence contracts/common.md#clear-and-simple-design The same grouping that decides which repository is asked decides which files to observe.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The user-wide exclude file is stated as unlisted instead of being guessed from environment names.
+// @evidence contracts/common.md#meaningful-documentation The comment names each listed path and the one exception.
+// @evidence contracts/portability.md#os-neutral-implementation Directories are walked with filepath, which ends at a drive or filesystem root on every system.
+// @evidence contracts/performance.md#efficient-algorithms Each directory is visited once, however many files it holds.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller keeps the list with the answer it belongs to.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing outlives the returned list.
+func GitIgnoreInputs(files []string) []string {
+  repositories := newGitRepositories()
+  inputs := map[string]bool{}
+  visited := map[string]bool{}
+  for top, owned := range repositories.group(files) {
+    if top != "" {
+      common, private := gitDirectories(top)
+      inputs[filepath.Join(common, "info", "exclude")] = true
+      inputs[filepath.Join(private, "index")] = true
+    }
+    for _, file := range owned {
+      for directory := filepath.Dir(file); !visited[directory]; directory = filepath.Dir(directory) {
+        visited[directory] = true
+        if top == "" {
+          inputs[filepath.Join(directory, ".git")] = true
+          continue
+        }
+        inputs[filepath.Join(directory, ".gitignore")] = true
+        if directory == top {
+          break
+        }
+      }
+    }
+  }
+  return slices.Sorted(maps.Keys(inputs))
+}
+
+// gitRepositories finds the worktree root that holds a directory, asking the
+// disk once per directory.
+type gitRepositories struct {
+  tops map[string]string
+}
+
+func newGitRepositories() *gitRepositories {
+  return &gitRepositories{tops: map[string]string{}}
+}
+
+// group divides the files by their worktree root, with "" for the files no
+// repository holds.
+func (r *gitRepositories) group(files []string) map[string][]string {
+  groups := map[string][]string{}
+  for _, file := range files {
+    top := r.top(filepath.Dir(file))
+    groups[top] = append(groups[top], file)
+  }
+  return groups
+}
+
+// top is the nearest directory, from the given one upward, with a .git entry.
+// Submodules and linked worktrees have a file there instead of a directory.
+func (r *gitRepositories) top(directory string) string {
+  if top, known := r.tops[directory]; known {
+    return top
+  }
+  top := ""
+  if _, err := os.Lstat(filepath.Join(directory, ".git")); err == nil {
+    top = directory
+  } else if parent := filepath.Dir(directory); parent != directory {
+    top = r.top(parent)
+  }
+  r.tops[directory] = top
+  return top
+}
+
+// gitDirectories are the repository's shared directory, which holds the
+// exclude file, and the worktree's own, which holds the index. Both are
+// top/.git unless that is a file naming the worktree's directory, which then
+// names the shared one in its commondir file.
+func gitDirectories(top string) (common, private string) {
+  private = filepath.Join(top, ".git")
+  if named, ok := gitPathFile(private, "gitdir:", top); ok {
+    private = named
+  }
+  if named, ok := gitPathFile(filepath.Join(private, "commondir"), "", private); ok {
+    return named, private
+  }
+  return private, private
+}
+
+// gitPathFile reads a file of Git that holds one path after a prefix, resolved
+// against base.
+func gitPathFile(file, prefix, base string) (string, bool) {
+  content, err := os.ReadFile(file)
+  if err != nil {
+    return "", false
+  }
+  named, ok := strings.CutPrefix(strings.TrimSpace(string(content)), prefix)
+  if named = strings.TrimSpace(named); !ok || named == "" {
+    return "", false
+  }
+  if !filepath.IsAbs(named) {
+    named = filepath.Join(base, named)
+  }
+  return filepath.Clean(named), true
+}
+
+// gitIgnoreQuery is the check-ignore input that asks about the files, each
+// ended by a NUL byte.
+func gitIgnoreQuery(files []string) string {
+  return strings.Join(files, "\x00") + "\x00"
+}
+
+// gitIgnoredAnswer lists the paths of a NUL-delimited check-ignore output.
+func gitIgnoredAnswer(out string) []string {
+  return strings.FieldsFunc(out, func(char rune) bool { return char == 0 })
 }

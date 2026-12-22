@@ -51,7 +51,7 @@ func run(args []string) int {
     return code
   }
   defer func() { _ = prepared.program.Close() }()
-  return prepared.encode(graph.GitIgnoredFiles(prepared.root, prepared.built))
+  return prepared.encode(graph.GitIgnoredFiles(prepared.built))
 }
 
 // prepareCommand parses the real grammar and constructs the capability origin

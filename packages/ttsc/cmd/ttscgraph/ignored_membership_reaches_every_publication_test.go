@@ -3,50 +3,68 @@ package main
 import (
   "bytes"
   "encoding/json"
+  "os"
   "path/filepath"
+  "slices"
+  "strings"
   "testing"
+  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
 
-// TestIgnoredMembershipReachesEveryPublication verifies the membership a
-// publication is completed with marks its ignored source in the dump command,
-// the resident dump and every resident shard generation.
+// TestIgnoredMembershipReachesEveryPublication verifies every publication marks
+// the sources the current ignore rules select, and a resident session asks
+// about them only when something that decides the answer moved.
 //
-// The ignored source stays a graph endpoint; only its flag changes. An
-// incremental generation projects the edited files alone, so a flag lost there
-// would survive in the committed store until the next full build.
+// An incremental generation projects the edited files alone and an unchanged
+// one projects nothing, so a session that did not observe the rules kept the
+// flags of an older .gitignore (samchon/ttsc#2352).
 //
-//  1. Author one source to be ignored, with a space in its path, and one visible
-//     source that calls it.
+//  1. Author a repository whose .gitignore names one source, with a space in its
+//     path, and one visible source that calls it.
 //  2. Complete the dump command and the resident dump with that membership.
-//  3. Edit, restore, break and repair the project over one resident session, and
-//     check the committed store after each answer.
+//  3. Edit, restore, break and repair the project over one resident session.
+//  4. Reword .gitignore, write an index, and then ignore the second source too,
+//     alone and together with a source edit.
 //
-// @evidence contracts/testing.md#behavioral-verification The real dump command, resident dump and shard preparations build their graphs with TypeScript-Go and are completed through their own publish functions; the encoded dump and the committed shard store are read back.
-// @evidence contracts/testing.md#independent-expectations The fixture names the one ignored file, so Generated must be ignored and Visible must not be, whichever publication is asked. The modes follow from each edit: a body edit is incremental and unchanged bytes publish nothing.
-// @evidence contracts/testing.md#distinguishing-cases Full, incremental, restored, unchanged, failed and recovered generations are contrasted, and the ignored source is edited in one of them and its visible peer in another.
-// @evidence contracts/testing.md#execution-ownership The test supplies the membership and calls the preparations in process, so no Git or built command starts. The subtests close their sessions and restore the swapped output streams.
+// @evidence contracts/testing.md#behavioral-verification The real dump preparation and the resident adapters build their graphs with TypeScript-Go and publish them; the encoded dump and the committed shard store are read back after each request.
+// @evidence contracts/testing.md#independent-expectations The names in .gitignore state which nodes must be ignored. The modes and the number of questions follow from each edit: unmoved rules need no question, and rules that moved without a different answer publish nothing.
+// @evidence contracts/testing.md#distinguishing-cases Full, incremental, restored, unchanged, failed and recovered generations are contrasted with rules reworded, an index written and rules that select another source, with and without a source edit in the same request.
+// @evidence contracts/testing.md#execution-ownership The test answers for Git from the fixture's .gitignore, in process, so no Git or built command starts. The subtests close their sessions and restore the swapped output streams.
 func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
   root := t.TempDir()
   config := `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), config)
+  if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+    t.Fatal(err)
+  }
+  rules := filepath.Join(root, ".gitignore")
+  writeGraphFile(t, rules, "src/generated code.ts\n")
   source := "export function Generated(): number { return 1; }\n"
   generated := filepath.Join(root, "src", "generated code.ts")
   writeGraphFile(t, generated, source)
   visible := filepath.Join(root, "src", "visible.ts")
   writeGraphFile(t, visible, "import { Generated } from './generated code'; export function Visible(): number { return Generated(); }\n")
 
-  membership := func(built *graph.Graph) map[string]bool {
+  questions := 0
+  ask := func(files []string) map[string]bool {
+    questions++
+    content, err := os.ReadFile(rules)
+    if err != nil {
+      t.Fatal(err)
+    }
     ignored := map[string]bool{}
-    for _, node := range built.Nodes {
-      if filepath.Base(node.File) == "generated code.ts" {
-        ignored[node.File] = true
+    for _, file := range files {
+      for _, rule := range strings.Split(strings.TrimSpace(string(content)), "\n") {
+        if strings.HasSuffix(filepath.ToSlash(file), "/"+rule) {
+          ignored[file] = true
+        }
       }
     }
     return ignored
   }
-  checkNodes := func(t *testing.T, stage string, nodes []graph.DumpNode) {
+  checkNodes := func(t *testing.T, stage string, nodes []graph.DumpNode, ignored ...string) {
     t.Helper()
     found := map[string]bool{}
     for _, node := range nodes {
@@ -54,7 +72,7 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
         continue
       }
       found[node.Name] = true
-      if node.Ignored != (node.Name == "Generated") {
+      if node.Ignored != slices.Contains(ignored, node.Name) {
         t.Errorf("%s %s ignored=%v", stage, node.Name, node.Ignored)
       }
     }
@@ -75,14 +93,14 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
       t.Fatalf("dump preparation status=%d: %s", code, errors.String())
     }
     defer func() { _ = prepared.program.Close() }()
-    if code := prepared.encode(membership(prepared.built)); code != 0 {
+    if code := prepared.encode(ask(graph.PhysicalSources(prepared.built))); code != 0 {
       t.Fatalf("dump status=%d: %s", code, errors.String())
     }
     var dump graph.Dump
     if err := json.Unmarshal(output.Bytes(), &dump); err != nil {
       t.Fatal(err)
     }
-    checkNodes(t, "dump command", dump.Nodes)
+    checkNodes(t, "dump command", dump.Nodes, "Generated")
   })
 
   t.Run("resident dump", func(t *testing.T) {
@@ -91,15 +109,12 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
       t.Fatal(err)
     }
     defer session.Close()
-    prepared, mode, changed, err := session.prepareDumpSnapshot()
-    if err != nil || prepared == nil || mode != serveModeInitial || !changed {
+    session.ignored.ask = ask
+    dump, mode, changed, err := session.Snapshot()
+    if err != nil || dump == nil || mode != serveModeInitial || !changed {
       t.Fatalf("resident dump: mode=%s changed=%v error=%v", mode, changed, err)
     }
-    dump, err := prepared.publish(membership(prepared.built))
-    if err != nil {
-      t.Fatal(err)
-    }
-    checkNodes(t, "resident dump", dump.Nodes)
+    checkNodes(t, "resident dump", dump.Nodes, "Generated")
   })
 
   t.Run("resident shards", func(t *testing.T) {
@@ -108,28 +123,39 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
       t.Fatal(err)
     }
     defer session.Close()
-    verify := func(stage, expectedMode string) {
+    session.ignored.ask = ask
+    // A rule file written within the clock's own tick is asked about again.
+    // Let the clock pass it, so each stage counts its own questions only.
+    settle := func() {
       t.Helper()
-      prepared, mode, _, _, _, err := session.prepareShardSnapshot()
+      deadline := time.Now().Add(10 * time.Second)
+      for path := range session.ignored.rules {
+        for {
+          metadata := readDiskMetadata(path)
+          if metadata.status != diskFile || session.disk.separable(metadata) {
+            break
+          }
+          if time.Now().After(deadline) {
+            t.Fatalf("no clock reference passed %s", path)
+          }
+          time.Sleep(time.Millisecond)
+          session.disk.begin()
+        }
+      }
+    }
+    verify := func(stage, expectedMode string, expectedQuestions int, ignored ...string) {
+      t.Helper()
+      questions = 0
+      snapshot, mode, changed, _, _, err := session.snapshotShardsWithTiming()
       if err != nil {
         t.Fatalf("%s: %v", stage, err)
       }
-      if (prepared == nil) != (expectedMode == serveModeUnchanged) {
-        t.Fatalf("%s prepared=%v", stage, prepared != nil)
+      published := expectedMode != serveModeUnchanged
+      if mode != expectedMode || changed != published || (snapshot != nil) != published {
+        t.Errorf("%s mode=%s changed=%v want=%s", stage, mode, changed, expectedMode)
       }
-      if prepared != nil {
-        current := prepared
-        for current != nil {
-          _, _, fallback, err := completeShardProjection(current, membership(current.built))
-          if err != nil {
-            t.Fatalf("%s: %v", stage, err)
-          }
-          current = fallback
-        }
-        mode = prepared.change.mode
-      }
-      if mode != expectedMode {
-        t.Errorf("%s mode=%s want=%s", stage, mode, expectedMode)
+      if questions != expectedQuestions {
+        t.Errorf("%s asked %d times, want %d", stage, questions, expectedQuestions)
       }
       if session.graphStore == nil {
         t.Fatal(stage + " has no committed store")
@@ -138,21 +164,38 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
       for _, shard := range session.graphStore.shards {
         nodes = append(nodes, shard.shard.Nodes...)
       }
-      checkNodes(t, stage, nodes)
+      checkNodes(t, stage, nodes, ignored...)
+      settle()
     }
-    verify("full", serveModeInitial)
-    verify("unchanged", serveModeUnchanged)
+    verify("full", serveModeInitial, 1, "Generated")
+    verify("unchanged", serveModeUnchanged, 0, "Generated")
     writeGraphFile(t, generated, "export function Generated(): number { return 2; }\n")
-    verify("partial", serveModeIncremental)
+    verify("partial", serveModeIncremental, 1, "Generated")
     writeGraphFile(t, generated, source)
-    verify("restored", serveModeIncremental)
+    verify("restored", serveModeIncremental, 1, "Generated")
     writeGraphFile(t, filepath.Join(root, "tsconfig.json"), "{")
-    if prepared, _, changed, _, _, err := session.prepareShardSnapshot(); err == nil || prepared != nil || changed {
+    if snapshot, _, changed, _, _, err := session.snapshotShardsWithTiming(); err == nil || snapshot != nil || changed {
       t.Error("an invalid config did not fail closed")
     }
     writeGraphFile(t, filepath.Join(root, "tsconfig.json"), config)
-    verify("recovered prior config", serveModeUnchanged)
+    verify("recovered prior config", serveModeUnchanged, 0, "Generated")
+
+    writeGraphFile(t, rules, "src/generated code.ts\nbuild\n")
+    settle()
+    verify("reworded rules", serveModeUnchanged, 1, "Generated")
+    writeGraphFile(t, filepath.Join(root, ".git", "index"), "index")
+    settle()
+    verify("written index", serveModeUnchanged, 1, "Generated")
+    verify("unchanged rules", serveModeUnchanged, 0, "Generated")
+
+    // One question finds the difference and one marks the new generation.
+    writeGraphFile(t, rules, "src/generated code.ts\nsrc/visible.ts\n")
+    settle()
+    verify("both ignored", serveModeRebuild, 2, "Generated", "Visible")
+    verify("both ignored, unchanged", serveModeUnchanged, 0, "Generated", "Visible")
+    writeGraphFile(t, rules, "src/visible.ts\n")
     writeGraphFile(t, visible, "import { Generated } from './generated code'; export function Visible(): number { return Generated() + 1; }\n")
-    verify("edit after recovery", serveModeIncremental)
+    settle()
+    verify("rules and source edited", serveModeRebuild, 2, "Visible")
   })
 }

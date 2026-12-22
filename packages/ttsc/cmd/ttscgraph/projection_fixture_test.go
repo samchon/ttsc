@@ -26,7 +26,7 @@ func runSourceDumpCommand(args []string) int {
 
 // Source fixtures contain no ignore-rule input. Their explicit empty membership
 // is domain data for the real prepared projection, not a simulated Git result.
-// Git's own answer is read by graph.GitIgnoredFiles, outside these fixtures.
+// Git's own answer is acquired by ignoredMembership, outside these fixtures.
 func snapshotGraphState(session *graphSession) (*graph.Dump, string, bool, error) {
   prepared, mode, changed, err := session.prepareDumpSnapshot()
   if err != nil || prepared == nil {

@@ -29,7 +29,8 @@ import { sessionTransaction } from "./internal/sessionTransactions";
  * 6. Fail that completion, and require the next request to ask again although its
  *    own generation did not change.
  * 7. Edit, add and remove one source of a sharded generation, and require exactly
- *    those named, again after a failed completion and not once it was answered.
+ *    those named, again after a failed completion and not once it was
+ *    answered.
  *
  * @evidence contracts/testing.md#behavioral-verification TtscGraphNativeArguments.serve("/fixture", "tsconfig.json", null) must not include "--artifacts"; four graph() requests must stay on one port and forward host artifacts "", "", "artifact path.json", "" in order, after an initial response and then unchanged responses. A change the host answers with completed artifacts costs exactly one more write, which carries them.
  * @evidence contracts/testing.md#independent-expectations The expected artifact answers, the absence of the flag, the write counts and the port count of one are authored literals; the first two writes are counted before the host answer changes. The host stub supplies every answer, so the test verifies forwarding rather than real artifact discovery.

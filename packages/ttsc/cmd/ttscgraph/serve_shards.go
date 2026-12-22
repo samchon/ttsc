@@ -108,12 +108,13 @@ type serveGraphIdentity struct {
 }
 
 func (s *graphSession) snapshotShardsWithTiming() (*serveGraphSnapshot, string, bool, time.Duration, time.Duration, error) {
+  s.invalidateIgnored()
   prepared, mode, changed, semanticDuration, preparationDuration, err := s.prepareShardSnapshot()
   if err != nil || prepared == nil {
     return nil, mode, changed, semanticDuration, preparationDuration, err
   }
   started := time.Now()
-  snapshot, _, err := publishNativeShardProjection(prepared, s.cwd)
+  snapshot, _, err := publishNativeShardProjection(prepared, &s.ignored)
   if err != nil {
     return nil, "", false, semanticDuration, preparationDuration + time.Since(started), err
   }

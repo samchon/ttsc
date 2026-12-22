@@ -32,9 +32,9 @@ func completeShardProjection(prepared *preparedShardProjection, ignored map[stri
 // publishNativeShardProjection evaluates real Git membership for each exact
 // prepared graph, including a complete fallback that replaces a partial graph.
 // Synchronous Git acquisition joins its child before completing publication.
-func publishNativeShardProjection(prepared *preparedShardProjection, cwd string) (*serveGraphSnapshot, *serveGraphStore, error) {
+func publishNativeShardProjection(prepared *preparedShardProjection, ignored *ignoredMembership) (*serveGraphSnapshot, *serveGraphStore, error) {
   for {
-    snapshot, store, fallback, err := completeShardProjection(prepared, graph.GitIgnoredFiles(cwd, prepared.built))
+    snapshot, store, fallback, err := completeShardProjection(prepared, ignored.answer(prepared.built, prepared.change.full))
     if err != nil || fallback == nil {
       return snapshot, store, err
     }
