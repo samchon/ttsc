@@ -7,6 +7,10 @@ import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/in
 import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import { GoToolRuns } from "../../../../../packages/ttsc/src/plugin/internal/source/GoToolRuns";
 import { SourceBuildCachePreparation } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCachePreparation";
+import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
+import { buildSourcePlugin } from "../../../../../packages/ttsc/src/plugin/internal/source/buildSourcePlugin";
+import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+import type { waitForPluginBinary } from "../../../../../packages/ttsc/src/plugin/internal/source/waitForPluginBinary";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
@@ -22,12 +26,13 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * 1. Build three check plugins into the default cache, then load one and all of
  *    them unchanged, each time as a process that holds no binary yet.
  * 2. Compare V8's call counts of the shared preparations.
- * 3. Prepare a cache root directly: a Go command and `forget` end the sharing, a
- *    refused root is not shared, and a root the caller named is left alone.
+ * 3. Prepare a cache root directly: a Go command, `forget` and a build that
+ *    waits for another builder end the sharing, a refused root is not shared,
+ *    and a root the caller named is left alone.
  *
  * @evidence contracts/testing.md#behavioral-verification The production loader runs whole over real descriptors, sources and the default cache; V8 counts the calls without replacing a function.
  * @evidence contracts/testing.md#independent-expectations One preparation and two evaluator observations, one at each end, follow from the contract; the other counts must not depend on the number of plugins.
- * @evidence contracts/testing.md#distinguishing-cases One and three plugins, shared and expired preparation, a refused root, and roots owned by ttsc, the option and the environment.
+ * @evidence contracts/testing.md#distinguishing-cases One and three plugins, shared and expired preparation, a build that finds its binary against one that waits for it, a refused root, and roots owned by ttsc, the option and the environment.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: Go and the descriptor runtime are answered here, and the inspector session belongs to this process.
  */
 export async function test_plugin_load_prepares_shared_work_once(): Promise<void> {
@@ -140,7 +145,11 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     };
     const single = await measure(["one"]);
     const several = await measure(plugins);
-    assert.equal(go.commands.length, commands, "an unchanged load starts nothing");
+    assert.equal(
+      go.commands.length,
+      commands,
+      "an unchanged load starts nothing",
+    );
 
     // 2. The number of plugins decides none of these.
     for (const [script, name, expected] of [
@@ -149,8 +158,16 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
       ["SourceBuildCacheLayout", "maybePruneSourceBuildCaches", 1],
       ["SourceBuildCacheLayout", "markDefaultWorkspaceCacheRoot", undefined],
       ["SourceBuildCacheLayout", "canonicalPluginCacheRoot", undefined],
-      ["resolveSourceBuildCachePaths", "resolveSourceBuildCachePaths", undefined],
-      ["javascriptRuntimeCapabilities", "javascriptRuntimeCapabilities", undefined],
+      [
+        "resolveSourceBuildCachePaths",
+        "resolveSourceBuildCachePaths",
+        undefined,
+      ],
+      [
+        "javascriptRuntimeCapabilities",
+        "javascriptRuntimeCapabilities",
+        undefined,
+      ],
     ] as const) {
       const count = single(script, name);
       assert.ok(count > 0, `${name} must be observed`);
@@ -165,7 +182,10 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
 
     // 3. How long one preparation stands, and whose root it touches.
     const marks = async (): Promise<number> =>
-      (await taken())("SourceBuildCacheLayout", "markDefaultWorkspaceCacheRoot");
+      (await taken())(
+        "SourceBuildCacheLayout",
+        "markDefaultWorkspaceCacheRoot",
+      );
     const request = { cacheDir: undefined, env, projectRoot: root };
     const cache = new SourceBuildCachePreparation(request);
     await taken();
@@ -184,6 +204,49 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     cache.forget();
     cache.prepare();
     assert.equal(await marks(), 1, "so does a wait");
+
+    // The build itself ends it when it waits, and only then.
+    const build = (wait: typeof waitForPluginBinary): string =>
+      go.run(() =>
+        buildSourcePlugin({
+          baseDir: root,
+          cache,
+          env,
+          overlayDirs: [],
+          pluginName: "one",
+          quiet: true,
+          source: file("one"),
+          tsgoVersion: "unit",
+          ttscVersion: "unit",
+          wait,
+        }),
+      );
+    const alone = (): never => assert.fail("nobody holds the key");
+    const binary = build(alone);
+    AuthoredGoTool.settle();
+    build(alone);
+    const runs = GoToolRuns.count();
+    const shared = cache.prepare();
+    build(alone);
+    assert.equal(cache.prepare(), shared, "a stored binary keeps the sharing");
+    fs.rmSync(binary);
+    const lock = `${path.dirname(binary)}.lock`;
+    const lease = acquirePluginBuildLock(lock);
+    assert.ok(lease);
+    let waits = 0;
+    assert.equal(
+      build(({ binaryPath }) => {
+        ++waits;
+        fs.writeFileSync(binaryPath, "holder");
+        assert.equal(releasePluginBuildLock(lock, lease), true);
+        return { outcome: "released" };
+      }),
+      binary,
+    );
+    assert.equal(waits, 1);
+    assert.equal(fs.readFileSync(binary, "utf8"), "holder");
+    assert.equal(GoToolRuns.count(), runs, "no Go command ended the sharing");
+    assert.notEqual(cache.prepare(), shared, "a wait inside a build ends it");
 
     const own = SidecarEnvironment.merge(env, { TTSC_GO_CACHE_DIR: undefined });
     assert.equal(

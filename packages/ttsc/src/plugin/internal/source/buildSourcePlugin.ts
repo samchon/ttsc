@@ -166,6 +166,9 @@ export function buildSourcePlugin(opts: {
 
   ttscVersion: string;
   tsgoVersion: string;
+
+  /** Waits for another builder of the same binary. */
+  wait?: typeof waitForPluginBinary;
 }): string {
   OwnedSynchronousProcess.checkpoint();
   const env = SidecarEnvironment.merge(opts.env ?? process.env);
@@ -521,7 +524,7 @@ function buildSourcePluginAttempt(
       wait: (request) => {
         // The other builder can hold the lock for as long as a compile takes.
         cache.forget();
-        return waitForPluginBinary(request);
+        return (opts.wait ?? waitForPluginBinary)(request);
       },
       onReleaseFailure: (failure) => {
         if (failure instanceof PluginBuildEnvironmentChangedError)
