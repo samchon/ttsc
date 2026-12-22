@@ -281,7 +281,7 @@ export namespace createConfigLoaderTempDirectory {
   /** What the allocator asks of the volumes it chooses between. */
   export interface IVolume {
     /** The path rules of the system the volumes belong to. */
-    path: path.PlatformPath;
+    path: typeof path;
     /** The physical path. Throws with the system's code when it has none. */
     realpath(location: string): string;
     /** Whether the entry itself is a directory. A link to one is not. */
