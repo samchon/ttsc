@@ -50,31 +50,31 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * @evidence contracts/testing.md#execution-ownership In-process topologies over test-owned workspaces with recorded subscriptions; no compiler or native watcher starts.
  */
 export async function test_watch_topology_waits_for_a_package_nearer_than_the_resolved_one(): Promise<void> {
-  // Every platform meets every host, and each owner meets both of them all.
-  const owners = ["app", "sibling"] as const;
-  await Promise.all(
-    (["linux", "darwin", "win32"] as const).flatMap((platform, row) =>
-      (["answers", "unknown", "none"] as const).map((host, column) =>
-        wait(platform, owners[(row + column) % 2]!, host),
-      ),
-    ),
-  );
+  await Promise.all([wait("app"), wait("sibling")]);
 }
 
-async function wait(
-  platform: "darwin" | "linux" | "win32",
-  owner: "app" | "sibling",
-  host: "answers" | "none" | "unknown",
-): Promise<void> {
+/**
+ * Play the case with one importing package, before a watch of every platform
+ * and host.
+ *
+ * Each host takes another path to the directories that arrived, and which of
+ * them that path watches depends on the platform and on whether they lie in the
+ * project. So a fault can need all three, and every combination is played. The
+ * watches only read the disk, so all of them hear the same writes to one tree.
+ */
+async function wait(owner: "app" | "sibling"): Promise<void> {
   const base = TestProject.physicalPath(
-    TestProject.tmpdir(`ttsc-watch-nearer-${platform}-${owner}-${host}-`),
+    TestProject.tmpdir(`ttsc-watch-nearer-${owner}-`),
   );
   const root = path.join(base, "packages", "app");
   // The recursive backend watches the project, and a sibling only by its sources.
   const importer = path.join(base, "packages", owner);
   const nearer = path.join(importer, "node_modules");
+  /** What the Program lists, until a file comes or goes. */
+  let listed: string[] | undefined;
   const create = (...parts: string[]): string => {
     const location = path.join(...parts);
+    listed = undefined;
     fs.mkdirSync(path.dirname(location), { recursive: true });
     fs.writeFileSync(
       location,
@@ -82,6 +82,10 @@ async function wait(
       "utf8",
     );
     return location;
+  };
+  const remove = (location: string): void => {
+    listed = undefined;
+    fs.rmSync(location, { recursive: true });
   };
   const tsconfig = path.join(root, "tsconfig.json");
   const main = create(root, "src", "main.ts");
@@ -108,19 +112,27 @@ async function wait(
   };
   // The source imports both packages, and the first imports the second.
   const list = (): string[] => {
-    const dep = resolve(source, "dep");
-    return [
-      ...new Set([
-        main,
-        source,
-        dep,
-        resolve(source, "@scope", "scoped"),
-        resolve(dep, "@scope", "scoped"),
-      ]),
-    ];
+    if (listed === undefined) {
+      const dep = resolve(source, "dep");
+      listed = [
+        ...new Set([
+          main,
+          source,
+          dep,
+          resolve(source, "@scope", "scoped"),
+          resolve(dep, "@scope", "scoped"),
+        ]),
+      ];
+    }
+    return [...listed];
   };
 
-  const open = () => {
+  const open = (
+    platform: "darwin" | "linux" | "win32",
+    host: "answers" | "none" | "unknown",
+  ) => {
+    const named = (message: string): string =>
+      `${platform}, ${owner}, ${host}: ${message}`;
     const recorder = recordWatchers(watchDirectoryThroughFsWatch);
     const asked: string[] = [];
     const changes: WatchInputChange[] = [];
@@ -179,8 +191,11 @@ async function wait(
     return {
       asked,
       builds,
+      /** Whether there is a host to ask. */
+      hosted: host !== "none",
       /** The paths whose metadata the topology asked for. */
       looked,
+      named,
       /** Report the same members from a build that began then. */
       report: async (startedAt: number): Promise<void> => {
         const readSince = Date.now() + 5_000;
@@ -202,58 +217,64 @@ async function wait(
     };
   };
   const build = { invalidate: true, kind: "compiler" };
-  const named = (message: string): string =>
-    `${platform}, ${owner}, ${host}: ${message}`;
+  const openAll = () =>
+    (["linux", "darwin", "win32"] as const).flatMap((platform) =>
+      (["answers", "unknown", "none"] as const).map((host) =>
+        open(platform, host),
+      ),
+    );
 
-  const watch = open();
+  const watches = openAll();
+  /** Tell every watch of an event, and compare whether it starts a build. */
   const expect = async (
-    asks: boolean,
+    starts: boolean,
     location: string,
     message: string,
-  ): Promise<void> =>
-    assert.equal(await watch.event(location), asks, named(message));
+  ): Promise<void> => {
+    for (const { event, named } of watches)
+      assert.equal(await event(location), starts, named(message));
+  };
+  /** Every host there is was asked about a path. */
+  const asks = (location: string, message: string): void => {
+    for (const { asked, hosted, named } of watches)
+      assert.equal(asked.includes(location), hosted, named(message));
+  };
   try {
     // 1.
-    watch.topology.refresh(false);
-    assert.equal(await watch.builds(), false);
+    for (const { builds, named, topology } of watches) {
+      topology.refresh(false);
+      assert.equal(await builds(), false, named("the first listing"));
+    }
 
     // An installed declaration may have looked for it (samchon/ttsc#2542).
     const peer = create(base, "node_modules", "peer", "index.d.ts");
     await expect(false, path.dirname(peer), "a package beside the resolved");
-    assert.equal(
-      watch.asked.includes(peer),
-      host !== "none",
-      named("the host is asked about it"),
-    );
+    asks(peer, "the host is asked about it");
     const installed = path.dirname(peer);
     const wanted = path.dirname(
       create(base, "node_modules", "wanted", "package.json"),
     );
     await expect(false, wanted, "a part of a package a declaration names");
-    await watch.report(1);
-    if (host !== "none")
-      assert.ok(watch.watches(installed), named("it may still be written"));
-    await watch.report(Date.now() + 5_000);
-    assert.ok(!watch.watches(installed), named("nothing names it"));
-    if (host !== "none")
-      assert.ok(watch.watches(wanted), named("a declaration names it"));
-    watch.looked.length = 0;
-    await watch.report(Date.now() + 5_000);
-    assert.deepEqual(
-      watch.looked.filter((location) => location.startsWith(wanted)),
-      [],
-      named("the same members ask it for nothing (samchon/ttsc#2702)"),
-    );
-    fs.rmSync(installed, { recursive: true });
+    for (const { hosted, looked, named, report, watches: hears } of watches) {
+      await report(1);
+      if (hosted) assert.ok(hears(installed), named("it may still be written"));
+      await report(Date.now() + 5_000);
+      assert.ok(!hears(installed), named("nothing names it"));
+      if (hosted) assert.ok(hears(wanted), named("a declaration names it"));
+      looked.length = 0;
+      await report(Date.now() + 5_000);
+      assert.deepEqual(
+        looked.filter((location) => location.startsWith(wanted)),
+        [],
+        named("the same members ask it for nothing (samchon/ttsc#2702)"),
+      );
+    }
+    remove(installed);
     await expect(false, installed, "its removal");
-    watch.asked.length = 0;
+    for (const { asked } of watches) asked.length = 0;
     create(peer);
     await expect(false, installed, "its return");
-    assert.equal(
-      watch.asked.includes(peer),
-      host !== "none",
-      named("the host is asked about it again"),
-    );
+    asks(peer, "the host is asked about it again");
 
     // 2.
     create(nearer, ".cache", "ttsc", "entry");
@@ -291,10 +312,9 @@ async function wait(
       nested,
       "a package no member belongs to, inside a package",
     );
-    assert.equal(
-      watch.asked.includes(path.join(nested, "other", "index.d.ts")),
-      host !== "none",
-      named("the host is asked about a package of a new node_modules"),
+    asks(
+      path.join(nested, "other", "index.d.ts"),
+      "the host is asked about a package of a new node_modules",
     );
     create(nested, "@scope", "scoped", "index.d.ts");
     await expect(
@@ -309,70 +329,70 @@ async function wait(
       path.join(nearer, "other"),
       path.join(nested, "other"),
     ])
-      assert.ok(!watch.watches(unnamed), named(`${unnamed} is left`));
+      for (const { named, watches: hears } of watches)
+        assert.ok(!hears(unnamed), named(`${unnamed} is left`));
   } finally {
-    watch.topology.close();
+    for (const { topology } of watches) topology.close();
   }
 
-  // 5.
-  for (const name of ["dep", "@scope"])
-    fs.rmSync(path.join(nearer, name), { recursive: true });
-  await waitPastFileTimeSlack(base);
-  const building = open();
-  try {
-    building.topology.refresh(false, undefined, "reportFollows");
-    assert.equal(await building.builds(), false);
-    const read = list();
-    const startedAt = Date.now();
-    create(nearer, "dep", "index.d.ts");
-    const scoped = path.join(nearer, "@scope", "scoped");
-    fs.mkdirSync(scoped, { recursive: true });
-    building.topology.refresh(true, read, undefined, startedAt, startedAt);
-    assert.equal(
-      await building.builds(),
-      true,
-      named("a nearer package created during the first build"),
-    );
+  /**
+   * Open the watches again, let a file arrive while their first build runs, and
+   * another one after its report.
+   */
+  const race = async (
+    during: () => void,
+    arrives: string,
+    after: () => string,
+    follows: string,
+  ): Promise<void> => {
+    await waitPastFileTimeSlack(base);
+    const building = openAll();
+    try {
+      for (const { builds, named, topology } of building) {
+        topology.refresh(false, undefined, "reportFollows");
+        assert.equal(await builds(), false, named("a build is under way"));
+      }
+      const read = list();
+      const startedAt = Date.now();
+      during();
+      for (const { builds, named, topology } of building) {
+        topology.refresh(true, [...read], undefined, startedAt, startedAt);
+        assert.equal(await builds(), true, named(arrives));
+      }
+      const later = after();
+      for (const { event, named } of building)
+        assert.equal(await event(later), true, named(follows));
+    } finally {
+      for (const { topology } of building) topology.close();
+    }
+  };
 
-    // 6.
-    assert.equal(
-      await building.event(create(scoped, "index.d.ts")),
-      true,
-      named("the declarations of a package that was empty then"),
-    );
-  } finally {
-    building.topology.close();
-  }
+  // 5 and 6.
+  for (const name of ["dep", "@scope"]) remove(path.join(nearer, name));
+  const empty = path.join(nearer, "@scope", "scoped");
+  await race(
+    () => {
+      create(nearer, "dep", "index.d.ts");
+      fs.mkdirSync(empty, { recursive: true });
+    },
+    "a nearer package created during the first build",
+    () => create(empty, "index.d.ts"),
+    "the declarations of a package that was empty then",
+  );
 
   // 7.
   const unbuilt = ["dep", path.join("@scope", "scoped")].map((name) =>
     path.join(nearer, name),
   );
   for (const directory of unbuilt) {
-    fs.rmSync(directory, { recursive: true });
+    remove(directory);
     create(directory, "package.json");
     fs.mkdirSync(path.join(directory, "dist"));
   }
-  await waitPastFileTimeSlack(base);
-  const standing = open();
-  try {
-    standing.topology.refresh(false, undefined, "reportFollows");
-    assert.equal(await standing.builds(), false);
-    const read = list();
-    const startedAt = Date.now();
-    create(unbuilt[1]!, "dist", "index.d.ts");
-    standing.topology.refresh(true, read, undefined, startedAt, startedAt);
-    assert.equal(
-      await standing.builds(),
-      true,
-      named("declarations deep in a standing package during the build"),
-    );
-    assert.equal(
-      await standing.event(create(unbuilt[0]!, "dist", "index.d.ts")),
-      true,
-      named("declarations of a package that stood before the watch"),
-    );
-  } finally {
-    standing.topology.close();
-  }
+  await race(
+    () => void create(unbuilt[1]!, "dist", "index.d.ts"),
+    "declarations deep in a standing package during the build",
+    () => create(unbuilt[0]!, "dist", "index.d.ts"),
+    "declarations of a package that stood before the watch",
+  );
 }
