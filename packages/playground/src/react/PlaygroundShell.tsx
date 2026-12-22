@@ -466,12 +466,13 @@ export function PlaygroundShell({
           return;
         }
         const service = await createCompilerService();
-        if (compileEpoch.current !== epoch || !generation.isCurrent()) return;
-        const next = await service.compile({
-          source: input,
-          options: opts,
-        });
-        if (compileEpoch.current !== epoch || !generation.isCurrent()) return;
+        // Typing during a compile leaves only the latest text to compile.
+        const isWanted = (): boolean =>
+          compileEpoch.current === epoch && generation.isCurrent();
+        const next = await compilerLifecycle.current.request(isWanted, () =>
+          service.compile({ source: input, options: opts }),
+        );
+        if (next === undefined || !isWanted()) return;
         if (
           next.type === "error" &&
           (await recoverTerminalWorker(next.value, generation))
@@ -479,8 +480,10 @@ export function PlaygroundShell({
           return;
         setResult(next);
         if (opts.lint !== false) {
-          const lint = await service.lint({ source: input, options: opts });
-          if (compileEpoch.current !== epoch || !generation.isCurrent()) return;
+          const lint = await compilerLifecycle.current.request(isWanted, () =>
+            service.lint({ source: input, options: opts }),
+          );
+          if (lint === undefined || !isWanted()) return;
           setLintDiagnostics(lint.diagnostics);
         } else {
           setLintDiagnostics([]);

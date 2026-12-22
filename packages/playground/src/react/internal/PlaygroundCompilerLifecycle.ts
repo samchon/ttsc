@@ -35,6 +35,8 @@ export interface IPlaygroundCompilerGeneration {
 export class PlaygroundCompilerLifecycle {
   private epoch: number = 0;
   private queue: Promise<void> = Promise.resolve();
+  /** Settles after the last request of the current Worker. */
+  private requests: Promise<void> = Promise.resolve();
 
   /**
    * Capture the current epoch without advancing it.
@@ -61,7 +63,37 @@ export class PlaygroundCompilerLifecycle {
    */
   public invalidate(): IPlaygroundCompilerGeneration {
     this.epoch++;
+    // The replacement must not wait for an answer of the Worker it replaces.
+    this.requests = Promise.resolve();
     return this.capture();
+  }
+
+  /**
+   * Send a request to the Worker after the earlier ones, if it is still wanted
+   * by then.
+   *
+   * The Worker answers one request at a time and cannot cancel one, so a
+   * request sent early only delays those after it. A text that was replaced
+   * while its request waited here is never compiled (samchon/ttsc#2812).
+   *
+   * @param isWanted Whether the caller would still use the answer.
+   * @param send Send the request.
+   * @returns The answer, or undefined when the request was not sent.
+   * @evidence contracts/common.md#principled-implementation The predicate is read when the Worker becomes free, which is the last moment a request can be withdrawn.
+   * @evidence contracts/common.md#clear-and-simple-design One promise tail orders the requests of a generation, and the caller keeps its own rule for what is stale.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No delay guesses how long a compile takes, and a rejected request reaches its caller without stopping the next.
+   * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain why a request waits on this side of the Worker.
+   */
+  public request<T>(
+    isWanted: () => boolean,
+    send: () => Promise<T>,
+  ): Promise<T | undefined> {
+    const answer = this.requests.then(() => (isWanted() ? send() : undefined));
+    this.requests = answer.then(
+      () => undefined,
+      () => undefined,
+    );
+    return answer;
   }
 
   /**
