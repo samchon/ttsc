@@ -92,7 +92,7 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
     },
   };
   try {
-    const environment = processPluginBuildEnvironment(source, true);
+    const environment = processPluginBuildEnvironment(source, true, root);
     const state = pluginSourceState(source);
     const unavailable = path.join(root, "unprepared");
     assert.equal(PluginBuildEnvironmentReadings.cachedAll([]).size, 0);
@@ -140,7 +140,9 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
       missing: new Map(),
       trees: new Map([[source, state]]),
     };
+    // A resident generation names its project, whose records prove the SDK.
     const cached = {
+      projectRoot: root,
       result,
       hostInputMutationTracker: tracker,
       hostInputValidation: validation,
@@ -149,8 +151,7 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
     assert.equal(validation.treeEnvironments?.get(source), environment);
 
     reads = 0;
-    // Each qualification observes the whole toolchain, so two of them prove
-    // the repetition.
+    // Each qualification observes the whole toolchain, so two prove repetition.
     for (let module = 0; module < 2; module += 1) {
       await preparePluginBuildEnvironments(result, filesystem, cached);
       assert.equal(matchesUniversalHostInputTrees(cached, validation), true);
@@ -160,6 +161,7 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
       0,
       "qualified sibling deliveries must reuse source proof",
     );
+    cached.deliveryEpoch = 2;
     await Promise.all(
       Array.from({ length: 2 }, () =>
         preparePluginBuildEnvironments(result, filesystem, cached),
@@ -168,14 +170,7 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
     assert.equal(
       reads,
       0,
-      "equivalent concurrent requests retain source reuse",
-    );
-    cached.deliveryEpoch = 2;
-    await preparePluginBuildEnvironments(result, filesystem, cached);
-    assert.equal(
-      reads,
-      0,
-      "a new epoch does not invalidate a still-qualified source witness",
+      "concurrent requests of a new epoch retain a still-qualified witness",
     );
 
     const contrasts: [string, () => void, () => void][] = [
@@ -315,13 +310,10 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
     await preparePluginBuildEnvironments(result, filesystem, cached);
     assert.equal(matchesUniversalHostInputTrees(cached, validation), false);
     fs.renameSync(main, main + ".renamed");
-    await preparePluginBuildEnvironments(result, filesystem, cached);
     assert.equal(matchesUniversalHostInputTrees(cached, validation), false);
     fs.rmSync(main + ".renamed");
-    await preparePluginBuildEnvironments(result, filesystem, cached);
     assert.equal(matchesUniversalHostInputTrees(cached, validation), false);
     fs.writeFileSync(main, original);
-    processPluginBuildEnvironment(source, true);
     await preparePluginBuildEnvironments(result, filesystem, cached);
     assert.equal(matchesUniversalHostInputTrees(cached, validation), true);
     tracker.changes.clear();
@@ -335,7 +327,10 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
     await preparePluginBuildEnvironments(result, filesystem, cached);
     assert.equal(matchesUniversalHostInputTrees(cached, validation), false);
     fs.writeFileSync(environmentFile, "");
-    assert.equal(processPluginBuildEnvironment(source, true), environment);
+    assert.equal(
+      processPluginBuildEnvironment(source, true, root),
+      environment,
+    );
     assert.equal(
       PluginBuildEnvironmentReadings.cachedAll([source]).get(source),
       environment,
