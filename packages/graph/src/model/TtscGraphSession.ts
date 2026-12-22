@@ -194,7 +194,7 @@ export class TtscGraphSession {
    * evaluation per verb. An already-cancelled request does not start one.
    */
   private async republishArtifacts(signal?: AbortSignal): Promise<void> {
-    const active = await this.admitPublication(signal);
+    const active = this.admitPublication(signal);
     if (
       this.artifacts !== undefined &&
       !(await artifactsAreStaleResident(this.artifacts, { signal: active }))
@@ -220,19 +220,20 @@ export class TtscGraphSession {
     )
       return false;
     const partial = this.artifacts.file !== null;
-    await this.publish(await this.admitPublication(signal));
+    await this.publish(this.admitPublication(signal));
     // A session closed meanwhile holds none, and its next request says so.
     return partial || this.artifacts?.file !== null;
   }
 
-  /** Join retired sidecars, and bound a publication by the session's life. */
-  private async admitPublication(signal?: AbortSignal): Promise<AbortSignal> {
+  /**
+   * Bound a publication by the session's life. The one before it has joined
+   * every sidecar it retired, so none is waited for here.
+   */
+  private admitPublication(signal?: AbortSignal): AbortSignal {
     const active =
       signal === undefined
         ? this.shutdown.signal
         : AbortSignal.any([signal, this.shutdown.signal]);
-    active.throwIfAborted();
-    await Promise.allSettled(this.retiredDaemons);
     active.throwIfAborted();
     return active;
   }
@@ -355,7 +356,7 @@ export class TtscGraphSession {
     return created;
   }
 
-  /** Close a sidecar, tracking it for its successor and for shutdown. */
+  /** Close a sidecar, tracking it for a shutdown that comes meanwhile. */
   private retireDaemon(daemon: TtscLintDaemon): Promise<void> {
     const closing = daemon.close();
     this.retiredDaemons.add(closing);
