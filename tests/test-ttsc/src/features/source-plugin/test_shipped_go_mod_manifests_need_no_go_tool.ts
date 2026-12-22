@@ -27,11 +27,9 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 export function test_shipped_go_mod_manifests_need_no_go_tool(): void {
   const root = TestProject.tmpdir("ttsc-shipped-go-mod-");
   const go = new AuthoredGoTool(path.join(root, "sdk"));
-  const reader = SourcePluginWorkspace.createGoModReader(
-    go.binary,
-    "shipped",
-    { GOENV: "off" },
-  );
+  const reader = SourcePluginWorkspace.createGoModReader(go.binary, "shipped", {
+    GOENV: "off",
+  });
   const shipped = path.join(TestProject.WORKSPACE_ROOT, "packages", "ttsc");
   const directories = [
     shipped,
@@ -58,9 +56,7 @@ export function test_shipped_go_mod_manifests_need_no_go_tool(): void {
       ),
     };
     try {
-      const { directives, modulePath } = go.run(() =>
-        reader.read(directory),
-      );
+      const { directives, modulePath } = go.run(() => reader.read(directory));
       assert.deepEqual({ directives, modulePath }, expected);
     } catch {
       const id = crypto

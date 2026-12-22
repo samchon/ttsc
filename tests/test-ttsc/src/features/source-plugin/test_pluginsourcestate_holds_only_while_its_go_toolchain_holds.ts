@@ -14,8 +14,8 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *
  * A bundler keeps a transform while the state it was reported with holds. The
  * sources and the process variables stay the same when the Go tool is replaced
- * or `go env -w` writes its file, and an edit made while Go is reading that file
- * must not be recorded as read.
+ * or `go env -w` writes its file, and an edit made while Go is reading that
+ * file must not be recorded as read.
  *
  * 1. Prove an unchanged state twice without asking Go again.
  * 2. Replace the tool, then create the settings file: each ends the state.

@@ -20,15 +20,15 @@ type Execute = NonNullable<
  * environment, and that a command it relays comes back as what it was.
  *
  * A language server keeps one worker for its whole session. An environment left
- * from an earlier request, or a failure softened on its way between the threads,
- * would keep serving plugins of a runtime that is no longer selected.
+ * from an earlier request, or a failure softened on its way between the
+ * threads, would keep serving plugins of a runtime that is no longer selected.
  *
  * 1. Resolve two configurations under two runtimes through one worker.
  * 2. Change, break and restore the environment; the kept proof follows it.
  * 3. Cancel a request while its command runs, then resolve again.
  * 4. Fail to start a command, which fails its request alone, then lose the proof
- *    of a command's end; the owner refuses all later work and reports it when it
- *    closes.
+ *    of a command's end; the owner refuses all later work and reports it when
+ *    it closes.
  *
  * @evidence contracts/testing.md#behavioral-verification The production resolver, its worker thread, the message relay and the capability store run on a real project.
  * @evidence contracts/testing.md#independent-expectations The runtime each command names, and the validity of each proof, follow from the authored environments alone.
@@ -74,7 +74,8 @@ export async function test_capability_worker_keeps_each_request_with_its_own_env
       output: [null, stdout, stderr],
       pid: 7,
       signal: signal ?? null,
-      status: error === undefined && signal === undefined ? (status ?? 0) : null,
+      status:
+        error === undefined && signal === undefined ? (status ?? 0) : null,
       stderr,
       stdout,
     };

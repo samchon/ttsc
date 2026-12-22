@@ -19,11 +19,13 @@ import type { answerCommands } from "../../internal/answerCommands";
  *
  * Excluded main files once claimed executable ownership, a line expression read
  * package clauses out of comments, and labels chose a host. An unrelated
- * ancestor workspace or another module's manifest gives a further wrong answer.
+ * ancestor workspace or another module's manifest gives a further wrong
+ * answer.
  *
  * 1. Give each answer of Go to a source whose text says the opposite.
  * 2. Observe two modules in one batch: one question each, in the module's own
- *    copy, with its own Go tool, the caller's build context and no ttsc overlay.
+ *    copy, with its own Go tool, the caller's build context and no ttsc
+ *    overlay.
  * 3. Propose nested, root and check sources, and admit packages inside a host.
  * 4. Derive the shared-host rule from the kinds alone, and labels from the plugin.
  *
@@ -176,17 +178,19 @@ export function test_native_source_classification_takes_the_package_go_selected(
     );
 
   // 2. One batch over two modules.
-  const batch = observe({ entry: plugin, executable: main, library: plugin }, () =>
-    NativeSourcePackages.ownPackages(
-      [library, nested, executable].map((source) => ({
-        source,
-        label: path.basename(source),
-      })),
-      env,
-      undefined,
-      undefined,
-      { overlays: [] },
-    ),
+  const batch = observe(
+    { entry: plugin, executable: main, library: plugin },
+    () =>
+      NativeSourcePackages.ownPackages(
+        [library, nested, executable].map((source) => ({
+          source,
+          label: path.basename(source),
+        })),
+        env,
+        undefined,
+        undefined,
+        { overlays: [] },
+      ),
   );
   assert.deepEqual(
     batch.value.map((observation) => observation.Name),
@@ -300,7 +304,11 @@ export function test_native_source_classification_takes_the_package_go_selected(
     [[one], "source-to-source", undefined],
     [[one, host("executable", "/one")], "emit", undefined],
     [[host("linked", "/two"), one], "emit", undefined],
-    [[one, two], "emit", "multiple compiler native backends cannot share one emit pass"],
+    [
+      [one, two],
+      "emit",
+      "multiple compiler native backends cannot share one emit pass",
+    ],
     [
       [one, two],
       "source-to-source",

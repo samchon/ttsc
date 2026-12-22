@@ -13,8 +13,8 @@ import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEv
 /**
  * Verifies source admission cannot change a byte path into a UTF-8 lookalike.
  *
- * 1. Answer the physical path lookup of both declaration kinds with ordinary
- *    text, a failure and a path that has no text.
+ * 1. Answer the physical path lookup of both declaration kinds with ordinary text,
+ *    a failure and a path that has no text.
  * 2. Author a Go module with a valid U+FFFD name and admit its contributor.
  * 3. On Linux, expose a distinct raw-name Go module through a readable alias.
  * 4. Require the actual loader and contributor validator to refuse the alias.

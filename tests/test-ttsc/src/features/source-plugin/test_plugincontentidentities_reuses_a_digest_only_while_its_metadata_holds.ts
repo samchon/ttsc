@@ -198,7 +198,11 @@ export function test_plugincontentidentities_reuses_a_digest_only_while_its_meta
     assert.ok(own !== undefined && own > 1n, "the cache root has a reference");
     PluginContentIdentities.sourceDirectory(lazy.store, module);
     lazy.store.listings.has(device);
-    assert.deepEqual(lazy.requests, [], "the cache's own device needs no other");
+    assert.deepEqual(
+      lazy.requests,
+      [],
+      "the cache's own device needs no other",
+    );
     for (const [dev, stamp, separable] of [
       [foreign, 99n, true],
       [foreign, 100n, false],

@@ -31,7 +31,8 @@ import { realpathHostInputPaths } from "../../../../../packages/ttsc/src/plugin/
  *    probed once (not twice), and a nearer manifest created before a second
  *    call is discovered.
  * 4. Collect the inputs of a nested project whose dependencies are installed
- *    beside its manifest, above it or nowhere, one of them named like a builtin.
+ *    beside its manifest, above it or nowhere, one of them named like a
+ *    builtin.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises realpathHostInputPaths, hashHostInputPaths and PluginPackageResolution.findNearestPackageJson over real files and symlinks with counting observation callbacks, checking exact call counts and updated results after mutations.
  * @evidence contracts/testing.md#independent-expectations Exact distinct path counts, literal file contents and real filesystem symlink targets define expected counts and observations independently of implementation internals.

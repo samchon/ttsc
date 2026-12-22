@@ -54,8 +54,8 @@ const joined = {
  *
  * 1. Compare the helper's launch and the command it is sent.
  * 2. Return every way a command ends, with its output in the asked encoding.
- * 3. Withdraw a command whose output is too large, or whose caller cancelled,
- *    and keep the first reason.
+ * 3. Withdraw a command whose output is too large, or whose caller cancelled, and
+ *    keep the first reason.
  * 4. Refuse each incomplete or contradictory receipt, naming only its lifetime
  *    fields.
  *
@@ -263,7 +263,12 @@ export async function test_owned_native_process_judges_every_answer_of_its_super
   assert.deepEqual(silent.result.stderr, Buffer.alloc(0));
 
   // 3. Withdrawal.
-  const withdrawn = { ...joined, cancelled: true, signal: "SIGKILL", status: null };
+  const withdrawn = {
+    ...joined,
+    cancelled: true,
+    signal: "SIGKILL",
+    status: null,
+  };
   for (const channel of ["stdout", "stderr"] as const) {
     const overflow = await run(
       async (supervisor) => {
@@ -324,7 +329,10 @@ export async function test_owned_native_process_judges_every_answer_of_its_super
     });
   });
   assert.equal(unstarted.error, absent);
-  assert.deepEqual([unstarted.states, unstarted.kept], [["not-started"], false]);
+  assert.deepEqual(
+    [unstarted.states, unstarted.kept],
+    [["not-started"], false],
+  );
 
   // 4. Receipts that prove nothing.
   const change = (fields: object) => ({ ...joined, ...fields });
@@ -379,7 +387,7 @@ export async function test_owned_native_process_judges_every_answer_of_its_super
     recursive: true,
   });
   assert.deepEqual(
-    ((talkative.error!.cause as Error).cause as Record<string, unknown>),
+    (talkative.error!.cause as Error).cause as Record<string, unknown>,
     {
       cancelled: false,
       cleanup: {

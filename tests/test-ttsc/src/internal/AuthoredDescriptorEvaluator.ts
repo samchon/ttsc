@@ -59,16 +59,12 @@ export class AuthoredDescriptorEvaluator {
 
   /** Run one synchronous load whose evaluations are answered here. */
   public run<T>(task: () => T): T {
-    return answerCommands(
-      this.answer,
-      task,
-      (command) => {
-        return (
-          this.probe(command) ??
-          AuthoredDescriptorEvaluator.runtime(command.binary)
-        );
-      },
-    );
+    return answerCommands(this.answer, task, (command) => {
+      return (
+        this.probe(command) ??
+        AuthoredDescriptorEvaluator.runtime(command.binary)
+      );
+    });
   }
 
   /**

@@ -121,7 +121,10 @@ export class AuthoredCompiler {
     const flags = AuthoredCompiler.parse(
       command.args.flatMap((arg) =>
         arg.startsWith("@")
-          ? fs.readFileSync(at(arg.slice(1)), "utf8").trim().split(/\s+/)
+          ? fs
+              .readFileSync(at(arg.slice(1)), "utf8")
+              .trim()
+              .split(/\s+/)
           : [arg],
       ),
     );
@@ -130,7 +133,8 @@ export class AuthoredCompiler {
     const config = at(flags.get("-p") ?? "tsconfig.json");
     let project: ReturnType<typeof AuthoredCompiler.configuration>;
     try {
-      project = input === undefined ? AuthoredCompiler.configuration(config) : {};
+      project =
+        input === undefined ? AuthoredCompiler.configuration(config) : {};
     } catch {
       return {
         status: 1,
@@ -231,7 +235,8 @@ export class AuthoredCompiler {
       if (file.endsWith(".d.ts") || typeof options.outDir !== "string")
         continue;
       // Of an installed package, the compiler emits only what it was asked to.
-      if (/[\\/]node_modules[\\/]/.test(file) && !roots.includes(file)) continue;
+      if (/[\\/]node_modules[\\/]/.test(file) && !roots.includes(file))
+        continue;
       const output = path.join(
         at(options.outDir),
         path
@@ -518,8 +523,9 @@ export namespace AuthoredCompiler {
    * The code of a source under the options of its compile.
    *
    * The sources of the unit suite use one import form for values, one for types
-   * and one export form, so this is all the lowering they need. `COMPILED_UNDER` becomes the target and the
-   * strictness, by which a running program names the project that compiled it.
+   * and one export form, so this is all the lowering they need.
+   * `COMPILED_UNDER` becomes the target and the strictness, by which a running
+   * program names the project that compiled it.
    */
   export function lower(
     file: string,
@@ -538,7 +544,10 @@ export namespace AuthoredCompiler {
         ? code.replace(/( from "\.[^"]*\.[cm]?)tsx?";/g, '$1js";')
         : code;
     return code
-      .replace(/import \{ ([^}]+) \} from ("[^"]+");/g, "const { $1 } = require($2);")
+      .replace(
+        /import \{ ([^}]+) \} from ("[^"]+");/g,
+        "const { $1 } = require($2);",
+      )
       .replace(/export const (\w+) =/g, "const $1 = exports.$1 =");
   }
 

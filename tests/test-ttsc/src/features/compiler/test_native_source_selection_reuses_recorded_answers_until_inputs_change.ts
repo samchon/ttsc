@@ -17,15 +17,15 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *
  * A warm load used to copy the plugin module and run `go list` twice on every
  * launch (samchon/ttsc#1721). Its generated workspace was then asked again when
- * a bundler switched `NODE_ENV`, which Go never reads (samchon/ttsc#1951), and a
- * declared compiler source was missing from one of the two compared digests
+ * a bundler switched `NODE_ENV`, which Go never reads (samchon/ttsc#1951), and
+ * a declared compiler source was missing from one of the two compared digests
  * (samchon/ttsc#1877).
  *
  * 1. Select once, then again: the second answer needs no Go.
  * 2. Move each input of the selection, one at a time.
  * 3. Move variables only a bundler or a terminal reads, then the lookup path of
- *    the toolchain.
- *    Then share one batch of observations between two selections.
+ *    the toolchain. Then share one batch of observations between two
+ *    selections.
  * 4. Select a directory Go refuses, and select in proposal mode.
  * 5. Move an input between its identity and Go's answer, then move it back.
  * 6. Damage the record.

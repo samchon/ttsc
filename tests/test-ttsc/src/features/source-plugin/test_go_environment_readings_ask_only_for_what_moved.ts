@@ -221,7 +221,8 @@ export function test_go_environment_readings_ask_only_for_what_moved(): void {
   PluginBuildEnvironmentWitness.requireToolchainProbe(native);
   for (const file of [module, `${module}/go.mod`, `${module}/go.work`])
     PluginBuildEnvironmentWitness.add(native, path.normalize(file));
-  const report = (): void => GoEnvironmentReading.reportRecovery(native, module);
+  const report = (): void =>
+    GoEnvironmentReading.reportRecovery(native, module);
   const { withRecoveryObservations } = GoEnvironmentReading;
   withRecoveryObservations(observing("own"), report);
   assert.deepEqual(seen, [], "nothing outside, nothing told");

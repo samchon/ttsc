@@ -44,8 +44,8 @@ const failing = (statement: string): string =>
  * 1. Run commands that end, fail, are cancelled before and while they run, and
  *    lose their end.
  * 2. Close with a command running, and close again.
- * 3. Cancel a request whose answer is already on its way, and send one that
- *    cannot be sent.
+ * 3. Cancel a request whose answer is already on its way, and send one that cannot
+ *    be sent.
  * 4. Lose the thread to an error and to an exit.
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner runs with its real queue, signals and thread events; the case reads its promises and what reached the command and the thread.

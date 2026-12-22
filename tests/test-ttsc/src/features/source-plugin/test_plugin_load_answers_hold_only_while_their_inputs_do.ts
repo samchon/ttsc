@@ -17,9 +17,9 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * do not move them.
  *
  * Every ttsx launch is a new process, and a plugin load used to read its Go
- * build environment (`go env`, `go version`, GOROOT) and evaluate its descriptor
- * again on each one, seconds per load after every input was proven unchanged
- * (samchon/ttsc#1852).
+ * build environment (`go env`, `go version`, GOROOT) and evaluate its
+ * descriptor again on each one, seconds per load after every input was proven
+ * unchanged (samchon/ttsc#1852).
  *
  * 1. Read a build environment whose C compiler is a fixture file into a fresh
  *    record store, mark the record, and read again: the marked record is

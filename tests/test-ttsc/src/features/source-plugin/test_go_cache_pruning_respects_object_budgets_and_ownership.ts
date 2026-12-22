@@ -146,12 +146,7 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
   // hour and a half old counts as recent and one of three hours does not.
   const heldCache = path.join(root, "held-objects");
   const minute = 60 * 1_000;
-  const refused = writeObject(
-    heldCache,
-    "30",
-    now - 240 * minute,
-    "12345678",
-  );
+  const refused = writeObject(heldCache, "30", now - 240 * minute, "12345678");
   const stale = writeObject(heldCache, "31", now - 180 * minute);
   const late = writeObject(heldCache, "32", now - 90 * minute);
   const recent = writeObject(heldCache, "33", now - minute);
@@ -167,10 +162,12 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
     },
     targetBytes: 12,
   });
-  assert.deepEqual(
-    [refused, stale, late, recent].map(fs.existsSync),
-    [true, false, true, true],
-  );
+  assert.deepEqual([refused, stale, late, recent].map(fs.existsSync), [
+    true,
+    false,
+    true,
+    true,
+  ]);
   assert.equal(
     fs.readFileSync(path.join(heldCache, ".ttsc-gc"), "utf8"),
     `${now - day + 60 * minute}\n`,

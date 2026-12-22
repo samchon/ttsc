@@ -16,8 +16,8 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *
  * Every launch is a new process, so an answer that is not reused runs Go again
  * each time, and one reused too long builds a plugin with the wrong toolchain.
- * A caller may opt in to ignoring jobserver, direnv, cowshed and shell state; by
- * default they are inputs, because a wrapper can read them.
+ * A caller may opt in to ignoring jobserver, direnv, cowshed and shell state;
+ * by default they are inputs, because a wrapper can read them.
  *
  * 1. Read once, then again with moved launch variables and scratch directories.
  * 2. Move a variable Go reads, and one nothing knows.

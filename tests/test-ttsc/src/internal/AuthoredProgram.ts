@@ -59,10 +59,14 @@ export namespace AuthoredProgram {
       execArgv: [...PRELOADS.flatMap((file) => ["--require", file]), ...flags],
       workerData: { ttsxProgram: root },
     });
-    worker.on("message", (message: { command?: string[]; report?: unknown }) => {
-      if (message.command !== undefined) result.commands.push(message.command);
-      else result.reports.push(message.report);
-    });
+    worker.on(
+      "message",
+      (message: { command?: string[]; report?: unknown }) => {
+        if (message.command !== undefined)
+          result.commands.push(message.command);
+        else result.reports.push(message.report);
+      },
+    );
     worker.on("error", (error) => {
       result.error = error as Error;
     });

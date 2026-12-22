@@ -112,9 +112,7 @@ export function test_a_descriptor_answer_rests_on_an_emit_no_other_file_decided(
 
   // 2. The compile reads the listed sources alone and writes only below its
   // folder, whatever the project asks.
-  const root = TestProject.physicalPath(
-    TestProject.tmpdir("ttsc-emit-alone-"),
-  );
+  const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-emit-alone-"));
   const directory = path.join(root, "alone");
   fs.mkdirSync(directory);
   const tsconfig = path.join(root, "tsconfig.json");

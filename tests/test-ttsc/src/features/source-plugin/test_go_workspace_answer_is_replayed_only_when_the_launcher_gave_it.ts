@@ -14,9 +14,9 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * launcher itself answered there.
  *
  * An overlay can require a toolchain the plugin's own module never selects, so
- * the generated workspace is asked again. Replaying that answer, or skipping the
- * question, is safe only without delegation; otherwise the binary would be keyed
- * on a toolchain that did not build it.
+ * the generated workspace is asked again. Replaying that answer, or skipping
+ * the question, is safe only without delegation; otherwise the binary would be
+ * keyed on a toolchain that did not build it.
  *
  * 1. Decide from the settings and from the first answer whether to ask at all.
  * 2. Remember a local answer, delete the workspace and recall it.

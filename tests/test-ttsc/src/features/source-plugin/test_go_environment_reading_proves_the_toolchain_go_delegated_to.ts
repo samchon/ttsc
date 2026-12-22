@@ -20,8 +20,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * appearing earlier on `PATH`, and keep building with the previous one.
  *
  * 1. Record an answer of a delegated toolchain, in another SDK and in the
- *    launcher's own; then let an earlier `PATH` candidate appear. Only an answer
- *    served without Go lends its observations to the caller.
+ *    launcher's own; then let an earlier `PATH` candidate appear. Only an
+ *    answer served without Go lends its observations to the caller.
  * 2. Give a second answer that names another version.
  * 3. Look the launcher itself up through `PATH`.
  * 4. On POSIX, report a GOROOT whose bytes JSON cannot carry.

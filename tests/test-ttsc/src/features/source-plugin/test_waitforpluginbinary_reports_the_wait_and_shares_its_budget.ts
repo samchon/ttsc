@@ -18,8 +18,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Wait 100 seconds for a live holder: a line at 30, 60 and 90 seconds, then the
  *    timeout. A quiet wait writes none.
- * 2. Begin a wait whose budget has run for 40 seconds, and change the holder at 50:
- *    it still ends at 100. A wait with 20 milliseconds left sleeps no longer.
+ * 2. Begin a wait whose budget has run for 40 seconds, and change the holder at
+ *    50: it still ends at 100. A wait with 20 milliseconds left sleeps no
+ *    longer.
  * 3. Publish the binary and release the lock between the wait's look at the binary
  *    and its look at the lock: the wait returns the binary.
  * 4. Wait without a lock: a published binary is returned, and without one the key

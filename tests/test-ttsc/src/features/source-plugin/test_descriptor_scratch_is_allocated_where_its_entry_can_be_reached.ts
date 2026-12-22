@@ -4,8 +4,8 @@ import path from "node:path";
 import { allocateEvaluationDirectory } from "../../../../../packages/ttsc/src/plugin/internal/load/allocateEvaluationDirectory";
 
 /**
- * Verifies the scratch folder of a typed descriptor evaluation is taken from the
- * best parent that accepts it.
+ * Verifies the scratch folder of a typed descriptor evaluation is taken from
+ * the best parent that accepts it.
  *
  * The generated entry imports the descriptor by a relative path, which two
  * Windows volumes do not have between them. A temporary folder that refuses a
@@ -111,7 +111,8 @@ export function test_descriptor_scratch_is_allocated_where_its_entry_can_be_reac
         candidates: candidates.map((directory) => ({ directory })),
         paths,
         recordParent: () => (++records, record),
-        source: paths === path.win32 ? "D:\\project\\plugin" : "/project/plugin",
+        source:
+          paths === path.win32 ? "D:\\project\\plugin" : "/project/plugin",
       });
     if (typeof outcome === "string")
       assert.throws(run, { message: outcome }, name);

@@ -99,12 +99,7 @@ export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): 
       "-mod=mod -tags=netgo,ttsc_compiler_batch",
     ],
     // A legacy list keeps a comma, a space or an apostrophe within its tag.
-    [
-      "7.1",
-      undefined,
-      "'-tags=a,b c'",
-      "'-tags= a,b c ttsc_compiler_batch'",
-    ],
+    ["7.1", undefined, "'-tags=a,b c'", "'-tags= a,b c ttsc_compiler_batch'"],
     [
       "7.1",
       undefined,

@@ -10,8 +10,9 @@ import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies the plugin cache collector removes a month-old binary, or the history
- * of a lock, only once everyone who may still use it has provably ended.
+ * Verifies the plugin cache collector removes a month-old binary, or the
+ * history of a lock, only once everyone who may still use it has provably
+ * ended.
  *
  * 1. Old entries: a lock of the previous protocol keeps its binary while its owner
  *    lives or its generation cannot be read, and not after its owner ended. A

@@ -10,8 +10,8 @@ import { goToolchainCandidates } from "../../../../../packages/ttsc/src/plugin/i
  * are looked for, under Windows and POSIX rules on every system.
  *
  * Each rule used to be reachable only on the system it belongs to, and most of
- * them on none: a build that searches another order than the process launch keys
- * itself on one tool and runs another.
+ * them on none: a build that searches another order than the process launch
+ * keys itself on one tool and runs another.
  *
  * 1. List the candidates of a tool name.
  * 2. Choose among them by the kind of file Windows starts first.

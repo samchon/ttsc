@@ -115,10 +115,7 @@ export function test_go_mod_reader_reuses_a_recorded_parse_until_its_inputs_chan
     );
   }
 
-  fs.writeFileSync(
-    manifest,
-    `${authored}replace example.com/late => ../dep\n`,
-  );
+  fs.writeFileSync(manifest, `${authored}replace example.com/late => ../dep\n`);
   const load = () => {
     const readers = new Map<string, SourcePluginWorkspace.GoModReader>();
     const store = open();

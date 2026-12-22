@@ -57,7 +57,11 @@ export function test_pluginbinaryuse_dates_its_record_to_every_use(): void {
 
   const late = start + 60 * day;
   assert.equal(PluginBinaryUse.holds(entry, second, late), false);
-  assert.equal(used(), start + day + 1, "an instance without it renews nothing");
+  assert.equal(
+    used(),
+    start + day + 1,
+    "an instance without it renews nothing",
+  );
   PluginBinaryUse.retain(entry, second, late);
   assert.equal(used(), late, "a second instance dates the record it found");
   assert.equal(PluginBinaryUse.holds(entry, second, late + day), true);

@@ -22,8 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    nothing is recorded.
  * 2. Run `digest` with a stable separable observation; assert `observe` runs twice
  *    (before and after `read`), then a second call reuses the record with one
- *    `observe` and zero `read` calls. Delete the record: the store still answers
- *    from its one reading of it, and reads a moved subject anew.
+ *    `observe` and zero `read` calls. Delete the record: the store still
+ *    answers from its one reading of it, and reads a moved subject anew.
  * 3. Run `digest` with a separable observation whose signature moves during
  *    `read`; assert `observe` runs twice and nothing is recorded.
  * 4. Follow the listing a record hands to its observations, also a damaged one.

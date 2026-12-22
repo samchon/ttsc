@@ -14,7 +14,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Fill the cache past the limit with a large, a second large and a small recent
  *    entry: the cohort takes the first and the small one, so the second goes.
- *    Date the last two beyond the recent window: the small, oldest one goes too.
+ *    Date the last two beyond the recent window: the small, oldest one goes
+ *    too.
  * 2. Stay between target and limit: nothing goes.
  * 3. Keep the cache over its limit through an entry in use: the next pass is due
  *    after the recent window instead of a day later. An entry whose removal is

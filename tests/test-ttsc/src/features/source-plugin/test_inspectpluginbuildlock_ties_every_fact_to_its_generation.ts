@@ -18,8 +18,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    naming an ended process: the lock stays held.
  * 2. Read the size of the running build's output, and none from another
  *    generation's build, a directory, or a link to another place.
- * 3. Look repeatedly: one observer record, no candidate left, and no further
- *    entry made in the lock's directory.
+ * 3. Look repeatedly: one observer record, no candidate left, and no further entry
+ *    made in the lock's directory.
  * 4. Release the lock during a look, once with a successor: the look reports it
  *    released. An id that is unreadable for a moment is read again, and a place
  *    that cannot be asked is not free.

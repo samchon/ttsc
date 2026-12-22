@@ -201,17 +201,67 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
     prepare: { stdout: JSON.stringify({ ...receipt, ...change }) },
   });
   const rows: [name: string, scene: IScene, reason: string, sent: number][] = [
-    ["not asked for", { env: { TTSC_PACKAGE_ARTIFACTS: "true" } }, "disabled", 0],
-    ["a cache of the caller", { env: { GOCACHEPROG: "own" } }, "caller-gocacheprog", 0],
-    ["a relative helper", { env: { TTSC_PACKAGE_ARTIFACT_HELPER: "helper" } }, "helper-unavailable", 0],
-    ["a missing helper", { env: { TTSC_PACKAGE_ARTIFACT_HELPER: file("none") } }, "helper-unavailable", 0],
-    ["a folder as helper", { env: { TTSC_PACKAGE_ARTIFACT_HELPER: root } }, "helper-unavailable", 0],
-    ["a relative manifest", { env: { TTSC_PACKAGE_ARTIFACT_MANIFEST: "m.json" } }, "manifest-unavailable", 0],
-    ["a manifest without digest", { env: { TTSC_PACKAGE_ARTIFACT_SHA256: undefined } }, "manifest-unavailable", 0],
-    ["a malformed digest", { env: { TTSC_PACKAGE_ARTIFACT_SHA256: "A".repeat(64) } }, "manifest-unavailable", 0],
-    ["a digest without manifest", { env: { TTSC_PACKAGE_ARTIFACT_MANIFEST: undefined } }, "manifest-unavailable", 0],
+    [
+      "not asked for",
+      { env: { TTSC_PACKAGE_ARTIFACTS: "true" } },
+      "disabled",
+      0,
+    ],
+    [
+      "a cache of the caller",
+      { env: { GOCACHEPROG: "own" } },
+      "caller-gocacheprog",
+      0,
+    ],
+    [
+      "a relative helper",
+      { env: { TTSC_PACKAGE_ARTIFACT_HELPER: "helper" } },
+      "helper-unavailable",
+      0,
+    ],
+    [
+      "a missing helper",
+      { env: { TTSC_PACKAGE_ARTIFACT_HELPER: file("none") } },
+      "helper-unavailable",
+      0,
+    ],
+    [
+      "a folder as helper",
+      { env: { TTSC_PACKAGE_ARTIFACT_HELPER: root } },
+      "helper-unavailable",
+      0,
+    ],
+    [
+      "a relative manifest",
+      { env: { TTSC_PACKAGE_ARTIFACT_MANIFEST: "m.json" } },
+      "manifest-unavailable",
+      0,
+    ],
+    [
+      "a manifest without digest",
+      { env: { TTSC_PACKAGE_ARTIFACT_SHA256: undefined } },
+      "manifest-unavailable",
+      0,
+    ],
+    [
+      "a malformed digest",
+      { env: { TTSC_PACKAGE_ARTIFACT_SHA256: "A".repeat(64) } },
+      "manifest-unavailable",
+      0,
+    ],
+    [
+      "a digest without manifest",
+      { env: { TTSC_PACKAGE_ARTIFACT_MANIFEST: undefined } },
+      "manifest-unavailable",
+      0,
+    ],
     ["a missing manifest", { raw: () => undefined }, "manifest-unreadable", 0],
-    ["a folder as manifest", { raw: (location) => fs.mkdirSync(location) }, "manifest-size", 0],
+    [
+      "a folder as manifest",
+      { raw: (location) => fs.mkdirSync(location) },
+      "manifest-size",
+      0,
+    ],
     ["an empty manifest", { raw: "" }, "manifest-size", 0],
     [
       "an oversized manifest",
@@ -224,34 +274,120 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
       "manifest-size",
       0,
     ],
-    ["another manifest", { env: { TTSC_PACKAGE_ARTIFACT_SHA256: "1".repeat(64) } }, "manifest-untrusted", 0],
+    [
+      "another manifest",
+      { env: { TTSC_PACKAGE_ARTIFACT_SHA256: "1".repeat(64) } },
+      "manifest-untrusted",
+      0,
+    ],
     ["a cut manifest", { raw: "{" }, "manifest-invalid", 0],
     ["a null manifest", { raw: "null" }, "manifest-invalid", 0],
     ["another release", changed({ release: "1.2.4" }), "release-mismatch", 0],
     ["no pack list", changed({ packs: "deps" }), "release-mismatch", 0],
     ["no packs", changed({ packs: [] }), "pack-selection-unsupported", 0],
-    ["too many packs", changed({ packs: packs(65) }), "pack-selection-unsupported", 0],
-    ["a pack name with a path", changed({ packs: [{ name: "../deps" }] }), "pack-selection-unsupported", 0],
-    ["a nameless pack", changed({ packs: [{}] }), "pack-selection-unsupported", 0],
-    ["a null pack", changed({ packs: [null] }), "pack-selection-unsupported", 0],
-    ["a refused toolchain", { tuple: { status: 1 } }, "go-tuple-unsupported", 1],
-    ["a killed helper", { tuple: { signal: "SIGKILL" } }, "go-tuple-unsupported", 1],
+    [
+      "too many packs",
+      changed({ packs: packs(65) }),
+      "pack-selection-unsupported",
+      0,
+    ],
+    [
+      "a pack name with a path",
+      changed({ packs: [{ name: "../deps" }] }),
+      "pack-selection-unsupported",
+      0,
+    ],
+    [
+      "a nameless pack",
+      changed({ packs: [{}] }),
+      "pack-selection-unsupported",
+      0,
+    ],
+    [
+      "a null pack",
+      changed({ packs: [null] }),
+      "pack-selection-unsupported",
+      0,
+    ],
+    [
+      "a refused toolchain",
+      { tuple: { status: 1 } },
+      "go-tuple-unsupported",
+      1,
+    ],
+    [
+      "a killed helper",
+      { tuple: { signal: "SIGKILL" } },
+      "go-tuple-unsupported",
+      1,
+    ],
     ["a cut tuple", { tuple: { stdout: "{" } }, "go-tuple-invalid", 1],
-    ["another toolchain", { tuple: { stdout: JSON.stringify({ ...tuple, goVersion: "go1.27.2" }) } }, "go-tuple-mismatch", 1],
-    ["a tuple without version", { ...changed({ tuple: {} }), tuple: { stdout: "{}" } }, "go-tuple-invalid", 1],
-    ["a refused graph", { list: { status: 1, stdout: graph } }, "package-graph-unavailable", 2],
-    ["a graph line of three fields", listed("fmt|std|\n"), "package-graph-invalid", 2],
-    ["a graph line without path", listed("|std||false\n"), "package-graph-invalid", 2],
-    ["a graph line without module", listed("fmt|||false\n"), "package-graph-invalid", 2],
-    ["a graph line of unknown role", listed("fmt|std||maybe\n"), "package-graph-invalid", 2],
+    [
+      "another toolchain",
+      {
+        tuple: { stdout: JSON.stringify({ ...tuple, goVersion: "go1.27.2" }) },
+      },
+      "go-tuple-mismatch",
+      1,
+    ],
+    [
+      "a tuple without version",
+      { ...changed({ tuple: {} }), tuple: { stdout: "{}" } },
+      "go-tuple-invalid",
+      1,
+    ],
+    [
+      "a refused graph",
+      { list: { status: 1, stdout: graph } },
+      "package-graph-unavailable",
+      2,
+    ],
+    [
+      "a graph line of three fields",
+      listed("fmt|std|\n"),
+      "package-graph-invalid",
+      2,
+    ],
+    [
+      "a graph line without path",
+      listed("|std||false\n"),
+      "package-graph-invalid",
+      2,
+    ],
+    [
+      "a graph line without module",
+      listed("fmt|||false\n"),
+      "package-graph-invalid",
+      2,
+    ],
+    [
+      "a graph line of unknown role",
+      listed("fmt|std||maybe\n"),
+      "package-graph-invalid",
+      2,
+    ],
     ["no action list", changed({ actions: {} }), "manifest-invalid", 2],
     ["a null action", changed({ actions: [null] }), "manifest-invalid", 2],
-    ...["pack", "packagePath", "modulePath", "moduleVersion", "moduleRole"].flatMap(
-      (member): typeof rows => [
-        [`an action without ${member}`, changed({ actions: [action("deps", { [member]: undefined })] }), "manifest-invalid", 2],
-        [`an action with a numeric ${member}`, changed({ actions: [action("deps", { [member]: 1 })] }), "manifest-invalid", 2],
+    ...[
+      "pack",
+      "packagePath",
+      "modulePath",
+      "moduleVersion",
+      "moduleRole",
+    ].flatMap((member): typeof rows => [
+      [
+        `an action without ${member}`,
+        changed({ actions: [action("deps", { [member]: undefined })] }),
+        "manifest-invalid",
+        2,
       ],
-    ),
+      [
+        `an action with a numeric ${member}`,
+        changed({ actions: [action("deps", { [member]: 1 })] }),
+        "manifest-invalid",
+        2,
+      ],
+    ]),
     ...Object.entries({
       packagePath: "example.com/dep/other",
       modulePath: "example.com/other",
@@ -263,20 +399,63 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
       "no-matching-packs",
       2,
     ]),
-    ["an action of an unnamed pack", changed({ actions: [action("unnamed")] }), "no-matching-packs", 2],
+    [
+      "an action of an unnamed pack",
+      changed({ actions: [action("unnamed")] }),
+      "no-matching-packs",
+      2,
+    ],
     [
       "nine matching packs",
-      changed({ packs: packs(9), actions: packs(9).map(({ name }) => action(name)) }),
+      changed({
+        packs: packs(9),
+        actions: packs(9).map(({ name }) => action(name)),
+      }),
       "pack-selection-unsupported",
       2,
     ],
-    ["a failed preparation", { prepare: { status: 1 } }, "preparation-failed", 3],
-    ["a cut receipt", { prepare: { stdout: "{" } }, "preparation-receipt-invalid", 3],
-    ["a null receipt", { prepare: { stdout: "null" } }, "preparation-receipt-invalid", 3],
-    ["a receipt of fewer packs", received({ selectedPacks: ["deps"] }), "preparation-receipt-invalid", 3],
-    ["a receipt of other packs", received({ selectedPacks: ["std", "deps"] }), "preparation-receipt-invalid", 3],
-    ["a receipt without packs", received({ selectedPacks: "deps,std" }), "preparation-receipt-invalid", 3],
-    ["a receipt without storage", received({ storage: null }), "preparation-receipt-invalid", 3],
+    [
+      "a failed preparation",
+      { prepare: { status: 1 } },
+      "preparation-failed",
+      3,
+    ],
+    [
+      "a cut receipt",
+      { prepare: { stdout: "{" } },
+      "preparation-receipt-invalid",
+      3,
+    ],
+    [
+      "a null receipt",
+      { prepare: { stdout: "null" } },
+      "preparation-receipt-invalid",
+      3,
+    ],
+    [
+      "a receipt of fewer packs",
+      received({ selectedPacks: ["deps"] }),
+      "preparation-receipt-invalid",
+      3,
+    ],
+    [
+      "a receipt of other packs",
+      received({ selectedPacks: ["std", "deps"] }),
+      "preparation-receipt-invalid",
+      3,
+    ],
+    [
+      "a receipt without packs",
+      received({ selectedPacks: "deps,std" }),
+      "preparation-receipt-invalid",
+      3,
+    ],
+    [
+      "a receipt without storage",
+      received({ storage: null }),
+      "preparation-receipt-invalid",
+      3,
+    ],
     ...Object.keys(receipt)
       .filter((member) => member !== "selectedPacks" && member !== "storage")
       .map((member): (typeof rows)[number] => [
@@ -285,14 +464,17 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
         "preparation-receipt-invalid",
         3,
       ]),
-    ...["downloadMillis", "extractMillis", "admissionMillis", "totalMillis"].map(
-      (member): (typeof rows)[number] => [
-        `a receipt with a negative ${member}`,
-        received({ [member]: -1 }),
-        "preparation-receipt-invalid",
-        3,
-      ],
-    ),
+    ...[
+      "downloadMillis",
+      "extractMillis",
+      "admissionMillis",
+      "totalMillis",
+    ].map((member): (typeof rows)[number] => [
+      `a receipt with a negative ${member}`,
+      received({ [member]: -1 }),
+      "preparation-receipt-invalid",
+      3,
+    ]),
     ...Object.keys(storage).flatMap((member): typeof rows =>
       [-1, "5"].map((value) => [
         `a receipt with ${value} as ${member}`,
@@ -301,7 +483,12 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
         3,
       ]),
     ),
-    ["a path Go cannot quote", { artifactRoot: file(`both'"`) }, "helper-path-unquotable", 3],
+    [
+      "a path Go cannot quote",
+      { artifactRoot: file(`both'"`) },
+      "helper-path-unquotable",
+      3,
+    ],
   ];
   for (const [name, scene, reason, sent] of rows) {
     const { commands, env, selection } = prepare(scene);
@@ -326,7 +513,9 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
     const digest = crypto.createHash("sha256").update(text).digest("hex");
     const describe = (artifactManifestSHA256: unknown): void =>
       TestProject.writeFiles(root, {
-        [`${platform}/package.json`]: JSON.stringify({ artifactManifestSHA256 }),
+        [`${platform}/package.json`]: JSON.stringify({
+          artifactManifestSHA256,
+        }),
       });
     const installed = {
       platform,
@@ -506,7 +695,14 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
     commands.map(({ args, binary, cwd }) => ({ args, binary, cwd })),
     [
       {
-        args: ["list", "-trimpath", "-buildvcs=false", "-deps", "-json", "./cmd/plugin"],
+        args: [
+          "list",
+          "-trimpath",
+          "-buildvcs=false",
+          "-deps",
+          "-json",
+          "./cmd/plugin",
+        ],
         binary: file("go"),
         cwd: root,
       },

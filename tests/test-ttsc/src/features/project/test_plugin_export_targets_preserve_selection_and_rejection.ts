@@ -257,7 +257,12 @@ export async function test_plugin_export_targets_preserve_selection_and_rejectio
         "/plugins/a.longsuffix",
       ],
       // One "x" cannot be the prefix and the suffix at once.
-      ["a request below its pattern", { "./x*x": descriptorOnly }, hidden, "/x"],
+      [
+        "a request below its pattern",
+        { "./x*x": descriptorOnly },
+        hidden,
+        "/x",
+      ],
       [
         "a parent the URL parser reveals",
         { ".": { ttsc: "./.\t./outside.cjs" } },

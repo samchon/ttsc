@@ -19,8 +19,8 @@ import { declaresHostInputReads } from "../../../../../packages/ttsc/src/plugin/
  * 2. Publish authored observations and change content, candidates and targets.
  * 3. Refuse incomplete/conflicting proofs and malformed or unreadable entries.
  * 4. Require a stored entry to name each ordinary input once.
- * 5. Write into a default workspace store, which is marked before its first
- *    entry, and age an entry that only a hit may date again.
+ * 5. Write into a default workspace store, which is marked before its first entry,
+ *    and age an entry that only a hit may date again.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual declaresHostInputReads and PluginDescriptorEvaluationCache.write/read on private files. Literal declaration booleans, exact returned evaluations, absent publication and null misses distinguish declaration, persistence and currentness.
  * @evidence contracts/testing.md#independent-expectations Independent SHA-256 over authored bytes and native realpath over owned inputs supply observations; unchanged inputs permit the exact authored answer, changed bytes/candidate existence/physical target require null. Explicit declaration tables and writer refusals are contract expectations, not outputs copied from cache helpers.

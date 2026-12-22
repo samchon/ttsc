@@ -22,8 +22,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * 1. Send each query and compare the executable, arguments, directory and
  *    environment.
  * 2. Answer each one with every kind of failure, then with malformed output.
- * 3. Launch a Windows batch wrapper, a native tool and a missing wrapper under
- *    the rules of each system.
+ * 3. Launch a Windows batch wrapper, a native tool and a missing wrapper under the
+ *    rules of each system.
  *
  * @evidence contracts/testing.md#behavioral-verification GoEnvironmentReading.read, a go.mod reader, NativeSourcePackages.read, SourcePluginWorkspace.writeGoWork and spawnGoTool run whole; the launch owner of the product receives what a process would have received.
  * @evidence contracts/testing.md#independent-expectations The arguments, variables and messages are literals. The switches of cmd.exe and the quoting of its arguments follow the Windows command line rules.
@@ -295,11 +295,7 @@ export function test_go_commands_are_sent_exactly_and_their_failures_named(): vo
   ] as const) {
     const { request } = launch(binary, platform);
     assert.equal(request!.binary, binary);
-    assert.deepEqual(request!.args, [
-      "build",
-      'a "b" %PATH% !x!',
-      "C:\\dir\\",
-    ]);
+    assert.deepEqual(request!.args, ["build", 'a "b" %PATH% !x!', "C:\\dir\\"]);
     assert.notEqual(request!.options.windowsVerbatimArguments, true);
   }
 }
