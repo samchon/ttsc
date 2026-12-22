@@ -44,16 +44,23 @@ import type { watchDirectory } from "./watchDirectory";
  * packages the topology does not hear is handed over to it as well
  * (samchon/ttsc#2542). A name that starts with a dot is no package.
  *
+ * Of those that stand already, the manifests of the installed members name the
+ * ones their declarations can look for (samchon/ttsc#2603). An install replaces
+ * such a package as a whole, which its place shows. Only one linked from outside
+ * the installed packages gets its files in place, so it alone is heard inside.
+ *
  * @evidence contracts/common.md#principled-implementation Where a link leads is asked of the filesystem and compared with where it led; one that moved while the build read is told by its own change time.
  * @evidence contracts/common.md#clear-and-simple-design This owner knows which links matter; `PlaceWatch` hears them, and the topology only hands over its members.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package manager's layout is assumed; any link that leads to a member counts.
  * @evidence contracts/common.md#meaningful-documentation The prose states why members alone do not tell, which links count and why a missing one is kept.
  * @evidence contracts/portability.md#os-neutral-implementation Node reports junctions and symbolic links alike, and physical paths come from the native realpath.
  * @evidence contracts/performance.md#efficient-algorithms One lookup per directory at or above a member; the links of one `node_modules` directory are read together.
- * @evidence contracts/performance.md#reuse-equivalent-work A membership with the same directories asks nothing, and a directory of links is read again only after its change time moved.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Holders no member needs are dropped with each new set of directories, and close releases the watchers.
+ * @evidence contracts/performance.md#reuse-equivalent-work A membership with the same directories asks nothing, and a directory of links or a manifest is read again only after its change time moved.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Holders and manifests no member needs are dropped with each new set of directories, and close releases the watchers.
  */
 export class MemberLinkWatch {
+  /** What each installed member's package depends on, by its directory. */
+  private dependencies = new Map<string, Dependencies>();
   private files: ReadonlyMap<string, string> | undefined;
   /** What appeared in each unheard directory of packages, until it is told. */
   private readonly gained = new Map<string, readonly string[]>();
@@ -229,6 +236,12 @@ export class MemberLinkWatch {
     const nearer = this.nearerPlaces(directories).filter(
       ({ path: place }) => !links.has(place),
     );
+    const named = new Set(nearer.map(({ path: place }) => place));
+    nearer.push(
+      ...this.missedPlaces(directories).filter(
+        ({ path: place }) => !links.has(place) && !named.has(place),
+      ),
+    );
     const hears = this.topology.hears();
     const unheard = [...this.holders.keys()].filter(
       (holder) => !hears(holder),
@@ -284,9 +297,10 @@ export class MemberLinkWatch {
           this.topology.onArrived(entry);
     }
     // One waited for before is told when it moves.
-    for (const { path: place, target } of nearer)
+    for (const { path: place, target, whole } of nearer)
       if (
         target !== "" &&
+        whole !== true &&
         heard.get(place)?.nearer !== true &&
         !arrived.has(place)
       )
@@ -334,6 +348,7 @@ export class MemberLinkWatch {
    */
   public close(): void {
     this.places.close();
+    this.dependencies.clear();
     this.gained.clear();
     this.holders.clear();
   }
@@ -449,13 +464,56 @@ export class MemberLinkWatch {
     }
     return places;
   }
+
+  /**
+   * The packages an installed member depends on that stand where it finds them
+   * and hold no member. A dependency that stands nowhere is told once it
+   * appears.
+   */
+  private missedPlaces(directories: ReadonlySet<string>): Link[] {
+    const last = this.dependencies;
+    this.dependencies = new Map();
+    const places = new Map<string, Link>();
+    for (const directory of directories) {
+      if (packageNameOf(directory) === undefined) continue;
+      const dependencies = readDependencies(directory, last.get(directory));
+      this.dependencies.set(directory, dependencies);
+      for (const name of dependencies.names) {
+        const place = this.standingAt(directory, name);
+        if (place === undefined || places.has(place) || directories.has(place))
+          continue;
+        places.set(place, {
+          nearer: true,
+          path: place,
+          target: PRESENT,
+          whole: targetOf(place).split(path.sep).includes("node_modules"),
+        });
+      }
+    }
+    return [...places.values()];
+  }
+
+  /** Where resolution finds a package's directory from another one. */
+  private standingAt(directory: string, name: string): string | undefined {
+    for (let above = directory; ; ) {
+      const place = path.join(above, "node_modules", name);
+      if (this.holders.get(path.dirname(place))?.entries.has(place))
+        return place;
+      const parent = path.dirname(above);
+      if (parent === above) return undefined;
+      above = parent;
+    }
+  }
 }
 
 /** A link, or a place none stands at yet, and where it leads. */
 type Link = {
   /** Whether it is a directory of packages, whose new entries are told. */
   entries?: true;
-  /** Whether a package found farther up would be found here instead. */
+  /**
+   * Whether a package found farther up, or one no member supplies, would be
+   * found here instead.
+   */
   nearer?: boolean;
   path: string;
   /**
@@ -463,6 +521,14 @@ type Link = {
    * names the directory itself, since another one can take its path.
    */
   target: string;
+  /** Whether it is only ever replaced as a whole, as an installed one is. */
+  whole?: boolean;
+};
+
+/** The packages one manifest names, and when it changed. */
+type Dependencies = {
+  changedAt: number | undefined;
+  names: readonly string[];
 };
 
 /** Stands for a nearer package whose state was not read yet. */
@@ -536,6 +602,32 @@ function readHolder(
     links,
     scopes,
   };
+}
+
+/** Read what a package depends on, or keep `last` while its manifest stands. */
+function readDependencies(
+  directory: string,
+  last: Dependencies | undefined,
+): Dependencies {
+  const manifest = path.join(directory, "package.json");
+  const changedAt = WatchFileSnapshot.changedAt(
+    WatchFileSnapshot.stat(manifest),
+  );
+  if (last !== undefined && last.changedAt === changedAt) return last;
+  const names = new Set<string>();
+  if (changedAt !== undefined)
+    try {
+      const parsed = JSON.parse(fs.readFileSync(manifest, "utf8"));
+      for (const field of [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+      ])
+        for (const name of Object.keys(parsed[field] ?? {})) names.add(name);
+    } catch {
+      // One that vanished or cannot be parsed names no package.
+    }
+  return { changedAt, names: [...names] };
 }
 
 /** Whether no import can name an entry of a directory of packages. */

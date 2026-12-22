@@ -29,6 +29,11 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    the build ran are told once each. A removal, a cache and a repeated event
  *    tell nothing (samchon/ttsc#2542). The nearer package that stood before is
  *    given to be heard, once (samchon/ttsc#2578).
+ * 7. Let the installed package depend on a linked package that is not built and on
+ *    an installed one without declarations, beside a linked one nothing depends
+ *    on: only the first is given to be heard. A replacement of either
+ *    dependency is told once, and one of the third tells nothing
+ *    (samchon/ttsc#2603).
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner reads real directories and links; the listing is counted at its own parameter.
  * @evidence contracts/testing.md#independent-expectations Node's resolution fixes which directories can supply the package; the counts follow from which directories moved.
@@ -48,16 +53,17 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
   const store = (version: number): string =>
     at("node_modules", ".store", `dep@${version}`, "node_modules", "dep");
   const link = at("node_modules", "dep");
-  const lead = (version: number): void => {
-    if (fs.existsSync(link))
-      if (process.platform === "win32") fs.rmdirSync(link);
-      else fs.unlinkSync(link);
+  const point = (location: string, target: string): void => {
+    if (fs.existsSync(location))
+      if (process.platform === "win32") fs.rmdirSync(location);
+      else fs.unlinkSync(location);
     fs.symlinkSync(
-      store(version),
-      link,
+      target,
+      location,
       process.platform === "win32" ? "junction" : "dir",
     );
   };
+  const lead = (version: number): void => point(link, store(version));
   const nearer = at("app", "node_modules");
   const files = [
     create(at("app", "src", "main.ts")),
@@ -247,5 +253,44 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
     assert.deepEqual(raced.arrivals(), [during], "installed during the build");
   } finally {
     raced.watch.close();
+  }
+
+  // 7.
+  fs.writeFileSync(
+    path.join(store(1), "package.json"),
+    JSON.stringify({
+      dependencies: { absent: "1", plain: "1" },
+      peerDependencies: { linked: "1" },
+    }),
+    "utf8",
+  );
+  const linked = path.join(packages, "linked");
+  const plain = path.join(packages, "plain");
+  const stray = path.join(packages, "stray");
+  for (const name of ["linked", "built", "stray"])
+    create(at("packages", name, "src", "index.ts"));
+  create(path.join(plain, "lib", "index.js"));
+  point(linked, at("packages", "linked"));
+  point(stray, at("packages", "stray"));
+  await waitPastFileTimeSlack(base);
+  const depended = open(false);
+  try {
+    depended.watch.follow(members());
+    assert.deepEqual(
+      depended.stood,
+      [[path.join(nearer, "dep")], [linked, path.join(linked, "src")]],
+      "of the others, only the linked dependency is heard inside",
+    );
+    assert.deepEqual(depended.arrivals(), []);
+    point(linked, at("packages", "built"));
+    point(stray, at("packages", "built"));
+    fs.renameSync(plain, at("former-plain"));
+    create(path.join(plain, "lib", "index.js"));
+    assert.deepEqual(await depended.moves(), []);
+    assert.deepEqual(depended.arrivals().sort(), [linked, plain]);
+    assert.deepEqual(await depended.moves(), []);
+    assert.deepEqual(depended.arrivals(), [], "told once");
+  } finally {
+    depended.watch.close();
   }
 }
