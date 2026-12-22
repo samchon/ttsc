@@ -2,11 +2,10 @@ import path from "node:path";
 
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import type { TtscEnvelopeDerivation } from "../envelope/TtscEnvelopeDerivation";
-import { derivationIdentity } from "../envelope/derivationIdentity";
-import { deriveWatchInputsFromIndexes } from "../envelope/deriveWatchInputsFromIndexes";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
 import { envelopeGraphIndexes } from "../envelope/envelopeGraphIndexes";
 import { hostSpelling } from "../envelope/hostSpelling";
+import { selectAffectedFiles } from "../envelope/selectAffectedFiles";
 import { selectPluginSourceInputs } from "../envelope/selectPluginSourceInputs";
 import { selectWatchInputs } from "../envelope/selectWatchInputs";
 import type { TtscTransformHooks } from "./TtscTransformHooks";
@@ -217,26 +216,39 @@ function groupedWatchMatcher(
 }
 
 /**
- * Match a changed path against one importer's dependency selection using only
- * the routing data borrowed from its generation.
+ * Match changed paths against importers using only the routing data borrowed
+ * from their generation. The host asks every importer about the same set, so
+ * the pass over the generation runs once per set (samchon/ttsc#2326).
  */
 function makeWatchMatcher(
-  state: Parameters<typeof deriveWatchInputsFromIndexes>[0],
-  graph: Parameters<typeof deriveWatchInputsFromIndexes>[1],
-  options: Omit<Parameters<typeof deriveWatchInputsFromIndexes>[2], "file">,
-  dependencies: Parameters<typeof deriveWatchInputsFromIndexes>[3],
-  pluginSources: readonly string[],
+  ...[state, graph, options, dependencies, pluginSources]: MatcherSource
 ): WatchMatcher {
-  return (file, changed) =>
-    deriveWatchInputsFromIndexes(
-      state,
-      graph,
-      { ...options, file },
-      dependencies,
-      pluginSources,
-      derivationIdentity(state, file),
-    ).some((input) => changed.has(path.resolve(input)));
+  const affected = new WeakMap<
+    ReadonlySet<string>,
+    ReturnType<typeof selectAffectedFiles>
+  >();
+  return (file, changed) => {
+    let match = affected.get(changed);
+    if (match === undefined) {
+      match = selectAffectedFiles(
+        state,
+        graph,
+        options,
+        dependencies,
+        pluginSources,
+        changed,
+      );
+      affected.set(changed, match);
+    }
+    return match(file);
+  };
 }
+
+/** What a matcher keeps of its generation: every parameter but the change. */
+type MatcherSource =
+  Parameters<typeof selectAffectedFiles> extends [...infer Source, unknown]
+    ? Source
+    : never;
 
 function bindWatchMatcher(
   match: WatchMatcher,

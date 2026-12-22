@@ -1,10 +1,8 @@
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
-import { toProjectKey } from "../project/toProjectKey";
 import type { TtscEnvelopeDerivation } from "./TtscEnvelopeDerivation";
-import { createEnvelopeKeyIndex } from "./createEnvelopeKeyIndex";
-import { derivationIdentity } from "./derivationIdentity";
+import { selectDependencyEntries } from "./selectDependencyEntries";
 
 /**
  * Extract the absolute, lexical-spelling-deduplicated dependency list for a
@@ -36,27 +34,7 @@ export function selectFileDependencies(
   props: { file: string; projectRoot: string },
   dependencies: ITtscCompilerTransformation.ISuccess["dependencies"],
 ): string[] {
-  if (dependencies === undefined) {
-    return [];
-  }
-  const key = toProjectKey(
-    props.projectRoot,
-    props.file,
-    state.identityContext,
-  );
-  let entries = Object.prototype.hasOwnProperty.call(dependencies, key)
-    ? dependencies[key]
-    : undefined;
-  if (entries === undefined) {
-    const index = (state.selection.dependencyIndex ??= createEnvelopeKeyIndex(
-      state,
-      props.projectRoot,
-      dependencies,
-    ));
-    entries = index.get(derivationIdentity(state, props.file)) as
-      | string[]
-      | undefined;
-  }
+  const entries = selectDependencyEntries(state, props, dependencies);
   if (!Array.isArray(entries)) {
     return [];
   }

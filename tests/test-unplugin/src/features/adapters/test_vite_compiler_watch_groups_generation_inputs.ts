@@ -5,7 +5,11 @@ import path from "node:path";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import type { TtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/TtscTransformCache";
 import { evictGeneration } from "../../../../../packages/unplugin/src/core/transform/cache/evictGeneration";
+import { derivationIdentity } from "../../../../../packages/unplugin/src/core/transform/envelope/derivationIdentity";
+import { deriveWatchInputsFromIndexes } from "../../../../../packages/unplugin/src/core/transform/envelope/deriveWatchInputsFromIndexes";
 import { envelopeDerivation } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeDerivation";
+import { envelopeGraphIndexes } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeGraphIndexes";
+import { selectAffectedFiles } from "../../../../../packages/unplugin/src/core/transform/envelope/selectAffectedFiles";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import { notifyWatchInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyWatchInputs";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
@@ -28,7 +32,9 @@ import { collectGarbage } from "../../internal/collectGarbage";
  * 3. Release that module, then change the shared declaration and require the other
  *    module to reload.
  * 4. Evict several compiler generations and verify their outputs can be collected
- *    while the oldest importer's resolver watch works.
+ *    while the oldest importer's resolver watch works. Then compare the change
+ *    routing of one graph with each file's watch list, and count its edge reads
+ *    over a module chain.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual delivery, Vite registration and native file comparisons use fixture files and an injected notification. Explicit collections check eight retired generations before the oldest importer's reload.
  * @evidence contracts/testing.md#independent-expectations Explicit graph edges identify the single private dependent, and both modules consume the authored declaration.
@@ -134,6 +140,151 @@ export async function test_vite_compiler_watch_groups_generation_inputs(): Promi
     await watch.dispose();
   }
   await assertRetiredGenerationsAreCollected();
+  assertAffectedFilesMatchTheirWatchLists(root);
+}
+
+/**
+ * For every file and every change of one authored graph, require the answer of
+ * the file's own derived watch list. Then require one change to read each edge
+ * list of a module chain at most once for all of its modules.
+ */
+function assertAffectedFilesMatchTheirWatchLists(root: string): void {
+  const scratch = path.join(root, "scratch");
+  const options = {
+    projectRoot: root,
+    scratchDirectory: scratch,
+    temporaryTsconfig: path.join(root, "generated.json"),
+  };
+  const prepare = (
+    result: Extract<
+      TtscCachedProjectTransform["result"],
+      { type: "success" }
+    >,
+  ) => {
+    const props = { projectRoot: root, result };
+    const state = envelopeDerivation(props);
+    const graph = { ...envelopeGraphIndexes(state, props) };
+    const lists = (file: string) =>
+      deriveWatchInputsFromIndexes(
+        state,
+        graph,
+        { ...options, file },
+        result,
+        [path.join(root, "plugin.go")],
+        derivationIdentity(state, file),
+      );
+    const select = (changed: ReadonlySet<string>) =>
+      selectAffectedFiles(
+        state,
+        graph,
+        options,
+        result,
+        [path.join(root, "plugin.go")],
+        changed,
+      );
+    return { graph, lists, select };
+  };
+
+  const authored = prepare({
+    type: "success",
+    typescript: {},
+    graph: {
+      edges: {
+        // A cycle, and three files entering it under different declarations.
+        "a.ts": ["b.ts"],
+        "b.ts": ["c.ts", "scratch/copy.ts"],
+        "c.ts": ["a.ts", "leaf.d.ts"],
+        "complete.ts": ["b.ts"],
+        "volatile.ts": ["b.ts"],
+        "alone.ts": [],
+      },
+      globals: ["global.d.ts"],
+      configs: ["tsconfig.json", "generated.json"],
+      resolutionInputs: ["package.json"],
+      candidates: { "c.ts": ["leaf.ts"], "alone.ts": ["missing.ts"] },
+    },
+    dependencies: {
+      "alone.ts": ["schema.json"],
+      "complete.ts": ["schema.json", "a.ts", "complete.ts"],
+      [path.join(root, "a.ts")]: ["a.json"],
+    },
+    dependenciesComplete: ["complete.ts", "volatile.ts"],
+    volatile: ["volatile.ts"],
+    hostInputs: ["host.cjs"],
+  });
+  const files = [
+    "a.ts",
+    "b.ts",
+    "c.ts",
+    "complete.ts",
+    "volatile.ts",
+    "alone.ts",
+    "outside.ts",
+  ].map((name) => path.join(root, name));
+  const inputs = [
+    ...new Set([
+      ...files,
+      ...files.flatMap(authored.lists),
+      path.join(scratch, "copy.ts"),
+      options.temporaryTsconfig,
+      path.join(root, "unrelated.ts"),
+    ]),
+  ];
+  const changes = inputs.flatMap((left) =>
+    inputs.map((right) => new Set([left, right])),
+  );
+  const answers = new Set<string>();
+  for (const changed of changes) {
+    const affected = authored.select(changed);
+    const selected = files.filter(affected);
+    assert.deepEqual(
+      selected,
+      files.filter((file) =>
+        authored.lists(file).some((input) => changed.has(path.resolve(input))),
+      ),
+      `the change of ${[...changed].join(" and ")}`,
+    );
+    answers.add(selected.map((file) => path.basename(file)).join());
+  }
+  // The graph separates the conditions, so equal answers are not all alike.
+  for (const answer of [
+    "",
+    "a.ts",
+    "a.ts,b.ts,c.ts,volatile.ts",
+    "a.ts,b.ts,c.ts,complete.ts,volatile.ts",
+    "a.ts,b.ts,c.ts,volatile.ts,alone.ts,outside.ts",
+    "complete.ts,alone.ts",
+    "a.ts,b.ts,c.ts,complete.ts,volatile.ts,alone.ts,outside.ts",
+  ])
+    assert.ok(answers.has(answer), `some change selects [${answer}]`);
+
+  const names = Array.from({ length: 60 }, (_, index) => `chain-${index}.ts`);
+  const chain = prepare({
+    type: "success",
+    typescript: {},
+    graph: {
+      edges: Object.fromEntries(
+        names.map((name, index) => [name, names.slice(index + 1, index + 2)]),
+      ),
+    },
+  });
+  let reads = 0;
+  chain.graph.edges = new Map(
+    [...chain.graph.edges].map(([source, targets]) => [
+      source,
+      new Proxy(targets, {
+        get: (target, property) => {
+          if (property === Symbol.iterator) reads += 1;
+          return Reflect.get(target, property);
+        },
+      }),
+    ]),
+  );
+  const chained = names.map((name) => path.join(root, name));
+  const affected = chain.select(new Set([path.join(root, "chain-59.ts")]));
+  assert.deepEqual(chained.filter(affected), chained.slice(0, -1));
+  // The last module is itself changed, so its own empty list is read again.
+  assert.ok(reads <= names.length + 2, `${reads} edge lists read`);
 }
 
 /**
