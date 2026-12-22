@@ -51,6 +51,11 @@ func (unicornNoSinglePromiseInPromiseMethods) Check(ctx *Context, node *shimast.
   if arr == nil || arr.Elements == nil || len(arr.Elements.Nodes) != 1 {
     return
   }
+  // `[...promises]` can hold any number, and `[,]` holds none.
+  switch arr.Elements.Nodes[0].Kind {
+  case shimast.KindSpreadElement, shimast.KindOmittedExpression:
+    return
+  }
   ctx.Report(node, "Don't wrap a single promise in `Promise.<method>([...])` — the wrapper is redundant.")
 }
 

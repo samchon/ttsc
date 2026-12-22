@@ -10,7 +10,8 @@
 //
 // AST-only: visit both `NewExpression` and `CallExpression`. The
 // callee-identifier text is matched against the corresponding allowlist
-// and reported with the inverted construction message.
+// and reported with the inverted construction message. A name that the file
+// declares or imports itself is not the built-in.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/new-for-builtins.md
 package linthost
 
@@ -56,27 +57,11 @@ func (unicornNewForBuiltins) Visits() []shimast.Kind {
 func (unicornNewForBuiltins) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindNewExpression:
-    ne := node.AsNewExpression()
-    if ne == nil {
-      return
-    }
-    name := identifierText(ne.Expression)
-    if name == "" {
-      return
-    }
-    if _, ok := unicornNewForBuiltinsPrimitiveWrappers[name]; ok {
+    if name := globalNameIn(ctx, node.AsNewExpression().Expression, unicornNewForBuiltinsPrimitiveWrappers); name != "" {
       ctx.Report(node, "Don't use `new "+name+"(...)` with a primitive wrapper like `"+name+"`.")
     }
   case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call == nil {
-      return
-    }
-    name := identifierText(call.Expression)
-    if name == "" {
-      return
-    }
-    if _, ok := unicornNewForBuiltinsContainers[name]; ok {
+    if name := globalNameIn(ctx, node.AsCallExpression().Expression, unicornNewForBuiltinsContainers); name != "" {
       ctx.Report(node, "Use `new "+name+"(...)` instead of `"+name+"(...)`.")
     }
   }

@@ -51,11 +51,7 @@ func (unicornNoInstanceofBuiltins) Check(ctx *Context, node *shimast.Node) {
   if bin.OperatorToken.Kind != shimast.KindInstanceOfKeyword {
     return
   }
-  name := identifierText(bin.Right)
-  if name == "" {
-    return
-  }
-  if _, ok := unicornNoInstanceofBuiltinsNames[name]; !ok {
+  if globalNameIn(ctx, bin.Right, unicornNoInstanceofBuiltinsNames) == "" {
     return
   }
   ctx.Report(node, "Don't use `instanceof <Builtin>` — it breaks across realms and for subclasses. Use a type predicate or duck-typing instead.")

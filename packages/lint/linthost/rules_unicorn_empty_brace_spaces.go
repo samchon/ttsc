@@ -5,14 +5,17 @@
 //
 // AST-only: visit both `Block` and `ObjectLiteralExpression`. The match
 // fires when the node is empty (zero statements / zero properties) AND
-// the source text between the opening `{` and closing `}` contains at
-// least one whitespace byte. The whitespace check uses the source-file
-// byte buffer directly because the AST itself elides the inter-token
-// whitespace.
+// the source text between the opening `{` and closing `}` is whitespace
+// alone. Braces around a comment keep it, so they are left alone. The
+// check reads the source text because the AST elides inter-token space.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/empty-brace-spaces.md
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "strings"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 type unicornEmptyBraceSpaces struct{}
 
@@ -38,33 +41,10 @@ func (unicornEmptyBraceSpaces) Check(ctx *Context, node *shimast.Node) {
   default:
     return
   }
-  src := ctx.File.Text()
-  _, end := tokenRange(ctx.File, node)
-  pos := node.Pos()
-  if pos < 0 || end < 0 || end > len(src) {
-    return
-  }
-  // Locate the opening `{` after any leading trivia.
-  open := -1
-  for i := pos; i < end; i++ {
-    if src[i] == '{' {
-      open = i
-      break
-    }
-  }
-  if open < 0 || end-1 <= open {
-    return
-  }
-  // The closing `}` is the byte immediately before End().
-  if src[end-1] != '}' {
-    return
-  }
-  for i := open + 1; i < end-1; i++ {
-    switch src[i] {
-    case ' ', '\t', '\r', '\n':
-      ctx.Report(node, "Empty braces shouldn't contain whitespace.")
-      return
-    }
+  // An unfinished `{` at the end of a broken file has no closing brace.
+  inside, closed := strings.CutSuffix(strings.TrimPrefix(nodeText(ctx.File, node), "{"), "}")
+  if closed && inside != "" && strings.TrimSpace(inside) == "" {
+    ctx.Report(node, "Empty braces shouldn't contain whitespace.")
   }
 }
 

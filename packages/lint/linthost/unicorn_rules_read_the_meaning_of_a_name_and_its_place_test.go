@@ -1,0 +1,148 @@
+package linthost
+
+import (
+  "reflect"
+  "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
+
+// TestUnicornRulesReadTheMeaningOfANameAndItsPlace verifies the unicorn rules
+// judge what a name refers to, who uses the value and what the advice would
+// change.
+//
+// The rules once compared text alone. A local `Map` was the built-in, a sorted
+// array nobody read should have been `toSorted()`, `JSON.stringify(a, null, 2)`
+// fit `Response.json`, and `export … from "fs"` was no import.
+//
+//  1. Give each rule the forms it missed or the message it owes.
+//  2. Give it the near forms whose name, place or effect is another one.
+//  3. Compare the reported text of each source, in order.
+//  4. Require that a fix never writes `Number` where that name is local, and
+//     that a replacement keeps its dollar signs.
+//
+// @evidence contracts/testing.md#behavioral-verification The engine runs each registered rule on parsed TypeScript and returns its findings.
+// @evidence contracts/testing.md#independent-expectations The language's scoping and evaluation rules and the documentation of each unicorn rule decide every authored row.
+// @evidence contracts/testing.md#distinguishing-cases Every rule has a row it reports and a row of near forms it must leave alone.
+// @evidence contracts/testing.md#execution-ownership Every row parses one text in the lint Go process without a disk project.
+func TestUnicornRulesReadTheMeaningOfANameAndItsPlace(t *testing.T) {
+  rows := []struct {
+    rule, source string
+    want         []string
+  }{
+    {"unicorn/new-for-builtins", "Array(1); Map(); new String('a'); (Set)(); new Symbol();", []string{"Array(1)", "Map()", "new String('a')", "(Set)()", "new Symbol()"}},
+    {"unicorn/new-for-builtins", "import { Date } from 'd'; Date(); { class Map {} Map(); } function f(Array, Error) { Array(1); Error('a'); } a.Array(1); String(1); new RegExp('a');", nil},
+    {"unicorn/no-new-array", "new Array(1); new (Array)();", []string{"new Array(1)", "new (Array)()"}},
+    {"unicorn/no-new-array", "new Array2(); { class Array {} new Array(1); } Array(1);", nil},
+    {"unicorn/no-instanceof-builtins", "a instanceof Array; a instanceof (Map);", []string{"a instanceof Array", "a instanceof (Map)"}},
+    {"unicorn/no-instanceof-builtins", "a instanceof B; a instanceof b.Map; { class Map {} a instanceof Map; } 'a' in Array;", nil},
+    {"unicorn/custom-error-definition", "class A extends Error { constructor() { f(); } } class B extends TypeError { constructor() { () => super(); } }", []string{"class A extends Error { constructor() { f(); } }", "class B extends TypeError { constructor() { () => super(); } }"}},
+    {"unicorn/custom-error-definition", "class A extends Error {} class B extends Error { constructor() { super(); } } { class Error {} class C extends Error { constructor() { f(); } } }", nil},
+    {"unicorn/error-message", "new Error; new TypeError(); Error(''); new Error(``); new AggregateError(a); new AggregateError(a, '');", []string{"new Error", "new TypeError()", "Error('')", "new Error(``)", "new AggregateError(a)", "new AggregateError(a, '')"}},
+    {"unicorn/error-message", "new Error('a'); new Error(a); Error(`${a}`); new AggregateError(a, 'b'); new Error(...a); new AggregateError(...a); new B(); { class Error {} new Error(); }", nil},
+    {"unicorn/no-console-spaces", "console.log('a ', b, ' c'); console.error(`d `, e);", []string{"'a '", "' c'", "`d `"}},
+    {"unicorn/no-console-spaces", "console.log(' a', b, 'c '); console.log('a  ', b); console.log(' ', a); console.table('a ', b); a.console.log('a ', b); { const console = f; console.log('a ', b); }", nil},
+    {"unicorn/no-invalid-fetch-options", "fetch(u, { body }); fetch(u, { body: b, method: 'head' }); new Request(u, { method: `GET`, body: b }); fetch(u, { method: 'POST', method: 'get', body: b }); fetch(u, { ...o, method: 'GET', body: b });", []string{"fetch(u, { body })", "fetch(u, { body: b, method: 'head' })", "new Request(u, { method: `GET`, body: b })", "fetch(u, { method: 'POST', method: 'get', body: b })", "fetch(u, { ...o, method: 'GET', body: b })"}},
+    {"unicorn/no-invalid-fetch-options", "fetch(u); fetch(u, o); fetch(u, { body: undefined }); fetch(u, { body: null, method: 'GET' }); fetch(u, { body: b, ...o }); fetch(u, { body: b, method: m }); fetch(u, { body: b, method() {} }); fetch(...a, { body: b }); Request(u, { body: b }); a.fetch(u, { body: b }); { const fetch = f; fetch(u, { body: b }); }", nil},
+    {"unicorn/prefer-global-this", "window.a; self.b = 1; f({ global }); typeof window; export default self;", []string{"window", "self", "global", "window", "self"}},
+    {"unicorn/prefer-global-this", "import { global } from 'g'; global.c; const a = { window: 1, self() {} }; b.window; function f(self) { return self; } type T = typeof window; interface I { self: window } self: for (;;) break self;", nil},
+    {"unicorn/prefer-module", "require('a'); f(__dirname, { __filename });", []string{"require('a')", "__dirname", "__filename"}},
+    {"unicorn/prefer-module", "import { createRequire } from 'm'; const require = createRequire(u); require('a'); const __dirname = d; f(__dirname, a.__filename); a.require('b'); import.meta.dirname;", nil},
+    {"unicorn/prefer-native-coercion-functions", "a.map((v) => String(v)); a.map((v) => { return Number(v); }); a.map(function (v) { return Boolean((v)); });", []string{"(v) => String(v)", "(v) => { return Number(v); }", "function (v) { return Boolean((v)); }"}},
+    {"unicorn/prefer-native-coercion-functions", "a.map(async (v) => String(v)); a.map(function* (v) { return String(v); }); a.map((v = 1) => String(v)); a.map((...v) => String(v)); a.filter((v): v is string => Boolean(v)); a.map((v) => String(w)); a.map((v, w) => String(v)); a.map((v) => b.String(v)); { const String = f; a.map((v) => String(v)); }", nil},
+    {"unicorn/prefer-structured-clone", "JSON.parse(JSON.stringify(a)); JSON.parse((JSON.stringify(b)));", []string{"JSON.parse(JSON.stringify(a))", "JSON.parse((JSON.stringify(b)))"}},
+    {"unicorn/prefer-structured-clone", "JSON.parse(JSON.stringify(a, r)); JSON.parse(JSON.stringify(a), r); JSON.parse(JSON.stringify(...a)); JSON.parse(a); JSON5.parse(JSON.stringify(a)); { const JSON = f; JSON.parse(JSON.stringify(a)); }", nil},
+    {"unicorn/prefer-response-static-json", "new Response(JSON.stringify(a)); new Response(JSON.stringify(b), { status: 1 });", []string{"new Response(JSON.stringify(a))", "new Response(JSON.stringify(b), { status: 1 })"}},
+    {"unicorn/prefer-response-static-json", "new Response(JSON.stringify(a, null, 2)); new Response(JSON.stringify(...a)); new Response(); new Response; new Response(a); Response(JSON.stringify(a)); { class Response {} new Response(JSON.stringify(a)); }", nil},
+    {"unicorn/prefer-set-size", "const a = new Set(b); [...a].length; [...new Set(b)].length; function f(c: Set<number>, d: ReadonlySet<number> = e) { return [...c].length + [...d!].length; } let g: Set<string> = h; [...g].length;", []string{"[...a].length", "[...new Set(b)].length", "[...c].length", "[...d!].length", "[...g].length"}},
+    {"unicorn/prefer-set-size", "[...'abc'].length; [...a].length; let b = new Set(); [...b].length; const c = [1]; [...c].length; function f(d: Map<a, b>, { e }: Set<number>) { return [...d].length + [...e].length; } [...new Set(a), 1].length; [...new Set(a)].size; { class Set {} [...new Set(a)].length; }", nil},
+
+    {"unicorn/no-array-reverse", "const a = b.reverse(); f(c.reverse()); d.reverse().map(e);", []string{"b.reverse()", "c.reverse()", "d.reverse()"}},
+    {"unicorn/no-array-reverse", "a.reverse(); (b.reverse()); c.reverse()!; f(d.reverse(1), e.reverse);", nil},
+    {"unicorn/no-array-sort", "const a = b.sort(); f(c.sort(g)); d.sort().map(e);", []string{"b.sort()", "c.sort(g)", "d.sort()"}},
+    {"unicorn/no-array-sort", "a.sort(); (b.sort(c)); f(d.sort(1, 2), e.sort);", nil},
+    {"unicorn/prefer-array-find", "a = b.filter(f)[0]; c(b.filter(f)[0].d);", []string{"b.filter(f)[0]", "b.filter(f)[0]"}},
+    {"unicorn/prefer-array-find", "b.filter(f)[0] = 1; b.filter(f)[0]++; delete b.filter(f)[0]; [b.filter(f)[0]] = c; b.filter(f)[1];", nil},
+    {"unicorn/prefer-regexp-test", "while (a.match(r)) {} do {} while (r.exec(b)); for (; (c.match(r) && d); ) {} if (e || f.match(r)) {} !g.match(r); h.match(r) ? 1 : 2;", []string{"a.match(r)", "r.exec(b)", "c.match(r)", "f.match(r)", "g.match(r)", "h.match(r)"}},
+    {"unicorn/prefer-regexp-test", "for (a.match(r); ; b.match(r)) {} for (const c of d.match(r)) {} while (e.match(r) ?? f) {} if ((g = h.match(r))) {} i = j.match(r) || k; if (l) m.match(r);", nil},
+    {"unicorn/no-useless-length-check", "while (a.length > 0 && a.forEach(f)) {} (b.length > 0 && b.forEach(f));", []string{"a.length > 0 && a.forEach(f)", "b.length > 0 && b.forEach(f)"}},
+    {"unicorn/no-useless-length-check", "c = a.length > 0 && a.forEach(f);", nil},
+    {"unicorn/explicit-length-check", "if (a.length) {} !b.size; c.length && d; e || f.length; while ((g.length)) {}", []string{"a.length", "b.size", "c.length", "f.length", "g.length"}},
+    {"unicorn/explicit-length-check", "a.length ?? b; if (a.length > 0) {} c = a.length; if (f(a.length)) {}", nil},
+    {"unicorn/prefer-prototype-methods", "const a = [].slice; [].concat.apply([], b); ({}).toString.call(c); d = {}.e;", []string{"[].slice", "[].concat", "({}).toString", "{}.e"}},
+    {"unicorn/prefer-prototype-methods", "[].concat(a, b); ([].concat)(a); ({}).hasOwnProperty('a'); [].length; [1].slice; ({ a }).b; f({}.a());", nil},
+    {"unicorn/no-accessor-recursion", "class A { get a() { return this.a + this['a'] + (() => this.a)(); } set a(v) { this.a = v; this.a++; } get #b() { return this.#b; } get c() { const { c } = this; return c; } }", []string{"this.a", "this['a']", "this.a", "this.a", "this.a", "this.#b", "c"}},
+    {"unicorn/no-accessor-recursion", "class A { get a() { this.a = 1; delete this.a; return this.b + other.a; } set a(v) { f(this.a); } get c() { return function () { return this.c; }; } get d() { return new (class { e = this.d; })(); } get #g() { return this.g; } }", nil},
+
+    {"unicorn/no-array-callback-reference", "a.map(f); a.filter(String); a.forEach(Boolean); b._.map(f); { const Boolean = c; a.filter(Boolean); }", []string{"f", "String", "Boolean", "f", "Boolean"}},
+    {"unicorn/no-array-callback-reference", "a.filter(Boolean); a.map(Boolean); a.map(String); a.map(Number); a.map(BigInt); a.map(Symbol); _.map(f); lodash.filter(f); React.Children.map(f); Promise.map(f); ($).map(f); a.map((b) => f(b)); a.map(b.c);", nil},
+    {"unicorn/no-array-method-this-argument", "a.map(f, b); a._.map(f, b);", []string{"a.map(f, b)", "a._.map(f, b)"}},
+    {"unicorn/no-array-method-this-argument", "_.map(a, f); R.filter(f, a); React.Children.forEach(a, f); a.map(f);", nil},
+    {"unicorn/no-single-promise-in-promise-methods", "Promise.all([a]); Promise.race([a,]);", []string{"Promise.all([a])", "Promise.race([a,])"}},
+    {"unicorn/no-single-promise-in-promise-methods", "Promise.all([...a]); Promise.all([,]); Promise.all([a, b]); Promise.all(a);", nil},
+    {"unicorn/no-useless-promise-resolve-reject", "async function f() { return Promise.resolve(1); } class A { async m() { return Promise.reject(1); } } const o = async () => { if (a) { return Promise.resolve(2); } };", []string{"return Promise.resolve(1);", "return Promise.reject(1);", "return Promise.resolve(2);"}},
+    {"unicorn/no-useless-promise-resolve-reject", "async function f() { class A { constructor() { return Promise.resolve(1); } get b() { return Promise.resolve(1); } set c(v) { return Promise.resolve(1); } } function g() { return Promise.resolve(1); } }", nil},
+    {"unicorn/no-useless-undefined", "function f() { return undefined; } const g = () => { return void 0; };", []string{"return undefined;", "return void 0;"}},
+    {"unicorn/no-useless-undefined", "function f(): number | undefined { return undefined; } const g = (): void => { return undefined; }; class A { get b(): string | undefined { return undefined; } } function h() { return; }", nil},
+    {"unicorn/prefer-single-call", "a.push(1); a.push(2); a.b.unshift(1); a.b.unshift(2); process.argv.push(1); process.argv.push(2);", []string{"a.push(2);", "a.b.unshift(2);", "process.argv.push(2);"}},
+    {"unicorn/prefer-single-call", "f().push(1); f().push(2); stream.push(1); stream.push(2); this.push(1); this.push(2); this.stream.push(1); this.stream.push(2); process.stdout.push(1); process.stdout.push(2); stdin.push(1); stdin.push(2); a.push(1); b.push(2); a.push(3); a.unshift(4);", nil},
+    {"unicorn/prefer-class-fields", "class A extends B { constructor(a) { super(); if (a) {} f(() => { return 1; }); this.b = 1; this.#c = 'x'; this.d = a; this['e'] = 1; this.f = `y`; this.b = 2; } #c; }", []string{"this.b = 1", "this.#c = 'x'", "this.f = `y`"}},
+    {"unicorn/prefer-class-fields", "class A { constructor() { this.a(); this.b = 1; } } class B { constructor() { f(this); this.b = 1; } } class C extends A { constructor() { super(); super.a(); this.b = 1; } } class D { constructor(a) { if (a) return; this.b = 1; } } class E { constructor(public b) { this.b = 1; } } class F { constructor() { f(() => this.b); this.b = 1; } } class G { constructor() { this[a] = 1; this.b = 1; } }", nil},
+    {"unicorn/no-static-only-class", "class A { static a = 1; static b() {} } f(class { static get c() { return 1; } });", []string{"class A { static a = 1; static b() {} }", "class { static get c() { return 1; } }"}},
+    {"unicorn/no-static-only-class", "@a class A { static b = 1; } class C { @d static e = 1; } class F extends G { static h = 1; } class I { static j = 1; k = 1; } class L { static {} } class M {}", nil},
+
+    {"unicorn/prefer-node-protocol", "export * from 'fs'; export { a } from 'path'; import b = require('os'); import('inspector/promises'); import('fs', c); require('url'); import 'util';", []string{"'fs'", "'path'", "'os'", "'inspector/promises'", "'fs'", "'url'", "'util'"}},
+    {"unicorn/prefer-node-protocol", "import 'node:fs'; export {}; export const a = 1; import('node:os'); import(b); require('fs', c); require(b); f('fs'); import d = E.F; import './fs'; import('lodash');", nil},
+    {"unicorn/require-module-specifiers", "import {} from 'a'; import b, {} from 'b'; import type {} from 'c'; export {} from 'd';", []string{"import {} from 'a';", "import b, {} from 'b';", "import type {} from 'c';", "export {} from 'd';"}},
+    {"unicorn/require-module-specifiers", "import 'a'; import b from 'b'; import * as c from 'c'; import { d } from 'd'; export {}; export * from 'e'; export { f } from 'f';", nil},
+    {"unicorn/no-thenable", "const a = { then: 1, b: { ['then']() {} } }; class C { then = 1; static get then() { return 1; } } f({ then });", []string{"then: 1", "['then']() {}", "then = 1;", "static get then() { return 1; }", "then"}},
+    {"unicorn/no-thenable", "({ then: a } = b); [{ then: c }] = d; a.then(b); const { then } = e; const f = { [then]: 1 };", nil},
+    {"unicorn/no-keyword-prefix", "const newA = 1; class B { newC = 1; classD() {} get newE() { return 1; } } function f(newG, { h: classI }) {} const { newJ } = k;", []string{"newA", "newC", "classD", "newE", "newG", "classI", "newJ"}},
+    {"unicorn/no-keyword-prefix", "const news = 1; a.newB = 1; f(newC); const { newD: d } = e; const classic = 1; class G { [newH] = 1; }", nil},
+    {"unicorn/no-this-assignment", "const self = this; let that; that = this; (me) = (this as any);", []string{"self = this", "that = this", "(me) = (this as any)"}},
+    {"unicorn/no-this-assignment", "const { a } = this; a.b = this; c = this.d; e += this; f(this); [g] = this; const h = () => this;", nil},
+    {"unicorn/prefer-add-event-listener", "a.onclick = f; a.onreadystatechange = f; (a.onmessage) = f;", []string{"a.onclick = f", "a.onreadystatechange = f", "(a.onmessage) = f"}},
+    {"unicorn/prefer-add-event-listener", "a.once = f; a.only = f; a.ongoing = f; a.onnxruntime = f; a.onClick = f; a.onclick; a.onclick += f; onclick = f; a.on = f;", nil},
+    {"unicorn/catch-error-name", "try {} catch (err) {} try {} catch (_) { f(_); } try {} catch (errors) {} try {} catch (_e) {}", []string{"err", "_", "errors", "_e"}},
+    {"unicorn/catch-error-name", "try {} catch (error) {} try {} catch (parseError) {} try {} catch (error_) {} try {} catch (_) {} try {} catch (_) { f((_) => _, a._, { _: 1 }); } try {} catch {} try {} catch ({ message }) {}", nil},
+    {"unicorn/no-unreadable-array-destructuring", "const [, , a] = b; [, , c] = b; ({ d: [, , d] } = b); for ([, , e] of b) {} const [f, , , g] = b;", []string{"[, , a]", "[, , c]", "[, , d]", "[, , e]", "[f, , , g]"}},
+    {"unicorn/no-unreadable-array-destructuring", "const [, a] = b; const [c, , d, , e] = b; const [f, ,] = b; g = [, , h]; i([, , j]);", nil},
+    {"unicorn/no-unreadable-iife", "(a => (a ? b : c))(d); ((a, b) => ({ a, b }))(c, d); ((a => (b)))(c);", []string{"(a ? b : c)", "({ a, b })", "(b)"}},
+    {"unicorn/no-unreadable-iife", "(() => a())(); (() => { return (a); })(); (function () { return (a); })(); f(() => (a)); (async () => await (a))();", nil},
+    {"unicorn/no-useless-switch-case", "switch (a) { case 1: case 2: f(); case 3: case 4: default: g(); case 5: }", []string{"case 3:", "case 4:"}},
+    {"unicorn/no-useless-switch-case", "switch (a) { default: case 1: case 2: f(); } switch (b) { case 1: case 2: }", nil},
+    {"unicorn/switch-case-braces", "switch (a) { case 1: f(); default: { } g(); }", []string{"case 1: f();", "default: { } g();"}},
+    {"unicorn/switch-case-braces", "switch (a) { case 1: case 2: { f(); } default: }", nil},
+    {"unicorn/prefer-switch", "if (a === 1) {} else if (a === 2) {} else if (a === 3) {}", []string{"if (a === 1) {} else if (a === 2) {} else if (a === 3) {}"}},
+    {"unicorn/prefer-switch", "if (a === 1) {} else if (a === 2) {} else {}", nil},
+    {"unicorn/no-zero-fractions", "[1.0, 1., .0, 1.0e5, 1.50, 1_0.0, 0.10E-2, 1.e3];", []string{"1.0", "1.", ".0", "1.0e5", "1.50", "1_0.0", "0.10E-2", "1.e3"}},
+    {"unicorn/no-zero-fractions", "[1, 1.5, .5, 1e10, 100, 0x1, 1.05, 0.1e10, '1.0', 1_000];", nil},
+    {"unicorn/empty-brace-spaces", "const a = { }; if (b) {\n} f(() => { });", []string{"{ }", "{\n}", "{ }"}},
+    {"unicorn/empty-brace-spaces", "const a = {}; if (b) { /* c */ } f(() => {}); if (d) { ; }", nil},
+    {"unicorn/expiring-todo-comments", "// TODO: a\n/* FIXME b */\nf();", []string{"// TODO: a", "/* FIXME b */"}},
+    {"unicorn/expiring-todo-comments", "const a = '// TODO: a'; const b = `/* TODO b */`; const c = /[/* TODO c]/; // TODO [2027-01-01]: d", nil},
+    {"unicorn/no-abusive-eslint-disable", "const a = '// eslint-disable-line'; const b = `/* eslint-disable */`; const c = /[/* eslint-disable]/;", nil},
+  }
+  run := func(rule, file, source string) []string {
+    engine, err := newRuleSnapshotEngine(rule, nil)
+    if err != nil {
+      t.Fatal(err)
+    }
+    var got []string
+    for _, finding := range engine.Run([]*shimast.SourceFile{parseTSFile(t, file, source)}, nil) {
+      got = append(got, source[finding.Pos:finding.End])
+    }
+    return got
+  }
+  for _, row := range rows {
+    if got := run(row.rule, "/virtual/main.ts", row.source); !reflect.DeepEqual(got, row.want) {
+      t.Errorf("%s on %q reports %q, want %q", row.rule, row.source, got, row.want)
+    }
+  }
+  if got := run("unicorn/prefer-module", "/virtual/main.cts", "require('a'); __dirname;"); got != nil {
+    t.Errorf("a CommonJS file has no other module system, reported %q", got)
+  }
+
+  assertReportOnlySnapshot(t, "unicorn/prefer-number-properties", "export function f(Number: string): number { return parseFloat(Number); }\n")
+  assertFixSnapshotWithOptions(t, "unicorn/string-content", "const a = 'no';\nconst b = `no`;\n", `{"patterns":{"no":"$1$&"}}`, "const a = '$1$&';\nconst b = `$1$&`;\n")
+}

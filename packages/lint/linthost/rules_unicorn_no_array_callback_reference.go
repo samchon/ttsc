@@ -10,11 +10,17 @@
 // property-access callee whose method name is one of the iteration
 // methods, and the first argument is checked for the bare-identifier
 // shape. Anything more elaborate (member access, arrow, call result)
-// has already named the call shape explicitly and is out of scope.
+// has already named the call shape explicitly and is out of scope. So are
+// the conversions that read one argument, such as `xs.filter(Boolean)`, and
+// libraries whose `map` is not an array's, such as `_.map(xs, fn)`.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-array-callback-reference.md
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "strings"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 var unicornNoArrayCallbackReferenceMethods = map[string]struct{}{
   "every":         {},
@@ -54,10 +60,52 @@ func (unicornNoArrayCallbackReference) Check(ctx *Context, node *shimast.Node) {
     return
   }
   first := call.Arguments.Nodes[0]
-  if first == nil || first.Kind != shimast.KindIdentifier {
+  if first == nil || first.Kind != shimast.KindIdentifier ||
+    unicornIsArrayMethodLookalike(access.Expression) || unicornIsUnaryCallback(ctx, method, first) {
     return
   }
   ctx.Report(first, "Don't pass a function reference directly to `Array#"+method+"` — wrap it in an arrow that takes only the value.")
+}
+
+// unicornArrayMethodLookalikes are libraries whose `map` or `filter` takes the
+// collection as an argument, or calls back with one of its own.
+var unicornArrayMethodLookalikes = map[string]struct{}{
+  "$":              {},
+  "_":              {},
+  "Async":          {},
+  "Children":       {},
+  "Promise":        {},
+  "R":              {},
+  "React.Children": {},
+  "Vue":            {},
+  "async":          {},
+  "jQuery":         {},
+  "lodash":         {},
+  "underscore":     {},
+}
+
+// unicornIsArrayMethodLookalike reports whether receiver is such a library.
+func unicornIsArrayMethodLookalike(receiver *shimast.Node) bool {
+  receiver = stripParens(receiver)
+  if receiver.Kind != shimast.KindIdentifier && receiver.Kind != shimast.KindPropertyAccessExpression {
+    return false
+  }
+  _, ok := unicornArrayMethodLookalikes[strings.Join(callChain(receiver), ".")]
+  return ok
+}
+
+// unicornIsUnaryCallback reports whether callback is a global function that
+// reads one argument, so that the index and the array never reach it. A test
+// takes `Boolean`, and `map` every conversion. `forEach` drops the result, so a
+// conversion there is a mistake of its own.
+func unicornIsUnaryCallback(ctx *Context, method string, callback *shimast.Node) bool {
+  switch identifierText(callback) {
+  case "Boolean":
+    return method != "forEach" && namesGlobal(ctx, callback)
+  case "String", "Number", "BigInt", "Symbol":
+    return method == "map" && namesGlobal(ctx, callback)
+  }
+  return false
 }
 
 func init() {

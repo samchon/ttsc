@@ -4,10 +4,9 @@
 // have caught, so the rule requires every `eslint-disable*` directive to
 // name the rules it silences.
 //
-// File-level dispatch: visit `KindSourceFile` once per file, scan the
-// raw source with the tsgo scanner so embedded `/* */` and `//` tokens
-// inside template substitutions and string literals are not mistaken for
-// real comments, and match each comment's stripped body — already trimmed
+// File-level dispatch: visit `KindSourceFile` once per file, read the
+// comments the parser separates from strings, templates, regular expressions
+// and JSX text, and match each comment's stripped body — already trimmed
 // by the shared `stripCommentDelimiters` helper — against
 // `^eslint-disable(?:-next-line|-line)?$`. A match means the directive
 // carries no rule list and is reported on the comment range.
@@ -18,7 +17,6 @@ import (
   "regexp"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
 var unicornNoAbusiveEslintDisablePattern = regexp.MustCompile(`^eslint-disable(?:-next-line|-line)?$`)
@@ -34,28 +32,11 @@ func (unicornNoAbusiveEslintDisable) Check(ctx *Context, node *shimast.Node) {
     return
   }
   src := ctx.File.Text()
-  scanner := shimscanner.NewScanner()
-  scanner.SetText(src)
-  scanner.SetSkipTrivia(false)
-  for {
-    kind := scanner.Scan()
-    if kind == shimast.KindEndOfFile {
-      break
+  forEachFileComment(ctx, func(_ shimast.Kind, start, end int) {
+    if unicornNoAbusiveEslintDisablePattern.MatchString(stripCommentDelimiters(src[start:end])) {
+      ctx.ReportRange(start, end, "Specify the rules to disable in each `eslint-disable*` directive.")
     }
-    if kind != shimast.KindSingleLineCommentTrivia && kind != shimast.KindMultiLineCommentTrivia {
-      continue
-    }
-    start := scanner.TokenStart()
-    end := scanner.TokenEnd()
-    if start < 0 || end > len(src) || end <= start {
-      continue
-    }
-    body := stripCommentDelimiters(src[start:end])
-    if !unicornNoAbusiveEslintDisablePattern.MatchString(body) {
-      continue
-    }
-    ctx.ReportRange(start, end, "Specify the rules to disable in each `eslint-disable*` directive.")
-  }
+  })
 }
 
 func init() {

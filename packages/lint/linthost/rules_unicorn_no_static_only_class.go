@@ -11,7 +11,8 @@
 // index signatures, and any non-static member disqualify the class.
 // Classes with heritage clauses (`extends`, `implements`) are also
 // skipped — the inheritance IS the reason the class exists, so it
-// can't be replaced by a plain object.
+// can't be replaced by a plain object. A decorator on the class or a member
+// needs a class too.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-static-only-class.md
 package linthost
 
@@ -24,7 +25,7 @@ func (unicornNoStaticOnlyClass) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindClassDeclaration, shimast.KindClassExpression}
 }
 func (unicornNoStaticOnlyClass) Check(ctx *Context, node *shimast.Node) {
-  if classHasHeritage(node) {
+  if classHasHeritage(node) || len(node.Decorators()) != 0 {
     return
   }
   members := classMembers(node)
@@ -41,7 +42,7 @@ func (unicornNoStaticOnlyClass) Check(ctx *Context, node *shimast.Node) {
       shimast.KindPropertyDeclaration,
       shimast.KindGetAccessor,
       shimast.KindSetAccessor:
-      if !hasModifier(member, shimast.KindStaticKeyword) {
+      if !hasModifier(member, shimast.KindStaticKeyword) || len(member.Decorators()) != 0 {
         return
       }
     default:

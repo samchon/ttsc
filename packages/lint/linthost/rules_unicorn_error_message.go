@@ -4,16 +4,20 @@
 // throw site fired; the rule requires every Error construction to carry
 // a non-empty message.
 //
-// AST-only: visit each `NewExpression`, match the callee identifier
-// against the built-in Error allowlist, then inspect the argument list.
-// Zero arguments fires immediately; a single argument fires only when it
-// is a string literal whose text is empty (`new Error("")`). Calls with
-// dynamic arguments are out of scope because the rule cannot prove the
-// argument resolves to a non-empty string at runtime.
+// AST-only: visit each `new Error(...)` and `Error(...)`, match the callee
+// against the built-in Error allowlist, then inspect the message argument:
+// the second one of `AggregateError`, whose first holds the errors, and the
+// first one of every other. A missing message fires, and so does an empty
+// string literal (`new Error("")`). A dynamic message and a spread before it
+// are out of scope because the rule cannot prove what they hold.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/error-message.md
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "slices"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 var unicornErrorMessageBuiltinNames = map[string]struct{}{
   "Error":          {},
@@ -30,33 +34,31 @@ type unicornErrorMessage struct{}
 
 func (unicornErrorMessage) Name() string { return "unicorn/error-message" }
 func (unicornErrorMessage) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindNewExpression}
+  return []shimast.Kind{shimast.KindNewExpression, shimast.KindCallExpression}
 }
 func (unicornErrorMessage) Check(ctx *Context, node *shimast.Node) {
-  ne := node.AsNewExpression()
-  if ne == nil {
-    return
-  }
-  name := identifierText(ne.Expression)
+  name := globalNameIn(ctx, node.Expression(), unicornErrorMessageBuiltinNames)
   if name == "" {
     return
   }
-  if _, ok := unicornErrorMessageBuiltinNames[name]; !ok {
+  index := 0
+  if name == "AggregateError" {
+    index = 1
+  }
+  // `new Error` has no argument list at all.
+  arguments := node.Arguments()
+  if slices.ContainsFunc(arguments[:min(index+1, len(arguments))], func(argument *shimast.Node) bool {
+    return argument.Kind == shimast.KindSpreadElement
+  }) {
     return
   }
-  // Zero arguments — `new Error()` / `new Error` — always fires.
-  if ne.Arguments == nil || len(ne.Arguments.Nodes) == 0 {
-    ctx.Report(node, "Pass an error message to the `Error` constructor.")
-    return
-  }
-  // Single argument — fire only when the argument is an empty string
-  // literal. Dynamic arguments cannot be proven empty statically.
-  if len(ne.Arguments.Nodes) == 1 {
-    arg := stripParens(ne.Arguments.Nodes[0])
-    if arg != nil && arg.Kind == shimast.KindStringLiteral && stringLiteralText(arg) == "" {
-      ctx.Report(node, "Pass an error message to the `Error` constructor.")
+  if index < len(arguments) {
+    message := stripParens(arguments[index])
+    if !isStringLikeLiteral(message) || stringLiteralText(message) != "" {
+      return
     }
   }
+  ctx.Report(node, "Pass an error message to the `Error` constructor.")
 }
 
 func init() {

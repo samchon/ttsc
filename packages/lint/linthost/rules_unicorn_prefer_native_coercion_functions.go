@@ -9,7 +9,9 @@
 // when the function takes exactly one bare-identifier parameter AND its
 // body is either an arrow expression body that calls one of the named
 // constructors with the parameter as the sole argument, or a block body
-// with a single `return <Name>(<param>);` statement.
+// with a single `return <Name>(<param>);` statement. An async function, a
+// generator, a type predicate, a default and a rest parameter are more than a
+// wrapper.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-native-coercion-functions.md
 package linthost
 
@@ -32,25 +34,21 @@ func (unicornPreferNativeCoercionFunctions) Check(ctx *Context, node *shimast.No
   if paramName == "" {
     return
   }
-  var body *shimast.Node
-  switch node.Kind {
-  case shimast.KindArrowFunction:
-    if arrow := node.AsArrowFunction(); arrow != nil {
-      body = arrow.Body
-    }
-  case shimast.KindFunctionExpression:
-    if fn := node.AsFunctionExpression(); fn != nil {
-      body = fn.Body
-    }
-  }
-  if body == nil {
+  // A promise, an iterator, a default, a rest array and a type predicate are
+  // each lost with the wrapper.
+  if parameter := params[0].AsParameterDeclaration(); parameter.Initializer != nil || parameter.DotDotDotToken != nil {
     return
   }
-  call := unicornPreferNativeCoercionBodyCall(body)
-  if call == nil {
+  if hasModifier(node, shimast.KindAsyncKeyword) ||
+    node.Kind == shimast.KindFunctionExpression && node.AsFunctionExpression().AsteriskToken != nil {
     return
   }
-  if !unicornPreferNativeCoercionIsCoercion(call, paramName) {
+  if result := node.Type(); result != nil && result.Kind == shimast.KindTypePredicate {
+    return
+  }
+  call := unicornPreferNativeCoercionBodyCall(node.Body())
+  if call == nil || !unicornPreferNativeCoercionIsCoercion(call, paramName) ||
+    !namesGlobal(ctx, call.Expression()) {
     return
   }
   ctx.Report(node, "Use the bare `String` / `Number` / `Boolean` / `BigInt` function reference instead of an arrow wrapper.")

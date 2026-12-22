@@ -93,11 +93,11 @@ func (unicornPreferNumberProperties) Check(ctx *Context, node *shimast.Node) {
   // keys, member-access right sides, type positions, and import/export
   // specifiers are name slots, not references to the global; value positions
   // such as `{key: parseFloat}` and the shorthand `{parseInt}` are kept.
-  if !isUnicornValuePositionIdentifier(node) {
+  if !isValueReference(node) {
     return
   }
   // Assignment / update / destructuring / delete targets are writes, not reads.
-  if unicornPreferNumberPropertiesIsLeftHandSide(node) {
+  if isWrittenReference(node) {
     return
   }
   if name == "Infinity" && unicornPreferNumberPropertiesIsDeletedNegativeInfinity(node) {
@@ -122,12 +122,14 @@ func (unicornPreferNumberProperties) Check(ctx *Context, node *shimast.Node) {
 func unicornPreferNumberPropertiesReport(ctx *Context, node *shimast.Node, name string, isSafeGlobal bool) {
   property := name
   description := name
+  // A local `Number` holds none of the properties, so nothing is rewritten.
+  rewritable := meansGlobalAt(ctx, node, "Number")
 
   if name == "Infinity" {
     if unicornPreferNumberPropertiesIsNegative(node) {
       unary := node.Parent
       message := unicornPreferNumberPropertiesMessage("NEGATIVE_INFINITY", "-Infinity")
-      if edits, ok := unicornPreferNumberPropertiesNegativeInfinityFix(ctx, unary); ok {
+      if edits, ok := unicornPreferNumberPropertiesNegativeInfinityFix(ctx, unary); ok && rewritable {
         if hasCommentBetween(ctx.File.Text(), edits[0].Pos, edits[0].End) {
           ctx.ReportSuggestion(unary, message,
             "Replace `-Infinity` with `Number.NEGATIVE_INFINITY`, discarding the comment inside it.", edits...)
@@ -144,7 +146,7 @@ func unicornPreferNumberPropertiesReport(ctx *Context, node *shimast.Node, name 
 
   message := unicornPreferNumberPropertiesMessage(property, description)
   edits, ok := unicornPreferNumberPropertiesReplaceFix(ctx, node, property)
-  if !ok {
+  if !ok || !rewritable {
     ctx.Report(node, message)
     return
   }
@@ -241,11 +243,11 @@ func unicornPreferNumberPropertiesDeclarationIntroducesValue(declaration *shimas
   return false
 }
 
-// unicornPreferNumberPropertiesIsLeftHandSide reports whether the identifier is
-// written rather than read: an assignment/compound-assignment target, an update
-// operand, a `delete` argument, or a destructuring-assignment target (upstream's
+// isWrittenReference reports whether an identifier or a member is written rather
+// than only read: an assignment/compound-assignment target, an update operand, a
+// `delete` argument, or a destructuring-assignment target (upstream's
 // isLeftHandSide).
-func unicornPreferNumberPropertiesIsLeftHandSide(node *shimast.Node) bool {
+func isWrittenReference(node *shimast.Node) bool {
   parent := node.Parent
   if parent == nil {
     return false

@@ -11,10 +11,11 @@
 // list for any pair of consecutive `ExpressionStatement`s whose
 // expressions are `CallExpression`s targeting
 // `PropertyAccess(<sameReceiverText>, <sameMethod>)` where the method
-// is one of the variadic appenders. Receiver equivalence is decided
-// by source-text comparison so chained receivers (e.g. `obj.list.push`)
-// line up exactly. Report on the second statement so the diagnostic
-// anchors to the redundant call.
+// is one of the variadic appenders. Receivers match when they are the same
+// chain of names (e.g. `obj.list`); a receiver that is a call may be another
+// array each time. `push` on a stream takes one chunk and is left alone.
+// Report on the second statement so the diagnostic anchors to the redundant
+// call.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-single-call.md
 package linthost
 
@@ -45,15 +46,12 @@ func (unicornPreferSingleCall) Check(ctx *Context, node *shimast.Node) {
     return
   }
   for i := 1; i < len(stmts); i++ {
-    prevReceiver, prevMethod := unicornPreferSingleCallExtract(ctx, stmts[i-1])
-    if prevReceiver == "" {
+    currReceiver, currMethod := unicornPreferSingleCallExtract(stmts[i])
+    if currReceiver == nil {
       continue
     }
-    currReceiver, currMethod := unicornPreferSingleCallExtract(ctx, stmts[i])
-    if currReceiver == "" {
-      continue
-    }
-    if prevReceiver != currReceiver || prevMethod != currMethod {
+    prevReceiver, prevMethod := unicornPreferSingleCallExtract(stmts[i-1])
+    if prevMethod != currMethod || !sameReferenceExpression(prevReceiver, currReceiver) {
       continue
     }
     message := "Consider combining consecutive `" + currMethod + "` calls after verifying method identity, receiver stability and argument evaluation."
@@ -64,37 +62,50 @@ func (unicornPreferSingleCall) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// unicornPreferSingleCallExtract returns (receiverText, methodName) for a
-// statement of the shape `<receiver>.<method>(…);` where `method` is one
-// of the variadic appenders the rule targets. Returns ("", "") for any
-// other shape.
-func unicornPreferSingleCallExtract(ctx *Context, stmt *shimast.Node) (string, string) {
+// unicornPreferSingleCallExtract returns the receiver and the method of a
+// statement of the shape `<receiver>.<method>(…);` where `method` is one of the
+// variadic appenders the rule targets, or nil for any other shape.
+func unicornPreferSingleCallExtract(stmt *shimast.Node) (*shimast.Node, string) {
   if stmt == nil || stmt.Kind != shimast.KindExpressionStatement {
-    return "", ""
+    return nil, ""
   }
-  exprStmt := stmt.AsExpressionStatement()
-  if exprStmt == nil || exprStmt.Expression == nil {
-    return "", ""
-  }
-  call := stripParens(exprStmt.Expression)
+  call := stripParens(stmt.Expression())
   if call == nil || call.Kind != shimast.KindCallExpression {
-    return "", ""
+    return nil, ""
   }
-  c := call.AsCallExpression()
-  if c == nil || c.Expression == nil || c.Expression.Kind != shimast.KindPropertyAccessExpression {
-    return "", ""
+  callee := stripParens(call.Expression())
+  if callee.Kind != shimast.KindPropertyAccessExpression {
+    return nil, ""
   }
-  access := c.Expression.AsPropertyAccessExpression()
-  if access == nil || access.Expression == nil {
-    return "", ""
+  method := identifierText(callee.Name())
+  if method != "unshift" && (method != "push" || unicornPushesOneChunk(callee.Expression())) {
+    return nil, ""
   }
-  method := identifierText(access.Name())
-  switch method {
-  case "push", "unshift":
-  default:
-    return "", ""
+  return callee.Expression(), method
+}
+
+// unicornPushesOneChunk reports whether receiver is a stream by its name. The
+// `push` of a stream takes one chunk, and that of `this` may be its own.
+func unicornPushesOneChunk(receiver *shimast.Node) bool {
+  receiver = stripParens(receiver)
+  if receiver.Kind == shimast.KindThisKeyword {
+    return true
   }
-  return nodeText(ctx.File, access.Expression), method
+  if receiver.Kind != shimast.KindPropertyAccessExpression {
+    switch identifierText(receiver) {
+    case "stream", "stdin", "stdout", "stderr":
+      return true
+    }
+    return false
+  }
+  owner := stripParens(receiver.Expression())
+  switch identifierText(receiver.Name()) {
+  case "stream":
+    return owner.Kind == shimast.KindThisKeyword
+  case "stdin", "stdout", "stderr":
+    return identifierText(owner) == "process"
+  }
+  return false
 }
 
 func init() {

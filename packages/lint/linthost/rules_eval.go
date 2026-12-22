@@ -71,8 +71,23 @@ func isGlobalObject(ctx *Context, node *shimast.Node, names ...string) bool {
 // namesGlobal reports whether the identifier reads a global: the file declares
 // nothing for it, or only says by an ambient declaration that it exists.
 func namesGlobal(ctx *Context, identifier *shimast.Node) bool {
-  binding := lexicalScopesOf(ctx, identifier).bindingOf(identifier)
+  return meansGlobalAt(ctx, identifier, identifierText(identifier))
+}
+
+// meansGlobalAt reports whether name would read a global where node stands.
+func meansGlobalAt(ctx *Context, node *shimast.Node, name string) bool {
+  binding := lexicalScopesOf(ctx, node).bindingNamed(node, name)
   return binding == nil || isAmbientDeclaration(binding.declaration)
+}
+
+// globalNameIn returns the name in names by which node reads a global, or "".
+func globalNameIn(ctx *Context, node *shimast.Node, names map[string]struct{}) string {
+  node = stripParens(node)
+  name := identifierText(node)
+  if _, ok := names[name]; !ok || !namesGlobal(ctx, node) {
+    return ""
+  }
+  return name
 }
 
 // isAmbientDeclaration reports whether node only states that something exists.

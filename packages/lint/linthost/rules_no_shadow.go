@@ -114,8 +114,12 @@ func lexicalScopesOf(ctx *Context, node *shimast.Node) *shadowCollector {
 // bindingOf returns the declaration the identifier reads, or nil when no code
 // of the file declares it.
 func (collector *shadowCollector) bindingOf(identifier *shimast.Node) *shadowBinding {
-  name := identifierText(identifier)
-  for node := identifier.Parent; node != nil; node = node.Parent {
+  return collector.bindingNamed(identifier, identifierText(identifier))
+}
+
+// bindingNamed returns the declaration that name would read where node stands.
+func (collector *shadowCollector) bindingNamed(node *shimast.Node, name string) *shadowBinding {
+  for node = node.Parent; node != nil; node = node.Parent {
     scope := collector.opened[node]
     if scope == nil {
       continue
@@ -188,7 +192,7 @@ func isValueReference(node *shimast.Node) bool {
     return false
   }
   switch parent := node.Parent; parent.Kind {
-  case shimast.KindShorthandPropertyAssignment:
+  case shimast.KindShorthandPropertyAssignment, shimast.KindExportAssignment:
     return true
   case shimast.KindPropertyAccessExpression:
     return parent.Expression() == node

@@ -3,11 +3,11 @@
 // forbids a request body for those methods. The rule catches the
 // mismatch at parse time so the throw never reaches production.
 //
-// AST-only: visit each `CallExpression`, match when the callee is a
-// bare `fetch` identifier and the second argument is an object literal
-// containing both a string-literal `method` of `GET` / `HEAD`
-// (case-insensitive) AND a `body` property of any shape. Report on the
-// call so the diagnostic lands at the offending site.
+// AST-only: match the global `fetch(url, {...})` and `new Request(url, {...})`
+// whose options hold a `body` other than `undefined` or `null` while the
+// `method` is a literal `GET` / `HEAD` (case-insensitive) or is not given. A
+// dynamic method and a spread that may bring one are left alone. Report on
+// the call so the diagnostic lands at the offending site.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-invalid-fetch-options.md
 package linthost
 
@@ -21,55 +21,45 @@ type unicornNoInvalidFetchOptions struct{}
 
 func (unicornNoInvalidFetchOptions) Name() string { return "unicorn/no-invalid-fetch-options" }
 func (unicornNoInvalidFetchOptions) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindCallExpression}
+  return []shimast.Kind{shimast.KindCallExpression, shimast.KindNewExpression}
 }
 func (unicornNoInvalidFetchOptions) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil {
+  name := "fetch"
+  if node.Kind == shimast.KindNewExpression {
+    name = "Request"
+  }
+  if callee := stripParens(node.Expression()); identifierText(callee) != name || !namesGlobal(ctx, callee) {
     return
   }
-  if identifierText(call.Expression) != "fetch" {
+  arguments := node.Arguments()
+  if len(arguments) < 2 || arguments[0].Kind == shimast.KindSpreadElement {
     return
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) < 2 {
-    return
-  }
-  init := stripParens(call.Arguments.Nodes[1])
-  if init == nil || init.Kind != shimast.KindObjectLiteralExpression {
-    return
-  }
-  obj := init.AsObjectLiteralExpression()
-  if obj == nil || obj.Properties == nil {
+  options := unwrapReferenceExpression(arguments[1])
+  if options.Kind != shimast.KindObjectLiteralExpression {
     return
   }
   hasBody := false
-  methodIsBodyless := false
-  for _, prop := range obj.Properties.Nodes {
-    if prop == nil || prop.Kind != shimast.KindPropertyAssignment {
+  // `fetch` sends a GET when no method is given.
+  bodyless := true
+  for _, property := range options.AsObjectLiteralExpression().Properties.Nodes {
+    if property.Kind == shimast.KindSpreadAssignment {
+      bodyless = false
       continue
     }
-    assignment := prop.AsPropertyAssignment()
-    if assignment == nil || assignment.Name() == nil {
-      continue
+    var value *shimast.Node
+    if property.Kind == shimast.KindPropertyAssignment {
+      value = stripParens(property.AsPropertyAssignment().Initializer)
     }
-    key := identifierText(assignment.Name())
-    if key == "" && assignment.Name().Kind == shimast.KindStringLiteral {
-      key = stringLiteralText(assignment.Name())
-    }
-    switch key {
+    switch staticPropertyKey(nil, property.Name()) {
     case "body":
-      hasBody = true
+      hasBody = value == nil || !isUndefinedLike(value) && value.Kind != shimast.KindNullKeyword
     case "method":
-      value := stripParens(assignment.Initializer)
-      if value != nil && value.Kind == shimast.KindStringLiteral {
-        m := strings.ToLower(stringLiteralText(value))
-        if m == "get" || m == "head" {
-          methodIsBodyless = true
-        }
-      }
+      method := strings.ToLower(stringLiteralText(value))
+      bodyless = method == "get" || method == "head"
     }
   }
-  if hasBody && methodIsBodyless {
+  if hasBody && bodyless {
     ctx.Report(node, "Don't pass `body` with GET/HEAD `fetch` — it throws at runtime.")
   }
 }

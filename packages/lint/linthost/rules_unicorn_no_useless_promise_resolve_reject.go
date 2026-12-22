@@ -31,7 +31,7 @@ func (unicornNoUselessPromiseResolveReject) Check(ctx *Context, node *shimast.No
   if ret == nil || ret.Expression == nil {
     return
   }
-  if !unicornNoUselessPromiseResolveRejectInAsync(node) {
+  if !hasModifier(nearestFunction(node), shimast.KindAsyncKeyword) {
     return
   }
   expr := stripParens(ret.Expression)
@@ -56,24 +56,6 @@ func (unicornNoUselessPromiseResolveReject) Check(ctx *Context, node *shimast.No
     return
   }
   ctx.Report(node, "In `async` functions, `return x` and `throw e` work identically — drop the `Promise.<method>` wrapper.")
-}
-
-// unicornNoUselessPromiseResolveRejectInAsync walks ancestors of `node`
-// and reports whether the nearest enclosing function-like declaration
-// is marked `async`. Crossing a function boundary that is not async
-// stops the walk — a nested non-async function shadows the outer
-// async context.
-func unicornNoUselessPromiseResolveRejectInAsync(node *shimast.Node) bool {
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    switch cur.Kind {
-    case shimast.KindFunctionDeclaration,
-      shimast.KindFunctionExpression,
-      shimast.KindArrowFunction,
-      shimast.KindMethodDeclaration:
-      return hasModifier(cur, shimast.KindAsyncKeyword)
-    }
-  }
-  return false
 }
 
 func init() {

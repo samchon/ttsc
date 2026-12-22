@@ -10,7 +10,7 @@
 // property name is `length` or `size`, and check whether the (possibly
 // parenthesized) node sits as the test of an `if`/`while`/`for`/
 // conditional, as the operand of `!`, or as a side of a logical
-// `&&`/`||`/`??` chain. The boolean-context walk reuses the parent
+// `&&`/`||` chain. The boolean-context walk reuses the parent
 // traversal pattern from `rules_logic.go::isInBooleanContext`.
 //
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/explicit-length-check.md
@@ -42,7 +42,8 @@ func (unicornExplicitLengthCheck) Check(ctx *Context, node *shimast.Node) {
 // unicornExplicitLengthCheckIsBooleanContext walks the parent chain to
 // see whether the value of `node` is consumed as a boolean — the test
 // position of a control-flow statement / ternary, the operand of `!`,
-// or one side of a logical (`&&` / `||` / `??`) chain.
+// or one side of a logical (`&&` / `||`) chain. `??` asks for a missing value,
+// not for zero.
 func unicornExplicitLengthCheckIsBooleanContext(node *shimast.Node) bool {
   cur := node
   for cur != nil && cur.Parent != nil && cur.Parent.Kind == shimast.KindParenthesizedExpression {
@@ -74,9 +75,7 @@ func unicornExplicitLengthCheckIsBooleanContext(node *shimast.Node) bool {
       return false
     }
     switch bin.OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken,
-      shimast.KindBarBarToken,
-      shimast.KindQuestionQuestionToken:
+    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken:
       return true
     }
   }

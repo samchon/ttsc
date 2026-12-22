@@ -6,9 +6,9 @@
 // AST-only: visit each `PropertyAccessExpression`, match when the
 // accessed property is named `length` AND the receiver is an
 // array-literal expression whose only element is a SpreadElement (i.e.
-// `[...x]`). The contents of the spread are not inspected — the
-// syntactic shape `[...x].length` is the signal regardless of whether
-// the spread source is statically a Set.
+// `[...x]`). `x` must be a Set by the file's own words: a `new Set(...)`, a
+// constant that holds one, or a variable or parameter annotated `Set` or
+// `ReadonlySet`. A string or a generator has no `size`.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-set-size.md
 package linthost
 
@@ -37,10 +37,55 @@ func (unicornPreferSetSize) Check(ctx *Context, node *shimast.Node) {
     return
   }
   only := arr.Elements.Nodes[0]
-  if only == nil || only.Kind != shimast.KindSpreadElement {
+  if only == nil || only.Kind != shimast.KindSpreadElement || !unicornIsSet(ctx, only.Expression()) {
     return
   }
   ctx.Report(node, "Prefer `Set#size` over `[...set].length`.")
+}
+
+// unicornIsSet reports whether the file shows that expression is a Set: it
+// creates one, or names a constant that holds a new one or a variable or
+// parameter of that type.
+func unicornIsSet(ctx *Context, expression *shimast.Node) bool {
+  expression = unwrapReferenceExpression(expression)
+  if unicornCreatesSet(ctx, expression) {
+    return true
+  }
+  if expression.Kind != shimast.KindIdentifier {
+    return false
+  }
+  binding := lexicalScopesOf(ctx, expression).bindingOf(expression)
+  if binding == nil || binding.declaration.Name() != binding.name {
+    return false
+  }
+  declaration := binding.declaration
+  switch declaration.Kind {
+  case shimast.KindVariableDeclaration, shimast.KindParameter:
+  default:
+    return false
+  }
+  if annotation := declaration.Type(); annotation != nil {
+    if annotation.Kind != shimast.KindTypeReference {
+      return false
+    }
+    switch identifierText(annotation.AsTypeReferenceNode().TypeName) {
+    case "Set", "ReadonlySet":
+      return true
+    }
+    return false
+  }
+  return declaration.Kind == shimast.KindVariableDeclaration &&
+    declaration.Parent.Flags&shimast.NodeFlagsBlockScoped == shimast.NodeFlagsConst &&
+    unicornCreatesSet(ctx, unwrapReferenceExpression(declaration.AsVariableDeclaration().Initializer))
+}
+
+// unicornCreatesSet reports whether expression is a `new Set(...)`.
+func unicornCreatesSet(ctx *Context, expression *shimast.Node) bool {
+  if expression == nil || expression.Kind != shimast.KindNewExpression {
+    return false
+  }
+  callee := stripParens(expression.Expression())
+  return identifierText(callee) == "Set" && namesGlobal(ctx, callee)
 }
 
 func init() {

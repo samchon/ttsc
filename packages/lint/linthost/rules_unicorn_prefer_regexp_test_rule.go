@@ -3,7 +3,7 @@
 // String#match resets lastIndex, while RegExp#test uses its current value;
 // custom methods and symbol hooks can also make a replacement observable.
 //
-// AST-only: if/ternary conditions and ! are boolean consumers. Parentheses
+// AST-only: if/loop/ternary conditions and ! are boolean consumers. Parentheses
 // and &&/|| chains must reach such a consumer; assignments and returns can
 // retain captures. ?? distinguishes null from false and is excluded.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-regexp-test.md
@@ -40,37 +40,22 @@ func (unicornPreferRegexpTest) Check(ctx *Context, node *shimast.Node) {
 
 // unicornExpressionHasBooleanConsumer reports whether `node` sits in
 // a position that consumes only its truthiness: the condition of an
-// `if` / ternary, the operand of `!`, or a parenthesized &&/|| chain
+// `if`, loop or ternary, the operand of `!`, or a parenthesized &&/|| chain
 // ultimately consumed by one of those positions. Nullishness is not truthiness.
 func unicornExpressionHasBooleanConsumer(node *shimast.Node) bool {
-  parent := node.Parent
-  if parent == nil {
-    return false
-  }
-  switch parent.Kind {
-  case shimast.KindParenthesizedExpression:
-    return unicornExpressionHasBooleanConsumer(parent)
-  case shimast.KindIfStatement:
-    ifStmt := parent.AsIfStatement()
-    return ifStmt != nil && ifStmt.Expression == node
-  case shimast.KindConditionalExpression:
-    cond := parent.AsConditionalExpression()
-    return cond != nil && cond.Condition == node
-  case shimast.KindPrefixUnaryExpression:
-    pre := parent.AsPrefixUnaryExpression()
-    return pre != nil && pre.Operator == shimast.KindExclamationToken
-  case shimast.KindBinaryExpression:
-    bin := parent.AsBinaryExpression()
-    if bin == nil || bin.OperatorToken == nil {
-      return false
+  for parent := node.Parent; parent != nil; parent = node.Parent {
+    if parent.Kind == shimast.KindBinaryExpression {
+      switch parent.AsBinaryExpression().OperatorToken.Kind {
+      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken:
+      default:
+        return false
+      }
+    } else if parent.Kind != shimast.KindParenthesizedExpression {
+      break
     }
-    switch bin.OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken,
-      shimast.KindBarBarToken:
-      return unicornExpressionHasBooleanConsumer(parent)
-    }
+    node = parent
   }
-  return false
+  return isInBooleanContext(node)
 }
 
 func init() {

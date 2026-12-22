@@ -8,12 +8,17 @@
 // AST-only: visit each `CatchClause`, skip clauses with no binding
 // (optional catch-binding) and clauses whose binding is a destructuring
 // pattern (out of scope — the rule cannot rename a pattern in place).
-// When the binding identifier text is not `error`, report on the
-// identifier node so the diagnostic underlines the offending name.
+// When the binding identifier text does not end in `error` or `Error`,
+// report on the identifier node so the diagnostic underlines the offending
+// name. `_` is accepted for a parameter the block does not use.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/catch-error-name.md
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "strings"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 type unicornCatchErrorName struct{}
 
@@ -35,10 +40,28 @@ func (unicornCatchErrorName) Check(ctx *Context, node *shimast.Node) {
     return
   }
   name := identifierText(binding)
-  if name == "" || name == "error" {
+  // `parseError` says more, and `error_` keeps clear of an outer `error`.
+  if stem := strings.TrimRight(name, "_"); strings.HasSuffix(stem, "error") || strings.HasSuffix(stem, "Error") {
+    return
+  }
+  if name == "_" && !unicornCatchReads(ctx, catch.Block, binding) {
     return
   }
   ctx.Report(binding, "The catch parameter should be named `error`.")
+}
+
+// unicornCatchReads reports whether block refers to the parameter binding.
+func unicornCatchReads(ctx *Context, block, binding *shimast.Node) bool {
+  scopes := lexicalScopesOf(ctx, block)
+  read := false
+  walkDescendants(block, func(node *shimast.Node) {
+    if read || identifierText(node) != identifierText(binding) || !isValueReference(node) {
+      return
+    }
+    found := scopes.bindingOf(node)
+    read = found != nil && found.name == binding
+  })
+  return read
 }
 
 func init() {

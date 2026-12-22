@@ -12,7 +12,10 @@
 // `this` and whose RHS is a primitive literal (`StringLiteral`,
 // `NumericLiteral`, `KindTrueKeyword`, `KindFalseKeyword`,
 // `KindNullKeyword`). The check is per-assignment, not per-constructor,
-// so a constructor mixing several such assignments reports each one.
+// so a constructor mixing several such assignments reports each one. An
+// assignment is left alone when a statement before it names the field, hands
+// `this` on, calls one of its methods or can return, because the field would
+// have its value earlier.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-class-fields.md
 package linthost
 
@@ -33,7 +36,14 @@ func (unicornPreferClassFields) Check(ctx *Context, node *shimast.Node) {
   if body == nil || body.Statements == nil {
     return
   }
-  for _, stmt := range body.Statements.Nodes {
+  seen := constructorReads{members: map[string]struct{}{}}
+  for _, parameter := range node.Parameters() {
+    if parameter.Modifiers() != nil {
+      seen.members[parameterIdentifierName(parameter)] = struct{}{}
+    }
+  }
+  read := 0
+  for index, stmt := range body.Statements.Nodes {
     if stmt == nil || stmt.Kind != shimast.KindExpressionStatement {
       continue
     }
@@ -65,8 +75,46 @@ func (unicornPreferClassFields) Check(ctx *Context, node *shimast.Node) {
     if !isPrimitiveLiteralForClassField(rhs) {
       continue
     }
+    for ; read < index; read++ {
+      seen.add(node, body.Statements.Nodes[read])
+    }
+    if seen.instance {
+      return
+    }
+    if _, ok := seen.members[shimast.NodeText(access.Name())]; ok {
+      continue
+    }
     ctx.Report(expr, "Prefer class field declarations over constructor assignments to `this.field`.")
   }
+}
+
+// constructorReads is what the statements before an assignment do with the
+// instance. A class field takes its value before all of them, so they must not
+// be able to tell.
+type constructorReads struct {
+  // members are the ones they name by themselves.
+  members map[string]struct{}
+  // instance says that they hand the instance on, or can leave the constructor.
+  instance bool
+}
+
+func (seen *constructorReads) add(constructor, statement *shimast.Node) {
+  walkDescendants(statement, func(node *shimast.Node) {
+    switch node.Kind {
+    case shimast.KindReturnStatement:
+      seen.instance = seen.instance || nearestFunction(node) == constructor
+    case shimast.KindSuperKeyword:
+      seen.instance = seen.instance || node.Parent.Kind != shimast.KindCallExpression
+    case shimast.KindThisKeyword:
+      _, parent := outsideWrappers(node)
+      member, ok := referenceMemberParts(parent)
+      if !ok || member.staticKey == nil || isCalleeOfCall(parent) {
+        seen.instance = true
+        return
+      }
+      seen.members[*member.staticKey] = struct{}{}
+    }
+  })
 }
 
 // isPrimitiveLiteralForClassField reports whether `node` is one of the

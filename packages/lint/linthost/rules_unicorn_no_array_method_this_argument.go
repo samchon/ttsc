@@ -10,7 +10,8 @@
 // whose method identifier is one of the Array.prototype iteration methods
 // that accept a thisArg, and fire when the call has exactly two
 // arguments. One argument is the canonical no-thisArg shape; three or
-// more means a different callsite signature and is out of scope.
+// more means a different callsite signature and is out of scope, as is a
+// library that takes the collection first, such as `_.map(xs, fn)`.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-array-method-this-argument.md
 package linthost
 
@@ -50,7 +51,7 @@ func (unicornNoArrayMethodThisArgument) Check(ctx *Context, node *shimast.Node) 
   if _, ok := unicornNoArrayMethodThisArgumentMethods[method]; !ok {
     return
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) != 2 {
+  if call.Arguments == nil || len(call.Arguments.Nodes) != 2 || unicornIsArrayMethodLookalike(access.Expression) {
     return
   }
   ctx.Report(node, "Don't use `thisArg` on `Array#"+method+"` — use an explicit closure that captures the value instead.")

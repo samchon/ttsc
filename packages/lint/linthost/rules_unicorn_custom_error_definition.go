@@ -36,7 +36,7 @@ func (unicornCustomErrorDefinition) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindClassDeclaration, shimast.KindClassExpression}
 }
 func (unicornCustomErrorDefinition) Check(ctx *Context, node *shimast.Node) {
-  if !unicornCustomErrorDefinitionExtendsError(node) {
+  if !unicornCustomErrorDefinitionExtendsError(ctx, node) {
     return
   }
   members := classMembers(node)
@@ -58,7 +58,7 @@ func (unicornCustomErrorDefinition) Check(ctx *Context, node *shimast.Node) {
 // unicornCustomErrorDefinitionExtendsError reports whether `class` has
 // an `extends <Identifier>` heritage clause whose target identifier is
 // one of the built-in Error constructors.
-func unicornCustomErrorDefinitionExtendsError(class *shimast.Node) bool {
+func unicornCustomErrorDefinitionExtendsError(ctx *Context, class *shimast.Node) bool {
   var clauses []*shimast.Node
   switch class.Kind {
   case shimast.KindClassDeclaration:
@@ -92,8 +92,7 @@ func unicornCustomErrorDefinitionExtendsError(class *shimast.Node) bool {
       if expr == nil {
         continue
       }
-      name := identifierText(expr.Expression)
-      if _, ok := unicornCustomErrorDefinitionBaseNames[name]; ok {
+      if globalNameIn(ctx, expr.Expression, unicornCustomErrorDefinitionBaseNames) != "" {
         return true
       }
     }

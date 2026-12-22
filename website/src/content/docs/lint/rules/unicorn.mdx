@@ -63,7 +63,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/no-unnecessary-polyfills`](#rule-unicorn-no-unnecessary-polyfills): Reject polyfill imports for APIs already available in the project's targeted Node / browser baseline.
 - [`unicorn/no-unnecessary-slice-end`](#rule-unicorn-no-unnecessary-slice-end): Reject `.length` / `Infinity` as the end argument to `slice`.
 - [`unicorn/no-unreadable-array-destructuring`](#rule-unicorn-no-unreadable-array-destructuring): Reject destructuring patterns with long hole runs.
-- [`unicorn/no-unreadable-iife`](#rule-unicorn-no-unreadable-iife): Reject IIFEs whose nesting is hard to read.
+- [`unicorn/no-unreadable-iife`](#rule-unicorn-no-unreadable-iife): Reject an immediately called arrow whose body is an expression in parentheses.
 - [`unicorn/no-unused-properties`](#rule-unicorn-no-unused-properties): Reject object properties that are never read after definition.
 - [`unicorn/no-useless-collection-argument`](#rule-unicorn-no-useless-collection-argument): Reject useless initializer arguments on collection constructors.
 - [`unicorn/no-useless-error-capture-stack-trace`](#rule-unicorn-no-useless-error-capture-stack-trace): Reject `Error.captureStackTrace(this, constructor)`.
@@ -73,8 +73,8 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/no-useless-promise-resolve-reject`](#rule-unicorn-no-useless-promise-resolve-reject): Reject `return Promise.resolve(x)` / `return Promise.reject(e)` inside `async` functions.
 - [`unicorn/no-useless-spread`](#rule-unicorn-no-useless-spread): Reject spreading a single iterable into a new collection of the same kind.
 - [`unicorn/no-useless-switch-case`](#rule-unicorn-no-useless-switch-case): Reject `case` clauses with an empty body that immediately precede a `default`.
-- [`unicorn/no-useless-undefined`](#rule-unicorn-no-useless-undefined): Reject explicit `undefined` returns, default initializers, and arguments.
-- [`unicorn/no-zero-fractions`](#rule-unicorn-no-zero-fractions): Reject `1.0` / `1.` / `.5e0` in favor of `1`, `1`, and `0.5`.
+- [`unicorn/no-useless-undefined`](#rule-unicorn-no-useless-undefined): Reject explicit `undefined` returns in functions without a return type.
+- [`unicorn/no-zero-fractions`](#rule-unicorn-no-zero-fractions): Reject `1.0` / `1.` / `1.50` in favor of `1`, `1`, and `1.5`.
 
 ### Prefer
 
@@ -121,9 +121,9 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/prefer-regexp-test`](#rule-unicorn-prefer-regexp-test): Prefer `RegExp#test` over `String#match` / `RegExp#exec`.
 - [`unicorn/prefer-response-static-json`](#rule-unicorn-prefer-response-static-json): Prefer `Response.json(value)`.
 - [`unicorn/prefer-set-has`](#rule-unicorn-prefer-set-has): Prefer `Set#has` over `Array#includes` for repeated membership lookups against a constant collection.
-- [`unicorn/prefer-set-size`](#rule-unicorn-prefer-set-size): Prefer `Set#size` over `[...set].length` and `Array.from(set).length`.
+- [`unicorn/prefer-set-size`](#rule-unicorn-prefer-set-size): Prefer `Set#size` over `[...set].length`.
 - [`unicorn/prefer-simple-condition-first`](#rule-unicorn-prefer-simple-condition-first): Place identifier and strict-comparison gates before complex conditions in boolean `&&` / `||` chains.
-- [`unicorn/prefer-single-call`](#rule-unicorn-prefer-single-call): Prefer a single `push` / `unshift` / `classList.add` / `addEventListener` with multiple arguments.
+- [`unicorn/prefer-single-call`](#rule-unicorn-prefer-single-call): Prefer a single `push` / `unshift` with multiple arguments.
 - [`unicorn/prefer-spread`](#rule-unicorn-prefer-spread): Prefer spread over `Array.from`, `Array.prototype.slice.call`, `concat([])`, and `split('')`.
 - [`unicorn/prefer-string-raw`](#rule-unicorn-prefer-string-raw): Prefer `String.raw` for path literals and other strings.
 - [`unicorn/prefer-string-replace-all`](#rule-unicorn-prefer-string-replace-all): Prefer `String#replaceAll(literal, replacement)` over `replace(/literal/g, replacement)`.
@@ -131,7 +131,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/prefer-string-starts-ends-with`](#rule-unicorn-prefer-string-starts-ends-with): Prefer `String#startsWith` / `String#endsWith` over equivalent `RegExp#test` and slice-then-compare idioms.
 - [`unicorn/prefer-string-trim-start-end`](#rule-unicorn-prefer-string-trim-start-end): Prefer `String#trimStart` / `String#trimEnd` over the deprecated `trimLeft` / `trimRight`.
 - [`unicorn/prefer-structured-clone`](#rule-unicorn-prefer-structured-clone): Prefer `structuredClone(x)` over `JSON.parse(JSON.stringify(x))` for deep cloning.
-- [`unicorn/prefer-switch`](#rule-unicorn-prefer-switch): Prefer `switch` over chains of three or more `else if` clauses comparing the same discriminant.
+- [`unicorn/prefer-switch`](#rule-unicorn-prefer-switch): Prefer `switch` over chains of three or more `if` / `else if` branches comparing the same discriminant.
 - [`unicorn/prefer-ternary`](#rule-unicorn-prefer-ternary): Prefer a ternary over `if` / `else`.
 - [`unicorn/prefer-top-level-await`](#rule-unicorn-prefer-top-level-await): Prefer top-level `await` over `.then` / IIFE wrappers in ES modules.
 - [`unicorn/prefer-type-error`](#rule-unicorn-prefer-type-error): Require throwing `TypeError` when the surrounding `if` is a runtime type check.
@@ -140,7 +140,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 
 - [`unicorn/require-array-join-separator`](#rule-unicorn-require-array-join-separator): Require an explicit separator argument to `Array#join`.
 - [`unicorn/require-module-attributes`](#rule-unicorn-require-module-attributes): Require non-empty `with` / `assert` options on `import` / `export` statements.
-- [`unicorn/require-module-specifiers`](#rule-unicorn-require-module-specifiers): Require a non-empty specifier list on every `import` / `export` statement.
+- [`unicorn/require-module-specifiers`](#rule-unicorn-require-module-specifiers): Reject `import {} from "x"` and `export {} from "x"`.
 - [`unicorn/require-number-to-fixed-digits-argument`](#rule-unicorn-require-number-to-fixed-digits-argument): Require an explicit digits argument to `Number#toFixed`.
 - [`unicorn/require-post-message-target-origin`](#rule-unicorn-require-post-message-target-origin): Require an explicit `targetOrigin` argument to `window.postMessage`.
 
@@ -210,7 +210,7 @@ export default {
 
 ### `unicorn/catch-error-name`
 
-Enforce a canonical parameter name (`error`) in `catch` clauses.
+Enforce a canonical parameter name (`error`) in `catch` clauses. A name that ends in `error` or `Error` passes, and so does an unused `_`.
 
 Example:
 
@@ -632,7 +632,7 @@ const total = [1, 2, 3].reduce((a, b) => a + b, 0);
 
 ### `unicorn/no-array-reverse`
 
-Prefer `Array#toReversed` over the mutating `Array#reverse`.
+Prefer `Array#toReversed` over the mutating `Array#reverse` where the result is used. A statement `xs.reverse();` is not reported.
 
 Example:
 
@@ -645,7 +645,7 @@ const r = [1, 2, 3].reverse();
 
 ### `unicorn/no-array-sort`
 
-Prefer `Array#toSorted` over the mutating `Array#sort`.
+Prefer `Array#toSorted` over the mutating `Array#sort` where the result is used. A statement `xs.sort();` is not reported.
 
 Example:
 
@@ -787,7 +787,7 @@ if (x instanceof Array) {
 
 ### `unicorn/no-invalid-fetch-options`
 
-Reject GET / HEAD `fetch()` calls that also set a request `body`, which throws at runtime.
+Reject GET / HEAD `fetch()` calls and `new Request()` that also set a request `body`, which throws at runtime. No method means GET.
 
 Example:
 
@@ -1173,13 +1173,13 @@ const [, , , , a] = [1, 2, 3, 4, 5];
 
 ### `unicorn/no-unreadable-iife`
 
-Reject IIFEs whose nesting (multiple parens, arrow IIFE arguments) is hard to read.
+Reject an immediately called arrow whose body is an expression in parentheses, such as `(a => (a ? b : c))(d)`.
 
 Example:
 
 ```ts
 // reports: unicorn/no-unreadable-iife (error)
-const r = (() => Math.random())();
+const r = ((n) => (n > 0.5 ? 1 : 2))(Math.random());
 ```
 
 <a id="rule-unicorn-no-unused-properties"></a>
@@ -1310,7 +1310,7 @@ const a = [...[1, 2, 3]];
 
 ### `unicorn/no-useless-switch-case`
 
-Reject `case` clauses with an empty body that immediately precede a `default` whose body executes for them.
+Reject every empty `case` clause in the run directly above `default`, whose body executes for them.
 
 Example:
 
@@ -1331,7 +1331,7 @@ switch (x) {
 
 ### `unicorn/no-useless-undefined`
 
-Reject explicit `undefined` returns, default initializers, and arguments where the omission has the same meaning.
+Reject explicit `return undefined` and `return void 0` statements in functions without a return type. Default initializers and call arguments are not checked.
 
 Example:
 
@@ -1346,7 +1346,7 @@ function f() {
 
 ### `unicorn/no-zero-fractions`
 
-Reject `1.0` / `1.` / `.5e0` in favor of `1`, `1`, and `0.5`.
+Reject `1.0` / `1.` / `1.50` in favor of `1`, `1`, and `1.5`.
 
 Example:
 
@@ -1512,7 +1512,7 @@ reader.readAsArrayBuffer(blob);
 
 ### `unicorn/prefer-class-fields`
 
-Prefer class field declarations over constructor assignments to `this.field = value`.
+Prefer class field declarations over constructor assignments of a literal to `this.field`, unless an earlier statement could tell the difference.
 
 Example:
 
@@ -2032,7 +2032,7 @@ const found = [1, 2, 3].includes(x);
 
 ### `unicorn/prefer-set-size`
 
-Prefer `Set#size` over `[...set].length` and `Array.from(set).length`.
+Prefer `Set#size` over `[...set].length` where the file shows that `set` is a `Set`: by `new Set(...)` or by its type annotation.
 
 Example:
 
@@ -2203,7 +2203,7 @@ const clone = JSON.parse(JSON.stringify(original));
 
 ### `unicorn/prefer-switch`
 
-Prefer `switch` over chains of three or more `else if` clauses comparing the same discriminant.
+Prefer `switch` over chains of three or more `if` / `else if` branches comparing the same discriminant.
 
 Example:
 
@@ -2358,13 +2358,13 @@ import data from "./data.json";
 
 ### `unicorn/require-module-specifiers`
 
-Require a non-empty specifier list on every `import` / `export` statement.
+Reject an empty specifier list: `import {} from "x"` and `export {} from "x"`. The side-effect form `import "x"` is allowed.
 
 Example:
 
 ```ts
 // reports: unicorn/require-module-specifiers (error)
-import "./side-effect.js";
+import {} from "./side-effect.js";
 ```
 
 <a id="rule-unicorn-require-number-to-fixed-digits-argument"></a>

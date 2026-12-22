@@ -48,7 +48,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/better-regex"?: TtscLintRuleOptionsSetting<ITtscLintUnicornBetterRegexRuleOptions>;
 
   /**
-   * Enforce a canonical parameter name (`error`) in `catch` clauses.
+   * Enforce a canonical parameter name (`error`) in `catch` clauses. A name that
+   * ends in `error` or `Error` passes, and so does an unused `_`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/catch-error-name.md
    */
@@ -247,14 +248,16 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-array-reduce"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Array#toReversed` over the mutating `Array#reverse`.
+   * Prefer `Array#toReversed` over the mutating `Array#reverse` where the result
+   * is used. A statement `xs.reverse();` is not reported.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-array-reverse.md
    */
   "unicorn/no-array-reverse"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Array#toSorted` over the mutating `Array#sort`.
+   * Prefer `Array#toSorted` over the mutating `Array#sort` where the result is
+   * used. A statement `xs.sort();` is not reported.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-array-sort.md
    */
@@ -331,8 +334,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-instanceof-builtins"?: TtscLintRuleSetting;
 
   /**
-   * Reject GET / HEAD `fetch()` calls that also set a request `body`, which
-   * throws at runtime.
+   * Reject GET / HEAD `fetch()` calls and `new Request()` that also set a
+   * request `body`, which throws at runtime. No method means GET.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-invalid-fetch-options.md
    */
@@ -534,8 +537,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-unreadable-array-destructuring"?: TtscLintRuleSetting;
 
   /**
-   * Reject IIFEs whose nesting (multiple parens, arrow IIFE arguments) is hard
-   * to read.
+   * Reject an immediately called arrow whose body is an expression in
+   * parentheses, such as `(a => (a ? b : c))(d)`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-unreadable-iife.md
    */
@@ -614,23 +617,24 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-useless-spread"?: TtscLintRuleSetting;
 
   /**
-   * Reject `case` clauses with an empty body that immediately precede a
-   * `default` whose body executes for them.
+   * Reject every empty `case` clause in the run directly above `default`, whose
+   * body executes for them.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-switch-case.md
    */
   "unicorn/no-useless-switch-case"?: TtscLintRuleSetting;
 
   /**
-   * Report explicit `return undefined` and `return void 0` statements. Default
-   * initializers and call arguments are not checked by this rule.
+   * Report explicit `return undefined` and `return void 0` statements in
+   * functions without a return type. Default initializers and call arguments are
+   * not checked by this rule.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-undefined.md
    */
   "unicorn/no-useless-undefined"?: TtscLintRuleSetting;
 
   /**
-   * Reject `1.0` / `1.` / `.5e0` in favor of `1`, `1`, and `0.5`.
+   * Reject `1.0` / `1.` / `1.50` in favor of `1`, `1`, and `1.5`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-zero-fractions.md
    */
@@ -725,8 +729,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-blob-reading-methods"?: TtscLintRuleSetting;
 
   /**
-   * Prefer class field declarations over constructor assignments to `this.field
-   * = value`.
+   * Prefer class field declarations over constructor assignments of a literal to
+   * `this.field`, unless an earlier statement could tell the difference.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-class-fields.md
    */
@@ -1004,7 +1008,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-set-has"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Set#size` over `[...set].length` and `Array.from(set).length`.
+   * Prefer `Set#size` over `[...set].length` where the file shows that `set` is a
+   * `Set`: by `new Set(...)` or by its type annotation.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-set-size.md
    */
@@ -1083,8 +1088,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-structured-clone"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `switch` over chains of three or more `else if` clauses comparing
-   * the same discriminant.
+   * Prefer `switch` over chains of three or more `if` / `else if` branches
+   * comparing the same discriminant.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-switch.md
    */
@@ -1149,7 +1154,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/require-module-attributes"?: TtscLintRuleSetting;
 
   /**
-   * Require a non-empty specifier list on every `import` / `export` statement.
+   * Reject an empty specifier list: `import {} from "x"` and `export {} from
+   * "x"`. The side-effect form `import "x"` is allowed.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/require-module-specifiers.md
    */

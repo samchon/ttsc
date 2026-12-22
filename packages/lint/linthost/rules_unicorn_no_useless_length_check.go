@@ -48,19 +48,10 @@ func (unicornNoUselessLengthCheck) Check(ctx *Context, node *shimast.Node) {
   if lengthReceiver != callReceiver {
     return
   }
-  if method == "forEach" && !unicornExpressionHasBooleanConsumer(node) && !unicornLengthCheckResultIsDiscarded(node) {
+  if method == "forEach" && !unicornExpressionHasBooleanConsumer(node) && !isStatementExpression(node) {
     return
   }
   ctx.Report(node, fmt.Sprintf("Useless `.length` check — `%s` already handles empty arrays correctly.", method))
-}
-
-// unicornLengthCheckResultIsDiscarded follows parentheses to an expression
-// statement; assignments, returns and arguments retain the false/undefined value.
-func unicornLengthCheckResultIsDiscarded(node *shimast.Node) bool {
-  for node.Parent != nil && node.Parent.Kind == shimast.KindParenthesizedExpression {
-    node = node.Parent
-  }
-  return node.Parent != nil && node.Parent.Kind == shimast.KindExpressionStatement
 }
 
 // unicornUselessLengthCheckLHSReceiver returns the textual form of `X`
