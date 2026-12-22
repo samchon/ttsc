@@ -120,10 +120,23 @@ const REQUIRE_UNTRANSFORMED_TYPIA = `require(${JSON.stringify(
   fileURLToPath(UNTRANSFORMED_TYPIA),
 )})`;
 
+// The graph client judges every wire value by guards the transform generates.
+// Its units run an authored guard instead, which a unit of its own holds to the
+// same declarations.
+const GENERATED_GUARD = fileURLToPath(
+  new URL("../packages/graph/src/internal/GraphWireGuard.ts", import.meta.url),
+);
+const AUTHORED_GUARD = fileURLToPath(
+  new URL(
+    "../tests/test-graph/src/internal/authoredWireGuard.ts",
+    import.meta.url,
+  ),
+);
+
 function compileCommonjs(filename) {
   return rewriteCommonJsReExports(
     filename,
-    transpileCommonjs(filename),
+    transpileCommonjs(filename === GENERATED_GUARD ? AUTHORED_GUARD : filename),
   ).replaceAll('require("typia")', () => REQUIRE_UNTRANSFORMED_TYPIA);
 }
 

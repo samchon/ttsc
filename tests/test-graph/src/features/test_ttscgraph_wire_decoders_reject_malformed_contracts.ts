@@ -22,10 +22,10 @@ import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structur
  * 3. Reject a wrong field by its path behind one owned prefix, and map each dump
  *    rejection to viewer code one.
  *
- * @evidence contracts/testing.md#behavioral-verification The shipped parseDump, TtscGraphProtocol.decode and TtscGraphViewSnapshot.decode run their own guards on authored wire text. The viewer must map every malformed dump to ok false, code one and an owned diagnostic.
+ * @evidence contracts/testing.md#behavioral-verification The shipped parseDump, TtscGraphProtocol.decode and TtscGraphViewSnapshot.decode judge authored wire text. The viewer must map every malformed dump to ok false, code one and an owned diagnostic.
  * @evidence contracts/testing.md#independent-expectations The dump at the client's declared schema version and the protocol-one envelope follow the declared contracts; a stale dump is one version older. The expected diagnostic text and forbidden log strings are authored separately.
  * @evidence contracts/testing.md#distinguishing-cases Each decoder separates broken syntax, an absent version, another version and a wrong field. Version rows also carry a wrong field, so blaming the field first fails them. Each error requires one owned prefix.
- * @evidence contracts/testing.md#execution-ownership This entry calls the source decoders in process. test_ttscgraph_wire_guard_checks_every_declared_field holds the complete set of fields.
+ * @evidence contracts/testing.md#execution-ownership This entry calls the source decoders in process with the authored guard the unit loader supplies, whose fields test_ttscgraph_wire_guard_checks_every_declared_field holds. What the generated guards refuse belongs to case_ttscgraph_installed_decoders_validate_wire_shapes, which loads the built package.
  */
 export function test_ttscgraph_wire_decoders_reject_malformed_contracts(): void {
   // The client's own schema version, so a schema bump changes no expectation.
