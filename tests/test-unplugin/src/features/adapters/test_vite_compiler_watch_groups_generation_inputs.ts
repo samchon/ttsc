@@ -172,7 +172,14 @@ async function assertLaterGenerationsTakeOver(): Promise<void> {
   const modules = ["m0.ts", "m1.ts", "m2.ts", "m3.ts"];
   const write = (name: string, text: string) =>
     fs.writeFileSync(at(name), `export type T = "${text}";\n`);
-  const names = [...modules, "index.ts", "late.ts", "late.d.ts", "shared.d.ts"];
+  const names = [
+    ...modules,
+    "index.ts",
+    "late.ts",
+    "ambient.d.ts",
+    "late.d.ts",
+    "shared.d.ts",
+  ];
   for (const name of names) write(name, "first");
   for (const config of ["tsconfig.json", "other.json"])
     fs.writeFileSync(at(config), '{"include":["*.ts"]}');
@@ -215,7 +222,8 @@ async function assertLaterGenerationsTakeOver(): Promise<void> {
             "index.ts": modules,
             "late.ts": ["late.d.ts", "shared.d.ts"],
           },
-          globals: [],
+          // Only the other project declares this one.
+          globals: config === "other.json" ? ["ambient.d.ts"] : [],
           configs: [config],
         },
       },
@@ -286,6 +294,12 @@ async function assertLaterGenerationsTakeOver(): Promise<void> {
     write("shared.d.ts", "second");
     await hear("shared.d.ts", ...modules, "index.ts", "late.ts");
     assert.deepEqual([...asked].sort(), ["5", "other"]);
+    // The other project's module was reported and not delivered since. It still
+    // depends on an input that the next generation here never read.
+    write("m3.ts", "third");
+    generate("6", "tsconfig.json")("m3.ts");
+    write("ambient.d.ts", "second");
+    await hear("ambient.d.ts", "m0.ts");
   } finally {
     await watch.dispose();
   }
