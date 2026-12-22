@@ -45,6 +45,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    an edit of a `package.json` above no member lists without a rebuild.
  * 4. Edit the member and deliver `change`: assert it is reported without a
  *    listing.
+ * 5. On Windows and Linux, edit the untracked source while a build runs whose
+ *    report then names it: assert its edit is reported with the report.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The supplied listing fixes membership independently of the files on disk; untracked source, declaration and script names are ones the compiler can read, so only the event kind, the platform and the file times separate a listing from none.
@@ -228,6 +230,23 @@ async function run(platform: "darwin" | "linux" | "win32"): Promise<void> {
       ),
       `the member's edit is reported: ${JSON.stringify(changes)}`,
     );
+
+    // 5. The build that ran meanwhile read the sibling before its edit.
+    if (narrowed) {
+      const begun = Date.now() - 5_000;
+      fs.writeFileSync(sibling, "export const b = 2;\n");
+      deliverWatchEvent(recorder.watchers, sibling, "change");
+      await decided();
+      listed(0, "a sibling's edit lists nothing");
+      changes.length = 0;
+      topology.refresh(true, [main, sibling], undefined, begun, begun);
+      await decided();
+      assert.deepEqual(
+        changes,
+        [{ kind: "compiler", path: sibling }],
+        `${platform}: an edit of a file the running build admitted rebuilds`,
+      );
+    }
   } finally {
     topology.close();
   }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { createCaseSensitivityObservations } from "../../../../../packages/ttsc/src/internal/pathIdentity/createCaseSensitivityObservations";
 import { type WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
@@ -11,6 +12,7 @@ import {
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
 
 /**
  * Verifies the watch follows a source tree through links and through the
@@ -33,15 +35,104 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 5. Replace a directory of the plugin source.
  * 6. Deliver the same events again with nothing replaced. No watcher opens or
  *    closes and nothing is reported.
+ * 7. Put a link in a directory's place while the watch above it ends instead of
+ *    naming it. The next report asks for the case policies again and watches the
+ *    link's target.
  *
  * @evidence contracts/testing.md#behavioral-verification The real topology plans its watchers over real links and renamed directories, and authored events reach it only through a watcher it holds at that moment.
  * @evidence contracts/testing.md#independent-expectations The created layout fixes which physical directories need a watcher and which declared path each edit belongs to; a stub listing supplies the authored members.
  * @evidence contracts/testing.md#distinguishing-cases Recursive and per-directory watches run every step on every system: a target outside the project against an ordinary subdirectory, a replaced directory against one only named again, a retargeted link against an untouched one, and a directory that becomes a link.
- * @evidence contracts/testing.md#execution-ownership One in-process topology per platform over a test-owned directory with recorded subscriptions; no compiler or native watcher starts.
+ * @evidence contracts/testing.md#execution-ownership One in-process topology per platform and one whose watches end, each over a test-owned directory with recorded subscriptions; no compiler or native watcher starts.
  */
 export async function test_watch_topology_follows_links_and_replaced_directories(): Promise<void> {
   for (const platform of ["win32", "linux", "darwin"] as const)
     await follow(platform);
+  await end();
+}
+
+/** Replace a directory by a link while the watch that would name it ends. */
+async function end(): Promise<void> {
+  const base = fs.realpathSync.native(
+    TestProject.tmpdir("ttsc-watch-ended-link-"),
+  );
+  const root = path.join(base, "project");
+  const source = path.join(root, "src");
+  const feature = path.join(source, "feature", "value.ts");
+  const target = path.join(base, "target");
+  const members = [path.join(source, "main.ts"), feature];
+  for (const file of [...members, path.join(target, "value.ts")]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "export {};\n", "utf8");
+  }
+  const tsconfig = path.join(root, "tsconfig.json");
+  fs.writeFileSync(tsconfig, JSON.stringify({ include: ["src"] }), "utf8");
+
+  const asked: string[] = [];
+  const errors: string[] = [];
+  const changes: WatchInputChange[] = [];
+  const backend = authorDirectoryWatches();
+  const topology = new WatchTopology(
+    { cwd: root, files: [], projectRoot: root, tsconfig },
+    {
+      onError: (_location, error) => errors.push((error as Error).message),
+      onInputChange: (change) => changes.push(change),
+      onTopologyChange: () => undefined,
+    },
+    backend.open,
+    recordWatchers(watchDirectoryThroughFsWatch).openFileWatch,
+    fs.readdirSync,
+    () => members,
+    () => {
+      const observe = createCaseSensitivityObservations();
+      return (directory) => {
+        asked.push(directory);
+        return observe(directory);
+      };
+    },
+    undefined,
+    undefined,
+    undefined,
+    // One recursive watch hears the whole project, except behind a link.
+    { platform: "win32", streams: () => true },
+  );
+  const active = () => backend.watches.filter((watch) => watch.active);
+  const report = async (): Promise<void> => {
+    asked.length = 0;
+    topology.refresh(true, members, undefined, Date.now() + 5_000);
+    await topology.whenIdle();
+    changes.length = 0;
+  };
+  try {
+    topology.refresh(false);
+    await topology.whenIdle();
+    // The first report asks what the members' directories hold from then on.
+    await report();
+    await report();
+    assert.ok(!asked.includes(source), "a held directory is not asked again");
+
+    fs.renameSync(path.dirname(feature), path.join(base, "gone"));
+    fs.symlinkSync(
+      target,
+      path.dirname(feature),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    for (const watch of active()) {
+      assert.ok(!watch.location.startsWith(target));
+      watch.fail(new Error("ended"));
+    }
+    assert.ok(errors.length !== 0 && errors.every((text) => text === "ended"));
+    await report();
+    assert.ok(asked.includes(source), "its case policy is asked again");
+    const behind = active().find(({ location }) => location === target);
+    assert.ok(behind !== undefined, "the target of the link is watched");
+    fs.writeFileSync(feature, "export const edited = 1;\n", "utf8");
+    behind.listener("change", path.basename(feature));
+    await topology.whenIdle();
+    assert.deepEqual(changes, [{ kind: "compiler", path: feature }]);
+  } finally {
+    topology.close();
+    assert.deepEqual(active(), []);
+  }
 }
 
 /** Run every step under one platform's watches. */

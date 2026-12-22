@@ -32,13 +32,29 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    the program again, and the JSON file rescans the project.
  * 4. Make a compiler member of a file inside the cache through the listing a
  *    source change starts, edit it, and assert the edit is reported.
+ * 5. Declare a plugin source, a project input and a reload file inside the cache,
+ *    edit each, and assert it is reported.
+ * 6. Write below a Go build cache inside the project: assert no listing where
+ *    ttsc's own variable names it, and one where `GOCACHE` does.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings and project-root rescans counted through its supplied operations, and reported input changes, are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The configured cacheDir names ttsc's cache independently of the default location, and tsconfig's outDir and rootDir fix the emitted output path; a JSON name and a new source are compiler-readable names that must list.
- * @evidence contracts/testing.md#distinguishing-cases The same JSON kind of write is passed over inside the configured cache and lists and rescans outside it; the cache's own directory entry reaches the per-directory backend, so both backends decide a passed-over write; a member inside the cache is still heard.
- * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
+ * @evidence contracts/testing.md#distinguishing-cases The same JSON kind of write is passed over inside the configured cache and lists and rescans outside it; the cache's own directory entry reaches the per-directory backend, so both backends decide a passed-over write; a member, a plugin source, a project input and a reload file inside the cache are still heard; the same Go object is ttsc's own write or the user's by the variable that names its cache.
+ * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_passes_over_its_own_build_writes(): Promise<void> {
+  // 6. Only a Go build cache that is ttsc's own is passed over.
+  assert.equal(
+    await writeGoCache((cache) => ({ TTSC_GO_CACHE_DIR: cache })),
+    0,
+    "a write in ttsc's Go build cache lists nothing",
+  );
+  assert.equal(
+    await writeGoCache((cache) => ({ GOCACHE: cache, TTSC_GO_CACHE_DIR: "" })),
+    1,
+    "a write in the user's Go build cache is decided",
+  );
+
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-watch-own-writes-"),
   );
@@ -169,8 +185,103 @@ export async function test_watch_topology_passes_over_its_own_build_writes(): Pr
       ),
       `the member's edit is reported: ${JSON.stringify(changes)}`,
     );
+
+    // 5. So is every other input declared there.
+    const inputs = [
+      [path.join(cache, "rules", "rule.go"), "plugin"],
+      [path.join(cache, "declared.json"), "project"],
+      [path.join(cache, "reload.json"), "config"],
+    ] as const;
+    for (const [location] of inputs) write(location, "1\n");
+    topology.setExtraInputs([path.dirname(inputs[0][0])]);
+    topology.setProjectInputs({
+      files: [inputs[1][0]],
+      globs: [],
+      reloadDirectories: [root],
+      reloadFiles: [inputs[2][0]],
+      root,
+    });
+    await decided();
+    for (const [location, kind] of inputs) {
+      changes.length = 0;
+      write(location, "22\n");
+      deliverWatchEvent(recorder.watchers, location, "change");
+      await decided();
+      assert.ok(
+        changes.some(
+          (change) => change.kind === kind && change.path === location,
+        ),
+        `the ${kind} input's edit is reported: ${JSON.stringify(changes)}`,
+      );
+    }
   } finally {
     topology.close();
   }
   assert.ok(recorder.watchers.every((watcher) => !watcher.active));
+}
+
+/**
+ * Write below a Go build cache inside the project.
+ *
+ * @param env Which variable names the cache.
+ * @returns How many listings the write started.
+ */
+async function writeGoCache(
+  env: (cache: string) => NodeJS.ProcessEnv,
+): Promise<number> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-watch-go-cache-"),
+  );
+  const main = path.join(root, "src", "main.ts");
+  const object = path.join(root, "go-build", "ab", "object.json");
+  for (const file of [main, object]) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "");
+  }
+  fs.writeFileSync(
+    path.join(root, "tsconfig.json"),
+    JSON.stringify({ include: ["src"] }),
+  );
+  let listings = 0;
+  const recorder = recordWatchers(watchDirectoryThroughFsWatch);
+  const topology = new WatchTopology(
+    {
+      cwd: root,
+      env: env(path.join(root, "go-build")),
+      files: [],
+      projectRoot: root,
+      tsconfig: path.join(root, "tsconfig.json"),
+    },
+    {
+      onError: (_location, error) => {
+        throw error;
+      },
+      onInputChange: () => undefined,
+      onTopologyChange: () => undefined,
+    },
+    recorder.openDirectoryWatch,
+    recorder.openFileWatch,
+    fs.readdirSync,
+    () => {
+      ++listings;
+      return [main];
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    // The recursive backend hears below a directory that holds no member.
+    { platform: "win32", streams: () => true },
+  );
+  try {
+    topology.refresh(false);
+    await topology.whenIdle();
+    listings = 0;
+    fs.writeFileSync(object, "{}\n");
+    deliverWatchEvent(recorder.watchers, object, "rename");
+    await topology.whenIdle();
+    return listings;
+  } finally {
+    topology.close();
+  }
 }

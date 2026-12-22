@@ -31,6 +31,10 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    failure starts one build.
  * 5. Let the next build report its members: every watcher outside closes, except
  *    those of the members.
+ * 6. Inside a project whose watches hear one directory each, write a source while
+ *    the first build runs: its failure starts one build. The sources of a hidden
+ *    directory, a package, an output and ttsc's cache start none, and those
+ *    directories get no watcher. The members' report closes the others.
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology looks at real directories and hears authored events only through watchers it holds.
  * @evidence contracts/testing.md#independent-expectations The authored config fixes which places outside the project hold roots.
@@ -40,6 +44,96 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 export async function test_watch_topology_waits_for_declared_roots_outside_an_unlisted_project(): Promise<void> {
   for (const platform of ["linux", "darwin", "win32"] as const)
     await wait(platform);
+  await walk();
+}
+
+/** What is watched inside the project where a watch hears one directory. */
+async function walk(): Promise<void> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-watch-unlisted-walk-"),
+  );
+  const at = (...parts: string[]): string => path.join(root, ...parts);
+  const heard = [at("src"), at("src", "deep"), at("src", "side")];
+  const passed = [
+    at(".hidden"),
+    at("node_modules", "pkg"),
+    at("lib"),
+    at("build-cache"),
+  ];
+  for (const directory of [...heard, ...passed])
+    fs.mkdirSync(directory, { recursive: true });
+  const tsconfig = at("tsconfig.json");
+  fs.writeFileSync(
+    tsconfig,
+    JSON.stringify({ compilerOptions: { outDir: "lib" }, include: ["src"] }),
+  );
+  await waitPastFileTimeSlack(root);
+
+  const recorder = recordWatchers(watchDirectoryThroughFsWatch);
+  const watched = (location: string): boolean =>
+    recorder.watchers.some(
+      (watcher) => watcher.active && watcher.location === location,
+    );
+  for (const written of [passed, heard.slice(1, 2)]) {
+    const changes: WatchInputChange[] = [];
+    const topology = new WatchTopology(
+      {
+        cacheDir: at("build-cache"),
+        cwd: root,
+        files: [],
+        projectRoot: root,
+        tsconfig,
+      },
+      {
+        onError: (location, error) => {
+          throw new Error(`watch error on ${location}`, { cause: error });
+        },
+        onInputChange: (change) => changes.push(change),
+        onMembershipCandidates: async () => "unknown",
+        onTopologyChange: () => undefined,
+      },
+      recorder.openDirectoryWatch,
+      recorder.openFileWatch,
+      fs.readdirSync,
+      () => {
+        throw new Error("no inputs were found");
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { platform: "linux", streams: () => true },
+    );
+    try {
+      topology.refresh(false, undefined, "reportFollows");
+      await topology.whenIdle();
+      // No event names these: nothing watches their directories yet.
+      const sources = written.map((directory) => path.join(directory, "a.ts"));
+      for (const file of sources) fs.writeFileSync(file, "export {};\n");
+      assert.throws(
+        () => topology.refresh(true, undefined, "reportFailed"),
+        /no inputs were found/,
+      );
+      await topology.whenIdle();
+      assert.deepEqual(
+        changes.splice(0),
+        written === passed ? [] : [{ invalidate: true, kind: "compiler" }],
+      );
+      for (const directory of heard)
+        assert.ok(watched(directory), `${directory} is watched`);
+      for (const directory of passed)
+        assert.ok(!watched(directory), `${directory} is passed over`);
+      if (written === passed) continue;
+
+      topology.refresh(true, sources, undefined, Date.now() + 5_000);
+      await topology.whenIdle();
+      assert.deepEqual(changes, []);
+      assert.ok(watched(at("src", "deep")), "a member's directory stays");
+      assert.ok(!watched(at("src", "side")), "one without a member is left");
+    } finally {
+      topology.close();
+    }
+  }
 }
 
 async function wait(platform: "darwin" | "linux" | "win32"): Promise<void> {
