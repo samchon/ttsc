@@ -924,9 +924,9 @@ function claimSystemRuntimeCacheDirectory(
         (runtimeRoot, claim) =>
           withRuntimeDirectoryLock(
             runtimeRoot,
-            () => {
+            (sustain) => {
               claimStarted = true;
-              return claim();
+              return claim(sustain);
             },
             projectRoots,
           ),
