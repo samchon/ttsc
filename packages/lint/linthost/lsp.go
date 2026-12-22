@@ -1147,33 +1147,28 @@ func lspWorkspaceEditForSeededCommand(
   }
   converged := false
   // One Program serves every pass and follows the document each pass wrote.
-  parsedFiles := shimcompiler.NewParsedFileCache()
-  var prog *program
+  observation.record("lsp-command-program-started", map[string]any{"needsRuleChecker": needsRuleChecker})
+  commandWork.load()
+  prog, parseDiags, err := loadProgram(tempRoot, tempTsconfig, loadProgramOptions{
+    forceNoEmit:      true,
+    needsRuleChecker: needsRuleChecker,
+    parsedFiles:      shimcompiler.NewParsedFileCache(),
+    projectIdentity:  opts.projectIdentity,
+  })
+  observation.record("lsp-command-program-returned", map[string]any{"parseDiagnostics": len(parseDiags), "error": fmt.Sprint(err)})
   defer func() {
     observation.record("lsp-command-program-close-started", nil)
     prog.close()
     observation.record("lsp-command-program-close-returned", nil)
   }()
+  if err != nil {
+    fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
+    return nil, 2
+  }
+  if len(parseDiags) > 0 {
+    return nil, 0
+  }
   for pass := 0; pass < maxPasses; pass++ {
-    if prog == nil {
-      observation.record("lsp-command-program-started", map[string]any{"pass": pass, "needsRuleChecker": needsRuleChecker})
-      commandWork.load()
-      loaded, parseDiags, err := loadProgram(tempRoot, tempTsconfig, loadProgramOptions{
-        forceNoEmit:      true,
-        needsRuleChecker: needsRuleChecker,
-        parsedFiles:      parsedFiles,
-        projectIdentity:  opts.projectIdentity,
-      })
-      observation.record("lsp-command-program-returned", map[string]any{"pass": pass, "parseDiagnostics": len(parseDiags), "error": fmt.Sprint(err)})
-      if err != nil {
-        fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
-        return nil, 2
-      }
-      prog = loaded
-      if len(parseDiags) > 0 {
-        return nil, 0
-      }
-    }
     // The command target must resolve to a source file the temp program loaded.
     // A nil here means the temp workspace did not materialize the target under
     // the spelling the tsconfig references — the signature of the symlink/
@@ -1214,10 +1209,8 @@ func lspWorkspaceEditForSeededCommand(
       break
     }
     before := prog.tsProgram
-    if _, _, ok := prog.applyChangedSources([]string{string(targetFile.FileName())}, nil); !ok {
-      prog.close()
-      prog = nil
-    } else if commandWork != nil {
+    prog.applyChange(string(targetFile.FileName()))
+    if commandWork != nil {
       commandWork.parsed(replacedSources(before.SourceFiles(), prog.tsProgram.SourceFiles()))
     }
   }

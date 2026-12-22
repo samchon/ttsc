@@ -14,8 +14,12 @@ import (
 //     second command reads the first two and parses only the broken one, whose
 //     errors it has to print again.
 //  2. Edit one file. Only that file and the broken one are parsed.
-//  3. Change an option. No earlier answer counts.
-//  4. Damage the stored answers, then give them another build's header. Each
+//  3. Give one file the settled text of another. It is parsed, as its name can
+//     decide its format.
+//  4. Add a lint rule. Every answer counts. Change a format option. None does.
+//  5. Run under a generated config that stands for the user's. It uses the
+//     answers of the user's config.
+//  6. Damage the stored answers, then give them another build's header. Each
 //     time every file is parsed again.
 //
 // @evidence contracts/testing.md#behavioral-verification The format command runs through its own entry on real files, and its work record counts the files it knew, parsed, walked and wrote in each run.
@@ -59,11 +63,28 @@ func TestFormatPassesOverSettledTexts(t *testing.T) {
   writeFile(t, other, "const b = 'w'\n")
   format("one edit", formatWork{Loaded: 2, Known: 1, Walks: 2, Parsed: 2, Written: 1})
   assertFileText(t, other, "const b = \"w\";\n")
+  writeFile(t, other, "const a = \"x\";\n")
+  format("the text of another file", formatWork{Loaded: 2, Known: 1, Walks: 1, Parsed: 1})
 
+  seedLintConfig(t, root, map[string]any{"format": map[string]any{}, "rules": map[string]any{"no-var": "error"}})
+  format("a lint rule", formatWork{Loaded: 1, Known: 2, Parsed: 1})
   seedLintConfig(t, root, map[string]any{"format": map[string]any{"semi": false}})
   format("another option", formatWork{Loaded: 3, Walks: 4, Parsed: 3, Written: 2})
   assertFileText(t, main, "const a = \"x\"\n")
   format("the option again", formatWork{Loaded: 1, Known: 2, Parsed: 1})
+
+  writeFile(t, filepath.Join(root, "wrapper.json"), `{"extends":"./tsconfig.json"}`)
+  opts, err := parseSubcommandFlagsWithIO("format", []string{
+    "--cwd", root, "--tsconfig", "wrapper.json", "--plugins-json", manifest,
+  }, io.Discard, io.Discard)
+  if err != nil {
+    t.Fatal(err)
+  }
+  opts.semanticConfigPath, opts.noEmit = filepath.Join(root, "tsconfig.json"), true
+  work = formatWork{}
+  if code := runFormat(opts, io.Discard, io.Discard); code != 2 || work != (formatWork{Loaded: 1, Known: 2, Parsed: 1}) {
+    t.Fatalf("a generated wrapper: code %d, work %+v, want the answers of the config it stands for", code, work)
+  }
 
   stored, err := filepath.Glob(filepath.Join(root, "node_modules", ".cache", "ttsc", "temp", "format-*"))
   if err != nil || len(stored) != 1 {
