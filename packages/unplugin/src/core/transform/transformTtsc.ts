@@ -24,6 +24,7 @@ import { transformFilesystem } from "./cache/transformFilesystem";
 import { withdrawGenerationNotifications } from "./cache/withdrawGenerationNotifications";
 import { deliverCachedTransform } from "./deliverCachedTransform";
 import { TtscPassVerdictError } from "./errors/TtscPassVerdictError";
+import { TtscSharedPayloadError } from "./errors/TtscSharedPayloadError";
 import { TtscUnstableGenerationError } from "./errors/TtscUnstableGenerationError";
 import { transformProject } from "./generation/transformProject";
 import { preparePluginBuildEnvironments } from "./inputs/preparePluginBuildEnvironments";
@@ -311,17 +312,24 @@ async function runTransformTtsc(
       }
       if (action === "serve") {
         if (preparing) return undefined;
-        return deliverCachedTransform({
-          cache,
-          cached,
-          generation: transformed,
-          key,
-          epoch,
-          file,
-          source,
-          hooks,
-          selection: watchSelection,
-        });
+        try {
+          return deliverCachedTransform({
+            cache,
+            cached,
+            generation: transformed,
+            key,
+            epoch,
+            file,
+            source,
+            hooks,
+            selection: watchSelection,
+          });
+        } catch (error) {
+          // The evicted publication is refused from here on, so the next
+          // iteration obtains another generation (samchon/ttsc#2313).
+          if (error instanceof TtscSharedPayloadError) continue;
+          throw error;
+        }
       }
       transformed = undefined;
     }
@@ -448,16 +456,21 @@ async function runTransformTtsc(
       }
     }
     if (preparing) return undefined;
-    return deliverCachedTransform({
-      cache,
-      cached,
-      generation,
-      key,
-      epoch,
-      file,
-      source,
-      hooks,
-      selection: watchSelection,
-    });
+    try {
+      return deliverCachedTransform({
+        cache,
+        cached,
+        generation,
+        key,
+        epoch,
+        file,
+        source,
+        hooks,
+        selection: watchSelection,
+      });
+    } catch (error) {
+      if (error instanceof TtscSharedPayloadError) continue;
+      throw error;
+    }
   }
 }

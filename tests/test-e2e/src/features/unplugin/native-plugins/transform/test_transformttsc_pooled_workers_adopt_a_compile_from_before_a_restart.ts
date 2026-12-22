@@ -28,18 +28,20 @@ const { spawnSync } = E2eProcessTrace;
  *    witnessed, and that compile is published.
  * 2. Do it again in a new process, and assert it serves the same output without
  *    compiling.
- * 3. Edit a file outside the project that a plugin reads, while nothing runs; do
+ * 3. Alter the stored texts, do it again, and assert the same output after one
+ *    compile.
+ * 4. Edit a file outside the project that a plugin reads, while nothing runs; do
  *    it again, and assert it refuses the publication and compiles the current
  *    content.
  *
- * @evidence contracts/testing.md#behavioral-verification Three fresh sessions yield PLUGIN:FIRST/count two, same/count two, then PLUGIN:SECOND/count three after external edit.
+ * @evidence contracts/testing.md#behavioral-verification Four fresh sessions yield PLUGIN:FIRST/count two, same/count two, same/count three after altering the stored texts, then PLUGIN:SECOND/count four after external edit.
  * @evidence contracts/testing.md#independent-expectations External content literals and byte counter detect restart reuse and stale persisted publication.
- * @evidence contracts/testing.md#distinguishing-cases Cold session, process restart over unchanged state, edit while no session runs.
+ * @evidence contracts/testing.md#distinguishing-cases Cold session, process restart over unchanged state, altered store, edit while no session runs.
  * @evidence contracts/testing.md#execution-ownership The `unplugin.shared-compile` boundary awaits this export on the Linux x64 (7.1) cell under the scenario temporary parent; test_transformttsc_pooled_workers_adopt_a_compile_from_before_a_restart owns fresh worker processes across unchanged restart and an offline external-input edit. Evidence selection does not establish runtime coverage.
  * @evidence contracts/e2e.md#necessary-boundary Real native producer and separate Node workers exchange session publications for cold session, process restart over unchanged state, edit while no session runs. In-process cache calls cannot establish cross-process locks, publication transport or adoption.
  * @evidence contracts/e2e.md#shared-execution One fixture project and private session publication store are reused across this case's workers/attempts. Native artifact builds use shared cache identity; separate workers are needed for publication/adoption, and changed state or producer inputs legitimately require the compile counts above.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Private project, run log and session/store roots prevent other workers' publications from satisfying this case. Each fresh worker completes before its returned code and native run count are asserted; the offline edit occurs between completed workers. Tracked roots are removed at process exit; cache instances used directly here have no explicit finally disposal, and abrupt cancellation is not exercised.
- * @evidence contracts/e2e.md#preserved-coverage Retained assertions: Three fresh sessions yield PLUGIN:FIRST/count two, same/count two, then PLUGIN:SECOND/count three after external edit. These tags transfer no portable cases and remove no behavioral checks. Native setup and cleanup limitations above remain explicit.
+ * @evidence contracts/e2e.md#preserved-coverage Retained assertions: fresh sessions yield PLUGIN:FIRST/count two, same/count two, then PLUGIN:SECOND after one compile for the external edit. These tags transfer no portable cases and remove no behavioral checks. Native setup and cleanup limitations above remain explicit.
  */
 export async function test_transformttsc_pooled_workers_adopt_a_compile_from_before_a_restart(): Promise<void> {
   const external = path.join(
@@ -123,9 +125,20 @@ export async function test_transformttsc_pooled_workers_adopt_a_compile_from_bef
   assert.match(session(), /PLUGIN:FIRST/);
   assert.equal(compiles(), 2, "a restart over an unchanged project");
 
-  // 3. An input edited while nothing ran refutes it, and the refuted
+  // 3. A stored text altered while nothing ran is found at delivery, which
+  // compiles once instead of failing the module (samchon/ttsc#2313).
+  const payloads = fs
+    .readdirSync(temporary, { recursive: true, encoding: "utf8" })
+    .filter((file) => path.basename(path.dirname(file)) === "payloads");
+  assert.notEqual(payloads.length, 0);
+  for (const file of payloads)
+    fs.writeFileSync(path.join(temporary, file), "altered", "utf8");
+  assert.match(session(), /PLUGIN:FIRST/);
+  assert.equal(compiles(), 3, "an altered payload is compiled again");
+
+  // 4. An input edited while nothing ran refutes it, and the refuted
   // publication names the file, so one compile witnesses it.
   fs.writeFileSync(external, "second\n", "utf8");
   assert.match(session(), /PLUGIN:SECOND/);
-  assert.equal(compiles(), 3, "the current content, compiled");
+  assert.equal(compiles(), 4, "the current content, compiled");
 }

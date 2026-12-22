@@ -46,6 +46,10 @@ export interface TtscSharedCompilePublication {
    * as much a function of the published state as an envelope is
    * (samchon/ttsc#1458). Never an `exception`, which may come from a transient
    * crash that every worker must be free to attempt again.
+   *
+   * An adopter's texts and source maps are read from the store and verified on
+   * each use, which throws `TtscSharedPayloadError` for a missing or altered
+   * one (samchon/ttsc#2313).
    */
   result: ITtscCompilerTransformation;
 

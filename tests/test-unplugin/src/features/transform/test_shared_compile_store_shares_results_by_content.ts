@@ -1,31 +1,35 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { TtscSharedPayloadError } from "../../../../../packages/unplugin/src/core/transform/errors/TtscSharedPayloadError";
 import type { TtscSharedCompilePublication } from "../../../../../packages/unplugin/src/core/transform/session/TtscSharedCompilePublication";
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
  * Verifies the shared compile store shares a result of any size, keeps what a
- * live session uses, writes only changed module payloads, and returns within
- * its budgets once the sessions end.
+ * live session uses, does work only for changed and delivered modules, and
+ * returns within its budgets once the sessions end.
  *
  * A publication was one JSON document refused above 256 MiB, and pruning kept
  * 32 publications and 256 MiB without asking whether a live session still
  * needed them, so every worker compiled a large project, and a workspace of
  * many projects evicted results its workers still requested
- * (samchon/ttsc#2143).
+ * (samchon/ttsc#2143). Each edit also touched and measured every stored module,
+ * and each adopter read all of them (samchon/ttsc#2313).
  *
  * 1. Share an oversized result and keep live projects beyond both budgets.
  * 2. Change one module, then corrupt a payload and verify recovery.
- * 3. End the session and verify budgets and adoption of retained results.
- * 4. Keep a concurrently touched payload and remove an older orphan.
+ * 3. End the session and verify budgets and adoption of retained results. Then
+ *    race a publication against a prune in both orders.
+ * 4. Edit one of 2 and one of 40 modules, and require the same store operations.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production claimSharedCompile publish and adopt over one real store; compiles are counted where a claim returns the compile kind, and the store is measured on disk.
  * @evidence contracts/testing.md#independent-expectations The authored module sizes exceed the injected byte budget; the counts follow from which states were published; the adopted texts are the authored ones.
- * @evidence contracts/testing.md#distinguishing-cases A result over the budget against the old refusal, live against ended sessions, a changed against an unchanged module, an intact against an altered payload, a publication against an adoption of an altered payload, and a recently touched against an untouched unnamed payload.
+ * @evidence contracts/testing.md#distinguishing-cases A result over the budget against the old refusal, live against ended sessions, a changed against an unchanged module, an intact against an altered payload, a publication against an adoption of an altered payload, a payload named or removed during the race against an orphan, a small against a large project, and an intact delivered module beside an altered one.
  * @evidence contracts/testing.md#execution-ownership In-process claims over a TestProject store; one exited Node child supplies a gone process id for the ended session.
  */
 export async function test_shared_compile_store_shares_results_by_content(): Promise<void> {
@@ -56,7 +60,13 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
     if (claim.kind === "adopt") {
       assert.equal(claim.publication.programGeneration, "host-1");
       assert.ok(claim.publication.result.type === "success");
-      return claim.publication.result.typescript;
+      try {
+        // A delivery reads its modules; this one reads them all.
+        return { ...claim.publication.result.typescript };
+      } catch (error) {
+        if (!(error instanceof TtscSharedPayloadError)) throw error;
+        return worker(identity, state, value);
+      }
     }
     try {
       compiles++;
@@ -201,18 +211,179 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
   }
   assert.equal(compiles, compiled, "every kept result is adopted unchanged");
 
-  // 4. A payload a writer touched since the prune began is kept; a time
-  // ahead of the prune stands for a writer touching it while the prune runs.
-  const touched = path.join(store, "payloads", "1".repeat(64));
-  const untouched = path.join(store, "payloads", "2".repeat(64));
-  fs.writeFileSync(touched, "touched");
-  fs.writeFileSync(untouched, "untouched");
-  const ahead = new Date(Date.now() + 60_000);
-  // File creation can fall in the same timestamp tick as the prune.
-  const expired = new Date(Date.now() - 60_000);
-  fs.utimesSync(untouched, expired, expired);
-  fs.utimesSync(touched, ahead, ahead);
-  await worker(id("8"), id("1"), publication({ "y.ts": "export {};\n" }));
-  assert.equal(fs.existsSync(touched), true, "a touched payload is kept");
-  assert.equal(fs.existsSync(untouched), false, "an untouched one is removed");
+  // 4. Another process publishes while the prune moves two unnamed payloads
+  // aside, and another prune removes a payload of the manifest renamed here.
+  const text = 'export const kind = "named meanwhile";\n';
+  const named = sha256(text);
+  const orphan = "2".repeat(64);
+  fs.writeFileSync(path.join(store, "payloads", named), text);
+  fs.writeFileSync(path.join(store, "payloads", orphan), "orphan");
+  const own = 'export const kind = "removed meanwhile";\n';
+  const raced = path.join(store, `${id("8")}-${id("1")}.json`);
+  const io = intercept(async (method, args, call) => {
+    const answer = await call();
+    if (method === "rename" && args[1] === raced)
+      fs.rmSync(path.join(store, "payloads", sha256(own)));
+    if (method === "rename" && path.basename(String(args[0])) === named) {
+      const other = JSON.parse(fs.readFileSync(raced, "utf8"));
+      other.result.typescript = { "o.ts": named };
+      fs.writeFileSync(
+        path.join(store, `${id("7")}-${id("1")}.json`),
+        JSON.stringify(other),
+      );
+    }
+    return answer;
+  });
+  const claim = await claimSharedCompile(store, id("8"), id("1"), {
+    adopt: false,
+    limits,
+    io,
+  });
+  assert.ok(claim?.kind === "compile");
+  try {
+    await claim.publish(publication({ "y.ts": own }));
+  } finally {
+    claim.release();
+  }
+  assert.ok(payloads().includes(named), "a payload named meanwhile goes back");
+  assert.ok(payloads().includes(sha256(own)), "a removed one is written again");
+  assert.equal(payloads().includes(orphan), false, "an orphan is removed");
+
+  // 5. The operations of one edit are the same for any project size.
+  const small = await editOneModule(2);
+  const large40 = await editOneModule(40);
+  assert.deepEqual(large40, small);
+  assert.deepEqual(small.adopt, ["readFile", "readdir"]);
+  assert.equal(
+    small.publish.filter((name) => name === "writeFile").length,
+    3,
+    "one text, its map and the manifest",
+  );
+}
+
+/**
+ * Publish a project of `modules` modules, publish it again with one module
+ * edited, adopt that, and return the store operations of the last two. Every
+ * text is a lazy read, as the output spill leaves them.
+ */
+async function editOneModule(
+  modules: number,
+): Promise<{ publish: string[]; adopt: string[] }> {
+  const store = TestProject.tmpdir("ttsc-unplugin-shared-edit-");
+  const calls: string[] = [];
+  const io = intercept((method, _args, call) => {
+    calls.push(method);
+    return call();
+  });
+  const claim = (state: string, adopt: boolean) =>
+    claimSharedCompile(store, "a".repeat(32), state.repeat(32), {
+      ...(adopt ? { adopt, environment: {} } : { adopt }),
+      io,
+    });
+  const names = Array.from({ length: modules }, (_, index) => `m${index}.ts`);
+  const text = (name: string, revision: number) =>
+    `export const id = "${name}:${revision}";\n`;
+  const map = (name: string, revision: number) => ({
+    version: 3 as const,
+    names: [],
+    sources: [name],
+    sourcesContent: [text(name, revision)],
+    mappings: "AAAA",
+  });
+  const reads = new Map<string, number>();
+  const typescript: Record<string, string> = {};
+  const sourceMaps: Record<string, ReturnType<typeof map>> = {};
+  const define = (name: string, revision: number) => {
+    Object.defineProperty(typescript, name, {
+      configurable: true,
+      enumerable: true,
+      get: () => {
+        reads.set(name, (reads.get(name) ?? 0) + 1);
+        return text(name, revision);
+      },
+    });
+    Object.defineProperty(sourceMaps, name, {
+      configurable: true,
+      enumerable: true,
+      get: () => map(name, revision),
+    });
+  };
+  const publish = async (state: string) => {
+    const owner = await claim(state, false);
+    assert.ok(owner?.kind === "compile");
+    try {
+      await owner.publish({
+        externalInputHashes: {},
+        externalInputRealpaths: {},
+        result: { type: "success", typescript, sourceMaps },
+        scratchDirectory: path.resolve("/scratch"),
+      });
+    } finally {
+      owner.release();
+    }
+  };
+  for (const name of names) define(name, 0);
+  await publish("1");
+  // The second publication fills what a process remembers of its store.
+  define("m0.ts", 1);
+  await publish("2");
+  define("m0.ts", 2);
+  reads.clear();
+  calls.length = 0;
+  await publish("3");
+  const published = calls.splice(0).sort();
+  assert.deepEqual([...reads], [["m0.ts", 1]], "only the edited text is read");
+
+  const adopted = await claim("3", true);
+  assert.ok(adopted?.kind === "adopt");
+  assert.ok(adopted.publication.result.type === "success");
+  const adoption = calls.splice(0).sort();
+  // A module is verified by itself: another one's altered text is not read.
+  fs.writeFileSync(
+    path.join(store, "payloads", sha256(text("m1.ts", 0))),
+    "altered",
+  );
+  const result = adopted.publication.result;
+  assert.equal(result.typescript["m0.ts"], text("m0.ts", 2));
+  assert.deepEqual(result.sourceMaps?.["m0.ts"], map("m0.ts", 2));
+  assert.throws(() => result.typescript["m1.ts"], TtscSharedPayloadError);
+  assert.equal(
+    claimedKind(await claim("3", true)),
+    "compile",
+    "the publication is not adopted again",
+  );
+  return { publish: published, adopt: adoption };
+}
+
+/** The kind of a claim, released when it holds the lock. */
+function claimedKind(
+  claim: Awaited<ReturnType<typeof claimSharedCompile>>,
+): string | undefined {
+  if (claim?.kind === "compile") claim.release();
+  return claim?.kind;
+}
+
+/** Native filesystem operations, each passed through `around`. */
+function intercept(
+  around: (
+    method: string,
+    args: unknown[],
+    call: () => Promise<unknown>,
+  ) => Promise<unknown>,
+): typeof fs.promises {
+  return new Proxy(fs.promises, {
+    get: (target, property) => {
+      const member = Reflect.get(target, property);
+      return typeof member === "function"
+        ? (...args: unknown[]) =>
+            around(String(property), args, () =>
+              Reflect.apply(member, target, args),
+            )
+        : member;
+    },
+  });
+}
+
+function sha256(text: string): string {
+  return crypto.createHash("sha256").update(text).digest("hex");
 }

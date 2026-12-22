@@ -5,6 +5,7 @@ import type { ITtscCompilerTransformation } from "ttsc";
 import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 
 import type { TtscTransformedOutput } from "../envelope/TtscTransformedOutput";
+import { SharedCompilePayloads } from "../session/SharedCompilePayloads";
 import { createTransformScratchDirectory } from "../tsconfig/createTransformScratchDirectory";
 import type { TtscCachedProjectTransform } from "./TtscCachedProjectTransform";
 
@@ -142,10 +143,13 @@ export namespace TransformOutputSpill {
     )
       return;
 
-    // Modules carried from an earlier result already live in its file.
+    // Modules carried from an earlier result already live in its file, and
+    // those of an adopted one in the shared store (samchon/ttsc#2313).
     const carried = inherited.get(result);
     const keys = Object.keys(result.typescript).filter(
-      (key) => carried?.has(key) !== true,
+      (key) =>
+        carried?.has(key) !== true &&
+        !SharedCompilePayloads.owns(result.typescript, key),
     );
     let characters = 0;
     for (const key of keys) {
