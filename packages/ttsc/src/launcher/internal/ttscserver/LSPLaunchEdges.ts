@@ -38,7 +38,7 @@ export interface LSPLaunchEdges {
   readonly node: typeof resolveNodeBinary;
 
   /** Load the project's plugins, building the ones without a binary. */
-  readonly plugins: typeof loadProjectPlugins;
+  readonly plugins: LoadPlugins;
 
   /** Let the server's file be executed. */
   readonly prepare: typeof ensureExecutable;
@@ -61,6 +61,10 @@ type FindServer = () => string | null;
 type FindCompiler = (
   options?: Parameters<typeof resolveTsgo>[0],
 ) => ReturnType<typeof resolveTsgo>;
+
+type LoadPlugins = (
+  ...request: Parameters<typeof loadProjectPlugins>
+) => ReturnType<typeof loadProjectPlugins>;
 
 type StartServer = (
   binary: string,

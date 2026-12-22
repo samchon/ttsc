@@ -385,7 +385,7 @@ function resolveLspExecutionContext(
   });
   if (stable === undefined)
     throw new Error(
-      `ttscserver: project plugin selection remained unstable across ${LSP_SELECTION_STABILITY_ATTEMPTS} bounded startup attempts`,
+      `project plugin selection remained unstable across ${LSP_SELECTION_STABILITY_ATTEMPTS} bounded startup attempts`,
     );
   const { loaded, projectInputs, tsgoBinary } = stable.selection;
   return {
@@ -509,7 +509,7 @@ function captureInitialLSPProjectInputs(
     });
     if (result.error) {
       throw new Error(
-        `ttscserver: ${plugin.name ?? plugin.binary} project-inputs failed: ${result.error.message}`,
+        `${plugin.name ?? plugin.binary} project-inputs failed: ${result.error.message}`,
       );
     }
     const stdout = outputText(result.stdout).trim();
@@ -519,7 +519,7 @@ function captureInitialLSPProjectInputs(
         stdout ||
         (result.signal ? `stopped by ${result.signal}` : "");
       throw new Error(
-        `ttscserver: ${plugin.name ?? plugin.binary} project-inputs failed${detail ? `: ${detail}` : ""}`,
+        `${plugin.name ?? plugin.binary} project-inputs failed${detail ? `: ${detail}` : ""}`,
       );
     }
     snapshots.set(
@@ -596,7 +596,7 @@ function parseInitialLSPProjectInputSnapshot(
     value = JSON.parse(text);
   } catch (error) {
     throw new Error(
-      `ttscserver: ${plugin.name ?? plugin.binary} project-inputs returned invalid JSON: ${
+      `${plugin.name ?? plugin.binary} project-inputs returned invalid JSON: ${
         error instanceof Error ? error.message : String(error)
       }`,
     );
@@ -616,7 +616,7 @@ function parseInitialLSPProjectInputSnapshot(
     )
   ) {
     throw new Error(
-      `ttscserver: ${plugin.name ?? plugin.binary} project-inputs returned a malformed snapshot`,
+      `${plugin.name ?? plugin.binary} project-inputs returned a malformed snapshot`,
     );
   }
   return value as ITtscProjectInputSnapshot;

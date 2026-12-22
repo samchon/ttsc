@@ -20,6 +20,7 @@ import {
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
 type Edges = NonNullable<Parameters<typeof runWatch>[3]>;
 type Build = (
@@ -42,14 +43,14 @@ type Build = (
  * 3. A source created and a member edited while a build runs start exactly one
  *    more build, and the created one is heard afterwards. So does one created
  *    during the first build, whether or not that build still read it.
- * 4. A failed build keeps the watch, and so does a throwing one, whose changes
- *    are not lost: the next build selects everything again.
+ * 4. A failed build keeps the watch, and so does a throwing one, whose changes are
+ *    not lost: the next build selects everything again.
  * 5. An edited, a deleted and a recreated config each select everything again.
  * 6. A delegated project's change alone is told as such.
  * 7. A lost watcher is reported, and later changes no longer count as complete.
- * 8. Every way to stop closes each owner once, waits for the running build,
- *    prints no marker for it, hears no more events, and reports the status of
- *    the last completed build.
+ * 8. Every way to stop closes each owner once, waits for the running build, prints
+ *    no marker for it, hears no more events, and reports the status of the last
+ *    completed build.
  * 9. A dead topology, a failing delegated watch and a failing close end the watch
  *    as a failure, with the cause.
  * 10. A single-file watch and a check-only watch pass on what they were asked.
@@ -60,16 +61,38 @@ type Build = (
  * @evidence contracts/testing.md#execution-ownership The unit owns its temporary projects; events, builds and signals are supplied, so no process, thread or native watcher starts.
  */
 export async function test_watch_loop_builds_each_change_once_until_it_is_stopped(): Promise<void> {
+  // A source written within the file-time slack of a build's start may have
+  // moved after the build read it, and rightly requests another build. The
+  // projects therefore age together before the first of them is watched.
+  projects.push(...Array.from({ length: 23 }, prepare));
+  for (const root of projects) await waitPastFileTimeSlack(root);
   await verifyBuilds();
   await verifyFirstBuild();
   await verifyConfigTransitions();
   await verifyEnds();
   await verifyFailures();
   await verifyRequests();
+  assert.deepEqual(projects, [], "every project was watched");
+}
+
+/** Aged projects, each for one watch. */
+const projects: string[] = [];
+
+/** Write one project and return its folder. */
+function prepare(): string {
+  const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-watch-loop-"));
+  fs.mkdirSync(path.join(root, "src"));
+  for (const file of ["main.ts", "peer.ts"])
+    fs.writeFileSync(path.join(root, "src", file), "export {};\n");
+  fs.writeFileSync(
+    path.join(root, "tsconfig.json"),
+    JSON.stringify({ compilerOptions: { noEmit: true }, include: ["src"] }),
+  );
+  return root;
 }
 
 async function verifyBuilds(): Promise<void> {
-  const watch = open("builds");
+  const watch = open();
   const { at, builds, output } = watch;
   try {
     // 1.
@@ -190,7 +213,7 @@ async function verifyBuilds(): Promise<void> {
 /** 3, before anything listed the project. */
 async function verifyFirstBuild(): Promise<void> {
   for (const read of [false, true]) {
-    const watch = open(`first-${read}`);
+    const watch = open();
     try {
       watch.next(() => {
         const before = watch.members();
@@ -213,7 +236,7 @@ async function verifyFirstBuild(): Promise<void> {
 
 /** 5. */
 async function verifyConfigTransitions(): Promise<void> {
-  const watch = open("config");
+  const watch = open();
   try {
     await watch.settle();
     const text = fs.readFileSync(watch.config, "utf8");
@@ -264,7 +287,7 @@ async function verifyEnds(): Promise<void> {
     ],
   ] as [string, (watch: ReturnType<typeof open>) => void][]) {
     // Idle, after a failed build.
-    const idle = open(`idle-${name}`);
+    const idle = open();
     idle.next(() => ({ status: 3 }));
     await idle.settle();
     for (const message of [
@@ -299,7 +322,7 @@ async function verifyEnds(): Promise<void> {
 
     // During a build, whose host the stop ends, or which still completes.
     for (const outcome of ["refused", "completed"]) {
-      const busy = open(`busy-${name}-${outcome}`);
+      const busy = open();
       let release!: () => void;
       const running = new Promise<void>((resolve) => (release = resolve));
       const started = new Promise<void>((resolve) =>
@@ -357,7 +380,7 @@ async function verifyFailures(): Promise<void> {
       /^ttsc: watch shutdown failed: still running\n$/,
     ],
   ] as [string, (watch: ReturnType<typeof open>) => void, RegExp][]) {
-    const watch = open(`failure-${name.replace(" ", "-")}`);
+    const watch = open();
     await watch.settle();
     fail(watch);
     await watch.ended;
@@ -370,7 +393,7 @@ async function verifyFailures(): Promise<void> {
 
 /** 10. */
 async function verifyRequests(): Promise<void> {
-  const file = open("file", ["src/main.ts", "--preserveWatchOutput"]);
+  const file = open(["src/main.ts", "--preserveWatchOutput"]);
   try {
     assert.equal(await file.settle(), 1);
     assert.deepEqual(file.files, [["src/main.ts"]]);
@@ -385,7 +408,7 @@ async function verifyRequests(): Promise<void> {
   assert.deepEqual(file.closed, [], "it has no session");
 
   for (const checkOnly of [true, false]) {
-    const watch = open(`check-${checkOnly}`, [], checkOnly);
+    const watch = open([], checkOnly);
     try {
       await watch.settle();
       assert.deepEqual(watch.emits, [checkOnly ? false : undefined]);
@@ -396,20 +419,12 @@ async function verifyRequests(): Promise<void> {
 }
 
 /** Start one watch whose events, builds and process are the test's. */
-function open(name: string, argv: string[] = [], checkOnly = false) {
-  const root = TestProject.physicalPath(
-    TestProject.tmpdir(`ttsc-watch-loop-${name}-`),
-  );
+function open(argv: string[] = [], checkOnly = false) {
+  const root = projects.shift();
+  assert.ok(root, "an aged project is left");
   const source = path.join(root, "src");
   const at = (file: string) => path.join(source, file);
   const config = path.join(root, "tsconfig.json");
-  fs.mkdirSync(source);
-  for (const file of ["main.ts", "peer.ts"])
-    fs.writeFileSync(at(file), "export {};\n");
-  fs.writeFileSync(
-    config,
-    JSON.stringify({ compilerOptions: { noEmit: true }, include: ["src"] }),
-  );
   const members = () =>
     fs
       .readdirSync(source)

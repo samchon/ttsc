@@ -552,8 +552,8 @@ export function runWatch(
       const answer = (await resident?.membership(paths)) ?? "unknown";
       if (host.env.TTSC_WATCH_DEBUG_INPUTS)
         debugWatchInputs(
-        host,
-        `membership ${answer} ${JSON.stringify(paths.map((file) => watchMessagePath(cwd, file)))}`,
+          host,
+          `membership ${answer} ${JSON.stringify(paths.map((file) => watchMessagePath(cwd, file)))}`,
         );
       return answer;
     },

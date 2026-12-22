@@ -480,7 +480,12 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     broken.failSetup(undefined);
     broken.answer("lint", reported);
     assert.equal((await broken.cycle({ changed: [a] })).status, 0);
-    assert.deepEqual(log, ["load", "lint starts check-serve", "lint {}"]);
+    // A new host is told the cycle's own change, as after a broken transport.
+    assert.deepEqual(log, [
+      "load",
+      "lint starts check-serve",
+      'lint {"changed":["a.ts"]}',
+    ]);
   } finally {
     await broken.session.close();
   }
