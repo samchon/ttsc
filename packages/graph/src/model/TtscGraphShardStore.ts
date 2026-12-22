@@ -147,7 +147,6 @@ export class TtscGraphShardStore {
       );
     }
     for (const reference of manifest) {
-      assertShardKey(reference.key);
       const committed = next.get(reference.key);
       if (committed === undefined || committed.digest !== reference.digest) {
         throw new Error(
