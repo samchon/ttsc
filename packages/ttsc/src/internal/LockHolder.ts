@@ -30,8 +30,8 @@ import { ProcessIdentity } from "./ProcessIdentity";
  * table only once its last trace is {@link UNSIGNED_AGE_MS} old by the clock of
  * the filesystem that holds it.
  *
- * A stopped holder on another process table cannot be told from an ended one. If
- * it continues after its lock was taken, the lock's own fence keeps it from
+ * A stopped holder on another process table cannot be told from an ended one.
+ * If it continues after its lock was taken, the lock's own fence keeps it from
  * retiring its successor.
  *
  * @evidence contracts/common.md#principled-implementation Within a process table the kernel answers, by start time or by an exclusively opened file it frees with the process; across tables only the holder's own signs, watched by the waiter itself, end a wait.
@@ -225,7 +225,7 @@ const EXCLUSIVE =
       ? 0x20 | fs.constants.O_NONBLOCK
       : 0;
 
-/** macOS `O_SHLOCK`: refused while a holder has the file, shared by readers. */
+/** `O_SHLOCK` of macOS: refused while a holder has the file. */
 const SHARED =
   process.platform === "darwin" ? 0x10 | fs.constants.O_NONBLOCK : 0;
 

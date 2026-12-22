@@ -22,8 +22,8 @@ import {
  * 2. Seed two more that a reader of another process table reserved, one 29 and one
  *    31 days ago, and one whose reader left no record (samchon/ttsc#2245).
  * 3. Prune with a one-byte budget, a zero target and the returned entry protected.
- * 4. Require the locked, the returned and the lately read entries to remain and the
- *    others to be removed.
+ * 4. Require the locked, the returned and the lately read entries to remain and
+ *    the others to be removed.
  *
  * @evidence contracts/testing.md#behavioral-verification Forces a zero-target collector pass over legacy, active generation, protected returned and unowned old entries.
  * @evidence contracts/testing.md#independent-expectations Authored directory contents and independently acquired ownership determine four survivors and three evictions.

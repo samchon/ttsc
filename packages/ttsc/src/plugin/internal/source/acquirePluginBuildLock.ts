@@ -22,9 +22,9 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * The caller releases the returned lease in finally after its actual payload
  * callback ends. Its independent completion nonce qualifies that task's marker.
  * The holder shows a first sign of life; a caller whose work may block it for
- * minutes, such as a build, calls `LockHolder.sustain` before that work, so that
- * waiters on another process table do not take the lock from it.
- * The persistent protocol root and retired identities outlive the binary cache
+ * minutes, such as a build, calls `LockHolder.sustain` before that work, so
+ * that waiters on another process table do not take the lock from it. The
+ * persistent protocol root and retired identities outlive the binary cache
  * entry. Old v2 clients use another namespace and do not share this version's
  * build serialization. Legacy clients also cannot provide a cross-path
  * compare-and-swap.

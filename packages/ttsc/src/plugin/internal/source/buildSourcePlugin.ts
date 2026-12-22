@@ -1023,10 +1023,9 @@ function releaseSourceWorkspace(
  * - `abandoned`: `current` still exists but its owner is provably absent or, in
  *   another process table such as another container, showed no sign of life
  *   while this loser watched (`LockHolder`). Unknown metadata is inconclusive
- *   regardless of its age.
- *   Only an actual abandonment observation permits retirement of that
- *   generation. One monotonic admission budget covers every retry; expiration
- *   throws without retiring a live or inconclusive owner.
+ *   regardless of its age. Only an actual abandonment observation permits
+ *   retirement of that generation. One monotonic admission budget covers every
+ *   retry; expiration throws without retiring a live or inconclusive owner.
  *
  * Retired generations remain as non-empty tombstones while their holder or
  * registered observers may still use the corresponding lease/fence. Release and

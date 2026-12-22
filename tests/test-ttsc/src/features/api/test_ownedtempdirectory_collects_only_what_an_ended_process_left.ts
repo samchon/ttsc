@@ -12,9 +12,9 @@ import { assert, fs, path } from "../../internal/script-unit";
  * temporary directory filled up (samchon/ttsc#2246).
  *
  * 1. Allocate directories and read this process's id from their names.
- * 2. Rename the owner to a pid no process has, beside a live owner, one of
- *    another process table, a recent one, one a native build protects, one
- *    without an owner, one with a foreign prefix and a link, all old but one.
+ * 2. Rename the owner to a pid no process has, beside a live owner, one of another
+ *    process table, a recent one, one a native build protects, one without an
+ *    owner, one with a foreign prefix and a link, all old but one.
  * 3. Collect with a limit of one, then without: one abandoned directory goes at a
  *    time, and only the abandoned ones go.
  * 4. Allocate again: a process that already collected does not search again.
@@ -41,7 +41,9 @@ export function test_ownedtempdirectory_collects_only_what_an_ended_process_left
   const dead = live.replace(`-p${process.pid}-`, "-p2147483646-");
   const kept = {
     live,
-    remote: dead.replace(/(?<=-p\d+-)./, (digit) => (digit === "0" ? "1" : "0")),
+    remote: dead.replace(/(?<=-p\d+-)./, (digit) =>
+      digit === "0" ? "1" : "0",
+    ),
     recent: dead.replace("ttsc-spawn-", "ttsc-recent-"),
     protected: dead.replace("ttsc-spawn-", "ttsc-plugin-0a1b-"),
     unnamed: "ttsc-spawn-AbCdEf",

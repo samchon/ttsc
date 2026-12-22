@@ -5,20 +5,20 @@ import fs from "node:fs";
  *
  * Signal zero answers whether the kernel still holds a process with that id.
  * Only `ESRCH` proves absence; `EPERM` and other failures remain unknown. On
- * Linux the kernel can also still name a zombie: a process that has exited
- * and holds its id only until its parent collects its status. A parent that
- * never collects, such as a container's PID 1 that is not an init or a
- * subreaper that collects only when its own command ends, keeps the zombie
- * indefinitely, so its `/proc` record reports it absent too. A leader whose own
- * thread exited also reads as a zombie while its other threads run, so the
- * zombie must be the process's last thread. Its id cannot be reused while the
- * zombie holds it, so this never names a live process absent. An absent answer
- * carries its evidence: ESRCH, the /proc read's code when collection raced it,
- * or the zombie's state, so a diagnostic reader can check which one held.
+ * Linux the kernel can also still name a zombie: a process that has exited and
+ * holds its id only until its parent collects its status. A parent that never
+ * collects, such as a container's PID 1 that is not an init or a subreaper that
+ * collects only when its own command ends, keeps the zombie indefinitely, so
+ * its `/proc` record reports it absent too. A leader whose own thread exited
+ * also reads as a zombie while its other threads run, so the zombie must be the
+ * process's last thread. Its id cannot be reused while the zombie holds it, so
+ * this never names a live process absent. An absent answer carries its
+ * evidence: ESRCH, the /proc read's code when collection raced it, or the
+ * zombie's state, so a diagnostic reader can check which one held.
  *
- * On Linux an answer other than absent also says when the process started, which
- * tells it from a later process with the same id. That includes a process of
- * another user, which refuses the signal with `EPERM`.
+ * On Linux an answer other than absent also says when the process started,
+ * which tells it from a later process with the same id. That includes a process
+ * of another user, which refuses the signal with `EPERM`.
  *
  * @evidence contracts/common.md#principled-implementation ESRCH, or a Linux /proc state of zombie or dead with no other thread, proves the process exited; success with any other state is presence, and every other failure stays unknown.
  * @evidence contracts/common.md#clear-and-simple-design One probe gives the ttsx run, dependency-lock and plugin-lock owners the same exit decision, and one kernel record carries the state, the thread count and the start time.

@@ -17,8 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * observer or unfinished-task population is introduced by this case.
  *
  * 1. Release a generation for a payload last used 31 days before supplied now.
- * 2. Release two fresh-entry generations, recording absent and live local PIDs, and
- *    two whose holder belongs to another process table, 31 and 29 days old.
+ * 2. Release two fresh-entry generations, recording absent and live local PIDs,
+ *    and two whose holder belongs to another process table, 31 and 29 days old.
  *    Leave unpublished candidates of the same ages (samchon/ttsc#2245), and one
  *    generation whose record a machine crash emptied (samchon/ttsc#2297).
  * 3. Prune and require old payload eviction, root retention, fresh payload

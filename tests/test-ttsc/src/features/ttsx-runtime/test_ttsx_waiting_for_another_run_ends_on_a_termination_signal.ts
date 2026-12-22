@@ -29,7 +29,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases The build admission and the runtime directory lock are the two waits a ttsx run meets before its program starts, and SIGINT and SIGTERM are the signals a terminal and a supervisor send. Windows cannot send a catchable signal to another process, and process.kill there ends it outright, so the test runs on POSIX.
  * @evidence contracts/testing.md#execution-ownership The test owns its project and caches below the checkout's ignored `.cache`, kills a launcher that outlives the deadline, releases its locks and removes the root in finally.
  */
-export async function test_ttsx_waiting_for_another_run_ends_on_a_termination_signal(): Promise<void | false> {
+export async function test_ttsx_waiting_for_another_run_ends_on_a_termination_signal(): Promise<
+  void | false
+> {
   if (process.platform === "win32") return false;
   const root = TestProject.physicalPath(
     TestProject.tmpdir(

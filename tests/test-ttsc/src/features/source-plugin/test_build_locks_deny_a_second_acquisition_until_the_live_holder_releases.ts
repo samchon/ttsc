@@ -29,8 +29,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    holder whose pid runs again as another process to be abandoned
  *    (samchon/ttsc#2245).
  * 6. In both protocols, empty the records of a held generation as a power loss
- *    does. Two observers must agree on its fence, the key must be free after one
- *    reclamation, and the other must not touch the successor
+ *    does. Two observers must agree on its fence, the key must be free after
+ *    one reclamation, and the other must not touch the successor
  *    (samchon/ttsc#2297).
  *
  * @evidence contracts/testing.md#behavioral-verification Actual plugin and dependency lock admission return null while a live generation occupies current, then admit post-release leases. Plugin-only reclamation retires one observed generation; its delayed release and second captured fence cannot retire the successor. A removed legacy path's fence likewise leaves a v3 successor active.
@@ -212,7 +212,9 @@ export function test_build_locks_deny_a_second_acquisition_until_the_live_holder
       const plugin = protocol === "plugin";
       const directory = plugin ? `${lock}.v3` : lock;
       const acquire = (): { generation: string } | null =>
-        plugin ? acquirePluginBuildLock(lock) : acquireDependencyBuildLock(lock);
+        plugin
+          ? acquirePluginBuildLock(lock)
+          : acquireDependencyBuildLock(lock);
       const inspect = () =>
         plugin
           ? inspectPluginBuildLock(lock)

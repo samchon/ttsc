@@ -31,10 +31,11 @@ export namespace OwnedTempDirectory {
   /**
    * Create a directory below `parent` that names this process as its owner. The
    * first call of a process also collects what killed ones left in the same
-   * parent. A worker thread leaves that to the main thread of this or of another
-   * process, because each thread would otherwise repeat it.
+   * parent. A worker thread leaves that to the main thread of this or of
+   * another process, because each thread would otherwise repeat it.
    *
-   * @param prefix A basename that starts with `ttsc-` or `ttsx-` and ends with a hyphen.
+   * @param prefix A basename that starts with `ttsc-` or `ttsx-` and ends with
+   *   a hyphen.
    * @param parent An existing directory.
    * @returns The physical path, which the caller removes.
    * @evidence contracts/common.md#principled-implementation The directory is created before the collection, so a failed collection cannot cost the caller its directory.

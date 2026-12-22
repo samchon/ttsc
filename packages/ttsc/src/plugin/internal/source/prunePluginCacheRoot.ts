@@ -393,9 +393,10 @@ function removeCacheEntry(entry: PluginCacheEntry): boolean {
 
 /**
  * Reclaim v3 tombstones only when their owner and every registered observer
- * ended, with the holder file a killed release may have left. Missing, malformed
- * or unreadable ownership is retained. v2 has no observer registry and cannot
- * supply this proof. Unpublished work of killed processes goes with them.
+ * ended, with the holder file a killed release may have left. Missing,
+ * malformed or unreadable ownership is retained. v2 has no observer registry
+ * and cannot supply this proof. Unpublished work of killed processes goes with
+ * them.
  */
 function pruneRetiredLockGenerations(root: string): void {
   removeLockLeftovers(root);

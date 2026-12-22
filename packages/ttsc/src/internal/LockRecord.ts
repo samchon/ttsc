@@ -3,11 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 /**
- * The records a lock generation, an observer or a reader keeps in its directory,
- * as a machine crash can leave them.
+ * The records a lock generation, an observer or a reader keeps in its
+ * directory, as a machine crash can leave them.
  *
- * Every record is written completely into a private directory, and a rename then
- * publishes that directory. After a power loss the filesystem may keep the
+ * Every record is written completely into a private directory, and a rename
+ * then publishes that directory. After a power loss the filesystem may keep the
  * rename and lose the contents written just before it: the file is empty or
  * holds only NUL bytes. No running process can publish such a record. It
  * therefore proves that the machine of its writer crashed, and that the writer

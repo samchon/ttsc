@@ -1,5 +1,6 @@
 /**
- * The filesystem, clock and platform primitives {@link retireLockDirectory} uses.
+ * The filesystem, clock and platform primitives {@link retireLockDirectory}
+ * uses.
  *
  * The retirement loop renames a held generation, classifies refusals, and on
  * Windows probes whether a newly created sibling can be renamed between the

@@ -21,12 +21,12 @@ import type { PluginBuildLockFence } from "./PluginBuildLockFence";
  * this does not serialize old-protocol clients.
  *
  * V3 lives in `<lockDir>.v3`. A complete generation is published at `current/`
- * and retired by renaming it to `retired/<generation>`. Its holder shows signs of
- * life beside it (`LockHolder`). Holder and observer records keep that
+ * and retired by renaming it to `retired/<generation>`. Its holder shows signs
+ * of life beside it (`LockHolder`). Holder and observer records keep that
  * destination reserved while a process can still use its lease or fence.
- * Persistent roots are not deleted with binary cache entries.
- * Release alone records task completion in the exact retired generation after
- * the payload callback ends; timeout retirement cannot supply that witness.
+ * Persistent roots are not deleted with binary cache entries. Release alone
+ * records task completion in the exact retired generation after the payload
+ * callback ends; timeout retirement cannot supply that witness.
  *
  * Old v2 clients use a separate namespace and cannot retire v3 generations. The
  * pre-v2 legacy protocol held `<lockDir>` itself; its captured fence preserves
@@ -145,8 +145,8 @@ export namespace PluginBuildLockProtocol {
   /**
    * Retire `generation` if it is still the held v3 one, by renaming `current/`
    * onto its tombstone. Returns `false` when the lock is already free or held
-   * by another generation; throws only on an unexpected filesystem error. Either
-   * answer ends the generation's signs of life; an error keeps them.
+   * by another generation; throws only on an unexpected filesystem error.
+   * Either answer ends the generation's signs of life; an error keeps them.
    *
    * Native guards independently prohibit retirement of an unresolved exact
    * generation, even when its recorded Node owner is absent.

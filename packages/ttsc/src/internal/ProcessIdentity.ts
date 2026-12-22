@@ -156,8 +156,8 @@ export namespace ProcessIdentity {
   /**
    * Whether the owner of a record that only protects history can be given up:
    * it certainly ended, or it belongs to another process table and its record
-   * is {@link outlived}. A killed container's record would otherwise protect
-   * its history forever. Never decide a held lock with this.
+   * is {@link outlived}. A killed container's record would otherwise protect its
+   * history forever. Never decide a held lock with this.
    *
    * @param owner The recorded owner.
    * @param file The record's file.

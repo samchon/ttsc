@@ -156,8 +156,8 @@ export namespace PluginBinaryUse {
   /**
    * Preserve any live or unprovable reader while holding the deletion lease.
    * Only readers that ended, did not use the binary for a month in another
-   * process table, or were killed before they had written their record authorize
-   * its removal.
+   * process table, or were killed before they had written their record
+   * authorize its removal.
    *
    * @evidence contracts/common.md#principled-implementation The caller's key lease excludes concurrent registration, and the shared rule proves that a reader ended; malformed or unreadable ownership preserves the payload.
    * @evidence contracts/common.md#clear-and-simple-design One conservative reader scan shares the existing process-owner parser rather than treating producer completion as reader completion.
@@ -188,7 +188,10 @@ export namespace PluginBinaryUse {
         }
         const token = path.join(root, entry.name);
         const record = fs.lstatSync(
-          path.join(token, PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE),
+          path.join(
+            token,
+            PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE,
+          ),
           { throwIfNoEntry: false },
         );
         // Registration runs under the lease held here, so a token without a

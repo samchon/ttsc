@@ -34,9 +34,9 @@ import { releaseDependencyBuildLock } from "./releaseDependencyBuildLock";
  * before it returns a lease.
  *
  * A claim is brief, so its holder renews no signs of life (`LockHolder`). Work
- * that may take minutes, such as deleting a large tree, first calls the function
- * it receives; otherwise a waiter on another process table takes the lock over
- * after two minutes.
+ * that may take minutes, such as deleting a large tree, first calls the
+ * function it receives; otherwise a waiter on another process table takes the
+ * lock over after two minutes.
  *
  * @param runtimeRoot The runtime directory, in any filesystem spelling.
  * @param work A synchronous claim or clean operation under the lock.

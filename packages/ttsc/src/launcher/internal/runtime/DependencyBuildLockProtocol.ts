@@ -15,10 +15,10 @@ import { RuntimeFilesystem } from "./RuntimeFilesystem";
  * that frees it.
  *
  * `<lockDir>/current` is the held generation: a directory carrying its id and
- * its owner, with the owner's signs of life beside it (`LockHolder`). It is only
- * ever freed by renaming it to its deterministic tombstone
- * `<lockDir>/retired/<generation>`, so a late or duplicate retire of
- * an old generation finds the tombstone occupied and fails instead of moving a
+ * its owner, with the owner's signs of life beside it (`LockHolder`). It is
+ * only ever freed by renaming it to its deterministic tombstone
+ * `<lockDir>/retired/<generation>`, so a late or duplicate retire of an old
+ * generation finds the tombstone occupied and fails instead of moving a
  * successor under a stable cooperative namespace, noncolliding generation
  * identities and retained tombstones for outstanding fences. The protocol does
  * not authenticate a supplied identifier or pin the namespace with a filesystem

@@ -183,10 +183,10 @@ export namespace PluginBuildLockOwner {
   }
 
   /**
-   * Whether the process recorded in `directory` can be given up where its record
-   * only protects history or a payload: a tombstone, an observer or a reader of
-   * a binary (`ProcessIdentity.expired`). A held v3 generation is judged by its
-   * signs of life instead (`LockHolder`).
+   * Whether the process recorded in `directory` can be given up where its
+   * record only protects history or a payload: a tombstone, an observer or a
+   * reader of a binary (`ProcessIdentity.expired`). A held v3 generation is
+   * judged by its signs of life instead (`LockHolder`).
    *
    * @param owner The record read from `directory`.
    * @param directory The directory that holds the record.
@@ -203,7 +203,10 @@ export namespace PluginBuildLockOwner {
   export function expired(owner: IRecord, directory: string): boolean {
     return ProcessIdentity.expired(
       owner,
-      path.join(directory, PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE),
+      path.join(
+        directory,
+        PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE,
+      ),
     );
   }
 

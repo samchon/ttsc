@@ -63,8 +63,8 @@ export namespace ProcessOwnedDirectory {
     errorCode?: string;
 
     /**
-     * The Linux /proc state that proved an exited owner absent, or `reused` when
-     * a later process has its pid.
+     * The Linux /proc state that proved an exited owner absent, or `reused`
+     * when a later process has its pid.
      */
     state?: string;
   }
@@ -184,16 +184,16 @@ export namespace ProcessOwnedDirectory {
    * relinquishes its record before it decides, so a record read here precedes
    * that decision too.
    *
-   * A false answer proves nothing: the run may be on its way out, and the caller
-   * must claim it under the lock. The same question comes before the
-   * publication, because a record written into a directory that is being removed
-   * would fail that removal. Only an owner that ends between the two questions
-   * leaves a record behind with a false answer.
+   * A false answer proves nothing: the run may be on its way out, and the
+   * caller must claim it under the lock. The same question comes before the
+   * publication, because a record written into a directory that is being
+   * removed would fail that removal. Only an owner that ends between the two
+   * questions leaves a record behind with a false answer.
    *
-   * Without a recorded start (Windows, macOS) a later process with the pid of an
-   * ended owner passes for it. The answer is wrong then only if a cleanup saw
-   * the pid free, and the pid was given again while that cleanup still removes
-   * the run.
+   * Without a recorded start (Windows, macOS) a later process with the pid of
+   * an ended owner passes for it. The answer is wrong then only if a cleanup
+   * saw the pid free, and the pid was given again while that cleanup still
+   * removes the run.
    *
    * @param directory The run directory another process claimed.
    * @param beside The pids that may own it, the likeliest first.
@@ -261,10 +261,11 @@ export namespace ProcessOwnedDirectory {
    * to renew is a month old. A recognized running owner takes precedence over
    * malformed evidence; otherwise malformed records yield unknown before an
    * all-gone or unowned result. Only a record without contents that is a month
-   * old counts as an ended owner's: a machine crash emptied it. These are sequential record/probe observations
-   * under the namespace and coordination premises stated by the namespace. An
-   * answer other than live follows a listing taken after the last probe, which
-   * is what lets {@link join} own a run without the caller's lock.
+   * old counts as an ended owner's: a machine crash emptied it. These are
+   * sequential record/probe observations under the namespace and coordination
+   * premises stated by the namespace. An answer other than live follows a
+   * listing taken after the last probe, which is what lets {@link join} own a
+   * run without the caller's lock.
    *
    * @param legacyProcessRoot Also read the former `owner.json` record in a
    *   manifest-less `process-<pid>-<nonce>` dependency cache directory.
