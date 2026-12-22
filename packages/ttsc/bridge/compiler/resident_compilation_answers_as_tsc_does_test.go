@@ -13,6 +13,7 @@ import (
   "slices"
   "strings"
   "sync"
+  "sync/atomic"
   "testing"
   "time"
   "weak"
@@ -203,7 +204,9 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //     of a barrel: the reports follow, as in a build that finds no build
 //     information. Start from what tsc recorded on such a disk: nothing is
 //     checked. Change an internal member while another file is broken: its
-//     user is checked after the repair.
+//     user is checked after the repair. Ask for statistics: the lines are those
+//     of tsc, but for the config that an update does not read. Turn
+//     `incremental` on and off between two compiles.
 //  5. Edit in place and load again: the previous Program is garbage afterwards.
 //  6. Name an edited file as somebody else's input: the Program does not move.
 //     Leave an edit untold in an incomplete change: it is found.
@@ -340,6 +343,45 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     if repaired := project.compile("repaired", ResidentChange{Complete: true, Paths: []string{project.edit("src/value.ts", 0)}}); repaired.Status == 0 {
       t.Error("the user of the internal member kept its result")
     }
+  })
+  t.Run("statistics", func(t *testing.T) {
+    lines := func(output string) (names []string) {
+      for line := range strings.Lines(output) {
+        name, _, _ := strings.Cut(line, ":")
+        names = append(names, name)
+      }
+      return names
+    }
+    for _, options := range []string{`"strict":true`, `"strict":true,"incremental":true`} {
+      project := open(t, []string{"--diagnostics"}, options)
+      var ticks atomic.Int64
+      project.options.now = func() time.Time { return time.UnixMilli(ticks.Add(1)) }
+      project.host = NewResidentCompilation(project.options)
+      for index, change := range []ResidentChange{{}, {Complete: true, Paths: []string{"/project/src/value.ts"}}} {
+        if index == 1 {
+          project.edit("src/value.ts", 1)
+        }
+        _, output := project.tsc(&residentDisk{files: maps.Clone(project.disk.files), clock: project.disk.clock}, project.options.Args)
+        want := lines(output)
+        if !slices.Contains(want, "Config time") {
+          t.Fatalf("tsc prints no statistics: %q", output)
+        }
+        if index == 1 {
+          // An update reads no config.
+          want = slices.DeleteFunc(want, func(name string) bool { return name == "Config time" })
+        }
+        if got := lines(project.host.Compile(change).Output); !slices.Equal(got, want) {
+          t.Errorf("%s, compile %d: %q, want %q", options, index, got, want)
+        }
+      }
+    }
+  })
+  t.Run("incremental later", func(t *testing.T) {
+    project := open(t, nil, `"strict":true`)
+    project.compile("first", ResidentChange{})
+    project.compile("turned on", ResidentChange{Complete: true, Paths: []string{project.configure(`"strict":true,"incremental":true`)}})
+    project.compile("edited", ResidentChange{Complete: true, Paths: []string{project.edit("src/value.ts", 2)}})
+    project.compile("turned off", ResidentChange{Complete: true, Paths: []string{project.configure(`"strict":true`)}})
   })
   t.Run("released", func(t *testing.T) {
     project := open(t, nil, `"strict":true`)
@@ -514,7 +556,8 @@ func (p *residentProject) tsc(disk *residentDisk, args []string) (int, string) {
   options := p.options
   options.FS = disk
   var output bytes.Buffer
-  system := &residentSystem{options: &options, fs: disk, output: &output, started: time.Now()}
+  system := &residentSystem{options: &options, fs: disk, output: &output}
+  system.started = system.Now()
   result := execute.CommandLine(context.Background(), system, args, nil)
   return int(result.Status), output.String()
 }

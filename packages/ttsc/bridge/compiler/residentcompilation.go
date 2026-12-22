@@ -50,6 +50,8 @@ type ResidentCompilationOptions struct {
   FS innervfs.FS
   // Environment reads one environment variable of the tsc process.
   Environment func(name string) (string, bool)
+  // now stands for the clock in tests, since a coarse one can hide a step.
+  now func() time.Time
 }
 
 // ResidentChange names what changed since the previous compile.
@@ -189,32 +191,39 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   var output bytes.Buffer
   disk := cachedvfs.From(c.options.FS)
   defer disk.DisableAndClearCache()
-  system := &residentSystem{
-    options: &c.options,
-    fs:      disk,
-    output:  &output,
-    started: time.Now(),
-  }
+  system := &residentSystem{options: &c.options, fs: disk, output: &output}
+  system.started = system.Now()
   configs := &tsc.ExtendedConfigCache{}
   host := &parsingHost{CompilerHost: innercompiler.NewCompilerHost(disk, system.DefaultLibraryPath(), configs, nil, nil)}
 
+  // --diagnostics prints a line for each step that took time. An update reads no
+  // config and prints none for it.
+  times, started := &tsc.CompileTimes{}, system.started
+  since := func() time.Duration { return system.Now().Sub(started) }
   program, loaded := c.follow(ctx, change, host)
   if program == nil {
+    started = system.Now()
     if !c.configure(system, configs) {
       return ResidentCompilationResult{Declined: true}
     }
+    times.ConfigTime = since()
+    started = system.Now()
     program, loaded = loadOver(ctx, c.config, c.program, host), true
   }
-  times := &tsc.CompileTimes{ParseTime: system.SinceStart()}
+  times.ParseTime = since()
 
+  started = system.Now()
   if recorded := c.buildInfo(); recorded != c.recorded {
     c.state.restore(incremental.ReadBuildInfoProgram(c.config, incremental.NewBuildInfoReader(host), host))
     c.state.plain = true
   }
+  read := since()
   c.program = program
-  compared := system.Now()
+  started = system.Now()
   c.state.begin(ctx, program)
-  times.ChangesComputeTime = system.Now().Sub(compared)
+  if c.config.CompilerOptions().IsIncremental() {
+    times.BuildInfoReadTime, times.ChangesComputeTime = read, since()
+  }
 
   locale := c.command.Locale()
   result, _ := tsc.EmitAndReportStatistics(ctx, tsc.EmitInput{
@@ -516,8 +525,13 @@ func (s *residentSystem) GetEnvironmentVariable(name string) (string, bool) {
 func (s *residentSystem) Spawn([]string, string, io.Writer) (io.ReadWriteCloser, error) {
   return nil, errors.New("ttsc: a resident compile starts no process")
 }
-func (s *residentSystem) Now() time.Time            { return time.Now() }
-func (s *residentSystem) SinceStart() time.Duration { return time.Since(s.started) }
+func (s *residentSystem) Now() time.Time {
+  if s.options.now != nil {
+    return s.options.now()
+  }
+  return time.Now()
+}
+func (s *residentSystem) SinceStart() time.Duration { return s.Now().Sub(s.started) }
 
 // compilerVersion is the version upstream's release build sets with a linker
 // flag. Build information of another version is not read.
