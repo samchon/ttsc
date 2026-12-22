@@ -110,6 +110,18 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
     );
   }
 
+  // The passes above started the shipped heartbeat, a thread that costs more
+  // than everything else a pass does. The ones below answer for it here.
+  type Options = NonNullable<Parameters<typeof pruneGoBuildCacheRoot>[1]>;
+  const prune = (cache: string, options: Options): void => {
+    let running = 0;
+    pruneGoBuildCacheRoot(cache, {
+      startHeartbeat: () => (++running, { stop: () => --running }),
+      ...options,
+    });
+    assert.equal(running, 0, "the pass left its heartbeat running");
+  };
+
   const equalCache = path.join(root, "equal-objects");
   const equal = [
     writeObject(equalCache, "10", now - 4_000),
@@ -117,7 +129,7 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
     writeObject(equalCache, "12", now - 2_000),
     writeObject(equalCache, "13", now - 1_000),
   ];
-  pruneGoBuildCacheRoot(equalCache, {
+  prune(equalCache, {
     force: true,
     maxBytes: 12,
     now,
@@ -132,7 +144,7 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
     writeObject(unevenCache, "15", now - 2_000, "123456"),
     writeObject(unevenCache, "16", now - 1_000, "123456"),
   ];
-  pruneGoBuildCacheRoot(unevenCache, {
+  prune(unevenCache, {
     force: true,
     maxBytes: 8,
     now,
@@ -151,7 +163,7 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
   const late = writeObject(heldCache, "32", now - 90 * minute);
   const recent = writeObject(heldCache, "33", now - minute);
   const day = 24 * 60 * minute;
-  pruneGoBuildCacheRoot(heldCache, {
+  prune(heldCache, {
     force: true,
     maxBytes: 14,
     now,
@@ -184,13 +196,12 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
   const others = ["4", "420", "zz", "trim"].map((name) =>
     writeObject(calmCache, name, now - 240 * minute, "123456789012"),
   );
-  type Options = Parameters<typeof pruneGoBuildCacheRoot>[1];
   const pruneCalm = (
     maxBytes: number,
     targetBytes: number,
     options?: Options,
   ): void =>
-    pruneGoBuildCacheRoot(calmCache, {
+    prune(calmCache, {
       force: true,
       maxBytes,
       now,
@@ -251,7 +262,7 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
   // Windows lets only a privileged account link a file.
   const link = path.join(linkedCache, "17", "linked");
   if (process.platform !== "win32") fs.symlinkSync(foreign[1]!, link);
-  pruneGoBuildCacheRoot(linkedCache, {
+  prune(linkedCache, {
     force: true,
     maxBytes: 0,
     now,
@@ -271,7 +282,7 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
   fs.writeFileSync(external, future);
   fs.linkSync(external, marker);
   const externalTimestamp = fs.statSync(external, { bigint: true }).mtimeNs;
-  pruneGoBuildCacheRoot(rollback, {
+  prune(rollback, {
     maxBytes: 0,
     now,
     protectedAgeMs: 0,
