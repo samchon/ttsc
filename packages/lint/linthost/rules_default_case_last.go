@@ -31,11 +31,8 @@ func (defaultCaseLast) Check(ctx *Context, node *shimast.Node) {
   if len(clauses) == 0 {
     return
   }
-  last := clauses[len(clauses)-1]
-  for i := 0; i < len(clauses)-1; i++ {
-    clause := clauses[i]
+  for _, clause := range clauses[:len(clauses)-1] {
     if clause != nil && clause.Kind == shimast.KindDefaultClause {
-      _ = last
       ctx.Report(clause, "Default clause should be the last clause.")
     }
   }
