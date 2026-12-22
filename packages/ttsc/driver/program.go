@@ -1397,6 +1397,7 @@ func (p *Program) ApplyLinkedPlugins() error {
   if p.sourceInputs != nil {
     p.pluginsApplyErr = p.projectSources()
   } else {
+    p.resolveReexports()
     p.pluginsApplyErr = p.plugins.apply(p)
   }
   return p.pluginsApplyErr

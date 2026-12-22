@@ -64,7 +64,9 @@ func (buildServeProjectionProbe) SourceTransform(driver.PluginContext) (func(*sh
 // A one-shot build checks the Program before its plugins change it. A specifier
 // rewritten before its import is resolved names no module, and the declared
 // types that come through it become any, so a resident host must resolve in the
-// same order without checking every file again (samchon/ttsc#2312).
+// same order without checking every file again (samchon/ttsc#2312). A rewritten
+// specifier of a re-export must not turn into an error that noEmitOnError
+// answers by writing nothing (samchon/ttsc#2457).
 //
 //  1. Link a plugin that rewrites aliases and removes calls: as a projection, as
 //     an unknown mutation, as a projection under noEmitOnError, and none.

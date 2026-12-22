@@ -4,9 +4,11 @@ import (
   "context"
   "errors"
   "maps"
+  "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimprinter "github.com/microsoft/typescript-go/shim/printer"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 )
 
@@ -121,6 +123,36 @@ func (p *Program) resolveBeforePlugins() {
     TargetSourceFiles: files,
     WriteFile:         func(shimtspath.RootedFilePath, string, *shimcompiler.WriteFileData) error { return nil },
   })
+}
+
+// resolveReexports has the declaration emitter mark what every re-export names
+// while the trees still hold the specifiers the Program resolved.
+//
+// The compiler marks a file once, before it first prints its declarations, and
+// resolves the module of each `export { … } from` again to do so. After a plugin
+// has rewritten that specifier the lookup fails and leaves TS2307 on the
+// checker, which noEmitOnError then answers by withholding the build
+// (samchon/ttsc#2457). Only a plugin that projects source text gets this early
+// pass: any other may add export specifiers the pass would miss.
+func (p *Program) resolveReexports() {
+  if p.TSProgram == nil || p.Checker == nil {
+    return
+  }
+  options := p.TSProgram.Options()
+  if options.NoEmit.IsTrue() || !options.GetEmitDeclarations() || !p.plugins.hasBuildHook(func(plugin any) bool {
+    _, projection := plugin.(sourceTransformPlugin)
+    return projection
+  }) {
+    return
+  }
+  resolver := p.Checker.NewEmitResolver(shimprinter.NewEmitContext())
+  for _, file := range p.sourceFilesRaw() {
+    if slices.ContainsFunc(file.Imports(), func(specifier *shimast.Node) bool {
+      return specifier.Parent != nil && specifier.Parent.Kind == shimast.KindExportDeclaration
+    }) {
+      resolver.PrecalculateDeclarationEmitVisibility(file)
+    }
+  }
 }
 
 // changesTrees reports whether a linked hook may change syntax trees in place
