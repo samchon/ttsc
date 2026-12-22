@@ -1631,13 +1631,7 @@ export namespace BuildExecution {
     options: RunBuildOptions,
     buildInfoFile: string | undefined,
   ): TtscBuildResult {
-    const effective = readEffectiveCompilerOptions(
-      execution.project,
-      options.passthrough,
-      execution.tsgo.binary,
-      compilerEnv(options.env),
-      execution.compilerSelection.compilerArgsCwd,
-    );
+    const effective = effectiveOptions(execution, options);
     const incremental = WatchIncrementalArgs.select(
       options,
       effective,
@@ -1654,6 +1648,43 @@ export namespace BuildExecution {
       effective?.("listFiles") === true ? "displayed" : "hidden",
     );
   }
+
+  /**
+   * Read the options a compiler run of this selection takes effect with.
+   *
+   * With a response file the compiler itself answers, in a process of its own.
+   * Its answer stands for the selection, which a watch drops when a
+   * configuration or response file changes (samchon/ttsc#2475), and
+   * `assertCurrent` refuses a changed response file before each run.
+   */
+  function effectiveOptions(
+    execution: ReturnType<typeof resolveExecutionContext>,
+    options: RunBuildOptions,
+  ): ReturnType<typeof readEffectiveCompilerOptions> {
+    const { compilerArgsCwd } = execution.compilerSelection;
+    const question = JSON.stringify(options.passthrough ?? []);
+    const known = shownOptions.get(execution.compilerSelection);
+    if (known?.question === question) return known.answer;
+    const answer = readEffectiveCompilerOptions(
+      execution.project,
+      options.passthrough,
+      execution.tsgo.binary,
+      compilerEnv(options.env),
+      compilerArgsCwd,
+    );
+    if (answer !== null)
+      shownOptions.set(execution.compilerSelection, { answer, question });
+    return answer;
+  }
+
+  /** The last answer of {@link effectiveOptions} for each live selection. */
+  const shownOptions = new WeakMap<
+    ReturnType<typeof CompilerProjectSelection.read>,
+    {
+      answer: ReturnType<typeof readEffectiveCompilerOptions>;
+      question: string;
+    }
+  >();
 
   /** Emit through the selected upstream target's native VFS after native checks. */
   function runSnapshotCompilerBuild(
@@ -1815,13 +1846,7 @@ export namespace BuildExecution {
     args: readonly string[],
   ): TtscBuildResult {
     const env = compilerEnv(options.env);
-    const userOptions = readEffectiveCompilerOptions(
-      execution.project,
-      options.passthrough,
-      execution.tsgo.binary,
-      env,
-      execution.compilerSelection.compilerArgsCwd,
-    );
+    const userOptions = effectiveOptions(execution, options);
     const userListedEmitted = userOptions?.("listEmittedFiles") === true;
     const traced = options.onResolutionTrace;
     // A watch cycle's emitting compiler run also answers its Program's
