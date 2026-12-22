@@ -112,6 +112,11 @@ export function test_runtime_incremental_requires_file_versions(): void {
       fileInfos: ["v1", "v2"],
       changeFileSet: [2],
     },
+    {
+      fileNames: ["./a.ts", "./a.ts"],
+      fileInfos: ["v1", "v2"],
+      changeFileSet: [1],
+    },
   ])
     assert.equal(accepts(fields), false, JSON.stringify(fields));
 
