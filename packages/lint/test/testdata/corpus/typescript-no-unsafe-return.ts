@@ -8,8 +8,9 @@ function asNumber(): number {
   return anyValue;
 }
 
-// Negative: arrow function whose body is itself an `any` expression —
-// the type-checker pre-flags the leak so the rule does not need to.
+// Positive: the body of an arrow function without a block is its return
+// value.
+// expect: typescript/no-unsafe-return error
 const asObject = (): { id: number } => anyValue;
 
 // Negative: declared return type is `any` itself — the leak is

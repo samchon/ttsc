@@ -1,5 +1,6 @@
 // typescript/no-unsafe-enum-comparison: `===` / `!==` (and the `==` /
-// `!=` cousins) silently accept any value that shares the widened
+// `!=` cousins, the ordering operators and each `case` of a `switch`)
+// silently accept any value that shares the widened
 // primitive of an enum member. A string enum value compared with a raw
 // string literal therefore matches whichever string happens to land in
 // the other operand, even when the literal is not declared on the enum
@@ -35,10 +36,14 @@ func (noUnsafeEnumComparison) NeedsTypeChecker() bool {
   return true
 }
 func (noUnsafeEnumComparison) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindBinaryExpression}
+  return []shimast.Kind{shimast.KindBinaryExpression, shimast.KindSwitchStatement}
 }
 func (noUnsafeEnumComparison) Check(ctx *Context, node *shimast.Node) {
   if ctx.Checker == nil {
+    return
+  }
+  if node.Kind == shimast.KindSwitchStatement {
+    noUnsafeEnumComparisonCheckSwitch(ctx, node.AsSwitchStatement())
     return
   }
   bin := node.AsBinaryExpression()
@@ -49,12 +54,36 @@ func (noUnsafeEnumComparison) Check(ctx *Context, node *shimast.Node) {
   case shimast.KindEqualsEqualsToken,
     shimast.KindEqualsEqualsEqualsToken,
     shimast.KindExclamationEqualsToken,
-    shimast.KindExclamationEqualsEqualsToken:
+    shimast.KindExclamationEqualsEqualsToken,
+    shimast.KindLessThanToken,
+    shimast.KindLessThanEqualsToken,
+    shimast.KindGreaterThanToken,
+    shimast.KindGreaterThanEqualsToken:
   default:
     return
   }
-  left := ctx.Checker.GetTypeAtLocation(bin.Left)
-  right := ctx.Checker.GetTypeAtLocation(bin.Right)
+  noUnsafeEnumComparisonCheckPair(ctx, node, bin.Left, bin.Right)
+}
+
+// noUnsafeEnumComparisonCheckSwitch compares the value of a switch with each of
+// its cases, as `===` would.
+func noUnsafeEnumComparisonCheckSwitch(ctx *Context, statement *shimast.SwitchStatement) {
+  if statement == nil || statement.CaseBlock == nil {
+    return
+  }
+  for _, clause := range statement.CaseBlock.AsCaseBlock().Clauses.Nodes {
+    if clause.Kind == shimast.KindCaseClause {
+      expression := clause.AsCaseClause().Expression
+      noUnsafeEnumComparisonCheckPair(ctx, expression, statement.Expression, expression)
+    }
+  }
+}
+
+// noUnsafeEnumComparisonCheckPair reports node when only one of the compared
+// expressions names the enum.
+func noUnsafeEnumComparisonCheckPair(ctx *Context, node, leftNode, rightNode *shimast.Node) {
+  left := ctx.Checker.GetTypeAtLocation(leftNode)
+  right := ctx.Checker.GetTypeAtLocation(rightNode)
   if left == nil || right == nil {
     return
   }

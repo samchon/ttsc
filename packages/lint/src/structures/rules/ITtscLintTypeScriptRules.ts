@@ -674,7 +674,11 @@ export interface ITtscLintTypeScriptRules {
    * concrete. The call still runs, but every static guarantee the function's
    * signature would otherwise enforce is silently dropped.
    *
-   * Type-aware via the Checker. `unknown` is not flagged.
+   * Type-aware via the Checker. The rule compares each argument of a call, `new`
+   * or tagged template with its parameter in the resolved signature. `any` may
+   * flow into an `unknown` or `any` parameter. A nested `any` counts, such as a
+   * `Set<any>` for a `Set<string>`, and so does a spread of `any`, `any[]` or a
+   * tuple that holds one.
    *
    * @reference https://typescript-eslint.io/rules/no-unsafe-argument
    */
@@ -695,9 +699,9 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-unsafe-assignment"?: TtscLintRuleSetting;
 
   /**
-   * Reject calling a value whose static type is `any`. The runtime call still
-   * happens, but the signature is unchecked and the return type spreads `any`
-   * to every downstream use.
+   * Reject calling a value whose static type is `any` or the library's
+   * `Function`. The runtime call still happens, but the signature is unchecked
+   * and the return type spreads `any` to every downstream use.
    *
    * Type-aware via the Checker. Visits plain calls, `new`, and tagged
    * templates. `unknown` is not flagged.
@@ -718,10 +722,11 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-unsafe-declaration-merging"?: TtscLintRuleSetting;
 
   /**
-   * Reject `==` / `===` / `!=` / `!==` comparisons between an enum-typed value
-   * and a plain `number` or `string` of the same widened primitive — the
-   * comparison silently accepts unrelated enums and raw literals that happen to
-   * share the underlying primitive.
+   * Reject comparisons between an enum-typed value and a plain `number` or
+   * `string` of the same widened primitive: `==`, `===`, `!=`, `!==`, `<`,
+   * `<=`, `>`, `>=`, and each `case` of a `switch`. The comparison silently
+   * accepts unrelated enums and raw literals that happen to share the
+   * underlying primitive.
    *
    * Type-aware via the Checker. The rule fires when one side carries an enum
    * type and the other is the widened primitive without naming the same enum;
@@ -748,22 +753,28 @@ export interface ITtscLintTypeScriptRules {
    * still resolves at runtime, but the property type is `any` and spreads
    * through the rest of the program.
    *
-   * Type-aware via the Checker. Visits dot access and computed element access.
-   * `unknown` is not flagged.
+   * Type-aware via the Checker. Visits dot access and computed element access. A
+   * chain such as `value.a.b` is reported once, at its first access, and a
+   * computed key of type `any` is reported on the key. `unknown` is not
+   * flagged.
    *
    * @reference https://typescript-eslint.io/rules/no-unsafe-member-access
    */
   "typescript/no-unsafe-member-access"?: TtscLintRuleSetting;
 
   /**
-   * Reject a `return` expression whose static type is `any` from a function
-   * whose declared return type is a concrete (non-`any` / non-`unknown` /
-   * non-`void`) shape — the `any` leaks past the type boundary and disables
-   * every downstream check on the returned value.
+   * Reject returning `any` or `any[]` from a function that does not promise
+   * `any`, `unknown` or `void`, or a list of `any` or `unknown`. The `any`
+   * leaks past the type boundary and disables every downstream check on the
+   * returned value.
    *
-   * Type-aware via the Checker. The rule walks each `return` to its enclosing
-   * function-like declaration, asks the Checker for that function's signature,
-   * and compares the declared return type against the expression type.
+   * Type-aware via the Checker. The rule judges each `return` and each arrow
+   * function without a block. The promised type is the annotated return type, or
+   * that of the function type its place expects. A function with neither would
+   * infer the `any`, so it is reported. A nested `any` counts, such as a
+   * `Set<any>` for a `Set<string>`, and an async function is judged by what its
+   * Promise holds.
+   *
    * `unknown`-typed expressions pass through because they cannot be used
    * without further narrowing.
    *

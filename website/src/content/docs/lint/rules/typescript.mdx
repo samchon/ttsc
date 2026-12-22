@@ -62,12 +62,12 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/no-unnecessary-type-constraint`](#rule-typescript-no-unnecessary-type-constraint): Reject `<T extends unknown>` and similar constraints.
 - [`typescript/no-unsafe-argument`](#rule-typescript-no-unsafe-argument): Reject passing an `any`-typed value into a parameter.
 - [`typescript/no-unsafe-assignment`](#rule-typescript-no-unsafe-assignment): Reject direct and nested `any` values escaping through assignment boundaries.
-- [`typescript/no-unsafe-call`](#rule-typescript-no-unsafe-call): Reject calling a value whose static type is `any`.
+- [`typescript/no-unsafe-call`](#rule-typescript-no-unsafe-call): Reject calling a value whose static type is `any` or `Function`.
 - [`typescript/no-unsafe-declaration-merging`](#rule-typescript-no-unsafe-declaration-merging): Reject declaration merging between an `interface` and a `class` with the same name.
-- [`typescript/no-unsafe-enum-comparison`](#rule-typescript-no-unsafe-enum-comparison): Reject `==` / `===` / `!=` / `!==` comparisons between an enum-typed value and a plain `number` or `string`.
+- [`typescript/no-unsafe-enum-comparison`](#rule-typescript-no-unsafe-enum-comparison): Reject comparisons between an enum-typed value and a plain `number` or `string`.
 - [`typescript/no-unsafe-function-type`](#rule-typescript-no-unsafe-function-type): Reject the unsafe `Function` type, which matches every callable regardless of signature.
-- [`typescript/no-unsafe-member-access`](#rule-typescript-no-unsafe-member-access): Reject property access on a receiver.
-- [`typescript/no-unsafe-return`](#rule-typescript-no-unsafe-return): Reject a `return` expression whose static type is `any` from a function whose declared return type is a concrete shape.
+- [`typescript/no-unsafe-member-access`](#rule-typescript-no-unsafe-member-access): Reject property access on a receiver, or by a key, whose static type is `any`.
+- [`typescript/no-unsafe-return`](#rule-typescript-no-unsafe-return): Reject returning `any` from a function that does not promise `any`, `unknown` or `void`.
 - [`typescript/no-unsafe-unary-minus`](#rule-typescript-no-unsafe-unary-minus): Reject the unary `-` operator applied to an operand.
 - [`typescript/no-useless-constructor`](#rule-typescript-no-useless-constructor): TypeScript-aware extension of `no-useless-constructor`.
 - [`typescript/no-useless-empty-export`](#rule-typescript-no-useless-empty-export): Reject redundant `export {}` declarations in module files.
@@ -1202,7 +1202,7 @@ function identity<T extends unknown>(value: T): T {
 
 Reject passing an `any`-typed value into a parameter whose type is concrete. The call still runs, but every static guarantee the function's signature would otherwise enforce is silently dropped.
 
-Type-aware via the Checker. `unknown` is not flagged.
+Type-aware via the Checker. The rule compares each argument of a call, `new` or tagged template with its parameter in the resolved signature. `any` may flow into an `unknown` or `any` parameter. A nested `any` counts, such as a `Set<any>` for a `Set<string>`, and so does a spread of `any`, `any[]` or a tuple that holds one.
 
 Example:
 
@@ -1247,7 +1247,7 @@ const nested: Set<Set<string>> = new Set<Set<any>>();
 
 ### `typescript/no-unsafe-call`
 
-Reject calling a value whose static type is `any`. The runtime call still happens, but the signature is unchecked and the return type spreads `any` to every downstream use.
+Reject calling a value whose static type is `any` or the library's `Function`. The runtime call still happens, but the signature is unchecked and the return type spreads `any` to every downstream use.
 
 Type-aware via the Checker. Visits plain calls, `new`, and tagged templates. `unknown` is not flagged.
 
@@ -1285,7 +1285,7 @@ interface Merged {
 
 ### `typescript/no-unsafe-enum-comparison`
 
-Reject `==` / `===` / `!=` / `!==` comparisons between an enum-typed value and a plain `number` or `string` of the same widened primitive.
+Reject comparisons between an enum-typed value and a plain `number` or `string` of the same widened primitive: `==`, `===`, `!=`, `!==`, `<`, `<=`, `>`, `>=`, and each `case` of a `switch`.
 
 The comparison silently accepts unrelated enums and raw literals that happen to share the underlying primitive.
 
@@ -1328,7 +1328,7 @@ type Callback = Function;
 
 Reject property access on a receiver whose static type is `any`. The lookup still resolves at runtime, but the property type is `any` and spreads through the rest of the program.
 
-Type-aware via the Checker. Visits dot access and computed element access. `unknown` is not flagged.
+Type-aware via the Checker. Visits dot access and computed element access. A chain such as `value.a.b` is reported once, at its first access, and a computed key of type `any` is reported on the key. `unknown` is not flagged.
 
 Example:
 
@@ -1343,11 +1343,11 @@ const prop = anyValue.displayName;
 
 ### `typescript/no-unsafe-return`
 
-Reject a `return` expression whose static type is `any` from a function whose declared return type is a concrete (non-`any` / non-`unknown` / non-`void`) shape.
+Reject returning `any` or `any[]` from a function that does not promise `any`, `unknown` or `void`, or a list of `any` or `unknown`.
 
 The `any` leaks past the type boundary and disables every downstream check on the returned value.
 
-Type-aware via the Checker. The rule walks each `return` to its enclosing function-like declaration, asks the Checker for that function's signature, and compares the declared return type against the expression type.
+Type-aware via the Checker. The rule judges each `return` and each arrow function without a block. The promised type is the annotated return type, or that of the function type its place expects. A function with neither would infer the `any`, so it is reported. A nested `any` counts, such as a `Set<any>` for a `Set<string>`, and an async function is judged by what its Promise holds.
 
 `unknown`-typed expressions pass through because they cannot be used without further narrowing.
 
