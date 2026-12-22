@@ -5,7 +5,7 @@ import {
 } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { Worker } from "node:worker_threads";
+import { Worker, type WorkerOptions } from "node:worker_threads";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
@@ -14,6 +14,9 @@ import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProce
 /**
  * Refresh the record of one synchronous task independently of the blocked
  * parent thread, from a worker or, where Node denies workers, from a child.
+ *
+ * The worker inherits no preload and no environment of the program: the build
+ * waits for it, and a preload would run once more for every build.
  *
  * Initialization is acknowledged before success. Later inaccessible record
  * writes can still stop freshness, so collection retains its conservative grace
@@ -47,15 +50,14 @@ export function startGoBuildCacheHeartbeat(
   file: string,
   interval: number = 5_000,
   system: {
-    worker: (script: string, workerData: object) => Worker;
+    worker: (script: string, options: WorkerOptions) => Worker;
     child: (
       command: string,
       args: readonly string[],
       options: SpawnOptions,
     ) => ChildProcess;
   } = {
-    worker: (script, workerData) =>
-      new Worker(script, { eval: true, workerData }),
+    worker: (script, options) => new Worker(script, options),
     child: spawn,
   },
 ): { stop: () => void } | undefined {
@@ -66,7 +68,12 @@ export function startGoBuildCacheHeartbeat(
     Atomics.notify(state, 0);
   };
   try {
-    const worker = system.worker(WORKER, { control, file, interval });
+    const worker = system.worker(WORKER, {
+      eval: true,
+      execArgv: [],
+      env: {},
+      workerData: { control, file, interval },
+    });
     const owned = OwnedSynchronousProcess.track(
       new Promise<void>((resolve) => worker.once("exit", () => resolve())),
     );

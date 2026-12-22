@@ -3,7 +3,7 @@ import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
-import { Worker } from "node:worker_threads";
+import { Worker, type WorkerOptions } from "node:worker_threads";
 
 import { OwnedSynchronousProcess } from "../../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
 import { startGoBuildCacheHeartbeat } from "../../../../../packages/ttsc/src/plugin/internal/source/startGoBuildCacheHeartbeat";
@@ -69,11 +69,14 @@ export async function test_go_build_cache_heartbeat_starts_and_ends_with_its_tas
   const threaded = create("worker.json");
   let real: Worker | undefined;
   const working = start(threaded, 5_000, {
-    worker: (script, workerData) =>
-      (real = new Worker(script, {
-        eval: true,
-        workerData: { ...workerData, interval: 5 },
-      })),
+    worker: (script, options) => {
+      // A preload of the program must not run again for every build.
+      assert.deepEqual([options.execArgv, options.env], [[], {}]);
+      return (real = new Worker(script, {
+        ...options,
+        workerData: { ...options.workerData, interval: 5 },
+      }));
+    },
     child: () => assert.fail("a working worker needs no child"),
   });
   assert.ok(working.heartbeat !== undefined);
@@ -140,8 +143,8 @@ export async function test_go_build_cache_heartbeat_starts_and_ends_with_its_tas
     ["denied worker", denied],
     [
       "silent worker",
-      (_script: string, data: object) => {
-        control = new Int32Array((data as { control: SharedArrayBuffer }).control);
+      (_script: string, { workerData }: WorkerOptions) => {
+        control = new Int32Array(workerData.control);
         return thread as unknown as Worker;
       },
     ],
