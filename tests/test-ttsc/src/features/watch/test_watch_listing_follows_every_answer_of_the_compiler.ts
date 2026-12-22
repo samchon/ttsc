@@ -140,6 +140,14 @@ export async function test_watch_listing_follows_every_answer_of_the_compiler():
       "errors beside the list",
       { status: 1, stdout: `${error}\n${list}${counted}` },
     ],
+    // An error of a file on another Windows drive starts with its whole path.
+    [
+      "an error that starts with an absolute path",
+      {
+        status: 2,
+        stdout: `${b}(1,2): error TS1005: ';' expected.\n${list}${counted}`,
+      },
+    ],
     ["a path to normalize", { stdout: `${root}/x/../a.ts\n${b}\n` }],
   ] as const)
     assert.deepEqual(read(answer), [a, b], name);

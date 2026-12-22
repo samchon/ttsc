@@ -76,9 +76,10 @@ export function runCompilerListing(
   // its Program membership—especially while the compiler is reporting an
   // overwrite diagnostic. Product inference is used only to classify future
   // filesystem events, never to subtract from the compiler's answer.
-  const files = lines
-    .filter((line) => path.isAbsolute(line))
-    .map((line) => path.resolve(line));
+  //
+  // An error in a file on another Windows drive also starts with an absolute
+  // path. The shared reader leaves it out, so the count below stays equal.
+  const { files } = CompilerProgramFiles.split(stdout);
   if (result.status !== 0 && files.length === 0) {
     throw new Error(
       `ttsc: failed to list compiler inputs:\n${outputText(result.stderr) || stdout}`,
