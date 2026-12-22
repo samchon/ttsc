@@ -302,22 +302,27 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
       }
       return count
     }
+    const text = "export const other: number = 2;\n"
     for _, c := range []struct {
       options string
+      // text is what the source holds when its outputs are refused.
+      text    string
       refused []string
       // reported are the outputs the answer names, in its order. They are stated
       // where tsc cannot be asked: its incremental emit ends the process when it
       // writes a declaration after another output of the same source was refused.
       reported []string
     }{
-      {`"strict":true`, []string{script, declaration}, nil},
-      {`"strict":true,"declaration":false`, []string{script}, nil},
-      {`"strict":true,"noEmitOnError":true`, []string{script}, nil},
-      {`"strict":true,"composite":true`, []string{declaration}, nil},
-      {`"strict":true,"incremental":true`, []string{script}, []string{script}},
-      {`"strict":true,"composite":true`, []string{script, declaration}, []string{declaration, script}},
+      {`"strict":true`, text, []string{script, declaration}, nil},
+      {`"strict":true,"declaration":false`, text, []string{script}, nil},
+      {`"strict":true,"noEmitOnError":true`, text, []string{script}, nil},
+      {`"strict":true,"composite":true`, text, []string{declaration}, nil},
+      // No declaration follows the script, since it has an error of its own.
+      {`"strict":true,"incremental":true`, residentSources["src/other.ts"][3], []string{script}, nil},
+      {`"strict":true,"incremental":true`, text, []string{script}, []string{script}},
+      {`"strict":true,"composite":true`, text, []string{script, declaration}, []string{declaration, script}},
       // A refused map is reported by the name of the output it belongs to.
-      {`"strict":true,"incremental":true,"sourceMap":true,"declarationMap":true`, []string{script + ".map", declaration + ".map"}, []string{declaration, script}},
+      {`"strict":true,"incremental":true,"sourceMap":true,"declarationMap":true`, text, []string{script + ".map", declaration + ".map"}, []string{declaration, script}},
     } {
       options := fmt.Sprintf("%s without %v", c.options, c.refused)
       for _, next := range []struct {
@@ -339,7 +344,7 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
         project := open(t, nil, c.options)
         project.compile("first", ResidentChange{})
         project.disk.refused = c.refused
-        project.disk.write(source, "export const other: number = 2;\n")
+        project.disk.write(source, c.text)
         change := ResidentChange{Complete: true, Paths: []string{source}}
         if c.reported == nil {
           if refused := project.compile("refused", change); !strings.Contains(refused.Output, "TS5033") {
@@ -377,13 +382,17 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
       }
     }
     // A host that emits its own Program, as a plugin's build does, takes the
-    // same way.
-    project := open(t, nil, `"strict":true,"incremental":true`)
+    // same way. Its config has an error, which build information states only
+    // where it records no report of an emit.
+    project := open(t, nil, `"strict":true,"incremental":true,"noSuchOption":1`)
     project.compile("first", ResidentChange{})
     project.disk.refused = []string{script}
     result := EmitFreshWithBuildInfo(context.Background(), project.host.program, EmitOptions{}, nil)
     if len(result.Diagnostics) != 1 || result.Diagnostics[0].Code() != 5033 {
       t.Errorf("a fresh emit reports %v", result.Diagnostics)
+    }
+    if information := project.disk.files[project.buildInformation()].text; strings.Contains(information, `"errors":true`) || !strings.Contains(information, "emitDiagnosticsPerFile") {
+      t.Errorf("a fresh emit records %q", information)
     }
     var emitted []string
     for _, name := range result.EmittedFiles {
