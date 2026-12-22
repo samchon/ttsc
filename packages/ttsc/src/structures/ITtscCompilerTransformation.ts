@@ -456,6 +456,17 @@ export namespace ITtscCompilerTransformation {
     environmentInputs?: Record<string, string | null>;
 
     /**
+     * Whether a native plugin of this generation has not declared that it reads
+     * variables through `ctx.Env` alone (`capabilities.environmentInputs`).
+     *
+     * Such a plugin may read any variable without a trace in
+     * {@link environmentInputs}. A consumer that keeps the output beyond this
+     * process may reuse it only under an equal environment. Absent when every
+     * plugin declared its reads, or when the project has none.
+     */
+    environmentReadsUndeclared?: true;
+
+    /**
      * Host-input paths for which the producer could not complete observation,
      * keyed by absolute native path.
      *
@@ -600,6 +611,9 @@ export namespace ITtscCompilerTransformation {
      * {@link ISuccess.environmentInputs}.
      */
     environmentInputs?: Record<string, string | null>;
+
+    /** Undeclared reads, as in {@link ISuccess.environmentReadsUndeclared}. */
+    environmentReadsUndeclared?: true;
 
     /**
      * Unavailable host-input observations; same contract as

@@ -71,6 +71,7 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
   };
   const code = payload("export {};\n");
   const complete = {
+    environment: "publisher",
     externalInputHashes: { "/lib": "x" },
     externalInputRealpaths: { "/gone": null, "/lib": "/real" },
     format: 2,
@@ -97,6 +98,7 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
     "result.diagnostics.0.character": count,
     "result.diagnostics.0.file": text,
     "result.diagnostics.0.line": count,
+    environment: text,
     "result.environmentInputs": dictionary,
     "result.graph": dictionary,
     "result.hostInputProofFailures": [...dictionary, { "/lib": "moved" }],
@@ -122,6 +124,8 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
   };
   // Fields that forbid sharing whatever they hold.
   const forbidden: Record<string, readonly unknown[]> = {
+    // True where the environments differ, as this one's does.
+    "result.environmentReadsUndeclared": [false, null, "x", true],
     "result.observationsComplete": [false, true, null],
     "result.workspaceInputs": [[], null],
     "result.workspaceReplayRequired": [true, false],

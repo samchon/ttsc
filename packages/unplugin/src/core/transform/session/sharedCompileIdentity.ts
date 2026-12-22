@@ -3,7 +3,7 @@ import { unpluginState } from "ttsc/internal/unplugin-state";
 import { pluginBuildVersions } from "ttsc/plugin-source";
 
 import type { ResolvedTtscUnpluginOptions } from "../../options/ResolvedTtscUnpluginOptions";
-import { compilerEnvironmentIdentity } from "../tsconfig/compilerEnvironmentIdentity";
+import { compilerEnvironment } from "../tsconfig/compilerEnvironment";
 import { unpluginVersion } from "./unpluginVersion";
 
 /**
@@ -11,9 +11,9 @@ import { unpluginVersion } from "./unpluginVersion";
  * (samchon/ttsc#1390).
  *
  * The ordered JSON tuple groups sharing candidates by spelled config and source
- * root, serialized compiler-option/alias/plugin payloads, reported versions and
- * binary platform and effective compiler argument transport. Supported option
- * values must preserve their meaning through JSON; omitted or unsupported
+ * root, serialized compiler-option/alias/plugin payloads, reported versions,
+ * binary platform and the variables that select a compile, the compiler
+ * arguments among them (`compilerEnvironment`). Supported option values must preserve their meaning through JSON; omitted or unsupported
  * JavaScript values are not independent key dimensions. This is a truncated
  * digest, not a complete filesystem or output equivalence proof. Claim
  * publication and adoption separately establish the recorded input/stability
@@ -49,7 +49,7 @@ import { unpluginVersion } from "./unpluginVersion";
 export function sharedCompileIdentity(props: {
   aliasPaths: Record<string, string[]>;
   compilerOptions: Record<string, unknown>;
-  /** Effective compiler arguments and their original working directory. */
+  /** The environment the compile runs under, with its effective arguments. */
   compilerEnvironment?: NodeJS.ProcessEnv;
   plugins?: ResolvedTtscUnpluginOptions["plugins"];
   projectRoot: string;
@@ -62,7 +62,7 @@ export function sharedCompileIdentity(props: {
         props.tsconfig,
         props.projectRoot,
         props.compilerOptions,
-        compilerEnvironmentIdentity(props.compilerEnvironment),
+        compilerEnvironment.selection(props.compilerEnvironment ?? process.env),
         props.aliasPaths,
         props.plugins ?? null,
         pluginBuildVersions(props.projectRoot),

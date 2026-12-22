@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { compilerEnvironment } from "../tsconfig/compilerEnvironment";
 import { ProcessOwner } from "../utils/ProcessOwner";
 import { environmentInputMismatch } from "../validation/environmentInputMismatch";
 import { isEnvironmentInputs } from "../validation/isEnvironmentInputs";
@@ -165,8 +166,10 @@ const MARKING = new Map<string, Promise<void>>();
  * Neither key names the environment variables the plugins read: only the
  * compile discovers them. A publication is therefore adoptable only while each
  * variable its envelope recorded has the recorded value, or stays unset, in the
- * adopter's `environment`. An ineligible publication is treated like a rejected
- * one: the worker takes the lock and its compile replaces it.
+ * adopter's `environment`. Where a plugin has not declared that it reports its
+ * reads, the whole environment must be equal (samchon/ttsc#2746). An ineligible
+ * publication is treated like a rejected one: the worker takes the lock and its
+ * compile replaces it.
  *
  * Its place in the adapter's invalidation model, and the units beside it, are
  * mapped in the maintainer page
@@ -302,12 +305,7 @@ export async function claimSharedCompile(
         if (
           published !== undefined &&
           published.fingerprint !== options.rejectedPublication &&
-          environmentInputMismatch(
-            published.value.result.type === "exception"
-              ? undefined
-              : published.value.result.environmentInputs,
-            options.environment,
-          ) === undefined
+          environmentHolds(published.value, options.environment)
         ) {
           await markUsed(store, publication);
           return {
@@ -327,12 +325,7 @@ export async function claimSharedCompile(
           if (
             published !== undefined &&
             published.fingerprint !== options.rejectedPublication &&
-            environmentInputMismatch(
-              published.value.result.type === "exception"
-                ? undefined
-                : published.value.result.environmentInputs,
-              options.environment,
-            ) === undefined
+            environmentHolds(published.value, options.environment)
           ) {
             claim.release();
             await markUsed(store, publication);
@@ -358,6 +351,22 @@ export async function claimSharedCompile(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether the plugins of a publication would read the same variables under the
+ * adopter's environment: those they reported, or all where one reports none.
+ */
+function environmentHolds(
+  { environment, result }: TtscSharedCompilePublication,
+  current: NodeJS.ProcessEnv,
+): boolean {
+  if (result.type === "exception") return false;
+  return (
+    environmentInputMismatch(result.environmentInputs, current) === undefined &&
+    (result.environmentReadsUndeclared !== true ||
+      environment === compilerEnvironment.whole(current))
+  );
 }
 
 /**
@@ -873,6 +882,8 @@ async function readPublication(
       !isPublicationResult(value.result) ||
       (value.programGeneration !== undefined &&
         typeof value.programGeneration !== "string") ||
+      (value.environment !== undefined &&
+        typeof value.environment !== "string") ||
       !isPublicationRecord(value.externalInputHashes) ||
       !Object.values(value.externalInputHashes).every(
         (hash) => typeof hash === "string",
@@ -936,7 +947,9 @@ function isPublicationResult(value: unknown): boolean {
     (value.type !== "success" && value.type !== "failure") ||
     !isPublicationRecord(value.typescript) ||
     (value.environmentInputs !== undefined &&
-      !isEnvironmentInputs(value.environmentInputs))
+      !isEnvironmentInputs(value.environmentInputs)) ||
+    (value.environmentReadsUndeclared !== undefined &&
+      value.environmentReadsUndeclared !== true)
   )
     return false;
   // Neither an explicit incomplete observer nor failed per-input authority can

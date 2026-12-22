@@ -43,6 +43,7 @@ import { createProjectMutationTracker } from "../tracker/createProjectMutationTr
 import { settleMutationTrackers } from "../tracker/settleMutationTrackers";
 import { trackedInputScopes } from "../tracker/trackedInputScopes";
 import { captureCompilerArguments } from "../tsconfig/captureCompilerArguments";
+import { compilerEnvironment as environmentOfCompiler } from "../tsconfig/compilerEnvironment";
 import { compilerProjectSpelling } from "../tsconfig/compilerProjectSpelling";
 import { createTransformScratchDirectory } from "../tsconfig/createTransformScratchDirectory";
 import { createTransformTsconfig } from "../tsconfig/createTransformTsconfig";
@@ -394,9 +395,12 @@ export async function captureTransformGeneration(props: {
     // state instead of compiling the whole project again (samchon/ttsc#1390).
     // Only a complete snapshot names a state. The adopted envelope is then
     // proven below like one compiled here, against this worker's own
-    // filesystem and inside the window its tracker already watches.
+    // filesystem and inside the window its tracker already watches. No state
+    // names the files of a compiler the user builds (samchon/ttsc#2746).
     const state =
-      props.session !== undefined && before.complete
+      props.session !== undefined &&
+      before.complete &&
+      !environmentOfCompiler.declaresCompiler(compilerEnvironment)
         ? sharedCompileState({
             directories: before.projectDirectories,
             hashes: before.hashes,
@@ -1112,6 +1116,9 @@ export async function captureTransformGeneration(props: {
         // module text its spill file no longer holds ends the publication.
         const publishing = publisher.publish({
           ...nativeBase,
+          ...(result.environmentReadsUndeclared === true
+            ? { environment: environmentOfCompiler.whole(compilerEnvironment) }
+            : {}),
           externalInputHashes: externalInputSnapshot.hashes,
           externalInputRealpaths: externalInputSnapshot.realpaths,
           result: { ...result },

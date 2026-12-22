@@ -114,6 +114,8 @@ Successful and compiler-failure transformations may also carry `hostInputs`: the
 
 `environmentInputs` maps each environment variable a linked native plugin read through `PluginContext.Env` to the value it read, or `null` when it was unset. The field is absent when no plugin read one. Treat it like `hostInputs`: the output is reusable only while every recorded variable has its recorded value in the environment the compiler would run under.
 
+`environmentReadsUndeclared` is `true` when a native plugin of the project does not declare `capabilities.environmentInputs`. Such a plugin may read variables that `environmentInputs` does not list. Output kept beyond the process is then reusable only under an equal environment.
+
 `observationsComplete: false` means the producer could not establish complete input observation. `hostInputProofFailures` may identify paths whose proof was unavailable with the reason `"observation-unavailable"`. These fields preserve known hashes and physical paths; the markers alone grant no reuse authority and cannot excuse a changed input.
 
 `@ttsc/unplugin` can deliver a coherent locally compiled success when its only missing proof is explicitly unavailable host observation. Delivery requires an explicitly nonwatching pass, validated known input proofs, a stable build and a host that can withdraw each module from its cache.

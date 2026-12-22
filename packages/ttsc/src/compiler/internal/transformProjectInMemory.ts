@@ -110,6 +110,9 @@ export function transformProjectInMemory(
   /** Environment variables the native plugins read, with the value or null. */
   environmentInputs?: Record<string, string | null>;
 
+  /** A native plugin that may read variables it does not report took part. */
+  environmentReadsUndeclared?: true;
+
   /** Compiler reference graph with its independently recorded input proof. */
   graph?: ITtscCompilerTransformation.IReferenceGraph;
 
@@ -207,6 +210,11 @@ function transformWithSnapshot(
     return {
       ...transformed,
       ...discoveryManifestProjections(loaded, transformed, nativeHostInputs),
+      ...(loaded.nativePlugins.every(
+        (plugin) => plugin.capabilities?.environmentInputs === true,
+      )
+        ? {}
+        : { environmentReadsUndeclared: true as const }),
       ...(Object.keys(loaded.pluginSources).length === 0
         ? {}
         : { pluginSources: loaded.pluginSources }),

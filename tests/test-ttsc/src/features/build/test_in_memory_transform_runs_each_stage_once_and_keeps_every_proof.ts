@@ -389,6 +389,19 @@ export function test_in_memory_transform_runs_each_stage_once_and_keeps_every_pr
     false,
   );
 
+  // One plugin that does not declare its reads may have read any variable.
+  const declares = (host: ITtscLoadedNativePlugin): ITtscLoadedNativePlugin => ({
+    ...host,
+    capabilities: { environmentInputs: true },
+  });
+  for (const [plugins, undeclared] of [
+    [[], undefined],
+    [[declares(lint), declares(compile)], undefined],
+    [[declares(lint), compile], true],
+    [[lint, declares(compile)], true],
+  ] as [ITtscLoadedNativePlugin[], true | undefined][])
+    assert.equal(transform(plugins).environmentReadsUndeclared, undeclared);
+
   // What the load read alone keeps its members' digest, until a host names it.
   const manifest = at("package.json");
   const load = {

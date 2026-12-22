@@ -35,6 +35,7 @@ interface ProjectTransformation {
   dependenciesComplete?: string[];
   discoveryManifestProjections?: Record<string, string>;
   environmentInputs?: Record<string, string | null>;
+  environmentReadsUndeclared?: true;
   graph?: ITtscCompilerTransformation.IReferenceGraph;
   hostInputHashes?: Record<string, string | null>;
   hostInputProofFailures?: Record<string, "observation-unavailable">;
@@ -243,6 +244,7 @@ export function toCompilerTransformation(
     dependenciesComplete,
     discoveryManifestProjections,
     environmentInputs,
+    environmentReadsUndeclared,
     graph,
     hostInputHashes,
     hostInputProofFailures,
@@ -285,6 +287,9 @@ export function toCompilerTransformation(
       ? {}
       : { discoveryManifestProjections }),
     ...(environmentInputs === undefined ? {} : { environmentInputs }),
+    ...(environmentReadsUndeclared === undefined
+      ? {}
+      : { environmentReadsUndeclared }),
     ...(graph === undefined ? {} : { graph }),
     ...(hostInputHashes === undefined ? {} : { hostInputHashes }),
     ...(hostInputProofFailures === undefined ? {} : { hostInputProofFailures }),
