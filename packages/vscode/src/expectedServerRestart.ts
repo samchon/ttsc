@@ -85,6 +85,14 @@ export type ExpectedServerRestartHandler = {
    *   The flag it sets is owned by the handler closure and holds no handle.
    */
   expectRestart(): void;
+
+  /**
+   * Lifetime of the client, which its owner advances. Only a running client
+   * follows the fallback crash policy and raises editor messages. Before the
+   * first start succeeded and after the client was given up, the owner reports
+   * failures.
+   */
+  phase: "starting" | "running" | "retired";
 };
 
 /**
@@ -93,7 +101,9 @@ export type ExpectedServerRestartHandler = {
  *
  * Errors always delegate to fallback. One marked close returns the supplied
  * restart result and clears the flag; later unmarked closes preserve the
- * fallback crash policy.
+ * fallback crash policy. A close before the first start succeeded returns `end`,
+ * because a server that cannot start would fail the same way on every restart.
+ * A retired client always ends.
  *
  * @evidence contracts/common.md#principled-implementation
  *   A closure implements the supported ErrorHandler extension rather than
@@ -102,8 +112,9 @@ export type ExpectedServerRestartHandler = {
  *   transitions from genuine crashes.
  *
  * @evidence contracts/common.md#clear-and-simple-design
- *   One closure owns the boolean and returns the handler and marker together.
- *   Unmarked closes and all errors delegate to the supplied fallback.
+ *   One closure owns the flag and returns the handler, marker and phase
+ *   together. Unmarked closes of a running client and all errors delegate to
+ *   the supplied fallback.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   The explicit server notification is the supported reason for bypassing
@@ -128,29 +139,34 @@ export type ExpectedServerRestartHandler = {
  *   shareable.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   The closure owns one boolean per language client and is reclaimed with
+ *   The closure owns one flag and one phase per language client and is reclaimed with
  *   that client's error handler; it holds no handle, timer or task.
  */
-
 export function createExpectedServerRestartHandler(
   fallback: ErrorHandler,
   restart: CloseHandlerResult,
+  end: CloseHandlerResult,
 ): ExpectedServerRestartHandler {
   let expected = false;
-  return {
+  const controller: ExpectedServerRestartHandler = {
     errorHandler: {
       error: (...args: Parameters<ErrorHandler["error"]>) =>
         fallback.error(...args),
       closed: () => {
-        if (!expected) {
-          return fallback.closed();
+        if (controller.phase === "retired") {
+          return end;
         }
-        expected = false;
-        return restart;
+        if (expected) {
+          expected = false;
+          return restart;
+        }
+        return controller.phase === "running" ? fallback.closed() : end;
       },
     },
     expectRestart: () => {
       expected = true;
     },
+    phase: "starting",
   };
+  return controller;
 }

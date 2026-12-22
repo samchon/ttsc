@@ -123,6 +123,8 @@ No diagnostics? Work through these in order:
 4. Open **View → Output → ttsc** and read the server log.
 5. For full LSP tracing, set `ttsc.trace.server` to `"verbose"`, then run **Developer: Set Log Level...**, select **ttsc (trace)**, and choose **Trace**. Tracing starts immediately; do not reload the window.
 
+A project whose server cannot start is reported once and stays stopped, while other projects keep working. Repair the cause and run `ttsc: Restart language server`, which also replaces a server that is stuck while starting.
+
 If diagnostics work but lint completion does not, press Ctrl+Space after `@` inside a JSDoc block. After changing the lint config or project-indexed inputs, save the file: the completion corpus is rediscovered in the background on save. `ttsc: Restart language server` is still needed for a completion trigger character the session never advertised, which the **ttsc** output channel names when it appears.
 
 ## Sponsors

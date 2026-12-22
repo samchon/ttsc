@@ -57,6 +57,8 @@ Work through these in order:
 4. Open **View → Output**, pick **ttsc** from the dropdown, and read the server log.
 5. For full LSP tracing, set `ttsc.trace.server` to `"verbose"`, then run **Developer: Set Log Level...**, select **ttsc (trace)**, and choose **Trace**. Tracing starts immediately; do not reload the window.
 
+Each project has its own server, and they start side by side. When one cannot start, the extension says so once and leaves it stopped, while the other projects keep working. Repair the cause and run `ttsc: Restart language server`. The command also replaces a server that is stuck while starting.
+
 The full extension reference, including the uninstall command, is in the [`@ttsc/vscode` README](https://github.com/samchon/ttsc/tree/master/packages/vscode). See [Lint in VS Code](/docs/lint/editor) for completion, diagnostics, suggestions, fixes, and formatting in one workflow.
 
 For editors that start `ttscserver` themselves, the native host interprets arguments before the launcher prepares project plugins. Both `--cwd <dir>` and `-cwd=<dir>` work; the last assignment selects the project, config or TypeScript-Go binary. Parsing stops at `--` or the first positional argument. Use a matching native `ttscserver` with the JavaScript launcher when overriding `TTSCSERVER_BINARY`.

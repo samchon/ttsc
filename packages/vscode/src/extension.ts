@@ -18,8 +18,12 @@ import {
   LanguageClient,
   LanguageClientOptions,
   ServerOptions,
+  State,
 } from "vscode-languageclient/node";
 
+import type { ClientEntry } from "./ClientEntry";
+import { ClientRegistry } from "./ClientRegistry";
+import type { ManagedClient } from "./ManagedClient";
 import type { ResolutionCandidate } from "./ResolutionCandidate";
 import {
   type NormalizedTextEdit,
@@ -32,7 +36,6 @@ import {
   type ExpectedServerRestartHandler,
   createExpectedServerRestartHandler,
 } from "./expectedServerRestart";
-import { findClientEntryByRoot } from "./findClientEntryByRoot";
 import { resolveWithDirectoryMemo } from "./resolveWithDirectoryMemo";
 import {
   createDocumentSelectorPattern,
@@ -60,21 +63,16 @@ type ServerLaunchSpec = {
   workspaceFolder: WorkspaceFolder;
 };
 
-type ClientEntry = {
-  client: TtscLanguageClient;
-  id: string;
-  ready: Promise<void>;
-  root: string;
-  watcher: FileSystemWatcher;
-};
-
 const METHOD_PLUGIN_SELECTION_CHANGED = "ttsc/pluginSelectionChanged";
 const expectedRestartHandlers = new WeakMap<
   TtscLanguageClient,
   ExpectedServerRestartHandler
 >();
 
-class TtscLanguageClient extends LanguageClient {
+/** Two seconds until the client library ends the process, and a reserve. */
+const STOP_TIMEOUT = 5_000;
+
+class TtscLanguageClient extends LanguageClient implements ManagedClient {
   public override createDefaultErrorHandler(
     maxRestartCount?: number,
   ): ErrorHandler {
@@ -85,20 +83,62 @@ class TtscLanguageClient extends LanguageClient {
         handled: true,
         message: "ttsc plugin selection changed; restarting language server.",
       },
+      {
+        action: CloseAction.DoNotRestart,
+        handled: true,
+        message: "ttsc language server ended.",
+      },
     );
+    // The base constructor calls this method before any field of this class
+    // exists, so the controller cannot be stored in one.
     expectedRestartHandlers.set(this, controller);
     return controller.errorHandler;
+  }
+
+  /**
+   * Log an error, and show it only while the client is running. The registry
+   * reports a failed start once, where the library would raise three messages.
+   */
+  public override error(
+    message: string,
+    data?: unknown,
+    showNotification?: boolean | "force",
+  ): void {
+    super.error(
+      message,
+      data,
+      expectedRestartHandlers.get(this)?.phase === "running"
+        ? showNotification
+        : false,
+    );
   }
 
   public expectPluginSelectionRestart(): void {
     expectedRestartHandlers.get(this)?.expectRestart();
   }
+
+  public async launch(): Promise<void> {
+    // When the connection closes early, the library forgets the start it is
+    // running and that call resolves as if the server were ready. A second call
+    // returns the start in progress itself, which does reject.
+    this.start().catch(() => undefined);
+    await this.start();
+    const controller = expectedRestartHandlers.get(this);
+    if (controller?.phase === "starting") controller.phase = "running";
+  }
+
+  public retire(): void {
+    const controller = expectedRestartHandlers.get(this);
+    if (controller) controller.phase = "retired";
+  }
+
+  public get starting(): Promise<void> | undefined {
+    return this.state === State.Starting ? this.start() : undefined;
+  }
 }
 
-const clients = new Map<string, ClientEntry>();
-let reconcileQueue: Promise<void> = Promise.resolve();
+let registry: ClientRegistry<TtscLanguageClient> | undefined;
 let sharedTraceChannel: LogOutputChannel | undefined;
-let deactivating = false;
 const warnedRelativeServerPaths = new Set<string>();
 
 /**
@@ -308,6 +348,8 @@ function buildClientOptions(
         return result;
       },
     },
+    // Ends the process without a message; the registry reports the failure.
+    initializationFailedHandler: () => false,
     outputChannelName: "ttsc",
     traceOutputChannel: traceChannel,
     workspaceFolder: spec.workspaceFolder,
@@ -339,6 +381,10 @@ async function executeServerCommand(
   }
   try {
     await entry.ready;
+  } catch {
+    return; // The registry has reported the failed start.
+  }
+  try {
     const result = await entry.client.sendRequest("workspace/executeCommand", {
       command,
       arguments: [target.toString()],
@@ -473,41 +519,37 @@ function resolveCommandTarget(uriArg?: string | Uri): Uri | undefined {
   return window.activeTextEditor?.document.uri;
 }
 
-function clientEntryForUri(uri: Uri): ClientEntry | undefined {
+function clientEntryForUri(
+  uri: Uri,
+): ClientEntry<TtscLanguageClient> | undefined {
   if (uri.scheme !== "file") return undefined;
   const root = selectDeepestRootForPath(uri.fsPath, clientRoots());
-  return root ? findClientEntry(root) : undefined;
-}
-
-/**
- * Find the client entry for a root taken from clientRoots(). The stored root
- * spelling is matched first because its identity key is observed from the
- * filesystem and can change after the entry was created, for example when the
- * directory behind a link is removed.
- */
-function findClientEntry(root: string): ClientEntry | undefined {
-  return findClientEntryByRoot(clients.values(), clients, root, (value) =>
-    rootKey(value),
-  );
+  return root ? registry?.find(root) : undefined;
 }
 
 async function ensureClientForUri(
   uri: Uri,
   traceChannel: LogOutputChannel,
 ): Promise<void> {
-  await enqueueClientReconciliation(async () => {
+  await registry?.enqueue(async () => {
     const spec = resolveServerLaunchSpecForUri(uri);
-    if (!spec || clients.has(spec.id)) return;
+    if (!spec || registry?.find(spec.cwd)) return;
     await stopClientRoots(rootsToStopForTarget(clientRoots(), spec.cwd));
-    await startClient(spec, traceChannel);
+    startClient(spec, traceChannel, true);
   });
 }
 
+/**
+ * Open the clients that the documents need and stop the others. `retry` also
+ * starts servers that failed before, after an action of the user that can have
+ * repaired them.
+ */
 async function reconcileClientsForDocuments(
   documents: readonly { languageId: string; uri: Uri }[],
   traceChannel: LogOutputChannel,
   fallbackSpecs: readonly ServerLaunchSpec[] = [],
   preferredUri?: Uri,
+  retry: boolean = false,
 ): Promise<void> {
   const active =
     preferredUri && preferredUri.scheme === "file"
@@ -555,27 +597,33 @@ async function reconcileClientsForDocuments(
   );
   for (const root of plannedRoots) {
     const spec = specs.get(rootKey(root, process.platform, identities));
-    if (spec && !clients.has(spec.id)) {
-      await startClient(spec, traceChannel);
+    if (spec) {
+      startClient(spec, traceChannel, retry);
     }
   }
 }
 
-async function enqueueClientReconciliation(
-  task: () => Promise<void>,
-): Promise<void> {
-  const guarded = async () => {
-    if (deactivating) {
-      return;
-    }
-    await task();
-  };
-  const run = reconcileQueue.then(guarded, guarded);
-  const handled = run.catch((error) => {
-    window.showErrorMessage(`ttsc: language server planning failed — ${error}`);
+/**
+ * Stop every client and start the ones that the open files need, then return
+ * the entries that this restart opened.
+ */
+async function restartClients(
+  traceChannel: LogOutputChannel,
+): Promise<ClientEntry<TtscLanguageClient>[]> {
+  let opened: ClientEntry<TtscLanguageClient>[] = [];
+  await registry?.enqueue(async () => {
+    const active = window.activeTextEditor?.document;
+    await stopClientRoots(clientRoots());
+    await reconcileClientsForDocuments(
+      workspace.textDocuments,
+      traceChannel,
+      resolveServerLaunchSpecs(),
+      active && isSupportedDocument(active) ? active.uri : undefined,
+      true,
+    );
+    opened = registry?.list() ?? [];
   });
-  reconcileQueue = handled;
-  await handled;
+  return opened;
 }
 
 function documentsOutsideRoots(
@@ -601,33 +649,16 @@ function documentsOutsideRoots(
 }
 
 function clientRoots(): string[] {
-  return [...clients.values()].map((entry) => entry.root);
+  return registry?.list().map((entry) => entry.root) ?? [];
 }
 
 async function stopClientRoots(roots: readonly string[]): Promise<void> {
-  const results = await Promise.allSettled(
-    roots.map((root) => stopClientRoot(root)),
+  await registry?.stop(
+    roots.flatMap((root) => {
+      const entry = registry?.find(root);
+      return entry ? [entry] : [];
+    }),
   );
-  for (const result of results) {
-    if (result.status === "rejected") {
-      sharedTraceChannel?.appendLine(
-        `ttsc: failed to stop language server: ${result.reason}`,
-      );
-    }
-  }
-}
-
-async function stopClientRoot(root: string): Promise<void> {
-  const entry = findClientEntry(root);
-  if (!entry) {
-    return;
-  }
-  clients.delete(entry.id);
-  try {
-    await entry.client.stop();
-  } finally {
-    entry.watcher.dispose();
-  }
 }
 
 const SUPPORTED_LANGUAGE_IDS = new Set([
@@ -647,60 +678,48 @@ function isSupportedDocument(document: {
   );
 }
 
-async function startClient(
+function startClient(
   spec: ServerLaunchSpec,
   traceChannel: LogOutputChannel,
-): Promise<void> {
-  const watcher = workspace.createFileSystemWatcher(
-    new RelativePattern(spec.cwd, "**/{tsconfig,jsconfig}*.json"),
-  );
-  try {
-    const client = new TtscLanguageClient(
-      "ttsc",
-      spec.name,
-      createServerOptions(spec.launcher, spec.candidate),
-      buildClientOptions(traceChannel, spec, watcher),
-    );
-    client.onNotification(METHOD_PLUGIN_SELECTION_CHANGED, () => {
-      client.expectPluginSelectionRestart();
-    });
-    const ready = client.start().catch((error) => {
-      if (clients.get(spec.id)?.client === client) {
-        clients.delete(spec.id);
-      }
-      watcher.dispose();
-      window.showErrorMessage(
-        `ttsc: failed to start language server for ${spec.cwd} — ${error}`,
+  retry: boolean,
+): void {
+  registry?.open({
+    id: spec.id,
+    launcher: spec.launcher,
+    root: spec.cwd,
+    retry,
+    create: () => {
+      const watcher = workspace.createFileSystemWatcher(
+        new RelativePattern(spec.cwd, "**/{tsconfig,jsconfig}*.json"),
       );
-      throw error;
-    });
-    clients.set(spec.id, {
-      client,
-      id: spec.id,
-      ready,
-      root: spec.cwd,
-      watcher,
-    });
-    try {
-      await ready;
-    } catch (error) {
-      // Error already surfaced above. Reconciliation keeps going so one broken
-      // workspace folder does not prevent other clients from starting.
-    }
-  } catch (error) {
-    watcher.dispose();
-    throw error;
-  }
+      try {
+        const client = new TtscLanguageClient(
+          "ttsc",
+          spec.name,
+          createServerOptions(spec.launcher, spec.candidate),
+          buildClientOptions(traceChannel, spec, watcher),
+        );
+        client.onNotification(METHOD_PLUGIN_SELECTION_CHANGED, () => {
+          client.expectPluginSelectionRestart();
+        });
+        return { client, release: () => watcher.dispose() };
+      } catch (error) {
+        watcher.dispose();
+        throw error;
+      }
+    },
+  });
 }
 
 /**
  * Register extension commands and workspace events, then reconcile
  * project-owned language clients.
  *
- * One serialized queue prevents overlapping root plans. Active documents select
- * their own project; startup failures are shown and remove the failed entry
- * while other roots continue. Client entries own config watchers; subscriptions
- * own command and event handlers and the trace channel.
+ * One serialized queue prevents overlapping root plans. It does not wait for
+ * servers to become ready, so one stuck start blocks neither the other roots
+ * nor the restart command. Active documents select their own project; a startup
+ * failure is shown once and waits for the user. Client entries own config
+ * watchers; subscriptions own command and event handlers and the trace channel.
  *
  * @evidence contracts/common.md#principled-implementation
  *   VS Code commands/events, RelativePattern, WorkspaceEdit and the
@@ -722,7 +741,7 @@ async function startClient(
  *   resolution occurs only when a client starts, not once per document.
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   The client map and each entry's ready promise share existing and in-flight
+ *   The registry and each entry's ready promise share existing and in-flight
  *   clients by physical root identity. Within one reconciliation, documents in
  *   the same directory share one discovery result, and the active launch spec
  *   serves both the candidate set and the preferred-root decision. Server
@@ -755,7 +774,21 @@ async function startClient(
  *   member comments remain beside their fields.
  */
 export async function activate(context: ExtensionContext): Promise<void> {
-  deactivating = false;
+  registry = new ClientRegistry({
+    onStartFailure: (root, error) =>
+      void window.showErrorMessage(
+        `ttsc: the language server for ${root} did not start: ${error}. See the ttsc output, then run "ttsc: Restart language server".`,
+      ),
+    onStopFailure: (root, error) =>
+      sharedTraceChannel?.appendLine(
+        `ttsc: failed to stop the language server for ${root}: ${error}`,
+      ),
+    onTaskFailure: (error) =>
+      void window.showErrorMessage(
+        `ttsc: language server planning failed: ${error}`,
+      ),
+    stopTimeout: STOP_TIMEOUT,
+  });
   warnedRelativeServerPaths.clear();
   const specs = resolveServerLaunchSpecs();
   if (specs.length === 0) {
@@ -778,29 +811,24 @@ export async function activate(context: ExtensionContext): Promise<void> {
       executeServerCommand("ttsc.format.document", uri),
     ),
     commands.registerCommand("ttsc.server.restart", async () => {
-      await enqueueClientReconciliation(async () => {
-        const active = window.activeTextEditor?.document;
-        const activeUri =
-          active && isSupportedDocument(active) ? active.uri : undefined;
-        await stopClientRoots(clientRoots());
-        await reconcileClientsForDocuments(
-          workspace.textDocuments,
-          traceChannel,
-          resolveServerLaunchSpecs(),
-          activeUri,
+      const opened = await restartClients(traceChannel);
+      if (opened.length === 0) {
+        window.showWarningMessage(
+          "ttsc: language server is not running for any open file.",
         );
-        if (clients.size === 0) {
-          window.showWarningMessage(
-            "ttsc: language server is not running for any open file.",
-          );
-        } else {
-          window.showInformationMessage("ttsc: language server restarted.");
-        }
-      });
+        return;
+      }
+      // Outside the queue: a server that never becomes ready leaves this
+      // command waiting, and the next restart can still replace it.
+      await Promise.allSettled(opened.map((entry) => entry.ready));
+      const current = registry?.list() ?? [];
+      if (opened.some((entry) => current.includes(entry))) {
+        window.showInformationMessage("ttsc: language server restarted.");
+      }
     }),
     workspace.onDidOpenTextDocument((document) => {
       if (!isSupportedDocument(document)) return;
-      void enqueueClientReconciliation(() =>
+      void registry?.enqueue(() =>
         reconcileClientsForDocuments(
           workspace.textDocuments,
           traceChannel,
@@ -811,13 +839,13 @@ export async function activate(context: ExtensionContext): Promise<void> {
     }),
     workspace.onDidCloseTextDocument((document) => {
       if (!isSupportedDocument(document)) return;
-      void enqueueClientReconciliation(() =>
+      void registry?.enqueue(() =>
         reconcileClientsForDocuments(workspace.textDocuments, traceChannel),
       );
     }),
     window.onDidChangeActiveTextEditor((editor) => {
       const document = editor?.document;
-      void enqueueClientReconciliation(() =>
+      void registry?.enqueue(() =>
         reconcileClientsForDocuments(
           workspace.textDocuments,
           traceChannel,
@@ -827,7 +855,7 @@ export async function activate(context: ExtensionContext): Promise<void> {
       );
     }),
     workspace.onDidChangeWorkspaceFolders((event) => {
-      void enqueueClientReconciliation(async () => {
+      void registry?.enqueue(async () => {
         const removedFolders = event.removed
           .filter((folder) => folder.uri.scheme === "file")
           .map((folder) => folder.uri.fsPath);
@@ -852,6 +880,8 @@ export async function activate(context: ExtensionContext): Promise<void> {
           documentsOutsideRoots(workspace.textDocuments, removedFolders),
           traceChannel,
           addedSpecs,
+          undefined,
+          true,
         );
       });
     }),
@@ -860,22 +890,11 @@ export async function activate(context: ExtensionContext): Promise<void> {
         return;
       }
       warnedRelativeServerPaths.clear();
-      void enqueueClientReconciliation(async () => {
-        const active = window.activeTextEditor?.document;
-        const activeUri =
-          active && isSupportedDocument(active) ? active.uri : undefined;
-        await stopClientRoots(clientRoots());
-        await reconcileClientsForDocuments(
-          workspace.textDocuments,
-          traceChannel,
-          resolveServerLaunchSpecs(),
-          activeUri,
-        );
-      });
+      void restartClients(traceChannel);
     }),
   );
 
-  await enqueueClientReconciliation(() =>
+  await registry.enqueue(() =>
     reconcileClientsForDocuments(workspace.textDocuments, traceChannel, specs),
   );
 }
@@ -884,10 +903,9 @@ export async function activate(context: ExtensionContext): Promise<void> {
  * Stop every retained language client and release its config watcher after
  * queued reconciliation, then clear the shared trace reference.
  *
- * The deactivating flag makes queued startup tasks no-ops. Promise.allSettled
- * attempts every stop and logs rejected stops, so one failure does not prevent
- * other client teardown. Each watcher is released even when its client stop
- * rejects.
+ * Closing the registry makes queued startup tasks no-ops. It attempts every
+ * stop and logs rejected stops, so one failure does not prevent other client
+ * teardown. Each watcher is released even when its client stop rejects.
  *
  * @evidence contracts/common.md#principled-implementation
  *   The supported LanguageClient.stop lifecycle and Promise queue own
@@ -897,12 +915,12 @@ export async function activate(context: ExtensionContext): Promise<void> {
  * @evidence contracts/common.md#clear-and-simple-design
  *   One teardown waits for reconciliation and collects all stop outcomes.
  *   The finalizer clears the trace reference even if teardown fails, while
- *   the deactivating flag prevents queued work from reopening clients.
+ *   the closed registry prevents queued work from reopening clients.
  *
  * @evidence contracts/performance.md#efficient-algorithms
  *   With r retained clients, teardown creates O(r) stop promises and inspects
- *   O(r) outcomes. Promise.allSettled lets independent stops proceed together
- *   and preserves each rejection for reporting.
+ *   O(r) outcomes. Independent stops proceed together and the registry reports
+ *   each rejection.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work
  *   Client stops are ownership-ending effects, not equivalent computations to
@@ -923,36 +941,17 @@ export async function activate(context: ExtensionContext): Promise<void> {
  *   settled-results policy.
  *
  * @evidence contracts/common.md#meaningful-documentation
- *   JSDoc explains the deactivation flag, queue ordering, all-client stop
+ *   JSDoc explains the closed registry, queue ordering, all-client stop
  *   attempts and rejected-stop logging so one failure does not skip teardown.
  *   Purpose, conditions and reasons use separate native paragraphs under the
  *   documentation skill; member comments remain beside their fields.
  */
 export async function deactivate(): Promise<void> {
-  deactivating = true;
-  const teardown = reconcileQueue
-    .then(async () => {
-      const stopping = [...clients.values()].map(async (entry) => {
-        try {
-          await entry.client.stop();
-        } finally {
-          entry.watcher.dispose();
-        }
-      });
-      clients.clear();
-      const results = await Promise.allSettled(stopping);
-      for (const result of results) {
-        if (result.status === "rejected") {
-          sharedTraceChannel?.appendLine(
-            `ttsc: failed to stop language server during deactivate: ${result.reason}`,
-          );
-        }
-      }
-    })
-    .finally(() => {
-      sharedTraceChannel = undefined;
-      warnedRelativeServerPaths.clear();
-    });
-  reconcileQueue = teardown.catch(() => {});
-  await teardown;
+  try {
+    await registry?.close();
+  } finally {
+    registry = undefined;
+    sharedTraceChannel = undefined;
+    warnedRelativeServerPaths.clear();
+  }
 }
