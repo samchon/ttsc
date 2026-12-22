@@ -317,6 +317,13 @@ func TestFormatPrettierConformance(t *testing.T) {
       src:  "import value from \"value\"\nimport required = require(\"required\")\nexport * from \"all\"\nexport = value\nlet count = 1\ntype Count = number\nclass Value {\n  field = 1;\n  get value(): number {\n    return this.field;\n  }\n  set value(next: number) {\n    this.field = next;\n  }\n}\ninterface Shape {\n  value: string;\n  method(): void;\n  [key: string]: string;\n  (): void;\n  new (): Shape;\n}\nJSON.stringify(count)\nfunction loop() {\n  do {} while (false)\n  for (;;) {\n    break\n  }\n  for (;;) {\n    continue\n  }\n  return 1\n  throw 1\n}\ndebugger\n",
       want: "import value from \"value\";\nimport required = require(\"required\");\nexport * from \"all\";\nexport = value;\nlet count = 1;\ntype Count = number;\nclass Value {\n  field = 1;\n  get value(): number {\n    return this.field;\n  }\n  set value(next: number) {\n    this.field = next;\n  }\n}\ninterface Shape {\n  value: string;\n  method(): void;\n  [key: string]: string;\n  (): void;\n  new (): Shape;\n}\nJSON.stringify(count);\nfunction loop() {\n  do {} while (false);\n  for (;;) {\n    break;\n  }\n  for (;;) {\n    continue;\n  }\n  return 1;\n  throw 1;\n}\ndebugger;\n",
     },
+    // A module, a function, a method and a constructor end with a terminator
+    // only where they have no body.
+    {
+      rule: "format/semi", name: "declarations-without-a-body",
+      src:  "export as namespace Library\ndeclare module \"shorthand\"\ndeclare function call(): void\ndeclare class Ambient {\n  constructor(value: string)\n  method(): void\n}\n",
+      want: "export as namespace Library;\ndeclare module \"shorthand\";\ndeclare function call(): void;\ndeclare class Ambient {\n  constructor(value: string);\n  method(): void;\n}\n",
+    },
     // Every member spelling of a body written across lines: the seven
     // type-member kinds, a class index signature and an ambient accessor take
     // the terminator, while the inline object type, the braced class accessor
