@@ -40,13 +40,15 @@ func (inputs *schemaReads) ReadFile(name string) ([]byte, error) {
  *
  * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over temporary files with a supplied process. Every step compares its findings, the processes it asked, the schema files it read and the files it scanned.
  * @evidence contracts/testing.md#independent-expectations The files of a Prisma schema share one namespace, so a valid schema needs one process however it is divided. Each file is read once per Check, and scanned once per text. All counts and messages are literals.
- * @evidence contracts/testing.md#distinguishing-cases A claim on one file beside a reference on all of them is compared with a claim that turns out inactive, once beside an active reference and once with a reference of its own that is refused or holds a misplaced tag. A failed loader is asked once.
+ * @evidence contracts/testing.md#distinguishing-cases A claim on one file beside a reference on all of them is compared with a claim that turns out inactive, once beside an active reference and once with a reference of its own that is refused or holds a misplaced tag. A failed loader is asked once. A syntax error outside the claim is the only finding, a reference of an inactive claim starts nothing, and a finding follows a file that was renamed or that moved while it was parsed.
  * @evidence contracts/testing.md#execution-ownership TestPrismaSchemaIsComposedOncePerCheck is a Go unit entry in the native test process. The parser is a function, so no process starts.
  */
 func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
   const (
     sale   = "/// @evidence docs/a.md#a Stored here.\nmodel Sale {\n  id Int @id\n  seller Seller\n}\n"
     seller = "model Seller {\n  id Int @id\n}\n"
+    broken = "model Seller {\n"
+    lost   = "// @evidence docs/a.md#a Lost.\n"
     empty  = "enum Kind {\n  A\n}\n"
     run    = "/**\n * @evidence prisma:Sale Reads it.\n * @evidence prisma:Seller Reads it.\n */\nexport function run(): void {}\n"
 
@@ -55,6 +57,9 @@ func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
   )
   claim := func(file, reference string) string {
     return `{"type":"prisma","files":["prisma/` + file + `.prisma"],"symbol":"model",` + reference + `}`
+  }
+  misplaced := func(file string, line int) string {
+    return "Evidence tag at prisma/" + file + ".prisma:" + decimal(line) + " sits in a '//' line comment, which Prisma discards rather than attaching to the declaration below it. Write the citation on a '///' or '/* */' documentation comment directly above the model, column, or relation it grounds."
   }
   type step struct {
     name     string
@@ -67,7 +72,9 @@ func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
     claims []string
     files  map[string]string
     fails  bool
-    steps  []step
+    // moves is what seller.prisma holds once the parser runs.
+    moves string
+    steps []step
   }{
     {name: "a claim on a part of the referenced schema", claims: []string{claim("sale", document), reader}, steps: []step{
       {name: "first", work: [3]int{1, 2, 2}},
@@ -85,7 +92,7 @@ func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
         {name: "again", work: [3]int{0, 2, 0}},
       }},
     {name: "an inactive claim whose reference holds a misplaced tag", claims: []string{claim("empty", `"reference":{"type":"prisma","files":["prisma/seller.prisma"],"symbol":"model"}`)},
-      files: map[string]string{"prisma/empty.prisma": empty, "prisma/seller.prisma": "// @evidence docs/a.md#a Lost.\n" + seller}, steps: []step{
+      files: map[string]string{"prisma/empty.prisma": empty, "prisma/seller.prisma": lost + seller}, steps: []step{
         {name: "first", work: [3]int{1, 2, 2}},
       }},
     {name: "a loader that fails", claims: []string{claim("sale", document), reader}, fails: true, steps: []step{
@@ -93,6 +100,26 @@ func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
         "Evidence graph could not run its Prisma schema loader: exit status 1. Prisma references require Node.js and a resolvable @prisma/prisma-schema-wasm.",
       }},
     }},
+    {name: "a syntax error outside the claim", claims: []string{claim("sale", document), reader},
+      files: map[string]string{"prisma/seller.prisma": broken}, steps: []step{
+        {name: "first", work: [3]int{2, 2, 0}, findings: []string{
+          "Evidence graph could not parse the configured Prisma schema: Unexpected token. Fix the schema so Prisma can read it.",
+        }},
+      }},
+    {name: "a reference of a claim that selects nothing", claims: []string{strings.Replace(reader, "src/", "none/", 1)}, steps: []step{
+      {name: "first"},
+    }},
+    {name: "a renamed schema file", claims: []string{reader}, files: map[string]string{"prisma/seller.prisma": lost + seller}, steps: []step{
+      {name: "first", work: [3]int{1, 2, 2}, findings: []string{misplaced("seller", 1)}},
+      {name: "renamed", edit: func(g *residentGraph) {
+        g.remove("prisma/seller.prisma")
+        g.write("prisma/shop.prisma", lost+seller)
+      }, work: [3]int{1, 2, 1}, findings: []string{misplaced("shop", 1)}},
+    }},
+    {name: "a schema file that moves while it is parsed", claims: []string{reader}, files: map[string]string{"prisma/seller.prisma": lost + seller},
+      moves: "\n" + lost + seller, steps: []step{
+        {name: "first", work: [3]int{1, 4, 2}, findings: []string{misplaced("seller", 2)}},
+      }},
   } {
     t.Run(c.name, func(t *testing.T) {
       previousSchemas, previousScans := prismaSchemas, prismaScans
@@ -118,18 +145,28 @@ func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
         if err := json.NewDecoder(command.Stdin).Decode(&request); err != nil {
           return err
         }
+        if c.moves != "" {
+          g.write("prisma/seller.prisma", c.moves)
+        }
         files := request.Sets[0].Files
         digest := prismaContentDigest(g.root, files)
-        result := prismaNormalizationResult{}
-        if slices.Contains(files, "prisma/sale.prisma") && !slices.Contains(files, "prisma/seller.prisma") {
-          result.Problems = []prismaSetProblem{{ID: prismaSetID, Digest: digest, Message: "Seller is not a type"}}
-        } else {
-          models := []prismaModel{}
-          for _, file := range files {
-            if name := map[string]string{"sale.prisma": "Sale", "seller.prisma": "Seller"}[path.Base(file)]; name != "" {
-              models = append(models, prismaModel{Name: name})
-            }
+        models, names, problem := []prismaModel{}, map[string]bool{}, ""
+        for _, file := range files {
+          if name := map[string]string{"sale.prisma": "Sale", "seller.prisma": "Seller", "shop.prisma": "Seller"}[path.Base(file)]; name != "" {
+            models = append(models, prismaModel{Name: name})
+            names[name] = true
           }
+        }
+        if names["Sale"] && !names["Seller"] {
+          problem = "Seller is not a type"
+        }
+        if names["Seller"] && c.files["prisma/seller.prisma"] == broken {
+          problem = "Unexpected token"
+        }
+        result := prismaNormalizationResult{}
+        if problem != "" {
+          result.Problems = []prismaSetProblem{{ID: prismaSetID, Digest: digest, Message: problem}}
+        } else {
           result.Documents = []prismaSetInventory{{ID: prismaSetID, Digest: digest, Models: models}}
         }
         answer, err := json.Marshal(result)

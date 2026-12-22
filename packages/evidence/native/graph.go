@@ -123,7 +123,6 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
     )...,
   )
   diagnostics = append(diagnostics, markdownClaimProblems...)
-  diagnostics = append(diagnostics, prismaClaimProblems...)
   // Governance is judged against the configuration as declared, before
   // activation drops a claim whose population materialized no unit of its
   // symbol kind. The question is whether an author put this file in a
@@ -142,6 +141,10 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   }
   markdown, markdownProblems := loadMarkdownInventories(root, config, markdownSnapshot)
   if !samePrismaPopulations(prismaConfig, config) {
+    // Only here did the claims' own load decide anything. When every
+    // population stays, the first load has judged them all, and a relation the
+    // claims cannot resolve among their own files is no fault of the schema.
+    diagnostics = append(diagnostics, prismaClaimProblems...)
     prisma, prismaProblems = loadPrismaInventories(root, config, prismaSnapshot)
   }
   swagger, swaggerProblems := loadSwaggerInventories(root, config)
