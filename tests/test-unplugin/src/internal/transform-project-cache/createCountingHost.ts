@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 import type { HostWatchBridge } from "../../../../../packages/unplugin/src/core/bridge/HostWatchBridge";
 import { hostToolDirectory } from "../../../../../packages/unplugin/src/core/bridge/hostToolDirectory";
@@ -12,6 +13,7 @@ import { createTurbopackWatchState } from "../../../../../packages/unplugin/src/
 import { runTurbopackLoader } from "../../../../../packages/unplugin/src/core/turbopack/runTurbopackLoader";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { createScriptedTimers } from "../createScriptedTimers";
+import { observerWaves } from "../observerWaves";
 import type { createGraphProject } from "./createGraphProject";
 
 /** The build hosts, each with a rule of its own for a module it holds. */
@@ -87,9 +89,8 @@ export function createCountingHost(
   /** Build until nothing the host watches asks for another build. */
   const drain = async (): Promise<void> => {
     for (;;) {
-      // The observer and Farm's requests answer within a few turns.
-      for (let turn = 0; turn < 4; turn += 1)
-        await new Promise((resolve) => setTimeout(resolve, 1));
+      // Farm's requests answer within a few turns.
+      for (let turn = 0; turn < 4; turn += 1) await nextTurn();
       if (!(await build())) return;
       builds += 1;
       assert.ok(builds < 20, `${kind} builds without an end`);
@@ -113,15 +114,18 @@ export function createCountingHost(
     ) => {
       builds = 0;
       runs.clear();
-      const hear = (): void => {
+      const hear = async (): Promise<void> => {
+        if (files.length === 0) return;
         // An editor that replaces a file reports a rename for every edit.
         for (const file of files)
           for (const listener of listeners) listener("rename", file);
+        // Only an event makes the observer wait for a timer.
+        await observerWaves();
       };
-      if (observer === "first") hear();
+      if (observer === "first") await hear();
       await drain();
       if (observer === "last") {
-        hear();
+        await hear();
         await drain();
       }
       // Whatever is still owed asks again, with a delay that grows.
