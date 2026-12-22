@@ -65,7 +65,7 @@ import { signalProjectRecordFile } from "./signalProjectRecordFile";
  *   Native paragraphs explain cached-session restoration and proof failure effects,
  *   with lifecycle comments and tag separation per documentation guidance.
  * @evidence contracts/portability.md#os-neutral-implementation Record persistence remains on the host's native filesystem, while project existence and proof use the supplied observation view. Required native effects report failure to the restoring host.
- * @evidence contracts/performance.md#bound-retention-and-release-resources It keeps no handle. The signals of deleted modules leave the disk when the project moved. A record whose tsconfig is gone is removed, which ends a record no generation will write again, and a removal another process blocks is retried by the next proof.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources It keeps no handle. The signals of deleted modules stay until a delivery writes the record again. A record whose tsconfig is gone is removed, which ends a record no generation will write again, and a removal another process blocks is retried by the next proof.
  * @evidence contracts/performance.md#efficient-algorithms
  *   Record reading parses and validates byte/list populations. Detached replay
  *   pays clock admission, input codec native/byte/tree work and any membership
@@ -166,13 +166,9 @@ export function refreshProjectRecordFile(
     moved = record.root;
   }
   if (moved === undefined) return;
-  // A module deleted while nothing ran moved the project too, so an unchanged
-  // project is not listed.
-  const signals = new Map<string, string | undefined>();
-  projectSignals.list(file, signals, Object.keys(record.inputs));
-  for (const [signal, module] of signals)
-    if (module !== undefined && !fs.existsSync(module))
-      projectSignals.discard(signal);
+  // One signal runs every module. The signal of a module deleted meanwhile goes
+  // with the next delivery's record (`restoredModules.tell`), so no module is
+  // looked up here.
   if (signalProjectRecordFile(file, privateStorage, required))
     restoredModules.toldAll(file);
 }

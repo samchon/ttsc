@@ -509,6 +509,9 @@ async function assertRestoredSession(): Promise<void> {
       new Set([project.source("a.ts"), project.source("b.ts")]),
     );
     assert.equal(fs.existsSync(project.watched.get("c.ts")!), false);
+    projectSignals.list(project.record, known, () =>
+      assert.fail("no path is collected for signals that are known"),
+    );
     projectSignals.remove(project.record);
     assert.deepEqual(fs.readdirSync(path.dirname(project.record)), [
       path.basename(project.record),

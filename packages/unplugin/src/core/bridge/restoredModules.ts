@@ -28,8 +28,8 @@ import { projectSignals } from "./projectSignals";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Whatever the newer generation cannot answer for, an unreadable record, a vanished input or a file that left the global scope, reaches every module.
  * @evidence contracts/common.md#meaningful-documentation The prose names the two sequences that lose the evidence and what an unneeded signal costs.
  * @evidence contracts/portability.md#os-neutral-implementation Records and signals keep native paths; comparison uses recorded states instead of file times.
- * @evidence contracts/performance.md#efficient-algorithms A project without module signals costs one directory listing. Otherwise a write names the signals by the record's inputs, compares two records' inputs once, and moves only what the difference reaches.
- * @evidence contracts/performance.md#reuse-equivalent-work A start that told every module spares its first writer the comparison.
+ * @evidence contracts/performance.md#efficient-algorithms A write compares two records' inputs once. Only a difference that no start told lists the signals, named by the record's inputs, and moves those it reaches.
+ * @evidence contracts/performance.md#reuse-equivalent-work A start that told every module spares its first writer the comparison and the listing.
  * @evidence contracts/performance.md#bound-retention-and-release-resources One digest per record remains from a start's proof until the record's next delivery.
  */
 export namespace restoredModules {
@@ -114,7 +114,8 @@ export namespace restoredModules {
 
   /**
    * Move the signals of the modules that differ between the `previous` record,
-   * the one on disk, and `next`, which the caller writes afterwards.
+   * the one on disk, and `next`, which the caller writes afterwards. The signal
+   * of a module that vanished in between is removed.
    *
    * @param affected The matcher of the generation `next` states. It suffices
    *   for imports without the older one: where an import path to a changed file
@@ -124,13 +125,13 @@ export namespace restoredModules {
    * @throws When a signal cannot be moved. The older record must then stay, so
    *   that the next build start finds the project moved.
    * @evidence contracts/common.md#principled-implementation Signals move before the record, so a process that dies in between leaves a project the next start proves moved.
-   * @evidence contracts/common.md#clear-and-simple-design List the signals, find the difference, move those it reaches.
+   * @evidence contracts/common.md#clear-and-simple-design Drop what vanished, find the difference, list the signals and move those it reaches.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed move reaches the caller, and a matcher that throws reaches the module.
    * @evidence contracts/common.md#meaningful-documentation The tags say why one matcher suffices and what a failure requires.
    * @evidence contracts/portability.md#os-neutral-implementation Signals are native files moved in place, and no time is compared.
-   * @evidence contracts/performance.md#efficient-algorithms The matcher answers all modules after one pass over its graph.
-   * @evidence contracts/performance.md#reuse-equivalent-work Equal states move nothing, and no states are compared when the project has no module signals.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The lists are local to the call.
+   * @evidence contracts/performance.md#efficient-algorithms Two records are compared in memory. Only a difference that no start told costs a listing, and the matcher answers all modules after one pass over its graph.
+   * @evidence contracts/performance.md#reuse-equivalent-work Equal states and states a start told of list and move nothing (samchon/ttsc#2852).
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The signals of vanished modules leave the disk, one lookup for each input that left the record. The lists are local to the call.
    */
   export function tell(
     record: string,
@@ -138,17 +139,24 @@ export namespace restoredModules {
     next: TtscProjectRecord,
     affected: TtscProjectRegistration["affected"],
   ): void {
+    // The older record names a module that is gone, so its signal needs no
+    // listing.
+    for (const [file, evidence] of Object.entries(previous?.inputs ?? {}))
+      if (
+        evidence.missing === false &&
+        next.inputs[file]?.missing !== false &&
+        !fs.existsSync(file)
+      )
+        projectSignals.discard(projectSignals.ofModule(record, file));
+    if (stillTold(record)) return;
+    const changed = difference(previous, next);
+    if (changed?.size === 0) return;
     const signals = new Map<string, string | undefined>();
-    projectSignals.list(
-      record,
-      signals,
+    projectSignals.list(record, signals, () =>
       Object.entries(next.inputs)
         .filter(([, evidence]) => evidence.missing === false)
         .map(([file]) => file),
     );
-    if (signals.size === 0 || stillTold(record)) return;
-    const changed = difference(previous, next);
-    if (changed?.size === 0) return;
     for (const [signal, module] of signals)
       if (
         changed === undefined ||

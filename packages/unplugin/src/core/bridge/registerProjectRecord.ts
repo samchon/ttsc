@@ -1,5 +1,3 @@
-import fs from "node:fs";
-
 import type { TtscProjectRegistration } from "../transform/watch/TtscProjectRegistration";
 import type { HostWatchBridge } from "./HostWatchBridge";
 import { MANAGED_PROJECT_RECORDS } from "./MANAGED_PROJECT_RECORDS";
@@ -119,9 +117,14 @@ function openSignals(
     // delivered. They depend on the record alone, so they run once more now and
     // are never left behind by a change that moves signals only. The record
     // moves before the signal exists, since both would move together.
-    if (module.watchModule !== undefined && !fs.existsSync(files.project))
-      signalProjectRecordFile(record, privateStorage);
-    projectSignals.ensure(files.project, "", privateStorage);
+    projectSignals.ensure(
+      files.project,
+      "",
+      privateStorage,
+      module.watchModule === undefined
+        ? undefined
+        : () => void signalProjectRecordFile(record, privateStorage),
+    );
     if (module.watchModule !== undefined)
       projectSignals.ensure(files.module, module.file, privateStorage);
     return files;

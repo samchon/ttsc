@@ -228,9 +228,7 @@ export function openHostWatchBridge(
   };
   /** Learn of the signals that other sessions and workers created meanwhile. */
   const list = (record: string, project: BridgeProject): void => {
-    projectSignals.list(
-      record,
-      project.signals,
+    projectSignals.list(record, project.signals, () =>
       (project.inputs ?? [])
         .filter((input) => input.evidence?.missing === false)
         .map((input) => input.file),

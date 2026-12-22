@@ -84,6 +84,8 @@ export namespace projectSignals {
    * Create a signal that is missing.
    *
    * @param module The module it runs, or an empty text for the project's.
+   * @param creating Called just before a creation, and not for a signal that
+   *   exists.
    * @throws When it cannot be created, or its path holds something else.
    * @evidence contracts/common.md#principled-implementation Exclusive creation leaves an existing signal untouched, so a delivery never makes its own host run again.
    * @evidence contracts/common.md#clear-and-simple-design Look, create, write and date one file.
@@ -98,6 +100,7 @@ export namespace projectSignals {
     file: string,
     module: string,
     privateStorage = false,
+    creating?: () => void,
   ): void {
     if (
       fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() === true &&
@@ -112,6 +115,7 @@ export namespace projectSignals {
     if (present?.isFile() === true) return;
     if (present !== undefined)
       throw new Error(`@ttsc/unplugin: unsafe project signal file: ${target}`);
+    creating?.();
     let handle: number;
     try {
       handle = fs.openSync(target, "wx");
@@ -195,22 +199,23 @@ export namespace projectSignals {
    * module it runs. One whose module no longer exists is removed instead. One
    * that cannot be read is added without a module.
    *
-   * @param files Paths the caller knows to exist, usually a generation's inputs.
-   *   The signal of such a module is known by its name and is not opened
+   * @param files Paths the caller knows to exist, usually a generation's inputs,
+   *   asked for only when `known` lacks a signal (samchon/ttsc#2852). The signal
+   *   of such a module is known by its name and is not opened
    *   (samchon/ttsc#2831).
    * @evidence contracts/common.md#principled-implementation The name of a signal is the digest of its module's path, and the path inside names a module that is not among the given files.
    * @evidence contracts/common.md#clear-and-simple-design One pass over the directory adds to the caller's table.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A signal without a readable module stays listed without one, so its caller moves it instead of losing it.
    * @evidence contracts/common.md#meaningful-documentation The prose states what is added, what is removed and what an unreadable signal means.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths join the listed names, and a file another process holds is left for the next listing.
-   * @evidence contracts/performance.md#efficient-algorithms One directory listing. An unknown signal costs one read and one existence check only when no given file has its name; the given files are digested once, and only when a signal is unknown.
+   * @evidence contracts/performance.md#efficient-algorithms One directory listing. An unknown signal costs one read and one existence check only when no given file has its name; the given files are collected and digested once, and only when a signal is unknown.
    * @evidence contracts/performance.md#reuse-equivalent-work A signal in `known` is neither read nor looked up again.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the table, and signals of deleted modules leave the disk.
    */
   export function list(
     record: string,
     known: Map<string, string | undefined>,
-    files: Iterable<string> = [],
+    files: () => Iterable<string> = () => [],
   ): void {
     const directory = path.dirname(record);
     const prefix = `${path.basename(stem(record))}.`;
@@ -231,7 +236,7 @@ export namespace projectSignals {
       const file = path.join(directory, name);
       if (known.has(file)) continue;
       modules ??= new Map(
-        [...files].map((input) => [
+        [...files()].map((input) => [
           path.basename(ofModule(record, input)),
           path.resolve(input),
         ]),

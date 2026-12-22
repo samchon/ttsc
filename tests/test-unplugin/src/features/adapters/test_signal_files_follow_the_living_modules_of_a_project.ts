@@ -31,7 +31,8 @@ import { createGraphProject } from "../../internal/transform-project-cache/creat
  *    the first host builds nothing.
  * 4. End the second, delete a file no module read, and end the first. Prove the
  *    record as a one-shot build does, before and after a module was deleted
- *    while nothing ran.
+ *    while nothing ran. Assert that this moves one file and looks up no module
+ *    (samchon/ttsc#2852), and that the next session removes the signal.
  *
  * @evidence contracts/testing.md#behavioral-verification The real plugin, bridge and record proof write a temporary project, and the case reads the files a host would watch.
  * @evidence contracts/testing.md#independent-expectations The expected set is one file for each module on disk, named by the published naming function.
@@ -88,6 +89,7 @@ async function assertSignals(kind: CountingHostKind): Promise<void> {
 
   const first = createCountingHost(kind, project);
   const second = createCountingHost(kind, project);
+  const third = createCountingHost(kind, project);
   try {
     await first.settle();
     assertPopulation(`${kind}, the first build`);
@@ -150,16 +152,18 @@ async function assertSignals(kind: CountingHostKind): Promise<void> {
     assert.deepEqual(signals(), before, `${kind}, an unchanged project`);
     fs.unlinkSync(project.file("gone.ts"));
     prove();
-    assertPopulation(`${kind}, a module deleted while nothing ran`);
     const name = path.basename(projectSignals.ofProject(record));
-    assert.notEqual(
-      signals()[name],
-      before[name],
-      `${kind}, a changed project`,
-    );
+    const { [name]: token, ...others } = signals();
+    const { [name]: earlier, ...untold } = before;
+    assert.notEqual(token, earlier, `${kind}, a changed project`);
+    // Had the start looked up its modules, the deleted one's signal were gone.
+    assert.deepEqual(others, untold, `${kind}, a start moves one file`);
+    await third.settle();
+    assertPopulation(`${kind}, a module deleted while nothing ran`);
   } finally {
     await first.close();
     await second.close();
+    await third.close();
     project.release();
   }
 }

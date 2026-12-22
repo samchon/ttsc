@@ -36,6 +36,9 @@ import { createGraphProject } from "../../internal/transform-project-cache/creat
  * 5. Restate the record without a config that only routed a restored module,
  *    before and after that config changed. Restate it without the list of its
  *    globals. Assert which signals moved in each step.
+ * 6. Assert that only a difference no start told lists the signals, and that a
+ *    module deleted while nothing ran loses its signal without a listing
+ *    (samchon/ttsc#2852).
  *
  * @evidence contracts/testing.md#behavioral-verification Real deliveries write real records and signals, and the case compares the bytes a host's snapshot would.
  * @evidence contracts/testing.md#independent-expectations Which modules import the edited type follows from their sources.
@@ -105,9 +108,15 @@ export async function test_a_new_record_tells_the_modules_cached_from_the_old_on
         ),
       ]),
     );
+  // The signal of a module that no record names. Only a listing finds it, and
+  // removes it, since the module does not exist.
+  const stray = projectSignals.ofModule(record, project.file("stray.ts"));
+  let listed = false;
   const moved = async (step: () => unknown): Promise<string[]> => {
     const before = signals();
+    projectSignals.ensure(stray, project.file("stray.ts"));
     await step();
+    listed = !fs.existsSync(stray);
     return [...signals()]
       .filter(([name, text]) => before.get(name) !== text)
       .map(([name]) => name);
@@ -116,6 +125,7 @@ export async function test_a_new_record_tells_the_modules_cached_from_the_old_on
   try {
     await deliver(modules);
     assert.deepEqual(await moved(prove), [], "an unchanged project");
+    assert.equal(listed, false, "nor is it listed");
 
     project.write("types.ts", "export type T = 1 | 2;\n");
     assert.deepEqual(
@@ -123,6 +133,7 @@ export async function test_a_new_record_tells_the_modules_cached_from_the_old_on
       ["a.ts", "b.ts"],
       "another tool wrote the record",
     );
+    assert.equal(listed, true, "a difference that no start told");
     assert.deepEqual(await moved(prove), [], "the start finds nothing moved");
 
     project.write("types.ts", "export type T = 1 | 2 | 3;\n");
@@ -137,14 +148,17 @@ export async function test_a_new_record_tells_the_modules_cached_from_the_old_on
       [],
       "another process with the same state",
     );
+    assert.equal(listed, false, "an equal state");
 
     project.write("types.ts", "export type T = 1;\n");
     assert.deepEqual(await moved(prove), ["project"], "the start hears it");
+    assert.equal(listed, false, "one signal tells every module");
     assert.deepEqual(
       await moved(() => deliver(modules)),
       [],
       "every module was told by the start",
     );
+    assert.equal(listed, false, "a state the start told of");
 
     project.write("types.ts", "export type T = 1 | 4;\n");
     assert.deepEqual(
@@ -210,6 +224,7 @@ export async function test_a_new_record_tells_the_modules_cached_from_the_old_on
     assert.deepEqual(kept, routing, "a config that holds stays");
     assert.deepEqual(await tell(routing, kept), []);
     assert.deepEqual(await tell(without, routing), [], "a config that is new");
+    assert.equal(listed, false, "a config that reaches no cached module");
     fs.writeFileSync(config, '{"files":[]}');
     const left = restoredModules.inherit(routing, without);
     assert.deepEqual(left, without, "a config that changed goes");
@@ -231,6 +246,16 @@ export async function test_a_new_record_tells_the_modules_cached_from_the_old_on
     // The delivery may have left the record's bytes as they were.
     restoredModules.delivered(record);
     assert.deepEqual(await tell(without, environment), modules, "delivered");
+
+    // The older record names a module that is gone, so nothing is listed for it.
+    const gone = projectSignals.ofModule(record, project.file("gone.ts"));
+    projectSignals.ensure(stray, project.file("stray.ts"));
+    fs.unlinkSync(project.file("gone.ts"));
+    prove();
+    assert.equal(fs.existsSync(gone), true, "a start looks up no module");
+    await deliver(["leaf.ts"]);
+    assert.equal(fs.existsSync(gone), false, "a deleted module");
+    assert.equal(fs.existsSync(stray), true, "by its name");
   } finally {
     project.release();
   }
