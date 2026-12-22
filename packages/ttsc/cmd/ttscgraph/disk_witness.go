@@ -51,6 +51,7 @@ type diskMetadata struct {
 // A nil witness reads every file, as a one-shot dump does.
 type diskWitness struct {
   root       string
+  temporary  string
   references map[uint64]int64
   rows       map[string]diskRow
   texts      map[string]diskText
@@ -85,11 +86,12 @@ type diskText struct {
 
 func newDiskWitness(root string) *diskWitness {
   return &diskWitness{
-    root:     root,
-    rows:     map[string]diskRow{},
-    texts:    map[string]diskText{},
-    metadata: readDiskMetadata,
-    read:     os.ReadFile,
+    root:      root,
+    temporary: os.TempDir(),
+    rows:      map[string]diskRow{},
+    texts:     map[string]diskText{},
+    metadata:  readDiskMetadata,
+    read:      os.ReadFile,
   }
 }
 
@@ -105,7 +107,7 @@ func (w *diskWitness) begin() {
   // both fixed, so it is decided once; the directory itself is created again
   // whenever it was removed.
   if w.clockParent == nil {
-    parent := temporaryClockParent(w.root, os.TempDir())
+    parent := temporaryClockParent(w.root, w.temporary)
     w.clockParent = &parent
   }
   if directory := temporaryClockDirectory(*w.clockParent); directory != "" {

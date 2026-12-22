@@ -114,7 +114,7 @@ func (s *graphSession) snapshotShardsWithTiming() (*serveGraphSnapshot, string, 
     return nil, mode, changed, semanticDuration, preparationDuration, err
   }
   started := time.Now()
-  snapshot, _, err := publishNativeShardProjection(prepared, &s.ignored)
+  snapshot, _, err := publishShardProjection(prepared, &s.ignored)
   if err != nil {
     return nil, "", false, semanticDuration, preparationDuration + time.Since(started), err
   }

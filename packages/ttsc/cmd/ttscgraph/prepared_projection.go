@@ -1,8 +1,6 @@
 package main
 
 import (
-  "time"
-
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
 
@@ -29,10 +27,9 @@ func completeShardProjection(prepared *preparedShardProjection, ignored map[stri
   return prepared.publish(ignored)
 }
 
-// publishNativeShardProjection evaluates real Git membership for each exact
+// publishShardProjection asks for the ignore membership of each exact
 // prepared graph, including a complete fallback that replaces a partial graph.
-// Synchronous Git acquisition joins its child before completing publication.
-func publishNativeShardProjection(prepared *preparedShardProjection, ignored *ignoredMembership) (*serveGraphSnapshot, *serveGraphStore, error) {
+func publishShardProjection(prepared *preparedShardProjection, ignored *ignoredMembership) (*serveGraphSnapshot, *serveGraphStore, error) {
   for {
     snapshot, store, fallback, err := completeShardProjection(prepared, ignored.answer(prepared.built, prepared.change.full))
     if err != nil || fallback == nil {
@@ -42,20 +39,14 @@ func publishNativeShardProjection(prepared *preparedShardProjection, ignored *ig
   }
 }
 
-// serveSnapshotPublisher is the transport's declared publication port. The
-// resident compiler and request state remain real; only acquisition belongs to
-// the native adapter rather than the protocol/state operation.
-type serveSnapshotPublisher interface {
-  dump(*graphSession) (*graph.Dump, string, bool, error)
-  shards(*graphSession) (*serveGraphSnapshot, string, bool, time.Duration, time.Duration, error)
+
+// serveHost is what a resident server takes from outside its process: the Git
+// command that judges ignored sources, and the name its snapshots carry.
+type serveHost struct {
+  git      graph.GitCommand
+  producer graph.Producer
 }
 
-type nativeSnapshotPublisher struct{}
-
-func (nativeSnapshotPublisher) dump(session *graphSession) (*graph.Dump, string, bool, error) {
-  return session.Snapshot()
-}
-
-func (nativeSnapshotPublisher) shards(session *graphSession) (*serveGraphSnapshot, string, bool, time.Duration, time.Duration, error) {
-  return session.snapshotShardsWithTiming()
+func nativeServeHost() serveHost {
+  return serveHost{git: graph.RunGit, producer: serveProducer()}
 }

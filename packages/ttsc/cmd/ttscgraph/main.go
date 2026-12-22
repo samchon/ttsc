@@ -48,9 +48,9 @@ func run(args []string) int {
       printVersion(stdout)
       return 0
     case "dump":
-      return runDump(args[1:])
+      return runDump(args[1:], graph.RunGit)
     case "serve":
-      return runServe(args[1:])
+      return runServe(args[1:], os.Stdin, nativeServeHost())
     }
   }
   printHelp(stderr)

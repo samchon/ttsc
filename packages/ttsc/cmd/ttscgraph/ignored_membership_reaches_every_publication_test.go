@@ -3,6 +3,7 @@ package main
 import (
   "bytes"
   "encoding/json"
+  "errors"
   "os"
   "path/filepath"
   "slices"
@@ -28,7 +29,7 @@ import (
 //  4. Reword .gitignore, write an index, and then ignore the second source too,
 //     alone and together with a source edit.
 //
-// @evidence contracts/testing.md#behavioral-verification The real dump preparation and the resident adapters build their graphs with TypeScript-Go and publish them; the encoded dump and the committed shard store are read back after each request.
+// @evidence contracts/testing.md#behavioral-verification The real dump command and the resident adapters build their graphs with TypeScript-Go and publish them; the encoded dump and the committed shard store are read back after each request.
 // @evidence contracts/testing.md#independent-expectations The names in .gitignore state which nodes must be ignored. The modes and the number of questions follow from each edit: unmoved rules need no question, and rules that moved without a different answer publish nothing.
 // @evidence contracts/testing.md#distinguishing-cases Full, incremental, restored, unchanged, failed and recovered generations are contrasted with rules reworded, an index written and rules that select another source, with and without a source edit in the same request.
 // @evidence contracts/testing.md#execution-ownership The test answers for Git from the fixture's .gitignore, in process, so no Git or built command starts. The subtests close their sessions and restore the swapped output streams.
@@ -48,21 +49,28 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
   writeGraphFile(t, visible, "import { Generated } from './generated code'; export function Visible(): number { return Generated(); }\n")
 
   questions := 0
-  ask := func(files []string) map[string]bool {
+  git := func(arguments []string, input string) ([]byte, error) {
     questions++
+    if len(arguments) != 5 || arguments[0] != "-C" || !sameDirectory(arguments[1], root) ||
+      !slices.Equal(arguments[2:], []string{"check-ignore", "--stdin", "-z"}) {
+      t.Errorf("Git was asked %q", arguments)
+    }
     content, err := os.ReadFile(rules)
     if err != nil {
       t.Fatal(err)
     }
-    ignored := map[string]bool{}
-    for _, file := range files {
+    var ignored strings.Builder
+    for _, file := range strings.Split(strings.TrimSuffix(input, "\x00"), "\x00") {
       for _, rule := range strings.Split(strings.TrimSpace(string(content)), "\n") {
         if strings.HasSuffix(filepath.ToSlash(file), "/"+rule) {
-          ignored[file] = true
+          ignored.WriteString(file + "\x00")
         }
       }
     }
-    return ignored
+    if ignored.Len() == 0 {
+      return nil, errors.New("exit status 1")
+    }
+    return []byte(ignored.String()), nil
   }
   checkNodes := func(t *testing.T, stage string, nodes []graph.DumpNode, ignored ...string) {
     t.Helper()
@@ -84,17 +92,12 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
   }
 
   t.Run("dump command", func(t *testing.T) {
-    var output, errors bytes.Buffer
+    var output, diagnostics bytes.Buffer
     priorOut, priorErr := stdout, stderr
     defer func() { stdout, stderr = priorOut, priorErr }()
-    stdout, stderr = &output, &errors
-    prepared, code := prepareDumpCommand([]string{"--cwd", root, "--tsconfig", "tsconfig.json"})
-    if prepared == nil {
-      t.Fatalf("dump preparation status=%d: %s", code, errors.String())
-    }
-    defer func() { _ = prepared.program.Close() }()
-    if code := prepared.encode(ask(graph.PhysicalSources(prepared.built))); code != 0 {
-      t.Fatalf("dump status=%d: %s", code, errors.String())
+    stdout, stderr = &output, &diagnostics
+    if code := runDump([]string{"--cwd", root, "--tsconfig", "tsconfig.json"}, git); code != 0 {
+      t.Fatalf("dump status=%d: %s", code, diagnostics.String())
     }
     var dump graph.Dump
     if err := json.Unmarshal(output.Bytes(), &dump); err != nil {
@@ -109,7 +112,7 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
       t.Fatal(err)
     }
     defer session.Close()
-    session.ignored.ask = ask
+    session.ignored.git = git
     dump, mode, changed, err := session.Snapshot()
     if err != nil || dump == nil || mode != serveModeInitial || !changed {
       t.Fatalf("resident dump: mode=%s changed=%v error=%v", mode, changed, err)
@@ -123,7 +126,7 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
       t.Fatal(err)
     }
     defer session.Close()
-    session.ignored.ask = ask
+    session.ignored.git = git
     // A rule file written within the clock's own tick is asked about again.
     // Let the clock pass it, so each stage counts its own questions only.
     settle := func() {

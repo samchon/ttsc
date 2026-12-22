@@ -13,15 +13,15 @@ import (
 // files (samchon/ttsc#1888).
 //
 //  1. Author a repository with a package root and a tmp directory beside it.
-//  2. Begin one request of a session while TEMP is that tmp directory, and
+//  2. Begin one request of a session whose TEMP is that tmp directory, and
 //     require the directory to stay empty.
-//  3. Begin one of another session while TEMP lies outside the repository, and
+//  3. Begin one of another session whose TEMP lies outside the repository, and
 //     require the clock directory there.
 //
 // @evidence contracts/testing.md#behavioral-verification The real witness's begin mints its references through the filesystem, and the test reads the resulting directories.
 // @evidence contracts/testing.md#independent-expectations The repository marker and the two TEMP placements of the fixture decide each expected listing, without consulting the selector under test.
 // @evidence contracts/testing.md#distinguishing-cases A TEMP inside the repository but outside the root, which the previous root-only check accepted, contrasts with an external TEMP that must still serve as the clock parent.
-// @evidence contracts/testing.md#execution-ownership The test runs in process and starts nothing. t.Setenv points TEMP at the fixture and restores it, and each session decides its clock parent once, so each placement has its own.
+// @evidence contracts/testing.md#execution-ownership The test runs in process and starts nothing. Each session is given its TEMP, so the environment of the test process stays untouched.
 func TestDiskWitnessKeepsClockProbesOutOfTheRepository(t *testing.T) {
   base, err := filepath.EvalSymlinks(t.TempDir())
   if err != nil {
@@ -37,11 +37,9 @@ func TestDiskWitnessKeepsClockProbesOutOfTheRepository(t *testing.T) {
     }
   }
   begin := func(temp string) {
-    t.Helper()
-    for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
-      t.Setenv(name, temp)
-    }
-    newDiskWitness(root).begin()
+    witness := newDiskWitness(root)
+    witness.temporary = temp
+    witness.begin()
   }
 
   begin(inside)

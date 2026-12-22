@@ -33,7 +33,7 @@ func TestServeReleasesAnswerMemoryOnceIdle(t *testing.T) {
     input, requests := io.Pipe()
     exited := make(chan int, 1)
     go func() {
-      exited <- serveSnapshotRequests(input, output, root, tsconfig, nil, sourceSnapshotPublisher{}, driver.LoadProgramOptions{}, memory)
+      exited <- serveSnapshotRequests(input, output, root, tsconfig, nil, sourceServeHost(), driver.LoadProgramOptions{}, memory)
     }()
     return requests, exited
   }

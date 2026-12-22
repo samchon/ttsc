@@ -18,8 +18,8 @@ type ignoredMembership struct {
   // rules is the metadata each deciding file had before Git was asked.
   rules map[string]diskMetadata
 
-  // ask is graph.GitIgnoredPaths, replaceable by tests.
-  ask func([]string) map[string]bool
+  // git is the command that answers.
+  git graph.GitCommand
 }
 
 // answer asks Git about the sources of a graph being published. A full
@@ -39,7 +39,7 @@ func (m *ignoredMembership) answer(built *graph.Graph, full bool) map[string]boo
     }
   }
   maps.Copy(m.rules, readDiskMetadataOf(unknown))
-  ignored := m.query(sources)
+  ignored := graph.GitIgnoredPaths(sources, m.git)
   for _, source := range sources {
     m.files[source] = ignored[source]
   }
@@ -65,7 +65,7 @@ func (m *ignoredMembership) moved(disk *diskWitness) bool {
   if current {
     return false
   }
-  ignored := m.query(slices.Sorted(maps.Keys(m.files)))
+  ignored := graph.GitIgnoredPaths(slices.Sorted(maps.Keys(m.files)), m.git)
   for source, known := range m.files {
     if ignored[source] != known {
       return true
@@ -73,13 +73,6 @@ func (m *ignoredMembership) moved(disk *diskWitness) bool {
   }
   m.rules = rules
   return false
-}
-
-func (m *ignoredMembership) query(sources []string) map[string]bool {
-  if m.ask != nil {
-    return m.ask(sources)
-  }
-  return graph.GitIgnoredPaths(sources)
 }
 
 func readDiskMetadataOf(paths []string) map[string]diskMetadata {

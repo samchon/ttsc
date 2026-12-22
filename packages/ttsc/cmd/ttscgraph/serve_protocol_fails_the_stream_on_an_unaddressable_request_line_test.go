@@ -22,7 +22,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Verifies a malformed NDJSON line ends the stream with a diagnostic on stderr instead of answering with a reply nobody can read.
 // @evidence contracts/testing.md#independent-expectations The expectation is the protocol rule that a line with no parsable id cannot be answered: a non-JSON line followed by a valid request must produce a nonzero exit, the stderr text 'unaddressable serve request', and zero bytes on the output stream, so the later valid request is never served. A server that replied with a zero-id error frame fails the empty-output check.
 // @evidence contracts/testing.md#distinguishing-cases Send a non-JSON line followed by a valid request; require a nonzero returned status and the literal unaddressable serve request diagnostic category; require zero output bytes, including no response to the later valid request.
-// @evidence contracts/testing.md#execution-ownership TestServeProtocolFailsTheStreamOnAnUnaddressableRequestLine is a Go source-unit entry. It calls serveSnapshots in-process; the first line fails JSON decoding before any session or Git acquisition happens, so nothing is installed, built or launched.
+// @evidence contracts/testing.md#execution-ownership TestServeProtocolFailsTheStreamOnAnUnaddressableRequestLine is a Go source-unit entry. It calls the request loop in-process; the first line fails JSON decoding before any session or Git acquisition happens, so nothing is installed, built or launched.
 func TestServeProtocolFailsTheStreamOnAnUnaddressableRequestLine(t *testing.T) {
   root := graphSessionFixture(t)
   oldStderr := stderr
@@ -32,7 +32,7 @@ func TestServeProtocolFailsTheStreamOnAnUnaddressableRequestLine(t *testing.T) {
 
   input := strings.NewReader("not-json\n{\"id\":1}\n")
   var output bytes.Buffer
-  if code := serveSnapshots(input, &output, root, "tsconfig.json"); code == 0 {
+  if code := serveSourceSnapshots(input, &output, root, "tsconfig.json"); code == 0 {
     t.Fatalf("serveSnapshots accepted an unaddressable line: %q", output.String())
   }
   if !strings.Contains(errOut.String(), "unaddressable serve request") {

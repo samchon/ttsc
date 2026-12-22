@@ -11,6 +11,30 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
 )
 
+// GitCommand runs git with the arguments, writes input to its standard input
+// and returns its standard output. A nonzero exit or a failed start is the
+// error, beside whatever was printed before it.
+type GitCommand func(arguments []string, input string) ([]byte, error)
+
+// RunGit is the GitCommand of the git executable on PATH.
+//
+// @evidence contracts/common.md#principled-implementation Cmd.Output returns the printed bytes with the exit status or start failure as its error, which is what GitCommand asks for.
+// @evidence contracts/common.md#clear-and-simple-design It only runs the command; the question and the reading of the answer belong to GitIgnoredPaths.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A failure is returned, not turned into an empty answer here.
+// @evidence contracts/common.md#meaningful-documentation The comment names the executable that is run.
+// @evidence contracts/portability.md#os-neutral-implementation Executable and arguments go to os/exec separately, without a shell.
+// @evidence contracts/performance.md#efficient-algorithms One child process per call.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller decides when an answer can be kept.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Cmd.Output owns the child, its pipes and its copy goroutines until it returns.
+func RunGit(arguments []string, input string) ([]byte, error) {
+  cmd := exec.Command("git", arguments...)
+  cmd.Stdin = strings.NewReader(input)
+  observation := e2etrace.BeginCommand(cmd, "Output")
+  out, err := cmd.Output()
+  observation.Result(err)
+  return out, err
+}
+
 // GitIgnoredFiles returns the graph's source files that git ignores: generated
 // output an author does not navigate, such as a Prisma client or other codegen
 // emitted as real .ts into the source tree. Graph declaration classification
@@ -26,8 +50,8 @@ import (
 // @evidence contracts/performance.md#efficient-algorithms One scan of the nodes collects each file once.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A one-shot dump asks once; the resident session owns reuse.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The file list is local to the call.
-func GitIgnoredFiles(g *Graph) map[string]bool {
-  return GitIgnoredPaths(PhysicalSources(g))
+func GitIgnoredFiles(g *Graph, git GitCommand) map[string]bool {
+  return GitIgnoredPaths(PhysicalSources(g), git)
 }
 
 // PhysicalSources lists each file of the disk that declares a node of the
@@ -65,27 +89,23 @@ func PhysicalSources(g *Graph) []string {
 // (samchon/ttsc#2353).
 //
 // @evidence contracts/common.md#principled-implementation Git check-ignore decides membership by the ignore rules and index of the repository that holds each file, over its NUL-delimited protocol. A failed query contributes no ignored path, because this optional result has no error lane.
-// @evidence contracts/common.md#clear-and-simple-design The files are grouped, asked and read by one function each, and only this one starts Git.
+// @evidence contracts/common.md#clear-and-simple-design The files are grouped, asked and read by one function each, and the command that runs Git is the caller's.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No answer is guessed for a file Git did not name.
 // @evidence contracts/common.md#meaningful-documentation The comment states every empty result and why repositories are asked apart.
-// @evidence contracts/portability.md#os-neutral-implementation Executable and arguments are passed separately through os/exec, and the -z protocol carries filenames without quoting.
+// @evidence contracts/portability.md#os-neutral-implementation Each repository is named in the compiler's own spelling, and the -z protocol carries filenames without quoting.
 // @evidence contracts/performance.md#efficient-algorithms One command per repository evaluates all of its files, so a project inside one repository starts one process.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A caller that keeps the answer observes GitIgnoreInputs to know when to ask again.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Cmd.Output owns the child, its pipes and its copy goroutines until it returns. The returned substrings can retain the complete output.
-func GitIgnoredPaths(files []string) map[string]bool {
+// @evidence contracts/performance.md#bound-retention-and-release-resources The command owns its process until it returns. The returned substrings can retain the complete output.
+func GitIgnoredPaths(files []string, git GitCommand) map[string]bool {
   ignored := map[string]bool{}
   for top, owned := range newGitRepositories().group(files) {
     if top == "" {
       continue
     }
-    cmd := exec.Command("git", "-C", top, "check-ignore", "--stdin", "-z")
-    cmd.Stdin = strings.NewReader(gitIgnoreQuery(owned))
-    // check-ignore exits 0 with the ignored paths on stdout, 1 (an error to
-    // Output) with no output when none match, and 128 when git cannot run.
-    // Only stdout matters: read whatever it holds, ignore the exit code.
-    observation := e2etrace.BeginCommand(cmd, "Output")
-    out, outputErr := cmd.Output()
-    observation.Result(outputErr)
+    // check-ignore exits 0 with the ignored paths on stdout, 1 with no output
+    // when none match, and 128 when it cannot go on. Only stdout matters: read
+    // whatever it holds.
+    out, _ := git([]string{"-C", top, "check-ignore", "--stdin", "-z"}, gitIgnoreQuery(owned))
     for _, path := range gitIgnoredAnswer(string(out)) {
       ignored[path] = true
     }

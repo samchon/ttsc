@@ -98,7 +98,7 @@ func (s *graphSession) capabilities() []string {
 // provenance is this session's published origin for one generation.
 func (s *graphSession) provenance(texts map[string]string) graph.Provenance {
   built := graph.NewProvenance(
-    serveProducer(),
+    s.producer,
     s.capabilities(),
     s.configDigests,
     s.roots,
@@ -231,6 +231,7 @@ type graphSession struct {
   initialized             bool
   disk                    *diskWitness
   ignored                 ignoredMembership
+  producer                graph.Producer
   graphStore              *serveGraphStore
   requestProtocol         int
   requestProtocolSelected bool
@@ -256,7 +257,14 @@ func newGraphSessionWithArtifacts(
   artifacts []graph.Artifact,
   options driver.LoadProgramOptions,
 ) (*graphSession, error) {
-  session := &graphSession{cwd: cwd, tsconfig: tsconfig, artifacts: artifacts, loadOptions: options}
+  session := &graphSession{
+    cwd:         cwd,
+    tsconfig:    tsconfig,
+    artifacts:   artifacts,
+    loadOptions: options,
+    ignored:     ignoredMembership{git: graph.RunGit},
+    producer:    serveProducer(),
+  }
   if err := session.reload(); err != nil {
     return nil, err
   }
@@ -1163,8 +1171,6 @@ func diskStatesChanged(disk *diskWitness, previous map[string]diskState) bool {
 
 func auxiliaryInputs(program *driver.Program, cwd string) []auxiliaryInput {
   inputs := []auxiliaryInput{
-    {path: filepath.Join(cwd, ".gitignore")},
-    {path: filepath.Join(cwd, ".git", "info", "exclude")},
     {path: filepath.Join(cwd, "package.json")},
     {path: filepath.Join(cwd, "package-lock.json")},
     {path: filepath.Join(cwd, "pnpm-lock.yaml")},
@@ -1276,7 +1282,7 @@ func compactSortedStrings(input []string) []string {
   return slices.Compact(out)
 }
 
-func runServe(args []string) int {
+func runServe(args []string, input io.Reader, host serveHost) int {
   fs := flag.NewFlagSet("ttscgraph serve", flag.ContinueOnError)
   fs.SetOutput(stderr)
   cwdFlag := fs.String("cwd", "", "project root (defaults to process cwd)")
@@ -1320,30 +1326,16 @@ func runServe(args []string) int {
   cwd = shimtspath.ResolvePath(cwd)
   tsconfig := strings.TrimSpace(*tsconfigFlag)
 
-  return serveSnapshotRequests(os.Stdin, stdout, cwd, tsconfig, artifacts, nativeSnapshotPublisher{}, options, residentmemory.New(nil, residentmemory.IdlePeriod))
-}
-
-func serveSnapshots(input io.Reader, output io.Writer, cwd, tsconfig string) int {
-  return serveSnapshotsWithArtifacts(input, output, cwd, tsconfig, nil)
-}
-
-// serveSnapshotsWithArtifacts serves addressed JSON requests over one compiler
-// session. Its deferred close owns the session through EOF, protocol failure and
-// output failure; unsuccessful projections remain pending for a later request.
-func serveSnapshotsWithArtifacts(
-  input io.Reader,
-  output io.Writer,
-  cwd, tsconfig string,
-  artifacts []graph.Artifact,
-) int {
-  return serveSnapshotRequests(input, output, cwd, tsconfig, artifacts, nativeSnapshotPublisher{}, driver.LoadProgramOptions{}, residentmemory.New(nil, residentmemory.IdlePeriod))
+  return serveSnapshotRequests(input, stdout, cwd, tsconfig, artifacts, host, options, residentmemory.New(nil, residentmemory.IdlePeriod))
 }
 
 // serveSnapshotRequests owns real NDJSON decoding, session lifetime and request
-// state. Publication uses its declared port; the default adapter acquires Git.
+// state. Its deferred close owns the session through EOF, protocol failure and
+// output failure; unsuccessful projections remain pending for a later request.
+// host supplies what the server takes from outside its process.
 // memory returns the garbage of the answers once the server idles
 // (samchon/ttsc#2329).
-func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig string, artifacts []graph.Artifact, publisher serveSnapshotPublisher, options driver.LoadProgramOptions, memory *residentmemory.Releaser) int {
+func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig string, artifacts []graph.Artifact, host serveHost, options driver.LoadProgramOptions, memory *residentmemory.Releaser) int {
   scanner := bufio.NewScanner(input)
   scanner.Buffer(make([]byte, 64*1024), 1024*1024)
   encoder := json.NewEncoder(output)
@@ -1414,6 +1406,8 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
         }
         continue
       }
+      created.ignored.git = host.git
+      created.producer = host.producer
       session = created
     }
     if session.requestProtocolSelected && session.requestProtocol != request.GraphSnapshotVersion {
@@ -1448,9 +1442,9 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
     var exportDuration time.Duration
     var err error
     if request.GraphSnapshotVersion == graphSnapshotProtocolVersion {
-      snapshot, mode, changed, semanticDuration, exportDuration, err = publisher.shards(session)
+      snapshot, mode, changed, semanticDuration, exportDuration, err = session.snapshotShardsWithTiming()
     } else {
-      dump, mode, changed, err = publisher.dump(session)
+      dump, mode, changed, err = session.Snapshot()
     }
     response := newServeResponse(request.ID)
     // The envelope answers for THIS session, not for the command in general. An

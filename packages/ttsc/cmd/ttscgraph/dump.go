@@ -28,13 +28,13 @@ type preparedDumpCommand struct {
 // Host ignore acquisition belongs to this default command adapter. The prepared
 // command owns grammar, compiler loading, origin claims and streaming encoding.
 // Returns 0 on success, 1 on a load or serialize error, 2 on invalid invocation.
-func runDump(args []string) int {
+func runDump(args []string, git graph.GitCommand) int {
   prepared, code := prepareDumpCommand(args)
   if prepared == nil {
     return code
   }
   defer func() { _ = prepared.program.Close() }()
-  return prepared.encode(graph.GitIgnoredFiles(prepared.built))
+  return prepared.encode(graph.GitIgnoredFiles(prepared.built, git))
 }
 
 // prepareDumpCommand owns the shipped grammar and producer claims. It releases

@@ -1,10 +1,13 @@
 package graph
 
 import (
+  "errors"
   "os"
+  "os/exec"
   "path/filepath"
   "reflect"
   "slices"
+  "strings"
   "testing"
 )
 
@@ -19,12 +22,14 @@ import (
 //     and a directory no repository holds.
 //  2. Group the sources of a graph over all four.
 //  3. List the files that decide the answer for each.
-//  4. Write a question and read answers.
+//  4. Ask about one source per repository while Git answers, finds nothing, stops
+//     midway or is not installed for one of them.
+//  5. Write a question and read answers.
 //
 // @evidence contracts/testing.md#behavioral-verification The production source list, grouping, input list, query and answer functions run over real directories and authored Git files.
 // @evidence contracts/testing.md#independent-expectations The fixture's .git entries decide each owner, and Git's documented layout (gitdir and commondir files, info/exclude, index, a .gitignore per directory) and -z protocol are written out by hand.
-// @evidence contracts/testing.md#distinguishing-cases A plain repository, a submodule, a linked worktree and an unowned directory contrast; one file declares two nodes, one node has no file and one is a bundled library.
-// @evidence contracts/testing.md#execution-ownership Pure in-process calls over the test's own temporary directory; nothing is started.
+// @evidence contracts/testing.md#distinguishing-cases A plain repository, a submodule, a linked worktree and an unowned directory contrast; one file declares two nodes, one node has no file and one is a bundled library. Each way a Git command ends is told apart, beside repositories that answered.
+// @evidence contracts/testing.md#execution-ownership Pure in-process calls over the test's owned temporary directory; nothing is started.
 func TestGitIgnoreAsksEachRepositoryAboutItsOwnSources(t *testing.T) {
   base := t.TempDir()
   at := func(parts ...string) string { return filepath.Join(append([]string{base}, parts...)...) }
@@ -103,6 +108,50 @@ func TestGitIgnoreAsksEachRepositoryAboutItsOwnSources(t *testing.T) {
   }
   if inputs := GitIgnoreInputs([]string{loose}); outer == "" && !slices.Contains(inputs, at("loose", ".git")) {
     t.Errorf("a new repository would go unseen: %v", inputs)
+  }
+
+  // Each repository is asked once, about its owned files, and every way Git can
+  // end leaves the other repositories' answers alone.
+  type question struct {
+    top   string
+    files string
+  }
+  for _, answer := range []struct {
+    name    string
+    out     string
+    err     error
+    ignored []string
+  }{
+    {"matches", owned + "\x00", nil, []string{owned}},
+    {"no match", "", errors.New("exit status 1"), nil},
+    {"stopped after one path", owned + "\x00", errors.New("exit status 128"), []string{owned}},
+    {"not installed", "", exec.ErrNotFound, nil},
+  } {
+    asked := []question{}
+    ignored := GitIgnoredPaths([]string{owned, submodule, linked, loose}, func(arguments []string, input string) ([]byte, error) {
+      if len(arguments) != 5 || arguments[0] != "-C" || !slices.Equal(arguments[2:], []string{"check-ignore", "--stdin", "-z"}) {
+        t.Fatalf("Git was asked %q", arguments)
+      }
+      asked = append(asked, question{arguments[1], input})
+      if input == owned+"\x00" {
+        return []byte(answer.out), answer.err
+      }
+      return []byte(input), nil
+    })
+    slices.SortFunc(asked, func(a, b question) int { return strings.Compare(a.top, b.top) })
+    want := []question{
+      {at("app"), owned + "\x00"},
+      {at("app", "vendor", "lib"), submodule + "\x00"},
+      {at("side"), linked + "\x00"},
+    }
+    if outer == "" && !slices.Equal(asked, want) {
+      t.Errorf("%s: asked %q, want %q", answer.name, asked, want)
+    }
+    for _, file := range []string{owned, submodule, linked} {
+      if ignored[file] != (file != owned || slices.Contains(answer.ignored, owned)) {
+        t.Errorf("%s: %s ignored=%v", answer.name, file, ignored[file])
+      }
+    }
   }
 
   newline := "/work/two\nlines.ts"
