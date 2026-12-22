@@ -21,8 +21,9 @@ import (
 //   - @func, @method →  @function
 //
 // JSDoc tags only fire when the `@` is at the start of a JSDoc line,
-// preceded by `*`, whitespace, or a newline. Inline `@foo` references in
-// prose text are left alone. The rule scans source bytes directly inside
+// preceded by `*`, whitespace, or a newline, and its name ends at whitespace,
+// at `{` or with the comment. Inline `@foo` references in prose text and
+// Markdown code are left alone. The rule scans source bytes directly inside
 // `/** ... */` blocks; it deliberately avoids relying on the JSDoc AST
 // because comment attachment is a moving target across TypeScript
 // versions.
@@ -137,17 +138,20 @@ func findJSDocBlocks(file *shimast.SourceFile) []jsdocBlock {
 // rewriteJSDocTags scans one JSDoc block and emits a fix for each tag that has
 // a canonical synonym. Tags preceded by a byte other than `*`, whitespace, or a
 // newline are treated as inline `@foo` references (not top-level tags) and are
-// left alone. Tags inside `@example` bodies are also skipped.
+// left alone. So are Markdown code, a longer name that starts like a synonym,
+// and the body of an `@example`, which ends at the next tag that leads a line.
 func rewriteJSDocTags(ctx *Context, src string, block jsdocBlock, synonyms map[string]string) {
+  example := false
   for i := block.bodyStart; i < block.bodyEnd; i++ {
-    if src[i] != '@' {
+    if src[i] == '`' {
+      i = endOfMarkdownCode(src, i, block.bodyEnd) - 1
       continue
     }
-    if i > 0 {
-      prev := src[i-1]
-      if prev != ' ' && prev != '\t' && prev != '\n' && prev != '\r' && prev != '*' {
-        continue
-      }
+    if src[i] != '@' || !strings.ContainsRune(" \t\r\n*", rune(src[i-1])) {
+      continue
+    }
+    if example && !leadsJSDocLine(src, block.bodyStart, i) {
+      continue
     }
     tagStart := i + 1
     tagEnd := tagStart
@@ -158,16 +162,9 @@ func rewriteJSDocTags(ctx *Context, src string, block jsdocBlock, synonyms map[s
       continue
     }
     tag := src[tagStart:tagEnd]
-    // `@example` opens a region of free-form sample code that may
-    // include literal `@param` / `@return` etc. as part of the demo.
-    // Rewriting those would corrupt the example. Fast-forward past
-    // the example body to the next top-level tag.
-    if tag == "example" {
-      i = endOfJSDocExampleBody(src, block, tagEnd) - 1
-      continue
-    }
+    example = tag == "example"
     canonical, ok := synonyms[tag]
-    if !ok || canonical == tag {
+    if !ok || canonical == tag || (tagEnd < block.bodyEnd && !strings.ContainsRune(" \t\r\n{", rune(src[tagEnd]))) {
       i = tagEnd - 1
       continue
     }
@@ -181,30 +178,38 @@ func rewriteJSDocTags(ctx *Context, src string, block jsdocBlock, synonyms map[s
   }
 }
 
-// endOfJSDocExampleBody returns the byte offset of the next top-level
-// tag (an `@` at line start, optionally after `*` and whitespace) at or
-// after `start`, or `block.bodyEnd` when none exists. Used to skip the
-// free-form body of an `@example` block when rewriting tag synonyms.
-func endOfJSDocExampleBody(src string, block jsdocBlock, start int) int {
-  for i := start; i < block.bodyEnd; i++ {
-    if src[i] != '\n' {
+// leadsJSDocLine reports whether only white space and `*` stand between `pos`
+// and the start of its line in a block whose body starts at `bodyStart`.
+func leadsJSDocLine(src string, bodyStart, pos int) bool {
+  lead := strings.TrimRight(src[bodyStart:pos], " \t*")
+  return strings.HasSuffix(lead, "\n")
+}
+
+// endOfMarkdownCode returns the end of the code that the backticks at `start`
+// open. A run of the same length closes it. Without one, three or more
+// backticks are a fence that reaches `end`, and fewer are plain text.
+func endOfMarkdownCode(src string, start, end int) int {
+  runEnd := func(i int) int {
+    for i < end && src[i] == '`' {
+      i++
+    }
+    return i
+  }
+  open := runEnd(start)
+  for i := open; i < end; i++ {
+    if src[i] != '`' {
       continue
     }
-    // Find the first non-whitespace, non-`*` byte on the next line.
-    j := i + 1
-    for j < block.bodyEnd {
-      c := src[j]
-      if c == ' ' || c == '\t' || c == '\r' || c == '*' {
-        j++
-        continue
-      }
-      break
+    after := runEnd(i)
+    if after-i == open-start {
+      return after
     }
-    if j < block.bodyEnd && src[j] == '@' {
-      return j
-    }
+    i = after
   }
-  return block.bodyEnd
+  if open-start >= 3 {
+    return end
+  }
+  return open
 }
 
 // isJSDocTagByte reports whether `b` is an ASCII letter that may appear in a

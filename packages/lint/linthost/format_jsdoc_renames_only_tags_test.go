@@ -9,7 +9,8 @@ import (
 // rule replaces.
 //
 // Built-in and configured synonyms become one name. Text that only looks like
-// a tag stays: an address, the body of an example and a string literal. A
+// a tag stays: an address, a longer name, the body of an example, code between
+// backticks and a string literal. A
 // configured name that is no tag name is ignored, so the built-in one applies.
 //
 //  1. Write synonyms, canonical tags and lookalikes, with a synonym beside
@@ -58,6 +59,19 @@ func TestFormatJsdocRenamesOnlyTags(t *testing.T) {
     {name: "strings", src: strs},
     {name: "strings beside a tag", src: "/** @return number */\n" + strs, want: "/** @returns number */\n" + strs},
     {name: "example", src: example, want: renamed},
+    {name: "longer names", src: "/**\n * @return-code number\n * @method_name run\n * @arg2 second\n * @desc.short text\n * @returnValue one\n * @arg last\n */\n", want: "/**\n * @return-code number\n * @method_name run\n * @arg2 second\n * @desc.short text\n * @returnValue one\n * @param last\n */\n"},
+    {name: "name ends", src: "/** @return{number} one */\n/** @virtual*/\n/**\t@func\trun */\n/**\r\n * @desc\r\n * text\r\n */\n", want: "/** @returns{number} one */\n/** @abstract*/\n/**\t@function\trun */\n/**\r\n * @description\r\n * text\r\n */\n"},
+    {
+      name: "code in a description",
+      src:  "/**\n * Write ` @arg x ` or `` ` @arg y ``.\n *\n * ```ts\n * @virtual\n * class Model {}\n * ```\n *\n * It's a lone ` mark.\n * @return one\n */\n",
+      want: "/**\n * Write ` @arg x ` or `` ` @arg y ``.\n *\n * ```ts\n * @virtual\n * class Model {}\n * ```\n *\n * It's a lone ` mark.\n * @returns one\n */\n",
+    },
+    {
+      name: "code in an example",
+      src:  "/**\n * @example\n * ```ts\n * @virtual\n * class Model {}\n * ```\n * @arg one\n * @example run( @arg two )\n * @return three\n */\n",
+      want: "/**\n * @example\n * ```ts\n * @virtual\n * class Model {}\n * ```\n * @param one\n * @example run( @arg two )\n * @returns three\n */\n",
+    },
+    {name: "open fence", src: "/**\n * @arg one\n * ```ts\n * @virtual\n * ``\n * @return two\n */\n", want: "/**\n * @param one\n * ```ts\n * @virtual\n * ``\n * @return two\n */\n"},
     {name: "example closed by a synonym", src: closing(example, "@arg trailing parameter"), want: closing(renamed, "@param trailing parameter")},
   }
   for name, malformed := range map[string]string{"empty": "", "space": "my tag", "mark": "returns!"} {
