@@ -43,7 +43,8 @@ func (breakingFormatRule) Check(ctx *publicrule.Context, node *shimast.Node) {
 //     leaves other valid syntax, require every remaining token.
 //  3. Let a rule's own edit make the error, and require the original text.
 //  4. Let a rule panic, and require the edits of the other rules.
-//  5. Require exit code 2 and a report that names each of those files.
+//  5. Publish the three files. Require exit code 2 and a report that names each,
+//     in the editor too.
 //
 // @evidence contracts/testing.md#behavioral-verification The command's per-file formatter decides the text, and its outcome gives the exit code and the report.
 // @evidence contracts/testing.md#independent-expectations The source is the expectation. The compiler's own parser decides which texts hold an error.
@@ -103,13 +104,12 @@ func TestCommandFormatLeavesUnparsableFilesUntouched(t *testing.T) {
     everyToken(t, memoryFormatter(map[string]any{"semi": false, "trailingComma": "none", "arrowParens": "avoid", "printWidth": 20}))
   })
 
-  outcome := formatOutcome{}
   conflict := "<<<<<<< HEAD\nconst a = 'x'\n=======\nconst a = 'y'\n>>>>>>> other\n"
   file := parseSourceText(t, "/project/conflict.ts", conflict)
-  if result := formatter.format(file); result.text != conflict || result.walks != 0 || result.edits != 0 {
-    t.Errorf("conflict markers: %+v, want the text untouched and no walk", result)
+  unparsed := formatter.format(file)
+  if unparsed.text != conflict || unparsed.walks != 0 || unparsed.edits != 0 {
+    t.Errorf("conflict markers: %+v, want the text untouched and no walk", unparsed)
   }
-  outcome.unparsed = file.Diagnostics()
   // The cascade over a contributor's rules drops the edits of such a file.
   whole := parseSourceText(t, "/project/whole.ts", "const a = 'x'\n")
   if kept := parsedFormatFindings([]*Finding{{File: file}, {File: whole}}); len(kept) != 1 || kept[0].File != whole {
@@ -129,19 +129,32 @@ func TestCommandFormatLeavesUnparsableFilesUntouched(t *testing.T) {
   }
   breaking := fileFormatter{engine: engine, currentDirectory: "/project", cycle: &cycleMemo{}}
   const source = "const broken = 1\n"
-  result := breaking.format(parseSourceText(t, "/project/broken.ts", source))
-  if result.text != source || result.edits != 0 || result.unsettled != nil || result.corrupted == nil {
-    t.Fatalf("a rule that breaks its file: %+v, want the original text", result)
+  corrupted := breaking.format(parseSourceText(t, "/project/broken.ts", source))
+  if corrupted.text != source || corrupted.edits != 0 || corrupted.unsettled != nil || corrupted.corrupted == nil {
+    t.Fatalf("a rule that breaks its file: %+v, want the original text", corrupted)
   }
-  result.corrupted.path = "/project/broken.ts"
-  outcome.corrupted = append(outcome.corrupted, *result.corrupted)
 
   // A rule that panics takes no other rule's edits with it.
-  result = breaking.format(parseSourceText(t, "/project/panics.ts", "const panics = 1\n"))
-  if result.text != "const panics = 1;\n" || len(result.failures) != 1 {
-    t.Fatalf("a rule that panics: %+v, want the edits of the others and one failure", result)
+  const panics = "const panics = 1\n"
+  panicked := breaking.format(parseSourceText(t, "/project/panics.ts", panics))
+  if panicked.text != "const panics = 1;\n" || len(panicked.failures) != 1 {
+    t.Fatalf("a rule that panics: %+v, want the edits of the others and one failure", panicked)
   }
-  outcome.failures = result.failures
+  // A lint rule that shares the cascade fails the check, not the format.
+  if failures := formatRuleFailures([]*Finding{{Rule: "no-var", engineFailure: true}, {Rule: name}}); len(failures) != 0 {
+    t.Errorf("%d failures of the format, want none", len(failures))
+  }
+  taken := sourceStore{replace: func(string, string, string) (bool, error) { return true, nil }}
+  outcome, _ := breaking.publish(taken, []formattedSource{unparsed, corrupted, panicked})
+  if len(outcome.unparsed) == 0 || len(outcome.corrupted) != 1 || len(outcome.failures) != 1 {
+    t.Fatalf("published %+v, want each kind of file", outcome)
+  }
+  // The editor gets the edits and the same report.
+  var editor bytes.Buffer
+  edit, code := lspFormatText(&lspCommandOptions{cwd: "/project", uri: "file:///project/panics.ts", stderr: &editor}, "/project/panics.ts", panics, engine)
+  if code != 0 || edit == nil || editor.String() != ruleFailureReport(panicked.failures) {
+    t.Errorf("the editor got code %d, edit %+v and %q", code, edit, editor.String())
+  }
 
   // Each kind of file alone fails the command.
   for _, alone := range []formatOutcome{{unparsed: outcome.unparsed}, {corrupted: outcome.corrupted}, {failures: outcome.failures}} {
@@ -155,7 +168,7 @@ func TestCommandFormatLeavesUnparsableFilesUntouched(t *testing.T) {
   }
   for _, text := range []string{
     "conflict.ts",
-    "@ttsc/lint: formatting /project/broken.ts with [" + name + "] gave it a syntax error; the file was left as it was\n",
+    "@ttsc/lint: formatting " + absoluteProjectPath("/project", "/project/broken.ts") + " with [" + name + "] gave it a syntax error; the file was left as it was\n",
     "@ttsc/lint: /project/panics.ts: Rule \"" + name + "\" panicked while checking this node: no such node.",
   } {
     if !strings.Contains(stderr.String(), text) {

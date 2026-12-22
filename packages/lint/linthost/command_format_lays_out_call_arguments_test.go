@@ -457,6 +457,15 @@ func TestCommandFormatLaysOutCallArguments(t *testing.T) {
   [dep],
 );
 `},
+    // Without a dependency the callback may hug, but only a hook's arrow may do
+    // so past the width.
+    {name: "function_expression_before_an_empty_array_explodes", src: `runAnExtremelyLongFunctionNameThatDefinitelyPushesTheOpenParenLineWayPastEightyCol(
+  function () {
+    doStuff();
+  },
+  [],
+);
+`},
   })
 
   // The same callback in front of each kind of argument. Both layouts are
