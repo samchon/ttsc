@@ -1,3 +1,5 @@
+import type { MessagePort } from "node:worker_threads";
+
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
@@ -53,7 +55,7 @@ export namespace WatchTopologyWorkerProtocol {
    * An operation carries the data the worker needs to dispatch it.
    *
    * @evidence contracts/common.md#principled-implementation Discriminated method names pair each actual operation with its required payload.
-   * @evidence contracts/common.md#clear-and-simple-design One union describes the core's five transport operations.
+   * @evidence contracts/common.md#clear-and-simple-design One union describes the core's transport operations.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Publications retain complete input snapshots and source proof stores without filtering.
    * @evidence contracts/common.md#meaningful-documentation Prose identifies argument ownership and discriminated payloads.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The union executes no native operation.
@@ -68,6 +70,8 @@ export namespace WatchTopologyWorkerProtocol {
         programFiles?: readonly string[];
         /** Admit this build's report only while the worker revision holds. */
         expectedMembershipRevision?: number;
+        /** When the build that reported `programFiles` began (#2305). */
+        startedAt?: number;
         /**
          * `reportFollows`: a reporting build starts after this refresh, whose
          * report answers a root project nothing listed yet (#2016).
@@ -84,6 +88,8 @@ export namespace WatchTopologyWorkerProtocol {
         repairedWorkspaceAnchors?: readonly string[];
       }
     | { method: "setProjectInputs"; inputs: ITtscProjectInputSnapshot }
+    /** What the last build left unresolved, as `unresolvedImportsOf` tells it. */
+    | { method: "followUnresolvedImports"; imports: string }
     | {
         /** The launcher's answer to one `candidates` event. */
         method: "answerCandidates";
@@ -124,9 +130,49 @@ export namespace WatchTopologyWorkerProtocol {
     | { id: number; ok: true }
     | { id: number; ok: false; error: unknown }
     | { event: "input"; change: WatchInputChange; membershipRevision: number }
+    | { event: "rewrite"; change: WatchInputChange; changedAt: number }
     | { event: "topology"; membershipRevision: number }
     | { event: "candidates"; question: number; paths: readonly string[] }
     | { event: "debug"; text: string }
     | { event: "error"; location: string; error: unknown }
+    /** The topology could not be opened; nothing else follows. */
+    | { event: "failure"; error: unknown }
     | { event: "roots" | "unavailable"; roots: readonly string[] };
+
+  /**
+   * What a shared thread receives beside its topologies' own ports (#2309).
+   *
+   * @evidence contracts/common.md#principled-implementation Opening carries the options and the transferred port together, and retirement is explicit.
+   * @evidence contracts/common.md#clear-and-simple-design Two messages describe the thread's whole life.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Topology operations never travel here.
+   * @evidence contracts/common.md#meaningful-documentation The summary separates this lane from the topologies' ports.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The type executes nothing.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The type chooses no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The type grants no reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The type acquires nothing; the thread's owner releases it.
+   */
+  export type Opening =
+    | { options: Options; port: MessagePort }
+    | { retire: true };
+
+  /**
+   * The launcher's end of one topology: a worker of its own, or a connection to
+   * a shared one.
+   *
+   * @evidence contracts/common.md#principled-implementation The members are what AsyncWatchTopology uses of a Node worker, with their meanings.
+   * @evidence contracts/common.md#clear-and-simple-design One structural type lets a worker and a connection stand in the same place.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Error and exit stay separate events, so neither owner hides a death.
+   * @evidence contracts/common.md#meaningful-documentation The summary names both implementations.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The type executes nothing.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The type chooses no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The type grants no reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The type acquires nothing; its implementations own their threads and ports.
+   */
+  export interface Endpoint {
+    on(event: "message", listener: (reply: Reply) => void): unknown;
+    on(event: "error", listener: (error: unknown) => void): unknown;
+    once(event: "exit", listener: (code: number) => void): unknown;
+    postMessage(request: Request): void;
+    terminate(): Promise<unknown>;
+  }
 }

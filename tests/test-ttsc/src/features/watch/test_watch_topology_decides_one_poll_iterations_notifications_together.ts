@@ -25,16 +25,22 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Deliver another notification afterwards: it is decided in a batch of its own.
  * 3. Edit a declared project-input directory's entry and deliver two notifications
  *    in one turn: the directory is rescanned once.
+ * 4. Deliver one and then twenty unrelated files above the project in one turn:
+ *    beyond each file's own path, the larger batch resolves no more physical
+ *    paths than the smaller one, the missing cache directory included
+ *    (samchon/ttsc#2308).
  *
- * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings and reload-directory reads counted through its supplied operations are the observed behavior.
- * @evidence contracts/testing.md#independent-expectations One decision per batch and a later batch for a later notification follow from the coalescing contract; the authored file fixes what the listing must contain.
- * @evidence contracts/testing.md#distinguishing-cases A compiler-lane pair, a later compiler notification and a project-input pair are separate rows.
+ * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings, reload-directory reads and native path resolutions counted at its boundaries are the observed behavior.
+ * @evidence contracts/testing.md#independent-expectations One decision per batch and a later batch for a later notification follow from the coalescing contract; the authored file fixes what the listing must contain; the one-file batch fixes what the twenty-file batch may resolve.
+ * @evidence contracts/testing.md#distinguishing-cases A compiler-lane pair, a later compiler notification, a project-input pair and unrelated batches of two sizes are separate rows.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_decides_one_poll_iterations_notifications_together(): Promise<void> {
-  const root = TestProject.physicalPath(
+  const workspace = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-watch-notification-batch-"),
   );
+  const root = path.join(workspace, "app");
+  const cache = path.join(root, "absent-cache");
   const source = path.join(root, "src");
   const docs = path.join(root, "docs");
   fs.mkdirSync(source, { recursive: true });
@@ -51,6 +57,7 @@ export async function test_watch_topology_decides_one_poll_iterations_notificati
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const topology = new WatchTopology(
     {
+      cacheDir: cache,
       cwd: root,
       files: [],
       projectRoot: root,
@@ -117,8 +124,60 @@ export async function test_watch_topology_decides_one_poll_iterations_notificati
     deliverWatchEvent(recorder.watchers, path.join(docs, "b.md"), "change");
     await checkPhase();
     assert.equal(docsReads, reads + 1, "the pair rescans the directory once");
+
+    // 4. The lane observes the workspace for the manifest declared there.
+    topology.setProjectInputs({
+      files: [],
+      globs: [],
+      reloadDirectories: [docs],
+      reloadFiles: [path.join(workspace, "package.json")],
+      root,
+    });
+    await topology.whenIdle();
+    const resolvedFor = async (count: number): Promise<string[]> => {
+      const files = Array.from({ length: count }, (_, index) =>
+        path.join(workspace, `unrelated-${count}-${index}.log`),
+      );
+      for (const file of files) fs.writeFileSync(file, "log\n");
+      const resolved = await recordRealpaths(async () => {
+        for (const file of files) {
+          deliverWatchEvent(recorder.watchers, file, "rename");
+          deliverWatchEvent(recorder.watchers, file, "change");
+        }
+        await checkPhase();
+      });
+      const own = resolved.filter((location) => files.includes(location));
+      assert.ok(
+        own.length <= count,
+        `each file is resolved at most once: ${JSON.stringify(own)}`,
+      );
+      return resolved.filter((location) => !files.includes(location));
+    };
+    const one = await resolvedFor(1);
+    const many = await resolvedFor(20);
+    assert.ok(one.includes(cache), "a batch looks for the missing cache");
+    assert.ok(
+      many.length <= one.length,
+      `twenty events resolve what one does: ${JSON.stringify({ many, one })}`,
+    );
   } finally {
     topology.close();
   }
   assert.ok(recorder.watchers.every((watcher) => !watcher.active));
+}
+
+/** The paths `run` resolves natively, in order. */
+async function recordRealpaths(run: () => Promise<void>): Promise<string[]> {
+  const original = fs.realpathSync.native;
+  const resolved: string[] = [];
+  fs.realpathSync.native = ((location: fs.PathLike, options?: unknown) => {
+    resolved.push(path.resolve(String(location)));
+    return original(location, options as never);
+  }) as typeof fs.realpathSync.native;
+  try {
+    await run();
+  } finally {
+    fs.realpathSync.native = original;
+  }
+  return resolved;
 }

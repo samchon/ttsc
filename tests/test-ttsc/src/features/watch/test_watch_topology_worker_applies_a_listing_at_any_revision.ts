@@ -13,14 +13,15 @@ import { serveWatchTopologyWorker } from "../../../../../packages/ttsc/src/launc
  * overwriting it. A refresh without a report, as after a thrown build, lists
  * the current state, and skipping it at a moved revision could leave a file
  * that build imported unwatched. A report applied at its revision carries the
- * time that revision began, which precedes the build's reads.
+ * time that revision began, which precedes the build's reads, and the time its
+ * own build began (samchon/ttsc#2305).
  *
  * 1. Serve a recording topology whose membership revision is 5, begun at a fixed
  *    time.
  * 2. Send a report at revision 4, a thrown build's refresh at revision 4, a report
  *    at revision 5, and a refresh a reporting build follows.
  * 3. Require the topology to see exactly the last three, each with its mode, and
- *    the report alone with the revision's time.
+ *    the report alone with the revision's time and its build's.
  *
  * @evidence contracts/testing.md#behavioral-verification The production worker dispatcher serves real MessagePort requests; the recording topology observes which refreshes reach the core.
  * @evidence contracts/testing.md#independent-expectations The expected calls follow from the protocol: a report needs its revision, a listing carries none.
@@ -35,9 +36,10 @@ export async function test_watch_topology_worker_applies_a_listing_at_any_revisi
       programFiles?: readonly string[],
       mode?: string,
       readSince?: number,
+      startedAt?: number,
     ) => {
       calls.push(
-        `${notify} ${(programFiles ?? []).join(",")} ${mode ?? "default"} ${readSince ?? "-"}`,
+        `${notify} ${(programFiles ?? []).join(",")} ${mode ?? "default"} ${readSince ?? "-"} ${startedAt ?? "-"}`,
       );
     },
     close: () => undefined,
@@ -80,6 +82,7 @@ export async function test_watch_topology_worker_applies_a_listing_at_any_revisi
       method: "refresh",
       notify: true,
       programFiles: ["current.ts"],
+      startedAt: 2_000,
     });
     await send(4, {
       method: "refresh",
@@ -91,8 +94,8 @@ export async function test_watch_topology_worker_applies_a_listing_at_any_revisi
     channel.port2.close();
   }
   assert.deepEqual(calls, [
-    "true  reportFailed -",
-    "true current.ts default 1000",
-    "false  reportFollows -",
+    "true  reportFailed - -",
+    "true current.ts default 1000 2000",
+    "false  reportFollows - -",
   ]);
 }

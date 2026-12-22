@@ -43,6 +43,8 @@ The watcher follows TypeScript-Go's resolved program inputs instead of guessing 
 
 When a file appears or leaves, `@ttsc/lint` tells the watch from its loaded Program whether the project can select other files because of it. A file the project does not select starts nothing, and one it does starts one build. Without a check plugin that can tell, the installed compiler lists the project's files in the background. A file created beside the lint config reloads the configuration only if its name could change which config or module is selected.
 
+When a build cannot resolve an import, watch asks the compiler where it looked and waits there, also outside the project directory, as `tsc --watch` does. Creating the missing file starts a build. If its directory is missing too, watch waits at the nearest directory that exists. A missing `node_modules` directory above the project is not waited for, and `ttsc --watch <file>` does not wait outside the project.
+
 On Windows, input matching follows each directory's observed case policy, including when a directory is named `enabled` or `disabled` and Windows uses a non-English display language. If policy cannot be established, possible case aliases remain eligible for observation without merging their identities.
 
 Input decisions run on a separate thread so compiler listings, plugin content scans and filesystem case probes do not block the launcher's process retirement. Each build, including one that reuses unchanged project declarations, waits for its plugin and project-input baselines to be published before reading those inputs.

@@ -13,9 +13,9 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * those earlier barriers to answer before closing the callback channel. The
  * revision reader observes notifications sent even while the launcher is still
  * processing an older build, and the time it last moved, which a matching
- * report carries as a bound on its build's reads. The launcher's answer to a
- * membership question arrives as an operation too, so it keeps its order among
- * the publications around it.
+ * report carries as a bound on its build's reads, beside the later time that
+ * build itself began. The launcher's answer to a membership question arrives as
+ * an operation too, so it keeps its order among the publications around it.
  *
  * @evidence contracts/common.md#principled-implementation FIFO requests invoke actual core operations in order. An expected membership revision must match the worker's notifications before a build can publish. Close releases subscriptions before outstanding idle barriers finish and the reply port retires.
  * @evidence contracts/common.md#clear-and-simple-design One dispatcher owns operation correlation and answer lifetime; core callbacks and filesystem decisions remain separate.
@@ -82,6 +82,7 @@ async function execute(
           request.programFiles,
           request.mode,
           current.since,
+          request.startedAt,
         );
       break;
     }
@@ -95,6 +96,9 @@ async function execute(
       break;
     case "setProjectInputs":
       topology.setProjectInputs(request.inputs);
+      break;
+    case "followUnresolvedImports":
+      topology.followUnresolvedImports(request.imports);
       break;
     case "answerCandidates":
       answerCandidates(request.question, request.answer);

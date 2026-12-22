@@ -73,13 +73,17 @@ type SynchronizedWatcher = {
   on(event: "error", listener: (error: Error) => void): unknown;
 };
 
+/** The refusal with what to do about it, under the code it was raised with. */
 function watchLimitError(cause: unknown): Error {
-  return new Error(
-    `${cause instanceof Error ? cause.message : String(cause)}. ` +
-      "Changes in the directories left unwatched start no build. " +
-      (process.platform === "linux"
-        ? "Raise fs.inotify.max_user_watches or fs.inotify.max_user_instances with sysctl, or watch a smaller project."
-        : "Raise the limit of open files, or watch a smaller project."),
-    { cause },
+  return Object.assign(
+    new Error(
+      `${cause instanceof Error ? cause.message : String(cause)}. ` +
+        "Changes in the directories left unwatched start no build. " +
+        (process.platform === "linux"
+          ? "Raise fs.inotify.max_user_watches or fs.inotify.max_user_instances with sysctl, or watch a smaller project."
+          : "Raise the limit of open files, or watch a smaller project."),
+      { cause },
+    ),
+    { code: (cause as NodeJS.ErrnoException).code },
   );
 }

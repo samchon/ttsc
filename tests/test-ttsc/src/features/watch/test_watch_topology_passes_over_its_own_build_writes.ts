@@ -22,8 +22,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * ended with several listings. tsc's watch passes over the files its program
  * emitted.
  *
- * 1. Watch a project whose configured cache directory lies inside it, with the
- *    project root as a project-input reload directory.
+ * 1. Watch a project whose configured cache directory lies inside it, does not
+ *    exist yet and is spelled through a link, with the project root as a
+ *    project-input reload directory.
  * 2. Write an identity listing and a plugin use marker in the cache, create the
  *    cache directory entry, and rewrite the emitted output: assert no listing
  *    and no rescan.
@@ -58,9 +59,13 @@ export async function test_watch_topology_passes_over_its_own_build_writes(): Pr
   let rootReads = 0;
   const changes: WatchInputChange[] = [];
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
+  // The configured spelling leads through a link, and events name the place it
+  // leads to once the cache exists.
+  const alias = path.join(TestProject.tmpdir("ttsc-watch-own-alias-"), "app");
+  fs.symlinkSync(root, alias, "junction");
   const topology = new WatchTopology(
     {
-      cacheDir: cache,
+      cacheDir: path.join(alias, path.basename(cache)),
       cwd: root,
       files: [],
       projectRoot: root,

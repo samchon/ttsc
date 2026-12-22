@@ -4,6 +4,7 @@ import path from "node:path";
 
 import type { WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
+import { changedBeforeRead } from "../../../../../packages/ttsc/src/launcher/internal/watch/planCompilerDirectoryWatchEvent";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import {
   deliverWatchEvent,
@@ -29,10 +30,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    assert only the library listed, nothing listed at the report or the next,
  *    no rebuild, and the created source's edit heard.
  * 2. Apply the same report as begun before the created source's write, and a later
- *    report adding a source in a new directory, begun before or after its
- *    write: assert the first rebuilds as an edit of the created source without
- *    reloading the Program, and the later one only when begun before, except
- *    under the recursive Windows backend, whose watcher heard it.
+ *    report adding a source in a new directory, begun before or after its write
+ *    while the last notification always lies before it (#2305): assert the
+ *    first rebuilds as an edit of the created source without reloading the
+ *    Program, and the later one only when begun before, except under the
+ *    recursive Windows backend, whose watcher heard it.
  * 3. Create a library source between its listing and the registration, with a
  *    report awaited or no build following: assert the inspection lists both
  *    projects again, rebuilding for the report, and that each project lists
@@ -42,6 +44,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    first refresh after it lists both projects and rebuilds only for that
  *    member, as its edit, and the second throw, with nothing waiting, lists
  *    nothing.
+ * 5. Create a source while the first build runs, then fail that build and the
+ *    listing after it, twice, and edit a source below the root: assert the
+ *    creation waits, starts one build after the first failure and none after
+ *    the second, and the edit starts one (samchon/ttsc#2304).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects with recorded watchers; listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The fixture fixes which project a report covers (the root), when each build began relative to each write, and which file appeared without an event, so listing counts, rebuilds and the heard edit are authored from the issue's contract.
@@ -83,8 +89,11 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
       library?: string[];
       /** Runs once after the library's next listing answered. */
       afterLibraryListing?: () => void;
+      /** Ask a resident host about paths, as the launcher's watch does. */
+      resident?: boolean;
     } = {},
   ) => {
+    const compiler: { failure?: Error } = {};
     const library = options.library ?? [shared];
     let afterLibraryListing = options.afterLibraryListing;
     const listed: string[] = [];
@@ -103,12 +112,16 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
           throw error;
         },
         onInputChange: (change) => changes.push(change),
+        ...(options.resident === true
+          ? { onMembershipCandidates: async () => "unknown" as const }
+          : {}),
         onTopologyChange: () => undefined,
       },
       recorder.openDirectoryWatch,
       recorder.openFileWatch,
       fs.readdirSync,
       (project) => {
+        if (compiler.failure !== undefined) throw compiler.failure;
         const name = path.basename(path.dirname(project.path));
         listed.push(name);
         if (name !== "lib") return [main];
@@ -119,7 +132,7 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
       },
     );
     current = topology;
-    return { changes, library, listed, recorder, topology };
+    return { changes, compiler, library, listed, recorder, topology };
   };
   const settled = async () => {
     await current?.whenIdle();
@@ -213,7 +226,15 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
       "app/src/nested/nested.ts",
       "export const nested = 1;\n",
     );
-    late.topology.refresh(true, [main, created, nested], undefined, after());
+    // The last notification can lie long before the build, whose own start
+    // alone tells that it read the member as it is (#2305).
+    late.topology.refresh(
+      true,
+      [main, created, nested],
+      undefined,
+      before(),
+      after(),
+    );
     await settled();
     assert.equal(
       late.changes.length,
@@ -228,6 +249,7 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
       true,
       [main, created, nested, deeper],
       undefined,
+      before(),
       before(),
     );
     await settled();
@@ -300,7 +322,10 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
 
   // 4. A build that throws reports nothing, so the refresh after it lists
   // while anything waits for a report; later throwing builds leave the next
-  // build's report to re-resolve.
+  // build's report to re-resolve. A listing takes a member written just before
+  // its refresh for an edit, so the member has to be older than that first.
+  while (!changedBeforeRead(fs.statSync(main).ctimeMs, Date.now()))
+    await new Promise((resolve) => setTimeout(resolve, 10));
   const failed = open();
   try {
     failed.topology.refresh(false, undefined, "reportFollows");
@@ -360,5 +385,46 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     );
   } finally {
     saving.topology.close();
+  }
+
+  // 5. The build and the listing after it both fail, so no report is coming:
+  // what the watch heard, or hears next, starts the build that may succeed.
+  const broken = open({ resident: true });
+  try {
+    broken.topology.refresh(false, undefined, "reportFollows");
+    await settled();
+    const during = write("app/during.ts", "export const during = 1;\n");
+    deliverWatchEvent(broken.recorder.watchers, during, "rename");
+    await settled();
+    assert.equal(
+      broken.changes.length,
+      0,
+      `an event waits for the expected report: ${JSON.stringify(broken.changes)}`,
+    );
+    broken.compiler.failure = new Error("no compiler");
+    const fail = (): WatchInputChange[] => {
+      assert.throws(
+        () => broken.topology.refresh(true, undefined, "reportFailed"),
+        /no compiler/,
+      );
+      return broken.changes.splice(0);
+    };
+    assert.deepEqual(
+      fail(),
+      [{ invalidate: true, kind: "compiler" }],
+      "what the failed build may have missed starts another",
+    );
+    assert.deepEqual(fail(), [], "the same state starts no third build");
+    fs.appendFileSync(main, "export const repaired = 1;\n");
+    deliverWatchEvent(broken.recorder.watchers, main, "change");
+    await settled();
+    assert.deepEqual(
+      broken.changes,
+      [{ invalidate: true, kind: "compiler", path: main }],
+      "an edit below the root is heard without any listing",
+    );
+    fs.rmSync(during);
+  } finally {
+    broken.topology.close();
   }
 }

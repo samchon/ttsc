@@ -31,6 +31,8 @@ import { fingerprintInitialLSPProjectInputSnapshot } from "./fingerprintInitialL
 import { initialLSPProjectInputSnapshotIsCurrent } from "./initialLSPProjectInputSnapshotIsCurrent";
 import { materializeLSPPluginManifest } from "./materializeLSPPluginManifest";
 import { needsStdio } from "./needsStdio";
+import { selectStableLSPPlugins } from "./selectStableLSPPlugins";
+import { witnessLSPReloadInputs } from "./witnessLSPReloadInputs";
 
 /**
  * Drive the ttscserver native binary from a node launcher. The launcher is
@@ -47,12 +49,12 @@ import { needsStdio } from "./needsStdio";
  * - Delegate with inherited stdio and convert a reported POSIX signal to an exit
  *   status. Windows termination has no POSIX signal number.
  *
- * @evidence contracts/common.md#principled-implementation The native host's shared parser resolves the complete original invocation before project reads; its effective cwd/config/binary drive preparation while final caller argv remains intact. A discovered project uses repeated selection and current reload-fingerprint checks before manifest handoff; native metadata dispatch skips preparation and failed implicit config reading leaves discovery without a JS plugin manifest. Native refusal and final status or reported signal propagate, without certifying descendant completion.
+ * @evidence contracts/common.md#principled-implementation The native host's shared parser resolves the complete original invocation before project reads; its effective cwd/config/binary drive preparation while final caller argv remains intact. A discovered project hands off a selection whose inputs provably stood since before its load, or one that a repeated selection and current reload fingerprints confirm; native metadata dispatch skips preparation and failed implicit config reading leaves discovery without a JS plugin manifest. Native refusal and final status or reported signal propagate, without certifying descendant completion.
  * @evidence contracts/common.md#clear-and-simple-design A private native query supplies effective launch options to Node-owned package preparation. No JavaScript flag parser competes with the Go parser; selection confirmation, snapshots and manifest transport remain private responsibilities beneath this synchronous launcher.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Bounded confirmation addresses real startup filesystem drift and fails explicitly when unstable; native process and environment APIs carry the selected plugins without foreign patching or test-specific branches.
  * @evidence contracts/common.md#meaningful-documentation The native description names setup responsibilities and platform-specific termination meaning; private context/member documentation records ownership with paragraph and tag separation following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Shared environment merge/removal resolves Windows variable aliases while POSIX names remain exact; native paths and argv avoid shell quoting, and chmod plus signal status are isolated to their supported native platforms.
- * @evidence contracts/performance.md#efficient-algorithms One native launch query parses argv and returns selected option strings before project startup. Startup allows three confirmation attempts, each containing two plugin loads and project-input captures. Native config/source/environment/runtime observations, delegated builds/queries, manifest/argv/result bytes, fingerprint reads and sorted snapshot serialization contribute work beyond plugin counts. Transport keys deduplicate binary/context-mode queries within one capture; attempt count is not a total time or child-count bound.
+ * @evidence contracts/performance.md#efficient-algorithms One native launch query parses argv and returns selected option strings before project startup. A selection whose inputs stood since before its load is loaded once (`selectStableLSPPlugins`); otherwise startup allows three confirmation attempts, each containing two plugin loads and project-input captures. Native config/source/environment/runtime observations, delegated builds/queries, manifest/argv/result bytes, fingerprint reads and sorted snapshot serialization contribute work beyond plugin counts. Transport keys deduplicate binary/context-mode queries within one capture; attempt count is not a total time or child-count bound.
  * @evidence contracts/performance.md#reuse-equivalent-work Each capture reuses one project-input snapshot per binary/context mode; plugin loader and binary owners supply validated persistent reuse, while confirmation must observe current selection rather than reuse an unchecked snapshot.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The launcher owns the synchronous native query and final host invocation and, when allocated, its manifest disposer in finally. Query output has no independent byte ceiling; the matching native host returns selected argv strings. Startup helpers own their additional native children/files; selected and confirmation maps coexist during an attempt and serialized records have no input-size ceiling here. Disposal failures remain observable and can prevent status return; abnormal interruption does not guarantee cleanup or descendant settlement.
  */
@@ -299,7 +301,11 @@ function resolveLspExecutionContext(
     process.env.TTSC_PLUGIN_CONFIG_DIR === ""
       ? undefined
       : path.resolve(cwd, process.env.TTSC_PLUGIN_CONFIG_DIR);
-  let initialProject: ReturnType<typeof readProjectConfig>;
+  // Taken before the first read of the project, which the selection rests on.
+  const directory =
+    tsconfig === undefined ? cwd : path.dirname(path.resolve(cwd, tsconfig));
+  const witness = witnessLSPReloadInputs(directory);
+  let initialProject: ReturnType<typeof readProjectConfig> | undefined;
   try {
     initialProject = readProjectConfig({ cwd, tsconfig });
   } catch (error) {
@@ -317,77 +323,99 @@ function resolveLspExecutionContext(
       tsgoBinary: tsgo.binary,
     };
   }
-  let project = initialProject;
-  for (
-    let attempt = 1;
-    attempt <= LSP_SELECTION_STABILITY_ATTEMPTS;
-    attempt++
-  ) {
-    const loaded = loadLSPProjectPlugins(project, cwd, pluginConfigOrigin);
-    const selectedProject = loaded.project;
-    const tsgo = resolveTsgo({
-      binary: launch.tsgo,
-      cwd: selectedProject.root,
-      resolveFrom: __filename,
-    });
-    const initialProjectInputs = captureInitialLSPProjectInputs({
-      identities: loaded.identities,
-      nativePlugins: loaded.nativePlugins,
-      pluginConfigOrigin,
-      project: selectedProject,
-      tsgoBinary: tsgo.binary,
-    });
-    const confirmationProject = readProjectConfig({ cwd, tsconfig });
-    const confirmation = loadLSPProjectPlugins(
-      confirmationProject,
-      cwd,
-      pluginConfigOrigin,
-    );
-    const confirmedProject = confirmation.project;
-    const confirmedTsgo = resolveTsgo({
-      binary: launch.tsgo,
-      cwd: confirmedProject.root,
-      resolveFrom: __filename,
-    });
-    const confirmedProjectInputs = captureInitialLSPProjectInputs({
-      identities: confirmation.identities,
-      nativePlugins: confirmation.nativePlugins,
-      pluginConfigOrigin,
-      project: confirmedProject,
-      tsgoBinary: confirmedTsgo.binary,
-    });
-    const selectionInputs = captureLSPPluginSelectionInputs(confirmation);
-    if (
-      selectionInputs !== undefined &&
-      lspSelectionSignature(selectedProject, loaded.nativePlugins) ===
-        lspSelectionSignature(confirmedProject, confirmation.nativePlugins) &&
-      initialLSPProjectInputsEqual(
-        initialProjectInputs,
-        confirmedProjectInputs,
-      ) &&
-      [...confirmedProjectInputs.values()].every(
+  const stable = selectStableLSPPlugins({
+    attempts: LSP_SELECTION_STABILITY_ATTEMPTS,
+    capture: ({ loaded }) => captureLSPPluginSelectionInputs(loaded),
+    confirms: (first, second) =>
+      lspSelectionSignature(
+        first.loaded.project,
+        first.loaded.nativePlugins,
+      ) ===
+        lspSelectionSignature(
+          second.loaded.project,
+          second.loaded.nativePlugins,
+        ) &&
+      initialLSPProjectInputsEqual(first.projectInputs, second.projectInputs) &&
+      [...second.projectInputs.values()].every(
         initialLSPProjectInputSnapshotIsCurrent,
-      )
-    ) {
+      ),
+    inputs: (selection) => unprovenLSPInputs(selection),
+    project: directory,
+    select: () => {
+      const project = initialProject ?? readProjectConfig({ cwd, tsconfig });
+      initialProject = undefined;
+      const loaded = loadLSPProjectPlugins(project, cwd, pluginConfigOrigin);
+      const tsgo = resolveTsgo({
+        binary: launch.tsgo,
+        cwd: loaded.project.root,
+        resolveFrom: __filename,
+      });
       return {
-        initialProjectInputs: confirmedProjectInputs,
-        nativePlugins: confirmation.nativePlugins,
-        selectionInputs,
-        ...(confirmation.identities === undefined
-          ? {}
-          : { identities: confirmation.identities }),
-        projectContext: {
-          ...confirmedProject.identity,
-          ...(pluginConfigOrigin === undefined ? {} : { pluginConfigOrigin }),
-        },
-        tsgoBinary: confirmedTsgo.binary,
+        loaded,
+        projectInputs: captureInitialLSPProjectInputs({
+          identities: loaded.identities,
+          nativePlugins: loaded.nativePlugins,
+          pluginConfigOrigin,
+          project: loaded.project,
+          tsgoBinary: tsgo.binary,
+        }),
+        tsgoBinary: tsgo.binary,
       };
-    }
-    project = confirmedProject;
-  }
-  throw new Error(
-    `ttscserver: project plugin selection remained unstable across ${LSP_SELECTION_STABILITY_ATTEMPTS} bounded startup attempts`,
+    },
+    witness,
+  });
+  if (stable === undefined)
+    throw new Error(
+      `ttscserver: project plugin selection remained unstable across ${LSP_SELECTION_STABILITY_ATTEMPTS} bounded startup attempts`,
+    );
+  const { loaded, projectInputs, tsgoBinary } = stable.selection;
+  return {
+    initialProjectInputs: projectInputs,
+    nativePlugins: loaded.nativePlugins,
+    selectionInputs: stable.inputs,
+    ...(loaded.identities === undefined
+      ? {}
+      : { identities: loaded.identities }),
+    projectContext: {
+      ...loaded.project.identity,
+      ...(pluginConfigOrigin === undefined ? {} : { pluginConfigOrigin }),
+    },
+    tsgoBinary,
+  };
+}
+
+/**
+ * The inputs of a selection its capture does not prove by content: the reload
+ * inputs its hosts reported, and host inputs the load recorded no hash for.
+ */
+function unprovenLSPInputs({
+  loaded,
+  projectInputs,
+}: {
+  loaded: ReturnType<typeof loadProjectPlugins>;
+  projectInputs: LSPExecutionContext["initialProjectInputs"];
+}) {
+  const deferred = new Set(
+    loaded.deferredHostInputs.map((file) => path.resolve(file)),
   );
+  const snapshots = [...projectInputs.values()];
+  return {
+    directories: snapshots.flatMap((snapshot) =>
+      (snapshot.reloadDirectories ?? []).map((location) => ({
+        location,
+        names: snapshot.reloadDirectoryEntries?.[location],
+      })),
+    ),
+    files: [
+      ...loaded.hostInputs
+        .map((file) => path.resolve(file))
+        .filter(
+          (file) =>
+            !deferred.has(file) && !Object.hasOwn(loaded.hostInputHashes, file),
+        ),
+      ...snapshots.flatMap((snapshot) => snapshot.reloadFiles ?? []),
+    ],
+  };
 }
 
 function loadLSPProjectPlugins(

@@ -1,0 +1,64 @@
+import path from "node:path";
+import { Worker } from "node:worker_threads";
+
+import { restoreCompilerError } from "../../../internal/restoreCompilerError";
+import { workerModuleUrl } from "../../../internal/workerModuleUrl";
+import type { runCompilerListing } from "./runCompilerListing";
+
+/**
+ * Run one blocking compiler question on a thread of its own, so the thread that
+ * hears the watchers keeps hearing them and keeps admitting publications
+ * (#2145).
+ *
+ * The caller awaits the answer, and the thread ends with it. A question the
+ * compiler failed rejects with the compiler's message, as the synchronous call
+ * throws it.
+ *
+ * @param question Which operation `watchListingWorker` runs.
+ * @evidence contracts/common.md#principled-implementation The same operation runs elsewhere; its result or its error returns once, and a thread that ends without either rejects.
+ * @evidence contracts/common.md#clear-and-simple-design The synchronous operations keep the compiler invocation; this function owns the thread.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No partial or earlier answer replaces a failed one.
+ * @evidence contracts/common.md#meaningful-documentation The prose names which thread is freed and when the owned one ends.
+ * @evidence contracts/portability.md#os-neutral-implementation Node worker threads and structured clones carry the request on every host.
+ * @evidence contracts/performance.md#efficient-algorithms One thread and one compiler process per call, plus a clone of the answer.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Callers decide when an earlier answer still stands.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The worker holds one answer and exits after posting it.
+ */
+export function runOnListingThread<Answer>(
+  question: "inputs" | "unresolved",
+  ...[project, options]: Parameters<typeof runCompilerListing>
+): Promise<Answer> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(
+      workerModuleUrl(
+        path.join(__dirname, "watchListingWorker" + path.extname(__filename)),
+      ),
+      {
+        workerData: {
+          question,
+          request: [
+            project,
+            {
+              binary: options.binary,
+              compilerArgsCwd: options.compilerArgsCwd,
+              env: options.env,
+              passthrough: options.passthrough,
+              pinCompilerProject: options.pinCompilerProject,
+            },
+          ] satisfies Parameters<typeof runCompilerListing>,
+        },
+      },
+    );
+    worker.once("message", (reply: { answer: Answer } | { error: unknown }) =>
+      "answer" in reply
+        ? resolve(reply.answer)
+        : reject(restoreCompilerError(reply.error)),
+    );
+    worker.once("error", reject);
+    worker.once("exit", (code) =>
+      reject(
+        new Error(`ttsc: compiler listing thread exited with code ${code}`),
+      ),
+    );
+  });
+}

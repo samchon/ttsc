@@ -5,10 +5,21 @@ import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/Sideca
 import { restoreCompilerError } from "../../../internal/restoreCompilerError";
 import { workerModuleUrl } from "../../../internal/workerModuleUrl";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
+import type { ITtscCompilerDiagnostic } from "../../../structures/ITtscCompilerDiagnostic";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
+import type { WatchInputChange } from "./WatchInputChange";
 import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";
+import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
+import { unresolvedImportsOf } from "./unresolvedImportsOf";
+
+/**
+ * How long after a build an edit made during it may still be undelivered. A
+ * file restored within this time can share one notification with that edit, and
+ * only the restored state is then seen.
+ */
+const UNDELIVERED_EDIT_MS = 1_000;
 
 /**
  * Keep one watch topology and its native subscriptions on a worker thread.
@@ -37,7 +48,7 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * @evidence contracts/performance.md#bound-retention-and-release-resources One referenced worker, listeners, exit promise and uncapped pending map belong to the facade; creation failure precedes ownership transfer. Replies prune entries and failure rejects all entries. Close joins worker exit after native subscription close; failed close terminates and joins the thread while retaining error. Requests have no implicit deadline.
  */
 export class AsyncWatchTopology {
-  private readonly worker: Worker;
+  private readonly worker: WatchTopologyWorkerProtocol.Endpoint;
   private readonly exited: Promise<void>;
   private readonly pending = new Map<
     number,
@@ -45,6 +56,14 @@ export class AsyncWatchTopology {
   >();
   private sequence = 0;
   private observedMembershipRevision = 0;
+  /** The build started last, in epoch milliseconds. */
+  private build:
+    | { endedAt?: number; sequence: number; startedAt: number }
+    | undefined;
+  /** The last build during which each file was rewritten with equal bytes. */
+  private readonly rewrites = new Map<string, number>();
+  /** The unresolved imports reported last. */
+  private unresolved = "";
   private failure: unknown;
   private failed = false;
   private terminating = false;
@@ -52,14 +71,15 @@ export class AsyncWatchTopology {
 
   /**
    * Capture data options and start the worker; callbacks remain caller-owned.
-   * The optional factory observes worker transport without replacing globals.
+   * The optional factory supplies the worker transport, such as a connection to
+   * a thread other topologies share (`SharedWatchTopologyThread`).
    */
   public constructor(
     options: WatchTopologyWorkerProtocol.Options,
     private readonly callbacks: WatchTopologyWorkerProtocol.Callbacks,
-    createWorker: (options: WatchTopologyWorkerProtocol.Options) => Worker = (
-      selected,
-    ) =>
+    createWorker: (
+      options: WatchTopologyWorkerProtocol.Options,
+    ) => WatchTopologyWorkerProtocol.Endpoint = (selected) =>
       new Worker(
         workerModuleUrl(
           path.join(
@@ -139,6 +159,12 @@ export class AsyncWatchTopology {
             restoreCompilerError(reply.error),
           );
           break;
+        case "rewrite":
+          this.decideRewrite(reply.change, reply.changedAt);
+          break;
+        case "failure":
+          this.fail(restoreCompilerError(reply.error));
+          break;
         case "roots":
           this.callbacks.onProjectInputWatchRoots?.(reply.roots);
           break;
@@ -166,6 +192,46 @@ export class AsyncWatchTopology {
   /** Latest membership revision delivered by this worker. */
   public get membershipRevision(): number {
     return this.observedMembershipRevision;
+  }
+
+  /**
+   * Note that a build starts reading now. Its report then tells the files that
+   * changed after its reads from those it read as they are, and a file restored
+   * to its former bytes while it runs requests one more build, since it may
+   * have read what stood between (samchon/ttsc#2305, samchon/ttsc#2306).
+   *
+   * @returns The membership revision the build's report has to match.
+   * @evidence contracts/common.md#principled-implementation The start is taken before the caller's build reads anything, on the clock file times are compared with; the revision is the one delivered at that moment.
+   * @evidence contracts/common.md#clear-and-simple-design One call pairs the two facts every report needs.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The time belongs to the actual build rather than to an earlier notification.
+   * @evidence contracts/common.md#meaningful-documentation Prose states both uses of the start and the return value.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The method reads the clock and no native path.
+   * @evidence contracts/performance.md#efficient-algorithms It visits the files rewritten during the last two builds, normally none.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The method reuses no result.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One build record is kept, and rewrites older than the previous build are dropped here.
+   */
+  public beginBuild(): number {
+    const sequence = (this.build?.sequence ?? 0) + 1;
+    for (const [file, last] of this.rewrites)
+      if (last < sequence - 1) this.rewrites.delete(file);
+    this.build = { sequence, startedAt: Date.now() };
+    return this.observedMembershipRevision;
+  }
+
+  /**
+   * Note that the build started last has read everything it reads.
+   *
+   * @evidence contracts/common.md#principled-implementation A file rewritten later was not read between its two states, so the end bounds which rewrites concern the build.
+   * @evidence contracts/common.md#clear-and-simple-design It completes the record beginBuild opened.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A caller that never reports an end keeps every later rewrite as one of a running build.
+   * @evidence contracts/common.md#meaningful-documentation The summary states when to call it.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The method reads the clock and no native path.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The method stores one number.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The method reuses no result.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The method retains nothing beyond the build record.
+   */
+  public endBuild(): void {
+    if (this.build !== undefined) this.build.endedAt ??= Date.now();
   }
 
   /**
@@ -201,7 +267,9 @@ export class AsyncWatchTopology {
       expectedMembershipRevision,
       method: "refresh",
       notify,
-      ...(programFiles === undefined ? {} : { programFiles }),
+      ...(programFiles === undefined
+        ? {}
+        : { programFiles, startedAt: this.build?.startedAt }),
       ...(mode === undefined ? {} : { mode }),
     });
   }
@@ -251,6 +319,29 @@ export class AsyncWatchTopology {
   }
 
   /**
+   * Report which imports the build that just ended could not resolve, after its
+   * membership was refreshed. The reply does not wait for the compiler, which
+   * the core asks in the background (samchon/ttsc#2231).
+   *
+   * @evidence contracts/common.md#principled-implementation Every completed build's diagnostics are reported, so the core learns when an import appears, stays or leaves.
+   * @evidence contracts/common.md#clear-and-simple-design The diagnostics are reduced here to the one text the core compares.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The core still asks the compiler where it looked.
+   * @evidence contracts/common.md#meaningful-documentation Prose states when to call it and what the reply does not wait for.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The text crosses as data.
+   * @evidence contracts/performance.md#efficient-algorithms One pass over the diagnostics; builds without an unresolved import send nothing after the first such one.
+   * @evidence contracts/performance.md#reuse-equivalent-work A second report of nothing is not sent.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One text and one pending correlation are kept.
+   */
+  public followUnresolvedImports(
+    diagnostics: readonly ITtscCompilerDiagnostic[],
+  ): Promise<void> {
+    const imports = unresolvedImportsOf(diagnostics);
+    if (imports === "" && this.unresolved === "") return Promise.resolve();
+    this.unresolved = imports;
+    return this.request({ method: "followUnresolvedImports", imports });
+  }
+
+  /**
    * Wait for delivered topology work and its preceding callback messages.
    *
    * @evidence contracts/common.md#principled-implementation The worker's core barrier observes its scheduled owners, and callbacks sent before the completion reply arrive first on the same FIFO channel.
@@ -282,6 +373,30 @@ export class AsyncWatchTopology {
   public close(): Promise<void> {
     this.closing ??= this.finishClose();
     return this.closing;
+  }
+
+  /**
+   * Request one more build when a file was restored to its former bytes while a
+   * build ran, which may have read what stood between.
+   *
+   * A build can rewrite one of its own inputs with equal bytes every time it
+   * runs, as a code generator does. A file also rewritten during the build
+   * before therefore requests nothing, or the watch would never rest.
+   */
+  private decideRewrite(change: WatchInputChange, changedAt: number): void {
+    const build = this.build;
+    if (
+      build === undefined ||
+      change.path === undefined ||
+      changedBeforeRead(changedAt, build.startedAt) ||
+      (build.endedAt !== undefined &&
+        changedAt > build.endedAt + UNDELIVERED_EDIT_MS)
+    )
+      return;
+    const last = this.rewrites.get(change.path);
+    this.rewrites.set(change.path, build.sequence);
+    if (last === undefined || last < build.sequence - 1)
+      this.callbacks.onInputChange(change);
   }
 
   /**

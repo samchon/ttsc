@@ -28,6 +28,7 @@ import { resolveCleanTargets } from "../../plugin/internal/source/resolveCleanTa
 import { resolveSourceBuildCachePaths } from "../../plugin/internal/source/resolveSourceBuildCachePaths";
 import type { ITtscCompilerTransformation } from "../../structures/ITtscCompilerTransformation";
 import type { ITtscProjectInputSnapshot } from "../../structures/internal/ITtscProjectInputSnapshot";
+import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 import type { TtscSingleFileEmitOptions } from "../../structures/internal/TtscSingleFileEmitOptions";
 import { PendingResidentCheckWatchChanges } from "./PendingResidentCheckWatchChanges";
 import { SingleRootConfigPlacement } from "./SingleRootConfigPlacement";
@@ -749,7 +750,7 @@ function runWatch(
 
   const runOnce = async () => {
     const watch = topology!;
-    const membershipRevision = watch.membershipRevision;
+    const membershipRevision = watch.beginBuild();
     settlement.changed();
     const change = pendingChanges.take();
     if (process.env.TTSC_WATCH_DEBUG_INPUTS)
@@ -762,6 +763,9 @@ function runWatch(
     // The root project's membership as this cycle's own producer reported it;
     // the post-build refresh uses it instead of listing again (#1865).
     let programFiles: readonly string[] | undefined;
+    // What a completed project build reported, for the imports it left
+    // unresolved.
+    let diagnostics: TtscBuildResult["diagnostics"] | undefined;
     try {
       if (!options.preserveWatchOutput) {
         process.stdout.write("\x1bc");
@@ -805,6 +809,7 @@ function runWatch(
                 ? await runBuild.async(buildOptions)
                 : await resident.run(buildOptions, change);
             programFiles = result.programFiles;
+            diagnostics = result.diagnostics;
             // Watch output is one ordered stream. The diagnostics a build
             // produced and the "[ttsc] watch build …" marker that concludes
             // them reach a single merged reader, and on two pipes the OS may
@@ -834,6 +839,7 @@ function runWatch(
       completedBuild = true;
       marker = "watch build failed";
     } finally {
+      watch.endBuild();
       // A single-file build that failed after loading its Program still
       // reported it.
       if (
@@ -850,6 +856,10 @@ function runWatch(
           // is still in flight. It checks the same revision before applying
           // this build's report.
           await watch.refresh(true, programFiles, membershipRevision);
+          // The files an unresolved import waits for are in no Program, so
+          // their places are watched on their own (#2231).
+          if (diagnostics !== undefined && !closed)
+            await watch.followUnresolvedImports(diagnostics);
         } catch (error) {
           pendingChanges.lose();
           process.stderr.write(

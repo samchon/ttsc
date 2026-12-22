@@ -22,8 +22,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Reach A, which delegates B, and require per project: a listing whose
  *    re-resolution waits for the check's report (#2016), one `{}` check that
- *    publishes plugin and project inputs before its read, then a refresh with
- *    the check's `programFiles`; settle and replay add nothing.
+ *    publishes plugin and project inputs before its read, begun and ended for
+ *    the watch around those calls (#2305), then a refresh with the check's
+ *    `programFiles`; settle and replay add nothing.
  * 2. Report an input edit, a stale workspace-ownership input and a membership
  *    change during three first checks; require a cycle request for each and
  *    exactly one recheck with the expected delta, which also publishes through
@@ -196,6 +197,11 @@ export async function test_workspace_project_watch_registers_a_resident_project_
   assert.deepEqual(log(a), inCycle(a), "no sibling waits for a watch refresh");
   assert.deepEqual(log(b), inCycle(b), "a delegated project registers too");
   assert.equal(sessions, 2);
+  assert.deepEqual(
+    topologies.get(a)!.builds,
+    ["begin@1", "end@5"],
+    "the watch learns when the check began, before its first call, and ended",
+  );
   await watch.settle();
   assert.deepEqual(log(a), firstCheck(a));
   assert.deepEqual(log(b), firstCheck(b));
@@ -381,6 +387,20 @@ class ScriptedTopology implements ReturnType<
   public get membershipRevision(): number {
     return this.revision;
   }
+
+  /** How many calls had been logged when each check began and ended. */
+  public readonly builds: string[] = [];
+
+  public beginBuild(): number {
+    this.builds.push(`begin@${this.entries.length}`);
+    return this.revision;
+  }
+
+  public endBuild(): void {
+    this.builds.push(`end@${this.entries.length}`);
+  }
+
+  public async followUnresolvedImports(): Promise<void> {}
 
   public async refresh(
     notify: boolean,

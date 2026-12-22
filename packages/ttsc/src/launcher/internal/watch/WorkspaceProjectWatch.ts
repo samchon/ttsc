@@ -12,6 +12,7 @@ import type { TtscPluginSourceInputsHandler } from "../../../structures/internal
 import { PendingResidentCheckWatchChanges } from "../PendingResidentCheckWatchChanges";
 import { createWorkspaceProjectChecks } from "../createWorkspaceProjectChecks";
 import { AsyncWatchTopology } from "./AsyncWatchTopology";
+import { SharedWatchTopologyThread } from "./SharedWatchTopologyThread";
 import type { WatchInputChange } from "./WatchInputChange";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";
 
@@ -81,8 +82,7 @@ export class WorkspaceProjectWatch {
       checkAsync: runBuild.async,
       createSession: () =>
         new ResidentCheckWatchSession(options.residentCheckProcesses),
-      createTopology: (options, callbacks) =>
-        new AsyncWatchTopology(options, callbacks),
+      createTopology: createSharedTopologies(),
     },
   ) {}
 
@@ -199,6 +199,10 @@ export class WorkspaceProjectWatch {
               membership.revision,
               membership.failed === true ? "reportFailed" : undefined,
             );
+            if (membership.failed !== true && !this.closed)
+              await topology.followUnresolvedImports(
+                unit.result?.diagnostics ?? [],
+              );
           } catch (error) {
             if (this.closed) return;
             unit.dirty = true;
@@ -234,6 +238,9 @@ export class WorkspaceProjectWatch {
           await this.verify(config, unit);
           if (this.closed) return;
         }
+        // The check that settled the project tells which imports it left.
+        await topology.followUnresolvedImports(unit.result?.diagnostics ?? []);
+        if (this.closed) return;
       } catch (error) {
         if (this.closed) return;
         // Without a registered watch, only a fresh reload can stand for it:
@@ -319,11 +326,15 @@ export class WorkspaceProjectWatch {
     // A notification for an edit made during this check marks it again.
     unit.dirty = false;
     unit.pending.take();
-    unit.revision = unit.topology?.membershipRevision;
+    unit.revision = unit.topology?.beginBuild();
     const observed = this.observe(config);
     let result: TtscBuildResult;
     try {
-      result = this.operations.check(observed.options);
+      try {
+        result = this.operations.check(observed.options);
+      } finally {
+        unit.topology?.endBuild();
+      }
     } catch (error) {
       unit.dirty = true;
       unit.pending.push(undefined, true);
@@ -379,7 +390,7 @@ export class WorkspaceProjectWatch {
     // replied describes state this check reads anyway.
     unit.dirty = false;
     const change = unit.pending.take();
-    const revision = unit.topology?.membershipRevision;
+    const revision = unit.topology?.beginBuild();
     unit.revision = revision;
     // Every resident check of a listed project publishes through its watch,
     // not only the first: a captured publication would reach `settle`, whose
@@ -471,23 +482,27 @@ export class WorkspaceProjectWatch {
     ));
   }
 
-  private runUnitCheck(
+  /** Run one check whose start the caller noted, and note its end. */
+  private async runUnitCheck(
     unit: Unit,
     options: RunBuildOptions,
     change: ResidentCheckWatchChange,
   ): Promise<TtscBuildResult> {
     if (this.closed) throw new Error("ttsc: workspace project watch closed");
-    if (this.operations.createSession !== undefined) {
+    try {
+      if (this.operations.createSession === undefined)
+        return await this.operations.checkAsync(options);
       unit.session ??= this.operations.createSession();
-      return unit.session.run(options, change);
+      return await unit.session.run(options, change);
+    } finally {
+      unit.topology?.endBuild();
     }
-    return this.operations.checkAsync(options);
   }
 
   /** Check a newly watched or republished project again, off the cycle. */
   private async verify(config: string, unit: Unit): Promise<void> {
     if (this.closed || unit.dirty) return;
-    const revision = unit.topology?.membershipRevision;
+    const revision = unit.topology?.beginBuild();
     const observed = this.observe(config);
     // An edit that landed before watchers registered produced no path delta
     // and may have touched tsconfig, plugin config or plugin contributors, so
@@ -847,7 +862,10 @@ export namespace WorkspaceProjectWatch {
       callbacks: WatchTopologyWorkerProtocol.Callbacks,
     ): Pick<
       AsyncWatchTopology,
+      | "beginBuild"
       | "close"
+      | "endBuild"
+      | "followUnresolvedImports"
       | "membershipRevision"
       | "refresh"
       | "setExtraInputs"
@@ -867,6 +885,13 @@ function sameStringList(
     left.length === right.length &&
     left.every((value, index) => value === right[index])
   );
+}
+
+/** Topologies that share one watch thread, whatever the number of projects. */
+function createSharedTopologies(): WorkspaceProjectWatch.Operations["createTopology"] {
+  const thread = new SharedWatchTopologyThread();
+  return (options, callbacks) =>
+    new AsyncWatchTopology(options, callbacks, thread.connect);
 }
 
 /** What a delegated project uses of its session; not every one is resident. */

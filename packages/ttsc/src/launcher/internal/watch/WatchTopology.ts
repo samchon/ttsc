@@ -33,17 +33,20 @@ import type { FilesystemWatch } from "./FilesystemWatch";
 import { FseventsStreams } from "./FseventsStreams";
 import { ProjectInputDeclarationIndex } from "./ProjectInputDeclarationIndex";
 import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
+import { UnresolvedImportWatch } from "./UnresolvedImportWatch";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import type { WatchInputChange } from "./WatchInputChange";
 import { WatchLinkIndex } from "./WatchLinkIndex";
 import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import { WatchPaths } from "./WatchPaths";
 import { compilerMayReadName } from "./compilerMayReadName";
+import { directoryIdentity } from "./directoryIdentity";
 import { foldReloadDirectoryEntries } from "./foldReloadDirectoryEntries";
 import { inspectCreatedDirectory } from "./inspectCreatedDirectory";
 import { listCompilerInputs } from "./listCompilerInputs";
 import { listCompilerInputsInWorker } from "./listCompilerInputsInWorker";
 import { literalGlobRoot } from "./literalGlobRoot";
+import { locateUnresolvedImportsInWorker } from "./locateUnresolvedImportsInWorker";
 import {
   changedBeforeRead,
   planCompilerDirectoryWatchEvent,
@@ -259,6 +262,25 @@ export class WatchTopology {
   /** Whether the last build ended without reporting the membership it read. */
   private unreportedBuild = false;
 
+  /**
+   * Whether a build whose report answers a pending root project runs or was
+   * asked for. Without one, nothing else will read what an event named.
+   */
+  private reportExpected = false;
+  /** Whether an event waited for the expected report of a pending root. */
+  private heardWhilePending = false;
+  /**
+   * What each path an event named held when it was last heard while the root
+   * project was pending. A build that writes the same bytes on every run would
+   * otherwise start itself again for as long as it fails.
+   */
+  private readonly pendingStates = new Map<string, string>();
+  /**
+   * The keys of the directories watched only because no listing names the
+   * members of the root project, once that happened.
+   */
+  private unlistedDirectories: Set<string> | undefined;
+
   /** The listings of the refresh in progress, by question, when run ahead. */
   private backgroundListings:
     | ReadonlyMap<string, BackgroundListing>
@@ -403,6 +425,9 @@ export class WatchTopology {
    */
   private announcedConfigStates = new Map<string, string>();
 
+  /** The places where the last build's unresolved imports would appear. */
+  private readonly unresolvedImports: UnresolvedImportWatch;
+
   /**
    * @param options What to watch.
    * @param callbacks What to tell about it.
@@ -426,6 +451,8 @@ export class WatchTopology {
    * @param getCompilerInputsInBackground The listing a directory event needs
    *   when `onMembershipCandidates` cannot answer it; the default runs the
    *   native compiler on a thread of its own.
+   * @param locateUnresolvedImports Where the compiler looked for the imports a
+   *   build left unresolved; the default asks it on a thread of its own.
    */
   public constructor(
     private readonly options: WatchTopologyOptions,
@@ -437,8 +464,60 @@ export class WatchTopology {
     private readonly observeCaseSensitivity: typeof createCaseSensitivityObservations = createCaseSensitivityObservations,
     private readonly snapshots: WatchTopologySnapshots = WatchFileSnapshot,
     private readonly getCompilerInputsInBackground: typeof listCompilerInputsInWorker = listCompilerInputsInWorker,
+    locateUnresolvedImports: typeof locateUnresolvedImportsInWorker = locateUnresolvedImportsInWorker,
   ) {
     this.beginLexicalTransaction();
+    this.unresolvedImports = new UnresolvedImportWatch({
+      hears: () => {
+        this.beginLexicalTransaction();
+        return this.heardBy(this.directoryWatchers);
+      },
+      holds: (file) => this.files.has(this.pathKey(file)),
+      locate: async () => {
+        const selected = resolveWatchProjects(
+          this.options,
+          this.lexicalIdentities,
+        );
+        return locateUnresolvedImports(selected.projects[0]!, selected.options);
+      },
+      onAppear: (location) =>
+        this.callbacks.onInputChange({
+          invalidate: true,
+          kind: "compiler",
+          ...(location === undefined ? {} : { path: location }),
+        }),
+      onError: (error) =>
+        this.callbacks.onError(
+          this.options.tsconfig ?? this.options.cwd,
+          error,
+        ),
+      openDirectoryWatch: this.openDirectoryWatch,
+    });
+  }
+
+  /**
+   * Take the imports the last build could not resolve, after its report was
+   * applied. Their places are watched where no watcher of this topology hears
+   * them (samchon/ttsc#2231).
+   *
+   * @param imports Equal texts stand for equal imports (`unresolvedImportsOf`);
+   *   empty for none.
+   * @evidence contracts/common.md#principled-implementation The imports are compared together with the parsed config they were resolved under, since either moves where the compiler looks.
+   * @evidence contracts/common.md#clear-and-simple-design One owner holds the places and their watchers; the topology supplies the project.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The places come from the compiler, never from the text.
+   * @evidence contracts/common.md#meaningful-documentation The prose states when to call it and the parameter what equality means.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The method passes text on.
+   * @evidence contracts/performance.md#efficient-algorithms One comparison, and one background question when it differs.
+   * @evidence contracts/performance.md#reuse-equivalent-work Unchanged imports under an unchanged config ask nothing.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Their watchers close once no import is unresolved, or with the topology.
+   */
+  public followUnresolvedImports(imports: string): void {
+    if (this.closed) return;
+    this.unresolvedImports.follow(
+      imports === ""
+        ? ""
+        : `${imports}\0${this.compilerListings.values().next().value?.selection ?? ""}`,
+    );
   }
 
   /**
@@ -482,6 +561,17 @@ export class WatchTopology {
    * read in place of a second listing. Without it, every such member reloads
    * the Program and every registration lists.
    *
+   * `startedAt` is when that build itself began, which can lie long after
+   * `readSince`. A file the report adds was first read after it, so it alone
+   * decides which added member changed after its read (samchon/ttsc#2305). It
+   * says nothing about an entry a warm host was never told of, so `readSince`
+   * still bounds what the membership covers.
+   *
+   * After a build and the listing behind it both fail, the root project stays
+   * unlisted with no report coming. The next event that may move membership
+   * then starts a build, as does one heard while the failed build ran
+   * (samchon/ttsc#2304).
+   *
    * @evidence contracts/common.md#principled-implementation The compiler-input operation defines membership and its native default reads the actual compiler list; new coverage is registered before stale coverage retires, and registration reconciliation compares against pre-registration baselines.
    * @evidence contracts/common.md#clear-and-simple-design One refresh delegates compiler population resolution, watcher synchronization and notification classification to separate private owners.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Predicted outputs never subtract from compiler-reported inputs; failed registration cannot claim complete replacement coverage.
@@ -496,15 +586,143 @@ export class WatchTopology {
     programFiles?: readonly string[],
     mode?: "reportFailed" | "reportFollows",
     readSince?: number,
+    startedAt?: number,
   ): void {
+    this.reportExpected = mode === "reportFollows";
     if (mode === "reportFailed") {
       this.unreportedBuild = true;
       if (!this.membershipAwaitsReport && !this.rootListingPending()) return;
     }
-    this.refreshCompilerInputs(notify, false, false, programFiles, {
-      listPending: mode !== "reportFollows",
-      readSince,
-      reportFollows: mode === "reportFollows",
+    try {
+      this.refreshCompilerInputs(notify, false, false, programFiles, {
+        listPending: mode !== "reportFollows",
+        readSince,
+        reportFollows: mode === "reportFollows",
+        startedAt,
+      });
+    } finally {
+      // The listing failed too. What was heard while the build ran may be what
+      // it needed, and no report will read it (samchon/ttsc#2304).
+      if (!this.reportExpected && this.rootListingPending()) {
+        this.observeUnlistedProject();
+        if (this.heardWhilePending) this.requestPendingReport();
+      }
+    }
+  }
+
+  /**
+   * Watch the root project's directories while nothing names its members.
+   *
+   * A backend that hears one directory at a time watches only those that hold a
+   * member, so before a first membership it hears nothing below the project's
+   * root. The directories the compiler's own wildcards pass over, hidden ones
+   * and `node_modules`, stay unwatched. A file changed since the first build
+   * was asked for was announced to nothing and counts as heard.
+   */
+  private observeUnlistedProject(): void {
+    if (this.unlistedDirectories !== undefined) return;
+    this.unlistedDirectories = new Set();
+    if (process.platform === "win32") return;
+    this.beginLexicalTransaction();
+    const since = this.compilerListings.values().next().value?.pendingSince;
+    const root = this.resolved?.members.projects[0]?.project.root;
+    if (root === undefined) return;
+    const extensions = this.trackedFilesIndex().extensions;
+    const mapped = this.resolved?.mapped ?? [];
+    const ownWrites = this.ownWriteDirectories();
+    let level = [root];
+    while (level.length !== 0) {
+      // Watched before it is read, so an entry is either read or announced.
+      for (const directory of level) {
+        const key = this.pathKey(directory);
+        if (this.directories.has(key) || this.observedDirectories.has(key))
+          continue;
+        this.observedDirectories.set(key, directory);
+        this.unlistedDirectories.add(key);
+      }
+      this.syncDirectoryWatchers();
+      const next: string[] = [];
+      for (const directory of level) {
+        let entries: fs.Dirent[];
+        try {
+          entries = fs.readdirSync(directory, { withFileTypes: true });
+        } catch {
+          // One that vanished or cannot be read names nothing.
+          continue;
+        }
+        for (const entry of entries) {
+          const location = path.join(directory, entry.name);
+          if (entry.isDirectory()) {
+            if (
+              !entry.name.startsWith(".") &&
+              entry.name !== "node_modules" &&
+              !this.isCompilerOutputDirectory(location) &&
+              !ownWrites.some((owned) =>
+                WatchPaths.isPathWithin(
+                  owned,
+                  location,
+                  this.lexicalIdentities,
+                ),
+              )
+            )
+              next.push(location);
+          } else if (
+            since !== undefined &&
+            compilerMayReadName(
+              location,
+              (extension) => extensions.has(extension),
+              mapped,
+            )
+          ) {
+            const changedAt = compilerEntryChangedAt(location);
+            if (
+              changedAt !== undefined &&
+              !changedBeforeRead(changedAt, since) &&
+              this.movesPendingRoot(location)
+            )
+              this.heardWhilePending = true;
+          }
+        }
+      }
+      level = next;
+    }
+  }
+
+  /**
+   * Whether a path an event named holds something else than when it was last
+   * heard while the root project was pending. An unnamed change always may.
+   */
+  private movesPendingRoot(changed: string | undefined): boolean {
+    if (changed === undefined) return true;
+    const key = this.pathKey(changed);
+    const state = WatchPaths.isDirectory(changed)
+      ? "directory"
+      : this.snapshots.read(changed).fingerprint;
+    if (this.pendingStates.get(key) === state) return false;
+    this.pendingStates.set(key, state);
+    return true;
+  }
+
+  /** Forget what was kept only while nothing named the root's members. */
+  private releasePendingRoot(): void {
+    this.heardWhilePending = false;
+    this.pendingStates.clear();
+    for (const key of this.unlistedDirectories ?? [])
+      this.observedDirectories.delete(key);
+    this.unlistedDirectories = undefined;
+  }
+
+  /**
+   * Start the build whose report answers a root project neither a build nor a
+   * listing has answered, because something it may read moved.
+   */
+  private requestPendingReport(location?: string): void {
+    this.reportExpected = true;
+    this.heardWhilePending = false;
+    this.callbacks.onInputChange({
+      invalidate: true,
+      kind: "compiler",
+      ...(location === undefined ? {} : { path: location }),
     });
   }
 
@@ -531,13 +749,18 @@ export class WatchTopology {
       await new Promise<void>((resolve) => setImmediate(resolve));
       await Promise.race([
         this.closing,
-        Promise.all([this.lostNamesScan, this.membershipSettlement]),
+        Promise.all([
+          this.lostNamesScan,
+          this.membershipSettlement,
+          this.unresolvedImports.pending,
+        ]),
       ]);
     } while (
       !this.closed &&
       (this.notificationsScheduled ||
         this.lostNamesScan !== undefined ||
         this.membershipSettlement !== undefined ||
+        this.unresolvedImports.pending !== undefined ||
         this.pluginNotificationsScheduled ||
         this.pluginAliasRetry !== undefined ||
         this.compilerPostRegistrationReconciliationScheduled ||
@@ -562,7 +785,9 @@ export class WatchTopology {
    * @param report.listPending List a root project whose first membership still
    *   waits for a report. Only a caller that no report will answer passes it.
    * @param report.readSince When the build behind `programFiles` began, at the
-   *   latest.
+   *   latest, for everything its membership covers.
+   * @param report.startedAt When that build itself began. The files it added
+   *   were first read after it.
    * @returns Reported reload-file keys if the refresh checked their contents.
    */
   private refreshCompilerInputs(
@@ -574,6 +799,7 @@ export class WatchTopology {
       listPending?: boolean;
       readSince?: number;
       reportFollows?: boolean;
+      startedAt?: number;
     } = {},
   ): Set<string> | undefined {
     const reportFollows = report.reportFollows === true;
@@ -734,6 +960,7 @@ export class WatchTopology {
     // registration, so no re-resolution waits any longer, unless the root
     // project still waits for its first report.
     const rootPending = [...listings.values()][0]?.pending === true;
+    if (!rootPending) this.releasePendingRoot();
     const awaitedRegistration = this.awaitedRegistration;
     if (!reuseListings && !rootPending) {
       this.membershipAwaitsReport = false;
@@ -933,7 +1160,9 @@ export class WatchTopology {
       if (initialMembership || ownMembership) {
         // A listing after a failed build also covers edits the existing
         // directory watchers could not attribute while membership was pending.
-        const since = firstListing ? firstListingSince : reportSince;
+        const since = firstListing
+          ? firstListingSince
+          : (report.startedAt ?? reportSince);
         const editedAfterRead = (
           firstListing ? compilerProgramMembershipChange : unheard
         ).filter((file) => {
@@ -1402,6 +1631,7 @@ export class WatchTopology {
     closeWatchers(this.projectInputWatchers);
     closeWatchers(this.projectInputLinkWatchers);
     closeWatchers(this.projectInputEntryWatchers);
+    this.unresolvedImports.close();
     this.beginLexicalTransaction();
   }
 
@@ -1767,6 +1997,9 @@ export class WatchTopology {
    * unrelated event does not read the whole Program. A watch that lost the
    * names of its changes compares the same metadata without holding this thread
    * (`recoverLostNames`).
+   *
+   * Equal bytes that were written again are announced on their own: a build
+   * that ran meanwhile may have read what stood between the two.
    */
   private compilerFileMovement(
     location: string,
@@ -1782,6 +2015,7 @@ export class WatchTopology {
     const read = this.snapshots.read(location);
     const snapshot = WatchFileSnapshot.stamp(read.stats, read.fingerprint);
     this.compilerFileSnapshots.set(key, snapshot);
+    this.announceRewrite(location, previous, snapshot, read.stats);
     return {
       content:
         previous === undefined
@@ -1789,6 +2023,33 @@ export class WatchTopology {
           : previous.fingerprint !== snapshot.fingerprint,
       owner: previous?.owner !== snapshot.owner,
     };
+  }
+
+  /**
+   * Tell the caller that a file was written again with the bytes last observed.
+   * Only the caller knows whether a build could have read the bytes between
+   * (samchon/ttsc#2306).
+   */
+  private announceRewrite(
+    location: string,
+    previous: WatchFileSnapshot.Stamp | undefined,
+    current: WatchFileSnapshot.Stamp,
+    stats: fs.BigIntStats | undefined,
+  ): void {
+    if (
+      this.callbacks.onRewrite === undefined ||
+      previous === undefined ||
+      current.fingerprint === "" ||
+      previous.fingerprint !== current.fingerprint ||
+      (previous.content === current.content && previous.owner === current.owner)
+    )
+      return;
+    const changedAt = WatchFileSnapshot.changedAt(stats);
+    if (changedAt !== undefined)
+      this.callbacks.onRewrite(
+        { kind: this.classifyCompilerInput(location), path: location },
+        changedAt,
+      );
   }
 
   /** A config's physical replacement can change resolution with equal bytes. */
@@ -1933,21 +2194,34 @@ export class WatchTopology {
    * the batch refreshes compiler membership once after deciding them all. The
    * refresh therefore starts after every notification it absorbs, and one
    * delivered later schedules another batch.
+   *
+   * A repeated notification ends here. A write in ttsc's own cache is passed
+   * over where a known spelling of the cache names it; a spelling not known yet
+   * is looked up once for the batch (#2308).
    */
   private deferNotification(notification: PendingNotification): void {
     if (this.closed) return;
-    if (
-      notification.changed !== undefined &&
-      this.passesOverOwnWrite(notification.changed)
-    )
-      return;
-    this.forgetReplacedDirectory(notification);
     const key = [
       notification.lane,
       notification.location,
       notification.changed ?? "",
     ].join("\0");
     const pending = this.pendingNotifications.get(key);
+    if (
+      pending !== undefined &&
+      (pending.rename || !notification.rename) &&
+      (pending.gap || !notification.gap)
+    )
+      return;
+    if (
+      notification.changed !== undefined &&
+      this.passesOverOwnWrite(
+        notification.changed,
+        this.ownWriteDirectories(false),
+      )
+    )
+      return;
+    this.forgetReplacedDirectory(notification);
     if (pending !== undefined) {
       pending.rename ||= notification.rename;
       pending.gap ||= notification.gap;
@@ -1970,10 +2244,13 @@ export class WatchTopology {
    * rebuild ended with several listings. A plugin input, a tracked compiler
    * file or a declared project-input file at or below the path is still heard.
    */
-  private passesOverOwnWrite(changed: string): boolean {
+  private passesOverOwnWrite(
+    changed: string,
+    ownWrites: readonly string[],
+  ): boolean {
     const identities = this.lexicalIdentities;
     if (
-      !this.ownWriteDirectories().some((directory) =>
+      !ownWrites.some((directory) =>
         WatchPaths.isPathWithin(directory, changed, identities),
       ) ||
       this.isPluginInput(changed)
@@ -2009,8 +2286,10 @@ export class WatchTopology {
    * (`setProjectInputs`), or the configured one before that. A cache that
    * cannot be resolved names nothing and is asked again; one that does not
    * exist yet gains its physical spelling once it does.
+   *
+   * @param lookUp Whether to ask the disk for the spellings not known yet.
    */
-  private ownWriteDirectories(): readonly string[] {
+  private ownWriteDirectories(lookUp: boolean = true): readonly string[] {
     const root =
       this.projectInputs.root ||
       this.options.projectRoot ||
@@ -2040,6 +2319,7 @@ export class WatchTopology {
       };
       this.ownWrites = owned;
     }
+    if (!lookUp) return owned.all;
     let resolvedNew = false;
     for (const directory of owned.lexical) {
       if (owned.physical.has(directory)) continue;
@@ -2058,12 +2338,21 @@ export class WatchTopology {
 
   private decideNotifications(): void {
     this.notificationsScheduled = false;
-    const pending = [...this.pendingNotifications.values()];
+    const arrived = [...this.pendingNotifications.values()];
     this.pendingNotifications.clear();
     if (this.closed) return;
+    // A cache created since can have gained its physical spelling only now.
+    const ownWrites = this.ownWriteDirectories();
+    const pending = arrived.filter(
+      ({ changed }) =>
+        changed === undefined || !this.passesOverOwnWrite(changed, ownWrites),
+    );
+    if (pending.length === 0) return;
     const refreshes: DirectoryRefresh[] = [];
-    const batch: ProjectInputBatch = {};
     this.doubtLinks(pending);
+    // The transaction just begun observes the disk after every notification of
+    // the batch arrived, so it stands for each of them until one acts.
+    const batch: ProjectInputBatch = { admission: {} };
     for (const notification of pending) {
       if (notification.lane === "project-input") {
         this.refreshProjectInputs(
@@ -2075,8 +2364,7 @@ export class WatchTopology {
         );
         continue;
       }
-      batch.admission = undefined;
-      this.decideCompilerDirectoryNotification(notification, refreshes);
+      this.decideCompilerDirectoryNotification(notification, refreshes, batch);
     }
     if (refreshes.length === 0 || this.closed) return;
     this.requestMembership(refreshes);
@@ -2260,14 +2548,22 @@ export class WatchTopology {
     return since;
   }
 
-  /** Decide one merged directory notification of the compiler lane. */
+  /**
+   * Decide one merged directory notification of the compiler lane. One that
+   * renews no watcher and reports nothing leaves the batch's observations
+   * standing for the next, as a rejected project input does (#2308).
+   */
   private decideCompilerDirectoryNotification(
     notification: PendingNotification,
     refreshes: DirectoryRefresh[],
+    batch: ProjectInputBatch,
   ): void {
-    this.beginLexicalTransaction();
+    const admission = batch.admission;
+    batch.admission = undefined;
+    if (admission === undefined) this.beginLexicalTransaction();
     const { changed, location } = notification;
-    this.renewReplacedDirectories(this.directoriesNamed(notification));
+    const replaced = this.directoriesNamed(notification);
+    this.renewReplacedDirectories(replaced);
     const pluginInput = changed ?? location;
     if (this.isPluginInput(pluginInput)) {
       this.notePluginNotification(pluginInput);
@@ -2294,6 +2590,15 @@ export class WatchTopology {
       trackedFiles: this.files,
       trackedIndex: this.trackedFilesIndex(),
     });
+    if (
+      replaced.length === 0 &&
+      plan.changes.length === 0 &&
+      !plan.refresh &&
+      (plan.observe ?? []).length === 0
+    ) {
+      batch.admission = admission ?? {};
+      return;
+    }
     // A file watcher stays with the file it was opened on, and a rename may
     // have put another one there.
     if (notification.rename) this.rearmFileWatchers(plan.changes);
@@ -2420,6 +2725,7 @@ export class WatchTopology {
         return;
       const snapshot = WatchFileSnapshot.stamp(read.stats, read.fingerprint);
       this.compilerFileSnapshots.set(key, snapshot);
+      this.announceRewrite(file, before, snapshot, read.stats);
       moved.push({
         content: (before?.fingerprint ?? "") !== snapshot.fingerprint,
         file,
@@ -2448,6 +2754,7 @@ export class WatchTopology {
     const refreshes: DirectoryRefresh[] = named
       ? []
       : [{ changed: undefined, location: locations[0]! }];
+    const batch: ProjectInputBatch = {};
     for (const changed of names) {
       // Nothing recorded whether this manifest was there before, so its absence
       // is a question about membership rather than a change of its content.
@@ -2468,6 +2775,7 @@ export class WatchTopology {
           rename: true,
         },
         refreshes,
+        batch,
       );
     }
     if (refreshes.length !== 0 && !this.closed)
@@ -2611,12 +2919,22 @@ export class WatchTopology {
     const question = this.membershipQuestion(batch);
     // A reload or a first build reads everything these events named, and its
     // report is the membership.
-    if (
-      this.reconcileCompilerReloadFiles().size !== 0 ||
-      this.rootListingPending()
-    ) {
+    const reloaded = this.reconcileCompilerReloadFiles().size !== 0;
+    if (reloaded || this.rootListingPending()) {
       this.markReferencedListingsStale();
       this.observeArrivals(question.arrivals);
+      if (reloaded) return;
+      const moved = batch.filter(({ changed }) =>
+        this.movesPendingRoot(changed),
+      );
+      if (moved.length === 0) return;
+      if (this.reportExpected) this.heardWhilePending = true;
+      // The last build and the listing after it both failed, so neither a
+      // report nor another build is coming (samchon/ttsc#2304).
+      else
+        this.requestPendingReport(
+          moved.length === 1 ? moved[0]!.changed : undefined,
+        );
       return;
     }
     let answer: WatchMembershipAnswer = "same";
@@ -4135,8 +4453,9 @@ export class WatchTopology {
     batch?: ProjectInputBatch,
     contentEvent = false,
   ): boolean {
-    // Only consecutive rejected notifications from the same poll can share
-    // observations. Drop the view before any scan, rebind or callback (#2118).
+    // Only consecutive notifications of the same poll that acted on nothing can
+    // share observations. Drop the view before any scan, rebind or callback
+    // (#2118).
     const admission = batch?.admission;
     if (batch) batch.admission = undefined;
     if (!admission) this.beginLexicalTransaction();
@@ -4878,6 +5197,11 @@ type WatchTopologyCallbacks = {
   ): Promise<WatchMembershipAnswer>;
   onProjectInputWatchUnavailable?(roots: readonly string[]): void;
   onProjectInputWatchRoots?(roots: readonly string[]): void;
+  /**
+   * A tracked file was written again with the bytes last observed, at
+   * `changedAt` in epoch milliseconds. It concerns only a build that ran then.
+   */
+  onRewrite?(change: WatchInputChange, changedAt: number): void;
   onTopologyChange(): void;
 };
 
@@ -4922,7 +5246,10 @@ type WatchTopologyMembers = {
 };
 
 type ProjectInputBatch = {
-  /** The last notification was rejected, so its observations still stand. */
+  /**
+   * The current transaction began after the batch arrived and nothing was acted
+   * on since, so its observations still stand.
+   */
   admission?: {
     /** Every declaration, when an event needed them all. */
     full?: {
@@ -5806,17 +6133,6 @@ function collectTopologyDirectories(
     }
   }
   return directories;
-}
-
-/** Distinguish replacement of a directory at the same physical spelling. */
-function directoryIdentity(directory: fs.PathLike): string | undefined {
-  try {
-    const stat = fs.statSync(directory, { bigint: true });
-    if (!stat.isDirectory()) return undefined;
-    return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
-  } catch {
-    return undefined;
-  }
 }
 
 /** Preserve a POSIX physical pathname that cannot round-trip through UTF-8. */

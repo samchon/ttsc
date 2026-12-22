@@ -157,6 +157,14 @@ class RecordingTopology implements ReturnType<
     return this.revision;
   }
 
+  public beginBuild(): number {
+    return this.revision;
+  }
+
+  public endBuild(): void {}
+
+  public async followUnresolvedImports(): Promise<void> {}
+
   public async refresh(
     notify: boolean,
     _programFiles?: readonly string[],
