@@ -19,9 +19,21 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 // The playground ships as one js/wasm program (website/build/compiler.cjs), so a
 // native test stands in for that program on every system alike. Only Linux
 // compiles typia's forty packages for it, which follow every edit of the driver.
-const playground = process.platform === "linux" ? ["./website/compiler/..."] : [];
-if (playground.length === 0)
-  console.log("The playground is tested on Linux: go test ./website/compiler/...");
+const linux = process.platform === "linux";
+const playground = linux ? ["./website/compiler/..."] : [];
+// `go test` compiles a package with its tests only after the package alone when
+// another listed package imports it, so that one mistake is reported once. Two
+// programs without a test import the rule engine, and so does the playground.
+// Without them the engine compiles once instead of twice in a row, which was
+// half a minute on Windows. Linux compiles them beside the playground, and the
+// compatibility boundaries build the lint host on every system.
+const lint = linux
+  ? ["./packages/lint/..."]
+  : ["internal", "linthost", "rule"].map((name) => `./packages/lint/${name}/...`);
+if (!linux)
+  console.log(
+    "Linux alone runs go test on ./website/compiler/..., ./packages/lint/plugin and ./packages/lint/tools/...",
+  );
 const longest = [
   "./packages/lint/linthost",
   ...playground,
@@ -30,7 +42,8 @@ const longest = [
 ];
 const firstParty = [
   ...longest,
-  ...["banner", "evidence", "lint", "paths", "strip", "ttsc", "wasm"].map(
+  ...lint,
+  ...["banner", "evidence", "paths", "strip", "ttsc", "wasm"].map(
     (name) => `./packages/${name}/...`,
   ),
 ];
