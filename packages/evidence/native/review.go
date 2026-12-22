@@ -68,7 +68,7 @@ func (reviewRule) Check(ctx *rule.Context, node *shimast.Node) {
     return
   }
   reported := false
-  for _, host := range documentedHosts(ctx.File) {
+  for _, host := range fileRuleCache.documentedHosts(ctx.File) {
     if judgeReviewedHost(ctx, host) {
       reported = true
     }

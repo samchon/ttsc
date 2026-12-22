@@ -68,7 +68,7 @@ func (documentedRule) Check(ctx *rule.Context, node *shimast.Node) {
     return
   }
   var missingMask uint8
-  for _, host := range documentedHosts(ctx.File) {
+  for _, host := range fileRuleCache.documentedHosts(ctx.File) {
     blocks := host.documentation(ctx.File)
     if len(blocks.Content) != 0 {
       continue
