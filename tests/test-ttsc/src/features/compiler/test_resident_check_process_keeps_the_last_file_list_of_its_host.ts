@@ -19,7 +19,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * 2. Answer each with a list, no list, a refused list, or the held list.
  * 3. Require the claim each request makes and the very array each caller gets.
  * 4. Send two requests at once, whose answers replace the list in between.
- * 5. Do the same for two projects of one process, and release one of them.
+ * 5. Do the same for two projects of one process, release one of them, and ask for
+ *    it again before its release was answered.
  * 6. Retire the client, and require a later request to be refused and the client
  *    of the next host to claim nothing.
  *
@@ -96,6 +97,20 @@ export async function test_resident_check_process_keeps_the_last_file_list_of_it
   await ask({ project, release: true }, {});
   assert.deepEqual(await ask({ project }, {}), [undefined, undefined]);
   assert.deepEqual(await ask({}, same), [true, second]);
+
+  // A request sent before the release was answered still claims the list. The
+  // host dropped it and sends another, which the release's reply must not end.
+  await ask({ project }, { programFiles: own });
+  const overlapping = [
+    client.request({ project, release: true }),
+    client.request({ project }),
+  ];
+  const [released, reopened] = [thread.take(), thread.take()];
+  assert.equal(reopened.payload.programFilesHeld, true);
+  thread.answer(released.id, {});
+  thread.answer(reopened.id, { programFiles: second });
+  assert.equal((await Promise.all(overlapping))[1]!.programFiles, second);
+  assert.deepEqual(await ask({ project }, same), [true, second]);
 
   const closing = client.close();
   thread.emit("message", { kind: "terminal" });
