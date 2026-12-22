@@ -408,7 +408,9 @@ func collectLeadingImports(stmts []*shimast.Node) []*shimast.Node {
 // type-only flag of the owning declaration drives `combineTypeAndValue`
 // promotion.
 type siSpec struct {
-  sortKey          string
+  sortKey string
+  // imported is the name the module exports, which an alias hides.
+  imported         string
   text             string
   fromTypeOnlyDecl bool
   // inlineType is the specifier's own AST `type` modifier (`import { type Foo }`),
@@ -582,8 +584,13 @@ func parseImportDecl(src string, decl *shimast.Node) siDecl {
       continue
     }
     start := shimscanner.SkipTrivia(src, spec.Pos())
+    imported := s.PropertyName
+    if imported == nil {
+      imported = s.Name()
+    }
     out.named = append(out.named, siSpec{
       sortKey:          identifierText(s.Name()),
+      imported:         moduleExportNameText(imported),
       text:             src[start:spec.End()],
       fromTypeOnlyDecl: out.typeOnly,
       inlineType:       s.IsTypeOnly,
@@ -658,9 +665,10 @@ func originalEntry(d siDecl) siEntry {
 // renderMergedDecl folds a bucket of mergeable declarations into one statement.
 // It returns the rendered text, whether the merged result is a type-only import,
 // and an `ok` flag that is false when the declarations cannot be merged
-// (conflicting default names, a type-only default that cannot survive in a
-// mixed value import, a type-only default alongside named bindings, or a
-// bucket containing a namespace or comment-bearing declaration).
+// (conflicting default names, one local name for two imported names, a type-only
+// default that cannot survive in a mixed value import, a type-only default
+// alongside named bindings, or a bucket containing a namespace or
+// comment-bearing declaration).
 func renderMergedDecl(group []siDecl, opts resolvedSortImportsOptions) (string, bool, bool) {
   mergedTypeOnly := true
   for _, d := range group {
@@ -692,7 +700,10 @@ func renderMergedDecl(group []siDecl, opts resolvedSortImportsOptions) (string, 
   if defaultName != "" && defaultTypeOnly && !mergedTypeOnly {
     return "", false, false
   }
-  specs := collectMergedSpecs(group, mergedTypeOnly, opts.caseSensitive)
+  specs, ok := collectMergedSpecs(group, mergedTypeOnly, opts.caseSensitive)
+  if !ok {
+    return "", false, false
+  }
   if defaultName == "" && len(specs) == 0 {
     return "", false, false
   }
@@ -734,12 +745,14 @@ func renderMergedDecl(group []siDecl, opts resolvedSortImportsOptions) (string, 
 // mixed value import gains an inline `type ` prefix. Specifiers are
 // de-duplicated by local binding name — keeping the value form, since one
 // binding cannot be both a value and a type import — and ordered value before
-// type, then by name.
-func collectMergedSpecs(group []siDecl, mergedTypeOnly, caseSensitive bool) []string {
+// type, then by name. It reports false when one local name stands for two
+// imported names: dropping either would hide the author's error.
+func collectMergedSpecs(group []siDecl, mergedTypeOnly, caseSensitive bool) ([]string, bool) {
   type spec struct {
-    name   string
-    isType bool
-    text   string
+    name     string
+    imported string
+    isType   bool
+    text     string
   }
   index := make(map[string]int)
   items := make([]spec, 0)
@@ -757,8 +770,11 @@ func collectMergedSpecs(group []siDecl, mergedTypeOnly, caseSensitive bool) []st
         text = "type " + text
         isType = true
       }
-      cur := spec{name: s.sortKey, isType: isType, text: text}
+      cur := spec{name: s.sortKey, imported: s.imported, isType: isType, text: text}
       if at, dup := index[s.sortKey]; dup {
+        if items[at].imported != cur.imported {
+          return nil, false
+        }
         if items[at].isType && !cur.isType {
           items[at] = cur
         }
@@ -778,7 +794,7 @@ func collectMergedSpecs(group []siDecl, mergedTypeOnly, caseSensitive bool) []st
   for i, it := range items {
     texts[i] = it.text
   }
-  return texts
+  return texts, true
 }
 
 // importStatementText returns the import declaration's source text,

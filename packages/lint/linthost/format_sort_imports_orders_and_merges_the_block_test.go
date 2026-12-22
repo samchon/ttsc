@@ -169,6 +169,7 @@ func TestFormatSortImportsOrdersAndMergesTheBlock(t *testing.T) {
       want:    "import { a as left, a as right } from \"m\";\nconsole.log(left, right);\n",
     },
     {name: "type and value combined", options: combine, src: "import { foo } from \"m\";\nimport type { Bar } from \"m\";\nfoo;\n", want: "import { foo, type Bar } from \"m\";\nfoo;\n"},
+    {name: "one name as type and value", options: combine, src: "import type { a } from \"m\";\nimport { a } from \"m\";\na;\n", want: "import { a } from \"m\";\na;\n"},
     {
       name:    "a type that is named type",
       options: combine,
@@ -203,7 +204,9 @@ func TestFormatSortImportsOrdersAndMergesTheBlock(t *testing.T) {
     "comment in a list":  "import { a /* keep */ } from \"m\";\nimport { b } from \"m\";\n",
     "comment by default": "import D /* keep */, { a } from \"m\";\nimport { b } from \"m\";\n",
     "comment by from":    "import a /* keep */ from \"m\";\nimport { b } from \"m\";\n",
-    "comment at the end": "import { a } from \"m\" /* keep */;\nimport { b } from \"m\";\n",
+    "one alias twice":    "import { a as x } from \"m\";\nimport { b as x } from \"m\";\n",
+    "name and alias":     "import { x } from \"m\";\nimport { b as x } from \"m\";\n",
+    "comment at the end":"import { a } from \"m\" /* keep */;\nimport { b } from \"m\";\n",
   } {
     cases = append(cases,
       formatRuleCase{name: "apart " + name, options: unsafe, src: "import { z } from \"z\";\n" + pair + "z;\n", want: pair + "import { z } from \"z\";\nz;\n"},
