@@ -140,7 +140,7 @@ func isFunctionScopeContainer(node *shimast.Node) bool {
 
 // immediateDeclarationNames returns every binding name introduced by a
 // single top-level statement of a scope. Variable statements contribute
-// their identifier names regardless of `var`/`let`/`const` keyword;
+// all their names regardless of `var`/`let`/`const` keyword;
 // function and class declarations contribute their own name. Overload
 // signatures (`function f(): void;` with no body) are skipped because
 // they intentionally repeat the implementation's name. Ambient
@@ -177,11 +177,8 @@ func immediateDeclarationNames(stmt *shimast.Node) []string {
   return nil
 }
 
-// variableStatementBindingNames returns the identifier name of every
-// declaration in a `var`/`let`/`const` statement. Destructuring
-// patterns (`const { a } = obj`) are skipped — the rule cannot reason
-// about pattern equality without scope resolution, so the conservative
-// baseline only handles plain identifier bindings.
+// variableStatementBindingNames returns every name a `var`/`let`/`const`
+// statement declares, those inside destructuring patterns included.
 func variableStatementBindingNames(stmt *shimast.Node) []string {
   vs := stmt.AsVariableStatement()
   if vs == nil || vs.DeclarationList == nil {
@@ -191,41 +188,22 @@ func variableStatementBindingNames(stmt *shimast.Node) []string {
   if list == nil || list.Declarations == nil {
     return nil
   }
-  var names []string
-  for _, decl := range list.Declarations.Nodes {
-    if decl == nil {
-      continue
-    }
-    v := decl.AsVariableDeclaration()
-    if v == nil {
-      continue
-    }
-    if name := identifierText(v.Name()); name != "" {
-      names = append(names, name)
-    }
-  }
-  return names
+  return declaredNames(list.Declarations.Nodes)
 }
 
-// parameterBindingNames returns the identifier name of every plain
-// parameter on a function-like node. Destructured parameters are
-// skipped for the same reason as variableStatementBindingNames.
+// parameterBindingNames returns every name the parameters of a
+// function-like node declare.
 func parameterBindingNames(fn *shimast.Node) []string {
-  params := fn.Parameters()
-  if len(params) == 0 {
-    return nil
-  }
+  return declaredNames(fn.Parameters())
+}
+
+// declaredNames returns the names that variable or parameter declarations
+// bind, by a plain identifier or a pattern.
+func declaredNames(declarations []*shimast.Node) []string {
   var names []string
-  for _, param := range params {
-    if param == nil {
-      continue
-    }
-    decl := param.AsParameterDeclaration()
-    if decl == nil {
-      continue
-    }
-    if name := identifierText(decl.Name()); name != "" {
-      names = append(names, name)
+  for _, declaration := range declarations {
+    for _, name := range bindingIdentifierNodes(declaration.Name()) {
+      names = append(names, identifierText(name))
     }
   }
   return names
@@ -233,12 +211,12 @@ func parameterBindingNames(fn *shimast.Node) []string {
 
 // collectHoistedVarsInto walks every descendant of node up to (but
 // not into) a nested function-like boundary, namespace or class static
-// block, invoking yield for each `var` binding it discovers. Both `var` statements and `for (var i …)`
+// block, invoking yield for each name a `var` declares, those inside
+// patterns included. Both `var` statements and `for (var i …)`
 // declaration lists contribute; the former carries a VariableStatement
 // kind so the surrounding statement reports, the latter carries a bare
 // VariableDeclarationList so each individual VariableDeclaration node
-// reports. Plain identifier bindings only — destructuring patterns are
-// skipped to keep the rule reliable.
+// reports.
 func collectHoistedVarsInto(node *shimast.Node, yield func(string, *shimast.Node)) {
   if node == nil || isFunctionLikeKind(node) ||
     node.Kind == shimast.KindModuleDeclaration || node.Kind == shimast.KindClassStaticBlockDeclaration {
@@ -257,15 +235,8 @@ func collectHoistedVarsInto(node *shimast.Node, yield func(string, *shimast.Node
     list := node.AsVariableDeclarationList()
     if list != nil && shimast.IsVar(node) && list.Declarations != nil {
       for _, decl := range list.Declarations.Nodes {
-        if decl == nil {
-          continue
-        }
-        v := decl.AsVariableDeclaration()
-        if v == nil {
-          continue
-        }
-        if name := identifierText(v.Name()); name != "" {
-          yield(name, decl)
+        for _, name := range bindingIdentifierNodes(decl.Name()) {
+          yield(identifierText(name), decl)
         }
       }
     }

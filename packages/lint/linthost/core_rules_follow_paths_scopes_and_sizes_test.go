@@ -89,6 +89,11 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"no-redeclare", "class A { static { var b; } static { var b; } }", nil},
     {"no-redeclare", "class A { static { var b; { var b; } } }", []string{"var b;"}},
     {"no-redeclare", "namespace A { var x; { var x; } }", []string{"var x;"}},
+    {"no-redeclare", "var a; var { a } = b;", []string{"var { a } = b;"}},
+    {"no-redeclare", "var a; for (var [{ c: a = 1 }, ...d] of e) {}", []string{"[{ c: a = 1 }, ...d]"}},
+    {"no-redeclare", "function f({ a, b: [c] }) { var a; { var { c } = g; } }", []string{"var a;", "var { c } = g;"}},
+    {"no-redeclare", "var a; var { a: b, c: { d } } = e; { let { a } = e; } function f({ a }) { var b; }", nil},
+    {"no-ex-assign", "try {} catch (e) { () => { var { e } = b; e = 1; }; }", nil},
 
     // Rewrites that the code can take.
     {"no-magic-numbers", "const a = -5, b = +5, c = 5 as const, d = (-5); enum E { A = -5 } parseInt(a, 10); Number.parseInt(a, 16); a[2]; f(-1);", nil},
