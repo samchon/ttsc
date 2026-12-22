@@ -47,6 +47,10 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
     "node_modules/hosts/compile": "a transform host",
     "node_modules/hosts/node": "a Node executable",
   });
+  // A built host is executable. ttsc would otherwise make it so at its first
+  // start, and the mode is part of the identity its build is stored under.
+  for (const host of ["lint", "compile", "node"])
+    fs.chmodSync(at(`node_modules/hosts/${host}`), 0o755);
   const sha = (text: string): string =>
     crypto.createHash("sha256").update(text).digest("hex");
   const text = (name: string): string => fs.readFileSync(at(name), "utf8");
