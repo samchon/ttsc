@@ -195,6 +195,11 @@ export function test_go_commands_are_sent_exactly_and_their_failures_named(): vo
       if (name === "env")
         assert.equal(go.run(queries.env), undefined, String(message));
       else assert.throws(() => go.run<unknown>(queries[name]), message, name);
+      if (name === "work")
+        assert.throws(
+          () => go.run<unknown>(queries.work),
+          /setting the Go workspace version for plugin "asks"/,
+        );
     }
 
   // An answer of another shape is not an empty answer.
