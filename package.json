@@ -19,10 +19,10 @@
     "experimental:unplugin": "pnpm --dir experimental/test-unplugin start",
     "package:next": "pnpm run release:next",
     "release:next": "node config/release-next.mjs",
-    "package:next:publish": "pnpm --filter=./packages/* --filter=!ttsc --filter=!@ttsc/graph --filter=!@ttsc/unplugin --filter=!@ttsc/metro -r publish --tag next --access public --no-git-checks --provenance && pnpm --filter ttsc publish --tag next --access public --no-git-checks --provenance && pnpm --filter @ttsc/graph publish --tag next --access public --no-git-checks --provenance && pnpm --filter @ttsc/unplugin publish --tag next --access public --no-git-checks --provenance && pnpm --filter @ttsc/metro publish --tag next --access public --no-git-checks --provenance",
+    "package:next:publish": "pnpm --filter=./packages/ttsc-* --filter=./packages/graph-* -r publish --tag next --access public --no-git-checks --provenance && pnpm --filter=ttsc publish --tag next --access public --no-git-checks --provenance && pnpm --filter=./packages/* --filter=!./packages/ttsc-* --filter=!./packages/graph-* --filter=!ttsc -r publish --tag next --access public --no-git-checks --provenance",
     "release": "bumpp -r",
     "package:latest": "pnpm build && pnpm run package:latest:publish",
-    "package:latest:publish": "pnpm --filter=./packages/* --filter=!ttsc --filter=!@ttsc/graph -r publish --tag latest --access public --no-git-checks --provenance && pnpm --filter @ttsc/graph publish --tag latest --access public --no-git-checks --provenance && pnpm --filter ttsc publish --tag latest --access public --no-git-checks --provenance"
+    "package:latest:publish": "pnpm --filter=./packages/ttsc-* --filter=./packages/graph-* -r publish --tag latest --access public --no-git-checks --provenance && pnpm --filter=ttsc publish --tag latest --access public --no-git-checks --provenance && pnpm --filter=./packages/* --filter=!./packages/ttsc-* --filter=!./packages/graph-* --filter=!ttsc -r publish --tag latest --access public --no-git-checks --provenance"
   },
   "repository": {
     "type": "git",
