@@ -21,7 +21,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Clean through a linked project and compare the reported spellings.
  *
  * @evidence contracts/testing.md#behavioral-verification TtscCompiler.clean and the operation it delegates to run on seeded directories; the reported paths and the complete list of surviving directories are asserted.
- * @evidence contracts/testing.md#independent-expectations The rows name the removed directories by the documented ownership: plugins of any selected root, go-build only of a default root or one named ttsc, a dedicated Go cache, the legacy directories, the recorded answers of the installation, and never GOCACHE or what a process owns beside those answers.
+ * @evidence contracts/testing.md#independent-expectations The rows name the removed directories by the documented ownership: plugins and recorded answers of any selected root, go-build and package-artifacts only of a default root or one named ttsc, a dedicated Go cache, the legacy directories, the recorded answers of the installation, and never GOCACHE or what a process owns beside those answers.
  * @evidence contracts/testing.md#distinguishing-cases Every selector absent, inherited, overriding, undefined, blank, relative and in another letter case; an explicit directory against a conflicting environment; GOCACHE as off, outside, equal to and inside a target; captured environments; absolute and relative spellings through a link.
  * @evidence contracts/testing.md#execution-ownership A unit over private directories that starts no process and changes no variable. Refused directories belong to test_ttsccompiler_clean_refuses_project_containing_cache_directories, and runtime directories to the ttsx-runtime cases.
  */
@@ -32,41 +32,70 @@ export function test_ttsccompiler_clean_selects_caches_by_the_effective_environm
   const project = path.join(root, "project");
   const at = (relative: string): string => path.join(project, relative);
   const defaults = "node_modules/.cache/ttsc";
-  // The legacy caches, and the answers whose place no selector moves.
+  // The legacy caches, and the answers and configs whose place no selector
+  // moves.
   const always = [
     "node_modules/.ttsc",
     ".ttsc",
+    `${defaults}/ttsx-configs`,
     `${defaults}/temp/ttsc-evidence-answers`,
     `${defaults}/temp/ttsc-formats`,
     `${defaults}/temp/ttsc-graphs`,
     `${defaults}/temp/ttsc-lint-config-cache`,
   ];
+  // What only ttsc writes, so clean removes it from any selected root.
+  const parts = [
+    "plugins",
+    "descriptors",
+    "capabilities",
+    "identities",
+    "answers",
+    "ttsx-orphan",
+    "runtime-builds",
+  ].map((name) => `${defaults}/${name}`);
+  // A shared root may hold these for someone else.
+  const unsafe = ["go-build", "package-artifacts"];
+  const byDefault = [...parts, ...unsafe.map((name) => `${defaults}/${name}`)];
+  const inherited = ["ambient/plugins", "ambient-go"];
+  const selected = [
+    "selected/plugins",
+    "selected/descriptors",
+    "selected/ttsx-configs",
+    "selected-go",
+  ];
+  const named = ["owned/ttsc/plugins"].concat(
+    unsafe.map((name) => `owned/ttsc/${name}`),
+  );
   const seeded = [
     `${defaults}/temp/ttsc-owned-p1-00000000-aaaaaa`,
-    `${defaults}/plugins`,
-    `${defaults}/go-build`,
-    "ambient/plugins",
+    ...byDefault,
+    ...inherited,
     "ambient/go-build",
-    "ambient-go",
-    "selected/plugins",
-    "selected/go-build",
-    "selected-go",
-    "owned/ttsc/plugins",
-    "owned/ttsc/go-build",
+    ...selected,
+    ...unsafe.map((name) => `selected/${name}`),
+    ...named,
     "user-go",
     "machine/ttsc",
     "src",
     ...always,
   ];
-  const seed = (): void => {
-    TestProject.writeFiles(project, {
-      "package.json": '{"private":true}',
-      "tsconfig.json": "{}",
-      ...Object.fromEntries(seeded.map((name) => [`${name}/seed`, "kept\n"])),
-    });
-  };
+  TestProject.writeFiles(project, {
+    "package.json": '{"private":true}',
+    "tsconfig.json": "{}",
+  });
   const surviving = (): string[] =>
     seeded.filter((name) => fs.existsSync(at(`${name}/seed`)));
+  const seed = (): void => {
+    const present = new Set(surviving());
+    TestProject.writeFiles(
+      project,
+      Object.fromEntries(
+        seeded
+          .filter((name) => !present.has(name))
+          .map((name) => [`${name}/seed`, "kept\n"]),
+      ),
+    );
+  };
   const failures: Error[] = [];
   const check = (name: string, run: () => void): void => {
     try {
@@ -106,9 +135,6 @@ export function test_ttsccompiler_clean_selects_caches_by_the_effective_environm
     TTSC_CACHE_DIR: undefined,
     TTSC_GO_CACHE_DIR: undefined,
   };
-  const byDefault = [`${defaults}/plugins`, `${defaults}/go-build`];
-  const inherited = ["ambient/plugins", "ambient-go"];
-  const selected = ["selected/plugins", "selected-go"];
   const rows: [
     name: string,
     layers: NodeJS.ProcessEnv[],
@@ -142,16 +168,12 @@ export function test_ttsccompiler_clean_selects_caches_by_the_effective_environm
       [{ TTSC_CACHE_DIR: "selected", TTSC_GO_CACHE_DIR: "selected-go" }],
       selected,
     ],
-    [
-      "a root named ttsc",
-      [{ TTSC_CACHE_DIR: "owned/ttsc" }],
-      ["owned/ttsc/plugins", "owned/ttsc/go-build"],
-    ],
+    ["a root named ttsc", [{ TTSC_CACHE_DIR: "owned/ttsc" }], named],
     ["GOCACHE turned off", [{ GOCACHE: "off" }], byDefault],
     [
       "GOCACHE in the owned root",
       [{ GOCACHE: at(`${defaults}/go-build`) }],
-      [`${defaults}/plugins`],
+      byDefault.filter((name) => !name.endsWith("/go-build")),
     ],
     ["an explicit directory", [ambient], ["selected"], "selected"],
     [
