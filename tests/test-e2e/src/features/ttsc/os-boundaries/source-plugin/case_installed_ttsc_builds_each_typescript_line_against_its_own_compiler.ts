@@ -386,8 +386,9 @@ function verifyDescriptorSearchContext(
     "const first = load();",
     'assert.equal(first.nativePlugins[0].name, "evaluator-context");',
     'assert.equal(typeof first.hostInputHashes[selected], "string");',
-    "assert.equal(first.hostInputHashes[nearer], null);",
-    "assert.equal(first.hostInputRealpaths[nearer], null);",
+    // The absent package itself is the witness; nothing below it is named.
+    "assert.equal(first.hostInputHashes[path.dirname(nearer)], null);",
+    "assert.equal(first.hostInputRealpaths[path.dirname(nearer)], null);",
     "assert.ok(!first.hostInputs.some(file => file.startsWith(parentSearch + path.sep)));",
     "assert.deepEqual(first.hostInputs.filter(file => !first.deferredHostInputs.includes(file) && (!Object.hasOwn(first.hostInputHashes, file) || !Object.hasOwn(first.hostInputRealpaths, file))), []);",
     'assert.equal(load().nativePlugins[0].name, "evaluator-context");',
