@@ -122,8 +122,8 @@ func (noInferrableTypes) Check(ctx *Context, node *shimast.Node) {
 
 // isInferrablePair reports whether typeNode is a type annotation that
 // TypeScript would have inferred automatically from the initializer init.
-// It covers string, number, boolean, bigint, null and undefined, written as a
-// literal or as a call of the global that converts to the type.
+// It covers string, number, boolean, bigint, symbol, RegExp, null and
+// undefined, written as a literal or as a call of the global that makes the type.
 func isInferrablePair(ctx *Context, typeNode, init *shimast.Node) bool {
   init = stripParens(init)
   switch typeNode.Kind {
@@ -142,6 +142,14 @@ func isInferrablePair(ctx *Context, typeNode, init *shimast.Node) bool {
   case shimast.KindBigIntKeyword:
     init = unsignedOperand(init, shimast.KindMinusToken)
     return init.Kind == shimast.KindBigIntLiteral || callsGlobal(ctx, init, "BigInt")
+  case shimast.KindSymbolKeyword:
+    return callsGlobal(ctx, init, "Symbol")
+  case shimast.KindTypeReference:
+    if identifierText(typeNode.AsTypeReferenceNode().TypeName) != "RegExp" || scopeShadowsGlobalType(typeNode, "RegExp") {
+      return false
+    }
+    return init.Kind == shimast.KindRegularExpressionLiteral || callsGlobal(ctx, init, "RegExp") ||
+      init.Kind == shimast.KindNewExpression && readsGlobal(ctx, init.Expression(), "RegExp") != ""
   case shimast.KindLiteralType:
     literal := typeNode.AsLiteralTypeNode().Literal
     return literal != nil && literal.Kind == shimast.KindNullKeyword && init.Kind == shimast.KindNullKeyword

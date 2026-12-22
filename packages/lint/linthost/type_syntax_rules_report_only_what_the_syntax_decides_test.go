@@ -35,6 +35,8 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/no-inferrable-types", "let a: boolean = !b, c: boolean = Boolean(b), d: boolean = true; let e: bigint = -1n, f: bigint = BigInt(1), g: null = null, h: undefined = undefined, i: undefined = void 0; function j(k: number = 1) {} class L { m: number = 1; }", []string{"boolean", "boolean", "boolean", "bigint", "bigint", "null", "undefined", "undefined", "number", "number"}},
     {"typescript/no-inferrable-types", "let a: any = 1, b: string = c, d: number = -e, f: boolean = -1, g: bigint = 1, h: number | string = 1, i: 1 = 1; class J { readonly k: number = 1; l?: number = 1; }", nil},
     {"typescript/no-inferrable-types", "function m(String, Infinity) { let n: string = String(o), p: number = Infinity; }", nil},
+    {"typescript/no-inferrable-types", "let a: RegExp = /a/, b: RegExp = RegExp('b'), c: RegExp = new RegExp('c'), d: symbol = Symbol('d');", []string{"RegExp", "RegExp", "RegExp", "symbol"}},
+    {"typescript/no-inferrable-types", "let a: RegExp = b, c: RegExp = new D(), e: symbol = f, g: symbol = Symbol.iterator, h: unknown = /h/; { interface RegExp {} let i: RegExp = /i/; } function j(Symbol, RegExp) { let k: symbol = Symbol('k'), l: RegExp = new RegExp('l'); }", nil},
 
     {"typescript/no-namespace", "namespace A.B { } module C {}", []string{"namespace A.B { }", "module C {}"}},
     {"typescript/no-namespace", "declare module 'a' {} declare global {}", nil},
@@ -57,6 +59,8 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/no-mixed-enums", "enum A { B = 'b', C = B + 'c', D = A.B, E = `e${f}`, G = 1 << 2, H = A['G'], I }", []string{"G = 1 << 2", "H = A['G']", "I"}},
     {"typescript/no-mixed-enums", "enum A { B, C = 'c' }", []string{"C = 'c'"}},
     {"typescript/no-mixed-enums", "enum A { B = f(), C = 'c', D = g.h, E = B } enum F { G = 1, H = -G, I = G + 1, J = G | 2 }", nil},
+    {"typescript/no-mixed-enums", "enum A { B = 1 } enum A { C = 'c', D = 2 } enum A { E = 'e' }", []string{"C = 'c'", "E = 'e'"}},
+    {"typescript/no-mixed-enums", "enum A { B = 1 } namespace N { enum A { C = 'c' } } enum D { E = 'e' }", nil},
 
     {"typescript/no-extra-non-null-assertion", "a!!; (a!)!; a!?.b; a!?.[b]; a!?.(); (a!)?.b;", []string{"a!", "a!", "a!", "a!", "a!", "a!"}},
     {"typescript/no-extra-non-null-assertion", "a!; a!.b; a?.b!; b?.[a!]; f?.(a!);", nil},
@@ -70,6 +74,8 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
 
     {"typescript/no-unnecessary-parameter-property-assignment", "class A { constructor(private b, public c) { this.b = b; this['c'] = c; this.b = b; } }", []string{"this.b = b;", "this['c'] = c;"}},
     {"typescript/no-unnecessary-parameter-property-assignment", "class A { constructor(private b, c) { b = f(b); this.b = b; this.c = c; } } class B { constructor(private b) { this.b = f(); this.b = b; } } class C { constructor(private b) { this.b = this.b; this.b += b; } }", nil},
+    {"typescript/no-unnecessary-parameter-property-assignment", "class A { constructor(private b, private c, private d, private e, private f) { this.b ??= b; this.c ||= c; this.d &&= d; if (g) { this.e = e; } try { h(); } catch { switch (g) { case 1: this.f = f; } } } }", []string{"this.b ??= b;", "this.c ||= c;", "this.d &&= d;", "this.e = e;", "this.f = f;"}},
+    {"typescript/no-unnecessary-parameter-property-assignment", "class A { constructor(private b, private c, private d) { while (g()) { this.b = b; } h(() => { this.c = c; }); if (g) { this.d = 1; } this.d = d; } }", nil},
 
     {"prefer-for-of", "for (let i = 0; i < a.length; i++) { f(a[i]); } for (let i = 0; i < a.length; i += 1) f(a[i].b); for (let i = 0; i < a.b.length; i = i + 1) { f(a.b[i]); } for (let i = 0; i < a.length; ++i) {}", []string{"for (let i = 0; i < a.length; i++) { f(a[i]); }", "for (let i = 0; i < a.length; i += 1) f(a[i].b);", "for (let i = 0; i < a.b.length; i = i + 1) { f(a.b[i]); }", "for (let i = 0; i < a.length; ++i) {}"}},
     {"prefer-for-of", "for (let i = 0; i < a.length; i++) { f(i); } for (let i = 0; i < a.length; i++) { a[i] = 1; } for (let i = 0; i < a.length; i++) { f(b[i]); } for (let i = 0; i < a.length; i += 2) { f(a[i]); } for (let i = 1; i < a.length; i++) { f(a[i]); } for (let i = 0; i; i++) { f(a[i]); }", nil},
@@ -109,6 +115,11 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"functional/readonly-type", "interface A extends ReadonlyArray<B> {} interface D extends E<ReadonlyArray<B>> {}", []string{"ReadonlyArray<B>"}},
     {"typescript/consistent-indexed-object-style", "type A = { [b: string]: C };", []string{"{ [b: string]: C }"}},
     {"typescript/consistent-indexed-object-style", "type A = { [b: string]: A }; type B = C[]; type C = { [d: string]: B }; type E = { [f: string]: 1; g: 1 };", nil},
+    {"typescript/consistent-indexed-object-style", "interface A { [b: string]: C } type D = { [e in string]: C };", []string{"interface A { [b: string]: C }", "{ [e in string]: C }"}},
+    {"typescript/consistent-indexed-object-style", "interface A { [b: string]: A } interface C extends D { [b: string]: 1 } interface E { [b: string]: 1 } interface E { f: 1 } interface G { [b: string]: 1; h: 1 }", nil},
+    {"typescript/consistent-indexed-object-style", "type A = { [b in string]: C<b> }; type D = { [b in string as E<b>]: 1 }; type F<T> = { [b in keyof T]: 1 }; type G = { [b in string]: G };", nil},
+    {"typescript/consistent-type-definitions", "type A = { b: 1 }; type C = ({ d: 1 });", []string{"type A = { b: 1 };", "type C = ({ d: 1 });"}},
+    {"typescript/consistent-type-definitions", "type A = { b: 1 } | null; type C = { [d in E]: 1 }; interface F { g: 1 }", nil},
     {"typescript/ban-tslint-comment", "// tslint:disable-next-line\n/* tslint:enable */ a;", []string{"// tslint:disable-next-line", "/* tslint:enable */"}},
     {"typescript/ban-tslint-comment", "// see tslint:disable\nf('tslint:disable');\n// tslint: a", nil},
 

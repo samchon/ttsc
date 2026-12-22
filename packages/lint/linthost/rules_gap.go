@@ -636,7 +636,7 @@ func (consistentTypeDefinitions) Visits() []shimast.Kind {
 }
 func (consistentTypeDefinitions) Check(ctx *Context, node *shimast.Node) {
   alias := node.AsTypeAliasDeclaration()
-  if alias == nil || alias.Type == nil || alias.Type.Kind != shimast.KindTypeLiteral {
+  if alias == nil || alias.Type == nil || preferAsConstUnwrapType(alias.Type).Kind != shimast.KindTypeLiteral {
     return
   }
   ctx.Report(node, "Use an interface instead of a type literal alias.")

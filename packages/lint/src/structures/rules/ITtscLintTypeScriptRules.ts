@@ -107,9 +107,12 @@ export interface ITtscLintTypeScriptRules {
   "typescript/class-literal-property-style"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Record<K, V>` over `{ [key: K]: V }` when an object type has a
-   * single index signature and no other members. A type that refers to itself is
-   * accepted, because `type A = Record<string, A>` is an error.
+   * Prefer `Record<K, V>` over `{ [key: K]: V }` when an object type or an
+   * interface has a single index signature and no other members, and over a
+   * mapped type that does not read its key. A type that refers to itself is
+   * accepted, because `type A = Record<string, A>` is an error. So are an
+   * interface that extends or merges with another type and a mapped type over
+   * `keyof T`.
    *
    * @reference https://typescript-eslint.io/rules/consistent-indexed-object-style
    */
@@ -471,7 +474,8 @@ export interface ITtscLintTypeScriptRules {
   /**
    * Reject `enum`s that mix numeric and string members, which makes the
    * resulting type unsafe for reverse lookups. A member whose value the syntax
-   * does not tell, such as `A = f()`, is left out.
+   * does not tell, such as `A = f()`, is left out. The declarations of one name
+   * in one scope count as one `enum`.
    *
    * @reference https://typescript-eslint.io/rules/no-mixed-enums
    */
@@ -490,7 +494,7 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-namespace"?: TtscLintRuleSetting;
 
   /**
-   * Report non-null assertions on either operand of `??`, including `x! ?? y`.
+   * Report non-null assertions on the left operand of `??`, as in `x! ?? y`.
    * The assertion changes static checking but inserts no runtime guard; the
    * fallback can still execute when the original value is nullish.
    *
@@ -600,7 +604,9 @@ export interface ITtscLintTypeScriptRules {
 
   /**
    * Reject `this.x = x` in a constructor body when `x` is already declared as a
-   * parameter property — TypeScript performs the assignment automatically.
+   * parameter property — TypeScript performs the assignment automatically. The
+   * logical assignments `&&=`, `||=` and `??=` count too. An assignment in a
+   * loop or a function, or after another write, is accepted.
    *
    * @reference https://typescript-eslint.io/rules/no-unnecessary-parameter-property-assignment
    */

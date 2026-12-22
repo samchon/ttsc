@@ -103,25 +103,32 @@ func (noMixedEnums) Check(ctx *Context, node *shimast.Node) {
     return
   }
   // The first member whose value is known decides what the others must hold. A
-  // member whose value the syntax does not tell is left out.
+  // member whose value the syntax does not tell is left out. The declarations of
+  // one name in one scope are one enum, and each reports its own members.
+  enum := identifierText(node.Name())
   known := map[string]enumValueKind{}
   expected := enumValueUnknown
-  for _, member := range decl.Members.Nodes {
-    kind := enumValueNumber
-    if init := member.AsEnumMember().Initializer; init != nil {
-      kind = enumValueKindOf(init, identifierText(node.Name()), known)
+  forEachFileNode(ctx, shimast.KindEnumDeclaration, func(part *shimast.Node) {
+    if part.Parent != node.Parent || part.Pos() > node.Pos() || identifierText(part.Name()) != enum {
+      return
     }
-    if name := staticPropertyKey(ctx.File, member.Name()); name != "" {
-      known[name] = kind
+    for _, member := range part.AsEnumDeclaration().Members.Nodes {
+      kind := enumValueNumber
+      if init := member.AsEnumMember().Initializer; init != nil {
+        kind = enumValueKindOf(init, enum, known)
+      }
+      if name := staticPropertyKey(ctx.File, member.Name()); name != "" {
+        known[name] = kind
+      }
+      switch {
+      case kind == enumValueUnknown:
+      case expected == enumValueUnknown:
+        expected = kind
+      case kind != expected && part == node:
+        ctx.Report(member, "Mixing string and number enum values is not allowed.")
+      }
     }
-    switch {
-    case kind == enumValueUnknown:
-    case expected == enumValueUnknown:
-      expected = kind
-    case kind != expected:
-      ctx.Report(member, "Mixing string and number enum values is not allowed.")
-    }
-  }
+  })
 }
 
 // enumValueKind is what the syntax tells about the value of an enum member.
@@ -347,23 +354,33 @@ func (noUnnecessaryParameterPropertyAssignment) Check(ctx *Context, node *shimas
   if body == nil || body.Kind != shimast.KindBlock {
     return
   }
-  block := body.AsBlock()
-  if block == nil || block.Statements == nil {
-    return
-  }
+  // The walk meets a statement before the member it writes.
   assigned := map[string]bool{}
-  for _, stmt := range block.Statements.Nodes {
-    property, value, ok := thisPropertyAssignment(stmt)
+  walkWithinThis(body, func(child *shimast.Node) {
+    property, value, ok := thisPropertyAssignment(child)
     if ok && parameterProperties[property] && !assigned[property] && identifierText(value) == property &&
-      !writtenBefore(ctx, value) {
-      ctx.Report(stmt, "This assignment repeats the constructor parameter property initialization.")
+      runsOnceIn(child, body) && !writtenBefore(ctx, value) {
+      ctx.Report(child, "This assignment repeats the constructor parameter property initialization.")
     }
-    walkWithinThis(stmt, func(child *shimast.Node) {
-      if member, ok := thisMember(child); ok && isWrittenReference(child) {
-        assigned[member] = true
-      }
-    })
+    if member, ok := thisMember(child); ok && isWrittenReference(child) {
+      assigned[member] = true
+    }
+  })
+}
+
+// runsOnceIn reports whether a statement runs at most once for each run of the
+// block, in the order of the source: no loop and no function holds it.
+func runsOnceIn(statement, block *shimast.Node) bool {
+  for parent := statement.Parent; parent != block; parent = parent.Parent {
+    switch parent.Kind {
+    case shimast.KindBlock, shimast.KindIfStatement, shimast.KindLabeledStatement,
+      shimast.KindTryStatement, shimast.KindCatchClause,
+      shimast.KindSwitchStatement, shimast.KindCaseBlock, shimast.KindCaseClause, shimast.KindDefaultClause:
+    default:
+      return false
+    }
   }
+  return true
 }
 
 // writtenBefore reports whether the file writes, in front of the identifier, to
@@ -416,7 +433,7 @@ func isParameterProperty(param *shimast.Node) bool {
 }
 
 // thisPropertyAssignment returns the member of `this` that a statement assigns
-// and the value it assigns.
+// and the value it assigns. A logical assignment stores the same value, or none.
 func thisPropertyAssignment(stmt *shimast.Node) (property string, value *shimast.Node, ok bool) {
   if stmt == nil || stmt.Kind != shimast.KindExpressionStatement {
     return "", nil, false
@@ -426,7 +443,12 @@ func thisPropertyAssignment(stmt *shimast.Node) (property string, value *shimast
     return "", nil, false
   }
   binary := expr.AsBinaryExpression()
-  if binary.OperatorToken.Kind != shimast.KindEqualsToken {
+  switch binary.OperatorToken.Kind {
+  case shimast.KindEqualsToken,
+    shimast.KindBarBarEqualsToken,
+    shimast.KindAmpersandAmpersandEqualsToken,
+    shimast.KindQuestionQuestionEqualsToken:
+  default:
     return "", nil, false
   }
   property, ok = thisMember(stripParens(binary.Left))
@@ -940,9 +962,8 @@ func emitsTypeMetadata(node *shimast.Node) bool {
   return false
 }
 
-// noEmptyObjectType: `interface Foo {}` / `type Foo = {}`. ESLint
-// flags empty types because they're equivalent to `unknown` (everything
-// satisfies `{}`).
+// noEmptyObjectType: `type Foo = {}`. Every value but null and undefined
+// satisfies `{}`. `interface Foo {}` belongs to typescript/no-empty-interface.
 type noEmptyObjectType struct{}
 
 func (noEmptyObjectType) Name() string           { return "typescript/no-empty-object-type" }
@@ -983,33 +1004,62 @@ func (arrayType) Check(ctx *Context, node *shimast.Node) {
 }
 
 // consistentIndexedObjectStyle: `{ [key: string]: T }` vs
-// `Record<string, T>`. ESLint default prefers `Record`. A type that refers to
-// itself keeps its index signature: `type A = Record<string, A>` is an error.
+// `Record<string, T>`. ESLint default prefers `Record`, also to an interface
+// with nothing else and to a mapped type that does not read its key. A type that
+// refers to itself keeps its form: `type A = Record<string, A>` is an error.
 type consistentIndexedObjectStyle struct{}
 
 func (consistentIndexedObjectStyle) Name() string {
   return "typescript/consistent-indexed-object-style"
 }
 func (consistentIndexedObjectStyle) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindTypeLiteral}
+  return []shimast.Kind{shimast.KindTypeLiteral, shimast.KindInterfaceDeclaration, shimast.KindMappedType}
 }
 func (consistentIndexedObjectStyle) Check(ctx *Context, node *shimast.Node) {
-  lit := node.AsTypeLiteralNode()
-  if lit == nil || lit.Members == nil || len(lit.Members.Nodes) != 1 {
+  if node.Kind == shimast.KindMappedType {
+    if mapsEveryKeyAlike(node.AsMappedTypeNode()) && !refersToOwnAlias(ctx, node) {
+      ctx.Report(node, "A mapped type that does not read its key is preferred to be a Record type.")
+    }
     return
   }
-  member := lit.Members.Nodes[0]
-  if member == nil || member.Kind != shimast.KindIndexSignature || refersToOwnAlias(ctx, node) {
+  members := containerMembers(node)
+  if len(members) != 1 || members[0].Kind != shimast.KindIndexSignature {
     return
   }
-  ctx.Report(node, "An index signature is preferred to be a Record type.")
+  // An alias can neither extend a type nor merge with another declaration.
+  if node.Kind == shimast.KindInterfaceDeclaration && (len(interfaceBases(node)) != 0 || mergesWithType(node)) {
+    return
+  }
+  if !refersToOwnAlias(ctx, node) {
+    ctx.Report(node, "An index signature is preferred to be a Record type.")
+  }
+}
+
+// mapsEveryKeyAlike reports whether a mapped type gives every key one type, as
+// `Record` does. One over `keyof T` also keeps the modifiers of T.
+func mapsEveryKeyAlike(mapped *shimast.MappedTypeNode) bool {
+  parameter := mapped.TypeParameter.AsTypeParameterDeclaration()
+  if mapped.Type == nil || mapped.NameType != nil || parameter.Constraint == nil {
+    return false
+  }
+  keys := preferAsConstUnwrapType(parameter.Constraint)
+  if keys.Kind == shimast.KindTypeOperator && keys.AsTypeOperatorNode().Operator == shimast.KindKeyOfKeyword {
+    return false
+  }
+  key, read := identifierText(parameter.Name()), false
+  walkDescendants(mapped.Type, func(child *shimast.Node) {
+    read = read || identifierText(child) == key
+  })
+  return !read
 }
 
 // refersToOwnAlias reports whether a type refers to the type alias around it,
-// itself or through other aliases of the file.
+// itself or through other aliases of the file. An interface stands for the alias
+// that would replace it.
 func refersToOwnAlias(ctx *Context, node *shimast.Node) bool {
-  alias := node.Parent
-  for alias != nil && alias.Kind != shimast.KindTypeAliasDeclaration {
+  alias := node
+  for alias != nil && alias.Kind != shimast.KindTypeAliasDeclaration &&
+    (alias != node || alias.Kind != shimast.KindInterfaceDeclaration) {
     alias = alias.Parent
   }
   if alias == nil {
