@@ -20,7 +20,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification planNonOverlappingClientRoots, rootsToStopForTarget, rootsToStopForPlan and rootsInsideRemovedWorkspace return the literal root list of each row.
  * @evidence contracts/testing.md#independent-expectations Every list follows from the stated rule: one owner per path, a preferred root wins, and a running root outside the plan or below a removed folder stops.
  * @evidence contracts/testing.md#distinguishing-cases Both input orders, a target above and below a running client, a plan that is empty, one that names a running root and one that only contains it, and a removed folder beside a sibling.
- * @evidence contracts/testing.md#execution-ownership This unit calls the planner over paths that do not exist below one temporary directory. The default identity context may read a directory's case setting on Windows; no language client starts.
+ * @evidence contracts/testing.md#execution-ownership This unit calls the planner over paths that do not exist below one temporary directory. That directory holds one entry, from whose name the default identity context reads the case rule without a process; no language client starts.
  */
 export function test_vscode_server_resolution_keeps_one_owner_per_document() {
   const parent = TestProject.tmpdir("vscode-missing-roots-");
@@ -28,6 +28,8 @@ export function test_vscode_server_resolution_keeps_one_owner_per_document() {
   const nested = path.join(root, "packages", "demo");
   const tools = path.join(root, "tools");
   const other = path.join(parent, "other");
+  // An empty directory shows no case rule, so Windows would start fsutil.
+  fs.mkdirSync(path.join(parent, "present"));
   for (const entry of [root, nested, tools, other])
     assert.equal(fs.existsSync(entry), false);
 
