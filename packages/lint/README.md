@@ -287,7 +287,7 @@ Source: [ESLint core rules](https://eslint.org/docs/latest/rules/).
 - [`no-lonely-if`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-lonely-if.ts): rejects `if` as the only statement in an `else`.
 - [`no-loop-func`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-loop-func.ts): reject loop-created closures only when they capture bindings that can change between iterations.
 - [`no-loss-of-precision`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-loss-of-precision.ts): rejects number literals that lose precision.
-- [`no-magic-numbers`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-magic-numbers.ts): reject inline numeric literals outside `const` initializer position. `0`, `1`, `-1`, array indices, and enum values are exempt.
+- [`no-magic-numbers`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-magic-numbers.ts): reject inline numeric literals that no `const`, property, or enum member names. `0`, `1`, `-1`, array indices, and the radix of `parseInt` are exempt.
 - [`no-misleading-character-class`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-misleading-character-class.ts): rejects misleading regex character classes.
 - [`no-mixed-operators`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-mixed-operators.ts): reject mixing operators of different precedence families in the same expression without explicit parentheses around the inner sub-expression.
 - [`no-multi-assign`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-multi-assign.ts): rejects chained assignments.

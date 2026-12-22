@@ -93,8 +93,12 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     // Rewrites that the code can take.
     {"no-magic-numbers", "const a = -5, b = +5, c = 5 as const, d = (-5); enum E { A = -5 } parseInt(a, 10); Number.parseInt(a, 16); a[2]; f(-1);", nil},
     {"no-magic-numbers", "let a = -5; f(5); parseInt(10, b); g(a, 10); const b = 5 * c;", []string{"-5", "5", "10", "10", "5"}},
-    {"typescript/no-magic-numbers", "const a = 60, b = -5; a[2]; parseInt(a, 10); enum E { A = -5 }", nil},
-    {"typescript/no-magic-numbers", "let a = -5; f(5);", []string{"-5", "5"}},
+    {"no-magic-numbers", "f({ a: 5, b: (-5), c: 5 as const, 6: a, 7() {}, [8]: b, [9]() {} }); a.b = 5; a[b] += 5; const { 5: c } = a; f(0n, -1n);", nil},
+    {"no-magic-numbers", "<C size={5} data={f(6)}>{7}</C>;", []string{"6"}},
+    {"no-magic-numbers", "a = 5; (a) = 6; [a.b = 7] = c; ({ a = 8 } = c); const { b = 9 } = c; f({ a: 10 + b }); class A { c = 11; [12]() {} }", []string{"5", "6", "7", "8", "9", "10", "11", "12"}},
+    {"no-magic-numbers", "a[4294967294]; a[+2]; a[5n]; a[-5]; a[2.5]; a[4294967295]; f(5n, -6n);", []string{"-5", "2.5", "4294967295", "5n", "-6n"}},
+    {"typescript/no-magic-numbers", "const a = 60, b = -5; a[2]; parseInt(a, 10); enum E { A = -5 } f({ a: 5 }); a.b = 5; f(1n);", nil},
+    {"typescript/no-magic-numbers", "let a = -5; f(5); f(5n);", []string{"-5", "5", "5n"}},
     {"prefer-destructuring", "const a = b?.a; const c = b?.d.c; const e = f?.[0]; { using a = b.a; }", nil},
     {"prefer-destructuring", "const a = b.a; const c = b[0];", []string{"a = b.a", "c = b[0]"}},
     {"prefer-arrow-callback", "f(function () { return () => this.a; }); f(function () { () => arguments; }); f(function () { new.target; }); f(function (a = this) {}); f(function (this: A) {});", nil},
@@ -168,8 +172,12 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     if err != nil {
       t.Fatal(err)
     }
+    file := parseTS(t, row.source)
+    if strings.HasPrefix(row.source, "<") {
+      file = parseTSXFile(t, "/virtual/test.tsx", row.source)
+    }
     var got []string
-    for _, finding := range engine.Run([]*shimast.SourceFile{parseTS(t, row.source)}, nil) {
+    for _, finding := range engine.Run([]*shimast.SourceFile{file}, nil) {
       got = append(got, row.source[finding.Pos:finding.End])
     }
     if !reflect.DeepEqual(got, row.want) {

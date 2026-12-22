@@ -69,7 +69,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-lonely-if`](#rule-no-lonely-if): Reject `if (cond) { if (...) { ... } }`.
 - [`no-loop-func`](#rule-no-loop-func): Reject loop-created closures that capture bindings which can change between iterations.
 - [`no-loss-of-precision`](#rule-no-loss-of-precision): Reject numeric literals whose source text cannot round-trip through `Number`.
-- [`no-magic-numbers`](#rule-no-magic-numbers): Reject inline numeric literals outside `const` initializer position.
+- [`no-magic-numbers`](#rule-no-magic-numbers): Reject inline numeric literals that no `const`, property, or enum member names.
 - [`no-misleading-character-class`](#rule-no-misleading-character-class): Reject regex character classes that contain combined Unicode sequences (e.g. surrogate pairs).
 - [`no-mixed-operators`](#rule-no-mixed-operators): Reject mixing different operators from one precedence group (e.g. `a && b || c`, `a + b * c`) without parentheses.
 - [`no-multi-assign`](#rule-no-multi-assign): Reject chained assignment such as `a = b = 0`.
@@ -1711,7 +1711,7 @@ const roundedHex = 0x20000000000001;
 
 ### `no-magic-numbers`
 
-Reject inline numeric literals outside `const` initializer position. `0`, `1`, `-1`, array indices, enum values, and the radix of `parseInt` are exempt. A sign belongs to its number, so `const MIN = -5` is named.
+Reject inline numeric literals that no `const`, property, or enum member names. `{ timeout: 500 }`, `a.timeout = 500`, and `<C size={5} />` are named. `0`, `1`, `-1`, array indices, and the radix of `parseInt` are exempt. A sign belongs to its number, so `const MIN = -5` is named.
 
 Example:
 

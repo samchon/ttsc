@@ -25,7 +25,7 @@ type tsNoMagicNumbers struct{}
 
 func (tsNoMagicNumbers) Name() string { return "typescript/no-magic-numbers" }
 func (tsNoMagicNumbers) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindNumericLiteral}
+  return []shimast.Kind{shimast.KindNumericLiteral, shimast.KindBigIntLiteral}
 }
 func (tsNoMagicNumbers) Check(ctx *Context, node *shimast.Node) {
   if node == nil {
@@ -42,7 +42,8 @@ func (tsNoMagicNumbers) Check(ctx *Context, node *shimast.Node) {
   }
   // `const OK = 200` and `enum S { OK = 200 }` are themselves the named
   // constant the rule is asking for; flagging the `200` would push authors to
-  // double-wrap it. The core rule exempts the same places.
+  // double-wrap it. The core rule exempts the same places, properties
+  // among them.
   if numberHasName(surface) {
     return
   }
@@ -83,13 +84,13 @@ func isInsideTypePosition(surface *shimast.Node) bool {
 }
 
 // isWellKnownUnitNumber reports whether `surface` is the literal `0`,
-// `1`, or `-1`. The match is on source text to keep handling of `0.0`
+// `1`, or `-1`, or its BigInt. The match is on source text to keep handling of `0.0`
 // vs `0` and `1e0` vs `1` consistent with what the author actually
 // wrote — only the bare textual form is whitelisted.
 func isWellKnownUnitNumber(file *shimast.SourceFile, surface *shimast.Node) bool {
   text := nodeText(file, surface)
   switch text {
-  case "0", "1", "-1":
+  case "0", "1", "-1", "0n", "1n", "-1n":
     return true
   }
   return false

@@ -742,8 +742,9 @@ export interface ITtscLintCoreRules {
   "no-loss-of-precision"?: TtscLintRuleSetting;
 
   /**
-   * Reject inline numeric literals outside `const` initializer position. `0`,
-   * `1`, `-1`, array indices, and enum values are exempt.
+   * Reject inline numeric literals that no `const`, property, or enum member
+   * names. `0`, `1`, `-1`, array indices, and the radix of `parseInt` are
+   * exempt.
    *
    * @reference https://eslint.org/docs/latest/rules/no-magic-numbers
    */
