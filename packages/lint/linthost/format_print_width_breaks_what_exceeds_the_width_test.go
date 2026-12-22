@@ -255,14 +255,12 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       want:    "if (ready)\n  run(alphaValue, bravoValue, charlie);\n",
     },
     {
-      name:    "calls in braced bodies and in heads",
+      name:    "calls in braced bodies",
       options: `{"printWidth":40}`,
       src: "if (ready) {\n  standalone(\"alpha\", \"bravo\", \"charlie\");\n}\n" +
-        "if (ready) while (ready) {\n  standalone(\"alpha\", \"bravo\", \"charlie\");\n}\n" +
-        "if (standalone(\"alpha\", \"bravo\", \"charlie\")) {} else if (standalone(\"alpha\", \"bravo\", \"charlie\")) {}\n",
+        "if (ready) while (ready) {\n  standalone(\"alpha\", \"bravo\", \"charlie\");\n}\n",
       want: "if (ready) {\n  standalone(\n    \"alpha\",\n    \"bravo\",\n    \"charlie\",\n  );\n}\n" +
-        "if (ready) while (ready) {\n  standalone(\n    \"alpha\",\n    \"bravo\",\n    \"charlie\",\n  );\n}\n" +
-        "if (standalone(\n  \"alpha\",\n  \"bravo\",\n  \"charlie\",\n)) {} else if (standalone(\n  \"alpha\",\n  \"bravo\",\n  \"charlie\",\n)) {}\n",
+        "if (ready) while (ready) {\n  standalone(\n    \"alpha\",\n    \"bravo\",\n    \"charlie\",\n  );\n}\n",
     },
     {
       name:    "call under do and with without braces",

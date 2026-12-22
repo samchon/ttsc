@@ -306,6 +306,26 @@ const c = standalone(
     {name: "line_comment_above_a_brace", src: "export function f() {\n  a(); // trailing\n}\n"},
   })
 
+  // A call that fits no line of its own breaks inside its broken head.
+  assertFormatCases(t, map[string]any{"printWidth": 40}, []formatCase{{
+    name: "calls_in_heads",
+    src:  "if (standalone(\"alpha\", \"bravo\", \"charlie\")) {} else if (standalone(\"alpha\", \"bravo\", \"charlie\")) {}\n",
+    want: `if (
+  standalone(
+    "alpha",
+    "bravo",
+    "charlie",
+  )
+) {} else if (
+  standalone(
+    "alpha",
+    "bravo",
+    "charlie",
+  )
+) {}
+`,
+  }})
+
   // The option names the ending of every line, also in a file that has the other
   // one or both. A template and an attribute keep their spaces and blank lines.
   assertFormatCases(t, map[string]any{}, []formatCase{
