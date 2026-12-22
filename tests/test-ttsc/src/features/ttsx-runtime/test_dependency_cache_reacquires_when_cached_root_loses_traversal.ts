@@ -70,10 +70,12 @@ export function test_dependency_cache_reacquires_when_cached_root_loses_traversa
   };
   const ended = owned(absent);
   const running = owned(process.pid);
+  // The former record names no owner outside a `process-` directory, so this one
+  // has the current record, and only its own name protects it.
   const unrelated = directory("primary", "ttsx-dep", "notes");
   fs.copyFileSync(
     path.join(ended, "owner.json"),
-    path.join(unrelated, "owner.json"),
+    path.join(unrelated, `owner-${absent}.json`),
   );
   const first = acquire(undefined);
   assert.equal(path.dirname(first), path.join(primary, "ttsx-dep"));

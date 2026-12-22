@@ -92,14 +92,12 @@ func (d *documentLines) replace(target lspRangeWire, text string) bool {
     return false
   }
   edited := before + text + d.lines[last][len(removed):]
-  // "\r" and "\n" that meet at the edge of the edit are one line ending.
+  // A "\r" before the edit and a "\n" at its start are one line ending. They
+  // cannot meet behind it: the last line keeps its own ending, and a line that
+  // ends with a lone "\r" is never followed by "\n".
   if first > 0 && strings.HasPrefix(edited, "\n") && strings.HasSuffix(d.lines[first-1], "\r") {
     first--
     edited = d.lines[first] + edited
-  }
-  if last+1 < len(d.lines) && strings.HasSuffix(edited, "\r") && strings.HasPrefix(d.lines[last+1], "\n") {
-    last++
-    edited += d.lines[last]
   }
   lines := splitDocumentLines(edited)
   if last+1 < len(d.lines) {
