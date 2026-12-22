@@ -175,7 +175,7 @@ export default withTtsc({
 });
 ```
 
-`withTtsc` covers both of Next.js's bundlers: it injects the webpack plugin and wires the Turbopack loader rules, with the options you pass reaching both. Your own `webpack` hook and `turbopack` block are preserved, and a rule you already wired for this loader by hand is left alone rather than registered twice.
+`withTtsc` covers both of Next.js's bundlers: it injects the webpack plugin and wires the Turbopack loader rules, with the options you pass reaching both. Your own `webpack` hook and `turbopack` block are preserved, and a rule you already wired for this loader by hand is left alone rather than registered twice. With `experimental.webpackBuildWorker`, the worker processes of one build share a project compilation as [Turbopack's workers](#turbopack) do.
 
 Duplicate detection recognizes these exact glob forms: `*.ext`, `**/*.ext`, and `{**/,}*.ext` for `ts`, `tsx`, `mts`, and `cts`, plus `*.{...}`, `{*.ext,...}`, `**/*.{...}`, `**/{*.ext,...}`, and `**/**/*.{...}` for canonical combinations of two or more of those extensions. Other spellings retain your rule and receive the wrapper's rule too, which can transform a module twice. Prefer letting `withTtsc` register the loader.
 

@@ -36,6 +36,8 @@ import { createTtscTransformCache } from "./transform/cache/createTtscTransformC
 import { declareTtscTransformPolling } from "./transform/cache/declareTtscTransformPolling";
 import { resetTtscTransformCache } from "./transform/cache/resetTtscTransformCache";
 import { sharedBuildTransformCache } from "./transform/cache/sharedBuildTransformCache";
+import { readTtscTransformSession } from "./transform/session/readTtscTransformSession";
+import { shareTtscTransformCache } from "./transform/session/shareTtscTransformCache";
 import { hostDeclaresPolling } from "./transform/tracker/hostDeclaresPolling";
 import { transformTtsc } from "./transform/transformTtsc";
 import { captureCompilerArguments } from "./transform/tsconfig/captureCompilerArguments";
@@ -55,6 +57,13 @@ import { registerTtscSourceMapLoader } from "./webpack/registerTtscSourceMapLoad
 import { reportCompiledProjectRecords } from "./webpack/reportCompiledProjectRecords";
 
 const name = "ttsc-unplugin";
+
+/**
+ * The compile session this process inherited. Read while the module loads,
+ * before `withTtsc` can open one here: a process that opened its own session
+ * already shares one generation between its compilers.
+ */
+const INHERITED_SESSION = readTtscTransformSession();
 
 /**
  * Create the plugin that wires the ttsc transform pipeline into any supported
@@ -82,7 +91,7 @@ const name = "ttsc-unplugin";
  * @evidence contracts/common.md#meaningful-documentation The paragraphs state cache, pass and bridge ownership, and the comments at each hook state the host behavior that decides it.
  * @evidence contracts/portability.md#os-neutral-implementation Roots, records and module paths keep their native spelling; polling follows the host's declaration rather than an operating system name.
  * @evidence contracts/performance.md#efficient-algorithms A hook does a fixed number of steps of its own; a build start visits the records of the tool directory only for a host whose cache it cannot answer.
- * @evidence contracts/performance.md#reuse-equivalent-work One generation serves every module of a pass and stays across passes and equal webpack or Rspack compilers until its inputs move. A Farm pass qualifies its fallback storage once.
+ * @evidence contracts/performance.md#reuse-equivalent-work One generation serves every module of a pass and stays across passes and equal webpack or Rspack compilers until its inputs move. Such a compiler in a worker process takes the compile another worker published. A Farm pass qualifies its fallback storage once.
  * @evidence contracts/performance.md#bound-retention-and-release-resources A one-shot build resets its cache at its end, a watching one at watcher close or shutdown, and a shared one through its lease. Each of these ends closes the open bridge. Farm publishes no end, so its session lasts as long as its process.
  */
 export function createTtscPluginOptions(
@@ -100,6 +109,8 @@ export function createTtscPluginOptions(
     /** Qualifies the fallback record storage of a Farm root. */
     farmFallback: typeof farmRecordFallback;
     openBridge: typeof openHostWatchBridge;
+    /** The session webpack and Rspack share compiles through, if any. */
+    session?: string | undefined;
   } = {
     createCache: createTtscTransformCache,
     createServeInputs: createViteServeInputWatch,
@@ -107,6 +118,7 @@ export function createTtscPluginOptions(
     environment: process.env,
     farmFallback: farmRecordFallback,
     openBridge: openHostWatchBridge,
+    session: INHERITED_SESSION,
   },
 ): UnpluginOptions {
   const options = resolveOptions(rawOptions);
@@ -123,6 +135,10 @@ export function createTtscPluginOptions(
       : undefined;
   shared?.lease.acquire();
   const transformCache = shared?.cache ?? system.createCache();
+  // Next's webpack build worker runs each compiler in a process of its own,
+  // and each compiled the same program again (samchon/ttsc#2552).
+  if (shared !== undefined)
+    shareTtscTransformCache(transformCache, system.session);
   // A non-watching Vite build keeps its generation from one environment's
   // build to the next instead of compiling the program again for each.
   const viteLifecycle = createViteBuildLifecycle(transformCache);

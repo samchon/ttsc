@@ -8,8 +8,12 @@ import { hostToolDirectory } from "../../../../../packages/unplugin/src/core/bri
 import { prepareProjectRecordDirectory } from "../../../../../packages/unplugin/src/core/bridge/prepareProjectRecordDirectory";
 import { projectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/projectRecordFile";
 import { createTtscPluginOptions } from "../../../../../packages/unplugin/src/core/createTtscPluginOptions";
+import { resolveOptions } from "../../../../../packages/unplugin/src/core/options/resolveOptions";
+import { SHARED_BUILD_TRANSFORM_CACHES } from "../../../../../packages/unplugin/src/core/transform/cache/SHARED_BUILD_TRANSFORM_CACHES";
+import { shareTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/session/shareTtscTransformCache";
 import type { ViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/ViteServeInputWatch";
 import { TTSC_SOURCE_MAP_STASH } from "../../../../../packages/unplugin/src/core/webpack/TTSC_SOURCE_MAP_STASH";
+import { TestProject } from "../../../../utils/src/TestProject";
 import { createSuppliedCompilerProject } from "../../internal/transform-project-cache/createSuppliedCompilerProject";
 
 /**
@@ -28,6 +32,7 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  *    pass qualifies its fallback storage (samchon/ttsc#2444).
  * 5. Deliver a module whose output no cache may hold.
  * 6. Start webpack passes over records that cannot be proven, and then can.
+ * 7. Build one project in two worker processes of a session, and without one.
  *
  * @evidence contracts/testing.md#behavioral-verification The hooks of the plugin run whole over a real project and cache; the compile, the bridge and the serve observer are supplied and record each call.
  * @evidence contracts/testing.md#independent-expectations Every call list and compile count is written from the host's documented lifecycle, not read from the plugin.
@@ -42,6 +47,7 @@ export async function test_host_hooks_open_keep_and_release_the_session_each_hos
   await assertRefusedRecords();
   await assertFarm();
   await assertVolatile();
+  await assertBuildWorkers();
 }
 
 const ROLLUP = { rollupVersion: "4.0.0" };
@@ -565,6 +571,74 @@ async function assertFarm(): Promise<void> {
       assert.equal(session.asked(), 2);
     } finally {
       session.project.release();
+    }
+  }
+}
+
+/**
+ * Next's webpack build worker runs the server, edge and client compilers each
+ * in a process of its own (samchon/ttsc#2552).
+ */
+async function assertBuildWorkers(): Promise<void> {
+  for (const [framework, shares, compiles] of [
+    ["webpack", true, 1],
+    ["rspack", true, 1],
+    ["webpack", false, 2],
+    ["rollup", true, 2],
+  ] as const) {
+    const project = createSuppliedCompilerProject();
+    const store = TestProject.tmpdir("ttsc-unplugin-build-worker-");
+    const options = { project: path.join(project.root, "tsconfig.json") };
+    try {
+      for (const _process of ["server", "client"]) {
+        // Every process starts with no cache of its own.
+        SHARED_BUILD_TRANSFORM_CACHES.delete(
+          JSON.stringify(resolveOptions(options)),
+        );
+        const raw = createTtscPluginOptions(options, { framework } as never, {
+          createCache: () => {
+            const { cache } = project.worker(store);
+            shareTtscTransformCache(cache, undefined);
+            return cache;
+          },
+          createServeInputs: () => ({}) as ViteServeInputWatch,
+          cwd: () => project.root,
+          environment: {},
+          farmFallback: () => undefined,
+          openBridge: () => assert.fail("nothing watches"),
+          ...(shares ? { session: store } : {}),
+        });
+        const context =
+          framework === "rollup"
+            ? {
+                addWatchFile: () => undefined,
+                meta: { ...ROLLUP, watchMode: false },
+              }
+            : {
+                getNativeBuildContext: () => ({
+                  compiler: { watchMode: false },
+                  framework,
+                  loaderContext: { addDependency: () => undefined },
+                }),
+              };
+        await run(raw.buildStart, context);
+        for (const name of ["a.ts", "b.ts"]) {
+          const result = (await run(
+            raw.transform,
+            context,
+            project.read(name),
+            project.file(name),
+          )) as { code: string };
+          assert.equal(result.code, `/* compiled */ ${project.read(name)}`);
+        }
+      }
+      assert.equal(
+        project.asked().length,
+        compiles,
+        `${framework} ${shares ? "in" : "outside"} a session`,
+      );
+    } finally {
+      project.release();
     }
   }
 }
