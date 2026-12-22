@@ -386,13 +386,9 @@ export function runExternalEmitProvenance(options: {
   }
   if (!stable)
     for (const output of written) emittedSourceProofFailures[output] = failure!;
-  // The compiler prints `--explainFiles` in place of that list.
   const programFiles =
-    options.reportProgramFiles === true &&
-    !observed &&
-    listed.length !== 0 &&
-    probe.config.compilerOptions.explainFiles !== true
-      ? listed.map((file) => path.resolve(file))
+    options.reportProgramFiles === true && !observed && listed.length !== 0
+      ?listed.map((file) => path.resolve(file))
       : undefined;
   return {
     ...result,
@@ -476,6 +472,7 @@ function prepareProbe(
     if (parsed === undefined) return unavailable(UNSUPPORTED_CONFIGURATION);
     const { config } = parsed;
     const compilerOptions = config.compilerOptions;
+    // The compiler prints an `explainFiles` explanation in place of the lists.
     if (
       compilerOptions.outFile ||
       compilerOptions.generateTrace ||
