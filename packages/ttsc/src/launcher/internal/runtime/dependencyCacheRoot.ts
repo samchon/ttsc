@@ -25,8 +25,8 @@ import { RuntimeManifestRegistry } from "./RuntimeManifestRegistry";
  * keyed only by the tsconfig path would let an edited dependency keep running
  * its first build until the temp directory was cleared. A later manifest-less
  * acquisition attempts to sweep recognized abandoned process directories;
- * unknown, unowned or non-gone records and native failures can remain
- * indefinitely. Canonical spellings protect against retargeting the original
+ * unknown or non-gone records and native failures can remain indefinitely, a
+ * directory without any record for a month. Canonical spellings protect against retargeting the original
  * alias, not replacement of the observed physical namespace. Descriptor/run
  * root cleanup is the selecting caller's responsibility, not an outcome
  * certified here.

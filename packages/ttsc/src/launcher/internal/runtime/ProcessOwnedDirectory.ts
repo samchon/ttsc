@@ -15,7 +15,8 @@ import { RuntimeFilesystem } from "./RuntimeFilesystem";
  * A record names its process as `ProcessIdentity` does, and the kernel answers
  * for it. An owner of another process table, such as a container on the same
  * volume, cannot be asked: it renews its own record once a day, and only a
- * record it promised to renew ends, after a month without renewal.
+ * record it promised to renew ends, after a month without renewal. A directory
+ * that has no record at all ends after a month as well.
  *
  * On Windows and macOS a record has no start time, so a process that received
  * the pid of an ended owner keeps the directory until it ends too.
@@ -26,7 +27,7 @@ import { RuntimeFilesystem } from "./RuntimeFilesystem";
  *
  * @evidence contracts/common.md#principled-implementation Per-process records distinguish a directory with any live or uncertain owner from one whose every validated owner ended; age counts only for an owner that cannot be probed and promised to renew its record.
  * @evidence contracts/common.md#clear-and-simple-design One namespace owns claim, admission, relinquishment and sweeping over the same record grammar, while process identity and liveness remain with their shared owner.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown, unowned and silent remote directories without a promise are preserved rather than deleted to satisfy a cleanup expectation; generation and runtime locks remain callers' synchronization responsibilities.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown, recently unowned and silent remote directories without a promise are preserved rather than deleted to satisfy a cleanup expectation; generation and runtime locks remain callers' synchronization responsibilities.
  * @evidence contracts/common.md#meaningful-documentation Native purpose and operation comments explain ownership transitions, uncertainty, legacy records and pinned-parent sweeping; documented properties remain free of acknowledgment tags.
  * @evidence contracts/portability.md#os-neutral-implementation Node fs/path and local-host process probes preserve native identity; sweep resolves linked parents before selecting recursive-removal paths and treats links as links.
  *
@@ -73,7 +74,8 @@ export namespace ProcessOwnedDirectory {
    * How an owned directory relates to its owners. Only abandoned permits
    * reclamation; unknown and unowned preserve the entry. `live` includes a
    * recognized record whose process is not proven gone (including remote-host
-   * labels or unavailable native probes), rather than certifying execution.
+   * labels or unavailable native probes), rather than certifying execution. An
+   * unowned directory becomes abandoned after a month.
    *
    * @evidence contracts/common.md#principled-implementation Four states separate all-proven-gone recognized records from a record not proven gone, unreadable evidence and absent records; live is conservative non-death classification, while absence cannot authorize reclamation during admission.
    * @evidence contracts/common.md#clear-and-simple-design A literal union carries the cleanup decision without optional diagnostic fields or a second boolean that could contradict it.
@@ -130,7 +132,7 @@ export namespace ProcessOwnedDirectory {
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Writing or refreshing ownership is an effect, not a previously computed result that another call can share.
    *
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The renewal timer never keeps the process alive. Records can remain after their process exits until relinquishment or an admitted sweep. Distinct pid/run populations have no historical quota; unowned/unknown/live classification and native deletion failures can retain directories indefinitely. Repeated admission overwrites one pid record and restarts its one timer.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The renewal timer never keeps the process alive. Records can remain after their process exits until relinquishment or an admitted sweep. Distinct pid/run populations have no historical quota; unknown/live classification and native deletion failures can retain directories indefinitely. Repeated admission overwrites one pid record and restarts its one timer.
    */
   export function admit(
     directory: string,
@@ -261,7 +263,10 @@ export namespace ProcessOwnedDirectory {
    * to renew is a month old. A recognized running owner takes precedence over
    * malformed evidence; otherwise malformed records yield unknown before an
    * all-gone or unowned result. Only a record without contents that is a month
-   * old counts as an ended owner's: a machine crash emptied it. These are
+   * old counts as an ended owner's: a machine crash emptied it. A directory
+   * without any record is abandoned too once nothing entered or left it for a
+   * month: its owner was killed right before it recorded itself, or released
+   * the directory and could not remove it. These are
    * sequential record/probe observations under the namespace and coordination
    * premises stated by the namespace. An answer other than live follows a
    * listing taken after the last probe, which is what lets {@link join} own a
@@ -269,7 +274,7 @@ export namespace ProcessOwnedDirectory {
    *
    * @param legacyProcessRoot Also read the former `owner.json` record in a
    *   manifest-less `process-<pid>-<nonce>` dependency cache directory.
-   * @evidence contracts/common.md#principled-implementation Validated pid-named records must all prove that their owner ended for abandonment; any other owner wins, malformed evidence stays unknown, and absent records remain unowned. A month without a promised daily renewal is the only proof another process table can give.
+   * @evidence contracts/common.md#principled-implementation Validated pid-named records must all prove that their owner ended for abandonment; any other owner wins, malformed evidence stays unknown, and absent records remain unowned until a month has passed, because an owner records itself right after it creates the directory. A month without a promised daily renewal is the only proof another process table can give.
    * @evidence contracts/common.md#clear-and-simple-design One scan aggregates live, uncertain and dead evidence, with record syntax and process liveness delegated to private decoding and the shared predicate.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Directory names alone do not establish ownership; the explicitly supported legacy owner record is checked against its pid-bearing directory grammar.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain unreadable and remote ownership, plus the optional legacy format rather than suggesting every nonlive-looking entry can be removed.
@@ -337,13 +342,14 @@ export namespace ProcessOwnedDirectory {
         owned = true;
       }
     }
-    return unknown ? "unknown" : owned ? "abandoned" : "unowned";
+    if (unknown) return "unknown";
+    return owned || leftUnowned(directory) ? "abandoned" : "unowned";
   }
 
   /**
    * Remove the entries of `parent` whose owners are all provably gone. An entry
-   * without an owner record is left alone: its process may have created it and
-   * not yet recorded itself. Removal takes a link inside an entry as a link,
+   * without an owner record is left alone for a month: its process may have
+   * created it and not yet recorded itself. Removal takes a link inside an entry as a link,
    * never what it points at, and a failure leaves the entry to a later sweep.
    * There is no retry scheduler or historical quota here. The physical parent
    * spelling is observed before listing, without holding a directory handle;
@@ -364,7 +370,7 @@ export namespace ProcessOwnedDirectory {
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Abandonment and removal are current filesystem effects; a prior sweep cannot stand in for changed records or a newly dead process.
    *
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The sweep attempts abandoned-tree reclamation without broadening the selected parent. Unreadable/unowned/non-gone entries and native removal failures can persist indefinitely; only a later caller invocation retries, with no historical quota or scheduled deadline. Predicate throws and parent inspection failures can leave later entries unprocessed.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The sweep attempts abandoned-tree reclamation without broadening the selected parent. Unreadable/non-gone entries and native removal failures can persist indefinitely, unowned ones for a month; only a later caller invocation retries, with no historical quota or scheduled deadline. Predicate throws and parent inspection failures can leave later entries unprocessed.
    */
   export function sweep(
     parent: string,
@@ -421,6 +427,18 @@ export namespace ProcessOwnedDirectory {
   function stopRenewal(file: string): void {
     clearInterval(renewals.get(file));
     renewals.delete(file);
+  }
+
+  /** Whether a real directory without any record was left a month ago. */
+  function leftUnowned(directory: string): boolean {
+    try {
+      return (
+        fs.lstatSync(directory).isDirectory() &&
+        ProcessIdentity.outlived(directory)
+      );
+    } catch {
+      return false;
+    }
   }
 
   function recordPath(directory: string, pid: number): string {

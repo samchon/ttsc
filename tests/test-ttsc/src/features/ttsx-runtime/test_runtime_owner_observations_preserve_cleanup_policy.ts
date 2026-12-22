@@ -20,7 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    a throwing observer and preserve both policy and record bytes.
  * 2. Age remote records, and require only a month-old one that promised renewal to
  *    be abandoned (samchon/ttsc#2245), as well as a month-old empty one
- *    (samchon/ttsc#2297).
+ *    (samchon/ttsc#2297). Age directories without any record: only a month-old
+ *    real one is abandoned and swept.
  * 3. Publish a live owner while the scan probes an exited one, and require the
  *    scan to find it.
  * 4. Join a run beside a running process, and require it live once that process
@@ -124,6 +125,39 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
       fs.utimesSync(file, time, time);
       assert.equal(ProcessOwnedDirectory.ownership(directory), state);
     });
+
+  // A process may be about to record itself; an old directory lost its owner
+  // before that, or its owner released it and could not remove it.
+  check("directories without a record", () => {
+    const parent = path.join(root, "unrecorded");
+    const place = (name: string, days: number): string => {
+      const directory = path.join(parent, name);
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(path.join(directory, "emitted.js"), "");
+      const time = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+      fs.utimesSync(directory, time, time);
+      return directory;
+    };
+    const old = place("old", 31);
+    const recent = place("recent", 29);
+    const link = path.join(parent, "link");
+    fs.symlinkSync(recent, link, "junction");
+    const time = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
+    fs.lutimesSync(link, time, time);
+    assert.deepEqual(
+      [old, recent, link].map((directory) =>
+        ProcessOwnedDirectory.ownership(directory),
+      ),
+      ["abandoned", "unowned", "unowned"],
+    );
+    ProcessOwnedDirectory.sweep(parent);
+    assert.deepEqual(fs.readdirSync(parent).sort(), ["link", "recent"]);
+    // Admission ends the wait at once.
+    const claimed = place("claimed", 31);
+    ProcessOwnedDirectory.admit(claimed, process.pid);
+    assert.equal(ProcessOwnedDirectory.ownership(claimed), "live");
+    ProcessOwnedDirectory.relinquish(claimed);
+  });
 
   const recordOwner = (
     directory: string,
