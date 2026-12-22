@@ -15,6 +15,7 @@ import {
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
 /**
  * Verifies the watch hears the file an unresolved import waits for, wherever
@@ -87,6 +88,8 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
     // The package's folder stands already, so its file adds no entry to the
     // directory of packages, which the topology hears by itself.
     fs.mkdirSync(at("node_modules", "absent-package"), { recursive: true });
+    // One as new as the compiler's run may have been missing when it looked.
+    await waitPastFileTimeSlack(base);
 
     const unresolved = (start: number): string =>
       unresolvedImportsOf(

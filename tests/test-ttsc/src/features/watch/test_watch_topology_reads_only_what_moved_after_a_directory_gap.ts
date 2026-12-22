@@ -63,7 +63,7 @@ async function appear(platform: "linux" | "win32"): Promise<void> {
     tsconfig,
     JSON.stringify({ compilerOptions: { noEmit: true }, include: ["src"] }),
   );
-  const open = () => {
+  const open = (listed?: Promise<void>) => {
     let listings = 0;
     const changes: WatchInputChange[] = [];
     const questions: string[][] = [];
@@ -89,6 +89,7 @@ async function appear(platform: "linux" | "win32"): Promise<void> {
       undefined,
       async () => {
         ++listings;
+        await listed;
         return members;
       },
       undefined,
@@ -166,13 +167,22 @@ async function appear(platform: "linux" | "win32"): Promise<void> {
     watch.topology.close();
   }
 
-  // 6. A report that does not say when its build began dates no entry.
-  const undated = open();
+  // 6. A report that does not say when its build began dates no entry until the
+  // listing its registration starts has ended.
+  let end: () => void = () => {};
+  const undated = open(new Promise<void>((resolve) => (end = resolve)));
   let release: () => void = () => {};
   try {
     undated.topology.refresh(false, members);
-    await undated.settled();
-    await undated.lose({ listings: 1 }, "a membership of an unknown time");
+    const lost = undated.lose(
+      { listings: 2 },
+      "a membership of an unknown time",
+    );
+    // The check phase decides the lost names, which starts their scan.
+    for (const _ of [1, 2])
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    end();
+    await lost;
     release = crowdDirectory(write("a/b/new.ts", ""), 1_024);
     await undated.lose({ listings: 1 }, "more names than one question holds");
   } finally {
