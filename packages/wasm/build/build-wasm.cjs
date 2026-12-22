@@ -54,33 +54,37 @@ function gitFact(args) {
 // changes every run would be a build flag that never repeats, so the cache
 // could never hit. A commit date identifies the artifact just as well and keeps
 // the build reproducible.
-function buildStamp() {
+//
+// `fact` answers one git query, or undefined when git cannot.
+function buildStamp(fact = gitFact) {
   const manifest = JSON.parse(
     fs.readFileSync(path.join(packageRoot, "package.json"), "utf8"),
   );
   return {
     version: manifest.version ?? "0.0.0-dev",
-    commit: gitFact(["rev-parse", "--short=12", "HEAD"]) ?? "unknown",
-    date: gitFact(["show", "-s", "--format=%cI", "HEAD"]) ?? "unknown",
+    commit: fact(["rev-parse", "--short=12", "HEAD"]) ?? "unknown",
+    date: fact(["show", "-s", "--format=%cI", "HEAD"]) ?? "unknown",
   };
 }
 
-const stamp = buildStamp();
-const buildArguments = [
-  "go",
-  "build",
-  "-trimpath",
-  "-ldflags",
-  [
-    "-s -w",
-    `-X ${hostPackage}.version=${stamp.version}`,
-    `-X ${hostPackage}.commit=${stamp.commit}`,
-    `-X ${hostPackage}.date=${stamp.date}`,
-  ].join(" "),
-  "-o",
-  wasmOut,
-  "./cmd/ttsc-wasm",
-];
+// The Go command that links one stamp into the artifact.
+function createBuildArguments(stamp) {
+  return [
+    "go",
+    "build",
+    "-trimpath",
+    "-ldflags",
+    [
+      "-s -w",
+      `-X ${hostPackage}.version=${stamp.version}`,
+      `-X ${hostPackage}.commit=${stamp.commit}`,
+      `-X ${hostPackage}.date=${stamp.date}`,
+    ].join(" "),
+    "-o",
+    wasmOut,
+    "./cmd/ttsc-wasm",
+  ];
+}
 const buildEnvironment = { GOOS: "js", GOARCH: "wasm" };
 
 function locateWasmExec() {
@@ -103,7 +107,7 @@ function locateWasmExec() {
   return null;
 }
 
-function createCacheOptions({ force, wasmExecSrc }) {
+function createCacheOptions({ buildArguments, force, wasmExecSrc }) {
   return {
     artifactPaths: [wasmOut, wasmExecOut, publishedGoModOut, vendorShimDir],
     buildArguments,
@@ -117,7 +121,7 @@ function createCacheOptions({ force, wasmExecSrc }) {
   };
 }
 
-function buildWasm() {
+function buildWasm(buildArguments) {
   console.log(`build/build-wasm.cjs: building ${wasmOut}`);
   cp.execFileSync("go", buildArguments.slice(1), {
     cwd: packageRoot,
@@ -204,8 +208,10 @@ function main() {
       "build/build-wasm.cjs: wasm_exec.js not located. Install Go 1.24+.",
     );
   }
+  const buildArguments = createBuildArguments(buildStamp());
   const cache = createGoBuildCache(
     createCacheOptions({
+      buildArguments,
       force: process.argv.includes("--force") || !!process.env.TTSC_WASM_FORCE,
       wasmExecSrc,
     }),
@@ -223,7 +229,7 @@ function main() {
 
   vendorShim();
   rewritePublishedGoMod();
-  buildWasm();
+  buildWasm(buildArguments);
   stageWasmExec(wasmExecSrc, wasmExecOut);
   cache.write();
   console.log(
@@ -260,8 +266,8 @@ function stageWasmExec(source, destination) {
 if (require.main === module) main();
 
 module.exports = {
-  buildArguments,
   buildStamp,
+  createBuildArguments,
   createCacheOptions,
   hostPackage,
   locateWasmExec,

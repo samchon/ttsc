@@ -1,55 +1,64 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 
 /**
- * Verifies the WASM build inputs identify the package and current commit.
+ * Verifies the WASM build links the package version and the current commit.
  *
- * 1. Obtain the package version and checkout identity independently.
- * 2. Require one linker assignment per host field and a stable second stamp.
+ * 1. Read a stamp whose git answers are authored, and one without git.
+ * 2. Require one linker assignment for each host field.
  *
- * @evidence contracts/testing.md#behavioral-verification The actual builder reads package and Git metadata and composes its real Go arguments. This unit checks exact values and repeated stamp reads without calling the build command.
- * @evidence contracts/testing.md#independent-expectations The manifest bytes and Git repository supply the expected version, full revision and commit date. The documented WASM host package and three required fields are literal expected linker keys.
- * @evidence contracts/testing.md#distinguishing-cases A missing, duplicate, stale or misaddressed assignment fails independently of the populated metadata values. Reading twice at an unchanged HEAD detects a time-of-build date.
- * @evidence contracts/testing.md#execution-ownership This discoverable test-wasm entry calls the production CommonJS build adapter. Git supplies read-only metadata. No Go compiler, installed package or WASM host is started. The utility WASM boundary exercises the already linked artifact.
+ * @evidence contracts/testing.md#behavioral-verification The builder's own buildStamp and createBuildArguments run with authored git answers; the exact stamp, the queries and the complete linker flags are compared.
+ * @evidence contracts/testing.md#independent-expectations The manifest bytes supply the version, the test authors commit and date, and the documented host package with its three fields supplies the linker keys.
+ * @evidence contracts/testing.md#distinguishing-cases A missing, duplicate or misaddressed assignment changes the flag list. The commit date must come from HEAD, so a build-time date fails; a tarball without git gives the unknown markers.
+ * @evidence contracts/testing.md#execution-ownership This discoverable test-wasm entry calls the production CommonJS build adapter and starts no process. case_wasm_build_stamps_release_metadata reads the real metadata from the linked artifact.
  */
 export function test_wasm_release_build_arguments_match_metadata(): void {
-  const manifest = new URL(
-    "../../../../../packages/wasm/package.json",
-    import.meta.url,
-  );
-  const cwd = new URL("../../../../../", import.meta.url);
-  const git = (...args: string[]): string =>
-    execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
   const build = createRequire(import.meta.url)(
     "../../../../../packages/wasm/build/build-wasm.cjs",
   ) as {
-    buildArguments: string[];
-    buildStamp: () => { version: string; commit: string; date: string };
+    buildStamp: (fact: (args: string[]) => string | undefined) => IStamp;
+    createBuildArguments: (stamp: IStamp) => string[];
   };
-  const stamp = build.buildStamp();
-  assert.equal(
-    stamp.version,
-    JSON.parse(fs.readFileSync(manifest, "utf8")).version,
+  const { version } = JSON.parse(
+    fs.readFileSync(
+      new URL("../../../../../packages/wasm/package.json", import.meta.url),
+      "utf8",
+    ),
   );
-  assert.notEqual(stamp.version, "0.0.0-dev");
-  assert.match(stamp.commit, /^[a-f0-9]{12,64}$/);
-  assert.ok(git("rev-parse", "HEAD").startsWith(stamp.commit));
-  assert.equal(stamp.date, git("show", "-s", "--format=%cI", "HEAD"));
-  assert.notEqual(stamp.date, "unknown");
+  assert.notEqual(version, undefined);
 
-  const linkerIndex = build.buildArguments.indexOf("-ldflags");
-  assert.ok(linkerIndex >= 0);
-  const flags = build.buildArguments[linkerIndex + 1]!.split(" ");
-  const host = "github.com/samchon/ttsc/packages/wasm/host.";
-  const assignments = flags.filter((flag) => flag.startsWith(host));
-  assert.deepEqual(assignments.toSorted(), [
-    `${host}commit=${stamp.commit}`,
-    `${host}date=${stamp.date}`,
-    `${host}version=${stamp.version}`,
+  const queries: string[] = [];
+  const stamp = build.buildStamp((args) => {
+    queries.push(args.join(" "));
+    return args[0] === "rev-parse"
+      ? "0123456789ab"
+      : "2026-01-02T03:04:05+09:00";
+  });
+  assert.deepEqual(queries, [
+    "rev-parse --short=12 HEAD",
+    "show -s --format=%cI HEAD",
   ]);
-  for (const assignment of assignments)
-    assert.equal(flags[flags.indexOf(assignment) - 1], "-X");
-  assert.deepEqual(build.buildStamp(), stamp);
+  assert.deepEqual(stamp, {
+    version,
+    commit: "0123456789ab",
+    date: "2026-01-02T03:04:05+09:00",
+  });
+  assert.deepEqual(
+    build.buildStamp(() => undefined),
+    { version, commit: "unknown", date: "unknown" },
+  );
+
+  const args = build.createBuildArguments(stamp);
+  const host = "github.com/samchon/ttsc/packages/wasm/host.";
+  assert.equal(
+    args[args.indexOf("-ldflags") + 1],
+    `-s -w -X ${host}version=${version} -X ${host}commit=${stamp.commit} -X ${host}date=${stamp.date}`,
+  );
+}
+
+interface IStamp {
+  version: string;
+  commit: string;
+  date: string;
 }

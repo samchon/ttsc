@@ -1,6 +1,4 @@
-//go:build js && wasm
-
-// Fountain-style JS endpoints for the host package.
+// Fountain-style endpoints for the host package.
 //
 // These verbs let JS callers hold a TypeScript-Go Program in memory across
 // multiple queries — diagnostics, AST lookup, type-checker queries — without
@@ -25,8 +23,6 @@ import (
   "math"
   "path/filepath"
   "sync"
-  "sync/atomic"
-  "syscall/js"
 
   "github.com/microsoft/typescript-go/shim/ast"
   "github.com/microsoft/typescript-go/shim/astnav"
@@ -50,28 +46,6 @@ type snapshotEntry struct {
   mu   sync.Mutex
   prog *driver.Program
   cwd  string
-}
-
-var (
-  snapshotsMu sync.RWMutex
-  snapshots   = map[string]*snapshotEntry{}
-  nextHandle  atomic.Uint64
-)
-
-// fountainAPIMap returns the verb → js.Func map appended to globalThis[apiName]
-// during Expose. Kept in a helper so host.go's API map stays scannable.
-func fountainAPIMap() map[string]any {
-  return map[string]any{
-    "snapshot":            js.FuncOf(jsSnapshot),
-    "releaseSnapshot":     js.FuncOf(jsReleaseSnapshot),
-    "snapshots":           js.FuncOf(jsListSnapshots),
-    "getSourceFiles":      js.FuncOf(jsGetSourceFiles),
-    "getSourceFileText":   js.FuncOf(jsGetSourceFileText),
-    "getDiagnostics":      js.FuncOf(jsGetDiagnostics),
-    "getNodeAtPosition":   js.FuncOf(jsGetNodeAtPosition),
-    "getTypeAtPosition":   js.FuncOf(jsGetTypeAtPosition),
-    "getSymbolAtPosition": js.FuncOf(jsGetSymbolAtPosition),
-  }
 }
 
 // SnapshotResult is the response shape for `snapshot()`.
@@ -306,43 +280,35 @@ type GetSymbolAtPositionResult struct {
   Symbol *SymbolInfo `json:"symbol"`
 }
 
-// jsSnapshot({cwd, tsconfig?}) → Promise<ITtscResult>.
-//
-// Loads the project once and retains the Program for follow-up queries. The
-// returned handle is opaque; treat it as a string.
-func jsSnapshot(this js.Value, args []js.Value) any {
-  opts := optionsArg(args)
-  return makePromise(func() any {
-    cwd := stringProp(opts, "cwd")
-    tsconfig := stringProp(opts, "tsconfig")
-    if cwd == "" {
-      return errorResponse(2, "host.snapshot: \"cwd\" is required")
-    }
-    if tsconfig == "" {
-      tsconfig = "tsconfig.json"
-    }
-    prog, diags, err := driver.LoadProgram(cwd, tsconfig, driver.LoadProgramOptions{
-      ForceNoEmit: true,
-    })
-    if err != nil {
-      return errorResponse(2, err.Error())
-    }
-    if prog == nil {
-      msg := "host.snapshot: project load failed"
-      if len(diags) > 0 {
-        msg = diags[0].Message
-      }
-      return errorResponse(2, msg)
-    }
-    handle := fmt.Sprintf("snap-%d", nextHandle.Add(1))
-    snapshotsMu.Lock()
-    snapshots[handle] = &snapshotEntry{prog: prog, cwd: cwd}
-    snapshotsMu.Unlock()
-    return fountainOK(SnapshotResult{Handle: handle})
+// snapshot({cwd, tsconfig?}) loads the project once and retains the Program for
+// follow-up queries. The returned handle is opaque; treat it as a string.
+func (api *API) snapshot(options Options) Response {
+  cwd := options.text("cwd")
+  if cwd == "" {
+    return failure(2, "host.snapshot: \"cwd\" is required")
+  }
+  prog, diags, err := driver.LoadProgram(cwd, tsconfigOption(options), driver.LoadProgramOptions{
+    ForceNoEmit: true,
   })
+  if err != nil {
+    return failure(2, err.Error())
+  }
+  if prog == nil {
+    msg := "host.snapshot: project load failed"
+    if len(diags) > 0 {
+      msg = diags[0].Message
+    }
+    return failure(2, msg)
+  }
+  api.snapshotsMu.Lock()
+  defer api.snapshotsMu.Unlock()
+  api.handles++
+  handle := fmt.Sprintf("snap-%d", api.handles)
+  api.snapshots[handle] = &snapshotEntry{prog: prog, cwd: cwd}
+  return success(SnapshotResult{Handle: handle})
 }
 
-// jsReleaseSnapshot({handle}) → Promise<ITtscResult>.
+// releaseSnapshot({handle}) removes a snapshot and closes its Program.
 //
 // `released=false` indicates the handle was not present (already released or
 // never created). The endpoint never errors on unknown handles so callers can
@@ -351,133 +317,128 @@ func jsSnapshot(this js.Value, args []js.Value) any {
 // Holds the write lock for the full delete+Close so any in-flight read
 // (withSnapshot's RLock) finishes before the Program is closed. This is the
 // pair of the TOCTOU guarantee documented on withSnapshot.
-func jsReleaseSnapshot(this js.Value, args []js.Value) any {
-  opts := optionsArg(args)
-  return makePromise(func() any {
-    handle := stringProp(opts, "handle")
-    if handle == "" {
-      return errorResponse(2, "host.releaseSnapshot: \"handle\" is required")
-    }
-    snapshotsMu.Lock()
-    defer snapshotsMu.Unlock()
-    entry, ok := snapshots[handle]
-    if !ok {
-      return fountainOK(ReleaseSnapshotResult{Released: false})
-    }
-    delete(snapshots, handle)
-    if entry.prog != nil {
-      // Recover from any panic inside Close so the rest of the wasm
-      // instance survives; the entry has already been removed from
-      // the table so the handle is effectively released either way.
-      func() {
-        defer func() { _ = recover() }()
-        _ = entry.prog.Close()
-      }()
-    }
-    return fountainOK(ReleaseSnapshotResult{Released: true})
-  })
+func (api *API) releaseSnapshot(options Options) Response {
+  handle := options.text("handle")
+  if handle == "" {
+    return failure(2, "host.releaseSnapshot: \"handle\" is required")
+  }
+  api.snapshotsMu.Lock()
+  defer api.snapshotsMu.Unlock()
+  entry, ok := api.snapshots[handle]
+  if !ok {
+    return success(ReleaseSnapshotResult{Released: false})
+  }
+  delete(api.snapshots, handle)
+  if entry.prog != nil {
+    // Recover from any panic inside Close so the rest of the wasm
+    // instance survives; the entry has already been removed from
+    // the table so the handle is effectively released either way.
+    func() {
+      defer func() { _ = recover() }()
+      _ = entry.prog.Close()
+    }()
+  }
+  return success(ReleaseSnapshotResult{Released: true})
 }
 
-// jsListSnapshots() → Promise<ITtscResult>. Debug aid — lets a JS embedder
-// verify it has released what it thinks it has.
-func jsListSnapshots(this js.Value, args []js.Value) any {
-  return makePromise(func() any {
-    snapshotsMu.RLock()
-    handles := make([]string, 0, len(snapshots))
-    for h := range snapshots {
-      handles = append(handles, h)
-    }
-    snapshotsMu.RUnlock()
-    return fountainOK(ListSnapshotsResult{Handles: handles})
-  })
+// listSnapshots is a debug aid: it lets an embedder verify it has released what
+// it thinks it has.
+func (api *API) listSnapshots(Options) Response {
+  api.snapshotsMu.RLock()
+  handles := make([]string, 0, len(api.snapshots))
+  for h := range api.snapshots {
+    handles = append(handles, h)
+  }
+  api.snapshotsMu.RUnlock()
+  return success(ListSnapshotsResult{Handles: handles})
 }
 
-// jsGetSourceFiles({handle}) → Promise<ITtscResult>. Lists the non-
-// declaration source files in the program, keyed by project-relative path
-// (same convention as build/transform output).
-func jsGetSourceFiles(this js.Value, args []js.Value) any {
-  return withSnapshot(args, func(entry *snapshotEntry, _ js.Value) any {
+// getSourceFiles({handle}) lists the non-declaration source files in the
+// program, keyed by project-relative path (same convention as build/transform
+// output).
+func (api *API) getSourceFiles(options Options) Response {
+  return api.withSnapshot(options, func(entry *snapshotEntry) Response {
     files := entry.prog.SourceFiles()
     out := make([]string, 0, len(files))
     for _, f := range files {
-      out = append(out, snapshotFileKey(entry.cwd, string(f.FileName())))
+      out = append(out, apiOutputKey(entry.cwd, string(f.FileName())))
     }
-    return fountainOK(GetSourceFilesResult{Files: out})
+    return success(GetSourceFilesResult{Files: out})
   })
 }
 
-// jsGetSourceFileText({handle, path}) → Promise<ITtscResult>. Returns the
-// current source text the Program is holding for the file. After transform
-// plugins have run, this reflects the post-transform text.
-func jsGetSourceFileText(this js.Value, args []js.Value) any {
-  return withSnapshot(args, func(entry *snapshotEntry, opts js.Value) any {
-    path := stringProp(opts, "path")
+// getSourceFileText({handle, path}) returns the current source text the Program
+// is holding for the file. After transform plugins have run, this reflects the
+// post-transform text.
+func (api *API) getSourceFileText(options Options) Response {
+  return api.withSnapshot(options, func(entry *snapshotEntry) Response {
+    path := options.text("path")
     if path == "" {
-      return errorResponse(2, "host.getSourceFileText: \"path\" is required")
+      return failure(2, "host.getSourceFileText: \"path\" is required")
     }
     file := resolveSnapshotFile(entry, path)
     if file == nil {
-      return errorResponse(2, fmt.Sprintf("host.getSourceFileText: file not found: %q", path))
+      return failure(2, fmt.Sprintf("host.getSourceFileText: file not found: %q", path))
     }
-    return fountainOK(GetSourceFileTextResult{Text: file.Text()})
+    return success(GetSourceFileTextResult{Text: file.Text()})
   })
 }
 
-// jsGetDiagnostics({handle, file?}) → Promise<ITtscResult>. Returns the same
-// diagnostic shape as build/check/transform. When `file` is set, results are
-// filtered to that project-relative path.
-func jsGetDiagnostics(this js.Value, args []js.Value) any {
-  return withSnapshot(args, func(entry *snapshotEntry, opts js.Value) any {
-    filter := stringProp(opts, "file")
+// getDiagnostics({handle, file?}) returns the same diagnostic shape as
+// build/check/transform. When `file` is set, results are filtered to that
+// project-relative path.
+func (api *API) getDiagnostics(options Options) Response {
+  return api.withSnapshot(options, func(entry *snapshotEntry) Response {
+    filter := options.text("file")
     diags := entry.prog.Diagnostics()
     out := make([]CompileDiagnostic, 0, len(diags))
     for _, d := range diags {
-      api := NewCompileDiagnostic(d)
+      found := NewCompileDiagnostic(d)
       if filter != "" {
-        if api.File == nil {
+        if found.File == nil {
           continue
         }
-        rel := snapshotFileKey(entry.cwd, *api.File)
-        if rel != filter && *api.File != filter {
+        rel := apiOutputKey(entry.cwd, *found.File)
+        if rel != filter && *found.File != filter {
           continue
         }
       }
-      out = append(out, api)
+      out = append(out, found)
     }
-    return fountainOK(GetDiagnosticsResult{Diagnostics: out})
+    return success(GetDiagnosticsResult{Diagnostics: out})
   })
 }
 
-// jsGetNodeAtPosition({handle, path, position}) → Promise<ITtscResult>.
-// Returns the token touching the byte offset, including punctuation.
-// Whitespace and comments return `{node: null}`. JS callers with a UTF-16
-// line/character pair must resolve it to a byte offset first.
-func jsGetNodeAtPosition(this js.Value, args []js.Value) any {
-  return withSnapshotPosition(args, func(_ *snapshotEntry, file *ast.SourceFile, pos int) any {
+// getNodeAtPosition({handle, path, position}) returns the token touching the
+// byte offset, including punctuation. Whitespace and comments return
+// `{node: null}`. JS callers with a UTF-16 line/character pair must resolve it
+// to a byte offset first.
+func (api *API) getNodeAtPosition(options Options) Response {
+  return api.withSnapshotPosition(options, func(_ *snapshotEntry, file *ast.SourceFile, pos int) Response {
     node := tokenAtPosition(file, pos)
-    return fountainOK(GetNodeAtPositionResult{Node: nodeInfoOf(file, node)})
+    return success(GetNodeAtPositionResult{Node: nodeInfoOf(file, node)})
   })
 }
 
-// jsGetTypeAtPosition({handle, path, position}) → Promise<ITtscResult>.
-// Resolves the touching token, then asks the Program's pinned single checker
-// for the enclosing semantic AST node. Returns `{type: null}` when no token
-// has type semantics, including whitespace, comments, and punctuation.
-func jsGetTypeAtPosition(this js.Value, args []js.Value) any {
-  return withSnapshotPosition(args, func(entry *snapshotEntry, file *ast.SourceFile, pos int) any {
+// getTypeAtPosition({handle, path, position}) resolves the touching token, then
+// asks the Program's pinned single checker for the enclosing semantic AST node.
+// Returns `{type: null}` when no token has type semantics, including
+// whitespace, comments, and punctuation.
+func (api *API) getTypeAtPosition(options Options) Response {
+  return api.withSnapshotPosition(options, func(entry *snapshotEntry, file *ast.SourceFile, pos int) Response {
     node := tokenAtPosition(file, pos)
     if !hasTypeAtLocation(node) || entry.prog.Checker == nil {
-      return fountainOK(GetTypeAtPositionResult{Type: nil})
+      return success(GetTypeAtPositionResult{Type: nil})
     }
     semanticNode := ast.GetNodeAtPosition(file, pos, false)
     if semanticNode == nil {
-      return fountainOK(GetTypeAtPositionResult{Type: nil})
+      return success(GetTypeAtPositionResult{Type: nil})
     }
     t := entry.prog.Checker.GetTypeAtLocation(semanticNode)
     if t == nil {
-      return fountainOK(GetTypeAtPositionResult{Type: nil})
+      return success(GetTypeAtPositionResult{Type: nil})
     }
-    return fountainOK(GetTypeAtPositionResult{
+    return success(GetTypeAtPositionResult{
       Type: &TypeInfo{
         Text:  entry.prog.Checker.TypeToString(t),
         Flags: int(t.Flags()),
@@ -486,28 +447,28 @@ func jsGetTypeAtPosition(this js.Value, args []js.Value) any {
   })
 }
 
-// jsGetSymbolAtPosition({handle, path, position}) → Promise<ITtscResult>.
-// Returns `{symbol: null}` when the touching token has no associated symbol,
-// including punctuation, whitespace, and comments.
-func jsGetSymbolAtPosition(this js.Value, args []js.Value) any {
-  return withSnapshotPosition(args, func(entry *snapshotEntry, file *ast.SourceFile, pos int) any {
+// getSymbolAtPosition({handle, path, position}) returns `{symbol: null}` when
+// the touching token has no associated symbol, including punctuation,
+// whitespace, and comments.
+func (api *API) getSymbolAtPosition(options Options) Response {
+  return api.withSnapshotPosition(options, func(entry *snapshotEntry, file *ast.SourceFile, pos int) Response {
     node := tokenAtPosition(file, pos)
     if node == nil || entry.prog.Checker == nil {
-      return fountainOK(GetSymbolAtPositionResult{Symbol: nil})
+      return success(GetSymbolAtPositionResult{Symbol: nil})
     }
     sym := entry.prog.Checker.GetSymbolAtLocation(node)
     if sym == nil {
-      return fountainOK(GetSymbolAtPositionResult{Symbol: nil})
+      return success(GetSymbolAtPositionResult{Symbol: nil})
     }
-    return fountainOK(GetSymbolAtPositionResult{Symbol: symbolInfoOf(entry, sym)})
+    return success(GetSymbolAtPositionResult{Symbol: symbolInfoOf(entry, sym)})
   })
 }
 
 // withSnapshot is the shared envelope for every read-only fountain verb. It
-// parses the JS arg, resolves the handle, holds the snapshot table's read
-// lock + the per-entry mutex, and runs `fn`. Two layered locks:
+// resolves the handle, holds the snapshot table's read lock + the per-entry
+// mutex, and runs `fn`. Two layered locks:
 //
-//   - snapshotsMu (RLock): pairs with jsReleaseSnapshot's write lock so
+//   - snapshotsMu (RLock): pairs with releaseSnapshot's write lock so
 //     the entry's prog isn't Close()d under the caller. Closes the prior
 //     TOCTOU between "found the entry" and "used entry.prog".
 //   - entry.mu: serializes Checker-touching paths. TS-Go's Checker is
@@ -515,23 +476,20 @@ func jsGetSymbolAtPosition(this js.Value, args []js.Value) any {
 //     no-emit batch loads under TTSC_BATCH=1 pool diagnostics) and not documented
 //     thread-safe; two fountain verbs invoked in the same frame could
 //     otherwise interleave Checker state mutations.
-func withSnapshot(args []js.Value, fn func(*snapshotEntry, js.Value) any) any {
-  opts := optionsArg(args)
-  return makePromise(func() any {
-    handle := stringProp(opts, "handle")
-    if handle == "" {
-      return errorResponse(2, "host: \"handle\" is required")
-    }
-    snapshotsMu.RLock()
-    defer snapshotsMu.RUnlock()
-    entry := snapshots[handle]
-    if entry == nil {
-      return errorResponse(2, fmt.Sprintf("host: snapshot %q not found (already released or never created)", handle))
-    }
-    entry.mu.Lock()
-    defer entry.mu.Unlock()
-    return fn(entry, opts)
-  })
+func (api *API) withSnapshot(options Options, fn func(*snapshotEntry) Response) Response {
+  handle := options.text("handle")
+  if handle == "" {
+    return failure(2, "host: \"handle\" is required")
+  }
+  api.snapshotsMu.RLock()
+  defer api.snapshotsMu.RUnlock()
+  entry := api.snapshots[handle]
+  if entry == nil {
+    return failure(2, fmt.Sprintf("host: snapshot %q not found (already released or never created)", handle))
+  }
+  entry.mu.Lock()
+  defer entry.mu.Unlock()
+  return fn(entry)
 }
 
 // withSnapshotPosition is the shared envelope for the 3 position-bound
@@ -539,29 +497,27 @@ func withSnapshot(args []js.Value, fn func(*snapshotEntry, js.Value) any) any {
 // {path, position} and bounds-checks position against the file length. A
 // position must address an existing byte, so the offset at end-of-file is
 // rejected before it can reach AST navigation.
-func withSnapshotPosition(args []js.Value, fn func(*snapshotEntry, *ast.SourceFile, int) any) any {
-  return withSnapshot(args, func(entry *snapshotEntry, opts js.Value) any {
-    path := stringProp(opts, "path")
+func (api *API) withSnapshotPosition(options Options, fn func(*snapshotEntry, *ast.SourceFile, int) Response) Response {
+  return api.withSnapshot(options, func(entry *snapshotEntry) Response {
+    path := options.text("path")
     if path == "" {
-      return errorResponse(2, "host: \"path\" is required")
+      return failure(2, "host: \"path\" is required")
     }
-    posVal := opts.Get("position")
-    if posVal.Type() != js.TypeNumber {
-      return errorResponse(2, "host: \"position\" must be a number (byte offset)")
+    offset, ok := options.number("position")
+    if !ok {
+      return failure(2, "host: \"position\" must be a number (byte offset)")
     }
-    offset := posVal.Float()
     if math.IsNaN(offset) || math.IsInf(offset, 0) || math.Trunc(offset) != offset || offset < 0 {
-      return errorResponse(2, "host: \"position\" must be a finite non-negative integer byte offset")
+      return failure(2, "host: \"position\" must be a finite non-negative integer byte offset")
     }
     file := resolveSnapshotFile(entry, path)
     if file == nil {
-      return errorResponse(2, fmt.Sprintf("host: file %q not found in snapshot", path))
+      return failure(2, fmt.Sprintf("host: file %q not found in snapshot", path))
     }
     if offset >= float64(len(file.Text())) {
-      return errorResponse(2, fmt.Sprintf("host: \"position\" %v is outside file length %d", offset, len(file.Text())))
+      return failure(2, fmt.Sprintf("host: \"position\" %v is outside file length %d", offset, len(file.Text())))
     }
-    pos := int(offset)
-    return fn(entry, file, pos)
+    return fn(entry, file, int(offset))
   })
 }
 
@@ -605,26 +561,15 @@ func resolveSnapshotFile(entry *snapshotEntry, path string) *ast.SourceFile {
   return nil
 }
 
-// snapshotFileKey delegates to apiOutputKey for use by all
-// fountain endpoints that return file paths.
-func snapshotFileKey(cwd, fileName string) string {
-  return apiOutputKey(cwd, fileName)
-}
-
-// fountainOK wraps a JSON-able payload in the standard `{code, stdout,
-// stderr, result}` envelope. The payload is JSON-encoded into `result`; JS
-// callers `parseResult<T>` it the same way they do for build/check/transform.
-func fountainOK(payload any) any {
+// success wraps a JSON-able payload in the standard `{code, stdout, stderr,
+// result}` envelope. The payload is JSON-encoded into `result`; JS callers
+// `parseResult<T>` it the same way they do for build/check/transform.
+func success(payload any) Response {
   data, err := json.Marshal(payload)
   if err != nil {
-    return errorResponse(3, fmt.Sprintf("host: fountain result marshal failed: %v", err))
+    return failure(3, fmt.Sprintf("host: fountain result marshal failed: %v", err))
   }
-  return js.ValueOf(map[string]any{
-    "code":   0,
-    "stdout": "",
-    "stderr": "",
-    "result": string(data),
-  })
+  return Response{Result: string(data)}
 }
 
 // nodeInfoOf converts a *ast.Node into the JSON-serializable NodeInfo.
@@ -680,7 +625,7 @@ func symbolInfoOf(entry *snapshotEntry, sym *ast.Symbol) *SymbolInfo {
       item := SymbolDeclaration{Pos: d.Pos(), End: d.End()}
       if file := ast.GetSourceFileOfNode(d); file != nil {
         item.Pos = tokenStart(file, d)
-        key := snapshotFileKey(entry.cwd, string(file.FileName()))
+        key := apiOutputKey(entry.cwd, string(file.FileName()))
         item.File = &key
       }
       out = append(out, item)
