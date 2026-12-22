@@ -22,6 +22,8 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  * 4. Replace the owner with a process the system reports gone, verify retirement
  *    and retained work, then prepare again and verify the unchanged epoch and
  *    merge.
+ * 5. Take the lock from a running preparation before and after it publishes, and
+ *    require the successor's document, its lock and every worker file to stay.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls source fingerprint.prepareSnapshot directly over a real temporary directory. Live ownership produces nonce: plus 32 hex digits without rewriting the main epoch or removing the worker. A proven-dead owner produces the same token grammar, retires the fixed lock to its token-named quarantine and retains the worker; a later preparation keeps the epoch, includes the recorded path and removes every worker document.
  * @evidence contracts/testing.md#independent-expectations The current PID and an id above every system's limit establish ownership inputs independently of prepareSnapshot. Only ESRCH from a separate signal-zero query establishes the departed PID is absent; success, EPERM and every other error fail that premise. Literal version-five document fields, owner tokens, nonce grammar and the recorded path establish the expected state transitions. Epoch equality checks preservation, not the implementation's epoch-generation algorithm.
@@ -41,19 +43,20 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
       const identity = JSON.parse(fs.readFileSync(mainFile, "utf8")).id;
       assert.match(identity, /^[a-f0-9]{32}$/);
       const recorded = path.join(root, "..", "somewhere", "external.d.ts");
+      const worker = {
+        files: [recorded],
+        tainted: false,
+        trees: [],
+        accessibleEntries: [],
+        nativePredicates: {},
+        environment: [],
+        projects: [],
+        version: 7,
+        volatile: false,
+      };
       fs.writeFileSync(
         path.join(directory, workerName),
-        JSON.stringify({
-          files: [recorded],
-          tainted: false,
-          trees: [],
-          accessibleEntries: [],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
+        JSON.stringify(worker),
         "utf8",
       );
       const workers = () =>
@@ -144,6 +147,62 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
       const main = JSON.parse(fs.readFileSync(mainFile, "utf8"));
       assert.equal(main.id, identity);
       assert.deepEqual(main.files, [recorded]);
+      assert.deepEqual(workers(), []);
+
+      // An owner that slept through a day finds its lock taken. It neither
+      // replaces the document its successor published nor removes a file.
+      const successor = JSON.stringify({
+        ...main,
+        files: [recorded, `${recorded}.successor`],
+      });
+      for (const [round, published] of [false, true].entries()) {
+        fs.writeFileSync(
+          path.join(directory, workerName),
+          JSON.stringify({ ...worker, files: [`${recorded}.${round}`] }),
+        );
+        let taken = 0;
+        const take = () => {
+          taken += 1;
+          fs.writeFileSync(
+            path.join(lock, "owner.json"),
+            JSON.stringify({
+              owner: ProcessOwner.name(),
+              token: "4".repeat(32),
+            }),
+          );
+          fs.writeFileSync(mainFile, successor);
+        };
+        const run = fingerprint.prepareSnapshot(root, {
+          mkdirSync: fs.mkdirSync,
+          renameSync: (from: string, to: string) => {
+            fs.renameSync(from, to);
+            if (published && to === mainFile) take();
+          },
+          rmSync: fs.rmSync,
+          writeFileSync: (file: string, text: string, encoding: "utf8") => {
+            fs.writeFileSync(file, text, encoding);
+            if (!published && file.startsWith(`${mainFile}.`)) take();
+          },
+        });
+        const label = `taken ${published ? "after" : "before"} the publication`;
+        assert.equal(taken, 1, label);
+        assert.match(run, /^nonce:[a-f0-9]{32}$/, label);
+        assert.equal(fs.readFileSync(mainFile, "utf8"), successor, label);
+        assert.equal(workers().length, round + 1, `${label}: no file is removed`);
+        assert.equal(fs.existsSync(lock), true, "the successor keeps its lock");
+        fs.rmSync(lock, { recursive: true });
+      }
+      // What the displaced owners merged is not lost either.
+      assert.match(fingerprint.prepareSnapshot(root), /^[a-f0-9]{32}$/);
+      assert.deepEqual(
+        JSON.parse(fs.readFileSync(mainFile, "utf8")).files,
+        [
+          recorded,
+          `${recorded}.0`,
+          `${recorded}.1`,
+          `${recorded}.successor`,
+        ].sort(),
+      );
       assert.deepEqual(workers(), []);
     } finally {
       fs.rmSync(root, { force: true, recursive: true });

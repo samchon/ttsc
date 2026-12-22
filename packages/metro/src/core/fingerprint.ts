@@ -1386,7 +1386,7 @@ export function prepareSnapshot(
     version: SNAPSHOT_VERSION,
     volatile: false,
   };
-  let releaseCompactionLock: (() => void) | undefined;
+  let compactionLock: SnapshotCompactionLock | undefined;
   try {
     // A nonexistent base can never be a working Metro setup (Metro verifies
     // the project root exists), so preparing a snapshot there would only
@@ -1396,11 +1396,9 @@ export function prepareSnapshot(
     }
     const directory = snapshotDirectory(base);
     operations.mkdirSync(directory, { recursive: true });
-    releaseCompactionLock = acquireSnapshotCompactionLock(
-      directory,
-      operations,
-    );
-    if (releaseCompactionLock === undefined) {
+    const held = acquireSnapshotCompactionLock(directory, operations);
+    compactionLock = held;
+    if (held === undefined) {
       // Another Metro config process is already rewriting the mutable main
       // snapshot. It owns all pending worker documents, while this run takes a
       // private nonce and therefore cannot reuse or publish under a stale key.
@@ -1484,6 +1482,7 @@ export function prepareSnapshot(
       path.join(directory, MAIN_SNAPSHOT),
       pending,
       operations,
+      held.assert,
     );
     for (const file of [
       ...workers.paths.filter(isClaimedWorkerSnapshot),
@@ -1493,6 +1492,7 @@ export function prepareSnapshot(
       ...listTemporaryFiles(directory),
       ...listExpiredKeyBaselines(directory),
     ]) {
+      held.assert();
       try {
         operations.rmSync(file, { force: true });
       } catch {
@@ -1517,9 +1517,9 @@ export function prepareSnapshot(
       // can. No consumer may turn that token into a reusable cache key.
     }
   } finally {
-    if (releaseCompactionLock !== undefined) {
+    if (compactionLock !== undefined) {
       try {
-        releaseCompactionLock();
+        compactionLock.release();
       } catch {
         reusable = false;
         try {
@@ -1531,6 +1531,19 @@ export function prepareSnapshot(
     }
   }
   return reusable ? runId : `${NON_REUSABLE_RUN_PREFIX}${runId}`;
+}
+
+/** The compaction lock while its holder rewrites the main snapshot. */
+interface SnapshotCompactionLock {
+  /**
+   * Throw once another process took the lock. A holder that slept calls it
+   * directly before each change its successor could have made already. A
+   * takeover between the call and that one change stays possible.
+   */
+  assert: () => void;
+
+  /** Retire the lock, or throw when it is no longer this holder's. */
+  release: () => void;
 }
 
 /**
@@ -1545,8 +1558,9 @@ export function prepareSnapshot(
  * The project can lie on a volume that several process tables share, two
  * containers for one, and the pid of an owner elsewhere says nothing here
  * (samchon/ttsc#2521). Its lock is reaped once it is a day old, long after any
- * compaction, and an owner that still wakes up then finds its lock lost and
- * reports its run as non-reusable.
+ * compaction. An owner that still wakes up then finds its lock lost before it
+ * replaces the main snapshot or removes a file, keeps what it merged in a
+ * recovery document and reports its run as non-reusable.
  *
  * Where the system does not tell when a process started, a dead owner whose
  * process id now belongs to a live process still reads as alive, and so does a
@@ -1559,7 +1573,7 @@ export function prepareSnapshot(
 function acquireSnapshotCompactionLock(
   directory: string,
   operations: SnapshotWriteOperations,
-): (() => void) | undefined {
+): SnapshotCompactionLock | undefined {
   const lock = path.join(directory, SNAPSHOT_COMPACTION_LOCK);
   const token = randomBytes(16).toString("hex");
   const candidate = path.join(
@@ -1592,20 +1606,26 @@ function acquireSnapshotCompactionLock(
       operations.rmSync(candidate, { force: true, recursive: true });
     }
   }
-  return () => {
+  const assert = (): void => {
     if (readSnapshotCompactionOwner(lock)?.token !== token) {
       throw new Error("Metro snapshot compaction lock ownership changed.");
     }
-    const retired = path.join(
-      directory,
-      `.snapshot-compaction-released-${token}`,
-    );
-    operations.renameSync(lock, retired);
-    try {
-      operations.rmSync(retired, { force: true, recursive: true });
-    } catch {
-      // A retired owner cannot block or be confused with the fixed lock name.
-    }
+  };
+  return {
+    assert,
+    release: () => {
+      assert();
+      const retired = path.join(
+        directory,
+        `.snapshot-compaction-released-${token}`,
+      );
+      operations.renameSync(lock, retired);
+      try {
+        operations.rmSync(retired, { force: true, recursive: true });
+      } catch {
+        // A retired owner cannot block or be confused with the fixed lock name.
+      }
+    },
   };
 }
 
@@ -2758,15 +2778,20 @@ function isNativePredicateRequests(
   return true;
 }
 
-/** Write a snapshot document atomically (unique temp file, then rename). */
+/**
+ * Write a snapshot document atomically (unique temp file, then rename).
+ * `permit` runs between the two and throws to keep the present document.
+ */
 function writeSnapshotDocument(
   file: string,
   document: SnapshotDocument | KeyBaselineDocument,
   operations: SnapshotWriteOperations = fs,
+  permit: () => void = () => undefined,
 ): void {
   const temp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
   try {
     operations.writeFileSync(temp, JSON.stringify(document), "utf8");
+    permit();
     operations.renameSync(temp, file);
   } catch (error) {
     operations.rmSync(temp, { force: true });
