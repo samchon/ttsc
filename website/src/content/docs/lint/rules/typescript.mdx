@@ -78,7 +78,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/prefer-as-const`](#rule-typescript-prefer-as-const): Prefer `as const` over literal type assertions and matching literal type annotations.
 - [`typescript/prefer-enum-initializers`](#rule-typescript-prefer-enum-initializers): Require every `enum` member to have an explicit initializer.
 - [`typescript/prefer-find`](#rule-typescript-prefer-find): Prefer `arr.find(predicate)` over `arr.filter(predicate)[0]` and `arr.filter(predicate).at(0)`.
-- [`typescript/prefer-function-type`](#rule-typescript-prefer-function-type): Prefer a type alias over an interface.
+- [`typescript/prefer-function-type`](#rule-typescript-prefer-function-type): Prefer a function type over an interface or object type literal with a single call signature.
 - [`typescript/prefer-includes`](#rule-typescript-prefer-includes): Prefer `array.includes(x)` over `array.indexOf(x) !== -1`.
 - [`typescript/prefer-literal-enum-member`](#rule-typescript-prefer-literal-enum-member): Prefer literal initializers for enum members over computed expressions.
 - [`typescript/prefer-namespace-keyword`](#rule-typescript-prefer-namespace-keyword): Prefer the `namespace` keyword over the legacy `module Foo {}` form.
@@ -1561,7 +1561,7 @@ const first = list.filter((s) => s.length > 0)[0];
 
 ### `typescript/prefer-function-type`
 
-Prefer a type alias over an interface that declares only a single call signature, the type form composes better with structural typing.
+Prefer a function type over an interface or an object type literal that declares only a single call signature, the function type is shorter and composes better with structural typing.
 
 Example:
 

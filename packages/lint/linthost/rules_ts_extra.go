@@ -574,17 +574,26 @@ func isCounterIncrement(node *shimast.Node, counter string) bool {
   return false
 }
 
-// preferFunctionType: a single-call-signature interface or type alias
-// is more readably written as a function type.
+// preferFunctionType: an interface or an object type literal whose only member
+// is a call signature is more readably written as a function type.
 //
 //  interface F { (x: number): string }   -> type F = (x: number) => string
+//  let f: { (x: number): string }        -> let f: (x: number) => string
 type preferFunctionType struct{}
 
 func (preferFunctionType) Name() string { return "typescript/prefer-function-type" }
 func (preferFunctionType) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindInterfaceDeclaration}
+  return []shimast.Kind{shimast.KindInterfaceDeclaration, shimast.KindTypeLiteral}
 }
 func (preferFunctionType) Check(ctx *Context, node *shimast.Node) {
+  if node.Kind == shimast.KindTypeLiteral {
+    literal := node.AsTypeLiteralNode()
+    if literal != nil && literal.Members != nil && len(literal.Members.Nodes) == 1 &&
+      literal.Members.Nodes[0].Kind == shimast.KindCallSignature {
+      ctx.Report(node, "Type literal only has a call signature; use a function type instead.")
+    }
+    return
+  }
   decl := node.AsInterfaceDeclaration()
   if decl == nil || decl.Members == nil || len(decl.Members.Nodes) != 1 {
     return

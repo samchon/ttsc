@@ -908,8 +908,9 @@ export interface ITtscLintTypeScriptRules {
   "typescript/prefer-find"?: TtscLintRuleSetting;
 
   /**
-   * Prefer a type alias over an interface that declares only a single call
-   * signature — the type form composes better with structural typing.
+   * Prefer a function type over an interface or an object type literal that
+   * declares only a single call signature — the function type is shorter and
+   * composes better with structural typing.
    *
    * @reference https://typescript-eslint.io/rules/prefer-function-type
    */

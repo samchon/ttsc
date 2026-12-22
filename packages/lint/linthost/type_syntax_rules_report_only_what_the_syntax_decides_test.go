@@ -77,6 +77,8 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
 
     {"typescript/prefer-function-type", "interface A { (): void } interface B extends Function { (): void }", []string{"interface A { (): void }", "interface B extends Function { (): void }"}},
     {"typescript/prefer-function-type", "interface A { (): void; b: 1 } interface B extends C { (): void } interface D { (): void } class D {} interface E { (): void } interface E { f: 1 }", nil},
+    {"typescript/prefer-function-type", "function a(b: { (): number }) {} type C = { (): void } | 1;", []string{"{ (): number }", "{ (): void }"}},
+    {"typescript/prefer-function-type", "type A = { (): void; b: 1 }; type C = { (): void; (d: 1): void }; type E = { f(): void }; type G = {};", nil},
 
     {"typescript/triple-slash-reference", "/// <reference path='./a' />\na;", []string{"./a"}},
     {"typescript/triple-slash-reference", "/// <reference types='b' />\na;", []string{"b"}},
