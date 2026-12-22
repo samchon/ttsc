@@ -54,6 +54,8 @@ var residentSources = map[string][]string{
     "export const other = 1;\n",
     "// Moved.\n\nexport const other = 1;\n",
     "export const other: number = \"other\";\n",
+    // Its declaration cannot be written, which only the declaration stage tells.
+    "export const other = 1;\nexport const hidden = class { private field = 1; };\n",
   },
   "src/barrel.ts": {
     "export * from \"./value\";\n",
@@ -77,7 +79,8 @@ var residentSources = map[string][]string{
 // and checks only what the edit reaches (samchon/ttsc#2601).
 //
 //  1. Compile a project, then move it one step at a time: a body, a signature, a
-//     syntax error, an import, a new and a deleted file, an option, nothing.
+//     syntax error, an import, a new and a deleted file, a declaration that
+//     cannot be written, an option, a wrong option, nothing.
 //  2. Before each compile copy the disk and run upstream's own command on the
 //     copy. Require one status, one output, one file list and equal files.
 //  3. For the steps in place require how many files were parsed and checked.
@@ -111,7 +114,10 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
     {name: "global", edits: map[string]int{"src/globals.d.ts": 1}, parsed: 1, checked: -1},
     {name: "created", edits: map[string]int{"src/added.ts": 1}, loaded: true, parsed: 1, checked: 1},
     {name: "deleted", edits: map[string]int{"src/added.ts": -1}, loaded: true, parsed: 0, checked: 0},
+    {name: "declaration", edits: map[string]int{"src/other.ts": 3}, parsed: 1, checked: -1},
     {name: "option", options: `"strict":false,"removeComments":true`, loaded: true, parsed: 0, checked: -1},
+    {name: "config error", options: `"strict":true,"noSuchOption":1`, loaded: true, parsed: 0, checked: -1},
+    {name: "config repaired", options: `"strict":true`, loaded: true, parsed: 0, checked: -1},
   }
   for _, c := range []struct {
     name    string
