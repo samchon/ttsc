@@ -9,8 +9,8 @@ import { readProjectConfig } from "../../../compiler/internal/project/readProjec
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
+import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { TtsxNodeOptions } from "../../../internal/TtsxNodeOptions";
-import { createCanonicalTempDirectory } from "../../../internal/createCanonicalTempDirectory";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { javascriptRuntimeCapabilities } from "../../../internal/javascriptRuntimeCapabilities";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
@@ -2994,7 +2994,7 @@ function createTypedEvaluationTempDir(
   let refusal: unknown;
   const allocate = (directory: string): string | undefined => {
     try {
-      return createCanonicalTempDirectory(prefix, directory);
+      return OwnedTempDirectory.create(prefix, directory);
     } catch (error) {
       if (!SourceBuildCacheLayout.refusesDefaultPath(error)) throw error;
       refusal ??= error;

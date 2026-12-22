@@ -1,0 +1,140 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { isMainThread } from "node:worker_threads";
+
+import { ProcessIdentity } from "./ProcessIdentity";
+import { SourceNativeRetirement } from "./SourceNativeRetirement";
+import { createCanonicalTempDirectory } from "./createCanonicalTempDirectory";
+
+/**
+ * Temporary directories whose name tells which process owns them.
+ *
+ * Every owner removes its directory when it is done, but a killed process
+ * removes nothing. The name `<prefix>p<pid>-<table>-[<start>-]XXXXXX` holds the
+ * owner's {@link ProcessIdentity}, with the process table as a short hash, so a
+ * later process can tell which directories nobody owns any more without opening
+ * them. A process without a named table keeps the plain prefix, and nobody
+ * collects its directories.
+ *
+ * @evidence contracts/common.md#principled-implementation The owner's identity is part of the one name `mkdtemp` creates, so no moment exists in which the directory is there and its owner is unknown.
+ * @evidence contracts/common.md#clear-and-simple-design One namespace writes the name and reads it back; placement stays with its callers and allocation with the canonical creator.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A directory without an owner in its name is never judged by its age or prefix.
+ * @evidence contracts/common.md#meaningful-documentation The prose states why the owner is in the name, its layout and which directories stay out.
+ * @evidence contracts/portability.md#os-neutral-implementation The name uses letters, digits and hyphens only, and the identity owns the platform differences.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace groups two operations; each states its own cost.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every caller needs a directory of its own.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The directories of killed processes last until a later run instead of for good.
+ */
+export namespace OwnedTempDirectory {
+  /**
+   * Create a directory below `parent` that names this process as its owner. The
+   * first call of a process also collects what killed ones left in the same
+   * parent. A worker thread leaves that to the main thread of this or of another
+   * process, because each thread would otherwise repeat it.
+   *
+   * @param prefix A basename that starts with `ttsc-` or `ttsx-` and ends with a hyphen.
+   * @param parent An existing directory.
+   * @returns The physical path, which the caller removes.
+   * @evidence contracts/common.md#principled-implementation The directory is created before the collection, so a failed collection cannot cost the caller its directory.
+   * @evidence contracts/common.md#clear-and-simple-design One call replaces the canonical creator wherever a directory outlives a kill.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Allocation errors reach the caller unchanged.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the added collection, its thread and the caller's duty.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The canonical creator and the identity own the platform interfaces.
+   * @evidence contracts/performance.md#efficient-algorithms One allocation, and one collection in a process's lifetime.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller needs a directory of its own.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the directory; one flag stays for the process's lifetime.
+   */
+  export function create(prefix: string, parent: string): string {
+    const { pid, scope, start } = ProcessIdentity.of();
+    const directory = createCanonicalTempDirectory(
+      scope === undefined
+        ? prefix
+        : `${prefix}p${pid}-${digest(scope)}-${start === undefined ? "" : `${start}-`}`,
+      parent,
+    );
+    if (!collected && isMainThread) {
+      collected = true;
+      collect(path.dirname(directory));
+    }
+    return directory;
+  }
+
+  /**
+   * Remove the directories in `parent` whose owner has provably ended.
+   *
+   * One that is younger than ten minutes stays, because a child of the killed
+   * process may still finish its work there. So does one that a native build
+   * still protects (`SourceNativeRetirement`): only the end of that build
+   * releases it. Whatever cannot be removed is left to a later process.
+   *
+   * @param parent A physical directory.
+   * @param limit The most directories one call removes.
+   * @evidence contracts/common.md#principled-implementation Only the certain absence of a process of this process table selects a directory; an owner that is live, unknown or in another table keeps it.
+   * @evidence contracts/common.md#clear-and-simple-design One pass checks the name, the owner, the directory and its protection, cheapest first.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Age only delays a removal and never decides one.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what stays and why.
+   * @evidence contracts/portability.md#os-neutral-implementation A link, a junction and, where accounts have ids, a directory of another account are never entered.
+   * @evidence contracts/performance.md#efficient-algorithms One listing, one name match for each entry and one probe for each name with an owner of this table; the removals end at the limit or after a second.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Liveness and the listing are current observations.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The pass keeps no handle and no state.
+   */
+  export function collect(parent: string, limit: number = 16): void {
+    const { scope } = ProcessIdentity.of();
+    if (scope === undefined) return;
+    let names: string[];
+    try {
+      names = fs.readdirSync(parent);
+    } catch {
+      return;
+    }
+    const table = digest(scope);
+    const deadline = performance.now() + TIME_LIMIT_MS;
+    let removed = 0;
+    for (const name of names) {
+      const owner = OWNED.exec(name);
+      if (owner === null || owner[2] !== table) continue;
+      const { result } = ProcessIdentity.observe({
+        hostname: os.hostname(),
+        pid: Number(owner[1]),
+        scope,
+        ...(owner[3] === undefined ? {} : { start: owner[3] }),
+      });
+      if (result !== "absent") continue;
+      const directory = path.join(parent, name);
+      try {
+        const stats = fs.lstatSync(directory);
+        if (
+          !stats.isDirectory() ||
+          Date.now() - stats.mtimeMs < SETTLED_AGE_MS ||
+          (process.getuid !== undefined && stats.uid !== process.getuid()) ||
+          SourceNativeRetirement.isProtected(directory)
+        )
+          continue;
+        fs.rmSync(directory, { force: true, recursive: true });
+      } catch {
+        // Left for a later process.
+        continue;
+      }
+      if (++removed >= limit || performance.now() > deadline) return;
+    }
+  }
+}
+
+/** The name {@link OwnedTempDirectory.create} gives: pid, table and start. */
+const OWNED =
+  /^\.?tts[cx]-(?:.*-)?p([1-9]\d*)-([0-9a-f]{8})-(?:(\d+)-)?[0-9A-Za-z]{6}$/;
+
+/** How long a child of a killed process may still use the directory. */
+const SETTLED_AGE_MS = 10 * 60 * 1000;
+
+/** The time after which one collection starts no further removal. */
+const TIME_LIMIT_MS = 1000;
+
+let collected = false;
+
+/** A process table's name, short enough for a path. */
+function digest(scope: string): string {
+  return crypto.createHash("sha256").update(scope).digest("hex").slice(0, 8);
+}

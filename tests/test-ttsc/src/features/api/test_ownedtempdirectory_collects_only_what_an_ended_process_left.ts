@@ -1,0 +1,92 @@
+import { OwnedTempDirectory } from "../../../../../packages/ttsc/src/internal/OwnedTempDirectory";
+import { createProjectTempDirectory } from "../../../../../packages/ttsc/src/internal/createProjectTempDirectory";
+import { TestProject } from "../../../../utils/src/TestProject";
+import { assert, fs, path } from "../../internal/script-unit";
+
+/**
+ * Verifies the temporary directory of a killed process is removed by a later
+ * one, and nothing else in the same parent is.
+ *
+ * Every owner removed its directory in a `finally` block, which a killed
+ * process never runs, and the name told nobody whose it was, so the system
+ * temporary directory filled up (samchon/ttsc#2246).
+ *
+ * 1. Allocate directories and read this process's id from their names.
+ * 2. Rename the owner to a pid no process has, beside a live owner, one of
+ *    another process table, a recent one, one a native build protects, one
+ *    without an owner, one with a foreign prefix and a link, all old but one.
+ * 3. Collect with a limit of one, then without: one abandoned directory goes at a
+ *    time, and only the abandoned ones go.
+ * 4. Allocate again: a process that already collected does not search again.
+ *
+ * @evidence contracts/testing.md#behavioral-verification Calls the production allocator and collector on real directories and compares the listing that remains.
+ * @evidence contracts/testing.md#independent-expectations The abandoned names are derived from an allocated one by replacing its pid with one above every system's limit; the expected listing is written out.
+ * @evidence contracts/testing.md#distinguishing-cases A dead, live, remote, recent, protected, unnamed, foreign and linked entry differ in one fact each, and the limit and the repeated allocation have their own steps.
+ * @evidence contracts/testing.md#execution-ownership The unit runner discovers this export; every directory lies in its own fixture root and the case starts no process.
+ */
+export function test_ownedtempdirectory_collects_only_what_an_ended_process_left(): void {
+  const parent = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-owned-temp-"),
+  );
+  const allocated = createProjectTempDirectory("ttsc-spawn-", parent);
+  fs.rmdirSync(allocated);
+  assert.match(
+    path.basename(allocated),
+    new RegExp(
+      `^ttsc-spawn-p${process.pid}-[0-9a-f]{8}-(?:\\d+-)?[0-9A-Za-z]{6}$`,
+    ),
+  );
+
+  const live = path.basename(OwnedTempDirectory.create("ttsc-spawn-", parent));
+  const dead = live.replace(`-p${process.pid}-`, "-p2147483646-");
+  const kept = {
+    live,
+    remote: dead.replace(/(?<=-p\d+-)./, (digit) => (digit === "0" ? "1" : "0")),
+    recent: dead.replace("ttsc-spawn-", "ttsc-recent-"),
+    protected: dead.replace("ttsc-spawn-", "ttsc-plugin-0a1b-"),
+    unnamed: "ttsc-spawn-AbCdEf",
+    foreign: dead.replace("ttsc-spawn-", "other-"),
+    link: dead.replace("ttsc-spawn-", "ttsc-link-"),
+  };
+  const old = new Date(Date.now() - 60 * 60 * 1000);
+  const place = (name: string): string => {
+    const directory = path.join(parent, name);
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, "stdout"), name);
+    fs.utimesSync(directory, old, old);
+    return directory;
+  };
+  const target = place("target");
+  for (const name of [kept.live, kept.remote, kept.unnamed, kept.foreign])
+    place(name);
+  fs.utimesSync(place(kept.recent), new Date(), new Date());
+  const guarded = place(kept.protected);
+  fs.mkdirSync(path.join(guarded, ".ttsc-native-retirements"));
+  fs.writeFileSync(
+    path.join(guarded, ".ttsc-native-retirements", "guard.json"),
+    "{}",
+  );
+  fs.utimesSync(guarded, old, old);
+  const link = path.join(parent, kept.link);
+  fs.symlinkSync(target, link, "junction");
+  fs.lutimesSync(link, old, old);
+  const abandoned = [
+    dead,
+    dead.replace("ttsc-spawn-", ".ttsx-config-"),
+    dead.replace("ttsc-spawn-", "ttsx-orphan-"),
+  ];
+  for (const name of abandoned) place(name);
+
+  const expected = [...Object.values(kept), "target"].sort();
+  const listing = (): string[] => fs.readdirSync(parent).sort();
+  OwnedTempDirectory.collect(parent, 1);
+  assert.equal(listing().length, expected.length + abandoned.length - 1);
+  // The time limit may end a pass early; each pass removes at least one.
+  for (const _ of abandoned) OwnedTempDirectory.collect(parent);
+  assert.deepEqual(listing(), expected);
+  assert.equal(fs.readFileSync(path.join(target, "stdout"), "utf8"), "target");
+
+  place(dead);
+  fs.rmdirSync(OwnedTempDirectory.create("ttsc-spawn-", parent));
+  assert.deepEqual(listing(), [...expected, dead].sort());
+}

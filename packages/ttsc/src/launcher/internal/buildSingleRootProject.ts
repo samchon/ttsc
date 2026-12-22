@@ -11,6 +11,7 @@ import { readEffectiveCompilerOptions } from "../../compiler/internal/readEffect
 import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { PRIVATE_CONFIG_OVERLAY_ENV } from "../../compiler/internal/sharedHost/PRIVATE_CONFIG_OVERLAY_ENV";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
+import { OwnedTempDirectory } from "../../internal/OwnedTempDirectory";
 import { createCanonicalTempDirectory } from "../../internal/createCanonicalTempDirectory";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
@@ -628,7 +629,10 @@ function allocatePrivateConfigDirectory(
   const allocate = (directory: string): string | undefined => {
     if (!accepts(directory)) return undefined;
     try {
-      return createCanonicalTempDirectory(prefix, directory);
+      // Whoever collects a killed run collects what lies inside it too.
+      return directory === run
+        ? createCanonicalTempDirectory(prefix, directory)
+        : OwnedTempDirectory.create(prefix, directory);
     } catch (error) {
       if (!SourceBuildCacheLayout.refusesDefaultPath(error)) throw error;
       refusal ??= error;
