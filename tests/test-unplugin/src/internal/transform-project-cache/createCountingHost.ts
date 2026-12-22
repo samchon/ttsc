@@ -164,12 +164,13 @@ function openWebpack(
   { openBridge, project, ran }: Session,
 ): Build {
   const raw = createPlugin(framework, project, openBridge);
-  const hooks: Record<string, (value?: unknown) => void> = {};
-  const tap = (name: string) => ({
-    tap: (_plugin: string, callback: () => void) => {
+  const hooks: Record<string, (value?: unknown) => unknown> = {};
+  const tap = (name: string) => {
+    const register = (_plugin: string, callback: () => unknown) => {
       hooks[name] = callback;
-    },
-  });
+    };
+    return { tap: register, tapPromise: register };
+  };
   const watching: { watchOptions: { ignored?: RegExp } } = {
     watchOptions:
       framework === "rspack"
@@ -211,7 +212,7 @@ function openWebpack(
     if (changed.size === 0) return false;
     if (started) for (const file of changed) hooks.invalid!(file);
     started = true;
-    hooks.watchRun!();
+    await hooks.watchRun!();
 
     const names = project.modules();
     for (const name of [...snapshots.keys()])

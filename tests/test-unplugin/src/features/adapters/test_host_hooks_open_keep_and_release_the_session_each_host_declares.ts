@@ -444,12 +444,13 @@ async function assertCompilers(): Promise<void> {
     for (const watchMode of [true, false]) {
       const session = createSession(framework);
       try {
-        const hooks: Record<string, (value?: unknown) => void> = {};
-        const tap = (name: string) => ({
-          tap: (_plugin: string, callback: () => void) => {
+        const hooks: Record<string, (value?: unknown) => unknown> = {};
+        const tap = (name: string) => {
+          const register = (_plugin: string, callback: () => unknown) => {
             hooks[name] = callback;
-          },
-        });
+          };
+          return { tap: register, tapPromise: register };
+        };
         const rules: { use(data: { resource?: unknown }): unknown[] }[] = [];
         const compiler = {
           hooks: {
@@ -510,7 +511,7 @@ async function assertCompilers(): Promise<void> {
         const text = () => fs.readFileSync(orphan, "utf8");
         projectSignals.ensure(orphan, "");
         const before = text();
-        hooks[watchMode ? "watchRun" : "run"]!();
+        await hooks[watchMode ? "watchRun" : "run"]!();
         const moved = text();
         assert.notEqual(moved, before, `${framework}: proven before make`);
         const early = compiler.watching.startTime - fs.statSync(orphan).mtimeMs;

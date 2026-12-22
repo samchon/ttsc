@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import type {
   NativeBuildContext,
@@ -58,6 +59,8 @@ import { createViteServeWatchHooks } from "./vite/createViteServeWatchHooks";
 import { includeViteRollupProjectRecords } from "./vite/includeViteRollupProjectRecords";
 import { installViteDependencyScanPlugins } from "./vite/installViteDependencyScanPlugins";
 import { TTSC_SOURCE_MAP_STASH } from "./webpack/TTSC_SOURCE_MAP_STASH";
+import { compileMovedProjects } from "./webpack/compileMovedProjects";
+import { hostProjects } from "./webpack/hostProjects";
 import { registerTtscSourceMapLoader } from "./webpack/registerTtscSourceMapLoader";
 import { reportCompiledProjectRecords } from "./webpack/reportCompiledProjectRecords";
 import { watchProjectRecords } from "./webpack/watchProjectRecords";
@@ -97,7 +100,7 @@ const INHERITED_SESSION = readTtscTransformSession();
  * @evidence contracts/common.md#meaningful-documentation The paragraphs state cache, pass and bridge ownership, and the comments at each hook state the host behavior that decides it.
  * @evidence contracts/portability.md#os-neutral-implementation Roots, records and module paths keep their native spelling; polling follows the host's declaration rather than an operating system name.
  * @evidence contracts/performance.md#efficient-algorithms A hook does a fixed number of steps of its own; a build start visits the records of the tool directory only for a host whose cache it cannot answer.
- * @evidence contracts/performance.md#reuse-equivalent-work One generation serves every module of a pass and stays across passes and builds with equal options until its inputs move. A webpack or Rspack compiler in a worker process takes the compile another worker published, and a watching session the one an earlier session stored. A Farm pass qualifies its fallback storage once.
+ * @evidence contracts/performance.md#reuse-equivalent-work One generation serves every module of a pass and stays across passes and builds with equal options until its inputs move. A webpack or Rspack compiler in a worker process takes the compile another worker published, and a watching session the one an earlier session stored. A webpack or Rspack start compiles a moved project once, ahead of the modules that its build serves from the same generation. A Farm pass qualifies its fallback storage once.
  * @evidence contracts/performance.md#bound-retention-and-release-resources A shared cache is held through its lease until the build, watcher or compiler that uses it ends, and a Vite server or watching build resets its own there. Each of these ends closes the open bridge. Farm publishes no end, so its session lasts as long as its process.
  */
 export function createTtscPluginOptions(
@@ -292,9 +295,11 @@ export function createTtscPluginOptions(
   // host proves the records at each start. A host whose cache the adapter
   // answers module by module, or that keeps none, has nothing for either to
   // cover.
+  // `proven` names records the same start has just found unchanged.
   const openPass = (
     context: Parameters<typeof hostWatching>[0] &
       Parameters<typeof restoresUnanswered>[0],
+    proven?: ReadonlySet<string>,
   ): void => {
     const opening = bridge === undefined;
     if (opening && hostWatching(context))
@@ -314,26 +319,17 @@ export function createTtscPluginOptions(
         bridge,
         undefined,
         identity,
+        false,
+        proven,
       );
       const fallback = recordFallback();
       if (fallback !== undefined)
         refreshProjectRecordFiles(fallback, bridge, undefined, identity, true);
     };
     const native = context.getNativeBuildContext?.();
-    if (native?.framework === "webpack" || native?.framework === "rspack") {
-      const { fsStartTime, watching } = native.compiler as {
-        fsStartTime?: number;
-        watching?: { startTime?: number };
-      };
-      projectSignals.beforeBuild(
-        Math.min(
-          Date.now(),
-          fsStartTime ?? Infinity,
-          watching?.startTime ?? Infinity,
-        ),
-        refresh,
-      );
-    } else refresh();
+    if (native?.framework === "webpack" || native?.framework === "rspack")
+      projectSignals.beforeBuild(startOfBuild(native.compiler), refresh);
+    else refresh();
     recordArgumentsIdentity = identity;
   };
   // Whether a compiler hook opened the pass that `buildStart` belongs to.
@@ -414,15 +410,22 @@ export function createTtscPluginOptions(
     rollupSessions?.close();
     await closeBridge();
   };
+  // The projects this instance delivered a module of. A host without a
+  // persistent cache holds no module for the next start to spare.
+  const deliveredProjects = new Set<string>();
   // Shared compiler hook wiring for webpack and Rspack so both hosts stay
   // identical across source-map restoration, dependency reporting, watch
   // closure and shared-cache lease release.
   const wireCompilerHooks = (compiler: {
-    options: { module: { rules: unknown[] } };
+    options: PersistentCompilerOptions & { module: { rules: unknown[] } };
     watching?: { watchOptions?: { ignored?: unknown } };
     hooks: {
-      run?: { tap(name: string, callback: () => void): void };
-      watchRun?: { tap(name: string, callback: () => void): void };
+      run?: {
+        tapPromise(name: string, callback: () => Promise<void>): void;
+      };
+      watchRun?: {
+        tapPromise(name: string, callback: () => Promise<void>): void;
+      };
       done: {
         tap(
           name: string,
@@ -446,12 +449,61 @@ export function createTtscPluginOptions(
       compiler,
       framework: meta.framework,
     } as unknown as NativeBuildContext;
-    const open = (): void => {
-      openPass({ getNativeBuildContext: () => native });
+    const context = { getNativeBuildContext: () => native };
+    const host = persistentCompilerName(meta.framework, compiler.options);
+    const recordDirectory = (): string =>
+      path.join(hostToolDirectory(hostRoot()), PROJECT_RECORD_DIRECTORY);
+    // Compiled first, a moved project tells only the modules its change
+    // reaches. An open bridge has told them already.
+    const compileMoved = (): Promise<ReadonlySet<string>> => {
+      beginTtscTransformBuild(transformCache());
+      const watching = hostWatching(context);
+      const fallback = recordFallback();
+      const buildStart = startOfBuild(compiler);
+      return compileMovedProjects({
+        compilerArgumentsIdentity: captureCompilerArguments(
+          resolveCompilerEnvironment(options.runExternalCode),
+        ).identity,
+        deliver: async (module) =>
+          transformTtsc(
+            module,
+            fs.readFileSync(module, "utf8"),
+            options,
+            aliases,
+            transformCache(),
+            {
+              exactPath: true,
+              markVolatile: () => undefined,
+              project: {
+                buildStart,
+                register: () => undefined,
+                toolDirectory: hostToolDirectory(hostRoot()),
+                ...(fallback === undefined
+                  ? {}
+                  : {
+                      [MANAGED_PROJECT_RECORDS]:
+                        "fallbackToolDirectory" as const,
+                      fallbackToolDirectory: fallback,
+                    }),
+              },
+              watching,
+              ...watchingStore(watching),
+            },
+          ),
+        records: hostProjects.read(recordDirectory(), host!),
+      });
+    };
+    const open = async (): Promise<void> => {
+      openPass(
+        context,
+        host === undefined || bridge !== undefined
+          ? undefined
+          : await compileMoved(),
+      );
       passOpened = true;
     };
-    compiler.hooks.run?.tap(name, open);
-    compiler.hooks.watchRun?.tap(name, () => {
+    compiler.hooks.run?.tapPromise(name, open);
+    compiler.hooks.watchRun?.tapPromise(name, async () => {
       const fallback = recordFallback();
       watchProjectRecords(
         compiler.watching,
@@ -460,7 +512,7 @@ export function createTtscPluginOptions(
           ...(fallback === undefined ? [] : [fallback]),
         ].map((directory) => path.join(directory, PROJECT_RECORD_DIRECTORY)),
       );
-      open();
+      await open();
     });
     // Called at the first event of a change, before the build that the host
     // delays by its aggregation time. The signals of the modules the change
@@ -468,8 +520,15 @@ export function createTtscPluginOptions(
     compiler.hooks.invalid?.tap(name, (file) => {
       if (typeof file === "string") hearHostChange(file);
     });
+    // Noted once a session, and again when a build delivered a new project.
+    let noted: number | undefined;
     compiler.hooks.done.tap(name, (stats) => {
-      reportCompiledProjectRecords(bridge, stats.compilation.fileDependencies);
+      const { fileDependencies } = stats.compilation;
+      reportCompiledProjectRecords(bridge, fileDependencies);
+      if (host === undefined || noted === deliveredProjects.size) return;
+      noted = deliveredProjects.size;
+      const files = new Set(fileDependencies);
+      hostProjects.note(recordDirectory(), host, (file) => files.has(file));
     });
     compiler.hooks.watchClose.tap(name, () => {
       // A compiler can watch again with different session options.
@@ -815,6 +874,7 @@ export function createTtscPluginOptions(
           ...(viteServeHooks ?? {
             project: {
               register: (registration: TtscProjectRegistration) => {
+                deliveredProjects.add(registration.record);
                 const state = registerProjectRecord({
                   addWatchFile,
                   module:
@@ -905,4 +965,51 @@ export function createTtscPluginOptions(
       return delivered;
     },
   };
+}
+
+/** The options of webpack or Rspack that tell a persistent cache's owner. */
+interface PersistentCompilerOptions {
+  cache?: unknown;
+  /** Rspack 1 keeps its persistent cache here. */
+  experiments?: unknown;
+  mode?: string;
+  name?: string;
+  output?: { path?: string };
+}
+
+/**
+ * What tells a compiler with a persistent cache from others of its root, or
+ * `undefined` when it keeps none (`hostProjects`).
+ */
+function persistentCompilerName(
+  framework: string,
+  options: PersistentCompilerOptions,
+): string | undefined {
+  const { cache: older } = (options.experiments ?? {}) as { cache?: unknown };
+  const persists = [options.cache, older].some((cache) =>
+    ["filesystem", "persistent"].includes(
+      String((cache as { type?: unknown } | null | undefined)?.type),
+    ),
+  );
+  return persists
+    ? JSON.stringify([
+        framework,
+        options.name,
+        options.mode,
+        options.output?.path,
+      ])
+    : undefined;
+}
+
+/** When webpack or Rspack noted that its present build began. */
+function startOfBuild(compiler: unknown): number {
+  const { fsStartTime, watching } = compiler as {
+    fsStartTime?: number;
+    watching?: { startTime?: number };
+  };
+  return Math.min(
+    Date.now(),
+    fsStartTime ?? Infinity,
+    watching?.startTime ?? Infinity,
+  );
 }

@@ -34,6 +34,9 @@ import { shareInputProofs } from "./shareInputProofs";
  *
  * @param toolDirectory The host's tool directory (`hostToolDirectory`).
  * @param bridge The watching session's bridge, when the host has one.
+ * @param proven Records that the same start has just found unchanged
+ *   (`compileMovedProjects`). A bridge takes them all the same, to observe
+ *   their inputs.
  * @throws When managed records cannot be enumerated or safely refreshed.
  * @evidence contracts/common.md#principled-implementation
  *   Every persisted project record is refreshed because an opaque host cache can
@@ -58,7 +61,8 @@ import { shareInputProofs } from "./shareInputProofs";
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Host restore/start owners coordinate project-granularity refresh rather
  *   than per-module replay. Records that expect the same state of one input
- *   share its comparison within this synchronous call. No verdict crosses calls;
+ *   share its comparison within this synchronous call. No other verdict crosses
+ *   calls than the caller's own proof of the same start;
  *   the supplied bridge owns later qualified observer sharing.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This synchronous inventory retains only a call-local name array and verdict map; the bridge and per-record refresh own transferred registrations and record deletion.
  */
@@ -68,6 +72,7 @@ export function refreshProjectRecordFiles(
   filesystem: TtscTransformFilesystemOperations = DEFAULT_FILESYSTEM_OPERATIONS,
   compilerArgumentsIdentity?: string,
   privateStorage = false,
+  proven?: ReadonlySet<string>,
 ): void {
   const directory = path.join(toolDirectory, PROJECT_RECORD_DIRECTORY);
   const unsafe = () =>
@@ -115,6 +120,7 @@ export function refreshProjectRecordFiles(
   }
   const holds = shareInputProofs();
   for (const file of records) {
+    if (bridge === undefined && proven?.has(file) === true) continue;
     refreshProjectRecordFile(
       file,
       bridge,
