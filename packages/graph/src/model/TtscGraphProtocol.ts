@@ -1,5 +1,5 @@
-import typia from "typia";
-
+import { GraphWireGuard } from "../internal/GraphWireGuard";
+import type { IGraphWireGuard } from "../internal/IGraphWireGuard";
 import { InstalledGraphBinary } from "../internal/InstalledGraphBinary";
 import { ITtscGraphSnapshot } from "../structures/ITtscGraphSnapshot";
 
@@ -36,7 +36,10 @@ export namespace TtscGraphProtocol {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Parsed values and error text are local; the typed result transfers to state and no native reader, child or frame history is retained.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation parses one line of JSON text and validates it; no file, path or process.
    */
-  export function decode(line: string): ITtscGraphSnapshot {
+  export function decode(
+    line: string,
+    guard: IGraphWireGuard = GraphWireGuard.GENERATED,
+  ): ITtscGraphSnapshot {
     let parsed: unknown;
     try {
       parsed = JSON.parse(line);
@@ -52,11 +55,7 @@ export namespace TtscGraphProtocol {
     // about a contract the other side never agreed to, which is the misparse
     // this field exists to prevent. Ask what protocol it is first, then hold it
     // to that protocol.
-    const version: number | undefined = typia.is<{ protocolVersion: number }>(
-      parsed,
-    )
-      ? parsed.protocolVersion
-      : undefined;
+    const version: number | undefined = guard.protocolVersion(parsed);
     if (version !== PROTOCOL_VERSION) {
       // Session-wide: a version mismatch is not one bad frame, it is the wrong
       // binary, and every request against it is equally doomed.
@@ -75,7 +74,7 @@ export namespace TtscGraphProtocol {
       // fields the client actually branches on — the mode, and the id that
       // routes the frame — were the unchecked ones. Anything added to the
       // envelope belongs on this side of that line.
-      response = typia.assert<ITtscGraphSnapshot>(parsed);
+      response = guard.snapshot(parsed);
     } catch (error) {
       throw new Error(
         `@ttsc/graph: native session returned an unreadable response: ${asError(error).message}`,

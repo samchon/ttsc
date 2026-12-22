@@ -1,7 +1,7 @@
-import typia from "typia";
-
 import { GraphHost } from "../internal/GraphHost";
+import { GraphWireGuard } from "../internal/GraphWireGuard";
 import type { IGraphHost } from "../internal/IGraphHost";
+import type { IGraphWireGuard } from "../internal/IGraphWireGuard";
 import { InstalledGraphBinary } from "../internal/InstalledGraphBinary";
 import { captureProcessOutput, ensureExecutable } from "../nativeExecutable";
 import { resolveGraphBinary } from "../resolveGraphBinary";
@@ -126,7 +126,7 @@ export function loadGraph(
 }
 
 /**
- * Parse and validate `ttscgraph dump` output. typia asserts the full
+ * Parse and validate `ttscgraph dump` output. The guard asserts the full
  * {@link ITtscGraphDump} shape so a malformed or stale dump fails loudly here
  * rather than producing wrong answers downstream, and the schema version is
  * checked so an incompatible producer is refused.
@@ -147,7 +147,10 @@ export function loadGraph(
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Parsed data transfers to TtscGraphMemory; this operation acquires no native handle or historical cache.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation Parsing serialized graph facts performs no native filesystem or process operation.
  */
-export function parseDump(json: string): ITtscGraphDump {
+export function parseDump(
+  json: string,
+  guard: IGraphWireGuard = GraphWireGuard.GENERATED,
+): ITtscGraphDump {
   let value: unknown;
   try {
     value = JSON.parse(json);
@@ -158,11 +161,7 @@ export function parseDump(json: string): ITtscGraphDump {
       }`,
     );
   }
-  const version: number | undefined = typia.is<{
-    provenance: { schemaVersion: number };
-  }>(value)
-    ? value.provenance.schemaVersion
-    : undefined;
+  const version: number | undefined = guard.schemaVersion(value);
   if (version !== DUMP_SCHEMA_VERSION) {
     throw new Error(
       `@ttsc/graph: ttscgraph dump is schema ${
@@ -172,7 +171,7 @@ export function parseDump(json: string): ITtscGraphDump {
     );
   }
   try {
-    return typia.assert<ITtscGraphDump>(value);
+    return guard.dump(value);
   } catch (error) {
     throw new Error(
       `@ttsc/graph: dump output does not match schema v${String(

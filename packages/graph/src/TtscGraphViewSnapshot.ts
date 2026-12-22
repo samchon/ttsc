@@ -1,3 +1,4 @@
+import type { IGraphWireGuard } from "./internal/IGraphWireGuard";
 import { parseDump } from "./model/loadGraph";
 
 /**
@@ -27,11 +28,12 @@ export namespace TtscGraphViewSnapshot {
    */
   export function decode(
     text: string,
+    guard?: IGraphWireGuard,
   ):
     | { ok: true; raw: ReturnType<typeof parseDump> }
     | { ok: false; code: 1; diagnostic: string } {
     try {
-      return { ok: true, raw: parseDump(text) };
+      return { ok: true, raw: parseDump(text, guard) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return {

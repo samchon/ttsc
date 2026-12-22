@@ -43,25 +43,15 @@ jobs:
         with:
           go-version: ${{ steps.go.outputs.go-version }}
       - run: pnpm install --frozen-lockfile
-      - name: Prepare native and JavaScript artifacts
-        id: native-build
-        shell: pwsh
-        env:
-          TTSC_CI_PLATFORM: ${{ matrix.platform }}
+      # Units run no native program, so they need only the JavaScript they import.
+      - name: Prepare the JavaScript artifacts of the units
+        id: unit-build
         run: |
-          if ($env:TTSC_CI_PLATFORM -eq 'win32-x64') {
-            pnpm run build --host-graph
-            exit $LASTEXITCODE
-          }
           pnpm --filter @ttsc/lint run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --filter @ttsc/evidence run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --filter ttsc run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm --filter "@ttsc/$env:TTSC_CI_PLATFORM" run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm --filter @ttsc/graph run build
           exit $LASTEXITCODE
       - name: Run pnpm run test:go
         id: go-tests
@@ -72,11 +62,11 @@ jobs:
       # config/test-go-race.mjs lists the code that shares state between goroutines.
       # The race detector needs cgo, which the Linux runner provides.
       - run: pnpm run test:go:race
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && runner.os == 'Linux' }}
+        if: ${{ !cancelled() && steps.unit-build.outcome == 'success' && runner.os == 'Linux' }}
         env:
           CGO_ENABLED: "1"
       - name: Run pnpm run test:units
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.unit-build.outcome == 'success' }}
         timeout-minutes: 30
         env:
           TTSC_UNIT_TRACE: ${{ runner.temp }}/test-unit-traces
@@ -85,10 +75,10 @@ jobs:
           pnpm run test:units
           exit $LASTEXITCODE
       - name: Require migrated unit outcomes
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.unit-build.outcome == 'success' }}
         run: node .github/workflows/scripts/verify-test-transfers.mjs
       - name: Preserve migrated unit observations
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.unit-build.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: unit-observations-${{ matrix.platform }}-${{ github.run_attempt }}
@@ -99,10 +89,12 @@ jobs:
             ${{ runner.temp }}/test-unit-transfers.json
           if-no-files-found: error
           retention-days: 7
-      # The boundary cells of this system restore the snapshot saved below, and
-      # an exact hit is never saved again. So compile what only they build.
-      - name: Compile the objects of the boundary cells
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && steps.go-tests.outcome == 'success' && steps.go-objects.outputs.hit != 'true' && runner.os != 'Windows' }}
+      # The boundary cell of Windows runs below. The cells of the other systems
+      # restore the snapshot saved below, and an exact hit is never saved again,
+      # so a miss compiles what only they build.
+      - name: Build what the boundary cells run
+        id: native-build
+        if: ${{ !cancelled() && steps.unit-build.outcome == 'success' && (runner.os == 'Windows' || (steps.go-tests.outcome == 'success' && steps.go-objects.outputs.hit != 'true')) }}
         run: pnpm run build --host-graph
       - name: Save Completed Native Go Caches
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' && steps.go-tests.outcome == 'success' && steps.go-objects.outputs.primary-key != '' && steps.go-objects.outputs.hit != 'true' }}
