@@ -1,4 +1,5 @@
 import type { ITtscProjectLocatorOptions } from "../../../../../packages/ttsc/src/structures/internal/ITtscProjectLocatorOptions";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import {
   assert,
@@ -95,30 +96,31 @@ export const test_resolveprojectidentity_keeps_requested_and_physical_paths_apar
         explicit: "workspace",
       },
     ];
-    for (const { title, request, config, explicit } of rows) {
-      const identity = resolveProjectIdentity(request);
-      assert.deepEqual(
-        {
-          title,
-          cwd: identity.invocationCwd,
-          explicit: identity.explicitProjectRoot,
-          logicalConfig: identity.logicalConfigPath,
-          logicalRoot: identity.logicalProjectRoot,
-          physicalConfig: identity.physicalConfigPath,
-          physicalRoot: identity.physicalProjectRoot,
-        },
-        {
-          title,
-          cwd: request.cwd,
-          explicit:
-            explicit === undefined ? undefined : path.join(linked, explicit),
-          logicalConfig: path.join(linked, config),
-          logicalRoot: path.dirname(path.join(linked, config)),
-          physicalConfig: path.join(physical, config),
-          physicalRoot: path.join(physical, explicit ?? path.dirname(config)),
-        },
-      );
-    }
+    const ledger = new TestFailureLedger();
+    for (const { title, request, config, explicit } of rows)
+      ledger.row(title, () => {
+        const identity = resolveProjectIdentity(request);
+        assert.deepEqual(
+          {
+            cwd: identity.invocationCwd,
+            explicit: identity.explicitProjectRoot,
+            logicalConfig: identity.logicalConfigPath,
+            logicalRoot: identity.logicalProjectRoot,
+            physicalConfig: identity.physicalConfigPath,
+            physicalRoot: identity.physicalProjectRoot,
+          },
+          {
+            cwd: request.cwd,
+            explicit:
+              explicit === undefined ? undefined : path.join(linked, explicit),
+            logicalConfig: path.join(linked, config),
+            logicalRoot: path.dirname(path.join(linked, config)),
+            physicalConfig: path.join(physical, config),
+            physicalRoot: path.join(physical, explicit ?? path.dirname(config)),
+          },
+        );
+      });
+    ledger.throwIfFailed("project identities");
     assert.equal(
       resolveProjectConfig({ tsconfig: path.join(linked, "tsconfig.json") }),
       path.join(physical, "tsconfig.json"),

@@ -67,6 +67,53 @@ export class TestFailureLedger {
   }
 
   /**
+   * Run one synchronous row of a table, and keep its failure under its name.
+   *
+   * A table that stops at its first wrong row hides the rows behind it, so each
+   * row runs here and `throwIfFailed` reports them together. A row that returns
+   * a promise belongs to `rowAsync`, because this one does not await.
+   *
+   * @evidence contracts/common.md#principled-implementation The thrown value stays the cause of an Error that carries the row's name, so two rows that throw one reference remain two failures.
+   * @evidence contracts/common.md#clear-and-simple-design One try/catch around the row and one append.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The original row runs once; no failure is filtered or answered with a substitute success.
+   * @evidence contracts/common.md#meaningful-documentation States why every row runs, who reports, and which rows need the awaiting form.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The row owns every platform operation.
+   * @evidence contracts/performance.md#efficient-algorithms One call and one amortized append per failed row.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every row runs once for its own verdict.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Only the named failure is retained, for the ledger's lifetime.
+   */
+  public row(name: string, body: () => void): void {
+    try {
+      body();
+    } catch (cause) {
+      this.add(new Error(name, { cause }));
+    }
+  }
+
+  /**
+   * Await one row of a table, and keep its failure under its name.
+   *
+   * @evidence contracts/common.md#principled-implementation A throw before the first await and a later rejection are kept alike, as the cause of an Error with the row's name.
+   * @evidence contracts/common.md#clear-and-simple-design The awaiting form of `row`, with the same single append.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The original row is awaited once, without a timeout or a substitute result.
+   * @evidence contracts/common.md#meaningful-documentation The headline names the awaited row; `row` explains why every row runs.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The row owns every platform operation.
+   * @evidence contracts/performance.md#efficient-algorithms One awaited call and one amortized append per failed row.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every row runs once for its own verdict.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Only the named failure is retained, for the ledger's lifetime.
+   */
+  public async rowAsync(
+    name: string,
+    body: () => PromiseLike<void>,
+  ): Promise<void> {
+    try {
+      await body();
+    } catch (cause) {
+      this.add(new Error(name, { cause }));
+    }
+  }
+
+  /**
    * Await one body and every independent final cleanup before reporting
    * failure.
    *

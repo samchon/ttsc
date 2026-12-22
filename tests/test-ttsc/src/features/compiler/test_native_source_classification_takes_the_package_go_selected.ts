@@ -8,6 +8,7 @@ import { pluginLabel } from "../../../../../packages/ttsc/src/plugin/internal/lo
 import { resolveNativeSource } from "../../../../../packages/ttsc/src/plugin/internal/load/resolveNativeSource";
 import { NativeSourcePackages } from "../../../../../packages/ttsc/src/plugin/internal/source/NativeSourcePackages";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 import type { answerCommands } from "../../internal/answerCommands";
@@ -126,6 +127,7 @@ export function test_native_source_classification_takes_the_package_go_selected(
   const plugin = { GoFiles: ["decoy.go"], Name: "plugin" };
 
   // 1. The answer decides, not the text.
+  const ledger = new TestFailureLedger();
   const classify = (source: string, answer: NativeSourcePackages.Package) =>
     observe({ [path.basename(source)]: answer }, () => {
       const [observation] = NativeSourcePackages.ownPackages(
@@ -145,16 +147,14 @@ export function test_native_source_classification_takes_the_package_go_selected(
     [plugin, "linked"],
     [{ GoFiles: ["a.go"], Name: "插件" }, "linked"],
     [{ GoFiles: ["a.go"], Name: "main界" }, "linked"],
-  ] as const) {
-    assert.deepEqual(classify(executable, { ...answer } as never), {
-      kind,
-      moduleRoot: first,
-    });
-    assert.deepEqual(classify(library, { ...answer } as never), {
-      kind,
-      moduleRoot: first,
-    });
-  }
+  ] as const)
+    for (const source of [executable, library])
+      ledger.row(`${path.basename(source)}: ${JSON.stringify(answer)}`, () =>
+        assert.deepEqual(classify(source, { ...answer } as never), {
+          kind,
+          moduleRoot: first,
+        }),
+      );
   for (const [answer, message] of [
     [
       { ...main, Error: { Err: "found packages main (a.go) and b (b.go)" } },
@@ -171,7 +171,9 @@ export function test_native_source_classification_takes_the_package_go_selected(
     ],
     [{ GoFiles: ["a.go"] }, /has no Go-selected production files/],
   ] as const)
-    assert.throws(() => classify(executable, answer as never), message);
+    ledger.row(`refused: ${JSON.stringify(answer)}`, () =>
+      assert.throws(() => classify(executable, answer as never), message),
+    );
 
   // 2. One batch over two modules.
   const batch = observe({ entry: plugin, executable: main, library: plugin }, () =>
@@ -246,12 +248,13 @@ export function test_native_source_classification_takes_the_package_go_selected(
     [nested, undefined, false, generic],
     [nested, "check", true, "module example.com/second\n"],
     [first, undefined, true, "module example.com/first\n"],
-  ] as const) {
-    const { lists, value } = propose(source, stage);
-    assert.equal(value[0]!.ownModule, ownModule);
-    assert.equal(lists.length, 1);
-    assert.equal(lists[0]!.manifest, manifest);
-  }
+  ] as const)
+    ledger.row(`proposed: ${path.basename(source)} ${stage ?? ""}`, () => {
+      const { lists, value } = propose(source, stage);
+      assert.equal(value[0]!.ownModule, ownModule);
+      assert.equal(lists.length, 1);
+      assert.equal(lists[0]!.manifest, manifest);
+    });
   const admit = (entry: string) =>
     observe({ linked: plugin }, () =>
       NativeSourcePackages.inspect({
@@ -289,6 +292,8 @@ export function test_native_source_classification_takes_the_package_go_selected(
     source: binary,
     stage,
   });
+  const named = (plugins: readonly ITtscLoadedNativePlugin[]): string =>
+    plugins.map(({ kind, binary }) => `${kind} ${binary}`).join(", ");
   const [one, two] = [host("executable", "/one"), host("executable", "/two")];
   for (const [plugins, pass, refusal] of [
     [[], "emit", undefined],
@@ -307,15 +312,23 @@ export function test_native_source_classification_takes_the_package_go_selected(
       "multiple compiler native backends cannot share one emit pass",
     ],
   ] as const)
-    if (refusal === undefined) assertSharedHostCompatibility(plugins, pass);
-    else
-      assert.throws(() => assertSharedHostCompatibility(plugins, pass), {
-        message: `ttsc: ${refusal}; compose transform libraries through one aggregate native host`,
-      });
+    ledger.row(`${pass}: ${named(plugins)}`, () => {
+      if (refusal === undefined) assertSharedHostCompatibility(plugins, pass);
+      else
+        assert.throws(() => assertSharedHostCompatibility(plugins, pass), {
+          message: `ttsc: ${refusal}; compose transform libraries through one aggregate native host`,
+        });
+    });
   for (const [name, transform, label] of [
     ["chosen", "specifier", "chosen"],
     ["", "specifier", "specifier"],
     ["", "", "#7"],
   ] as const)
-    assert.equal(pluginLabel({ name, source: "/one" }, { transform }, 7), label);
+    ledger.row(`labelled ${label}`, () =>
+      assert.equal(
+        pluginLabel({ name, source: "/one" }, { transform }, 7),
+        label,
+      ),
+    );
+  ledger.throwIfFailed("native source classification");
 }

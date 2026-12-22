@@ -11,7 +11,9 @@ import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
  * 1. Contrast empty completion with a single thrown undefined and one Error.
  * 2. Run owned cleanup callbacks after body failure and preserve their order.
  * 3. Preserve equal primitive occurrences while deduplicating reference reports.
- * 4. Await the actual body/cleanup owner API and continue after independent
+ * 4. Run the rows of a table past the failing ones, awaited and not, and name each
+ *    failure.
+ * 5. Await the actual body/cleanup owner API and continue after independent
  *    refusals.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual shared ledger runs authored synchronous cleanup callbacks, preserves thrown undefined as failure, continues later cleanup and reports the single original or ordered AggregateError used by its E2E consumers. The actual run API awaits authored body and cleanup operations, retains prior scenario causes and continues later cleanup after synchronous or asynchronous refusal.
@@ -147,6 +149,46 @@ export async function test_test_failure_ledger_preserves_body_and_cleanup_errors
       assert.equal(reason.errors[8], objectReason);
       assert.equal(reason.errors[9], distinctObject);
       assert.equal(reason.errors[10], functionReason);
+      return true;
+    },
+  );
+
+  // Every row of a table runs, and each failure keeps its name and its cause.
+  const table = new TestFailureLedger();
+  const rows: string[] = [];
+  const refuse =
+    (name: string) =>
+    (): void => {
+      rows.push(name);
+      throw objectReason;
+    };
+  table.row("first", refuse("first"));
+  table.row("second", () => void rows.push("second"));
+  table.row("third", refuse("third"));
+  await table.rowAsync("fourth", refuse("fourth") as () => never);
+  await table.rowAsync("fifth", async () => {
+    await Promise.resolve();
+    refuse("fifth")();
+  });
+  await table.rowAsync("sixth", async () => void rows.push("sixth"));
+  assert.deepEqual(rows, [
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+  ]);
+  assert.throws(
+    () => table.throwIfFailed("a table"),
+    (reason) => {
+      assert.ok(reason instanceof AggregateError);
+      assert.deepEqual(
+        reason.errors.map((error: Error) => error.message),
+        ["first", "third", "fourth", "fifth"],
+      );
+      for (const error of reason.errors)
+        assert.equal((error as Error).cause, objectReason);
       return true;
     },
   );

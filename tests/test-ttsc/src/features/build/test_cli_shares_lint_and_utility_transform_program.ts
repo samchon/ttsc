@@ -5,6 +5,7 @@ import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/intern
 import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
 import { COMPILER_OPTIONS } from "../../../../../packages/ttsc/src/flags/COMPILER_OPTIONS";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -111,6 +112,7 @@ export function test_cli_shares_lint_and_utility_transform_program(): void {
     state,
   ]);
   assert.equal(projections, 1);
+  const ledger = new TestFailureLedger();
   // The planner receives tokens after launcher selection. Resetting an
   // option with null exercises every kind without inventing enum values.
   for (const [spelling, option] of COMPILER_OPTIONS) {
@@ -123,20 +125,21 @@ export function test_cli_shares_lint_and_utility_transform_program(): void {
         : [["null"]];
     for (const value of values) {
       const passthrough = [flag, ...value];
-      const shared = BuildExecution.planSharedNativeCheck(
-        { emit: false, passthrough },
-        execution,
-      );
-      const enabled = value.length === 0 || value[0] === "true";
-      if (timing && enabled) assert.equal(shared, undefined, flag);
-      else {
-        assert.ok(shared, flag);
-        assert.equal(
-          shared.tsgoArgs,
-          timing ? undefined : JSON.stringify(passthrough),
-          flag,
+      ledger.row(passthrough.join(" "), () => {
+        const shared = BuildExecution.planSharedNativeCheck(
+          { emit: false, passthrough },
+          execution,
         );
-      }
+        const enabled = value.length === 0 || value[0] === "true";
+        if (timing && enabled) assert.equal(shared, undefined);
+        else {
+          assert.ok(shared);
+          assert.equal(
+            shared.tsgoArgs,
+            timing ? undefined : JSON.stringify(passthrough),
+          );
+        }
+      });
     }
   }
   const terminal = BuildExecution.planSharedNativeCheck(
@@ -160,21 +163,24 @@ export function test_cli_shares_lint_and_utility_transform_program(): void {
     },
   ];
   for (const options of separate)
-    assert.equal(
-      BuildExecution.planSharedNativeCheck(
-        { emit: false, ...options },
-        execution,
+    ledger.row(`apart: ${JSON.stringify(options)}`, () =>
+      assert.equal(
+        BuildExecution.planSharedNativeCheck(
+          { emit: false, ...options },
+          execution,
+        ),
+        undefined,
       ),
-      undefined,
-      JSON.stringify(options),
     );
-  for (const nativePlugins of [[check], [transform]])
-    assert.equal(
-      BuildExecution.planSharedNativeCheck(
-        { emit: false },
-        { ...context, nativePlugins },
+  for (const plugin of [check, transform])
+    ledger.row(`${plugin.name} alone`, () =>
+      assert.equal(
+        BuildExecution.planSharedNativeCheck(
+          { emit: false },
+          { ...context, nativePlugins: [plugin] },
+        ),
+        undefined,
       ),
-      undefined,
     );
 
   // An executable host reads every transform from its command. Only linked
@@ -214,32 +220,36 @@ export function test_cli_shares_lint_and_utility_transform_program(): void {
     );
   const entries = (plugins: ITtscLoadedNativePlugin[]) =>
     plugins.map(({ name, stage, config }) => ({ name, stage, config }));
-  for (const linked of [[], [transform]]) {
-    const shared = delegated([delegating, executable, ...linked]);
-    assert.ok(shared);
-    assert.equal(shared.host, executable);
-    assert.equal(shared.workspaceProjects, true);
-    assert.deepEqual(
-      JSON.parse(shared.manifest),
-      entries([executable, ...linked]),
-    );
-    assert.deepEqual(
-      JSON.parse(shared.linked),
-      entries([...linked, delegating]),
-    );
-  }
+  for (const linked of [[], [transform]])
+    ledger.row(`an executable host and ${linked.length} linked`, () => {
+      const shared = delegated([delegating, executable, ...linked]);
+      assert.ok(shared);
+      assert.equal(shared.host, executable);
+      assert.equal(shared.workspaceProjects, true);
+      assert.deepEqual(
+        JSON.parse(shared.manifest),
+        entries([executable, ...linked]),
+      );
+      assert.deepEqual(
+        JSON.parse(shared.linked),
+        entries([...linked, delegating]),
+      );
+    });
   // Delegated projects need both capabilities of the host.
   for (const capabilities of [
     { checkObservations: true as const },
     { workspaceProjectChecks: true as const },
-  ]) {
-    const partial = { ...executable, capabilities };
-    assert.equal(delegated([delegating, partial]), undefined);
-    assert.ok(delegated([delegating, partial], false));
-  }
-  // A check its host does not link keeps its own command.
-  assert.equal(
-    delegated([{ ...delegating, linkedCheck: undefined }, executable], false),
-    undefined,
+  ])
+    ledger.row(`a host with ${Object.keys(capabilities)} alone`, () => {
+      const partial = { ...executable, capabilities };
+      assert.equal(delegated([delegating, partial]), undefined);
+      assert.ok(delegated([delegating, partial], false));
+    });
+  ledger.row("a check its host does not link keeps its own command", () =>
+    assert.equal(
+      delegated([{ ...delegating, linkedCheck: undefined }, executable], false),
+      undefined,
+    ),
   );
+  ledger.throwIfFailed("shared checks");
 }

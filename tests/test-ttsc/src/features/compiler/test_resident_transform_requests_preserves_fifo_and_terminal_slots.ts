@@ -3,6 +3,7 @@ import { getEventListeners } from "node:events";
 
 import type { ResidentReplyKind } from "../../../../../packages/ttsc/src/compiler/internal/ResidentReplyKind";
 import { ResidentTransformRequests } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformRequests";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies a reply line settles the slot it answers, and only what answers its
@@ -23,6 +24,7 @@ import { ResidentTransformRequests } from "../../../../../packages/ttsc/src/comp
  * @evidence contracts/testing.md#execution-ownership A unit without a host. The bytes, writes and ends of a host belong to test_resident_transform_process_settles_every_request_when_its_host_ends.
  */
 export async function test_resident_transform_requests_preserves_fifo_and_terminal_slots(): Promise<void> {
+  const ledger = new TestFailureLedger();
   const events: string[] = [];
   const slot = (
     core: ResidentTransformRequests,
@@ -40,7 +42,11 @@ export async function test_resident_transform_requests_preserves_fifo_and_termin
         },
         (error) => {
           // What a reentrant caller sees while its request is rejected.
-          events.push(`reject:${name}:${core.failure?.message ?? "open"}`);
+          events.push(
+            `reject:${name}:${core.failure?.message ?? "open"}:${
+              core.current() === undefined ? "empty" : "waiting"
+            }`,
+          );
           reject(error);
         },
         signal,
@@ -70,21 +76,27 @@ export async function test_resident_transform_requests_preserves_fifo_and_termin
       ["update", update],
     ] as const) {
       const line = JSON.stringify(reply);
-      const core = new ResidentTransformRequests();
-      const first = slot(core, kind, "first");
-      const second = slot(core, "update", "second");
-      assert.equal(core.accept(" \t\r\n "), false);
-      assert.equal(core.current(), first.pending, "a blank line answers none");
-      assert.equal(core.accept(` ${line} `), false);
-      assert.equal(core.current(), second.pending, `${kind}: ${line}`);
-      assert.equal(core.failure, undefined);
-      const result = await first.result;
-      if (admitted) assert.deepEqual(result, reply, `${kind}: ${line}`);
-      else
+      await ledger.rowAsync(`${kind}: ${line}`, async () => {
+        const core = new ResidentTransformRequests();
+        const first = slot(core, kind, "first");
+        const second = slot(core, "update", "second");
+        assert.equal(core.accept(" \t\r\n "), false);
         assert.equal(
-          (result as Error).message,
-          `ttsc: resident transform host sent an invalid ${kind} reply: ${line}`,
+          core.current(),
+          first.pending,
+          "a blank line answers none",
         );
+        assert.equal(core.accept(` ${line} `), false);
+        assert.equal(core.current(), second.pending);
+        assert.equal(core.failure, undefined);
+        const result = await first.result;
+        if (admitted) assert.deepEqual(result, reply);
+        else
+          assert.equal(
+            (result as Error).message,
+            `ttsc: resident transform host sent an invalid ${kind} reply: ${line}`,
+          );
+      });
     }
 
   // 2. Lines that leave no slot in its place.
@@ -96,24 +108,27 @@ export async function test_resident_transform_requests_preserves_fifo_and_termin
     ["true", "true"],
     ["null", "null"],
     ["x".repeat(201), `${"x".repeat(200)}…`],
-  ] as const) {
-    const core = new ResidentTransformRequests();
-    const slots = [
-      slot(core, "transform", "first"),
-      slot(core, "update", "second"),
-    ];
-    assert.equal(core.accept(line), true, line);
-    const terminal = core.failure;
-    assert.equal(
-      terminal?.message,
-      `ttsc: resident transform host sent a malformed reply: ${echoed}`,
-    );
-    for (const { result } of slots) assert.equal(await result, terminal);
-    assert.equal(core.current(), undefined);
-    assert.equal(core.accept('{"updated":true}'), false);
-    assert.equal(core.accept("another malformed line"), false);
-    assert.equal(core.failure, terminal, "the first failure stays");
-  }
+  ] as const)
+    await ledger.rowAsync(`malformed: ${line}`, async () => {
+      const core = new ResidentTransformRequests();
+      const slots = [
+        slot(core, "transform", "first"),
+        slot(core, "update", "second"),
+      ];
+      assert.equal(core.accept(line), true);
+      const terminal = core.failure;
+      assert.equal(
+        terminal?.message,
+        `ttsc: resident transform host sent a malformed reply: ${echoed}`,
+      );
+      for (const { result } of slots) assert.equal(await result, terminal);
+      assert.equal(core.current(), undefined);
+      assert.equal(core.accept('{"updated":true}'), false);
+      assert.equal(core.accept("another malformed line"), false);
+      assert.equal(core.failure, terminal, "the first failure stays");
+    });
+  ledger.throwIfFailed("reply lines");
+
   const unasked = new ResidentTransformRequests();
   assert.equal(unasked.accept("   "), false);
   assert.equal(unasked.accept('{"found":false}'), true);
@@ -150,7 +165,7 @@ export async function test_resident_transform_requests_preserves_fifo_and_termin
     "resolve:0",
     "resolve:1",
     "resolve:2",
-    "reject:3:ended",
-    "reject:4:ended",
+    "reject:3:ended:empty",
+    "reject:4:ended:empty",
   ]);
 }

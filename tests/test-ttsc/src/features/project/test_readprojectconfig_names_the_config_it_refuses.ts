@@ -1,4 +1,5 @@
 import { FileSystemIterator } from "../../../../utils/src/FileSystemIterator";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { assert, path, readProjectConfig } from "../../internal/project-unit";
 
@@ -38,33 +39,29 @@ interface IRow {
 export const test_readprojectconfig_names_the_config_it_refuses =
   async (): Promise<void> => {
     const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-project-"));
-    for (const [index, row] of rows.entries()) {
-      const directory = path.join(root, String(index));
-      await FileSystemIterator.write(directory, row.files);
-      const at = (name: string): string => path.join(directory, name);
-      assert.throws(
-        () =>
-          readProjectConfig({
-            tsconfig: at(row.tsconfig ?? "tsconfig.json"),
-          }),
-        (error: unknown) => {
-          assert.ok(error instanceof Error, row.title);
-          assert.equal(error.constructor, Error, row.title);
-          assert.match(error.message, row.message, row.title);
-          assert.ok(
-            error.message.includes(at(row.fault)),
-            `${row.title}: ${error.message}`,
-          );
-          for (const name of row.silent ?? [])
-            assert.ok(
-              !error.message.includes(name),
-              `${row.title}: ${error.message}`,
-            );
-          return true;
-        },
-        row.title,
-      );
-    }
+    const ledger = new TestFailureLedger();
+    for (const [index, row] of rows.entries())
+      await ledger.rowAsync(row.title, async () => {
+        const directory = path.join(root, String(index));
+        await FileSystemIterator.write(directory, row.files);
+        const at = (name: string): string => path.join(directory, name);
+        assert.throws(
+          () =>
+            readProjectConfig({
+              tsconfig: at(row.tsconfig ?? "tsconfig.json"),
+            }),
+          (error: unknown) => {
+            assert.ok(error instanceof Error);
+            assert.equal(error.constructor, Error);
+            assert.match(error.message, row.message);
+            assert.ok(error.message.includes(at(row.fault)), error.message);
+            for (const name of row.silent ?? [])
+              assert.ok(!error.message.includes(name), error.message);
+            return true;
+          },
+        );
+      });
+    ledger.throwIfFailed("refused configs");
   };
 
 const project = (specifier: string): string =>
@@ -104,6 +101,13 @@ const rows: IRow[] = [
     message:
       /^ttsc: failed to parse .*: The root value of a 'tsconfig\.json' file must be an object\.$/,
   })),
+  {
+    title: "a jsconfig.json that ends too early",
+    files: { "jsconfig.json": `{ "compilerOptions": \n` },
+    tsconfig: "jsconfig.json",
+    fault: "jsconfig.json",
+    message: /^ttsc: failed to parse .*\bline 2\b/,
+  },
   {
     title: "the root of a jsconfig.json",
     files: { "jsconfig.json": "null" },

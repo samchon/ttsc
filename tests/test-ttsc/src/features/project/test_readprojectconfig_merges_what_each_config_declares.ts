@@ -1,4 +1,5 @@
 import { FileSystemIterator } from "../../../../utils/src/FileSystemIterator";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { assert, path, readProjectConfig } from "../../internal/project-unit";
 
@@ -39,37 +40,37 @@ interface IRow {
 export const test_readprojectconfig_merges_what_each_config_declares =
   async (): Promise<void> => {
     const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-project-"));
-    for (const [index, row] of rows.entries()) {
-      const directory = path.join(root, String(index));
-      const at = (name: string): string => path.join(directory, name);
-      await FileSystemIterator.write(
-        directory,
-        Object.fromEntries(
-          Object.entries(row.files).map(([name, value]) => [
-            name,
-            typeof value === "string" ? value : JSON.stringify(value),
-          ]),
-        ),
-      );
-      const parsed = readProjectConfig({ tsconfig: at(row.tsconfig) });
-      const merged = parsed.compilerOptions as Record<string, unknown>;
-      const expected = row.options(at);
-      // The title stands in both values, so a failure shows it and the options.
-      assert.deepEqual(
-        {
-          title: row.title,
-          options: Object.fromEntries(
-            Object.keys(expected).map((key) => [key, merged[key]]),
+    const ledger = new TestFailureLedger();
+    for (const [index, row] of rows.entries())
+      await ledger.rowAsync(row.title, async () => {
+        const directory = path.join(root, String(index));
+        const at = (name: string): string => path.join(directory, name);
+        await FileSystemIterator.write(
+          directory,
+          Object.fromEntries(
+            Object.entries(row.files).map(([name, value]) => [
+              name,
+              typeof value === "string" ? value : JSON.stringify(value),
+            ]),
           ),
-          pluginBaseDirs: row.pluginBaseDirs && parsed.pluginBaseDirs,
-        },
-        {
-          title: row.title,
-          options: expected,
-          pluginBaseDirs: row.pluginBaseDirs?.map(at),
-        },
-      );
-    }
+        );
+        const parsed = readProjectConfig({ tsconfig: at(row.tsconfig) });
+        const merged = parsed.compilerOptions as Record<string, unknown>;
+        const expected = row.options(at);
+        assert.deepEqual(
+          {
+            options: Object.fromEntries(
+              Object.keys(expected).map((key) => [key, merged[key]]),
+            ),
+            pluginBaseDirs: row.pluginBaseDirs && parsed.pluginBaseDirs,
+          },
+          {
+            options: expected,
+            pluginBaseDirs: row.pluginBaseDirs?.map(at),
+          },
+        );
+      });
+    ledger.throwIfFailed("merged configs");
   };
 
 const shared = {
