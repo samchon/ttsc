@@ -37,7 +37,7 @@ func TestPrintHelpersStayInsideTheSource(t *testing.T) {
     src       string
     end, next int
     want      bool
-  }{{"a;\n\nb;\n", 2, 2, true}, {"a;\r\n\r\nb;\n", 2, 2, true}, {"a;\nb;\n", 2, 2, false}, {"a;\n\nb;\n", -1, 2, false}, {"a;\n\nb;\n", 5, 1, false}} {
+  }{{"a;\n\nb;\n", 2, 2, true}, {"a;\r\n\r\nb;\n", 2, 2, true}, {"a;\nb;\n", 2, 2, false}, {"a;\r\nb;\n", 2, 2, false}, {"a;\n\nb;\n", -1, 2, false}, {"a;\n\nb;\n", 5, 1, false}} {
     if got := blankLineBetweenStatements(c.src, c.end, c.next); got != c.want {
       t.Errorf("blank line of %q from %d to %d: got %v", c.src, c.end, c.next, got)
     }

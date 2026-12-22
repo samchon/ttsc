@@ -39,6 +39,8 @@ func TestPrintEngineRendersDocuments(t *testing.T) {
     {name: "hardline", doc: Group(Text("foo"), Hardline(), Text("bar")), want: "foo\nbar"},
     {name: "text of several lines", doc: Group(Text("a\nb"), Line(), Text("c")), want: "a\nb\nc"},
     {name: "column behind a text of several lines", doc: Concat(Text("cc"), Text("aaaa\nb"), pair), options: PrintOptions{PrintWidth: 8}, want: "ccaaaa\nbfoo bar"},
+    {name: "column behind a wide text", doc: Concat(Text("한글"), pair), options: PrintOptions{PrintWidth: 11}, want: "한글foo bar"},
+    {name: "column behind a flat line", doc: Concat(pair, pair), options: PrintOptions{PrintWidth: 13}, want: "foo barfoo\nbar"},
 
     {name: "flat alternative", doc: Group(Text("a"), Line(), Text("b"), IfBreak(Text("!"), Text("~"))), want: "a b~"},
     {name: "broken alternative", doc: Group(Text("a"), Line(), Text("b"), IfBreak(Text("!"), Text("~"))), options: PrintOptions{PrintWidth: 3}, want: "a\nb!"},
