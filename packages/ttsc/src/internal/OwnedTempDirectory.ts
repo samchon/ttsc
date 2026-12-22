@@ -18,12 +18,18 @@ import { createCanonicalTempDirectory } from "./createCanonicalTempDirectory";
  * them. A process without a named table keeps the plain prefix, and nobody
  * collects its directories.
  *
+ * A pid of another process table cannot be asked. A Linux machine has a new
+ * table after every boot, and so has every container, so what a power loss or a
+ * removed container left would stay for good. The owner therefore renews its
+ * directory's modification time once a day ({@link renew}), and a directory of
+ * another table ends after a month without a change.
+ *
  * @evidence contracts/common.md#principled-implementation The owner's identity is part of the one name `mkdtemp` creates, so no moment exists in which the directory is there and its owner is unknown.
  * @evidence contracts/common.md#clear-and-simple-design One namespace writes the name and reads it back; placement stays with its callers and allocation with the canonical creator.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A directory without an owner in its name is never judged by its age or prefix.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A directory without an owner in its name is never judged by its age or prefix, and age never ends an owner that can be asked.
  * @evidence contracts/common.md#meaningful-documentation The prose states why the owner is in the name, its layout and which directories stay out.
  * @evidence contracts/portability.md#os-neutral-implementation The name uses letters, digits and hyphens only, and the identity owns the platform differences.
- * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace groups two operations; each states its own cost.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace groups three operations; each states its own cost.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every caller needs a directory of its own.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The directories of killed processes last until a later run instead of for good.
  */
@@ -45,7 +51,7 @@ export namespace OwnedTempDirectory {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The canonical creator and the identity own the platform interfaces.
    * @evidence contracts/performance.md#efficient-algorithms One allocation, and one collection of each parent in a process's lifetime.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller needs a directory of its own.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the directory; the path of each collected parent stays for the process's lifetime, and a process allocates below few of them.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the directory; its path stays at most a day after its removal, for one shared timer that never keeps the process alive. The path of each collected parent stays for the process's lifetime, and a process allocates below few of them.
    */
   export function create(prefix: string, parent: string): string {
     const { pid, scope, start } = ProcessIdentity.of();
@@ -55,6 +61,10 @@ export namespace OwnedTempDirectory {
         : `${prefix}p${pid}-${digest(scope)}-${start === undefined ? "" : `${start}-`}`,
       parent,
     );
+    if (scope !== undefined) {
+      live.add(directory);
+      renewal ??= setInterval(renew, RENEWAL_MS).unref();
+    }
     const physicalParent = path.dirname(directory);
     if (isMainThread && !collected.has(physicalParent)) {
       collected.add(physicalParent);
@@ -64,7 +74,36 @@ export namespace OwnedTempDirectory {
   }
 
   /**
-   * Remove the directories in `parent` whose owner has provably ended.
+   * Show other process tables that this process still owns its directories, by
+   * renewing their modification times, and forget the ones that are gone. A
+   * timer calls it once a day while any is left.
+   *
+   * @evidence contracts/common.md#principled-implementation The owner alone renews, so a directory unchanged for a month missed thirty renewals.
+   * @evidence contracts/common.md#clear-and-simple-design One pass over the live directories serves every caller of {@link create}.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A directory that cannot be renewed is not created again.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what a renewal shows, to whom and how often.
+   * @evidence contracts/portability.md#os-neutral-implementation Node sets a directory's times alike on every platform and does not follow a link that took its place.
+   * @evidence contracts/performance.md#efficient-algorithms One metadata write a day for each live directory.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A renewal is an effect.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Removed directories leave the set, and the timer stops with the last of them.
+   */
+  export function renew(): void {
+    const now = new Date();
+    for (const directory of live)
+      try {
+        fs.lutimesSync(directory, now, now);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT")
+          live.delete(directory);
+      }
+    if (live.size !== 0) return;
+    clearInterval(renewal);
+    renewal = undefined;
+  }
+
+  /**
+   * Remove the directories in `parent` whose owner has provably ended, and
+   * those of another process table that nobody renewed for a month.
    *
    * One that is younger than ten minutes stays, because a child of the killed
    * process may still finish its work there. So does one that a native build
@@ -73,12 +112,12 @@ export namespace OwnedTempDirectory {
    *
    * @param parent A physical directory.
    * @param limit The most directories one call removes.
-   * @evidence contracts/common.md#principled-implementation Only the certain absence of a process of this process table selects a directory; an owner that is live, unknown or in another table keeps it.
+   * @evidence contracts/common.md#principled-implementation Within this process table only the certain absence of the owner selects a directory. For another table a month without the owner's daily renewal does, the limit all records of such owners have (`ProcessIdentity.outlived`).
    * @evidence contracts/common.md#clear-and-simple-design One pass checks the name, the owner, the directory and its protection, cheapest first.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Age only delays a removal and never decides one.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts For an owner that can be asked, age only delays a removal and never decides one.
    * @evidence contracts/common.md#meaningful-documentation The prose states what stays and why.
    * @evidence contracts/portability.md#os-neutral-implementation A link, a junction and, where accounts have ids, a directory of another account are never entered.
-   * @evidence contracts/performance.md#efficient-algorithms One listing, one name match for each entry and one probe for each name with an owner of this table; the removals end at the limit or after a second.
+   * @evidence contracts/performance.md#efficient-algorithms One listing, one name match for each entry, one probe for each name with an owner of this table and one stat for each of another; the removals end at the limit or after a second.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Liveness and the listing are current observations.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The pass keeps no handle and no state.
    */
@@ -96,15 +135,18 @@ export namespace OwnedTempDirectory {
     let removed = 0;
     for (const name of names) {
       const owner = OWNED.exec(name);
-      if (owner === null || owner[2] !== table) continue;
-      const { result } = ProcessIdentity.observe({
-        hostname: os.hostname(),
-        pid: Number(owner[1]),
-        scope,
-        ...(owner[3] === undefined ? {} : { start: owner[3] }),
-      });
-      if (result !== "absent") continue;
+      if (owner === null) continue;
       const directory = path.join(parent, name);
+      const ended =
+        owner[2] === table
+          ? ProcessIdentity.observe({
+              hostname: os.hostname(),
+              pid: Number(owner[1]),
+              scope,
+              ...(owner[3] === undefined ? {} : { start: owner[3] }),
+            }).result === "absent"
+          : ProcessIdentity.outlived(directory);
+      if (!ended) continue;
       try {
         const stats = fs.lstatSync(directory);
         if (
@@ -141,6 +183,15 @@ const TIME_LIMIT_MS = 1000;
 
 /** The physical parents this process has collected. */
 const collected = new Set<string>();
+
+/** How often an owner renews its directories: 30 times within their limit. */
+const RENEWAL_MS = 24 * 60 * 60 * 1000;
+
+/** The directories of this process, until a renewal finds them gone. */
+const live = new Set<string>();
+
+/** The timer behind {@link OwnedTempDirectory.renew}. */
+let renewal: NodeJS.Timeout | undefined;
 
 /** A process table's name, short enough for a path. */
 function digest(scope: string): string {

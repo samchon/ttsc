@@ -15,9 +15,11 @@ import { assert, fs, path } from "../../internal/script-unit";
  * 1. Allocate directories and read this process's id from their names.
  * 2. Rename the owner to a pid no process has, beside a live owner, one of another
  *    process table, a recent one, one a native build protects, one without an
- *    owner, one with a foreign prefix and a link, all old but one.
+ *    owner, one with a foreign prefix and a link, all old but one. Date two of
+ *    another process table 29 and 31 days back, and the live one 31.
  * 3. Collect with a limit of one, then without: one abandoned directory goes at a
- *    time, and only the abandoned ones go.
+ *    time, and only the abandoned ones and the older one of the other table go.
+ *    Renew the own directories: no other one changes.
  * 4. Allocate again: a process that already collected does not search again.
  * 5. Allocate in another parent: that one is collected too.
  *
@@ -83,6 +85,20 @@ export function test_ownedtempdirectory_collects_only_what_an_ended_process_left
     dead.replace(/[^-]+$/, "7"),
   ];
   for (const name of abandoned) place(name);
+  // Nobody can ask an owner of another process table, which renews its
+  // directory once a day. An owner of this table lives however old it looks.
+  const month = 30 * 24 * 60 * 60 * 1000;
+  const day = month / 30;
+  const date = (name: string, age: number): string => {
+    const time = new Date(Date.now() - age);
+    fs.utimesSync(path.join(parent, name), time, time);
+    return name;
+  };
+  const silent = kept.remote.replace("ttsc-spawn-", "ttsc-silent-");
+  place(silent);
+  abandoned.push(date(silent, month + day));
+  date(kept.remote, month - day);
+  date(kept.live, month + day);
 
   const expected = [...Object.values(kept), "target"].sort();
   const listing = (): string[] => fs.readdirSync(parent).sort();
@@ -92,6 +108,13 @@ export function test_ownedtempdirectory_collects_only_what_an_ended_process_left
   for (const _ of abandoned) OwnedTempDirectory.collect(parent);
   assert.deepEqual(listing(), expected);
   assert.equal(fs.readFileSync(path.join(target, "stdout"), "utf8"), "target");
+
+  // The owner's renewal, which its timer repeats, reaches its own directories.
+  const changed = (name: string): number =>
+    Date.now() - fs.statSync(path.join(parent, name)).mtimeMs;
+  OwnedTempDirectory.renew();
+  assert.ok(changed(kept.live) < day, "the own directory is renewed");
+  assert.ok(changed(kept.remote) > day, "another one is not");
 
   place(dead);
   fs.rmdirSync(OwnedTempDirectory.create("ttsc-spawn-", parent));

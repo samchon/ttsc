@@ -17,6 +17,10 @@ import (
 // and is the only collector. The prefix must begin with ttsc- and end with a
 // hyphen.
 //
+// The collector of another process table, such as another container, removes the
+// directory a month after its last change. Nobody renews it here, because a
+// host needs it only for one config load or one editor command.
+//
 // @evidence contracts/common.md#principled-implementation The owner is part of the one name MkdirTemp creates, so no moment exists in which the directory is there and its owner is unknown.
 // @evidence contracts/common.md#clear-and-simple-design One allocator serves every native owner, and collection stays with its single JavaScript owner.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A process that cannot name its process table creates a plain directory, which nobody collects, instead of guessing an owner.
