@@ -51,6 +51,26 @@ func TestFormatClauseJoinJoinsEveryBodyThatFits(t *testing.T) {
       want:    "outer: for (const item of items) {\n  visit(item);\n}\n",
     },
     {name: "template over two lines", options: wide, src: "outer:\n  run(`a\nb`);\n", want: "outer: run(`a\nb`);\n"},
+    {
+      name:    "else above an open if",
+      options: wide,
+      src:     "if (a) b();\nelse\n  if (c) {\n    d();\n  }\n",
+      want:    "if (a) b();\nelse if (c) {\n  d();\n}\n",
+    },
+    {
+      name:    "label under tabs",
+      options: `{"printWidth":80,"tabWidth":4,"useTabs":true}`,
+      src:     "outer:\n\tfor (const item of items) {\n\t\tvisit(item,\n\t\t  other);\n\t}\n",
+      want:    "outer: for (const item of items) {\n\tvisit(item,\n\t  other);\n}\n",
+    },
+    {
+      name:    "label above a line without room to move",
+      options: wide,
+      src:     "outer:\n    for (const item of items) {\nvisit(item);\n    }\n",
+      want:    "outer: for (const item of items) {\nvisit(item);\n}\n",
+    },
+    {name: "header over lines", options: wide, src: "if (\n  a\n)\n  b();\n"},
+    {name: "body over lines", options: wide, src: "if (a)\n  run(\n    b,\n  );\n"},
 
     {name: "else at the width", options: `{"printWidth":22,"tabWidth":2}`, src: atLimit, want: "if (ready) run();\nelse stopEverything();\n"},
     {name: "else past the width", options: `{"printWidth":21,"tabWidth":2}`, src: atLimit},

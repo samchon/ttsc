@@ -143,15 +143,11 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
   }
   b.WriteString(indent)
   b.WriteByte(')')
-  newText := b.String()
-  if newText == region {
-    return
-  }
   ctx.ReportRangeFix(
     openPos,
     closePos+1,
     "Constructor with parameter properties should list one parameter per line.",
-    TextEdit{Pos: openPos, End: closePos + 1, Text: newText},
+    TextEdit{Pos: openPos, End: closePos + 1, Text: b.String()},
   )
 }
 

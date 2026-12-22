@@ -25,6 +25,36 @@ func TestFormatStatementSplitGivesEachStatementALine(t *testing.T) {
       src:  "function f() {\n  const a = 1; const b = 2;\n}\n",
       want: "function f() {\n  const a = 1;\n  const b = 2;\n}\n",
     },
+    {
+      name: "in a namespace under tabs", options: `{"useTabs":true}`,
+      src:  "namespace N {\n\ta(); b();\n}\n",
+      want: "namespace N {\n\ta();\n\tb();\n}\n",
+    },
+    {
+      name: "beside the brace of a function",
+      src:  "function f() { a(); b(); }\n",
+      want: "function f() {\n  a();\n  b(); }\n",
+    },
+    {
+      name: "beside the label of a case",
+      src:  "switch (x) {\n  case 1: f(); break;\n  default: g();\n}\n",
+      want: "switch (x) {\n  case 1:\n    f();\n    break;\n  default:\n    g();\n}\n",
+    },
+    {
+      name: "in a broken callback",
+      src:  "run(() => {\n  a(); b();\n});\n",
+      want: "run(() => {\n  a();\n  b();\n});\n",
+    },
+    {name: "in a callback on one line", src: "run(() => { a(); b(); });\n"},
+    {name: "behind a comment marker in a string", src: "a(\"//\"); b();\n", want: "a(\"//\");\nb();\n"},
+    // A callback splits as a whole or not at all; a function splits what it can.
+    {name: "comment in a callback", src: "run(() => {\n  a(); b(); /* keep */ c();\n});\n"},
+    {
+      name: "comment in a function",
+      src:  "function f() {\n  a(); b(); /* keep */ c();\n}\n",
+      want: "function f() {\n  a();\n  b(); /* keep */ c();\n}\n",
+    },
+    {name: "block of a default", src: "switch (x) {\n  default: {\n    f();\n  }\n}\n"},
     {name: "one per line", src: "const a = 1;\nconst b = 2;\nconst c = 3;\n"},
     {name: "empty statements", src: "const a = 1;;;\n"},
     {name: "comment between", src: "const a = 1; /*c*/ const b = 2;\n"},
