@@ -406,25 +406,23 @@ const FACTORY_KEY = Symbol.for(FACTORY_NAME);
 const MODULE_NAME = `ttsc.CommonJsRuntimeSource.module:${__filename}`;
 const MODULE_KEY = Symbol.for(MODULE_NAME);
 const MODULE_URL = `ttsc:owned-module:${encodeURIComponent(__filename)}`;
-// The owned callable retains Node's constructor and static API semantics.
-// Configurable property descriptors are copied, so reflective reads of
-// createRequire see the owned function rather than escaping its policy.
+// The owned callable retains Node's constructor and static API semantics. Its
+// properties are copied by descriptor, so reflective reads of createRequire see
+// the owned function rather than escaping its policy. Its prototype is Node's
+// own object, or `module instanceof Module` would fail and a patch of a method
+// there would reach no module (samchon/ttsc#2738).
 const moduleFacade = function (this: unknown, ...args: unknown[]): unknown {
   return new.target === undefined
     ? Reflect.apply(NativeModule, this, args)
-    : Reflect.construct(
-        NativeModule,
-        args,
-        Object.is(new.target, moduleFacade) ? NativeModule : new.target,
-      );
+    : Reflect.construct(NativeModule, args, new.target);
 } as unknown as typeof NativeModule;
 Object.setPrototypeOf(moduleFacade, Object.getPrototypeOf(NativeModule));
-for (const key of Reflect.ownKeys(NativeModule)) {
-  const descriptor = Object.getOwnPropertyDescriptor(NativeModule, key)!;
-  const existing = Object.getOwnPropertyDescriptor(moduleFacade, key);
-  if (existing?.configurable === false) continue;
-  Object.defineProperty(moduleFacade, key, descriptor);
-}
+for (const key of Reflect.ownKeys(NativeModule))
+  Object.defineProperty(
+    moduleFacade,
+    key,
+    Object.getOwnPropertyDescriptor(NativeModule, key)!,
+  );
 Object.defineProperty(moduleFacade, "createRequire", {
   ...Object.getOwnPropertyDescriptor(NativeModule, "createRequire"),
   value: (anchor: string | URL): NodeJS.Require => {
@@ -537,7 +535,7 @@ function shiftMapLine(value: unknown, line: number, amount: number): boolean {
     if (
       !shiftMapLine(
         section.map,
-        start < line ? line - start : -1,
+        line - start,
         start < line ? amount : 0,
       )
     )

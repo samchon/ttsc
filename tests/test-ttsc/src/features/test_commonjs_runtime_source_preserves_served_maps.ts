@@ -26,7 +26,7 @@ import { CommonJsRuntimeSource } from "../../../../packages/ttsc/src/launcher/in
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual inlineServedSourceMap and CommonJsRuntimeSource.prepare chain, decodes its emitted maps and executes valid code carrying malformed optional metadata.
  * @evidence contracts/testing.md#independent-expectations Literal original line two and adjacent columns zero and one, authored sourcesContent and independent source-file URLs establish location expectations rather than reading expected positions from a second implementation call.
- * @evidence contracts/testing.md#distinguishing-cases Base64, charset and percent-encoded maps, hashbang lines, indexed section offsets and six malformed or unavailable map shapes distinguish accurate metadata adaptation from rejecting valid JavaScript.
+ * @evidence contracts/testing.md#distinguishing-cases Base64, charset and percent-encoded maps, hashbang lines, indexed section offsets and seven malformed or unavailable map shapes distinguish accurate metadata adaptation from rejecting valid JavaScript.
  * @evidence contracts/testing.md#execution-ownership Executes source-map production and adaptation with Node SourceMap and VM in one source-unit process; compiler emission, Node CLI bootstrap and product hosts are not invoked.
  */
 export function test_commonjs_runtime_source_preserves_served_maps(): void {
@@ -153,17 +153,23 @@ export function test_commonjs_runtime_source_preserves_served_maps(): void {
   assert.equal(indexedEntry.originalLine, 2);
 
   const native = createRequire(import.meta.url);
-  for (const map of [
-    "!!!",
-    encode(null),
-    encode([]),
-    encode({ version: 3, sections: [] }),
-    encode({ version: 3, mappings: "!" }),
-    encode({
-      version: 3,
-      sections: [{ offset: { line: 0, column: 0 }, url: "missing.map" }],
-    }),
-  ]) {
+  // A map that cannot be shifted gives way to one of the served text itself.
+  const own = [pathToFileURL(filename).href];
+  for (const [map, sources] of [
+    ["!!!", own],
+    [encode(null), own],
+    [encode([]), own],
+    [encode({ version: 3, sections: [] }), undefined],
+    [encode({ version: 3, mappings: "!" }), own],
+    [encode({ version: 3, mappings: "DAAA" }), own],
+    [
+      encode({
+        version: 3,
+        sections: [{ offset: { line: 0, column: 0 }, url: "missing.map" }],
+      }),
+      own,
+    ],
+  ] as const) {
     const source =
       "module.exports=42;\n//# sourceMappingURL=data:application/json;base64," +
       map;
@@ -171,6 +177,7 @@ export function test_commonjs_runtime_source_preserves_served_maps(): void {
       inlineServedSourceMap(source, emitted, filename),
       filename,
     );
+    assert.deepEqual(payload(prepared).sources, sources);
     const body = vm.runInThisContext(
       `(function(exports,require,module,__filename,__dirname){${prepared}\n})`,
       { filename },

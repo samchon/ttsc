@@ -100,6 +100,8 @@ export function test_commonjs_runtime_source_preserves_bindings_and_locations():
     ['"use strict"\nvar other;', false],
     ['"use strict"\n+"";', true],
     ['"use strict"\nin {};', true],
+    ['"use strict"\ninstanceof Object;', true],
+    ['"custom"\ntypeof "use strict";', true],
   ] as const)
     assert.equal(evaluate(prologue + receiver), sloppy, prologue);
   assert.equal(evaluate("module.exports=7;return;"), 7);
@@ -109,6 +111,12 @@ export function test_commonjs_runtime_source_preserves_bindings_and_locations():
     "function// own\nrequire(){return 73;}",
   ])
     assert.equal(evaluate(`${declaration}module.exports=require();`), 73);
+  assert.equal(
+    evaluate(
+      "function* require(){yield 73;}module.exports=require().next().value;",
+    ),
+    73,
+  );
   // The operator behind the string asks for a parse. Text the parser refuses is
   // Node's to run or to report.
   const unknown = '"text" + require.resolve(;';
@@ -140,6 +148,8 @@ export function test_commonjs_runtime_source_preserves_bindings_and_locations():
     [true, "require(name)"],
     [true, 'require("a" + "b")'],
     [true, 'require("module")'],
+    [true, "require('module')"],
+    [true, 'require("node:module")'],
     [true, "require('node:module')"],
     [true, 'require("mod\\u0075le")'],
     [true, '"resolve" in require'],
@@ -150,6 +160,9 @@ export function test_commonjs_runtime_source_preserves_bindings_and_locations():
     [true, "(function (e, r) {}).apply(this, arguments)"],
     [true, "arguments[index]"],
     [true, '"use strict"\n+arguments[1]'],
+    [true, '"use strict"\nin f(arguments)'],
+    [true, '"use strict"\ninstanceof f(arguments)'],
+    [false, '"use strict"\ninform(arguments)'],
     [false, "arguments.length; arguments[2]; arguments[ 10 ]"],
     [false, '/* own */\n"use strict";\nf(arguments)'],
     [false, "#!/usr/bin/env node\n'use strict'\nf(arguments)"],
@@ -183,6 +196,17 @@ export function test_commonjs_runtime_source_preserves_bindings_and_locations():
     ).split(marker).length,
     2,
   );
+  // A map comment before more code is no map of the module, also to the parse
+  // that the comment inside the declaration asks for.
+  for (const lead of ["", "function/* own */named(){}\n"])
+    assert.equal(
+      CommonJsRuntimeSource.prepare(
+        `${lead}${source}\nmodule.exports=2;`,
+        filename,
+      ).split(marker).length,
+      3,
+      lead,
+    );
   // The same text inside a literal or a block comment is no map.
   const data = marker + "e30=";
   for (const [text, value] of [

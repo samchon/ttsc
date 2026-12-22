@@ -19,7 +19,7 @@ import { CommonJsRuntimeSource } from "../../../../packages/ttsc/src/launcher/in
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual CommonJsRuntimeSource.prepare and executes its output with vm.compileFunction; distinguishes hoisted filename binding failure and loss of the configured resolver after helper cache removal.
  * @evidence contracts/testing.md#independent-expectations Native vm.compileFunction execution supplies the binding oracle; the resolver alias has a literal caller-owned destination independent of bootstrap construction.
- * @evidence contracts/testing.md#distinguishing-cases Sweeps require, module, exports, __filename, __dirname and globalThis declarations, strict filename shadowing and a nested non-hoisted filename; checks configured resolution before and after helper cache removal. The owned module API retains shared identity, reflected createRequire, cache identity, string and file-URL anchors, options.paths identity and native missing-module/invalid-anchor errors without changing Node's original export.
+ * @evidence contracts/testing.md#distinguishing-cases Sweeps require, module, exports, __filename, __dirname and globalThis declarations, strict filename shadowing and a nested non-hoisted filename; checks configured resolution before and after helper cache removal. The owned module API retains Node's prototype for existing, constructed and derived modules, shared identity, reflected createRequire, cache identity, string and file-URL anchors, options.paths identity and native missing-module/invalid-anchor errors without changing Node's original export.
  * @evidence contracts/testing.md#execution-ownership The matching named source-unit entry imports the authored namespace directly; no compiler, consumer installation or product host is started. It restores the exact helper cache entry and default policy in finally.
  */
 export function test_commonjs_runtime_source_preserves_owned_require_bindings(): void {
@@ -106,6 +106,18 @@ export function test_commonjs_runtime_source_preserves_owned_require_bindings():
     assert.equal(
       Object.getOwnPropertyDescriptor(api, "createRequire")!.value,
       api.createRequire,
+    );
+    // A real module is an instance of it, and a patched method reaches them all.
+    assert.equal(api.prototype, NativeModule.prototype);
+    assert.equal(helperModule instanceof api, true);
+    const made = new api("made");
+    assert.equal(made.id, "made");
+    assert.equal(Object.getPrototypeOf(made), NativeModule.prototype);
+    class Extended extends api {}
+    assert.equal(new Extended("extended") instanceof Extended, true);
+    assert.deepEqual(
+      owned.resolve.paths("anything"),
+      createRequire(filename).resolve.paths("anything"),
     );
     const options = { paths: [path.dirname(filename)] };
     for (const anchor of [filename, pathToFileURL(filename)]) {
