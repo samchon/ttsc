@@ -33,8 +33,8 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  * `types.d.ts`, all read `global.d.ts`, and nothing reads `loose.d.ts`.
  *
  * 1. Host with one signal per module: edit each input, and assert which signals
- *    move, that no delivery moves one, and that none moves inside a build
- *    unless the change arrived during it.
+ *    move, that no delivery moves one or looks at one twice, and that none
+ *    moves inside a build unless the change arrived during it.
  * 2. Host that asks before it serves a cached module: assert that one signal
  *    starts its build and that only the reached module is refused.
  * 3. Two worker processes with the same modules: assert that the delivery of one
@@ -188,9 +188,17 @@ function openHost(project: Project, host: Host) {
   let generation = project.compile();
   const deliver = (name: Module, failed = false): string | undefined => {
     const handed: string[] = [];
+    const looked: string[] = [];
+    const existing = new Set(
+      [...project.watched.values()].filter((file) => fs.existsSync(file)),
+    );
     const state = registerProjectRecord({
       addWatchFile: () => assert.fail("a module host takes no record"),
       bridge: { instance: bridge, startedAt },
+      look: (file) => {
+        looked.push(file);
+        return fs.lstatSync(file, { throwIfNoEntry: false });
+      },
       module: {
         file: project.source(name),
         ...(host.modules === true
@@ -211,6 +219,8 @@ function openHost(project: Project, host: Host) {
         ? [project.watched.get("project"), project.watched.get(name)]
         : [project.watched.get("project")],
     );
+    if (handed.every((file) => existing.has(file)))
+      assert.deepEqual(looked, handed, "one look at each signal it hands over");
     return state;
   };
   return {

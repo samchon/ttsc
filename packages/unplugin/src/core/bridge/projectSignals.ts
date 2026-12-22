@@ -86,6 +86,7 @@ export namespace projectSignals {
    * @param module The module it runs, or an empty text for the project's.
    * @param creating Called just before a creation, and not for a signal that
    *   exists.
+   * @param look Reads the metadata of a signal, or nothing if it is missing.
    * @throws When it cannot be created, or its path holds something else.
    * @evidence contracts/common.md#principled-implementation Exclusive creation leaves an existing signal untouched, so a delivery never makes its own host run again.
    * @evidence contracts/common.md#clear-and-simple-design Look, create, write and date one file.
@@ -101,9 +102,10 @@ export namespace projectSignals {
     module: string,
     privateStorage = false,
     creating?: () => void,
+    look: (file: string) => fs.Stats | undefined = lookAt,
   ): void {
     if (
-      fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() === true &&
+      look(file)?.isFile() === true &&
       (!privateStorage || privateProjectRecordAvailable(file))
     )
       return;
@@ -111,7 +113,7 @@ export namespace projectSignals {
       prepareProjectRecordDirectory(path.dirname(file), privateStorage),
       path.basename(file),
     );
-    const present = fs.lstatSync(target, { throwIfNoEntry: false });
+    const present = look(target);
     if (present?.isFile() === true) return;
     if (present !== undefined)
       throw new Error(`@ttsc/unplugin: unsafe project signal file: ${target}`);
@@ -390,6 +392,10 @@ let started: number | undefined;
 
 /** Keeps the dates of files created twice in one process apart. */
 let created = 0;
+
+function lookAt(file: string): fs.Stats | undefined {
+  return fs.lstatSync(file, { throwIfNoEntry: false });
+}
 
 function stem(record: string): string {
   return record.endsWith(".json") ? record.slice(0, -".json".length) : record;

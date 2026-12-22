@@ -69,6 +69,9 @@ export function registerProjectRecord(props: {
     watchModule?: (file: string) => void;
     watchProject: (file: string) => void;
   };
+
+  /** Reads a signal's metadata; the native file system if omitted. */
+  look?: Parameters<typeof projectSignals.ensure>[4];
 }): string | undefined {
   const { module, registration } = props;
   const { affected, digest, failed, inputs, record } = registration;
@@ -76,7 +79,7 @@ export function registerProjectRecord(props: {
   const files =
     module === undefined
       ? undefined
-      : openSignals(record, module, privateStorage);
+      : openSignals(record, module, privateStorage, props.look);
   const state = props.bridge?.instance.register(
     record,
     inputs(),
@@ -107,6 +110,7 @@ function openSignals(
   record: string,
   module: { file: string; watchModule?: unknown },
   privateStorage: boolean,
+  look: Parameters<typeof projectSignals.ensure>[4],
 ): { module: string; project: string } | undefined {
   const files = {
     module: projectSignals.ofModule(record, module.file),
@@ -124,9 +128,16 @@ function openSignals(
       module.watchModule === undefined
         ? undefined
         : () => void signalProjectRecordFile(record, privateStorage),
+      look,
     );
     if (module.watchModule !== undefined)
-      projectSignals.ensure(files.module, module.file, privateStorage);
+      projectSignals.ensure(
+        files.module,
+        module.file,
+        privateStorage,
+        undefined,
+        look,
+      );
     return files;
   } catch {
     return undefined;
