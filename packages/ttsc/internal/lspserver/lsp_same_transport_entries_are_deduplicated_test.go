@@ -1,7 +1,6 @@
 package lspserver
 
 import (
-  "os/exec"
   "path/filepath"
   "testing"
 )
@@ -17,7 +16,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Two supplied entries with one binary and different names select the first representative, yield one literal input-owner key, aggregate one stored diagnostic and select one failed project-diagnostics query. Completion hints, command discovery, actual child argv and successful native output are not observed.
 // @evidence contracts/testing.md#independent-expectations Literal counts one, the first supplied name and an independently authored owner key establish deduplication. Diagnostic aggregation asserts count only, not every field. The missing shared binary is explicitly checked before failed native starts.
 // @evidence contracts/testing.md#distinguishing-cases Identical binary and effective context mode under different names are exercised across selection, stored input ownership, stored diagnostics and failed-query selection. Distinct binaries/context modes are outside this case.
-// @evidence contracts/testing.md#execution-ownership The discoverable Go unit directly calls transport selection and actual NativePluginSource stores, owner matching, snapshot aggregation and refresh. An owned temporary root supplies native path identity; the refresh reaches failed resident/direct starts under the checked missing-binary premise. It installs no consumer or running host and substitutes no operation.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit; refusingPluginProcesses stands for a system without the plugin programs, so it starts no process.
 func TestLSPSameTransportEntriesAreDeduplicated(t *testing.T) {
   aggregate := NativeLSPPluginEntry{
     Binary:             "shared-sidecar",
@@ -28,9 +27,6 @@ func TestLSPSameTransportEntriesAreDeduplicated(t *testing.T) {
   }
   leaf := aggregate
   leaf.Name = "@ttsc/leaf"
-  if path, err := exec.LookPath(aggregate.Binary); err == nil {
-    t.Fatalf("missing-binary premise is false: %s", path)
-  }
 
   selected := selectPluginTransports(
     []NativeLSPPluginEntry{aggregate, leaf},
@@ -46,6 +42,7 @@ func TestLSPSameTransportEntriesAreDeduplicated(t *testing.T) {
     Files: []string{filepath.Join(root, "spec.md")},
   }
   source := &NativePluginSource{
+    processes: refusingPluginProcesses(),
     plugins: []NativeLSPPluginEntry{aggregate, leaf},
   }
   source.storeProjectInputs(aggregate, 1, snapshot)
