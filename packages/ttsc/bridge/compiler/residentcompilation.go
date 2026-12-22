@@ -114,7 +114,9 @@ type ResidentCompilationResult struct {
 //
 // The incremental state also serves a project that keeps no build information.
 // Only affected files are written then, as with `tsc --watch`: an output that
-// somebody else deleted returns with the next change of its source.
+// somebody else deleted returns with the next change of its source. One that
+// could not be written is written again by the next compile, while tsc
+// --incremental repeats the report and leaves the output as it is.
 //
 // Build information has the content tsc gives it, with three exceptions:
 //

@@ -199,7 +199,9 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //     first. After each, the resident answer and files equal a new process's.
 //  2. Edit and delete the output of a referenced project, which the Program
 //     reads, and edit a config the project extends.
-//  3. Delete an output: it stays away until its source changes.
+//  3. Delete an output: it stays away until its source changes. Refuse the
+//     outputs of a source once (samchon/ttsc#2764): the next compile writes them,
+//     whether nothing, another source, the host or that source changed.
 //  4. Rename a file in letter case alone on a disk that ignores case: the answer
 //     has the new spelling.
 //     Move a parameter that a caller's report points at, and delete the target
@@ -284,13 +286,44 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     }
     project.compile("its source changed", ResidentChange{Complete: true, Paths: []string{project.edit("src/other.ts", 1)}})
   })
+  t.Run("refused output", func(t *testing.T) {
+    for _, options := range []string{`"strict":true`, `"strict":true,"declaration":false`, `"strict":true,"composite":true`} {
+      for _, next := range []struct {
+        name string
+        move func(project *residentProject) []string
+      }{
+        {"nothing", func(*residentProject) []string { return nil }},
+        {"another source", func(p *residentProject) []string { return []string{p.edit("src/value.ts", 1)} }},
+        {"another host", func(p *residentProject) []string {
+          p.host = NewResidentCompilation(p.options)
+          return nil
+        }},
+        // The declaration stays the text that could not be written.
+        {"its source", func(p *residentProject) []string {
+          p.disk.write("/project/src/other.ts", "export const other: number = 1;\n")
+          return []string{"/project/src/other.ts"}
+        }},
+      } {
+        project := open(t, nil, options)
+        project.compile("first", ResidentChange{})
+        project.disk.refused = []string{"/project/dist/other.js", "/project/dist/other.d.ts"}
+        if refused := project.compile("refused", ResidentChange{Complete: true, Paths: []string{project.edit("src/other.ts", 2)}}); !strings.Contains(refused.Output, "TS5033") {
+          t.Fatalf("the write was not refused: %q", refused.Output)
+        }
+        // tsc keeps the report and the old output while it has build information.
+        project.disk.refused, project.forgets = nil, true
+        project.compile(options+", then "+next.name, ResidentChange{Complete: true, Paths: next.move(project)})
+        project.compile(options+", settled after "+next.name, ResidentChange{Complete: true})
+      }
+    }
+  })
   t.Run("letter case", func(t *testing.T) {
     project := open(t, nil, `"strict":true,"incremental":true`)
     project.disk.folds = true
     project.compile("first", ResidentChange{})
     // tsc trusts the spelling its build information holds, although the disk has
     // another. The answer is that of a build without it.
-    project.forgotten = project.buildInformation()
+    project.forgets = true
     text := project.disk.files["/project/src/value.ts"].text
     delete(project.disk.files, "/project/src/value.ts")
     project.disk.write("/project/src/Value.ts", text)
@@ -307,7 +340,7 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     project.compile("first", ResidentChange{})
     // The declaration stays as it was, so tsc repeats the caller's report from
     // its build information, with the parameter's former place.
-    project.forgotten = project.buildInformation()
+    project.forgets = true
     project.disk.write(callee, "// Moved.\n\n"+text)
     project.compile("moved", ResidentChange{Complete: true, Paths: []string{callee}})
   })
@@ -509,8 +542,8 @@ type residentProject struct {
   host    *ResidentCompilation
   // members are the Program's files as the last load named them.
   members []string
-  // forgotten names a file the compared tsc process does not find.
-  forgotten string
+  // forgets compares with a tsc process that finds no build information.
+  forgets bool
 }
 
 func newResidentProject(t *testing.T, args []string) *residentProject {
@@ -575,15 +608,13 @@ func (p *residentProject) tsc(disk *residentDisk, args []string) (int, string) {
 func (p *residentProject) compile(name string, change ResidentChange) ResidentCompilationResult {
   p.t.Helper()
   copied := func() *residentDisk {
-    files := maps.Clone(p.disk.files)
-    delete(files, p.forgotten)
-    return &residentDisk{files: files, clock: p.disk.clock, folds: p.disk.folds}
+    return &residentDisk{files: maps.Clone(p.disk.files), refused: p.disk.refused, clock: p.disk.clock, folds: p.disk.folds}
   }
   _, listing := p.tsc(copied(), append(slices.Clone(p.options.Args), "--listFilesOnly", "--pretty", "false"))
   disk, full := copied(), copied()
   status, output := p.tsc(disk, p.options.Args)
   result := p.host.Compile(change)
-  if result.Status != status || result.Output != output {
+  if p.forgets || result.Status != status || result.Output != output {
     // tsc may have repeated what its build information holds although the edit
     // outdated it. A build that finds none decides.
     maps.DeleteFunc(full.files, func(name string, _ residentFile) bool {
@@ -731,7 +762,9 @@ type residentFile struct {
 type residentDisk struct {
   mutex sync.RWMutex
   files map[string]residentFile
-  clock int64
+  // refused are the places that take no write.
+  refused []string
+  clock   int64
   // folds makes names equal that differ in letter case alone.
   folds bool
 }
@@ -782,6 +815,9 @@ func (d *residentDisk) ReadFile(file tspath.RootedFilePath) (string, bool) {
 }
 
 func (d *residentDisk) WriteFile(file tspath.RootedFilePath, text string) error {
+  if slices.Contains(d.refused, file.AsString()) {
+    return fs.ErrPermission
+  }
   d.write(file.AsString(), text)
   return nil
 }
