@@ -31,6 +31,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    rule's document list nothing; a lost Program and an unknown path do.
  * 7. Edit the workspace manifest between the two plans of one cycle: the watch asks
  *    for another cycle, and for none without the edit (samchon/ttsc#2506).
+ * 8. Certify an edit of a known source: the packages are not walked again. They
+ *    are after a lost Program and an uncertified edit (samchon/ttsc#2716).
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, plan and compiler lane run whole cycles over a real workspace; the compiler, the host and the plugin load are supplied and recorded.
  * @evidence contracts/testing.md#independent-expectations Every start follows from the authored packages and the files each compile reports.
@@ -258,6 +260,18 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
       ]);
       assert.equal(stale, edited === undefined ? 0 : 1, `edit: ${edited}`);
     }
+
+    // 8. A config that leaves or returns unreported tells whether the owners
+    // were decided again.
+    whileCompiling = listed = undefined;
+    const config = at("packages", "engine", "tsconfig.json");
+    const certified = { changed: [entry], complete: true } as const;
+    fs.rmSync(config);
+    assert.deepEqual(await steps(certified), ["host engine"]);
+    assert.deepEqual(await steps({ ...certified, invalidate: true }), listing);
+    fs.writeFileSync(config, "{}");
+    assert.deepEqual(await steps(certified), ["compile"]);
+    assert.deepEqual(await steps(), ["load engine", "host engine"]);
   } finally {
     await session.close();
   }
