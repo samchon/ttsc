@@ -22,7 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Report builds without a diagnostic under options and sources that import
  *    silently, and under the nearest ones that do not: only the former ask. A
- *    member at another entry of the package answers nothing (samchon/ttsc#2517).
+ *    member at another entry of the package answers nothing (samchon/ttsc#2517),
+ *    and a comment can suppress the report (samchon/ttsc#2541).
  * 2. Report an edit that adds no import: nothing is asked again. One that adds a
  *    silent import asks once.
  * 3. Install the declarations: their event starts one build.
@@ -31,7 +32,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology reads real sources and configs, and an authored event reaches it through a watcher it holds.
  * @evidence contracts/testing.md#independent-expectations TypeScript's documented options fix which imports are reported.
- * @evidence contracts/testing.md#distinguishing-cases Each silent case differs from a reported or answered one in one option, extension, import form or member.
+ * @evidence contracts/testing.md#distinguishing-cases Each silent case differs from a reported or answered one in one option, extension, comment, import form or member.
  * @evidence contracts/testing.md#execution-ownership In-process topologies over test-owned directories with recorded subscriptions; the compiler's answer is authored and no process starts.
  */
 export async function test_watch_topology_asks_for_imports_no_diagnostic_names(): Promise<void> {
@@ -152,6 +153,15 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
     passthrough?: string[],
   ][] = [
     ["reported by default", false, {}, "main.ts", binding],
+    ...["ignore", "expect-error", "nocheck"].map(
+      (comment): (typeof rows)[number] => [
+        `suppressed by @ts-${comment}`,
+        true,
+        {},
+        "main.ts",
+        `// @ts-${comment}\n${binding}`,
+      ],
+    ),
     ["not strict", true, { strict: false }, "main.ts", binding],
     ["implicit any", true, { noImplicitAny: false }, "main.ts", binding],
     [

@@ -9,8 +9,9 @@ import { readJsonFile } from "../../../compiler/internal/project/readJsonFile";
  *
  * An import that resolves to JavaScript without declarations is an error only
  * under `noImplicitAny`, and never for `import "name"`. A source the compiler
- * does not check reports none of its imports. Declarations installed for one
- * later move the Program, so the watch has to ask where they would appear
+ * does not check reports none of its imports, and a comment can suppress what
+ * another one reports (samchon/ttsc#2541). Declarations installed for one later
+ * move the Program, so the watch has to ask where they would appear
  * (samchon/ttsc#2449).
  *
  * The scan only decides whether to ask. It names an import unless a member of
@@ -65,7 +66,7 @@ export class SilentImportScan {
         source = { fingerprint, ...scan(file) };
       if (source.fingerprint !== undefined) sources.set(key, source);
       for (const specifier of source.effects) imports.add(specifier);
-      if (!unchecked(file)) continue;
+      if (!source.suppressed && !unchecked(file)) continue;
       for (const specifier of source.bindings) imports.add(specifier);
       if (jsx !== undefined && /x$/i.test(file)) imports.add(jsx);
     }
@@ -91,6 +92,8 @@ type Source = {
   /** Those imported for their effects alone, silent in every source. */
   effects: readonly string[];
   fingerprint: string | undefined;
+  /** Whether a comment may hide the report of an import. */
+  suppressed: boolean;
 };
 
 /** What the members of one membership answer. */
@@ -109,13 +112,15 @@ const SOURCE = /\.[cm]?[jt]sx?$/i;
 const IMPORT =
   /\b(import|from|require)\s*(\(?)\s*(?:\/\*[^]*?\*\/\s*)*(["'`])([^"'`\r\n]+)\3/g;
 
+const SUPPRESSION = /@ts-(?:expect-error|ignore|nocheck)\b/;
+
 function scan(file: string): Omit<Source, "fingerprint"> {
   let text: string;
   try {
     text = fs.readFileSync(file, "utf8");
   } catch {
     // It left meanwhile; the event that says so moves the membership.
-    return { bindings: [], effects: [] };
+    return { bindings: [], effects: [], suppressed: false };
   }
   const bindings = new Set<string>();
   const effects = new Set<string>();
@@ -126,7 +131,11 @@ function scan(file: string): Omit<Source, "fingerprint"> {
         : specifier!,
     );
   }
-  return { bindings: [...bindings], effects: [...effects] };
+  return {
+    bindings: [...bindings],
+    effects: [...effects],
+    suppressed: SUPPRESSION.test(text),
+  };
 }
 
 function index(files: ReadonlyMap<string, string>): Answers {
