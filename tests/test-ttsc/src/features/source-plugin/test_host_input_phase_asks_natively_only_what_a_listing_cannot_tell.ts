@@ -169,8 +169,9 @@ function authored(
         assert.ok(name in found, name);
         return state(name, found[name]);
       }) as unknown as typeof fs.lstatSync,
+      // Counted before it fails: the phase takes a failure for no content.
       statSync: ((file: fs.PathLike) =>
-        assert.fail(`followed ${String(file)}`)) as typeof fs.statSync,
+        assert.fail(`followed ${called("stat", file)}`)) as typeof fs.statSync,
       opendirSync: ((file: fs.PathLike) => {
         called("list", file);
         const entries = Object.entries(listed);
