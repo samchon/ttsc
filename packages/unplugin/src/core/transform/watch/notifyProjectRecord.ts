@@ -77,8 +77,8 @@ const HANDED = new WeakMap<
  * (`observeRouting`). Only such a change replaces the watching snapshot and
  * requires another write at each host.
  *
- * A new generation takes over the routing configs of the record it replaces,
- * as far as they still hold (`restoredModules.inherit`). The modules they routed
+ * A new generation takes over the routing configs of the record it replaces, as
+ * far as they still hold (`restoredModules.inherit`). The modules they routed
  * may stay in the host's cache, so the record and the watching snapshot both
  * keep them. A snapshot without them would count as a change of each, and the
  * bridge would run every module again after every compile.
@@ -104,11 +104,11 @@ const HANDED = new WeakMap<
  * loses acceptance and enters persistence again without rereading generation
  * inputs. So does a record that was marked since: its modules were all told to
  * run, and once one is delivered again, the next change has to be told anew
- * (`TtscProjectRecord.told`). Hosts and bridge readers own current byte proof, including concurrent
- * changes and unreadable/torn bytes; availability here cannot exclude removal
- * after the check. A host that keeps no snapshot of the file, Rollup's cache,
- * is handed the digest of the bytes written for the generation to compare
- * against instead (`TtscProjectRegistration.digest`).
+ * (`TtscProjectRecord.told`). Hosts and bridge readers own current byte proof,
+ * including concurrent changes and unreadable/torn bytes; availability here
+ * cannot exclude removal after the check. A host that keeps no snapshot of the
+ * file, Rollup's cache, is handed the digest of the bytes written for the
+ * generation to compare against instead (`TtscProjectRegistration.digest`).
  *
  * A write over another state first moves the signals of the modules the
  * difference reaches (`restoredModules`), since no later proof can find that
@@ -233,7 +233,11 @@ export function notifyProjectRecord(
       const inherited = (next.routed ?? []).filter((file) => !routed.has(file));
       if (inherited.length !== 0) {
         for (const file of inherited)
-          routed.set(file, { evidence: next.inputs[file]!, file, routes: true });
+          routed.set(file, {
+            evidence: next.inputs[file]!,
+            file,
+            routes: true,
+          });
         handed.inputs = watchingSnapshot(cached, evidenced, routed);
       }
       if (project.signalsModules !== true)

@@ -37,9 +37,7 @@ export function differingWatchInputs(
   );
   for (const [file, evidence] of current.states) {
     if (
-      before.has(file)
-        ? !equal(before.get(file), evidence)
-        : !routing.has(file)
+      before.has(file) ? !equal(before.get(file), evidence) : !routing.has(file)
     )
       files.add(path.resolve(file));
     before.delete(file);

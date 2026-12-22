@@ -165,9 +165,9 @@ function strip(file, source) {
  *
  * It returns a function that gives the `require` of one module file. That
  * `require` takes a packed module from the pack and leaves everything else to
- * Node. Each packed module is an ordinary `Module` in `require.cache` under
- * its real filename. A module already loaded from its file is therefore shared,
- * and a later load of the file finds the packed one.
+ * Node. Each packed module is an ordinary `Module` in `require.cache` under its
+ * real filename. A module already loaded from its file is therefore shared, and
+ * a later load of the file finds the packed one.
  *
  * The first line of `lib/pack.txt` tells where the text of each module begins
  * and ends, in bytes behind that line. The file is read once, so the places and
@@ -257,7 +257,8 @@ function load(native, owner) {
     require.resolve = (request, options) =>
       (options === undefined ? locate(directory, request) : undefined) ??
       outside(request).resolve(request, options);
-    require.resolve.paths = (request) => outside(request).resolve.paths(request);
+    require.resolve.paths = (request) =>
+      outside(request).resolve.paths(request);
     require.cache = cache;
     require.extensions = native.extensions;
     require.main = native.main;
