@@ -177,12 +177,13 @@ export function test_capability_resolution_keeps_only_an_answer_its_plugins_prov
   fs.writeFileSync(file("one.config.json"), '{"edited":true}');
   assert.equal(first.current(), true);
   assert.equal(resolve().loads, 0);
-  fs.writeFileSync(file("plugin/main.go"), "package main // edited\n");
+  fs.writeFileSync(file("plugin/main.go"), "package main\n// edited\n");
   assert.equal(first.current(), false);
   assert.deepEqual([resolve().loads, resolve().loads], [1, 0]);
 
   // 3. Each row takes one proof away and gives it back.
   const nothing = () => undefined;
+  const failures: Error[] = [];
   for (const [index, [name, withdraw, restore]] of (
     [
       ["all proofs", nothing, nothing],
@@ -231,20 +232,34 @@ export function test_capability_resolution_keeps_only_an_answer_its_plugins_prov
       fs.writeFileSync(file("one.cjs"), `// one ${index} ${pass}\n`);
       fs.writeFileSync(
         file("plugin/main.go"),
-        `package main // ${index} ${pass}\n`,
+        `package main\n// ${index} ${pass}\n`,
       );
       AuthoredGoTool.settle();
     };
-    renew(1);
-    withdraw();
     const kept = index === 0;
-    const loaded = resolve();
-    assert.equal(loaded.loads, 1, name);
-    assert.equal(loaded.result.plugins.length, 1, name);
-    assert.equal(loaded.current(), kept, name);
-    assert.equal(resolve().loads, kept ? 0 : 1, name);
-    restore();
-    renew(2);
-    assert.deepEqual([resolve().loads, resolve().loads], [1, 0], name);
+    try {
+      try {
+        renew(1);
+        withdraw();
+        const loaded = resolve();
+        assert.deepEqual(
+          {
+            loads: loaded.loads,
+            plugins: loaded.result.plugins.length,
+            current: loaded.current(),
+            again: resolve().loads,
+          },
+          { loads: 1, plugins: 1, current: kept, again: kept ? 0 : 1 },
+        );
+      } finally {
+        restore();
+      }
+      renew(2);
+      assert.deepEqual([resolve().loads, resolve().loads], [1, 0], "restored");
+    } catch (cause) {
+      failures.push(new Error(name, { cause }));
+    }
   }
+  if (failures.length !== 0)
+    throw new AggregateError(failures, "Withdrawn proofs");
 }
