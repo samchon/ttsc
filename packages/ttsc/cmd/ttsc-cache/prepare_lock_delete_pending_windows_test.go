@@ -12,10 +12,11 @@ import (
   "golang.org/x/sys/windows"
 )
 
-// TestPrepareSelectedPackWaitsOutDeletePendingLock verifies that a former
-// preparation lock still being deleted makes preparation wait, not fail.
+// TestPrepareSelectedPackWaitsOutDeletePendingLock verifies that a preparation
+// guard still being deleted, as by `ttsc clean`, makes preparation wait, not
+// fail.
 //
-// Windows refuses an exclusive create over a delete-pending name with the same
+// Windows refuses a create over a delete-pending name with the same
 // access-denied error as a directory that denies the create. Only this one
 // clears by itself.
 //
@@ -34,7 +35,7 @@ func TestPrepareSelectedPackWaitsOutDeletePendingLock(t *testing.T) {
   }
   defer store.close()
   pack := packageartifacts.Pack{Name: "pending", SHA256: "1111111111111111111111111111111111111111111111111111111111111111"}
-  lock := filepath.Join(store.path, "base", "staging", pack.Name+"-"+pack.SHA256+".lock")
+  lock := filepath.Join(store.path, "base", "staging", pack.Name+"-"+pack.SHA256+preparationGuardSuffix)
   if err := os.MkdirAll(filepath.Dir(lock), 0700); err != nil {
     t.Fatal(err)
   }
