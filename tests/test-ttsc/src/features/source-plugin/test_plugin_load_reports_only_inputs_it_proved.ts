@@ -1,0 +1,379 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
+import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
+import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
+import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
+import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
+
+/**
+ * Verifies a plugin load reports a host input with a proof only where nothing
+ * contradicts it, and refuses a descriptor whose claims have the wrong form.
+ *
+ * A later launch reuses the answer of a load while the reported inputs hold. A
+ * proof for a file that moved during the load, or that only the descriptor
+ * claims against the loader's own reading, serves a stale answer for good.
+ *
+ * 1. Refuse each malformed declaration, and a linked package in the check stage.
+ * 2. Declare inputs that agree with the loader's reading, contradict it, lack a
+ *    fingerprint or did not hold still.
+ * 3. Give a plugin a config file, and let discovery read the project manifest.
+ * 4. Edit the config during the load, and make one manifest candidate a link to
+ *    nowhere.
+ * 5. Break Go's settings file, and refuse the handoffs of the load.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The loader runs whole with a real project, record store and binary cache; the case reads only its result, its handoffs and its errors.
+ * @evidence contracts/testing.md#independent-expectations Digests are computed here from authored bytes, and which input keeps a proof is a literal per row.
+ * @evidence contracts/testing.md#distinguishing-cases Each malformed member beside its valid form, an agreeing against a contradicting claim, a file that stood still against one that moved, a named against an unnamed manifest, and a handoff that failed against a build that failed.
+ * @evidence contracts/testing.md#execution-ownership A unit over one private project; Go and the descriptor runtime are answered here, so no process starts.
+ */
+export function test_plugin_load_reports_only_inputs_it_proved(): void {
+  const root = TestProject.physicalPath(
+    TestProject.createProject({
+      "tsconfig.json": '{"files":[]}',
+      "package.json": '{"name":"consumer"}',
+      "config/note.txt": "",
+      "lib/go.mod": "module example.com/lib\n",
+      "lib/lib.go": "package lib\n",
+      "nested/tsconfig.json": '{"files":[]}',
+      "one/go.mod": "module example.com/one\n",
+      "one/main.go": "package main\n",
+      "plugins/one.cjs": "// one\n",
+      "plugins/package.json": "{}",
+      settings: "",
+    }),
+  );
+  const file = (name: string): string => path.join(root, ...name.split("/"));
+  const junction = process.platform === "win32" ? "junction" : "dir";
+  fs.mkdirSync(file("node_modules"));
+  fs.symlinkSync(
+    fs.realpathSync.native(
+      path.join(TestProject.WORKSPACE_ROOT, "node_modules", "typescript"),
+    ),
+    file("node_modules/typescript"),
+    junction,
+  );
+  const descriptor = file("plugins/one.cjs");
+  const extra = file("extra.json");
+  const manifest = file("package.json");
+  const settings = file("settings");
+  const tsconfig = file("tsconfig.json");
+  const digest = (name: string): string =>
+    crypto.createHash("sha256").update(fs.readFileSync(name)).digest("hex");
+  const other = "0".repeat(64);
+
+  let declared: object = {};
+  const evaluator = new AuthoredDescriptorEvaluator(() => ({
+    hostInputHashes: {},
+    name: "one",
+    source: file("one"),
+    stage: "check",
+    ...declared,
+  }));
+  // An evaluation that prints is not recorded, so every load asks again.
+  const evaluate = () => ({ stdout: "evaluated\n" });
+  evaluator.reply = evaluate;
+  const go = new AuthoredGoTool(file("sdk"));
+  go.reply = (query) => {
+    if (query.binary !== go.binary) return evaluator.answer(query);
+    if (query.args[0] !== "build") return undefined;
+    fs.writeFileSync(
+      path.join(query.cwd, query.args[query.args.indexOf("-o") + 1]!),
+      "authored binary",
+    );
+    return {};
+  };
+  AuthoredGoTool.settle();
+  const env = SidecarEnvironment.merge(process.env, {
+    CGO_ENABLED: "0",
+    GOENV: settings,
+    GOFLAGS: undefined,
+    GOTOOLCHAIN: undefined,
+    TTSC_CACHE_DIR: undefined,
+    TTSC_GO_BINARY: go.binary,
+    TTSC_NODE_BINARY: process.execPath,
+    TTSC_TSGO_BINARY: undefined,
+    TTSC_TSGO_SOURCE: undefined,
+  });
+  type Options = Partial<Parameters<typeof loadProjectPlugins>[0]>;
+  const locators = () => [
+    process.env.TTSC_NODE_BINARY,
+    process.env.TTSC_TTSX_BINARY,
+  ];
+  const load = (change: object = {}, options: Options = {}) => {
+    declared = change;
+    const before = locators();
+    try {
+      return go.run(() =>
+        loadProjectPlugins({
+          binary: "",
+          cacheDir: file("cache"),
+          cwd: root,
+          entries: [{ transform: "./plugins/one.cjs" }],
+          env,
+          print: evaluator.print,
+          tsconfig,
+          ...options,
+        }),
+      );
+    } finally {
+      // A load lends its locators to the evaluators, whether or not it throws.
+      assert.deepEqual(locators(), before);
+    }
+  };
+
+  // 1. What a descriptor may not declare.
+  const listed = { hostInputs: [extra] };
+  for (const [change, message] of [
+    [{ hostInputs: "x" }, /"one" has invalid "hostInputs"; expected an array/],
+    [{ hostInputs: ["x"] }, /invalid "hostInputs" entry "x"/],
+    [{ hostInputs: [7] }, /invalid "hostInputs" entry 7/],
+    [{ hostInputHashes: [] }, /invalid "hostInputHashes"; expected an object/],
+    [{ hostInputHashes: 7 }, /invalid "hostInputHashes"; expected an object/],
+    [{ hostInputHashes: { x: null } }, /invalid "hostInputHashes" key "x"/],
+    [
+      { hostInputHashes: { [extra]: null } },
+      /fingerprints ".*extra\.json" without listing it/,
+    ],
+    [
+      { ...listed, hostInputHashes: { [extra]: "A".repeat(64) } },
+      /invalid fingerprint for ".*extra\.json"/,
+    ],
+    [
+      { ...listed, hostInputHashes: { [extra]: 7 } },
+      /invalid fingerprint for ".*extra\.json"/,
+    ],
+    [{ hostInputRealpaths: [] }, /invalid "hostInputRealpaths"; expected an/],
+    [{ hostInputRealpaths: 7 }, /invalid "hostInputRealpaths"; expected an/],
+    [
+      { hostInputRealpaths: { x: null } },
+      /invalid "hostInputRealpaths" key "x"/,
+    ],
+    [
+      { hostInputRealpaths: { [extra]: null } },
+      /identifies ".*extra\.json" without listing it/,
+    ],
+    [
+      { ...listed, hostInputRealpaths: { [extra]: "x" } },
+      /invalid physical identity for ".*extra\.json"/,
+    ],
+    [
+      { ...listed, hostInputRealpaths: { [extra]: 7 } },
+      /invalid physical identity for ".*extra\.json"/,
+    ],
+    [{ source: file("lib") }, /only transform-stage plugins can be linked/],
+  ] as [object, RegExp][])
+    assert.throws(() => load(change), message, JSON.stringify(change));
+
+  // 2. A claim adds a proof only where the loader has none of its own.
+  const plain = load();
+  assert.equal(plain.nativePlugins.length, 1);
+  assert.equal(plain.descriptorReadsDeclared, true);
+  assert.equal(plain.hostInputHashes[descriptor], digest(descriptor));
+  assert.equal(plain.hostInputRealpaths[descriptor], descriptor);
+  assert.equal(plain.hostInputHashes[tsconfig], digest(tsconfig));
+  const proofs = (change: object, input: string) => {
+    const loaded = load({ hostInputs: [input], ...change });
+    assert.ok(loaded.hostInputs.includes(input), "a listed input is named");
+    return [loaded.hostInputHashes[input], loaded.hostInputRealpaths[input]];
+  };
+  const claim = (input: string, hash: string | null, target: string | null) =>
+    proofs(
+      {
+        hostInputHashes: { [input]: hash },
+        hostInputRealpaths: { [input]: target },
+      },
+      input,
+    );
+  assert.deepEqual(claim(extra, other, extra), [other, extra]);
+  assert.deepEqual(claim(extra, null, null), [null, null]);
+  assert.deepEqual(proofs({}, extra), [undefined, undefined]);
+  assert.deepEqual(claim(descriptor, digest(descriptor), descriptor), [
+    digest(descriptor),
+    descriptor,
+  ]);
+  assert.deepEqual(claim(descriptor, other, extra), [undefined, undefined]);
+  assert.deepEqual(proofs({}, descriptor), [undefined, undefined]);
+  evaluator.reply = (evaluation) => {
+    const observation = evaluation.report!.observation as { lines: string[] };
+    observation.lines = observation.lines.map((line) => {
+      const { resolved } = JSON.parse(line);
+      return resolved === descriptor
+        ? `${JSON.stringify({ resolved, unstable: true })}\n`
+        : line;
+    });
+    evaluation.rows = observation.lines.join("");
+    return evaluate();
+  };
+  assert.equal(
+    claim(descriptor, digest(descriptor), descriptor)[0],
+    undefined,
+    "a claim does not revive what moved while it was read",
+  );
+  evaluator.reply = evaluate;
+
+  // 3. The native plugin proves a config file, unless the descriptor read it.
+  const configFile = "./one.config.json";
+  const configured = (
+    change: object,
+    entry: object,
+    pluginConfigDir?: string,
+  ): string[] => {
+    const loaded = load(change, {
+      entries: [{ transform: descriptor, ...entry }],
+      pluginConfigDir,
+    });
+    for (const input of loaded.deferredHostInputs)
+      assert.ok(loaded.hostInputs.includes(input));
+    return loaded.deferredHostInputs;
+  };
+  const config = file("one.config.json");
+  assert.deepEqual(configured({}, {}), []);
+  assert.deepEqual(configured({}, { configFile: " " }), []);
+  assert.deepEqual(configured({}, { configFile }), [config]);
+  assert.deepEqual(configured({}, { configFile: config }), [config]);
+  assert.deepEqual(configured({}, { configFile }, "config"), [
+    file("config/one.config.json"),
+  ]);
+  assert.deepEqual(configured({ hostInputs: [config] }, { configFile }), []);
+
+  // Discovery reads known members of the manifest; another reader reads all.
+  const discovered = (change: object, entry: object = {}) => {
+    fs.writeFileSync(
+      file("discovery.json"),
+      JSON.stringify({
+        compilerOptions: {
+          plugins: [{ transform: "./plugins/one.cjs", ...entry }],
+        },
+        files: [],
+      }),
+    );
+    const loaded = load(change, {
+      entries: undefined,
+      tsconfig: file("discovery.json"),
+    });
+    assert.equal(loaded.nativePlugins.length, 1);
+    return loaded;
+  };
+  const projected = (...args: Parameters<typeof discovered>) =>
+    Object.keys(discovered(...args).discoveryManifestProjections);
+  assert.deepEqual(projected({}), [manifest]);
+  assert.deepEqual(projected({}, { configFile: "./package.json" }), []);
+  assert.deepEqual(
+    projected({
+      hostInputs: [manifest],
+      hostInputHashes: { [manifest]: digest(manifest) },
+    }),
+    [],
+  );
+  const undeclared = discovered({ hostInputHashes: undefined });
+  assert.equal(undeclared.descriptorReadsDeclared, false);
+  assert.deepEqual(Object.keys(undeclared.discoveryManifestProjections), []);
+  assert.equal(undeclared.hostInputHashes[manifest], digest(manifest));
+
+  // A disabled entry is no plugin.
+  const evaluations = evaluator.evaluations.length;
+  const disabled = load(
+    {},
+    { entries: [{ transform: "./plugins/one.cjs", enabled: false }] },
+  );
+  assert.equal(disabled.nativePlugins.length, 0);
+  assert.equal(evaluator.evaluations.length, evaluations);
+
+  // 4. A file that moved is named without a proof of either state.
+  evaluator.reply = () => {
+    fs.appendFileSync(tsconfig, "\n");
+    return evaluate();
+  };
+  const moved = load();
+  evaluator.reply = evaluate;
+  assert.ok(moved.hostInputs.includes(tsconfig));
+  assert.equal(moved.hostInputHashes[tsconfig], undefined);
+  assert.equal(moved.hostInputRealpaths[tsconfig], tsconfig);
+
+  // Nothing shows when the target of a broken link appears and leaves again.
+  const nearer = file("nested/package.json");
+  const nested = {
+    entries: undefined,
+    tsconfig: file("nested/tsconfig.json"),
+  };
+  const absent = load({}, nested);
+  assert.equal(absent.hostInputHashes[nearer], null);
+  assert.equal(absent.hostInputHashes[manifest], digest(manifest));
+  fs.symlinkSync(file("nowhere"), nearer, junction);
+  const broken = load({}, nested);
+  assert.deepEqual(
+    [nearer, manifest, nested.tsconfig].filter(
+      (input) => !broken.hostInputs.includes(input),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    [
+      broken.hostInputHashes,
+      broken.hostInputRealpaths,
+      broken.discoveryManifestProjections,
+    ].map((proof) => Object.keys(proof).length),
+    [0, 0, 0],
+  );
+
+  // 5. A load that Go's settings broke names them, so their repair is heard.
+  type Handoff = Parameters<NonNullable<Options["onWatchInputs"]>>;
+  const watching = (publish: (handoff: Handoff, count: number) => void) => {
+    const handoffs: Handoff[] = [];
+    let error: unknown;
+    try {
+      load(
+        {},
+        {
+          onWatchInputs: (...handoff: Handoff) => {
+            publish(handoff, handoffs.push(handoff));
+          },
+        },
+      );
+    } catch (failure) {
+      error = failure;
+    }
+    return { error, handoffs };
+  };
+  const refuse = (): never => {
+    throw new Error("no watch");
+  };
+  const lost = watching((_, count) => {
+    if (count === 2) refuse();
+  });
+  assert.equal((lost.error as Error).message, "no watch");
+  assert.equal(lost.handoffs.length, 2, "a failed owner is not asked again");
+
+  fs.writeFileSync(settings, "GOTOOLCHAIN=invalid-toolchain\n");
+  AuthoredGoTool.settle();
+  const failed = watching(() => undefined);
+  assert.match((failed.error as Error).message, /invalid GOTOOLCHAIN/);
+  const recovery = failed.handoffs.at(-1)!;
+  assert.deepEqual(recovery[0], failed.handoffs.at(-2)![0]);
+  assert.ok(
+    Object.values(recovery[2] ?? {}).some(({ entries }) =>
+      entries.some(
+        ([key]) => PluginBuildEnvironmentWitness.pathOf(key)?.file === settings,
+      ),
+    ),
+    "the settings file is watched",
+  );
+  const silent = watching(([, , workspace]) => {
+    if (workspace !== undefined) refuse();
+  });
+  assert.ok(silent.error instanceof AggregateError);
+  assert.match(silent.error.message, /invalid GOTOOLCHAIN/);
+  assert.match(
+    silent.error.message,
+    /could not publish Go workspace recovery inputs: no watch/,
+  );
+  assert.equal(silent.error.errors.length, 2);
+  fs.writeFileSync(settings, "");
+  AuthoredGoTool.settle();
+  assert.equal(watching(() => undefined).error, undefined);
+}
