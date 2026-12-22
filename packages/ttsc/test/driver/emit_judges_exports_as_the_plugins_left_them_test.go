@@ -67,7 +67,7 @@ func TestDriverEmitJudgesExportsAsThePluginsLeftThem(t *testing.T) {
     }
   }
   var export exportEditPlugin = func(file *shimast.SourceFile) {
-    if filepath.Base(file.FileName()) != "index.ts" {
+    if filepath.Base(string(file.FileName())) != "index.ts" {
       return
     }
     file.Statements.Nodes = slices.DeleteFunc(slices.Clone(file.Statements.Nodes), func(statement *shimast.Node) bool {
@@ -78,7 +78,7 @@ func TestDriverEmitJudgesExportsAsThePluginsLeftThem(t *testing.T) {
     name := factory.NewIdentifier("Added")
     specifier := factory.NewExportSpecifier(false, nil, name)
     clause := factory.NewNamedExports(factory.NewNodeList([]*shimast.Node{specifier}))
-    declaration := factory.NewExportDeclaration(nil, true,clause, nil, nil)
+    declaration := factory.NewExportDeclaration(nil, true, clause, nil, nil)
     name.Parent, specifier.Parent, clause.Parent, declaration.Parent = specifier, clause, declaration, file.AsNode()
     file.Statements.Nodes = append(file.Statements.Nodes, declaration)
   }
@@ -98,7 +98,7 @@ func TestDriverEmitJudgesExportsAsThePluginsLeftThem(t *testing.T) {
     {"mutation first", []any{rewrite, export}},
     {"mutation last", []any{export, rewrite}},
   } {
-    prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{LinkedPlugins:linkedPlugins(test.plugins...)})
+    prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{LinkedPlugins: linkedPlugins(test.plugins...)})
     if err != nil || len(diags) != 0 {
       t.Fatalf("%s: load: %v %#v", test.name, err, diags)
     }
