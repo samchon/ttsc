@@ -16,6 +16,7 @@ export { resolveTsgo } from "../../../compiler/internal/resolveTsgo";
 export { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 export { spawnNative } from "../../../compiler/internal/spawnNative";
 export { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
+export { resolvePhysicalPath } from "../../../internal/pathIdentity/resolvePhysicalPath";
 export { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
 export { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 export { SourceBuildCacheLayout } from "../../../plugin/internal/source/SourceBuildCacheLayout";

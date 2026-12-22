@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeEmitBundle } from "../../../compiler/internal/build/RuntimeEmitBundle";
+import { resolvePhysicalPath } from "../../../internal/pathIdentity/resolvePhysicalPath";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { isPathWithin } from "../../../plugin/internal/source/isPathWithin";
 import { DependencyBuildGeneration } from "./DependencyBuildGeneration";
@@ -126,7 +127,7 @@ export function readDependencyCache(
     // Resolve source-root context through the shared native identity owner.
     // Exact source ownership comes from captured emittedSources, not this
     // root's spelling or a reconstruction of the output layout.
-    rootDir: DependencyBuildGeneration.resolvePhysicalPath(meta.rootDir),
+    rootDir: resolvePhysicalPath(meta.rootDir),
   };
 }
 

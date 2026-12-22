@@ -1919,6 +1919,7 @@ function buildRoot(
     RuntimeEmitProvenance,
     buildSingleRootProject,
     projectModuleOptions,
+    resolvePhysicalPath,
   } = runtimeBuildPath();
   // Read through the descriptor-input recorder, so a plugin descriptor that
   // reaches this root reports the config chain it was compiled under.
@@ -1979,9 +1980,7 @@ function buildRoot(
       )
     )
       throw new Error(`ttsx: unsafe system dependency output: ${emitDir}`);
-    const rootDir = DependencyBuildGeneration.resolvePhysicalPath(
-      built.rootDir,
-    );
+    const rootDir = resolvePhysicalPath(built.rootDir);
     const moduleOptions = projectModuleOptions(built.project.compilerOptions);
     const outputs = EmitOwnershipIndex.listOutputs(
       emitDir,
@@ -2785,10 +2784,9 @@ function readFileOrNull(file: string | null): string | null {
 function resolveDependencySourceRoot(
   project: ReturnType<typeof readProjectConfig>,
 ): string {
-  const { DependencyBuildGeneration, privateRuntimeRootDir } =
-    runtimeBuildPath();
+  const { privateRuntimeRootDir, resolvePhysicalPath } = runtimeBuildPath();
   const rootDir = project.compilerOptions.rootDir;
-  return DependencyBuildGeneration.resolvePhysicalPath(
+  return resolvePhysicalPath(
     privateRuntimeRootDir(
       project.root,
       rootDir,
