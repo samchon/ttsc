@@ -137,6 +137,9 @@ export const unicode = 플러그인.네임.만들기("unicode");
         if err != nil || len(diagnostics) != 0 {
           t.Errorf("%s/%s emit: diagnostics=%#v err=%v", mode, target, diagnostics, err)
         }
+        if target == "marker.ts" && len(emitted) != 2 {
+          t.Errorf("one target wrote %v, want its script and map", sortedKeys(emitted))
+        }
       }
     }
     for source, lines := range expected {
@@ -151,7 +154,7 @@ export const unicode = 플러그인.네임.만들기("unicode");
         if !strings.HasPrefix(js, "\"use strict\";\n"+driver.RewriteSentinel+"\n") {
           t.Error("registered output omitted the actual header marker")
         } else {
-          repeated, err := driverApplyRewrites(filepath.Join(root, "bin", source+".js"), js, rewrites, map[string]int{})
+          repeated, err := driverApplyRewrites(filepath.Join(root, "bin", source+".js"), js, string(program.SourceFile(filepath.Join(root, source+".ts")).FileName()), rewrites, map[string]int{})
           if err != nil || repeated != js {
             t.Errorf("genuine already-rewritten output changed: err=%v\n%s", err, repeated)
           }
