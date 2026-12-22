@@ -36,7 +36,7 @@ const { createResolutionInputRecorder } = createRequire(import.meta.url)(
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the shared production recorder around actual createRequire.resolve, then checks its final input/proof envelope and the records it hands to a caller. The nearer scoped creation is inside an existing scope directory, the missing witness that post-resolution root metadata cannot recover.
  * @evidence contracts/testing.md#independent-expectations Node supplies selected paths; SHA-256 over literal authored bytes and native realpath supply stable proof expectations, and the literal input sets follow Node's documented resolution order over the authored layout. Changed inputs must remain listed without either reusable proof, never acquire the later bytes as an earlier observation.
- * @evidence contracts/testing.md#distinguishing-cases Covers stable/moved scoped and unscoped mappings, direct scoped resolution, subpaths, conditional unrelated targets, file-URL importers, a TypeScript source appearing beside a JavaScript target, local byte mutation, equal-byte replacement, linked target replacement, caught missing resolution, a declared export target that appears, and repeated first-witness authority. Exact input sets show that unused exports, farther roots and an importer manifest that does not name the package are no inputs.
+ * @evidence contracts/testing.md#distinguishing-cases Covers stable/moved scoped and unscoped mappings, direct scoped resolution, subpaths, conditional unrelated targets, file-URL importers, a TypeScript source appearing beside a JavaScript target, local byte mutation, equal-byte replacement, linked target replacement, caught missing resolution, a declared export target that appears, names encoded as a URL in a specifier, a map and a subpath, and repeated first-witness authority. Exact input sets show that unused exports, farther roots and an importer manifest that does not name the package are no inputs.
  * @evidence contracts/testing.md#execution-ownership One discoverable source unit exercises recorder and Node resolution over owned files in process. It installs no consumer or hook, builds no native artifact, and does not claim descriptor or embedded-host acceptance. Cases aggregate failures and cleanup owns only the fresh root.
  */
 export function test_resolution_input_recorder_preserves_mapped_resolution_witnesses(): void {
@@ -264,6 +264,66 @@ export function test_resolution_input_recorder_preserves_mapped_resolution_witne
       write(target, "module.exports=1;");
       assert.equal(resolve(), target);
       refused(recorder.finish(), target);
+    });
+    check("a file named as a URL", (directory) => {
+      const parent = path.join(directory, "entry.cjs");
+      const pkg = path.join(directory, "node_modules", "pkg");
+      const bare = path.join(directory, "node_modules", "bare");
+      write(parent, "// importer");
+      write(
+        path.join(directory, "package.json"),
+        '{"imports":{"#one":"./my%20one.cjs","#all/*":"./all/*.cjs"}}',
+      );
+      write(
+        path.join(pkg, "package.json"),
+        '{"exports":{"./sub":"./my%20sub.cjs"}}',
+      );
+      write(path.join(bare, "package.json"), "{}");
+      const observed = (specifier: string, selected?: string) => {
+        const recorder = createResolutionInputRecorder({
+          extensions: [".cjs"],
+        });
+        const token = recorder.beginResolution(specifier, parent);
+        recorder.endResolution(token, selected);
+        return recorder.finish();
+      };
+      // A map is read as a URL by `require` too, so Node confirms these.
+      for (const [specifier, file] of [
+        ["#one", path.join(directory, "my one.cjs")],
+        ["#all/my%20two", path.join(directory, "all", "my two.cjs")],
+        ["pkg/sub", path.join(pkg, "my sub.cjs")],
+      ] as const) {
+        assert.throws(() => createRequire(parent).resolve(specifier));
+        assert.equal(observed(specifier).hashes[file], null, specifier);
+        write(file, "module.exports=1;");
+        assert.equal(createRequire(parent).resolve(specifier), file);
+        const result = observed(specifier, file);
+        assert.equal(result.hashes[file], digest("module.exports=1;"));
+        assert.ok(
+          !result.inputs.some((input) => input.endsWith(".mts")),
+          `${specifier} is found, not searched for in every spelling`,
+        );
+      }
+      // Only an `import` reads these as URLs.
+      for (const [specifier, base] of [
+        ["./my%20data", path.join(directory, "my data")],
+        ["./my%20data?raw#part", path.join(directory, "my data")],
+        ["bare/my%20data", path.join(bare, "my data")],
+      ] as const)
+        assert.equal(observed(specifier).hashes[`${base}.cjs`], null);
+      // `require` refuses the decoded file, and its own spellings stay inputs.
+      const literal = path.join(directory, "my%20data");
+      write(path.join(directory, "my data.cjs"), "module.exports=1;");
+      assert.throws(() => createRequire(parent).resolve("./my%20data"));
+      assert.equal(observed("./my%20data").hashes[`${literal}.mts`], null);
+      // Neither an encoded separator nor a broken escape names another file.
+      for (const [specifier, other] of [
+        ["./a%2Fb", path.join(directory, "a", "b.cjs")],
+        ["./a%5cb", path.join(directory, "a\\b.cjs")],
+      ] as const)
+        assert.ok(!observed(specifier).inputs.includes(other), specifier);
+      const broken = path.join(directory, "100%.cjs");
+      assert.equal(observed("./100%").hashes[broken], null);
     });
     for (const changed of [false, true])
       check(changed ? "linked-retarget" : "linked-stable", (directory) => {

@@ -256,17 +256,27 @@ function isLocal(specifier) {
   );
 }
 
+/**
+ * The paths one text names: the text itself, which is what `require` reads, and
+ * the path it has as a URL, which is what `import` and every package map read.
+ * A URL ends before its query, and one with an encoded separator or a broken
+ * escape names no file.
+ */
+function readings(text) {
+  const pathname = text.replace(/[?#].*$/s, "");
+  if (pathname === "" || /%2f|%5c/i.test(pathname)) return [text];
+  try {
+    return [...new Set([text, decodeURIComponent(pathname)])];
+  } catch {
+    return [text];
+  }
+}
+
 /** The bases a relative, absolute, or file URL specifier names. */
 function localBases(specifier, parentFile) {
   if (specifier.startsWith("file:")) return [fileURLToPath(specifier)];
   const directory = path.dirname(parentFile);
-  const raw = path.resolve(directory, specifier);
-  const suffixStart = specifier.search(/[?#]/);
-  if (suffixStart === -1) return [raw];
-  const pathname = specifier.slice(0, suffixStart);
-  return pathname === ""
-    ? [raw]
-    : [...new Set([raw, path.resolve(directory, pathname)])];
+  return readings(specifier).map((reading) => path.resolve(directory, reading));
 }
 
 /** The TypeScript spellings a JavaScript file can be served from. */
@@ -437,11 +447,15 @@ function manifestOf(observation) {
   return manifest && typeof manifest === "object" ? manifest : undefined;
 }
 
-/** Every string a manifest value declares under any condition, in order. */
-function declaredTargets(value) {
-  if (typeof value === "string") return [value];
+/**
+ * Every string a manifest value declares under any condition, in order, with
+ * what its pattern captured in place of each star.
+ */
+function declaredTargets(value, captured = "*") {
+  if (typeof value === "string")
+    return readings(value.split("*").join(captured));
   return value && typeof value === "object"
-    ? Object.values(value).flatMap(declaredTargets)
+    ? Object.values(value).flatMap((item) => declaredTargets(item, captured))
     : [];
 }
 
@@ -468,8 +482,7 @@ function mappedTargets(map, request) {
     )
       continue;
     const captured = request.slice(star, request.length - suffix.length);
-    for (const target of declaredTargets(value))
-      targets.add(target.split("*").join(captured));
+    for (const target of declaredTargets(value, captured)) targets.add(target);
   }
   return targets;
 }
@@ -617,7 +630,9 @@ function searchPackage(search, specifier, parentFile, resolved) {
     if (
       subpath.length !== 0 &&
       found.kind === "directory" &&
-      searchBase(search, path.join(directory, ...subpath))
+      readings(subpath.join("/")).some((reading) =>
+        searchBase(search, path.join(directory, reading)),
+      )
     )
       return true;
     if (
@@ -893,6 +908,15 @@ function createResolutionInputRecorder(options = {}) {
             recordLater(token, (search) =>
               searchExported({ ...search, exported }),
             );
+        // The resolver refused the file a search ended at, so that end hides
+        // spellings the resolver went on to.
+        if (
+          searches.some((search) => !search.exhaustive) &&
+          isLocal(specifier)
+        )
+          recordLater(token, (search) =>
+            searchLocal(search, specifier, parentFile),
+          );
         return;
       }
       if (reached.length === 0 && searches.length !== 0) {
