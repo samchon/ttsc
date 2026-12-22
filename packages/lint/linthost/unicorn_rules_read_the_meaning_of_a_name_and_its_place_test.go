@@ -68,7 +68,7 @@ func TestUnicornRulesReadTheMeaningOfANameAndItsPlace(t *testing.T) {
     {"unicorn/prefer-regexp-test", "while (a.match(r)) {} do {} while (r.exec(b)); for (; (c.match(r) && d); ) {} if (e || f.match(r)) {} !g.match(r); h.match(r) ? 1 : 2;", []string{"a.match(r)", "r.exec(b)", "c.match(r)", "f.match(r)", "g.match(r)", "h.match(r)"}},
     {"unicorn/prefer-regexp-test", "for (a.match(r); ; b.match(r)) {} for (const c of d.match(r)) {} while (e.match(r) ?? f) {} if ((g = h.match(r))) {} i = j.match(r) || k; if (l) m.match(r);", nil},
     {"unicorn/no-useless-length-check", "while (a.length > 0 && a.forEach(f)) {} (b.length > 0 && b.forEach(f));", []string{"a.length > 0 && a.forEach(f)", "b.length > 0 && b.forEach(f)"}},
-    {"unicorn/no-useless-length-check", "c = a.length > 0 && a.forEach(f);", nil},
+    {"unicorn/no-useless-length-check", "c = a.length > 0 && a.forEach(f); a && a.some(f); !a && b; a() && b; a.length && a.some(f);", nil},
     {"unicorn/explicit-length-check", "if (a.length) {} !b.size; c.length && d; e || f.length; while ((g.length)) {}", []string{"a.length", "b.size", "c.length", "f.length", "g.length"}},
     {"unicorn/explicit-length-check", "a.length ?? b; if (a.length > 0) {} c = a.length; if (f(a.length)) {}", nil},
     {"unicorn/prefer-prototype-methods", "const a = [].slice; [].concat.apply([], b); ({}).toString.call(c); d = {}.e;", []string{"[].slice", "[].concat", "({}).toString", "{}.e"}},

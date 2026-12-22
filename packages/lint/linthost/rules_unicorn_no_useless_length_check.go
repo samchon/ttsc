@@ -58,8 +58,11 @@ func (unicornNoUselessLengthCheck) Check(ctx *Context, node *shimast.Node) {
 // when `node` is `X.length > 0` or `X.length !== 0` (either operand
 // order); returns "" otherwise.
 func unicornUselessLengthCheckLHSReceiver(ctx *Context, node *shimast.Node) string {
+  if node.Kind != shimast.KindBinaryExpression {
+    return ""
+  }
   bin := node.AsBinaryExpression()
-  if bin == nil || bin.OperatorToken == nil || bin.Left == nil || bin.Right == nil {
+  if bin.OperatorToken == nil || bin.Left == nil || bin.Right == nil {
     return ""
   }
   op := bin.OperatorToken.Kind
