@@ -17,6 +17,8 @@ import (
 //  1. Load one config for two packages. Edit it between the two packages of the
 //     next check: the second takes the first one's answer. Both load it again in
 //     the check after that, and a check without a shared answer always asks.
+//     Require the second package to look for a config in its own directory only
+//     (samchon/ttsc#2854), and a config created there to be found next time.
 //  2. Compare a directory, create a probed name and publish the directory in the
 //     same check. Require it to lose its proof.
 //  3. Publish the directory twice around an unprobed name. Require one listing.
@@ -35,12 +37,18 @@ func TestWorkspacePackagesShareOneConfigProof(t *testing.T) {
     writeFile(t, filepath.Join(root, name, "tsconfig.json"), "{}\n")
     packages[name] = &siblingLintState{}
   }
+  candidates := 0
+  stat := func(location string) (os.FileInfo, error) {
+    candidates++
+    return os.Stat(location)
+  }
   load := func(name string, proofs *configProofs) int {
     t.Helper()
     state := packages[name]
     before := state.rules.loads
+    candidates = 0
     if _, generation, err := state.loadSiblingRules(
-      &PluginEntry{Name: "@ttsc/lint"}, filepath.Join(root, name, "tsconfig.json"), os.Stat, proofs,
+      &PluginEntry{Name: "@ttsc/lint"}, filepath.Join(root, name, "tsconfig.json"), stat, proofs,
     ); err != nil || generation == 0 {
       t.Fatalf("%s: generation %d, %v", name, generation, err)
     }
@@ -51,12 +59,15 @@ func TestWorkspacePackagesShareOneConfigProof(t *testing.T) {
     t.Fatalf("the first check loaded %d and %d times", alpha, beta)
   }
   second := &configProofs{}
-  if loads := load("alpha", second); loads != 0 {
-    t.Fatalf("an unchanged config was loaded %d times", loads)
+  if loads := load("alpha", second); loads != 0 || candidates != 2*len(lintConfigFileNames) {
+    t.Fatalf("an unchanged config was loaded %d times after %d candidates", loads, candidates)
   }
   writeFile(t, config, `{"rules":{"no-var":"off"}}`)
   if loads := load("beta", second); loads != 0 {
     t.Error("the second package read the config again")
+  }
+  if candidates != len(lintConfigFileNames) {
+    t.Errorf("the second package asked for %d candidates, want those of its own directory", candidates)
   }
   if loads := load("beta", nil); loads != 1 {
     t.Errorf("a question outside the check was answered from it: %d loads", loads)
@@ -64,6 +75,11 @@ func TestWorkspacePackagesShareOneConfigProof(t *testing.T) {
   third := &configProofs{}
   if alpha, beta := load("alpha", third), load("beta", third); alpha != 1 || beta != 0 {
     t.Errorf("the check after the edit loaded %d and %d times, want 1 and 0", alpha, beta)
+  }
+  writeFile(t, filepath.Join(root, "beta", "lint.config.json"), `{"rules":{}}`)
+  fourth := &configProofs{}
+  if alpha, beta := load("alpha", fourth), load("beta", fourth); alpha != 0 || beta != 1 {
+    t.Errorf("a config nearer to one package loaded %d and %d times, want 0 and 1", alpha, beta)
   }
 
   probed := filepath.Join(root, "alpha", "level.js")

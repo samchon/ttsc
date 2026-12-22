@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "os"
   "path/filepath"
   "sync"
 )
@@ -16,6 +17,8 @@ import (
 type configProofs struct {
   mu      sync.Mutex
   answers map[configQuestion]func() string
+  // candidates holds what discovery found under each config name it tried.
+  candidates map[string]func() (os.FileInfo, error)
 }
 
 type configQuestion struct{ about, location string }
@@ -47,6 +50,28 @@ func (p *configProofs) ask(about, location string, answer func(string) string) s
   }
   p.mu.Unlock()
   return once()
+}
+
+// statOnce returns a stat that asks for each path once in the check. Discovery
+// walks upward from every package, so all of them try the names in the
+// directories they share.
+func (p *configProofs) statOnce(stat func(string) (os.FileInfo, error)) func(string) (os.FileInfo, error) {
+  if p == nil {
+    return stat
+  }
+  return func(location string) (os.FileInfo, error) {
+    p.mu.Lock()
+    once, asked := p.candidates[location]
+    if !asked {
+      once = sync.OnceValues(func() (os.FileInfo, error) { return stat(location) })
+      if p.candidates == nil {
+        p.candidates = map[string]func() (os.FileInfo, error){}
+      }
+      p.candidates[location] = once
+    }
+    p.mu.Unlock()
+    return once()
+  }
 }
 
 // current reports whether every recorded input is as the evaluation read it.

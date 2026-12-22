@@ -691,12 +691,15 @@ func (cache *residentRuleCache) acquireEntry(
     explicitDir = explicitPluginConfigDir(cwd)
   }
   key := strings.Join([]string{entryCacheKey(entry, cwd, tsconfigPath), explicitDir}, "\x00")
+  // What discovery selected before the load can come from another package of the
+  // check. The load and the search after it ask for themselves.
+  known := proofs.statOnce(stat)
   cache.mu.Lock()
   defer cache.mu.Unlock()
   if cache.resolver != nil &&
     cache.key == key &&
     ruleConfigsUnchanged(cache.configs, proofs) &&
-    ruleConfigDiscoveryUnchangedForProject(cache.configs, cwd, tsconfigPath, useExplicitConfigDir, stat) {
+    ruleConfigDiscoveryUnchangedForProject(cache.configs, cwd, tsconfigPath, useExplicitConfigDir, known) {
     return cache.resolver, cache.generation, nil
   }
   cache.loads++
@@ -705,7 +708,7 @@ func (cache *residentRuleCache) acquireEntry(
     cwd,
     tsconfigPath,
     useExplicitConfigDir,
-    stat,
+    known,
   )
   // Noted before the load, because the load is what the recorded state has to
   // describe. Evaluating a configuration stands up a JavaScript runtime and
