@@ -65,6 +65,9 @@ export namespace ProjectRootFiles {
 
     /** Identity key of the config, from the lookup that keeps the expansion. */
     identity?: string;
+
+    /** Metadata of the config before the expansion, from the same lookup. */
+    signature?: string;
   }
 
   /**

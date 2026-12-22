@@ -62,7 +62,7 @@ import { selectReferencedProject } from "./selectReferencedProject";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Solution handling follows references and actual compiler root lists rather than guessed include patterns or named project layouts; stale cross-request answers are not preserved by compensating target checks.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership order, fallback, callbacks and lookup-scoped reuse, with parameter explanations separated from acknowledgments.
  * @evidence contracts/portability.md#os-neutral-implementation Node path operations select native config spellings, actual filesystem identity compares target and roots, and ProjectRootFiles owns compiler invocation rather than applying OS-name case guesses.
- * @evidence contracts/performance.md#efficient-algorithms Each distinct observed config identity key is visited once in the DFS and receives at most one expansion plus one ctime-based retry. Decoding indexes each reported root spelling once per expansion. Exact membership costs one set lookup; the first alias question of an expansion resolves its roots once. DFS stack depth follows the reference chain.
+ * @evidence contracts/performance.md#efficient-algorithms Each distinct observed config identity key is visited once in the DFS and receives at most one expansion plus one ctime-based retry. A lookup without an owner costs one stat per kept expansion, and a second search only after an edit. Decoding indexes each reported root spelling once per expansion. Exact membership costs one set lookup; the first alias question of an expansion resolves its roots once. DFS stack depth follows the reference chain.
  * @evidence contracts/performance.md#reuse-equivalent-work The lookup reuses discovered reference edges and filesystem identity observations; visited keys prevent expansion of a repeated observed identity, while later requests rerun because paths alone cannot prove unchanged inheritance, directory membership or compiler selection, unless the caller keeps expansions for a lifetime its own builds already assume, or a store that proves those inputs by content. A caller may also keep what each config declares: that depends on the file alone, so it is reused only while the file's identity, size and both stamps are the ones it was read under, or while the caller keeps the config's expansion, which rests on the same text. Best-effort identity cannot guarantee deduplication of every physical alias.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Identity maps, visited keys and root observations are lookup-local; only caller-supplied maps retain anything, for the caller's lifetime: one root list and one declaration with its metadata signature per config. Synchronous expansion delegates capture cleanup to ProjectRootFiles and spawnNative's finally path, whose cleanup failures are suppressed; output storage and child duration have no configured ceiling here. A nonterminating child prevents the lookup from finishing, rather than being released by this graph traversal.
  */
@@ -99,8 +99,8 @@ export function resolveOwningProjectConfig(props: {
    * Only an edit of a config can change its declaration, so an unchanged one is
    * not read and parsed again (samchon/ttsc#1852, samchon/ttsc#2458). A
    * declared path is asked for until it names a config file. While
-   * `expansions` keeps the roots of a referenced config, its metadata is not
-   * asked either (samchon/ttsc#2499).
+   * `expansions` keeps the roots of a referenced config, its metadata is asked
+   * only when no project was found to own the file (samchon/ttsc#2499).
    */
   configs?: Map<string, ConfigReading>;
 
@@ -163,6 +163,8 @@ export function resolveOwningProjectConfig(props: {
 
   /** Expand `config` now, and keep the expansion when the caller asked to. */
   function expand(config: string): ProjectRootFiles.IRoots {
+    const signature =
+      props.expansions === undefined ? undefined : configSignature(config);
     const roots = ProjectRootFiles.expand(
       config,
       props.binary,
@@ -171,16 +173,46 @@ export function resolveOwningProjectConfig(props: {
     );
     if (props.expansions !== undefined) {
       roots.identity = identities.resolve(config).key;
+      roots.signature = signature;
       props.expansions.set(config, roots);
     }
     return roots;
   }
-  return selectReferencedProject(discovered, discoveredReferences, {
-    identity,
-    contains,
-    readReferences: (config) =>
-      readReferences(config, props, props.expansions?.has(config)),
-  });
+
+  /** The first project found to contain the file, or undefined. */
+  function select(references: readonly string[]): string | undefined {
+    let found = false;
+    visited.clear();
+    const owner = selectReferencedProject(discovered, references, {
+      identity,
+      contains: (config) => {
+        visited.add(config);
+        return (found = contains(config));
+      },
+      readReferences: (config) =>
+        readReferences(config, props, props.expansions?.has(config)),
+    });
+    return found ? owner : undefined;
+  }
+  const visited = new Set<string>();
+  const owner = select(discoveredReferences);
+  if (owner !== undefined) return owner;
+
+  // A kept expansion is not asked for while it answers. Before no project is
+  // said to own the file, a config that the program edited since is asked again.
+  let moved = false;
+  for (const config of visited) {
+    const kept = props.expansions?.get(config);
+    if (kept === undefined || kept.signature === configSignature(config))
+      continue;
+    props.expansions!.delete(config);
+    props.configs?.delete(config);
+    moved = true;
+  }
+  return (
+    (moved ? select(readReferences(discovered, props)) : undefined) ??
+    discovered
+  );
 }
 
 /** The references one config declares, under the metadata it was read with. */
@@ -208,7 +240,8 @@ interface ConfigReading {
  * a solution again.
  *
  * @param held The caller keeps this config's expansion, which rests on the same
- *   text, so a kept declaration needs no proof of its own.
+ *   text, so a kept declaration needs no proof of its own. A lookup that finds
+ *   no owner drops the expansion of an edited config and reads it again.
  */
 function readReferences(
   config: string,

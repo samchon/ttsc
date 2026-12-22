@@ -25,7 +25,8 @@ import { answerCommands } from "../../internal/answerCommands";
  *    answers for every spelling until a file appears after it.
  * 3. Answer the compiler's command with every failure and malformed text: the
  *    discovered config stays, and the compiler's error is not taken for an
- *    empty project.
+ *    empty project. Then edit a referenced config between two lookups that keep
+ *    their answers: the next file without an owner finds it.
  * 4. Look up a later module of the same process under a narrow and a wide
  *    solution whose found configs are gone, and count its filesystem requests:
  *    they do not depend on the width (samchon/ttsc#2499).
@@ -210,8 +211,24 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
     "the discovered config owns a file it lists itself",
   );
 
-  // 4. Every later module of the process, whatever the solution's width.
+  // A program can give a referenced config its reference while it runs.
   const middle = path.join(root, "tsconfig.middle.json");
+  fs.writeFileSync(middle, "{}");
+  fs.writeFileSync(nearest, JSON.stringify({ references: [{ path: middle }] }));
+  const program: Partial<Props> = { configs: new Map(), expansions: new Map() };
+  for (const asked of [["tsconfig.json", "tsconfig.middle.json"], []]) {
+    const lost = lookup(program);
+    assert.equal(lost.owner, nearest);
+    assert.deepEqual(lost.asked, asked, "an unchanged miss asks once");
+  }
+  fs.writeFileSync(middle, JSON.stringify({ references: [{ path: library }] }));
+  for (const asked of [["tsconfig.middle.json", "tsconfig.lib.json"], []]) {
+    const found = lookup(program);
+    assert.equal(found.owner, library, "an edited referenced config");
+    assert.deepEqual(found.asked, asked);
+  }
+
+  // 4. Every later module of the process, whatever the solution's width.
   const session = new Session();
   session.connect();
   try {
