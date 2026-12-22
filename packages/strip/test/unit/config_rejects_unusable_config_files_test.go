@@ -18,7 +18,7 @@ import (
 // load.
 //
 //  1. Pass options and an unknown key on the plugin entry, and a blank and a non-string configFile.
-//  2. Point configFile at an unsupported extension, a missing file, malformed JSON and JSON values that are not objects.
+//  2. Point configFile at an unsupported extension, a missing file, a directory, malformed JSON and JSON values that are not objects, and compare the inputs each failure reports.
 //  3. Discover from a directory with two candidates.
 //  4. Load a JSON config that begins with a byte order mark, and an entry without any config.
 //
@@ -33,6 +33,7 @@ func TestConfigRejectsUnusableConfigFiles(t *testing.T) {
     "broken.json":                 `{"calls":`,
     "array.json":                  `[]`,
     "string.json":                 `"calls"`,
+    "ambiguous.json/child":        "",
     "bom.json":                    "\xef\xbb\xbf" + `{"calls":["bom.trace"]}`,
     "ambiguous/strip.config.json": `{"calls":["a"]}`,
     "ambiguous/strip.config.js":   `module.exports = { calls: ["b"] };`,
@@ -42,20 +43,39 @@ func TestConfigRejectsUnusableConfigFiles(t *testing.T) {
   for label, testCase := range map[string]struct {
     entry map[string]any
     wants []string
+    // reports is what a host keeps the failure by.
+    reports string
   }{
-    "inline calls":          {map[string]any{"calls": []any{"console.log"}}, []string{"unsupported key", `"calls"`, "strip.config"}},
-    "inline statements":     {map[string]any{"statements": []any{"debugger"}}, []string{"unsupported key", `"statements"`, "strip.config"}},
-    "unknown key":           {map[string]any{"foo": "bar"}, []string{"unsupported key", `"foo"`, "strip.config"}},
-    "blank configFile":      {map[string]any{"configFile": "  "}, []string{"must be a non-empty string path"}},
-    "non-string configFile": {map[string]any{"configFile": 1}, []string{"must be a non-empty string path"}},
-    "unsupported extension": {map[string]any{"configFile": "strip.config.yaml"}, []string{"unsupported config file extension"}},
-    "missing file":          {map[string]any{"configFile": "absent.json"}, []string{"read config file"}},
-    "malformed json":        {map[string]any{"configFile": "broken.json"}, []string{"parse config file"}},
-    "array json":            {map[string]any{"configFile": "array.json"}, []string{"must export an object"}},
-    "string json":           {map[string]any{"configFile": "string.json"}, []string{"must export an object"}},
+    "inline calls":          {map[string]any{"calls": []any{"console.log"}}, []string{"unsupported key", `"calls"`, "strip.config"}, ""},
+    "inline statements":     {map[string]any{"statements": []any{"debugger"}}, []string{"unsupported key", `"statements"`, "strip.config"}, ""},
+    "unknown key":           {map[string]any{"foo": "bar"}, []string{"unsupported key", `"foo"`, "strip.config"}, ""},
+    "blank configFile":      {map[string]any{"configFile": "  "}, []string{"must be a non-empty string path"}, ""},
+    "non-string configFile": {map[string]any{"configFile": 1}, []string{"must be a non-empty string path"}, ""},
+    "unsupported extension": {map[string]any{"configFile": "strip.config.yaml"}, []string{"unsupported config file extension"}, ""},
+    "missing file":          {map[string]any{"configFile": "absent.json"}, []string{"read config file"}, "input absent.json, no hash, no path"},
+    "unreadable file":       {map[string]any{"configFile": "ambiguous.json"}, []string{"read config file"}, "input ambiguous.json"},
+    "malformed json":        {map[string]any{"configFile": "broken.json"}, []string{"parse config file"}, "input broken.json, hash, path"},
+    "array json":            {map[string]any{"configFile": "array.json"}, []string{"must export an object"}, "input array.json, hash, path"},
+    "string json":           {map[string]any{"configFile": "string.json"}, []string{"must export an object"}, "input string.json, hash, path"},
   } {
     testCase.entry["transform"] = "@ttsc/strip"
-    _, err := stripLoadStripConfigMap(testCase.entry, root, tsconfig)
+    reports := ""
+    proof := func(kind string) func(string, *string) {
+      return func(_ string, value *string) {
+        if value == nil {
+          kind = "no " + kind
+        }
+        reports += ", " + kind
+      }
+    }
+    _, err := stripLoadStripConfigMapWithReporters(
+      configLoaderEdge{}, testCase.entry, root, tsconfig,
+      func(file string) { reports += "input " + filepath.Base(file) }, proof("hash"), proof("path"),
+      func() { reports += ", incomplete" },
+    )
+    if reports != testCase.reports {
+      t.Errorf("%s: reported %q, want %q", label, reports, testCase.reports)
+    }
     for _, want := range testCase.wants {
       if err == nil || !strings.Contains(err.Error(), want) {
         t.Errorf("%s: error = %v, want it to contain %q", label, err, want)

@@ -42,7 +42,7 @@ interface IProgram {
  * 3. Fail the import, the function, the recorder and the export's shape, and require the reason, the stack and the exit.
  * 4. Import a real config file named by the first argument.
  *
- * @evidence contracts/testing.md#behavioral-verification The authored program runs over supplied module namespaces and writes one answer per evaluation: the selected value with the four observations, or the reason with its stack on stderr and exit code 1. Every default is unwrapped down to the object that has none, and an array is no object here.
+ * @evidence contracts/testing.md#behavioral-verification The authored program runs over supplied module namespaces and writes one answer per evaluation: the selected value with the four observations, or the reason with the same observations, its stack on stderr and exit code 1. Every default is unwrapped down to the object that has none, and an array is no object here.
  * @evidence contracts/testing.md#independent-expectations Values, observations, messages and the order of steps are literals of this case. The recorder and the process are plain objects that note what they were asked.
  * @evidence contracts/testing.md#distinguishing-cases Named, default, transpiled and computed exports differ in where the value sits. Failures before, during and after the import differ in their step, and a thrown value that is no Error still has a reason. The exit code is set before the reason is written, and the exit waits for that write.
  * @evidence contracts/testing.md#execution-ownership The matching src/features function calls the program in the source-unit process. One small config file is imported from a temporary directory that is removed in finally, and nothing is started.
@@ -164,12 +164,19 @@ export async function test_strip_config_evaluation_answers_for_every_export(): P
       broken,
     );
     assert.equal(code, 1);
-    const [printed = "", ...rest] = steps.filter((step) => step !== "observe");
+    const [printed = "", ...rest] = steps.filter(
+      (step) => step !== "observe" && step !== "finish",
+    );
     assert.ok(printed.startsWith(`stderr ${stack}`), printed);
     // The reader of an Error gets its stack.
     assert.equal(/\n +at /.test(printed), /^\w*Error: /.test(stack), printed);
+    // The inputs of a failure decide when it is worth another evaluation. Only
+    // an evaluation without a recorder has none.
     assert.deepEqual(rest, [
-      `stdout 1 ${JSON.stringify({ __ttscLoaderError: reason })}`,
+      `stdout 1 ${JSON.stringify({
+        __ttscLoaderError: reason,
+        ...(broken ? {} : observations),
+      })}`,
       "exit 1",
     ]);
   };
