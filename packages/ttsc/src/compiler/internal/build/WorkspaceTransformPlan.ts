@@ -108,10 +108,25 @@ export namespace WorkspaceTransformPlan {
     compilers: readonly ITtscLoadedNativePlugin[],
     operations: Operations,
   ): WatchInputPublication.Sequence<TtscBuildResult | undefined> {
-    const ordinary = () =>
-      compilers.length === 0
-        ? undefined
-        : operations.build(options, execution, compilers);
+    // The invoking project's own chain. A watch's resident host may answer it;
+    // a runtime build keeps the one run its proof belongs to.
+    function* ordinary(): WatchInputPublication.Sequence<
+      TtscBuildResult | undefined
+    > {
+      if (compilers.length === 0) return undefined;
+      if (
+        options.residentBuild !== undefined &&
+        options.forceEmitProvenance !== true &&
+        options.runtimeCacheDir === undefined
+      ) {
+        const resident: { result?: TtscBuildResult } = {};
+        yield options.residentBuild(options, execution).then((result) => {
+          resident.result = result;
+        });
+        if (resident.result !== undefined) return resident.result;
+      }
+      return operations.build(options, execution, compilers);
+    }
     if (
       options.emit === false ||
       options.plugins === false ||
@@ -125,7 +140,7 @@ export namespace WorkspaceTransformPlan {
       SidecarEnvironment.read(options.env, "TTSC_LINKED_TRANSFORM_PROJECTS") !==
         undefined
     )
-      return ordinary();
+      return yield* ordinary();
 
     const inputs: Record<string, string> | undefined =
       options.onWorkspaceInputs === undefined ? undefined : {};
@@ -166,7 +181,7 @@ export namespace WorkspaceTransformPlan {
       if (owners.size === 0) {
         admissions.delete(execution);
         if (options.onWorkspaceSources) yield options.onWorkspaceSources([]);
-        return ordinary();
+        return yield* ordinary();
       }
 
       const admission = yield* prepare(
@@ -191,7 +206,8 @@ export namespace WorkspaceTransformPlan {
         if (cwd === undefined) unowned.push(...sources);
         else projects.push({ cwd, tsconfig, sources });
       }
-      if (projects.length === 1 || transforms.length === 0) return ordinary();
+      if (projects.length === 1 || transforms.length === 0)
+        return yield* ordinary();
       const directory = systemTempOutsideProject(execution.projectRoot, [
         path.dirname(execution.tsconfig),
       ]);

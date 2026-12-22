@@ -5,6 +5,7 @@ import type {
   TtscPluginSourceInputsHandler,
   TtscProjectInputsHandler,
 } from "../../../structures/internal/TtscSingleFileEmitOptions";
+import type { BuildExecution } from "./BuildExecution";
 import type { RuntimeBuildCache } from "./RuntimeBuildCache";
 import type { RuntimeIncrementalState } from "./RuntimeIncrementalState";
 
@@ -242,6 +243,18 @@ export type RunBuildOptions = TtscBuildOptions & {
    * options or private output isolation.
    */
   watchBuildInfoFile?: string;
+
+  /**
+   * Ask the watch's resident transform host for an emit. Undefined means that
+   * no host answered and the one-shot build must run. A rejection fails the
+   * build: a host that did not exit could still write outputs beside it. Only
+   * the watch coordinator sets this; a runtime build ignores it, because its
+   * proof belongs to the one run that emitted.
+   */
+  residentBuild?: (
+    options: RunBuildOptions,
+    execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
+  ) => Promise<TtscBuildResult | undefined>;
 
   /** Retire upstream incremental state when a workspace host takes over emit. */
   onWorkspaceEmit?: () => void;
