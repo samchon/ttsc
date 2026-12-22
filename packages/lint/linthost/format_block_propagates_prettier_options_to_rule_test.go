@@ -21,7 +21,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Every case loads a whole configuration through the entry the command uses and reads the rules and options it hands to the engine.
 // @evidence contracts/testing.md#independent-expectations Option names and values are written by hand from Prettier's option names and each rule's documented options.
-// @evidence contracts/testing.md#distinguishing-cases The sorting rule is off by default and the documentation rule is on, and each is switched the other way. An ordinary rule stays enabled beside a missing block.
+// @evidence contracts/testing.md#distinguishing-cases The sorting rules are off by default and the documentation rule is on, and each is switched the other way. An ordinary rule stays enabled beside a missing block.
 // @evidence contracts/testing.md#execution-ownership The cases decode maps in this process.
 func TestFormatBlockPropagatesPrettierOptionsToRule(t *testing.T) {
   load := func(config map[string]any) RuleResolver {
@@ -78,7 +78,8 @@ func TestFormatBlockPropagatesPrettierOptionsToRule(t *testing.T) {
         "sortImports": map[string]any{
           "order": []any{"<TYPES>", "", "^[./]"}, "caseSensitive": true, "combineTypeAndValue": true, "unsafeSortRuntimeImports": true,
         },
-        "jsDoc": map[string]any{"tagSynonyms": map[string]any{"foo": "bar"}, "sortTags": true},
+        "sortExports": map[string]any{"order": []any{"<TYPES>", "^[.]"}, "caseSensitive": true, "exportedFirst": false},
+        "jsDoc":       map[string]any{"tagSynonyms": map[string]any{"foo": "bar"}, "sortTags": true},
       }},
       want: map[string]string{
         "format/semi":                   `{"prefer":"never"}`,
@@ -93,6 +94,7 @@ func TestFormatBlockPropagatesPrettierOptionsToRule(t *testing.T) {
         "format/whitespace":             `{"endOfLine":"crlf"}`,
         "format/brace-continuation":     `{"endOfLine":"crlf"}`,
         "format/sort-imports":           `{"order":["<TYPES>","","^[./]"],"caseSensitive":true,"combineTypeAndValue":true,"unsafeSortRuntimeImports":true,"endOfLine":"crlf"}`,
+        "format/sort-exports":           `{"order":["<TYPES>","^[.]"],"caseSensitive":true,"exportedFirst":false,"endOfLine":"crlf"}`,
         "format/jsdoc":                  `{"tagSynonyms":{"foo":"bar"},"sortTags":true}`,
       },
     },
@@ -148,6 +150,9 @@ func TestFormatBlockPropagatesPrettierOptionsToRule(t *testing.T) {
     {map[string]any{}, "format/sort-imports", `null`},
     {map[string]any{"sortImports": false}, "format/sort-imports", `null`},
     {map[string]any{"sortImports": true}, "format/sort-imports", `["off",{}]`},
+    {map[string]any{}, "format/sort-exports", `null`},
+    {map[string]any{"sortExports": false}, "format/sort-exports", `null`},
+    {map[string]any{"sortExports": true}, "format/sort-exports", `["off",{}]`},
   } {
     out, err := expandFormatBlock(c.format)
     if err != nil {

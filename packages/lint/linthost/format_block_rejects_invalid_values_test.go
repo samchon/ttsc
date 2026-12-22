@@ -25,6 +25,9 @@ func TestFormatBlockRejectsInvalidValues(t *testing.T) {
   sortImports := func(key string, value any) map[string]any {
     return map[string]any{"sortImports": map[string]any{key: value}}
   }
+  sortExports := func(key string, value any) map[string]any {
+    return map[string]any{"sortExports": map[string]any{key: value}}
+  }
   jsDoc := func(key string, value any) map[string]any {
     return map[string]any{"jsDoc": map[string]any{key: value}}
   }
@@ -59,6 +62,13 @@ func TestFormatBlockRejectsInvalidValues(t *testing.T) {
     {"sortImports caseSensitive", sortImports("caseSensitive", "yes"), []string{"format.sortImports.caseSensitive"}},
     {"sortImports combineTypeAndValue", sortImports("combineTypeAndValue", 1), []string{"format.sortImports.combineTypeAndValue"}},
     {"sortImports unsafeSortRuntimeImports", sortImports("unsafeSortRuntimeImports", "yes"), []string{"format.sortImports.unsafeSortRuntimeImports"}},
+
+    {"sortExports", map[string]any{"sortExports": 3}, []string{"format.sortExports", "boolean or object"}},
+    {"sortExports unknown key", sortExports("bogus", true), []string{"format.sortExports", "bogus", "order"}},
+    {"sortExports order type", sortExports("order", []any{false}), []string{"format.sortExports.order[0]"}},
+    {"sortExports empty order", sortExports("order", []any{}), []string{"format.sortExports.order", "omit"}},
+    {"sortExports caseSensitive", sortExports("caseSensitive", "true"), []string{"format.sortExports.caseSensitive"}},
+    {"sortExports exportedFirst", sortExports("exportedFirst", 1), []string{"format.sortExports.exportedFirst"}},
 
     {"jsDoc", map[string]any{"jsDoc": "enabled"}, []string{"format.jsDoc", "boolean or object"}},
     {"jsDoc unknown key", jsDoc("minify", true), []string{"minify"}},
