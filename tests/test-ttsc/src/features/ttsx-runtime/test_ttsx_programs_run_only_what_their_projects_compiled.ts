@@ -27,8 +27,8 @@ import { AuthoredProgram } from "../../internal/AuthoredProgram";
  *
  * @evidence contracts/testing.md#distinguishing-cases Every row names the text, the options or the error that only the right owner gives: a stale twin, a neighbour of the same stem, the entry project's options or a type strip would each print another value.
  * @evidence contracts/testing.md#independent-expectations Values and options are written in the sources and configs of the case, and error codes are Node's own.
- * @evidence contracts/testing.md#production-boundary The real launcher, hooks and builds run under Node's real module loader in a thread; the compiler alone is answered.
- * @evidence contracts/testing.md#test-resource-safety The runner removes the project, and each program thread has ended when its result is read.
+ * @evidence contracts/testing.md#behavioral-verification The real launcher, hooks and builds run under Node's real module loader in a thread; the compiler alone is answered.
+ * @evidence contracts/testing.md#execution-ownership A unit case of the test-ttsc runner: no process starts, the runner removes the project, and each program thread has ended when its result is read.
  */
 export async function test_ttsx_programs_run_only_what_their_projects_compiled(): Promise<void> {
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsx-programs-"));

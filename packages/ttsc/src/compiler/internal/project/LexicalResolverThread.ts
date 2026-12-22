@@ -17,7 +17,18 @@ import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
  */
 export namespace LexicalResolverThread {
-  /** What Node read when the owning process started. */
+  /**
+   * What Node read when the owning process started.
+   *
+   * @evidence contracts/common.md#principled-implementation Both sources of startup conditions are kept apart, because Node reads the environment before the arguments.
+   * @evidence contracts/common.md#clear-and-simple-design Three facts, each as Node reports it.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The admitted options tell the version apart; no version number is compared.
+   * @evidence contracts/common.md#meaningful-documentation Each member names its source.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The type holds text of Node's own and performs no native operation.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A type declaration chooses no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type declaration computes nothing.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A type declaration holds nothing.
+   */
   export interface IStartup {
     /** Options Node admits in NODE_OPTIONS, which tell its version apart. */
     allowed: ReadonlySet<string>;

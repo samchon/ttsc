@@ -10,6 +10,15 @@ import type { ProcessTree } from "./runtime/ProcessTree";
  *
  * The launcher decides, and this carries each decision out without one of its
  * own, so every decision can be observed without a process.
+ *
+ * @evidence contracts/common.md#principled-implementation Each member is one effect of the operating system or of Node, so a caller's decision and its effect stay apart.
+ * @evidence contracts/common.md#clear-and-simple-design The members are the calls the launcher makes, on top of those `ProcessTree` makes.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts `NATIVE` forwards every call; no success is reported in its place.
+ * @evidence contracts/common.md#meaningful-documentation The prose states who decides, and each member what it does.
+ * @evidence contracts/portability.md#os-neutral-implementation The platform is a value the callers read, so its rules can be decided on every system.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms The type and its forwarding value choose no algorithm.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Effects on processes and streams are not shared.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller of each member owns what it opened.
  */
 export interface LauncherSystem extends ProcessTree.System {
   /**

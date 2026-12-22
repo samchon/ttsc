@@ -8,7 +8,6 @@ import type { IGraphHost } from "./IGraphHost";
  * malformed command line is the caller's mistake: it is answered with its
  * message and status 2, without a stack trace.
  *
- * @internal
  * @evidence contracts/common.md#principled-implementation Status 2 belongs to the argument error's own type, and every other failure keeps its stack.
  * @evidence contracts/common.md#clear-and-simple-design The executable file only calls this, so the command's outcome is decided in one place.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts An unknown failure is thrown again instead of being reported as a usage error.

@@ -24,8 +24,8 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  *
  * @evidence contracts/testing.md#distinguishing-cases Each request line is compared whole, a refusal stays apart from a failure and an absent file from a wrong answer.
  * @evidence contracts/testing.md#independent-expectations The lines and answers are the serve protocol written out by hand.
- * @evidence contracts/testing.md#production-boundary The public service runs whole; the plugin build and the host process are supplied.
- * @evidence contracts/testing.md#test-resource-safety No process starts, every host ends in the case and the runner removes the project.
+ * @evidence contracts/testing.md#behavioral-verification The public service runs whole; the plugin build and the host process are supplied.
+ * @evidence contracts/testing.md#execution-ownership A unit case of the test-ttsc runner: no process starts, every host ends in the case and the runner removes the project.
  */
 export async function test_ttscservice_asks_its_one_host_for_exactly_what_it_was_asked(): Promise<void> {
   const parent = TestProject.physicalPath(TestProject.tmpdir("ttsc-service-"));

@@ -30,8 +30,25 @@ export function findNearestNodeModules(
   }
 }
 
+/**
+ * The directory test of this system.
+ *
+ * @evidence contracts/common.md#principled-implementation The test follows links, because an installation can be reached through one.
+ * @evidence contracts/common.md#clear-and-simple-design The search and the scratch allocator share one test.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The filesystem answers; no name does.
+ * @evidence contracts/common.md#meaningful-documentation The summary states whose test it is.
+ */
 export namespace findNearestNodeModules {
-  /** Whether a location of this system leads to a directory. */
+  /**
+   * Whether a location of this system leads to a directory.
+   *
+   * @param location The path to test.
+   * @returns False for a missing location and for a file.
+   * @evidence contracts/common.md#principled-implementation Existence is asked first, so a missing location is an answer and not an error.
+   * @evidence contracts/common.md#clear-and-simple-design Two questions to the filesystem.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Another failure is thrown instead of being read as a missing directory.
+   * @evidence contracts/common.md#meaningful-documentation The result states both negative cases.
+   */
   export function leadsToDirectory(location: string): boolean {
     return fs.existsSync(location) && fs.statSync(location).isDirectory();
   }

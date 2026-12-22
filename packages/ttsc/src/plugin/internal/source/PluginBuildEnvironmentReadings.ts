@@ -62,7 +62,10 @@ export namespace PluginBuildEnvironmentReadings {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The shape grants no reuse.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The shape owns nothing.
    */
-  export type Scope = Pick<NodeJS.Process, "cwd" | "env">;
+  export interface Scope {
+    readonly cwd: () => string;
+    readonly env: NodeJS.ProcessEnv;
+  }
 
   const readings = new Map<string, Reading>();
   const pending = new Map<string, Promise<string>>();

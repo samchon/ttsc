@@ -9,7 +9,6 @@ import type { ITtscGraphSnapshot } from "../structures/ITtscGraphSnapshot";
  * guard decides the answers, so the decoders' own order and diagnostics can be
  * observed from source.
  *
- * @internal
  * @evidence contracts/common.md#principled-implementation Each member is one question about the declared wire type, so version agreement and shape stay separate answers.
  * @evidence contracts/common.md#clear-and-simple-design One value carries every generated guard from the build to the two decoders.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A refused shape is thrown with its reason; no member reports a partial success.

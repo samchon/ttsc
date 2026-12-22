@@ -15,7 +15,6 @@ import type {
  * run on. `GraphHost.NATIVE` answers with this process; a caller that supplies
  * another host decides every program's answer, the platform and the clock.
  *
- * @internal
  * @evidence contracts/common.md#principled-implementation Each member is one outside effect an entry point performs, so no decision about its result is made here.
  * @evidence contracts/common.md#clear-and-simple-design One value carries the whole edge from an entry point to the owners that use it.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The members have the native operations' own request and result shapes; none reports a simplified success.

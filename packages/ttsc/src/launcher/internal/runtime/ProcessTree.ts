@@ -36,7 +36,18 @@ import { Worker, type WorkerOptions } from "node:worker_threads";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The namespace holds nothing; its entries document their handles.
  */
 export namespace ProcessTree {
-  /** What the namespace asks of the operating system. */
+  /**
+   * What the namespace asks of the operating system.
+   *
+   * @evidence contracts/common.md#principled-implementation The platform and its two effects decide the whole grouping, so they are supplied together.
+   * @evidence contracts/common.md#clear-and-simple-design One platform and two calls.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The calls keep Node's own meaning, a refusal included.
+   * @evidence contracts/common.md#meaningful-documentation Each member states what one call does.
+   * @evidence contracts/portability.md#os-neutral-implementation The platform is a value, so each grouping rule can be decided on every system.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A type declaration chooses no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type declaration computes nothing.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A type declaration holds nothing.
+   */
   export interface System {
     /** The platform whose grouping applies. */
     platform: NodeJS.Platform;

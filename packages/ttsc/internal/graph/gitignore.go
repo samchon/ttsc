@@ -14,6 +14,15 @@ import (
 // GitCommand runs git with the arguments, writes input to its standard input
 // and returns its standard output. A nonzero exit or a failed start is the
 // error, beside whatever was printed before it.
+//
+// @evidence contracts/common.md#principled-implementation Output and error are both returned, because check-ignore ends with an error when it has nothing to print.
+// @evidence contracts/common.md#clear-and-simple-design One call is one Git command, whatever it asks.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Text printed before a failure is kept instead of being dropped with it.
+// @evidence contracts/common.md#meaningful-documentation The comment states the input, the result and what counts as an error.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The type starts no process; RunGit does.
+// @evidenceExclude contracts/performance.md#efficient-algorithms A function type chooses no algorithm.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A function type shares no computation.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A function type owns no process.
 type GitCommand func(arguments []string, input string) ([]byte, error)
 
 // RunGit is the GitCommand of the git executable on PATH.

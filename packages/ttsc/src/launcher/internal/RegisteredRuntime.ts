@@ -77,6 +77,17 @@ export class RegisteredRuntime {
    * runs or referenced workspace packages exporting TypeScript under the active
    * Node conditions. They are unref'd so short-lived processes exit
    * immediately.
+   *
+   * @param filename The root the program is about to load.
+   * @returns What the hooks need to serve the root's checked emit.
+   * @evidence contracts/common.md#principled-implementation The manifest names only outputs `prepareExecution` accepted, and an error of that pipeline is thrown to the program unchanged.
+   * @evidence contracts/common.md#clear-and-simple-design The pipeline compiles; this method shares the workers and records what `finish` has to clean.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Workers of a preparation that failed are stopped instead of being left to finish.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what distinguishes a root, who reuses it and why the workers hold nothing up.
+   * @evidence contracts/portability.md#os-neutral-implementation Paths are joined natively, and workers start through `ProcessTree`.
+   * @evidence contracts/performance.md#efficient-algorithms One preparation per call and one lookup of its selection.
+   * @evidence contracts/performance.md#reuse-equivalent-work Roots of one store, project and build environment share the workers the first of them started.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each prepared directory is recorded for `finish`, which removes it.
    */
   public prepareEntry(filename: string): RuntimeManifest {
     let prebuild: RuntimeDependencyPrebuild.Deferred | undefined;
@@ -187,6 +198,16 @@ export class RegisteredRuntime {
    * Start the workers of every prepared selection whose list names a dependency
    * this process is about to compile. The program shares this process, so no
    * launcher can be asked to start them, and starting them does not wait.
+   *
+   * @param tsconfig The config of the dependency about to be compiled.
+   * @evidence contracts/common.md#principled-implementation Each selection's own list decides whether its workers start.
+   * @evidence contracts/common.md#clear-and-simple-design The dependency is offered to every selection, and `RuntimeDependencyPrebuild` answers.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The dependency itself is still compiled by its caller; a worker never stands for a finished build.
+   * @evidence contracts/common.md#meaningful-documentation The prose states why this process starts them and that it does not wait.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation `RuntimeDependencyPrebuild` compares the configs and starts the workers.
+   * @evidence contracts/performance.md#efficient-algorithms One question per prepared selection.
+   * @evidence contracts/performance.md#reuse-equivalent-work Workers that started already are not started again.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources `finish` stops the workers this can start.
    */
   public compileDependency(tsconfig: string): void {
     for (const { prebuild } of this.prebuilds.values())
@@ -205,6 +226,14 @@ export class RegisteredRuntime {
    * output.
    *
    * @param code The status the host ends with.
+   * @evidence contracts/common.md#principled-implementation Workers stop before their directory is removed, and a system run is removed only under its lock and while its ownership holds.
+   * @evidence contracts/common.md#clear-and-simple-design One loop stops, remembers, parks and removes each recorded run.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed removal is left for the next run's sweep and never changes the program's status.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the order and what a failure leaves.
+   * @evidence contracts/portability.md#os-neutral-implementation Workers are signalled through `ProcessTree`, whose rule each platform has.
+   * @evidence contracts/performance.md#efficient-algorithms Each recorded run is visited once.
+   * @evidence contracts/performance.md#reuse-equivalent-work Fresh and adopted builds move into the store, where a later run adopts them.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Workers, bundles, directories and both records are released.
    */
   public finish(code: number): void {
     const completed = RuntimeDependencyPrebuild.completed(code);

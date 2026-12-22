@@ -277,25 +277,40 @@ function createCanonicalTempDirectory(
   return physicalDirectory;
 }
 
+/**
+ * The volumes the allocator chooses between.
+ *
+ * @evidence contracts/common.md#principled-implementation Placement depends on what the volumes answer, so the answers have a type of their own.
+ * @evidence contracts/common.md#clear-and-simple-design One type stands beside the function that takes it.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The function falls back to the native volumes, never to an assumed answer.
+ * @evidence contracts/common.md#meaningful-documentation The summary states what the type describes.
+ */
 export namespace createConfigLoaderTempDirectory {
-  /** What the allocator asks of the volumes it chooses between. */
+  /**
+   * What the allocator asks of the volumes it chooses between.
+   *
+   * @evidence contracts/common.md#principled-implementation Each member is one question or effect of the filesystem, under the path rules that belong to it.
+   * @evidence contracts/common.md#clear-and-simple-design The members are what the placement asks and no more.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A refusal keeps the system's own code, which decides whether another place is tried.
+   * @evidence contracts/common.md#meaningful-documentation Each member states how it treats links and missing entries.
+   */
   export interface IVolume {
     /** The path rules of the system the volumes belong to. */
     path: typeof path;
     /** The physical path. Throws with the system's code when it has none. */
-    realpath(location: string): string;
+    realpath: (location: string) => string;
     /** Whether the entry itself is a directory. A link to one is not. */
-    isDirectory(location: string): boolean;
+    isDirectory: (location: string) => boolean;
     /** Whether the location leads to a directory. A missing one does not. */
-    leadsToDirectory(location: string): boolean;
+    leadsToDirectory: (location: string) => boolean;
     /** Create one directory. Throws `EEXIST` for an existing entry. */
-    create(location: string): void;
+    create: (location: string) => void;
     /** Create a directory under a name of its own and return its path. */
-    createUnique(prefix: string): string;
+    createUnique: (prefix: string) => string;
     /** Remove an empty directory. */
-    remove(location: string): void;
+    remove: (location: string) => void;
     /** Whether no marked project tree holds the directory. */
-    outsideProjectTrees(directory: string): boolean;
+    outsideProjectTrees: (directory: string) => boolean;
   }
 }
 

@@ -47,7 +47,19 @@ export class LauncherSignals {
       );
   }
 
-  /** Forward the signals only the launcher receives to the running program. */
+  /**
+   * Forward the signals only the launcher receives to the running program.
+   *
+   * @param child The program that runs from now on.
+   * @evidence contracts/common.md#principled-implementation A signal received before the program started is delivered at once, since no later event would bring it.
+   * @evidence contracts/common.md#clear-and-simple-design The program is remembered once; every later signal takes the same delivery.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An interrupt is left to the terminal, which already sent it to the program.
+   * @evidence contracts/common.md#meaningful-documentation The summary states which signals are forwarded.
+   * @evidence contracts/portability.md#os-neutral-implementation Only signals the constructor listens to on this platform can be forwarded.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One assignment and at most one signal.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A signal is an effect and is not shared.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One child is held for the life of the run.
+   */
   public forwardTo(child: LauncherSignals.ForwardTarget): void {
     this.child = child;
     if (this.received !== undefined && this.received !== "SIGINT") {
@@ -55,12 +67,35 @@ export class LauncherSignals {
     }
   }
 
-  /** Re-raise the signal received so far, if any. */
+  /**
+   * Re-raise the signal received so far, if any.
+   *
+   * @evidence contracts/common.md#principled-implementation The first signal decides how the launcher ends, as it would have without the listener.
+   * @evidence contracts/common.md#clear-and-simple-design One condition before {@link raise}.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A run no signal reached goes on to its own exit status.
+   * @evidence contracts/common.md#meaningful-documentation The summary states both cases.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation {@link raise} owns the platform's limits.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One comparison.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A signal is an effect and is not shared.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources {@link raise} releases the listeners.
+   */
   public raiseReceived(): void {
     if (this.received !== undefined) this.raise(this.received);
   }
 
-  /** End the launcher with `signal`, as the program it ran ended. */
+  /**
+   * End the launcher with `signal`, as the program it ran ended.
+   *
+   * @param signal The signal to end by.
+   * @evidence contracts/common.md#principled-implementation The listeners go first, so the signal's default action ends the process and its parent reads that signal.
+   * @evidence contracts/common.md#clear-and-simple-design Release, send, and one status for a signal that cannot be sent.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A status stands for the signal only where the platform refuses to send it.
+   * @evidence contracts/common.md#meaningful-documentation The summary states how the launcher ends.
+   * @evidence contracts/portability.md#os-neutral-implementation Windows cannot send every signal a program can end with, and the refusal still ends the run as a failure.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One signal.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A signal is an effect and is not shared.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Every listener is released before the signal is sent.
+   */
   public raise(signal: NodeJS.Signals): void {
     this.dispose();
     try {
@@ -72,7 +107,18 @@ export class LauncherSignals {
     }
   }
 
-  /** Stop listening, restoring each signal's default action. */
+  /**
+   * Stop listening, restoring each signal's default action.
+   *
+   * @evidence contracts/common.md#principled-implementation Node restores the default action once the last listener of a signal is gone.
+   * @evidence contracts/common.md#clear-and-simple-design Every hold is released by the function that opened it.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only this run's listeners are removed.
+   * @evidence contracts/common.md#meaningful-documentation The summary states the effect.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The held signals were chosen for the platform when they were opened.
+   * @evidence contracts/performance.md#efficient-algorithms One call per held signal.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A second call finds nothing to release.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The list is emptied as it is released.
+   */
   public dispose(): void {
     for (const release of this.releases.splice(0)) release();
   }
@@ -90,7 +136,18 @@ export class LauncherSignals {
 }
 
 export namespace LauncherSignals {
-  /** The part of a spawned child the signal forwarding needs. */
+  /**
+   * The part of a spawned child the signal forwarding needs.
+   *
+   * @evidence contracts/common.md#principled-implementation Exit code and signal together tell whether the child still runs, as Node documents them.
+   * @evidence contracts/common.md#clear-and-simple-design The three members the forwarding reads or calls.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Node's own `ChildProcess` fits it unchanged.
+   * @evidence contracts/common.md#meaningful-documentation Each member states when it is `null` or what it sends.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The type performs no process operation.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A type declaration chooses no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type declaration computes nothing.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A type declaration holds nothing.
+   */
   export interface ForwardTarget {
     /**
      * Send `signal` to the child.

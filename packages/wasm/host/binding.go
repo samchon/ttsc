@@ -29,29 +29,101 @@ var (
 // @evidenceExclude contracts/portability.md#os-neutral-implementation JavaScript declares engine operations and no path or process operation.
 type JavaScript interface {
   // Global reads a property of globalThis.
+  //
+  // @evidence contracts/common.md#principled-implementation The read is one property access of the engine, whose missing property is a value of kind "undefined".
+  // @evidence contracts/common.md#clear-and-simple-design It only reads; Binding decides what the kind means.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts An absent signal is reported as such instead of being replaced by a callable default.
+  // @evidence contracts/common.md#meaningful-documentation The comment names the object that is read.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Global declares a signature; the implementation owns what it holds.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms Global declares a signature and chooses no algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work Global declares a signature and shares no computation.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation Global names an engine property and no path or process.
   Global(name string) JavaScriptValue
 
   // SetGlobal assigns a property of globalThis. The value is made of maps,
   // slices, scalars and the results of Function and Promise.
+  //
+  // @evidence contracts/common.md#principled-implementation The accepted values are those syscall/js converts, so an implementation has no conversion to choose.
+  // @evidence contracts/common.md#clear-and-simple-design One assignment installs a whole API object.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts The page sees the assigned object itself, not a partly filled one.
+  // @evidence contracts/common.md#meaningful-documentation The comment lists what the value may hold.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources SetGlobal declares a signature; globalThis owns the assigned value.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms SetGlobal declares a signature and chooses no algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work SetGlobal declares a signature and shares no computation.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation SetGlobal names an engine property and no path or process.
   SetGlobal(name string, value any)
 
   // InvokeGlobal calls a function of globalThis.
+  //
+  // @evidence contracts/common.md#principled-implementation Binding calls it only after Global reported a function of that name.
+  // @evidence contracts/common.md#clear-and-simple-design The result is left out, because a signal has none to read.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts The page's own function runs; nothing answers in its place.
+  // @evidence contracts/common.md#meaningful-documentation The comment names the object whose function is called.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources InvokeGlobal declares a signature and retains nothing.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms InvokeGlobal declares a signature and chooses no algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work InvokeGlobal declares a signature and shares no computation.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation InvokeGlobal names an engine function and no path or process.
   InvokeGlobal(name string, arguments ...any)
 
   // Error creates an Error object.
+  //
+  // @evidence contracts/common.md#principled-implementation A page expects a refusal and a rejection to carry the engine's own Error.
+  // @evidence contracts/common.md#clear-and-simple-design The message is its only input.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts The object is an Error, not an object of the same shape.
+  // @evidence contracts/common.md#meaningful-documentation The comment names the created type.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Error declares a signature; the receiver of the object owns it.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms Error declares a signature and chooses no algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work Error declares a signature and shares no computation.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation Error is an engine type and involves no path or process.
   Error(message string) any
 
   // Function creates a function that lives as long as the runtime.
+  //
+  // @evidence contracts/common.md#principled-implementation The endpoints stay callable until the Worker ends, so the function has no earlier release.
+  // @evidence contracts/common.md#clear-and-simple-design The callback receives the arguments alone, because no endpoint reads its receiver.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts The page calls the Go callback itself.
+  // @evidence contracts/common.md#meaningful-documentation The comment states the lifetime.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Function declares a signature; the implementation owns the handle for the stated lifetime.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms Function declares a signature and chooses no algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work Function declares a signature and shares no computation.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation Function is an engine value and involves no path or process.
   Function(run func(arguments []JavaScriptValue) any) any
 
   // Promise calls start at once and creates a promise. start calls one of its
   // arguments once, then or later.
+  //
+  // @evidence contracts/common.md#principled-implementation The order is that of the engine's own Promise constructor.
+  // @evidence contracts/common.md#clear-and-simple-design The caller decides when and how the promise settles.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts A failure has its own argument and is never passed as a result.
+  // @evidence contracts/common.md#meaningful-documentation The comment states when start runs and what it owes.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Promise declares a signature; the implementation releases its executor.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms Promise declares a signature and chooses no algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work Promise declares a signature and shares no computation.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation Promise is an engine value and involves no path or process.
   Promise(start func(resolve, reject func(any))) any
 
   // Report writes one line to the error stream.
+  //
+  // @evidence contracts/common.md#principled-implementation A refusal has to be visible even on a page that listens to no signal.
+  // @evidence contracts/common.md#clear-and-simple-design It takes the finished text and adds only the line end.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts The reason is written, not dropped.
+  // @evidence contracts/common.md#meaningful-documentation The comment names the stream.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Report declares a signature and retains nothing.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms Report declares a signature and chooses no algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work Report declares a signature and shares no computation.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation Report writes text and interprets no path or process.
   Report(message string)
 
   // Wait keeps the program alive until its Worker ends.
+  //
+  // @evidence contracts/common.md#principled-implementation The installed functions work only while the Go program runs.
+  // @evidence contracts/common.md#clear-and-simple-design It has no condition, because only the Worker ends the wait.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts The wait is no timer that could end too early.
+  // @evidence contracts/common.md#meaningful-documentation The comment states what ends the wait.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Wait declares a signature; the Worker's end releases the program.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms Wait declares a signature and chooses no algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work Wait declares a signature and shares no computation.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation Wait involves no path and no process of the system.
   Wait()
 }
 
@@ -67,21 +139,75 @@ type JavaScript interface {
 // @evidenceExclude contracts/portability.md#os-neutral-implementation JavaScriptValue declares readers and no path or process operation.
 type JavaScriptValue interface {
   // Kind is the typeof name of the value, except "null" for null.
+  //
+  // @evidence contracts/common.md#principled-implementation The engine's typeof names decide the reader, with null told apart because typeof calls it an object.
+  // @evidence contracts/common.md#clear-and-simple-design One name selects among the other readers.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts Null is not passed off as an object with no properties.
+  // @evidence contracts/common.md#meaningful-documentation The comment states the one difference from typeof.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Kind declares a reader and retains nothing.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms Kind declares a reader and chooses no algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work Kind declares a reader and shares no computation.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation Kind describes an engine value and no path or process.
   Kind() string
 
   // Keys lists the own enumerable property names of an object in their order.
+  //
+  // @evidence contracts/common.md#principled-implementation The names and their order are those of Object.keys, so options keep the order the page wrote.
+  // @evidence contracts/common.md#clear-and-simple-design Names alone are returned; Get reads each value.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts Inherited names are left out instead of being taken for options.
+  // @evidence contracts/common.md#meaningful-documentation The comment states the population and the order.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Keys declares a reader; its caller owns the list.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms Keys declares a reader and chooses no algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work Keys declares a reader and shares no computation.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation Keys lists engine properties and no path or process.
   Keys() []string
 
   // Get reads a property of an object.
+  //
+  // @evidence contracts/common.md#principled-implementation The read is one property access, so a getter of the page runs as it would in JavaScript.
+  // @evidence contracts/common.md#clear-and-simple-design The result is a value of the same interface.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts A missing property is a value of kind "undefined", not an empty string.
+  // @evidence contracts/common.md#meaningful-documentation The comment states that the value must be an object.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Get declares a reader and retains nothing.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms Get declares a reader and chooses no algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work Get declares a reader and shares no computation.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation Get names an engine property and no path or process.
   Get(name string) JavaScriptValue
 
   // Bool reads a boolean.
+  //
+  // @evidence contracts/common.md#principled-implementation It applies to the kind "boolean" alone, as the reader of syscall/js does.
+  // @evidence contracts/common.md#clear-and-simple-design One reader serves one kind.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts Another kind is not read by its truthiness.
+  // @evidence contracts/common.md#meaningful-documentation The comment names the kind.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Bool declares a reader and retains nothing.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms Bool declares a reader and chooses no algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work Bool declares a reader and shares no computation.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation Bool reads an engine value and no path or process.
   Bool() bool
 
   // Float reads a number.
+  //
+  // @evidence contracts/common.md#principled-implementation A JavaScript number is a float64, so the value is exact.
+  // @evidence contracts/common.md#clear-and-simple-design One reader serves one kind.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts Another kind is not parsed as a number.
+  // @evidence contracts/common.md#meaningful-documentation The comment names the kind.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Float declares a reader and retains nothing.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms Float declares a reader and chooses no algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work Float declares a reader and shares no computation.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation Float reads an engine value and no path or process.
   Float() float64
 
   // String reads a string.
+  //
+  // @evidence contracts/common.md#principled-implementation It applies to the kind "string" alone, as Kind tells the caller.
+  // @evidence contracts/common.md#clear-and-simple-design One reader serves one kind.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts Another kind is not described as text.
+  // @evidence contracts/common.md#meaningful-documentation The comment names the kind.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources String declares a reader and retains nothing.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms String declares a reader and chooses no algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work String declares a reader and shares no computation.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation String reads an engine value and no path or process.
   String() string
 }
 
