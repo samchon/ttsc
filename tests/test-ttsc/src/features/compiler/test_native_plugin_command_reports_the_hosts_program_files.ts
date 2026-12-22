@@ -51,11 +51,23 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
   fs.writeFileSync(library, "");
   const host = path.join(root, "host");
   fs.writeFileSync(host, "");
-  const execution = BuildExecution.resolveExecutionContext({
-    binary: compiler,
-    cwd: root,
-    plugins: false,
-  });
+  // Without plugins there is no record store, so the real selection would hash
+  // the whole Node executable again for every command below.
+  const node = path.join(root, "node");
+  const selections: string[] = [];
+  const execution = {
+    ...BuildExecution.resolveExecutionContext({
+      binary: compiler,
+      cwd: root,
+      plugins: false,
+    }),
+    edges: {
+      node: (_env?: NodeJS.ProcessEnv, cwd?: string) => {
+        selections.push(cwd!);
+        return node;
+      },
+    },
+  };
   const plugin: ITtscLoadedNativePlugin = {
     binary: host,
     config: { transform: "@unit/host" },
@@ -144,6 +156,8 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
   assert.equal(command.env.CALLER, "kept");
   assert.equal(command.env.TTSC_BATCH, "1");
   assert.equal(command.env.TTSC_TSGO_BINARY, compiler);
+  assert.equal(command.env.TTSC_NODE_BINARY, node);
+  assert.deepEqual(selections, [root], "one selection for one command");
   assert.equal(command.env.TTSC_WATCH_WRITE_IF_CHANGED, undefined);
   assert.equal(command.env.TTSC_PROGRAM_FILES_CONFIG, execution.tsconfig);
   assert.match(
