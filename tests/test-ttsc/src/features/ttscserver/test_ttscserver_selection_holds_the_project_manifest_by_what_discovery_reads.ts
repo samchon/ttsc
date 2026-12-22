@@ -26,7 +26,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    configuration also read the manifest: a `scripts` edit refuses it, and no
  *    manifest is named.
  *
- * @evidence contracts/testing.md#behavioral-verification The real captureLSPPluginSelectionInputs runs over a real manifest with the load's own hash (hashHostInputPaths) and projection (DiscoveryManifestProjection.observe), and its returned wire value is inspected.
+ * @evidence contracts/testing.md#behavioral-verification The real captureLSPPluginSelectionInputs runs over a real manifest with the load's own hash (hashHostInputPaths) and projection (DiscoveryManifestProjection.of), and its returned wire value is inspected.
  * @evidence contracts/testing.md#independent-expectations Whether each edit touches a member discovery reads is written in the case; the wire's member list is compared with the projection's own member set, and the manifest path with the input the load reported.
  * @evidence contracts/testing.md#distinguishing-cases An unread-member edit holds only when the load recorded a projection; a read-member edit refuses with one; a load without one keeps the whole-hash rule and names nothing.
  * @evidence contracts/testing.md#execution-ownership The unit owns its temporary project and runs no native host.
@@ -48,7 +48,7 @@ export function test_ttscserver_selection_holds_the_project_manifest_by_what_dis
   fs.writeFileSync(manifest, original);
   const hash = hashHostInputPaths([manifest])[manifest]!;
   assert.equal(typeof hash, "string", "the manifest is hashed");
-  const projection = DiscoveryManifestProjection.observe(manifest, hash);
+  const projection = DiscoveryManifestProjection.of(fs.readFileSync(manifest));
   assert.notEqual(projection, undefined, "the manifest is projected");
   const load = (projected: boolean) => ({
     deferredHostInputs: [],

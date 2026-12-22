@@ -170,7 +170,7 @@ export function test_ttscserver_selection_holds_every_input_of_its_load(): void 
     const hash = hashHostInputPaths([location])[location]!;
     const loaded = {
       discoveryManifestProjections: {
-        [location]: DiscoveryManifestProjection.observe(location, hash)!,
+        [location]: DiscoveryManifestProjection.of(fs.readFileSync(location))!,
       },
       hostInputHashes: { [location]: hash },
       hostInputs: [location],

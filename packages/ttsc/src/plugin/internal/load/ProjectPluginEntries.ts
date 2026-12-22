@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import type { ParsedTexts } from "../../../internal/ParsedTexts";
 import type { ITtscProjectPluginConfig } from "../../../structures/ITtscProjectPluginConfig";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import { PluginPackageResolution } from "./PluginPackageResolution";
@@ -94,6 +95,8 @@ export namespace ProjectPluginEntries {
     readonly projectManifest?: PluginPackageResolution.PackageManifest;
     /** Resolved project `package.json` path, or undefined when absent. */
     readonly projectPackageJson?: string;
+    /** The texts of the manifests the load observed; others are read. */
+    readonly texts?: ParsedTexts;
     /**
      * Optional resolver override for counting/testing; defaults to
      * `PluginPackageResolution.resolveDependencyPackageJson`.
@@ -125,7 +128,7 @@ export namespace ProjectPluginEntries {
    * @evidence contracts/common.md#meaningful-documentation Native JSDoc states explicit versus discovered ordering; private code comments explain inherited-base choice and invalid-marker diagnostics, with separate tags following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Shared relative detection and native dirname/shared resolver preserve OS-neutral consumer/declarer bases, including Windows relative config spelling.
    * @evidence contracts/performance.md#efficient-algorithms Explicit lists map directly; otherwise configured entries are mapped before a separate index pass. Automatic discovery includes native manifest/ancestor queries, dependency-name enumeration, selected target resolution and marker record copies. Set membership avoids duplicate cross products, while full name/path/manifest bytes and native query work remain part of cost.
-   * @evidence contracts/performance.md#reuse-equivalent-work Invocation-local transform identity indexes are reused across every automatic entry, and optional load-local bracketed discovery readings from collectProjectHostInputs avoid re-resolving every direct dependency's package.json within the same load. Nothing is retained across calls.
+   * @evidence contracts/performance.md#reuse-equivalent-work Invocation-local transform identity indexes are reused across every automatic entry, and optional load-local bracketed discovery readings from collectProjectHostInputs avoid re-resolving every direct dependency's package.json within the same load, and reading it again where the load holds its text. Nothing is retained across calls.
    *
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The output and Set indexes are invocation-owned and acquire no persistent resource or collection.
    */
@@ -211,7 +214,10 @@ export namespace ProjectPluginEntries {
       if (packageJson === undefined) {
         continue;
       }
-      const manifest = PluginPackageResolution.readPackageManifest(packageJson);
+      const manifest = PluginPackageResolution.readPackageManifest(
+        packageJson,
+        discovery?.texts,
+      );
       const config = readPackagePluginConfig(name, manifest);
       if (config === undefined || config.enabled === false) {
         continue;

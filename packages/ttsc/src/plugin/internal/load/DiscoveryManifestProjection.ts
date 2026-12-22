@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 
 import { manifestMemberProjection } from "../../../compiler/internal/input/packageManifestProjection";
@@ -27,11 +26,11 @@ import { manifestMemberProjection } from "../../../compiler/internal/input/packa
  * those may read members outside this set.
  *
  * @evidence contracts/common.md#principled-implementation The member set is every member the discovery reader and Node's package-scope resolution read from the project manifest, and the shared projection keeps each occurrence verbatim.
- * @evidence contracts/common.md#clear-and-simple-design The shared manifest projection parses; this owner supplies the discovery member set and the read that pairs a projection with the hash it stands beside.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A projection is taken only from bytes whose hash is the recorded one, and any text the shared parser cannot project keeps its whole-text proof.
+ * @evidence contracts/common.md#clear-and-simple-design The shared manifest projection parses; this owner supplies the discovery member set and the check of a recorded projection.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The load projects the very bytes whose hash it records, and any text the shared parser cannot project keeps its whole-text proof.
  * @evidence contracts/common.md#meaningful-documentation The prose names each reader and the members it reads.
  * @evidence contracts/portability.md#os-neutral-implementation Native reads of one path; the projection depends only on its bytes.
- * @evidence contracts/performance.md#efficient-algorithms One read and one hash of a manifest when recording, one read and one projection when a changed hash is checked.
+ * @evidence contracts/performance.md#efficient-algorithms One projection of bytes the load holds when recording, one read and one projection when a changed hash is checked.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes the manifest as it is now; callers decide when.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Only digests escape; bytes are call-local and no handle is kept.
  */
@@ -68,35 +67,6 @@ export namespace DiscoveryManifestProjection {
       "plugin-discovery-manifest-v1",
       MEMBERS,
     );
-  }
-
-  /**
-   * The projection of `file` as it is now, when its bytes still hash to `hash`,
-   * the raw-content SHA-256 a load recorded for it.
-   *
-   * @param file The manifest path.
-   * @param hash The raw-content SHA-256 a load recorded for it.
-   * @returns The projection, or `undefined` when the file cannot be read, its
-   *   bytes no longer hash to `hash`, or the text cannot be projected.
-   * @evidence contracts/common.md#principled-implementation The projection is taken from the very bytes whose hash is the recorded one, so it stands beside that hash.
-   * @evidence contracts/common.md#clear-and-simple-design One read, one hash comparison and one projection.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable file or a changed hash yields `undefined` rather than a projection of other bytes.
-   * @evidence contracts/common.md#meaningful-documentation Parameters and each `undefined` case are stated.
-   * @evidence contracts/portability.md#os-neutral-implementation A native read of one path.
-   * @evidence contracts/performance.md#efficient-algorithms One read, one SHA-256 and at most one parse.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes the manifest as it is now; callers decide when.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The bytes are call-local and no handle is kept.
-   */
-  export function observe(file: string, hash: string): string | undefined {
-    let bytes: Buffer;
-    try {
-      bytes = fs.readFileSync(file);
-    } catch {
-      return undefined;
-    }
-    return crypto.createHash("sha256").update(bytes).digest("hex") === hash
-      ? of(bytes)
-      : undefined;
   }
 
   /**

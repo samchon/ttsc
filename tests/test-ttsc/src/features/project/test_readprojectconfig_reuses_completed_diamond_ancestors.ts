@@ -23,8 +23,10 @@ import {
  * 3. Assert unique reads, declared-edge resolutions and ordered merged values.
  * 4. Require the plugin loader's independent config confirmation on that DAG, with
  *    one parse for both observations, and a new parse for every edited text.
+ * 5. Count the file reads of that load and of one that discovers packages
+ *    (samchon/ttsc#2873).
  *
- * @evidence contracts/testing.md#behavioral-verification Calls readProjectConfig and uses V8's supported precise function counts to require one readJsoncFile call per distinct config and one resolveTsconfigExtends call per declared edge. Also asserts inherited values, final-consumer paths and exact configPaths order. The actual no-plugin loader must perform two independent reader observations, each reading all distinct configs, while preserving its host-input proofs.
+ * @evidence contracts/testing.md#behavioral-verification Calls readProjectConfig and uses V8's supported precise function counts to require one readJsoncFile call per distinct config and one resolveTsconfigExtends call per declared edge. Also asserts inherited values, final-consumer paths and exact configPaths order. The actual no-plugin loader must select all distinct configs in each of two reader observations, the second over the bytes it hashed, while preserving its host-input proofs.
  * @evidence contracts/testing.md#independent-expectations Authored layer counts give 2d+2 files and 4d+2 edges independently of reader traversal. Explicit left/right target values establish last-base precedence; literal DFS postorder establishes deduplicated configPaths.
  * @evidence contracts/testing.md#distinguishing-cases Empty singleton, duplicate direct bases and depths one and six distinguish no sharing, immediate sharing and recursively shared completed work. Separate reads each require their own full unique population, ruling out a persistent result cache; the actual loader's two observations distinguish invocation reuse from skipped stability confirmation. Observation and error cases have separate named owners.
  * @evidence contracts/testing.md#execution-ownership The sequential source-unit runner invokes this async entry. An in-process inspector session observes real source calls on a private fixture filesystem and disconnects in finally. loadProjectPlugins receives entries:false and exits with no native plugins before descriptor/source-host preparation; no subprocess, install, native producer or product host runs.
@@ -140,6 +142,10 @@ export async function test_readprojectconfig_reuses_completed_diamond_ancestors(
       // The second observation proves stability; equal text needs no parse.
       ["parseJsonc", "parseJsonc", 14],
       ["resolveTsconfigExtends", "resolveTsconfigExtends", 52],
+      // The disk is asked to discover the configs, to hash them and to hash them
+      // again at the end. The accepted reading takes the hashed bytes.
+      ["ParsedTexts", "readText", 14],
+      ["RuntimeFilesystem", "readObservedRegularFile", 28],
     ] as const) {
       check(`loader retains independent ${functionName} observations`, () => {
         const counts = coverage.result
@@ -152,6 +158,60 @@ export async function test_readprojectconfig_reuses_completed_diamond_ancestors(
         assert.deepEqual(counts, [expected]);
       });
     }
+    // Discovery takes the hashed bytes too: the config and the project manifest
+    // are read three times and the dependency's twice (samchon/ttsc#2873).
+    const app = path.join(root, "app");
+    const dependency = path.join(app, "node_modules", "dep");
+    fs.mkdirSync(dependency, { recursive: true });
+    write("app/tsconfig.json", {});
+    write("app/package.json", { dependencies: { dep: "1" } });
+    write("app/node_modules/dep/package.json", { name: "dep" });
+    const discovered = loadProjectPlugins({
+      binary: "",
+      tsconfig: path.join(app, "tsconfig.json"),
+    });
+    const { result: observed } = await session.post(
+      "Profiler.takePreciseCoverage",
+    );
+    check("one discovery reads each file as often as its proof needs", () => {
+      assert.deepEqual(discovered.nativePlugins, []);
+      assert.deepEqual(
+        [
+          path.join(app, "package.json"),
+          path.join(dependency, "package.json"),
+        ].filter((file) => discovered.hostInputHashes[file] === undefined),
+        [],
+      );
+      assert.deepEqual(
+        [
+          ["ParsedTexts", "readText"],
+          ["RuntimeFilesystem", "readObservedRegularFile"],
+        ].map(([file, name]) =>
+          observed
+            .filter(({ url }) =>
+              url.replaceAll("\\", "/").endsWith(`/${file}.ts`),
+            )
+            .flatMap(({ functions }) => functions)
+            .filter(({ functionName }) => functionName === name)
+            .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0),
+        ),
+        [2, 6],
+      );
+    });
+    check("observed bytes stand for their file alone", () => {
+      const contents = new Map<string, Buffer>();
+      const texts = new ParsedTexts(contents);
+      const manifest = path.join(app, "package.json");
+      contents.set(manifest, Buffer.from('{"name":"observed"}'));
+      const names = () =>
+        [manifest, path.join(dependency, "package.json")].map(
+          (file) =>
+            PluginPackageResolution.readPackageManifest(file, texts)?.name,
+        );
+      assert.deepEqual(names(), ["observed", "dep"]);
+      contents.clear();
+      assert.deepEqual(names(), [undefined, "dep"]);
+    });
     check("a shared parse stands only for its own text", () => {
       const tsconfig = path.join(root, "entry.json");
       const texts = new ParsedTexts();

@@ -17,6 +17,7 @@ import { javascriptRuntimeCapabilities } from "../../../internal/javascriptRunti
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import { spawnSyncResilient } from "../../../internal/spawnSyncResilient";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
+import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
 import type { ITtscPlugin } from "../../../structures/ITtscPlugin";
 import type { ITtscPluginContributor } from "../../../structures/ITtscPluginContributor";
 import type { ITtscPluginFactoryContext } from "../../../structures/ITtscPluginFactoryContext";
@@ -121,7 +122,7 @@ import { validatePluginSource } from "./validatePluginSource";
  * @evidence contracts/common.md#meaningful-documentation Native JSDoc explains result provenance, environment and path options; helper comments explain input races, conservative proof omission, fallback authority and cleanup. Member/tag spacing and separated concepts follow the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native path handling and hidden spawn with explicit argv/environment implement OS-neutral selection and process execution. Physical identities are preserved separately from lexical candidates; Bun-specific differences are capability decisions, not OS guesses.
  * @evidence contracts/performance.md#efficient-algorithms Input merging and conflicts use Sets/maps and sorted path populations, with path/key/value byte costs. Discovery can repeat config/manifest/candidate reads and full hashes; the lookup of an entry observes only what the resolver reads before the file it selects; descriptor work includes runtime probes, full observation/JSON processing and possibly synchronous evaluation. Watch-only preliminary publication can temporarily digest/watch the full admitted module as well as its package before kind is known; callbacks delegate topology reconciliation. Load-local replacement readings serve preliminary and final publication. Package selection groups equivalent module contexts and batches entries through Go list without dependency compilation; per-load selected-tool manifest readers share overlay readings. Builds delegate source/environment hashing, copying, cold materialized ownership admission and Go execution; per-load digest maps share selected work. Composition can be quadratic in configured plugins/aliases, and native lookup/file/output bytes are not bounded by plugin count alone.
- * @evidence contracts/performance.md#reuse-equivalent-work Descriptor hits require the cache's context/environment/runtime/version identity and matching recorded projections, subject to producer declarations and sequential-observation limits; post-evaluation verification shares one per-entry observation map across parsed, runtime and merged host-input checks (and reuses the cache reader's just-observed hashes and realpaths on a hit), dropped as soon as the entry settles. Bracketed project-host discovery shares its resolved direct-dependency manifests with the same load's entry resolver. Synchronous multi-directory package-selection and plugin-source loops share a loop-local witness observation map without crossing yields or builds. Per-load source/environment maps share directory-keyed digests between package selection and builds, and one selected transform host serves linked contributors. Across processes, the record store opened here proves unchanged sources, toolchain and runtime from separable metadata and answers equal package selections and runtime probes (#1721, #1722, #1723); a store whose root lies inside a plugin source is withdrawn before any source is proven. These identities do not certify every undeclared read or atomic filesystem stability.
+ * @evidence contracts/performance.md#reuse-equivalent-work Descriptor hits require the cache's context/environment/runtime/version identity and matching recorded projections, subject to producer declarations and sequential-observation limits; post-evaluation verification shares one per-entry observation map across parsed, runtime and merged host-input checks (and reuses the cache reader's just-observed hashes and realpaths on a hit), dropped as soon as the entry settles. Bracketed project-host discovery reads its configs and manifests from the bytes it hashed, and shares its resolved direct-dependency manifests and their texts with the same load's entry resolver. Synchronous multi-directory package-selection and plugin-source loops share a loop-local witness observation map without crossing yields or builds. Per-load source/environment maps share directory-keyed digests between package selection and builds, and one selected transform host serves linked contributors. Across processes, the record store opened here proves unchanged sources, toolchain and runtime from separable metadata and answers equal package selections and runtime probes (#1721, #1722, #1723); a store whose root lies inside a plugin source is withdrawn before any source is proven. These identities do not certify every undeclared read or atomic filesystem stability.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Finally restores injected environment locators, attempts evaluator directory removal and closes direct-evaluator diagnostic descriptors. Close/removal can fail; synchronous completion concerns the selected evaluator and does not certify arbitrary descendants are gone. Generation maps/results scale with observed data, and disk diagnostics/result/observation files have no independent byte ceiling here. Default disk pruning has its own interval/protection/failure policy; explicit roots remain caller-owned.
  */
 export function loadProjectPlugins(options: {
@@ -1549,10 +1550,13 @@ function collectHostInputSnapshot(
 
 /**
  * Read one project configuration while its complete discovery surface remains
- * unchanged. The preliminary read discovers the input set; the accepted read is
- * bracketed by equal fingerprints for that same set. A repeatedly changing
- * project is still returned so compilation can make progress, but without any
- * cache proof for the ambiguous snapshot.
+ * unchanged. The preliminary read discovers the input set, whose contents are
+ * then hashed. The accepted read takes those very bytes, bracketed by equal
+ * metadata and physical paths for that same set, so the disk is not asked for
+ * the content again until the load ends and the hashes are revalidated
+ * (samchon/ttsc#2873). A repeatedly changing project is still returned so
+ * compilation can make progress, but without any cache proof for the ambiguous
+ * snapshot.
  */
 function readProjectHostInputSnapshot(options: {
   cwd?: string;
@@ -1564,10 +1568,11 @@ function readProjectHostInputSnapshot(options: {
 }): ProjectHostInputSnapshot {
   const { includePluginDiscovery, pluginConfigDir, ...projectOptions } =
     options;
-  // Each pass reads every file, which is the proof that it held still. A text
-  // that did not change is parsed once for all passes.
-  const configs = new ParsedTexts();
-  const manifests = new ParsedTexts();
+  // The bytes the current attempt hashed. A text that did not change is parsed
+  // once for all passes.
+  const contents = new Map<string, Buffer>();
+  const configs = new ParsedTexts(contents);
+  const manifests = new ParsedTexts(contents);
   let project = readProjectConfig(projectOptions, undefined, configs);
   let hostInputs = collectProjectHostInputs(
     project,
@@ -1578,10 +1583,19 @@ function readProjectHostInputSnapshot(options: {
   );
   const observedInputs = new Set(hostInputs);
   for (let attempt = 0; attempt < 3; attempt++) {
-    const beforePhase = HostInputObservationPhase.create();
+    // Taken before the contents, or a write between the two would pass for one
+    // that the contents already show.
+    const beforeSignatures = HostInputMetadataSignatures.observeAll(hostInputs);
+    contents.clear();
+    const beforePhase = HostInputObservationPhase.create({
+      readFile: (file, noFollow) => {
+        const bytes = RuntimeFilesystem.readObservedRegularFile(file, noFollow);
+        if (bytes !== undefined) contents.set(String(file), bytes);
+        return bytes;
+      },
+    });
     const before = hashHostInputPaths(hostInputs, beforePhase);
     const beforeRealpaths = realpathHostInputPaths(hostInputs, beforePhase);
-    const beforeSignatures = HostInputMetadataSignatures.observeAll(hostInputs);
     const candidateProject = readProjectConfig(
       projectOptions,
       undefined,
@@ -1591,6 +1605,7 @@ function readProjectHostInputSnapshot(options: {
       ? {
           dependencyManifests: new Map<string, string | undefined>(),
           projectManifestInput: undefined as string | undefined,
+          texts: manifests,
         }
       : undefined;
     const candidateInputs = collectProjectHostInputs(
@@ -1601,14 +1616,14 @@ function readProjectHostInputSnapshot(options: {
       manifests,
     );
     for (const input of candidateInputs) observedInputs.add(input);
-    const afterPhase = HostInputObservationPhase.create();
-    const after = hashHostInputPaths(candidateInputs, afterPhase);
-    const afterRealpaths = realpathHostInputPaths(candidateInputs, afterPhase);
+    const afterRealpaths = realpathHostInputPaths(
+      candidateInputs,
+      HostInputObservationPhase.create(),
+    );
     const afterSignatures =
       HostInputMetadataSignatures.observeAll(candidateInputs);
     if (
       equalHostInputLists(hostInputs, candidateInputs) &&
-      equalHostInputHashes(before, after) &&
       equalHostInputHashes(beforeRealpaths, afterRealpaths) &&
       beforeSignatures !== undefined &&
       afterSignatures !== undefined &&
@@ -1618,10 +1633,10 @@ function readProjectHostInputSnapshot(options: {
         discovery: discovered,
         discoveryManifestProjections: discoveryManifestProjection(
           discovered?.projectManifestInput,
-          after,
+          contents,
           candidateProject,
         ),
-        hostInputHashes: after,
+        hostInputHashes: before,
         hostInputRealpaths: afterRealpaths,
         hostInputs: candidateInputs,
         project: candidateProject,
@@ -1641,29 +1656,29 @@ function readProjectHostInputSnapshot(options: {
 
 /**
  * The discovery projection of the project manifest discovery read, keyed by its
- * input spelling, taken from bytes that still hash as the accepted read did
- * (`DiscoveryManifestProjection`). None when discovery read no manifest, when
- * the project configuration also reads the manifest, whose reader is not
- * bounded by the discovery member set, or when the manifest moved since. The
- * package lookup of an `extends` reads only `name` and `exports` of the scope
- * around the config, and discovery's set holds both.
+ * input spelling, taken from the bytes whose hash the snapshot records
+ * (`DiscoveryManifestProjection`). None when discovery read no manifest, or
+ * when the project configuration also reads the manifest, whose reader is not
+ * bounded by the discovery member set. The package lookup of an `extends` reads
+ * only `name` and `exports` of the scope around the config, and discovery's set
+ * holds both.
  */
 function discoveryManifestProjection(
   manifest: string | undefined,
-  hashes: Readonly<Record<string, string | null>>,
+  contents: ReadonlyMap<string, Buffer>,
   project: ITtscParsedProjectConfig,
 ): Record<string, string> {
   if (manifest === undefined) return {};
-  const hash = hashes[manifest];
+  const bytes = contents.get(manifest);
   if (
-    typeof hash !== "string" ||
+    bytes === undefined ||
     (project.configPackageInputs?.get(manifest) !== "scope" &&
       [...project.configPaths, ...(project.configInputs ?? [])].some(
         (file) => path.resolve(file) === manifest,
       ))
   )
     return {};
-  const projection = DiscoveryManifestProjection.observe(manifest, hash);
+  const projection = DiscoveryManifestProjection.of(bytes);
   return projection === undefined ? {} : { [manifest]: projection };
 }
 
