@@ -81,6 +81,7 @@ export const test_waitforpluginbinary_times_out_on_live_owner_with_finite_durati
         sleep: (milliseconds: number) => {
           assert.ok(milliseconds > 0, "a poll must let time pass");
           clock += milliseconds;
+          assert.ok(clock < 10_000, "the wait outlives every idle limit");
           for (; packages < 5 && clock >= (packages + 1) * 400; ++packages) {
             fs.appendFileSync(stderr, `example.com/package-${packages}\n`);
             if (packages === 4) fs.writeFileSync(binaryPath, "binary");

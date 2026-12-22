@@ -32,7 +32,7 @@ type hostOptions struct {
   // selects those registered in this process, whose manifest then also stands
   // in the environment.
   linked         []any
-  quiet         bool
+  quiet          bool
   tsconfig       string
   verbose        bool
   singleThreaded bool
