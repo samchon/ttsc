@@ -67,6 +67,7 @@ func TestLSPProxyForwardsWhatItDoesNotOwn(t *testing.T) {
   }{
     {"a request", nil, []string{initialize}},
     {"an answer nobody asked for", nil, []string{answer("7", `{"capabilities":{"hoverProvider":true}}`)}},
+    {"an edit the server asks for", nil, []string{`<{"jsonrpc":"2.0","id":42,"method":"workspace/applyEdit","params":{"edit":{"changes":{}}}}`, `>{"jsonrpc":"2.0","id":42,"result":{"applied":true}}`}},
     {"no JSON from the editor", nil, []string{">not json but framed"}},
     {"no JSON from the server", nil, []string{"<upstream blob"}},
     {"a publication without a source", nil, []string{publish(`{"uri":"file:///x.ts","diagnostics":[]}`)}},
@@ -99,6 +100,7 @@ func TestLSPProxyForwardsWhatItDoesNotOwn(t *testing.T) {
     {"an owned command as a notification", commanding, []string{command("", `{"command":"ttsc.lint.fix"}`)}},
     {"a command without an object", commanding, []string{command(`"id":4,`, "42")}},
     {"another owner's command", commanding, []string{command(`"id":4,`, `{"command":"tsgo.refactor.extract"}`)}},
+    {"a document of another owner's formatter", commanding, []string{`>{"jsonrpc":"2.0","id":4,"method":"textDocument/formatting","params":{"textDocument":{"uri":"file:///a.ts"}}}`}},
     {"no capabilities to add to", commanding, []string{initialize, answer("1", "null")}},
 
     {"a publication without an object", finding, []string{publish(`"oops"`)}},
