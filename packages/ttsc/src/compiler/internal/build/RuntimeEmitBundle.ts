@@ -301,7 +301,7 @@ export class RuntimeEmitBundle {
       if (!/\.(?:[cm]?js|jsx)$/i.test(name)) continue;
       // The directive is the text's last line, so only a tail is decoded. A
       // longer last line is an inline map, which needs no file lookup.
-      const url = /\/\/[#@] sourceMappingURL=([^\r\n]*)[ \t\r\n]*$/
+      const url = /\/\/[#@] sourceMappingURL=([^\r\n]*)(?![^\r\n])[ \t\r\n]*$/
         .exec(
           bytes.subarray(Math.max(0, bytes.length - 8192)).toString("utf8"),
         )?.[1]

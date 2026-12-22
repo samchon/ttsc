@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import vm from "node:vm";
 
 import { parseLintDiagnostics } from "../../../../packages/playground/src/compiler/internal/parseLintDiagnostics";
 
@@ -19,6 +20,9 @@ import { parseLintDiagnostics } from "../../../../packages/playground/src/compil
  *    where no token starts, and one in another file at a position that holds a
  *    token of this source.
  * 3. Parse an empty stderr and one with no finding.
+ * 4. Find a path behind other text, and read an excerpt of a million characters
+ *    without a space within a limit that a reading from each of them cannot
+ *    keep.
  *
  * @evidence contracts/testing.md#behavioral-verification parseLintDiagnostics returns one normalized diagnostic per rendered finding, strips ANSI color, reads CRLF output, keeps only the first bracketed rule as the rule prefix, measures the identifier token at the reported column, moves another file's location into the message and returns nothing for noise. Complete deep-equal arrays reject a missed finding, a parsed excerpt line or a wrong length.
  * @evidence contracts/testing.md#independent-expectations The line format is the tsgo pretty-diagnostic format the lint plugin documents, and each token length is counted by hand from the authored source (value is 5, $id_1 is 5). Positions, severities and codes are literal values written into the authored stderr, not read back from the parser.
@@ -101,6 +105,34 @@ export function test_parse_lint_diagnostics_reads_rendered_findings_and_ignores_
       source,
       isSource,
     ),
+    [],
+  );
+
+  // A path begins at the start of its run, wherever that stands in the line.
+  for (const [line, file] of [
+    ["at C:\\x.ts:1:1 - error TS1: m", "\\x.ts"],
+    ["  a:b.ts:1:1 - error TS1: m", "b.ts"],
+  ] as const)
+    assert.equal(
+      parseLintDiagnostics(line, source, isSource)[0]?.message,
+      `${file}:1:1 - m`,
+    );
+  // An excerpt of a minified source is one long run and no finding.
+  assert.deepEqual(
+    [
+      ...vm.runInNewContext(
+        "run()",
+        {
+          run: () =>
+            parseLintDiagnostics(
+              `1 ${"a".repeat(1_000_000)}`,
+              source,
+              isSource,
+            ),
+        },
+        { timeout: 30_000 },
+      ),
+    ],
     [],
   );
 }

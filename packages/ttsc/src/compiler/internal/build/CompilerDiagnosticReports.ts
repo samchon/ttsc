@@ -247,7 +247,7 @@ function isExcerptPair(source: string, underline: string | undefined): boolean {
   return (
     /^ *\d+ /.test(source) &&
     underline !== undefined &&
-    /^ +~* *$/.test(underline)
+    /^ +(?:~+ *)?$/.test(underline)
   );
 }
 
@@ -301,7 +301,7 @@ function renderStream(text: string, stream: Stream): string {
     while (stream.plain[i] === "") ++i;
     if (/^ *Errors +Files *$/.test(stream.plain[i] ?? "")) {
       ++i;
-      while (/^ *\d+ {2,}.+:\d+$/.test(stream.plain[i] ?? "")) ++i;
+      while (/^ *\d+ {2}.+:\d+$/.test(stream.plain[i] ?? "")) ++i;
       while (stream.plain[i] === "") ++i;
     }
   }

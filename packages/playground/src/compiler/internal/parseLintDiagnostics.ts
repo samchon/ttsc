@@ -2,9 +2,11 @@ import type { ICompilerService } from "../../structures/ICompilerService";
 
 // Match `file:line:col - severity TS<code>: [rule-name] message` lines from
 // tsgo's pretty diagnostic renderer. ANSI color escapes are stripped first
-// so the matcher works on the exact text rendered in the Lint tab.
+// so the matcher works on the exact text rendered in the Lint tab. The file
+// begins where a run without spaces and colons does: a rendered source line can
+// hold a very long one, which is not read again from each of its characters.
 const LINT_LINE_REGEXP =
-  /([^\s:]+):(\d+):(\d+)\s+-\s+(error|warning)\s+TS(\d+):\s+(?:\[([^\]]+)\]\s+)?(.*)$/;
+  /(?:^|[\s:])([^\s:]+):(\d+):(\d+)\s+-\s+(error|warning)\s+TS(\d+):\s+(?:\[([^\]]+)\]\s+)?(.*)$/;
 // Strip real ANSI SGR sequences, which always start with ESC (0x1b). The
 // leading ESC byte is required — `/\[[0-9;]*m/g` would also chew innocuous
 // substrings like "[m" or "[0;1m" inside diagnostic messages, and would
