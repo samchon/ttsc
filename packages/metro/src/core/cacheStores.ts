@@ -92,7 +92,7 @@ function wrapStore(
  * @evidence contracts/portability.md#os-neutral-implementation Node path and os temp directory supply Metro's default store root; validation delegates native path/environment handling to its owners.
  * @evidence contracts/performance.md#efficient-algorithms Reads in flight observe each distinct input once; a write encodes the facts of its result once.
  * @evidence contracts/performance.md#reuse-equivalent-work A cached transform result is reused exactly when its recorded module evidence still matches current inputs and environment.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Input witnesses and stored facts live as long as the wrapped stores and are bounded by distinct inputs; clearing a store releases its facts.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Input witnesses live as long as the wrapped stores, one per distinct input. Each store keeps the facts of its recent results and releases them all when it is cleared.
  */
 export function wrapCacheStores(
   cacheStores: unknown,

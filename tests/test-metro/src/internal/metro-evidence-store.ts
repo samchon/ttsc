@@ -256,6 +256,76 @@ async function assertSharedFacts(root: string): Promise<void> {
   assert.deepEqual((await hits(recovering)).hits, ["m3"]);
 }
 
+/** Evidence whose facts are told apart by their names alone. */
+function evidence(...names: string[]) {
+  return buildTransformEvidence(
+    names.map((name) => ({
+      file: path.resolve(name),
+      evidence: {
+        identity: name,
+        missing: false,
+        state: { codec: "host" as const, hash: name },
+      },
+    })),
+    undefined,
+  );
+}
+
+/**
+ * Each edit of a module writes a result that shares one fact and brings one of
+ * its own. A process that remembers two results releases the facts of earlier
+ * edits, keeps the shared one, and reads old entries from the store.
+ */
+async function assertUnusedPacksAreReleased(): Promise<void> {
+  const raw = createMemoryStore();
+  let asked = 0;
+  const stored: string[] = [];
+  const watched: MemoryStore = {
+    ...raw,
+    get(key) {
+      ++asked;
+      return raw.get(key);
+    },
+    set(key, value) {
+      stored.push(key.toString("hex"));
+      return raw.set(key, value);
+    },
+  };
+  const facts = new TransformFactStore(watched, () => 0, 2);
+  await facts.write(evidence("shared"));
+  const first = await facts.write(evidence("shared", "edit-0"));
+  await facts.write(evidence("shared", "edit-1"));
+  await facts.write(evidence("shared", "edit-0"));
+  assert.equal(stored.length, 3, "a fact of the last two results is kept");
+  await facts.write(evidence("shared", "edit-2"));
+  await facts.write(evidence("shared", "edit-3"));
+  assert.equal(stored.length, 5);
+  await facts.write(evidence("shared", "edit-1"));
+  assert.deepEqual(
+    stored.slice(5),
+    [stored[2]],
+    "a fact no recent result used was released, and only that one",
+  );
+
+  assert.equal(asked, 0);
+  for (let round = 0; round < 2; ++round)
+    assert.deepEqual(await facts.read(first), evidence("shared", "edit-0"));
+  assert.equal(asked, 1, "an old entry loads its released pack once");
+
+  // Clearing the store during a load must not leave the pack known.
+  const other = new TransformFactStore(raw);
+  const reading = other.read(first);
+  other.clear();
+  raw.clear();
+  await reading;
+  assert.deepEqual(
+    await new TransformFactStore(raw).read(
+      await other.write(evidence("shared", "edit-0")),
+    ),
+    evidence("shared", "edit-0"),
+  );
+}
+
 /**
  * Another process can clear the store while this one still knows its packs. A
  * later result must not name a pack the store lost, and results written close
@@ -278,18 +348,6 @@ async function assertLostPacksAreWrittenAgain(): Promise<void> {
     },
   };
   const facts = new TransformFactStore(watched, () => clock);
-  const evidence = (...names: string[]) =>
-    buildTransformEvidence(
-      names.map((name) => ({
-        file: path.resolve(name),
-        evidence: {
-          identity: name,
-          missing: false,
-          state: { codec: "host" as const, hash: name },
-        },
-      })),
-      undefined,
-    );
   /** What a process that starts now reads for a stored result. */
   const restarted = (stored: unknown) =>
     new TransformFactStore(raw).read(stored);
@@ -342,6 +400,8 @@ async function assertLostPacksAreWrittenAgain(): Promise<void> {
  *    refuse the stored facts.
  * 5. Remove or alter stored facts behind a running process, on a supplied clock.
  *    Its next result must be readable by a process that starts afterwards.
+ * 6. Edit one module repeatedly in a process that remembers two results. Count
+ *    the facts it stores and loads, and clear the store during a load.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls production wrapCacheStores and buildTransformEvidence over real temporary files, verifying hits, misses after edits, hits after A-B-A restoration, candidate and tree invalidation, skipped volatile writes, clearing, all supported store shapes, and the number of stored facts and content reads.
  * @evidence contracts/testing.md#independent-expectations Each expected hit or miss follows from literal authored file/environment changes and protocol shapes, and each count from the authored list of distinct inputs, never from recomputing keys or evidence values.
@@ -794,6 +854,7 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
 
     await assertSharedFacts(path.join(root, "shared"));
     await assertLostPacksAreWrittenAgain();
+    await assertUnusedPacksAreReleased();
   } finally {
     fs.rmSync(root, { force: true, recursive: true, maxRetries: 10 });
   }
