@@ -33,6 +33,8 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  *    Program change.
  * 6. Create a file in a project the watched one references: the host's "same" is
  *    about its own Program, so both are listed.
+ * 7. Create one the host says moves membership: the build's report covers its own
+ *    project, and the referenced one is listed once more.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications over real files; its questions, its listings and the changes it reports are counted.
  * @evidence contracts/testing.md#independent-expectations The test authors each answer and the membership behind it, so the expected counts follow from the authored answer alone.
@@ -200,7 +202,7 @@ export async function test_watch_topology_asks_the_resident_host_before_listing_
   await verifyReferences();
 }
 
-/** 6. */
+/** 6 and 7. */
 async function verifyReferences(): Promise<void> {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-watch-candidates-references-"),
@@ -222,8 +224,10 @@ async function verifyReferences(): Promise<void> {
       }),
     );
   }
+  let answer: WatchMembershipAnswer = "same";
   const questions: (readonly string[])[] = [];
   const listed: string[] = [];
+  const direct: string[] = [];
   const changes: WatchInputChange[] = [];
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const topology = new WatchTopology(
@@ -240,14 +244,17 @@ async function verifyReferences(): Promise<void> {
       onInputChange: (change) => changes.push(change),
       onMembershipCandidates: async (paths) => {
         questions.push(paths);
-        return "same";
+        return answer;
       },
       onTopologyChange: () => undefined,
     },
     recorder.openDirectoryWatch,
     recorder.openFileWatch,
     fs.readdirSync,
-    (project) => [members.get(project.root)!],
+    (project) => {
+      direct.push(project.root);
+      return [members.get(project.root)!];
+    },
     undefined,
     undefined,
     async (project) => {
@@ -265,6 +272,25 @@ async function verifyReferences(): Promise<void> {
     assert.deepEqual(questions, [[added]]);
     assert.deepEqual(listed.sort(), [app, lib], "the host knows app alone");
     assert.deepEqual(changes, []);
+
+    // 7.
+    answer = "moved";
+    const moved = path.join(app, "moved.ts");
+    fs.writeFileSync(moved, "export {};\n");
+    deliverWatchEvent(recorder.watchers, moved, "rename");
+    await topology.whenIdle();
+    assert.equal(changes.length, 1);
+    for (const expected of [[lib], []]) {
+      direct.length = 0;
+      topology.refresh(
+        true,
+        [members.get(app)!],
+        undefined,
+        Date.now() + 5_000,
+      );
+      await topology.whenIdle();
+      assert.deepEqual(direct, expected, "the report says nothing about lib");
+    }
   } finally {
     topology.close();
   }
