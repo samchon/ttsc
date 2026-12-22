@@ -22,24 +22,38 @@ import (
 // mapper parsed cannot be proven, so the answer is false. A caller may keep the
 // Program on true and must load one on false.
 //
+// edited names absolute paths that are likely to differ. They are asked first,
+// so an ordinary edit is refused by its own file and not after a part of the
+// project was read again (samchon/ttsc#2773). They never change the answer.
+//
 // @evidence contracts/common.md#principled-implementation Every recorded compiler predicate is asked again of the filesystem a new load would use, and plugin and environment inputs are compared with their records.
 // @evidence contracts/common.md#clear-and-simple-design One replay per kind of input.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts An unrecorded, conflicting or mapped input answers false, which loads.
 // @evidence contracts/common.md#meaningful-documentation The comment states the inputs and the caller's choice.
 // @evidence contracts/portability.md#os-neutral-implementation Plugin inputs are hashed from raw bytes and resolved with the platform realpath.
-// @evidence contracts/performance.md#efficient-algorithms Linear in the recorded predicates and inputs, plus their bytes.
+// @evidence contracts/performance.md#efficient-algorithms A moved edited path costs its own predicates. Every other answer is linear in the recorded predicates and inputs, plus their bytes.
 // @evidence contracts/performance.md#reuse-equivalent-work A true answer keeps the Program instead of loading an identical one.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The fresh observer is dropped when the replay returns.
-func (p *Program) InputsAreCurrent(fs vfs.FS) bool {
+func (p *Program) InputsAreCurrent(fs vfs.FS, edited ...string) bool {
   if p == nil || p.mapped || p.inputObserver == nil || p.PluginObservationsIncomplete() {
     return false
+  }
+  // A fresh observer answers in the recorded form, so equality is the proof.
+  current := newInputObservationFS(fs)
+  for _, name := range edited {
+    path, ok := tspath.TryRootedPathFromAbsolute(tspath.NormalizePath(name))
+    if !ok {
+      continue
+    }
+    recorded, failure := p.inputObserver.predicateProof(filepath.FromSlash(string(path)))
+    if failure == "" && !current.replay(path, recorded) {
+      return false
+    }
   }
   observations, complete := p.CompilerObservations()
   if !complete {
     return false
   }
-  // A fresh observer answers in the recorded form, so equality is the proof.
-  current := newInputObservationFS(fs)
   for name, recorded := range observations {
     path, ok := tspath.TryRootedPathFromAbsolute(tspath.NormalizePath(name))
     if !ok || !current.replay(path, recorded) {

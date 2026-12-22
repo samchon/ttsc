@@ -194,14 +194,21 @@ func (s *serveState) handle(line string, encoder *json.Encoder) error {
 //
 // A batch that gives every file the text the committed Program already holds
 // keeps that generation when nothing else it read has changed on disk either.
+//
+// Any other batch loads a Program and does not move the committed one. The
+// request says nothing about the rest of the disk, so only a load that asks
+// every config, manifest and import again finds what else changed, and a
+// rejected batch needs the committed Program as it was.
 func (s *serveState) update(edits []serveFileEdit) serveUpdateResponse {
   type saved struct {
     path, text string
     had        bool
   }
   previous := make([]saved, 0, len(edits))
+  paths := make([]string, 0, len(edits))
   for _, edit := range edits {
     path := resolveServePath(s.opts.cwd, edit.File)
+    paths = append(paths, path)
     text, had := s.overlay.Get(path)
     previous = append(previous, saved{path, text, had})
     s.overlay.Set(path, edit.Content)
@@ -210,7 +217,7 @@ func (s *serveState) update(edits []serveFileEdit) serveUpdateResponse {
   checked := 0
   // Both the comparison and the load must meet the disk as it is now.
   s.overlay.Renew()
-  updated := s.lender != nil && s.lender.InputsAreCurrent(s.overlay)
+  updated := s.lender != nil && s.lender.InputsAreCurrent(s.overlay, paths...)
   if !updated {
     if updated = s.build(); updated {
       checked = s.lender.CheckedFiles()
