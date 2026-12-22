@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { EditedOutsideProgram } from "../../../../../packages/ttsc/src/launcher/internal/watch/EditedOutsideProgram";
 import type { WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
@@ -47,6 +48,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    listing.
  * 5. On Windows and Linux, edit the untracked source while a build runs whose
  *    report then names it: assert its edit is reported with the report.
+ * 6. Record more such edits than the limit: assert no name is kept and every file
+ *    counts as edited (samchon/ttsc#2850).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The supplied listing fixes membership independently of the files on disk; untracked source, declaration and script names are ones the compiler can read, so only the event kind, the platform and the file times separate a listing from none.
@@ -55,6 +58,21 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  */
 export async function test_watch_topology_lists_no_program_for_content_events_outside_it(): Promise<void> {
   await Promise.all((["win32", "linux", "darwin"] as const).map(run));
+
+  // 6. An idle watch keeps no name past the limit, and rules no edit out.
+  const edited = new EditedOutsideProgram(2);
+  for (const key of ["a", "b", "a"]) edited.add(key);
+  assert.equal(edited.size, 2);
+  assert.deepEqual(
+    ["a", "b", "c"].map((key) => edited.has(key)),
+    [true, true, false],
+  );
+  for (const key of ["c", "d"]) {
+    edited.add(key);
+    assert.equal(edited.size, 0, `${key} is past the limit`);
+    assert.equal(edited.has("a"), true, "an earlier edit still counts");
+    assert.equal(edited.has("e"), true, "no other edit is ruled out");
+  }
 }
 
 async function run(platform: "darwin" | "linux" | "win32"): Promise<void> {

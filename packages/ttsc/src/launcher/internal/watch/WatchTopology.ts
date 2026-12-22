@@ -28,6 +28,7 @@ import type { TtscBuildOptions } from "../../../structures/internal/TtscBuildOpt
 import { resolveSingleFileOutput } from "../resolveSingleFileOutput";
 import { CompilerTrackedFilesIndex } from "./CompilerTrackedFilesIndex";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
+import { EditedOutsideProgram } from "./EditedOutsideProgram";
 import type { FilesystemWatch } from "./FilesystemWatch";
 import { FseventsStreams } from "./FseventsStreams";
 import { IncludedDirectories } from "./IncludedDirectories";
@@ -268,7 +269,7 @@ export class WatchTopology {
    * membership, by key. One moves no membership by itself, but a build that was
    * running meanwhile may have read it as a member before the edit.
    */
-  private editedOutside = new Map<string, string>();
+  private editedOutside = new EditedOutsideProgram();
 
   /** Whether the last build ended without reporting the membership it read. */
   private unreportedBuild = false;
@@ -1379,7 +1380,7 @@ export class WatchTopology {
     // them, for the members it reports.
     const editedOutside = this.editedOutside;
     if (built && !rootPending) {
-      this.editedOutside = new Map();
+      this.editedOutside = new EditedOutsideProgram();
       this.announcedCandidates.clear();
     }
     const selectionChanged =
@@ -3129,7 +3130,7 @@ export class WatchTopology {
       this.reportCompilerFileChange(file);
     }
     if (plan.refresh && this.editsOutsideProgram(notification)) {
-      this.editedOutside.set(this.pathKey(changed), changed);
+      this.editedOutside.add(this.pathKey(changed));
       return;
     }
     if (plan.refresh || this.observeCreatedDirectories(plan.observe ?? [])) {
