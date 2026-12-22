@@ -174,6 +174,10 @@ func TestInputPredicatesCombineAsOneFilesystemState(t *testing.T) {
       filepath.Join(root, "moved.ts"): reported,
     }})
   }
+  // The compiler already contradicted itself about this file.
+  checks.addLinkedCheckInputProof(LinkedCheckInputProof{Observations: map[string]TransformInputObservation{
+    filepath.Join(root, "own-failure.ts"): exists,
+  }})
   for _, reason := range []string{"first", "second"} {
     checks.addLinkedCheckInputProof(LinkedCheckInputProof{Failures: map[string]string{filepath.Join(root, "refused.ts"): reason}})
   }
@@ -183,13 +187,16 @@ func TestInputPredicatesCombineAsOneFilesystemState(t *testing.T) {
   }
   graph.attachLinkedCheckProof(checks.linkedCheckInputProof, root)
   slices.Sort(graph.ResolutionInputs)
-  if want := []string{"agreed.ts", "moved.ts", "refused.ts"}; !slices.Equal(slices.Compact(graph.ResolutionInputs), want) {
+  if want := []string{"agreed.ts", "moved.ts", "own-failure.ts", "refused.ts"}; !slices.Equal(slices.Compact(graph.ResolutionInputs), want) {
     t.Errorf("inputs of the checks %v, want %v", graph.ResolutionInputs, want)
   }
   if want := map[string]string{
     "moved.ts": string(inputProofFileExistsChanged), "own-failure.ts": "own", "refused.ts": "first",
   }; !reflect.DeepEqual(graph.InputProofFailures, want) {
     t.Errorf("failures of the checks %v, want %v", graph.InputProofFailures, want)
+  }
+  if got, answered := graph.InputObservations["own-failure.ts"]; answered {
+    t.Errorf("a check answered for a file the compiler refused: %+v", got)
   }
   both := TransformInputObservation{FileExists: boolPointer(true), ReadFile: read(true, "a")}
   if got := graph.InputObservations["agreed.ts"]; !got.Equal(both) {

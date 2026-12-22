@@ -12,7 +12,8 @@ import (
 // can take either version of a source while the corresponding Program owns it.
 //
 //  1. Load the original text, edit it, and load the new text over one cache.
-//  2. Switch between both texts while keeping both Programs and compare trees.
+//  2. Load a third text and require its own tree.
+//  3. Switch between the first two while keeping every Program and compare trees.
 //
 // @evidence contracts/testing.md#behavioral-verification Real loads consult a shared parse cache and expose each SourceFile.
 // @evidence contracts/testing.md#independent-expectations The authored text and a live Program of that version identify each expected AST.
@@ -40,6 +41,11 @@ func TestDriverParsedFilesReuseLiveVersions(t *testing.T) {
   second := sourceFile(t, load(edited), file)
   if first == second || first.Text() != original || second.Text() != edited {
     t.Fatal("the changed text must produce a different tree")
+  }
+  // A third text meets two live versions, neither of which has it.
+  const again = "export const value = 3;\n"
+  if third := sourceFile(t, load(again), file); third.Text() != again {
+    t.Fatalf("the cache answered another text's tree: %q", third.Text())
   }
   if got := sourceFile(t, load(original), file); got != first {
     t.Fatal("the cache discarded the live tree of the original text")

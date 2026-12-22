@@ -4,6 +4,7 @@ import (
   "go/token"
   "go/types"
   "reflect"
+  "strings"
   "testing"
 
   "golang.org/x/tools/go/packages"
@@ -95,7 +96,7 @@ func TestTierOf(t *testing.T) {
 //
 // @evidence contracts/testing.md#behavioral-verification indexInternalPackages keeps dependency-only internal type packages available and reports a package whose types are missing as a closed failure.
 // @evidence contracts/testing.md#independent-expectations The expected index entries and error map follow from the synthetic packages the test builds.
-// @evidence contracts/testing.md#distinguishing-cases A loaded dependency and the same dependency with nil Types contrast success and failure.
+// @evidence contracts/testing.md#distinguishing-cases A loaded dependency, the same dependency with nil Types and the same with one error contrast success and failure.
 // @evidence contracts/testing.md#execution-ownership TestIndexInternalPackages is a Go unit test of the shim_audit tool package: it calls the analysis helper in-process on literal or synthetic type-checker values and starts no Go toolchain run.
 func TestIndexInternalPackages(t *testing.T) {
   dependencyTypes := types.NewPackage(internalPrefix+"lsp/lsproto", "lsproto")
@@ -117,6 +118,13 @@ func TestIndexInternalPackages(t *testing.T) {
   indexed, errored = indexInternalPackages([]*packages.Package{root})
   if indexed["lsp/lsproto"] != nil || errored["lsp/lsproto"] == "" {
     t.Fatalf("failed dependency indexed=%+v errored=%+v, want closed failure", indexed, errored)
+  }
+
+  // One error leaves partial types behind.
+  dependency.Types, dependency.Errors = dependencyTypes, []packages.Error{{Msg: "undefined: Gone"}}
+  indexed, errored = indexInternalPackages([]*packages.Package{root})
+  if indexed["lsp/lsproto"] != nil || !strings.Contains(errored["lsp/lsproto"], "undefined: Gone") {
+    t.Fatalf("erroneous dependency indexed=%+v errored=%+v, want its error", indexed, errored)
   }
 }
 
@@ -239,5 +247,13 @@ func TestIsReachable(t *testing.T) {
   exposed.add("checker", "Foo")
   if !isReachable(named, exposed, fresh()) {
     t.Error("internal checker.Foo must be reachable once the shim exposes it")
+  }
+  for _, unnamed := range []types.Type{
+    types.NewMap(types.NewPointer(named), types.Typ[types.Int]),
+    types.NewMap(types.Typ[types.Int], types.NewPointer(named)),
+  } {
+    if isReachable(unnamed, reachable{}, fresh()) || !isReachable(unnamed, exposed, fresh()) {
+      t.Errorf("%s must follow both its key and its element", unnamed)
+    }
   }
 }

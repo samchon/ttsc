@@ -119,6 +119,7 @@ func TestLinknameSignaturesMatchTheirTargets(t *testing.T) {
     }},
     {"result type", link(target+".join", "(a string, b int) int"), []string{"Linked ->"}},
     {"missing result", link(target+".join", "(a string, b int)"), []string{"Linked ->"}},
+    {"extra result", link(target+".spread", "(a ...string) int"), []string{"1 results, target has 0"}},
     {"lost variadic", link(target+".spread", "(a []string)"), []string{"Linked ->"}},
     {"missing function", link(target+".gone", "()"), []string{"no function gone"}},
     {"missing type", link(target+".(*Gone).grow", "()"), []string{"no type Gone"}},

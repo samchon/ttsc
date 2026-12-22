@@ -27,7 +27,7 @@ func Provides(file *ast.SourceFile) bool {
 // modules. Their merged types can change without an import from a consumer
 // to the declaration that changed.
 //
-// @evidence contracts/common.md#principled-implementation Check both bound augmentations and top-level string-named modules in addition to global providers.
+// @evidence contracts/common.md#principled-implementation Check top-level string-named modules, which are the only form of an augmentation and an ambient module, in addition to global providers.
 // @evidence contracts/common.md#clear-and-simple-design Incremental analyzers share this conservative invalidation boundary. The reference graph retains its narrower global scope.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Classification uses bound compiler sources.
 // @evidence contracts/common.md#meaningful-documentation The predicate describes which declaration merges require invalidation.
@@ -40,7 +40,7 @@ func AffectsProgramWideTypes(file *ast.SourceFile) bool {
 }
 
 func contributes(file *ast.SourceFile, includeModules bool) bool {
-  if compiler.FileAffectsGlobalScope(file) || (includeModules && len(file.ModuleAugmentations) != 0) {
+  if compiler.FileAffectsGlobalScope(file) {
     return true
   }
   if (includeModules || file.IsDeclarationFile) && file.Statements != nil {

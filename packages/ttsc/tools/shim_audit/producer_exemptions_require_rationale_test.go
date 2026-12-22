@@ -44,4 +44,10 @@ func TestProducerExemptionsRequireRationale(t *testing.T) {
   if len(reasoned.producerGaps) != 0 || len(reasoned.newGaps) != 0 || len(reasoned.invalidReasons) != 0 {
     t.Fatalf("reasoned exemption evaluation = %+v", reasoned)
   }
+
+  // A root the surface no longer names is not in use.
+  gone := evaluateProducerSurface(surface, map[string]string{"fixture.Gone": "Caller-owned configuration object."})
+  if len(gone.gaps) != 1 || len(gone.usedRoots) != 0 {
+    t.Fatalf("an exemption of an absent type evaluation = %+v", gone)
+  }
 }

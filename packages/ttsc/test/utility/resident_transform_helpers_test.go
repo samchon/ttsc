@@ -72,7 +72,10 @@ func (residentStripPlugin) CheckProgram(*driver.Program, driver.PluginContext) e
 
 func (plugin residentStripPlugin) SourceTransform(ctx driver.PluginContext) (func(*shimast.SourceFile) *shimast.SourceFile, error) {
   if !plugin.active(ctx.Program(), ctx) {
-    return nil, nil
+    return func(file *shimast.SourceFile) *shimast.SourceFile {
+      *plugin.projected++
+      return file
+    }, nil
   }
   var visitor *shimast.NodeVisitor
   visitor = shimast.NewNodeVisitor(func(node *shimast.Node) *shimast.Node {

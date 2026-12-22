@@ -141,6 +141,11 @@ func TestTransformGraphReplaysOnlyWhatAnEditCanMove(t *testing.T) {
     }
   }
   // The replays asked about the files that appeared, against what the load saw.
+  for _, appeared := range []string{"src/first.ts", "src/shape.ts"} {
+    if graph.InputProofFailures[appeared] == "" {
+      t.Errorf("%s appeared among the candidates and is not refused: %v", appeared, graph.InputProofFailures)
+    }
+  }
   if graph, observations, complete := document("moved.json"); !graph || !observations || complete {
     t.Errorf("the document of a moved Program: graph %v, observations %v, complete %v", graph, observations, complete)
   }

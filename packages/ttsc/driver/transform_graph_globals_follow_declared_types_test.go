@@ -33,6 +33,7 @@ func TestTransformGraphGlobalsFollowDeclaredTypes(t *testing.T) {
     "shape.ts":      "import { helper } from \"./helper\";\nimport type { Inner } from \"./inner\";\nexport interface Shape extends Inner { id: number }\nexport const use = helper;\n",
     "inner.ts":      "export interface Inner { inner: string }\n",
     "barrel.ts":     "export * from \"./shape\";\n",
+    "box.ts":        "export interface Box<T> { boxed: T }\n",
     "guess.ts":      "import { helper } from \"./helper\";\nexport const guess = helper();\n",
     "augment.ts":    "import type { Inner } from \"./inner\";\nimport { helper } from \"./helper\";\ndeclare global { interface Shared { inner: Inner } }\nexport const augment = helper;\n",
   }
@@ -45,6 +46,9 @@ func TestTransformGraphGlobalsFollowDeclaredTypes(t *testing.T) {
     {"re-exported alias", "global.ts", "import type { Shape as Renamed } from \"./barrel\";\ndeclare global { var answer: Renamed[] }\n", []string{"barrel.ts", "global.ts", "helper.ts", "inner.ts", "shape.ts"}},
     {"inherited interface", "global.ts", "import type { Inner } from \"./inner\";\nimport { value } from \"./value\";\ndeclare global { interface Answer extends Inner { own: number } }\nexport const keep = value;\n", []string{"global.ts", "inner.ts"}},
     {"import type", "global.ts", "import { value } from \"./value\";\ndeclare global { var answer: import(\"./inner\").Inner }\nexport const keep = value;\n", []string{"global.ts", "inner.ts"}},
+    {"re-exported import type", "global.ts", "export {};\ndeclare global { var answer: import(\"./barrel\").Shape }\n", []string{"barrel.ts", "global.ts", "helper.ts", "inner.ts", "shape.ts"}},
+    {"import type argument", "global.ts", "export {};\ndeclare global { var answer: import(\"./box\").Box<import(\"./inner\").Inner> }\n", []string{"box.ts", "global.ts", "inner.ts"}},
+    {"body behind a written return type", "global.ts", "declare function make(value: () => number): { new (): object };\nclass Answer extends make((): number => (null as unknown as import(\"./inner\").Inner).inner.length) {}\n", []string{"global.ts"}},
     {"written typeof", "global.ts", "import { value } from \"./value\";\ndeclare global { var answer: typeof value }\n", []string{"global.ts", "value.ts"}},
     {"inferred typeof", "global.ts", "import { guess } from \"./guess\";\ndeclare global { var answer: typeof guess }\n", []string{"global.ts", "guess.ts", "helper.ts"}},
     {"unresolved name", "global.ts", "import { value } from \"./value\";\ndeclare global { var answer: Missing }\nexport const keep = value;\n", []string{"global.ts", "helper.ts", "value.ts"}},
