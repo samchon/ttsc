@@ -127,6 +127,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     const starts: ResidentCheckProcessOptions[] = [];
     let program: readonly string[] = [index, other];
     let state: string | undefined;
+    let status = 0;
     const text = (request: ResidentCheckRequest): string =>
       JSON.stringify(request, (_key, value: unknown) =>
         typeof value === "string" ? path.basename(value) : value,
@@ -201,7 +202,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
           output: [],
           pid: 1,
           signal: null,
-          status: 0,
+          status,
           stderr: "",
           stdout: program.map((file) => `${file}\n`).join(""),
         };
@@ -238,6 +239,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       other,
       run,
       setProgram: (files: readonly string[]) => (program = files),
+      setStatus: (next: number) => (status = next),
       starts,
       state: () => state,
       /** What one cycle asked and started, in order. */
@@ -391,6 +393,16 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       await moved.steps({ changed: [moved.index] }, { outDir: "other" }),
       ["tsc ends", "tsc starts", "tsc {}"],
     );
+    // A failed run's list counts by the end the host's answer had, without a
+    // listing of its own.
+    moved.answer("tsc", new Error("pipe closed"));
+    moved.setStatus(1);
+    const fallen = await moved.run(
+      { changed: [moved.index] },
+      { outDir: "other" },
+    );
+    assert.deepEqual(moved.log, [edited, "tsc ends", "compile"]);
+    assert.deepEqual(fallen.programFiles, [moved.index, moved.other]);
   } finally {
     await moved.close();
   }

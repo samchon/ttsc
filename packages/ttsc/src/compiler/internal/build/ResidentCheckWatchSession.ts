@@ -1163,8 +1163,8 @@ export class ResidentCheckWatchSession {
    *
    * The host is ttsc's helper binary, which holds the same compiler source. It
    * compares the commit it was built from with the one the installed package
-   * declares, so a compiler without a package or a declared commit is not asked
-   * about. A host that declined, or that ended before its first answer, would do
+   * declares, so a compiler without a declared commit, as every custom one is,
+   * is not asked about. A host that declined, or that ended before its first answer, would do
    * so again, so no other one starts before the next reset. One that ended later
    * is replaced in the next cycle.
    */
@@ -1173,13 +1173,8 @@ export class ResidentCheckWatchSession {
     execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
     generation: number,
   ): Promise<ResidentCheckResult | undefined> {
-    const { binary, gitHead, packageJson, version } = execution.tsgo;
-    if (
-      !this.compilerHostServes ||
-      packageJson.length === 0 ||
-      gitHead === undefined
-    )
-      return undefined;
+    const { binary, gitHead, version } = execution.tsgo;
+    if (!this.compilerHostServes || gitHead === undefined) return undefined;
     const key = `compile\0${JSON.stringify(command.args)}\0${command.cwd}`;
     if (key !== this.compilerHostKey) this.retireCompilerHost();
     let host = this.processes.get(key);
