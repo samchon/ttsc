@@ -40,6 +40,13 @@ func TestSyntaxChangeFindsWhatAFormatterMayNotDo(t *testing.T) {
       before: "import type { a } from 'c'\nimport type { b } from 'c'", after: "import type { a, b } from 'c'",
       rule: sorts, same: true,
     },
+    {
+      name:   "merged into an equal statement",
+      before: "import { a } from 'c'\nimport { a } from 'c'\nb", after: "import { a } from 'c'\nb", rule: sorts, same: true,
+    },
+    {name: "comment between equal statements", before: "a;\n// b\nc;", after: "a;\nc;"},
+    {name: "comment after equal statements", before: "a;\n// b\n", after: "a;\n"},
+    {name: "statement among equal ones", before: "a;\na;\nb;", after: "a;\nb;"},
     {name: "lost while sorting", before: "import { b, a } from 'c'", after: "import { a } from 'c'", rule: sorts},
     {name: "tag", before: "/** @return a */\nb", after: "/** @returns a */\nb"},
     {name: "renamed tag", before: "/** @return a */\nb", after: "/** @returns a */\nb", rule: tags, same: true},

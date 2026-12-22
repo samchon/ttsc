@@ -95,7 +95,7 @@ func syntaxVariants(t *testing.T, ext, text string) []string {
   }
   var gaps, ends, tight strings.Builder
   last := 0
-  for i, unit := range syntaxUnits(parseSourceText(t, "/project/main"+ext, text)) {
+  for i, unit := range syntaxUnits(t, "/project/main"+ext, text) {
     space := text[last:unit.start]
     gap, end, touch := space, space, space
     if last > 0 && space != "" {

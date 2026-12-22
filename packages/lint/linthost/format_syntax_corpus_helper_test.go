@@ -294,6 +294,16 @@ export {}
   return sources
 }
 
+// syntaxUnits returns every unit of text, which is the text of the file at path.
+func syntaxUnits(t *testing.T, path, text string) []syntaxUnit {
+  t.Helper()
+  var units []syntaxUnit
+  whole := wholeSyntax(parseSourceText(t, path, text))
+  literals, _ := whole.walk()
+  whole.eachUnit(literals, func(unit syntaxUnit) { units = append(units, unit) })
+  return units
+}
+
 // syntaxPieces returns the source and each of its top-level statements as a file
 // of its own. JSDoc in JavaScript declares statements inside comments, so such a
 // source stays whole.

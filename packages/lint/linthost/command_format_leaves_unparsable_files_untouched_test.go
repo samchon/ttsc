@@ -74,7 +74,7 @@ func TestCommandFormatLeavesUnparsableFilesUntouched(t *testing.T) {
         pieces = pieces[1:]
       }
       for _, piece := range pieces {
-        for _, unit := range syntaxUnits(parseSourceText(t, path, piece)) {
+        for _, unit := range syntaxUnits(t, path, piece) {
           for _, text := range []string{piece[:unit.start] + piece[unit.end:], piece[:unit.start]} {
             before := parseSourceText(t, path, text)
             result := formatter.format(before)

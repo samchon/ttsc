@@ -60,7 +60,7 @@ func TestBuiltInRulesSurviveIncompleteSource(t *testing.T) {
       pieces = pieces[1:]
     }
     for _, piece := range pieces {
-      for _, unit := range syntaxUnits(parseSourceText(t, "/project/main"+source.ext, piece)) {
+      for _, unit := range syntaxUnits(t, "/project/main"+source.ext, piece) {
         for _, text := range []string{piece[:unit.start] + piece[unit.end:], piece[:unit.start]} {
           files[fmt.Sprintf("token/%d%s", len(files), source.ext)] = text
         }
