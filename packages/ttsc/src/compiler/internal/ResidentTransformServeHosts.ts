@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import {
   createCipheriv,
   createDecipheriv,
@@ -14,6 +13,7 @@ import path from "node:path";
 import { OwnedTempDirectory } from "../../internal/OwnedTempDirectory";
 import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdentity";
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
+import { HostProcessStart } from "./HostProcessStart";
 import { ResidentTransformServeHost } from "./ResidentTransformServeHost";
 import type { StartHostProcess } from "./StartHostProcess";
 import { BATCH_ENV } from "./sharedHost/BATCH_ENV";
@@ -197,7 +197,7 @@ export namespace ResidentTransformServeHosts {
    */
   export async function run(
     call: ICall,
-    start: StartHostProcess = spawn,
+    start: StartHostProcess = HostProcessStart.alone(HostProcessStart.lock),
     pool: string | undefined = foreignPool(),
   ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
     if (pool !== undefined) {
@@ -552,7 +552,7 @@ export namespace ResidentTransformServeHosts {
    */
   export function openPool(
     directory: string,
-    start: StartHostProcess = spawn,
+    start: StartHostProcess = HostProcessStart.alone(HostProcessStart.lock),
   ): void {
     if (process.env[POOL] !== undefined || owner !== undefined) return;
     const id = randomBytes(9).toString("base64url");

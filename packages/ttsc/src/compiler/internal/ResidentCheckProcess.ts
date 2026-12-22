@@ -2,6 +2,7 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { workerModuleUrl } from "../../internal/workerModuleUrl";
+import { HostProcessStart } from "./HostProcessStart";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
 import type { ResidentCheckRequest } from "./ResidentCheckRequest";
@@ -274,6 +275,7 @@ function startOwner(options: ResidentCheckProcessOptions): OwnerThread {
         ...options,
         args: [...options.args],
         env: { ...options.env },
+        lock: HostProcessStart.lock,
       },
     },
   );

@@ -1,7 +1,8 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { type Interface, createInterface } from "node:readline";
 
 import { E2ETrace } from "../../internal/E2ETrace";
+import { HostProcessStart } from "./HostProcessStart";
 import type { ResidentReplyKind } from "./ResidentReplyKind";
 import type { ResidentTransformProcessOptions } from "./ResidentTransformProcessOptions";
 import type { ResidentTransformRequestOptions } from "./ResidentTransformRequestOptions";
@@ -47,7 +48,7 @@ export class ResidentTransformProcess {
 
   public constructor(
     options: ResidentTransformProcessOptions,
-    start: StartHostProcess = spawn,
+    start: StartHostProcess = HostProcessStart.alone(HostProcessStart.lock),
     private readonly grace: number = TERMINATION_GRACE_MS,
   ) {
     // Default stdio is "pipe" for stdin/stdout/stderr, which is exactly what the

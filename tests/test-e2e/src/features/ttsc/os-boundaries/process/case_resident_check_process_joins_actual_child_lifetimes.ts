@@ -18,8 +18,8 @@ const { spawn, spawnSync } = E2eProcessTrace;
  *
  * 1. End input for zero and nonzero children and distinguish strict shutdown.
  * 2. Reject forced termination of an idle child that ignores input EOF, also while
- *    the parent's callbacks stay busy, and accept it for a child that still owes a
- *    reply.
+ *    the parent's callbacks stay busy, and accept it for a child that still
+ *    owes a reply.
  * 3. Distinguish parent exit from inherited output pipe closure.
  * 4. Block the parent once while one owner has just been asked to close and three
  *    others are in their grace, forced-join and inherited-pipe phases, and
@@ -87,7 +87,17 @@ export const case_resident_check_process_joins_actual_child_lifetimes =
       pids.add(pid);
       return pid;
     };
-    const start = async (
+    const starting: Promise<StartedRole>[] = [];
+    const start = (
+      name: string,
+      kind: string,
+      hold: number | string,
+    ): Promise<StartedRole> => {
+      const role = launch(name, kind, hold);
+      starting.push(role);
+      return role;
+    };
+    const launch = async (
       name: string,
       kind: string,
       hold: number | string,
@@ -145,8 +155,11 @@ export const case_resident_check_process_joins_actual_child_lifetimes =
         );
       }
     };
-    // Observers are asynchronous children, so they block no other role.
+    // Observers are asynchronous children, so they block no other role. Windows
+    // would hand one the pipes of a role that starts at the same moment, and
+    // only the owners start their children one after the other.
     const observe = async (args: readonly string[]): Promise<string> => {
+      await Promise.allSettled(starting);
       const child = spawn(
         process.execPath,
         [

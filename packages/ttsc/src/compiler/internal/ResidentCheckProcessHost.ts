@@ -1,9 +1,10 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import path from "node:path";
 import { type Interface, createInterface } from "node:readline";
 import { parentPort, workerData } from "node:worker_threads";
 
 import { E2ETrace } from "../../internal/E2ETrace";
+import { HostProcessStart } from "./HostProcessStart";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
 import type { StartHostProcess } from "./StartHostProcess";
@@ -62,7 +63,7 @@ export class ResidentCheckProcessHost {
 
   public constructor(
     options: ResidentCheckProcessOptions,
-    start: StartHostProcess = spawn,
+    start: StartHostProcess,
     private readonly grace: number = TERMINATION_GRACE_MS,
     private readonly platform: NodeJS.Platform = process.platform,
   ) {
@@ -580,8 +581,12 @@ function asError(error: unknown): Error {
 // events, and treating worker exit as child close would lose descendant safety.
 if (parentPort !== null) {
   const port = parentPort;
+  const { lock, ...options } = workerData as ResidentCheckProcessOptions & {
+    lock: Int32Array;
+  };
   const host = new ResidentCheckProcessHost(
-    workerData as ResidentCheckProcessOptions,
+    options,
+    HostProcessStart.alone(lock),
   );
   port.on("message", (command: ResidentCheckProcessProtocol.Command) => {
     if (command.kind === "retire") host.dispose();

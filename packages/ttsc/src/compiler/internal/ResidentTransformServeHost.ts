@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 
 import type { StartHostProcess } from "./StartHostProcess";
@@ -49,7 +49,7 @@ export class ResidentTransformServeHost {
       /** Environment of the host process, without per-invocation variables. */
       env: NodeJS.ProcessEnv;
     },
-    start: StartHostProcess = spawn,
+    start: StartHostProcess,
   ) {
     const viaNode = /\.(?:[cm]?js|ts)$/i.test(props.binary);
     if (!viaNode) ensureExecutable(props.binary);
