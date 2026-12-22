@@ -190,10 +190,10 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     "store/two/package.json": '{"name":"linked"}\n',
   });
   for (const store of ["one", "two"])
-  fs.writeFileSync(
-    path.join(linked, "store", store, "index.js"),
-    exported(path.join(linked, "first")),
-  );
+    fs.writeFileSync(
+      path.join(linked, "store", store, "index.js"),
+      exported(path.join(linked, "first")),
+    );
   const link = path.join(linked, "project/node_modules/linked");
   fs.mkdirSync(path.dirname(link));
   const target = (name: string) => (): void => {
@@ -234,7 +234,12 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     moved.dependencies!.find(
       (dependency) => dependency.kind === "file" && dependency.path === helper,
     ),
-    { ...LintConfigCase.fileRecord(helper), digest: "", identityStable: false },
+    {
+      ...LintConfigCase.fileRecord(helper),
+      digest: "",
+      entries: undefined,
+      identityStable: false,
+    },
   );
 }
 
