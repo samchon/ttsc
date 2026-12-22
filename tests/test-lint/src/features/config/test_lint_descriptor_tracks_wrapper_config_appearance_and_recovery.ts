@@ -14,6 +14,7 @@ import { TestLintPlugin } from "../internal/TestLintPlugin";
  * 2. Create a wrapper config and verify its precedence and exact fingerprint.
  * 3. Reject an ambiguous wrapper, repair it, then remove its winning config.
  * 4. Verify the repaired wrapper and restored cwd have different input sets.
+ * 5. Name a config that both directories hold, and refuse a name that is none.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual descriptor five times on the same context and checks which origin contributes observed config paths, hashes and physical paths. An ambiguous wrapper must throw before cwd fallback.
  * @evidence contracts/testing.md#independent-expectations Fixture paths and SHA-256 over authored JSON specify the two origins. A missing wrapper candidate has null content and identity. The competing names determine the ambiguity diagnostic.
@@ -84,6 +85,27 @@ export function test_lint_descriptor_tracks_wrapper_config_appearance_and_recove
     checkWrapper();
     fs.unlinkSync(wrapperConfig);
     checkFallback();
+
+    // A named config is read beside the tsconfig that names it, unless the
+    // caller declares where the project is. Nothing else is probed.
+    for (const directory of [cwd, wrapper])
+      fs.writeFileSync(path.join(directory, "named.json"), "{}\n");
+    const name = (configFile: unknown) => ({
+      ...context,
+      plugin: { transform: "@ttsc/lint", configFile },
+    });
+    assert.deepEqual(factory(name("./named.json")).hostInputs, [
+      path.join(wrapper, "named.json"),
+    ]);
+    assert.deepEqual(
+      factory({ ...name("./named.json"), pluginConfigDir: cwd }).hostInputs,
+      [path.join(cwd, "named.json")],
+    );
+    for (const configFile of ["", 1, null])
+      assert.throws(
+        () => factory(name(configFile)),
+        /"configFile" must be a non-empty string path/,
+      );
   } finally {
     fs.rmSync(root, { recursive: true });
   }

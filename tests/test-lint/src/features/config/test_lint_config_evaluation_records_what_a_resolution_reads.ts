@@ -161,15 +161,20 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
   );
 
   // A nearer package without an entry is passed over until it gets one. A
-  // relative request names a directory, whose `main` does not exist yet.
+  // relative request names a directory, whose `main` does not exist yet. An
+  // absolute request, which starts with a drive on Windows, probes its own path.
   const legacy = LintConfigCase.tree({
     "first/entry.txt": "",
     "project/package.json": "{}\n",
     "project/nested/lint.config.cjs":
-      'module.exports = { plugins: { near: require("near"), local: require("./helper") } };\n',
+      'module.exports = { plugins: { near: require("near"), local: require("./helper"), absolute: require(__dirname + "/absolute/index") } };\n',
     "project/nested/helper/package.json": '{"main":"./main.cjs"}\n',
   });
-  for (const directory of ["node_modules/near", "nested/helper"]) {
+  for (const directory of [
+    "node_modules/near",
+    "nested/helper",
+    "nested/absolute",
+  ]) {
     fs.mkdirSync(path.join(legacy, "project", directory), { recursive: true });
     fs.writeFileSync(
       path.join(legacy, "project", directory, "index.js"),
@@ -181,7 +186,7 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
   });
   await judge(
     path.join(legacy, "project/nested/lint.config.cjs"),
-    ["near", "local"].map((namespace) => ({
+    ["near", "local", "absolute"].map((namespace) => ({
       namespace,
       source: path.join(legacy, "first"),
     })),
@@ -193,6 +198,7 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
       read: [
         create(legacy, "project/nested/node_modules/near/index.js"),
         create(legacy, "project/nested/node_modules/near/package.json"),
+        create(legacy, "project/nested/absolute/index"),
         create(legacy, "project/nested/helper.js"),
         create(legacy, "project/nested/helper/main.cjs"),
         edit(legacy, "project/nested/helper/package.json", "{}\n"),
@@ -204,16 +210,49 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
   // the target of a scoped package's exports. Each target passes a link of its
   // own inside the package, so a target the evaluation misjudges goes unseen
   // when that link moves.
+  const selected = {
+    listed: "@scope/pack/feature/one",
+    later: "@scope/pack/feature/deep/one",
+    earlier: "@scope/pack/plain/deep/one",
+    // A key may continue after its wildcard, for exports and for imports.
+    bare: "@scope/pack/suffix/other",
+    trailed: "@scope/pack/suffix/one.js",
+    "own-bare": "#local/other",
+    "own-trailed": "#local/one.js",
+    // `default` always holds, a target is a URL, and a list goes on after a
+    // target that leaves the package or enters an installation.
+    fallback: "@scope/pack/conditional",
+    spaced: "@scope/pack/escaped",
+    outside: "@scope/pack/outside",
+    nested: "@scope/pack/nested",
+    // A manifest without subpaths exports its root alone.
+    text: "@scope/text",
+    list: "@scope/list",
+    conditions: "@scope/conditions",
+  };
   const exports = LintConfigCase.tree({
     "first/entry.txt": "",
-    "project/package.json": "{}\n",
-    "project/nested/lint.config.cjs": `module.exports = { plugins: { ${[
-      ["listed", "feature/one"],
-      ["later", "feature/deep/one"],
-      ["earlier", "plain/deep/one"],
-    ]
-      .map(([name, request]) => `${name}: require("@scope/pack/${request}")`)
+    "project/package.json": JSON.stringify({
+      imports: {
+        "#local/*": "./own-bare/*.cjs",
+        "#local/*.js": "./own-trailed/*.cjs",
+      },
+    }),
+    "project/nested/lint.config.cjs": `module.exports = { plugins: { ${Object.entries(
+      selected,
+    )
+      .map(([name, request]) => `"${name}": require("${request}")`)
       .join(", ")} } };\n`,
+    ...Object.fromEntries(
+      Object.entries({
+        text: "./dist/index.cjs",
+        list: ["./dist/index.cjs"],
+        conditions: { import: "./index.mjs", require: "./dist/index.cjs" },
+      }).map(([name, exports]) => [
+        `project/node_modules/@scope/${name}/package.json`,
+        JSON.stringify({ name: `@scope/${name}`, exports }),
+      ]),
+    ),
     "project/node_modules/@scope/pack/package.json": JSON.stringify({
       name: "@scope/pack",
       exports: {
@@ -225,6 +264,15 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
         "./feature/internal/*": null,
         "./plain/deep/*": "./earlier/*.cjs",
         "./plain/*": "./unused/*.cjs",
+        "./suffix/*": "./bare/*.cjs",
+        "./suffix/*.js": "./trailed/*.cjs",
+        "./conditional": {
+          import: "./esm/one.mjs",
+          default: "./fallback/one.cjs",
+        },
+        "./escaped": "./a%20b/one.cjs",
+        "./outside": ["./../out/one.cjs", "./outside/one.cjs"],
+        "./nested": ["./node_modules/x.cjs", "./nested/one.cjs"],
       },
     }),
     "project/node_modules/@scope/pack/esm/one.mjs": "export default {};\n",
@@ -232,21 +280,40 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
   const pack = path.join(exports, "project/node_modules/@scope/pack");
   for (const build of ["one", "two"]) {
     fs.mkdirSync(path.join(pack, "builds", build), { recursive: true });
-    fs.writeFileSync(
-      path.join(pack, "builds", build, "one.cjs"),
-      exported(path.join(exports, "first")),
-    );
+    for (const name of ["one", "other", "index"])
+      fs.writeFileSync(
+        path.join(pack, "builds", build, `${name}.cjs`),
+        exported(path.join(exports, "first")),
+      );
   }
-  const builds = ["cjs", "later", "earlier"].map((name) =>
+  const builds = [
+    ...[
+      "cjs",
+      "later",
+      "earlier",
+      "bare",
+      "trailed",
+      "fallback",
+      "a b",
+      "outside",
+      "nested",
+    ].map((name) => path.join(pack, name)),
+    ...["own-bare", "own-trailed"].map((name) =>
+      path.join(exports, "project", name),
+    ),
+    ...["text", "list", "conditions"].map((name) =>
+      path.join(exports, "project/node_modules/@scope", name, "dist"),
+    ),
+  ].map((location) =>
     retarget(
-      path.join(pack, name),
+      location,
       path.join(pack, "builds/one"),
       path.join(pack, "builds/two"),
     ),
   );
   await judge(
     path.join(exports, "project/nested/lint.config.cjs"),
-    ["listed", "later", "earlier"].map((namespace) => ({
+    Object.keys(selected).map((namespace) => ({
       namespace,
       source: path.join(exports, "first"),
     })),

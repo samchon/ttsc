@@ -19,7 +19,8 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  *    contributors, and its watched files as host inputs with their digests.
  * 2. Load again unchanged, then after an edit, after a contributor's directory is
  *    gone, and with the cache off.
- * 3. Save the config while it is evaluated, once and without an end.
+ * 3. Save the config while it is evaluated, once and without an end. Record one
+ *    path twice, with a proof and without one.
  * 4. Answer with a request for a typed base. Require its evaluation under its own
  *    chain, the native record of the base alone, and one record of a directory
  *    both evaluations read.
@@ -196,6 +197,42 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
   assert.equal(helper in unproven.hostInputHashes!, false);
   assert.equal(helper in unproven.hostInputRealpaths!, false);
 
+  // A path keeps no proof when one of two records of it proves nothing, in
+  // either order, nor when its recorded state is gone.
+  const helperFile = LintConfigCase.fileRecord(helper);
+  const helperEntry = {
+    ...helperFile,
+    digest: LintConfigCase.sha256("file\0"),
+    kind: "entry",
+  } as const;
+  const vanished = {
+    digest: LintConfigCase.sha256("listing"),
+    entries: { "helper.cjs": LintConfigCase.sha256("missing\0") },
+    identityStable: true,
+    kind: "directory",
+    path: root,
+    realpath: root,
+    scope: "watch",
+  } as const;
+  for (const [name, records] of [
+    ["file, entry", [{ ...helperFile, identityStable: false }, helperEntry]],
+    ["entry, file", [{ ...helperEntry, identityStable: false }, helperFile]],
+    ["file alone", [helperFile, { ...helperEntry, identityStable: false }]],
+    ["entry alone", [helperEntry, { ...helperFile, identityStable: false }]],
+    ["a created name", [vanished]],
+  ] as const) {
+    const { hostInputHashes, hostInputRealpaths, hostInputs } = load(
+      () => ({
+        ...answer(first),
+        dependencies: [LintConfigCase.fileRecord(config), ...records],
+      }),
+      false,
+    );
+    assert.ok(hostInputs!.includes(helper), name);
+    assert.equal(helper in hostInputHashes!, false, name);
+    assert.equal(helper in hostInputRealpaths!, false, name);
+  }
+
   // A typed base is evaluated by itself, and answers the native host too.
   const typedAnswer = (file: string) =>
     file === config
@@ -308,6 +345,20 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
       load(unexpected);
     }
   }
+  // A path that one evaluation could not hold proves nothing for both.
+  const loose = { ...LintConfigCase.fileRecord(helper), identityStable: false };
+  const held = LintConfigCase.fileRecord(helper);
+  for (const [name, outer, inner] of [
+    ["held by the base", loose, held],
+    ["held by the config", held, loose],
+  ] as const) {
+    fs.writeFileSync(config, `{"extends":"./base.ts","name":"${name}"}`);
+    for (const again of ["first", "again"]) {
+      const { hostInputHashes } = load(sharing(outer, inner));
+      assert.notEqual(asked.length, 0, `${name}: an unproven answer was kept`);
+      assert.equal(helper in hostInputHashes!, false, `${name}, ${again}`);
+    }
+  }
   for (const [outer, inner] of [
     [
       named("1.js"),
@@ -412,25 +463,25 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
       malformedProof,
     ],
     ["names of a file", refused({ entries: {} }), malformedProof],
-    [
-      "a path as a name",
+    ...["../up", "", ".", ".."].map((name): [string, unknown, RegExp] => [
+      `${JSON.stringify(name)} as a name`,
       refused({
         kind: "directory",
-        entries: { "../up": LintConfigCase.sha256("") },
+        entries: { [name]: LintConfigCase.sha256("") },
       }),
       malformedProof,
-    ],
-    [
-      "two digests of one file",
-      {
-        dependencies: [
-          proof[0],
-          { ...proof[0], digest: LintConfigCase.sha256("") },
-        ],
-        entries: [],
-      },
+    ]),
+    ...[
+      { digest: LintConfigCase.sha256("") },
+      { realpath: root },
+      { realpath: null },
+      { scope: "cache" },
+      { identityStable: false },
+    ].map((edit): [string, unknown, RegExp] => [
+      `two records of one file, one with ${JSON.stringify(edit)}`,
+      { dependencies: [proof[0], { ...proof[0], ...edit }], entries: [] },
       malformedProof,
-    ],
+    ]),
   ] as [string, unknown, RegExp][])
     assert.throws(
       () => load(() => value, false),

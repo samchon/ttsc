@@ -26,7 +26,8 @@ type Request = {
  * 1. Capture the requests for a config of every package scope. Require the
  *    interpreter, the arguments, the environment and the two files they name.
  * 2. Require every path the evaluation may write to in the private directory,
- *    which is gone afterward, and an unchanged project.
+ *    which links the config's own installation and is gone afterward, and an
+ *    unchanged project.
  * 3. Install the compiler and the launcher beside the config, the project and the
  *    descriptor, and nowhere. Require the first anchor that has each.
  * 4. Answer the interpreter probe in every way, on each platform, and require the
@@ -79,7 +80,11 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
   ) => {
     const config = path.join(props.sites?.config ?? project, name);
     const probes: Request[] = [];
-    const requests: (Request & { files: Record<string, string> })[] = [];
+    const requests: (Request & {
+      files: Record<string, string>;
+      /** Where the `node_modules` of the private directory leads. */
+      modules?: string;
+    })[] = [];
     let failure: Error | undefined;
     let payload: LintConfigCase.Result | undefined;
     try {
@@ -118,6 +123,7 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
                   fs.readFileSync(path.join(directory, file), "utf8"),
                 ]),
               ),
+              modules: linkedTo(path.join(directory, "node_modules")),
             });
             const output = path.join(directory, "result.json");
             if (props.answer !== undefined) return props.answer(output);
@@ -152,7 +158,8 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
     assert.deepEqual(payload, { entries: [] });
     assert.equal(probes.length, 1);
     assert.equal(requests.length, 1);
-    const { args, command, files, options } = requests[0]!;
+    const { args, command, files, modules, options } = requests[0]!;
+    assert.equal(modules, path.join(project, "node_modules"), name);
     const directory = String(options.cwd);
     assert.equal(path.dirname(directory), path.join(record, "identities"));
     assert.equal(command, node);
@@ -275,7 +282,14 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
       sites,
     });
     assert.equal(failure, undefined, name);
-    const { args, command } = requests[0]!;
+    const { args, command, modules } = requests[0]!;
+    assert.equal(
+      modules,
+      name === "everywhere"
+        ? path.join(sites.config, "node_modules")
+        : undefined,
+      `${name}: another anchor's installation is linked`,
+    );
     assert.deepEqual(
       args.slice(0, args.indexOf("--project")),
       [
@@ -441,6 +455,14 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
       assert.ok(answered.failure?.message.startsWith(failure), name);
     else assert.equal(answered.failure?.message, failure, name);
   }
+}
+
+/** The target of a link, or nothing when no entry has the name. */
+function linkedTo(location: string): string | undefined {
+  if (fs.lstatSync(location, { throwIfNoEntry: false }) === undefined)
+    return undefined;
+  assert.ok(fs.lstatSync(location).isSymbolicLink(), location);
+  return fs.realpathSync.native(location);
 }
 
 /** Every entry of a tree with its kind and the time it last changed. */
