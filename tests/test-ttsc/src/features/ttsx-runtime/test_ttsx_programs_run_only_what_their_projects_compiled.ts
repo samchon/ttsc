@@ -452,6 +452,16 @@ process.exitCode = 7;
 
   // An `--import` preload makes Node open the entry by its ESM loader.
   write("forced/module.rsp", "--module\ncommonjs\n");
+  const answers = at("node_modules/.cache/ttsc/answers");
+  const loaderAnswers = (): string[] =>
+    fs
+      .readdirSync(answers)
+      .filter((name) =>
+        fs
+          .readFileSync(path.join(answers, name), "utf8")
+          .includes('"kind":"loader"'),
+      );
+  const known = loaderAnswers();
   const forced = await launch(
     [`@${at("forced/module.rsp")}`, "forced/src/main.ts"],
     "--import data:text/javascript,",
@@ -461,18 +471,8 @@ process.exitCode = 7;
     identity("forced", [at("forced/src/main.ts")]),
   ]);
   assert.equal(forced.code, 7);
-  // What that program had to ask Node is kept for the next one.
-  const answers = at("node_modules/.cache/ttsc/answers");
-  assert.equal(
-    fs
-      .readdirSync(answers)
-      .some((name) =>
-        fs
-          .readFileSync(path.join(answers, name), "utf8")
-          .includes('"kind":"loader"'),
-      ),
-    true,
-  );
+  // That preload could change what Node answered, so nothing is kept.
+  assert.deepEqual(loaderAnswers(), known);
 
   // A JavaScript entry reaches its TypeScript through the registered runtime.
   write(

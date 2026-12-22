@@ -6,6 +6,7 @@ import { Worker, threadId } from "node:worker_threads";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
+import { TrustedPreloadGraph } from "../../../internal/TrustedPreloadGraph";
 
 /**
  * What this runtime's module loader does on its own, read by asking it rather
@@ -175,7 +176,7 @@ export namespace RuntimeLoaderCapabilities {
       kept = answers?.();
       if (kept !== undefined) asked = identify();
     } catch {
-      // An executable or a store that cannot be observed keeps no answer.
+      // A process without an identity, or without a store, keeps no answer.
       kept = undefined;
     }
     const known = kept?.read(asked);
@@ -189,13 +190,18 @@ export namespace RuntimeLoaderCapabilities {
    * What decides how a Node process loads modules: its executable, its version
    * and the flags it runs under.
    *
+   * WARNING (samchon/ttsc#2724): a preload can register loader hooks, and a flag
+   * names its path but not its content. So a process with a preload that is not
+   * ttsx's own has no identity.
+   *
    * @param node The process to identify.
-   * @evidence contracts/common.md#principled-implementation The executable's path, size and time, every component version and both sources of flags are named.
-   * @evidence contracts/common.md#clear-and-simple-design One list of facts.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts An executable that cannot be observed throws, so its answer is not kept.
-   * @evidence contracts/common.md#meaningful-documentation The prose says what the facts stand for.
+   * @throws When the executable cannot be observed or foreign code is preloaded.
+   * @evidence contracts/common.md#principled-implementation The executable's path, size and time, every component version and both sources of flags are named, and flags that load foreign code are refused because nothing here covers that code.
+   * @evidence contracts/common.md#clear-and-simple-design One list of facts after one check of the flags.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts What cannot be observed throws, so its answer is not kept.
+   * @evidence contracts/common.md#meaningful-documentation The prose says what the facts stand for and why a preload has none.
    * @evidence contracts/portability.md#os-neutral-implementation Platform and architecture are part of the list, and the path keeps its native spelling.
-   * @evidence contracts/performance.md#efficient-algorithms One metadata observation of the executable, whose bytes are not read.
+   * @evidence contracts/performance.md#efficient-algorithms One pass over the flags and one metadata observation of the executable, whose bytes are not read.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work `recall` owns the reuse.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The list belongs to the caller.
    */
@@ -205,6 +211,9 @@ export namespace RuntimeLoaderCapabilities {
       "arch" | "env" | "execArgv" | "execPath" | "platform" | "versions"
     >,
   ): unknown {
+    const options = TrustedPreloadGraph.parse(node.env.NODE_OPTIONS ?? "");
+    if (options === null || [node.execArgv, options].some(preloadsForeignCode))
+      throw new Error("ttsx: a preload can change how modules load");
     const { mtimeMs, size } = fs.statSync(node.execPath);
     return [
       node.execPath,
@@ -216,6 +225,28 @@ export namespace RuntimeLoaderCapabilities {
       node.execArgv,
       node.env.NODE_OPTIONS ?? "",
     ];
+  }
+
+  /**
+   * Whether the flags load code before the program that is not ttsx's own. A
+   * configuration file can name such code, so it counts as well.
+   */
+  function preloadsForeignCode(flags: readonly string[]): boolean {
+    return flags.some((flag, index) => {
+      const equals = flag.indexOf("=");
+      const name = equals === -1 ? flag : flag.slice(0, equals);
+      if (
+        !/^(?:-r|--(?:require|import|(?:experimental-)?loader|experimental-(?:default-)?config-file))$/.test(
+          name.replaceAll("_", "-"),
+        )
+      )
+        return false;
+      const target = equals === -1 ? flags[index + 1] : flag.slice(equals + 1);
+      return (
+        target === undefined ||
+        !OWN_PRELOADS.includes(target.replace(/\.[jt]s$/, ""))
+      );
+    });
   }
 
   let requireResolve: boolean | undefined;
@@ -340,6 +371,14 @@ export namespace RuntimeLoaderCapabilities {
     }
   }
 }
+
+/** The preloads this package's version covers, without their extension. */
+const OWN_PRELOADS: readonly string[] = [
+  "ttsc/register",
+  path.resolve(__dirname, "../../../register"),
+  path.resolve(__dirname, "../runtimeHookPreload"),
+  path.resolve(__dirname, "../runtimeOwnerPreload"),
+];
 
 /**
  * How long the probe waits for its worker. No startup latency is guaranteed;
