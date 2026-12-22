@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { PluginDescriptorEvaluationCache } from "../../../../../packages/ttsc/src/plugin/internal/load/PluginDescriptorEvaluationCache";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -59,6 +60,7 @@ export function test_descriptor_evaluation_cache_names_every_authority(): void {
   assert.ok(original);
   assert.equal(path.dirname(original), file(path.join("cache", "descriptors")));
 
+  const ledger = new TestFailureLedger();
   for (const [name, changes] of [
     ["the same evaluation", {}],
     ["an empty startup graph", { expectedPreloadGraph: [] }],
@@ -66,14 +68,15 @@ export function test_descriptor_evaluation_cache_names_every_authority(): void {
     ["a run channel", { env: { TTSX_RUNTIME_MANIFEST: "run" } }],
     ["a report switch", { env: { TTSC_EXPLAIN_CACHE: "1" } }],
     ["a trace", { env: { TTSC_E2E_TRACE: file("trace") } }],
-  ] as const) {
-    const located = locate(changes);
-    // Blank options are part of the environment the evaluator receives.
-    if (name === "blank options") assert.ok(located, name);
-    else assert.equal(located, original, name);
-  }
+  ] as const)
+    ledger.row(name, () => {
+      const located = locate(changes);
+      // Blank options are part of the environment the evaluator receives.
+      if (name === "blank options") assert.ok(located);
+      else assert.equal(located, original);
+    });
 
-  const names = new Map([[original, "the original"]]);
+  const names = new Map<string, string>([[original, "the original"]]);
   for (const [name, changes] of [
     ["cwd", { cwd: file("project") }],
     ["context", { context: { plugin: { transform: "./other.cjs" } } }],
@@ -90,13 +93,14 @@ export function test_descriptor_evaluation_cache_names_every_authority(): void {
       { cacheDir: undefined, env: { TTSC_CACHE_DIR: file("third") } },
     ],
     ["default store", { cacheDir: undefined }],
-  ] as const) {
-    const located = locate(changes);
-    assert.ok(located, name);
-    assert.equal(names.get(located), undefined, `${name} needs its own entry`);
-    names.set(located, name);
-    assert.equal(locate(changes), located, `${name} must be stable`);
-  }
+  ] as const)
+    ledger.row(name, () => {
+      const located = locate(changes);
+      assert.ok(located);
+      assert.equal(names.get(located), undefined, "it needs its own entry");
+      names.set(located, name);
+      assert.equal(locate(changes), located, "it must be stable");
+    });
   assert.notEqual(
     locate({ additionalRuntime: file("runtime-a") }),
     locate({ additionalRuntime: file("runtime-b") }),
@@ -118,5 +122,6 @@ export function test_descriptor_evaluation_cache_names_every_authority(): void {
       { expectedPreloadGraph: [file("descriptor.cjs")] },
     ],
   ] as const)
-    assert.equal(locate(changes), null, name);
+    ledger.row(name, () => assert.equal(locate(changes), null));
+  ledger.throwIfFailed("Evaluations were named wrongly");
 }

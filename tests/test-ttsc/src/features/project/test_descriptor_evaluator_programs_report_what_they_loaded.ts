@@ -8,6 +8,7 @@ import { COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE } from "../../../../../packages/
 import { PLUGIN_DESCRIPTOR_SHIM_SOURCE } from "../../../../../packages/ttsc/src/plugin/internal/load/PLUGIN_DESCRIPTOR_SHIM_SOURCE";
 import { PLUGIN_INPUT_OBSERVATION_PATH } from "../../../../../packages/ttsc/src/plugin/internal/load/PLUGIN_INPUT_OBSERVATION_PATH";
 import { TRUSTED_PRELOAD_GRAPH_PATH } from "../../../../../packages/ttsc/src/plugin/internal/load/RESOLUTION_INPUT_RECORDER_PATH";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 interface IHooks {
@@ -229,6 +230,7 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
       return undefined;
     }
   }
+  const ledger = new TestFailureLedger();
   for (const kind of ["commonjs", "module"] as const) {
     // 1. Export forms.
     for (const [label, module, expected] of [
@@ -246,13 +248,14 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
         clean,
       ],
       ["nothing", { default: () => undefined }, undefined],
-    ] as const) {
-      const { exits, payload, printed } = await evaluate(kind, {
-        load: () => module,
+    ] as const)
+      await ledger.rowAsync(`${kind}: ${label}`, async () => {
+        const { exits, payload, printed } = await evaluate(kind, {
+          load: () => module,
+        });
+        assert.deepEqual(payload.descriptor, expected);
+        assert.deepEqual([exits, printed], [[], ""]);
       });
-      assert.deepEqual(payload.descriptor, expected, `${kind}: ${label}`);
-      assert.deepEqual([exits, printed], [[], ""], `${kind}: ${label}`);
-    }
 
     // 2. Refusals and failures.
     const fail = (value: unknown) => () => {
@@ -281,16 +284,17 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
         /^factory body$/,
       ],
       ["a thrown text", fail("only text"), /^only text$/],
-    ] as const) {
-      const { exits, payload, printed } = await evaluate(kind, { load });
-      assert.match(String(payload.__ttscLoaderError), message, label);
-      assert.equal("descriptor" in payload, false, label);
-      assert.notEqual(payload.__ttscRetryWithTtsx, true, label);
-      assert.deepEqual(exits, [1], label);
-      assert.match(printed, /\n$/, label);
-      if (label === "a module that throws")
-        assert.match(printed, /Error: module body\n +at /, "the stack stays");
-    }
+    ] as const)
+      await ledger.rowAsync(`${kind}: ${label}`, async () => {
+        const { exits, payload, printed } = await evaluate(kind, { load });
+        assert.match(String(payload.__ttscLoaderError), message);
+        assert.equal("descriptor" in payload, false);
+        assert.notEqual(payload.__ttscRetryWithTtsx, true);
+        assert.deepEqual(exits, [1]);
+        assert.match(printed, /\n$/);
+        if (label === "a module that throws")
+          assert.match(printed, /Error: module body\n +at /, "the stack stays");
+      });
 
     // 3. A getter still loads something after the factory returned.
     const lazy = await evaluate(kind, {
@@ -424,11 +428,12 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
     ["a missing package", missing("dep", request), false],
     ["an unknown extension", unloadable("ERR_UNKNOWN_FILE_EXTENSION"), true],
     ["a syntax error", unloadable("ERR_INVALID_SYNTAX"), false],
-  ] as const) {
-    const { exits, payload } = await evaluate("commonjs", { load });
-    assert.equal(payload.__ttscRetryWithTtsx, retry, label);
-    assert.deepEqual(exits, [1], label);
-  }
+  ] as const)
+    await ledger.rowAsync(label, async () => {
+      const { exits, payload } = await evaluate("commonjs", { load });
+      assert.equal(payload.__ttscRetryWithTtsx, retry);
+      assert.deepEqual(exits, [1]);
+    });
 
   // 5. Startup modules.
   const [a, b] = [file("a.cjs"), file("b.cjs")];
@@ -450,15 +455,17 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
       [a, b],
     ],
   ];
-  for (const [label, preloads, startup, inputs] of startups) {
-    const { payload, recorded } = await evaluate("commonjs", {
-      load: () => clean,
-      preloads,
+  for (const [label, preloads, startup, inputs] of startups)
+    await ledger.rowAsync(label, async () => {
+      const { payload, recorded } = await evaluate("commonjs", {
+        load: () => clean,
+        preloads,
+      });
+      assert.deepEqual(payload.startupPreloadFiles, startup);
+      assert.deepEqual(recorded, [request, ...inputs]);
+      assert.deepEqual(payload.descriptor, clean);
     });
-    assert.deepEqual(payload.startupPreloadFiles, startup, label);
-    assert.deepEqual(recorded, [request, ...inputs], label);
-    assert.deepEqual(payload.descriptor, clean, label);
-  }
+  ledger.throwIfFailed("The evaluator programs reported wrongly");
 }
 
 /** The implementation module beside the observation the programs share. */

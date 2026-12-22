@@ -8,6 +8,7 @@ import { TtsxNodeOptions } from "../../../../../packages/ttsc/src/internal/TtsxN
 import { javascriptRuntimeCapabilities } from "../../../../../packages/ttsc/src/internal/javascriptRuntimeCapabilities";
 import { resolveNodeBinary } from "../../../../../packages/ttsc/src/internal/resolveNodeBinary";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
@@ -266,21 +267,25 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
       true,
     ],
   ];
-  for (const [index, [name, answer, value, kept = false]] of rows.entries()) {
-    const file = write(`rows/${index}`, name);
-    reply = () => answer(file);
-    for (const repeats of [1, kept ? 0 : 1]) {
-      const { proved, sent, value: actual } = probe(file);
-      assert.deepEqual(actual, value(file), name);
-      assert.equal(proved, kept, name);
-      assert.equal(sent.length, repeats, name);
-    }
-    reply = healthy;
-    if (!kept) {
-      assert.deepEqual(probe(file).value, { ...node, executable: file }, name);
-      assert.equal(probe(file).sent.length, 0, `${name}, then a good answer`);
-    }
-  }
+  const ledger = new TestFailureLedger();
+  for (const [index, [name, answer, value, kept = false]] of rows.entries())
+    ledger.row(name, () => {
+      const file = write(`rows/${index}`, name);
+      reply = () => answer(file);
+      try {
+        for (const repeats of [1, kept ? 0 : 1]) {
+          const { proved, sent, value: actual } = probe(file);
+          assert.deepEqual(actual, value(file));
+          assert.equal(proved, kept);
+          assert.equal(sent.length, repeats);
+        }
+      } finally {
+        reply = healthy;
+      }
+      if (kept) return;
+      assert.deepEqual(probe(file).value, { ...node, executable: file });
+      assert.equal(probe(file).sent.length, 0, "then a good answer");
+    });
 
   // 4. No record can name these, so none reads the executable to make one.
   const records = (): string[] =>
@@ -294,11 +299,12 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
     ["a resolution option", unread, { NODE_OPTIONS: "--conditions=x" }, root],
     ["an untrusted file", unread, { NODE_OPTIONS: `--require=${other}` }, root],
   ] as const)
-    for (const pass of [1, 2]) {
-      const { proved, sent } = probe(file, env, cwd);
-      assert.deepEqual([proved, sent.length], [false, 1], `${name} (${pass})`);
-      assert.equal(sent[0]!.binary, file);
-    }
+    for (const pass of [1, 2])
+      ledger.row(`${name} (${pass})`, () => {
+        const { proved, sent } = probe(file, env, cwd);
+        assert.deepEqual([proved, sent.length], [false, 1]);
+        assert.equal(sent[0]!.binary, file);
+      });
   assert.deepEqual(records(), before);
   // With options the runtime must also say that it started without a module.
   const inert = { NODE_OPTIONS: "--no-warnings" };
@@ -340,15 +346,15 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
       ["a smaller graph", [preload]],
       ["another file", [helper, other]],
       ["a larger graph", [...graph, runtime].sort()],
-    ] as const) {
-      const { proved, sent } = report(value);
-      assert.deepEqual([proved, sent.length], [false, 1], name);
-      assert.deepEqual(answerOf(sent[0]!.args[1]!, { cache: [preload, helper] }), {
-        ...node,
-        executable: "/runtime",
-        preloadGraph: graph,
+    ] as const)
+      ledger.row(`a trusted preload with ${name}`, () => {
+        const { proved, sent } = report(value);
+        assert.deepEqual([proved, sent.length], [false, 1]);
+        assert.deepEqual(
+          answerOf(sent[0]!.args[1]!, { cache: [preload, helper] }),
+          { ...node, executable: "/runtime", preloadGraph: graph },
+        );
       });
-    }
     assert.deepEqual(report(graph).proved, true);
     assert.equal(report(undefined).sent.length, 0, "the proven graph is kept");
   } finally {
@@ -396,4 +402,5 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
   assert.notEqual(select(relative, second), late, "a Node without hooks");
   reply = ({ binary }) => (binary === late ? {} : healthy({ binary }));
   assert.notEqual(select(relative, second), late, "a program that is no Node");
+  ledger.throwIfFailed("Runtimes were probed or believed wrongly");
 }

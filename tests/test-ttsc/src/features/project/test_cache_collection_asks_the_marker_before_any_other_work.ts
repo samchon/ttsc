@@ -5,6 +5,7 @@ import path from "node:path";
 import { pruneCacheFileRoot } from "../../../../../packages/ttsc/src/plugin/internal/source/pruneCacheFileRoot";
 import { pruneGoBuildCacheRoot } from "../../../../../packages/ttsc/src/plugin/internal/source/pruneGoBuildCacheRoot";
 import { prunePluginCacheRoot } from "../../../../../packages/ttsc/src/plugin/internal/source/prunePluginCacheRoot";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -46,6 +47,7 @@ export function test_cache_collection_asks_the_marker_before_any_other_work(): v
       (directory) => prunePluginCacheRoot(directory, { now, onWork }),
     ],
   ];
+  const ledger = new TestFailureLedger();
   for (const [name, marker, collect] of [
     ...collectors,
     [
@@ -53,26 +55,26 @@ export function test_cache_collection_asks_the_marker_before_any_other_work(): v
       ".ttsc-gc",
       (directory: string) => pruneGoBuildCacheRoot(directory, { now, onWork }),
     ] as const,
-  ]) {
-    const directory = path.join(root, name);
-    fs.mkdirSync(directory);
-    fs.writeFileSync(path.join(directory, marker), `${now - day + 1}\n`);
-    collect(directory);
-    assert.deepEqual(work.splice(0), [], `${name}: collected within a day`);
-  }
+  ])
+    ledger.row(`${name}: collected within a day`, () => {
+      const directory = path.join(root, name);
+      fs.mkdirSync(directory);
+      fs.writeFileSync(path.join(directory, marker), `${now - day + 1}\n`);
+      collect(directory);
+      assert.deepEqual(work.splice(0), []);
+    });
   for (const [name, marker, collect] of collectors)
-    for (const last of [`${now - day}\n`, undefined, `${now + 1}\n`]) {
-      const file = path.join(root, name, marker);
-      if (last === undefined) fs.rmSync(file);
-      else fs.writeFileSync(file, last);
-      collect(path.join(root, name));
-      assert.deepEqual(
-        work.splice(0),
-        ["resolve", "snapshot"],
-        `${name}: marker ${last}`,
-      );
-      assert.equal(fs.readFileSync(file, "utf8"), `${now}\n`);
-    }
+    for (const last of [`${now - day}\n`, undefined, `${now + 1}\n`])
+      ledger.row(`${name}: marker ${last}`, () => {
+        const file = path.join(root, name, marker);
+        if (last === undefined) fs.rmSync(file, { force: true });
+        else fs.writeFileSync(file, last);
+        collect(path.join(root, name));
+        assert.deepEqual(work.splice(0), ["resolve", "snapshot"]);
+        assert.equal(fs.readFileSync(file, "utf8"), `${now}\n`);
+      });
+
+  ledger.throwIfFailed("Collectors worked when nothing or something was due");
 
   // One snapshot serves both removals.
   const limits = {

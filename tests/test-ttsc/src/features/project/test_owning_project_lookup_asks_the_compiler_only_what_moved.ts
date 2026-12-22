@@ -4,6 +4,7 @@ import { Session } from "node:inspector/promises";
 import path from "node:path";
 
 import { resolveOwningProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/resolveOwningProjectConfig";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { answerCommands } from "../../internal/answerCommands";
 
@@ -197,6 +198,7 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
   );
 
   // 3. An answer that lists nothing.
+  const ledger = new TestFailureLedger();
   const listed = JSON.stringify({ files: ["./src/module.ts"] });
   for (const [name, reply] of [
     ["a refusal", { status: 1, stdout: "error TS5058: The path does not exist." }],
@@ -208,13 +210,15 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
     ["no object", { stdout: "null" }],
     ["no list", { stdout: "{}" }],
     ["a malformed list", { stdout: '{"files":"./src/module.ts"}' }],
-  ] as const) {
-    const failed: NonNullable<Props["expansions"]> = new Map();
-    const { owner } = lookup({ expansions: failed }, () => ({ ...reply }));
-    assert.equal(owner, nearest, name);
-    assert.equal(failed.get(library)!.complete, false, name);
-    assert.equal(failed.get(library)!.files.size, 0, name);
-  }
+  ] as const)
+    ledger.row(name, () => {
+      const failed: NonNullable<Props["expansions"]> = new Map();
+      const { owner } = lookup({ expansions: failed }, () => ({ ...reply }));
+      assert.equal(owner, nearest);
+      assert.equal(failed.get(library)!.complete, false);
+      assert.equal(failed.get(library)!.files.size, 0);
+    });
+  ledger.throwIfFailed("A compiler that listed nothing was believed");
   assert.equal(
     lookup({}, () => ({ stdout: '{"files":[1,"./src/module.ts"]}' })).owner,
     nearest,
