@@ -1,5 +1,7 @@
 import { Session } from "node:inspector/promises";
 
+import { ParsedTexts } from "../../../../../packages/ttsc/src/internal/ParsedTexts";
+import { PluginPackageResolution } from "../../../../../packages/ttsc/src/plugin/internal/load/PluginPackageResolution";
 import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import { TestProject } from "../../../../utils/src/TestProject";
 import {
@@ -19,7 +21,8 @@ import {
  * 1. Author singleton, duplicate-base and layered diamond configurations.
  * 2. Read each through the production source under precise call coverage.
  * 3. Assert unique reads, declared-edge resolutions and ordered merged values.
- * 4. Require the plugin loader's independent config confirmation on that DAG.
+ * 4. Require the plugin loader's independent config confirmation on that DAG, with
+ *    one parse for both observations, and a new parse for every edited text.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls readProjectConfig and uses V8's supported precise function counts to require one readJsoncFile call per distinct config and one resolveTsconfigExtends call per declared edge. Also asserts inherited values, final-consumer paths and exact configPaths order. The actual no-plugin loader must perform two independent reader observations, each reading all distinct configs, while preserving its host-input proofs.
  * @evidence contracts/testing.md#independent-expectations Authored layer counts give 2d+2 files and 4d+2 edges independently of reader traversal. Explicit left/right target values establish last-base precedence; literal DFS postorder establishes deduplicated configPaths.
@@ -134,6 +137,8 @@ export async function test_readprojectconfig_reuses_completed_diamond_ancestors(
     for (const [file, functionName, expected] of [
       ["readProjectConfig", "readProjectConfig", 2],
       ["readJsoncFile", "readJsoncFile", 28],
+      // The second observation proves stability; equal text needs no parse.
+      ["parseJsonc", "parseJsonc", 14],
       ["resolveTsconfigExtends", "resolveTsconfigExtends", 52],
     ] as const) {
       check(`loader retains independent ${functionName} observations`, () => {
@@ -147,6 +152,31 @@ export async function test_readprojectconfig_reuses_completed_diamond_ancestors(
         assert.deepEqual(counts, [expected]);
       });
     }
+    check("a shared parse stands only for its own text", () => {
+      const tsconfig = path.join(root, "entry.json");
+      const texts = new ParsedTexts();
+      const strict = () =>
+        readProjectConfig({ tsconfig }, undefined, texts).compilerOptions
+          .strict;
+      assert.equal(strict(), true);
+      write("base.json", { compilerOptions: { strict: false } });
+      assert.equal(strict(), false, "an edited ancestor");
+      fs.writeFileSync(path.join(root, "base.json"), "{");
+      assert.throws(strict, /failed to parse .*base\.json/);
+      write("base.json", { compilerOptions: { strict: true } });
+      assert.equal(strict(), true, "a failed parse is not kept");
+
+      const manifest = path.join(root, "package.json");
+      const name = () =>
+        PluginPackageResolution.readPackageManifest(manifest, texts);
+      write("package.json", { dependencies: { first: "1" } });
+      const first = name();
+      assert.equal(name(), first, "an equal manifest is parsed once");
+      write("package.json", { dependencies: { other: "1" } });
+      assert.deepEqual(name()?.dependencies, { other: "1" });
+      fs.rmSync(manifest);
+      assert.equal(name(), undefined, "an absent manifest has no value");
+    });
     check("loader preserves the accepted config and host-input proof", () => {
       assert.deepEqual(loaded.nativePlugins, []);
       assert.equal(loaded.discoveryInputsComplete, true);

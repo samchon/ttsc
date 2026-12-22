@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import type { ParsedTexts } from "../../../internal/ParsedTexts";
 import type { ITtscProjectPluginConfig } from "../../../structures/ITtscProjectPluginConfig";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import type { ITtscProjectLocatorOptions } from "../../../structures/internal/ITtscProjectLocatorOptions";
@@ -37,6 +38,9 @@ import { tsconfigExtendsFileCandidates } from "./tsconfigExtendsFileCandidates";
  * (samchon/ttsc#2456).
  *
  * @param opts Config selection, invocation directory and optional project root.
+ * @param overlayTemplateOptions Receives the options an overlay must restate.
+ * @param texts The parses a caller that reads the chain more than once shares.
+ *   Every read still selects and reads each file.
  * @returns Resolved options, plugin origins, selected identity and config
  *   inputs.
  * @throws When selection, parsing or inheritance fails, including circular
@@ -53,6 +57,7 @@ import { tsconfigExtendsFileCandidates } from "./tsconfigExtendsFileCandidates";
 export function readProjectConfig(
   opts: ITtscProjectLocatorOptions = {},
   overlayTemplateOptions?: Record<string, unknown>,
+  texts?: ParsedTexts,
 ): ITtscParsedProjectConfig {
   const configInputs = new Set<string>();
   const onInput = (file: string): void => {
@@ -68,6 +73,7 @@ export function readProjectConfig(
     completed,
     path.dirname(tsconfig),
     onInput,
+    texts,
   );
   if (overlayTemplateOptions !== undefined) {
     Object.assign(
@@ -241,6 +247,7 @@ function readResolvedCompilerOptions(
   completed: Map<string, CompletedConfig>,
   configDir: string,
   onInput?: (file: string) => void,
+  texts?: ParsedTexts,
 ): ResolvedCompilerOptions {
   onInput?.(tsconfig);
   const canonical = resolvePhysicalProjectPath(tsconfig, "extended config");
@@ -251,7 +258,10 @@ function readResolvedCompilerOptions(
   if (cached !== undefined) return cached.resolved;
   seen.add(canonical);
   try {
-    const parsed = readJsoncFile(canonical) as Record<string, unknown> & {
+    const parsed = readJsoncFile(canonical, texts) as Record<
+      string,
+      unknown
+    > & {
       extends?: unknown;
       compilerOptions?: Record<string, unknown> & {
         plugins?: unknown;
@@ -265,6 +275,7 @@ function readResolvedCompilerOptions(
       completed,
       configDir,
       onInput,
+      texts,
     );
     const ownBaseDir = path.dirname(canonical);
     const ownOptionBaseDirs =
@@ -326,6 +337,7 @@ function resolveBaseCompilerOptions(
   completed: Map<string, CompletedConfig>,
   configDir: string,
   onInput?: (file: string) => void,
+  texts?: ParsedTexts,
 ): ResolvedCompilerOptions {
   if (typeof extended === "string") {
     const inherited = readResolvedCompilerOptions(
@@ -334,6 +346,7 @@ function resolveBaseCompilerOptions(
       completed,
       configDir,
       onInput,
+      texts,
     );
     return {
       ...inherited,
@@ -372,6 +385,7 @@ function resolveBaseCompilerOptions(
       completed,
       configDir,
       onInput,
+      texts,
     );
     merged = {
       configInputsComplete:

@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { readJsonFile } from "../../../compiler/internal/project/readJsonFile";
+import type { ParsedTexts } from "../../../internal/ParsedTexts";
 import { isRelativePluginSpecifier } from "./isRelativePluginSpecifier";
 import { moduleResolutionBaseSelects } from "./moduleResolutionBaseSelects";
 import { pluginResolutionFailure } from "./pluginResolutionFailure";
@@ -261,6 +262,8 @@ export namespace PluginPackageResolution {
    * files the user did not author, which makes an unattributed `JSON.parse`
    * message worse here than anywhere else.
    *
+   * @param file The manifest.
+   * @param texts The parses the caller's operation shares between its readings.
    * @evidence contracts/common.md#principled-implementation Only a regular file containing non-null, non-array JSON object data is a manifest; malformed syntax retains the file-attributed parser error instead of becoming absence.
    * @evidence contracts/common.md#clear-and-simple-design File-kind checking and attributed JSON reading are delegated, then this boundary validates the manifest container shape.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Arrays and primitive JSON are not promoted to package records by a type cast; parser errors are not suppressed to fabricate missing configuration.
@@ -268,16 +271,17 @@ export namespace PluginPackageResolution {
    * @evidence contracts/portability.md#os-neutral-implementation Native file queries and the shared JSON reader interpret actual filesystem paths without POSIX-only parsing or shell invocation.
    * @evidence contracts/performance.md#efficient-algorithms Native regular-file preflight precedes the shared full UTF-8 read, optional BOM normalization and strict JSON parse. Path/metadata lookup, decode, text/value allocation and parse-error attribution accompany manifest bytes; no dependency traversal or duplicate JSON parse is added.
    *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Current manifest content is read per operation; no manifest-answer cache is owned here.
+   * @evidence contracts/performance.md#reuse-equivalent-work Every call reads the manifest; with the caller's `texts`, an equal text keeps its parsed value.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Synchronous reads close their descriptors and the parsed record belongs to the caller.
    */
   export function readPackageManifest(
     file: string,
+    texts?: ParsedTexts,
   ): PackageManifest | undefined {
     if (!existingFile(file)) {
       return undefined;
     }
-    const parsed = readJsonFile(file);
+    const parsed = readJsonFile(file, texts);
     return isRecord(parsed) && !Array.isArray(parsed)
       ? (parsed as PackageManifest)
       : undefined;

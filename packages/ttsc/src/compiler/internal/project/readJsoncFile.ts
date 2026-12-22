@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
+import type { ParsedTexts } from "../../../internal/ParsedTexts";
 import { parseJsonc } from "./parseJsonc";
 
 /**
@@ -14,6 +15,8 @@ import { parseJsonc } from "./parseJsonc";
  * is reported here with the compiler's wording instead of surfacing later as a
  * property read on a non-object.
  *
+ * @param file The configuration file.
+ * @param texts The parses the caller's operation shares between its readings.
  * @evidence contracts/common.md#principled-implementation The shared JSONC parser establishes literal syntax, and an explicit object/non-null/non-array guard establishes the compiler config's object root before returning a record to project readers.
  * @evidence contracts/common.md#clear-and-simple-design This boundary owns file reading, filename attribution and config-root validation; lexical parsing remains in parseJsonc so consumers share one grammar.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid syntax and root shapes remain named errors rather than being replaced by empty configs that could hide user configuration mistakes.
@@ -21,10 +24,20 @@ import { parseJsonc } from "./parseJsonc";
  * @evidence contracts/portability.md#os-neutral-implementation Node reads the supplied native path as UTF-8; native basename selects jsconfig.json root wording only for that exact filename, matching the compiler's choice. Parsing counts text line terminators independently of OS newline conventions, with no path-case assumption.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Node owns the synchronous file-read handle lifecycle; text and parser state are local, while the caller owns the returned config tree. Successful return or failure makes local state reclaimable without a forced engine-reclamation deadline; no historical config population or live observer is retained here.
  * @evidence contracts/performance.md#efficient-algorithms A native UTF-8 read delegates path lookup and byte decoding, then the shared parser consumes text, constructs a value and can scan the original text for a failure position. Work and temporary/output storage depend on file content and parser nesting; one reader call does not make that delegated parsing constant. Root-shape checks are fixed, and filename attribution formats path/error text.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work This reader coordinates no completed or in-flight configs across requests; current file parsing and fresh mutable output belong to its caller, which must own any higher-level validity proof.
+ * @evidence contracts/performance.md#reuse-equivalent-work Every call reads the file. With the caller's `texts`, a text equal to the last one of this file keeps its parsed value; without them the output is fresh.
  */
-export function readJsoncFile(file: string): Record<string, unknown> {
+export function readJsoncFile(
+  file: string,
+  texts?: ParsedTexts,
+): Record<string, unknown> {
   const text = fs.readFileSync(file, "utf8");
+  return texts === undefined
+    ? parseConfig(file, text)
+    : texts.of(file, text, (current) => parseConfig(file, current));
+}
+
+/** Parse one configuration text, naming its file in every failure. */
+function parseConfig(file: string, text: string): Record<string, unknown> {
   let parsed: unknown;
   try {
     parsed = parseJsonc(text);

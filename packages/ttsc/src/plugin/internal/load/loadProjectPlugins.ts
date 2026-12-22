@@ -10,6 +10,7 @@ import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/Sideca
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
+import { ParsedTexts } from "../../../internal/ParsedTexts";
 import { TtsxNodeOptions } from "../../../internal/TtsxNodeOptions";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { javascriptRuntimeCapabilities } from "../../../internal/javascriptRuntimeCapabilities";
@@ -1530,11 +1531,17 @@ function readProjectHostInputSnapshot(options: {
 }): ProjectHostInputSnapshot {
   const { includePluginDiscovery, pluginConfigDir, ...projectOptions } =
     options;
-  let project = readProjectConfig(projectOptions);
+  // Each pass reads every file, which is the proof that it held still. A text
+  // that did not change is parsed once for all passes.
+  const configs = new ParsedTexts();
+  const manifests = new ParsedTexts();
+  let project = readProjectConfig(projectOptions, undefined, configs);
   let hostInputs = collectProjectHostInputs(
     project,
     includePluginDiscovery,
     pluginConfigDir,
+    undefined,
+    manifests,
   );
   const observedInputs = new Set(hostInputs);
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -1542,7 +1549,11 @@ function readProjectHostInputSnapshot(options: {
     const before = hashHostInputPaths(hostInputs, beforePhase);
     const beforeRealpaths = realpathHostInputPaths(hostInputs, beforePhase);
     const beforeSignatures = HostInputMetadataSignatures.observeAll(hostInputs);
-    const candidateProject = readProjectConfig(projectOptions);
+    const candidateProject = readProjectConfig(
+      projectOptions,
+      undefined,
+      configs,
+    );
     const discovered = includePluginDiscovery
       ? {
           dependencyManifests: new Map<string, string | undefined>(),
@@ -1554,6 +1565,7 @@ function readProjectHostInputSnapshot(options: {
       includePluginDiscovery,
       pluginConfigDir,
       discovered,
+      manifests,
     );
     for (const input of candidateInputs) observedInputs.add(input);
     const afterPhase = HostInputObservationPhase.create();
