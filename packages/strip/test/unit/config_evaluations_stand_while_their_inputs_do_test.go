@@ -177,6 +177,8 @@ func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
       if err := os.Remove(f.link); err != nil {
         t.Fatal(err)
       }
+      // The same content leaves only the physical path to tell them apart.
+      shared.WriteFile(t, filepath.Join(f.root, "second", "index.js"), "linked")
       linkDirectory(t, filepath.Join(f.root, "second"), f.link)
     }, ""},
     {"another resolution root", func(*fixture) {}, elsewhere},
