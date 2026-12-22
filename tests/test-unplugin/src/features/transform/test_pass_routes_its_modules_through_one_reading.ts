@@ -41,8 +41,8 @@ const digest = (text: string): string =>
  *    then edit the config during a compile and require the older state.
  * 3. Prepare record storage once per pass, and again after a failure.
  * 4. Hand one generation over in successive passes with an edited, an unconsulted
- *    and an unchanged routing config. Then hand over the next generations: assert
- *    that they take over the configs that still hold, and no others.
+ *    and an unchanged routing config. Then hand over the next generations:
+ *    assert that they take over the configs that still hold, and no others.
  *
  * @evidence contracts/testing.md#behavioral-verification The real routing owner, coordinator, storage preparation and record writer run over temporary files while the supplied filesystem and readers count each question.
  * @evidence contracts/testing.md#independent-expectations Zero and positive counts, authored config names and SHA-256 of the authored bytes are literal; no production selection supplies an expected value.
@@ -66,7 +66,8 @@ function sharesOneReadingPerPass(): void {
     '{"files":[],"references":[{"path":"./tsconfig.app.json"}]}\n';
   const root = TestProject.createProject({
     "tsconfig.json": solution,
-    "tsconfig.app.json": '{"include":["src"]}\n',
+    // Only an excluded folder makes every file ask for the case rule.
+    "tsconfig.app.json": '{"include":["src"],"exclude":["src/skipped"]}\n',
     "src/a.ts": "",
     "src/b.ts": "",
     "src/deep/c.ts": "",

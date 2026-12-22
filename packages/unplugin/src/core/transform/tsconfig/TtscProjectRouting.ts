@@ -154,7 +154,8 @@ export namespace TtscProjectRouting {
       observe: (configs) => configs.map(observed),
       prepared: new Set(),
       // Without a compiler's report, the case rule is looked up at the cache's
-      // folder. Matching asks for it with every file, so it joins the reading.
+      // folder. A config with excluded folders asks for it with every file, so
+      // it joins the reading.
       readEntry: memoize((config) => {
         const entry = readers.readEntry(config);
         return {
