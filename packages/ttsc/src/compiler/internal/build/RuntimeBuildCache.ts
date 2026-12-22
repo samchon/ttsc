@@ -305,6 +305,16 @@ export namespace RuntimeBuildCache {
      * reached the compiler, and the outputs then belong to another request.
      */
     const current = (): boolean => props.identity() === request;
+    /** Whether a stored or parked document is a build of this request. */
+    const answers = (document: {
+      identity?: unknown;
+      emitDir?: unknown;
+      result?: TtscBuildResult;
+    }): boolean =>
+      document.identity === request &&
+      typeof document.emitDir === "string" &&
+      path.isAbsolute(document.emitDir) &&
+      storable(document.result);
     /** Why a stored result may not be restored now, or undefined. */
     const unrestorable = (
       result: TtscBuildResult,
@@ -495,13 +505,7 @@ export namespace RuntimeBuildCache {
         // publication, never supplies this record's outputs.
         if (document.annex !== record.hash)
           throw new Error("runtime cache outputs belong to another record");
-        if (
-          entry.identity !== request ||
-          typeof entry.emitDir !== "string" ||
-          !path.isAbsolute(entry.emitDir) ||
-          !storable(entry.result)
-        )
-          throw new Error("unproved runtime cache document");
+        if (!answers(entry)) throw new Error("unproved runtime cache document");
         operation = "input-proof";
         const refused = unrestorable(entry.result, entry.emitDir);
         if (refused !== undefined) throw new Error(refused);
@@ -1181,13 +1185,7 @@ export namespace RuntimeBuildCache {
               return undefined;
             }
           })();
-          if (
-            job?.format !== PARKED_FORMAT ||
-            job.identity !== request ||
-            typeof job.emitDir !== "string" ||
-            !path.isAbsolute(job.emitDir) ||
-            !storable(job.result)
-          ) {
+          if (job?.format !== PARKED_FORMAT || !answers(job)) {
             // Torn, or left by a format or request this one cannot prove. A
             // directory still being parked has no job yet; its parker reports
             // the failure, and only its own build is lost.
@@ -1408,10 +1406,7 @@ export namespace RuntimeBuildCache {
               const job = readDocument(jobFile, stat, JSON.parse);
               if (
                 job?.format !== PARKED_FORMAT ||
-                job.identity !== request ||
-                typeof job.emitDir !== "string" ||
-                !path.isAbsolute(job.emitDir) ||
-                !storable(job.result) ||
+                !answers(job) ||
                 job.result.checkFailed === true ||
                 job.result.emittedSources === undefined
               )
@@ -1447,10 +1442,7 @@ export namespace RuntimeBuildCache {
             if (props.canChange !== undefined && !fs.lstatSync(bodies).isFile())
               continue;
             if (
-              entry.identity !== request ||
-              typeof entry.emitDir !== "string" ||
-              !path.isAbsolute(entry.emitDir) ||
-              !storable(entry.result) ||
+              !answers(entry) ||
               entry.result.checkFailed === true ||
               entry.result.emittedSources === undefined
             )
