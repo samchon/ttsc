@@ -1048,7 +1048,12 @@ func promiseDestination(node *shimast.Node) (*shimast.Node, bool) {
       return child, false
     }
     switch parent.Kind {
-    case shimast.KindPropertyAccessExpression, shimast.KindCallExpression:
+    case shimast.KindPropertyAccessExpression:
+      if identifierText(parent.Name()) == "then" && isCalleeOfCall(parent) {
+        // The callback runs once the promise settles.
+        return parent, true
+      }
+    case shimast.KindCallExpression:
     case shimast.KindArrayLiteralExpression:
       if promiseCombinatorOf(parent) == nil {
         return child, false

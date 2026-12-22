@@ -82,7 +82,7 @@ Require awaiting `findBy*` and `findAllBy*` queries.
 
 They return a Promise that resolves once the element appears; an unawaited query yields a pending Promise that no matcher can assert against meaningfully.
 
-This rule, `await-async-events` and `await-async-utils` accept a Promise that is awaited or returned later. It may pass through a variable, a conditional expression or `Promise.all([...])`.
+This rule, `await-async-events` and `await-async-utils` accept a Promise that is awaited, returned or read by `.then(...)`. It may pass through a variable, a conditional expression or `Promise.all([...])`.
 
 Example:
 
