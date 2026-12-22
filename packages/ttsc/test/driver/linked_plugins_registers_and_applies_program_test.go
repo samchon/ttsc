@@ -49,6 +49,7 @@ func (p *linkedPluginProbe) ApplyProgram(_ *driver.Program, ctx driver.PluginCon
 //  3. Require both preambles in registration order, one application each, and
 //     in every hook the Program's cwd, the tsconfig name and its own entry.
 //  4. Require the first text in the output and the second one on disk.
+//  5. Load and emit again without a manifest and require no further hook call.
 //
 // @evidence contracts/testing.md#behavioral-verification LoadProgram returns both preambles and EmitAllRaw applies each probe once; every captured context holds cwd, tsconfig and its entry, and the output holds the text the load read.
 // @evidence contracts/testing.md#independent-expectations The literal manifest, its answers and the two authored source texts establish the expected context fields and output.
@@ -118,5 +119,19 @@ func TestDriverLinkedPluginsRegistersAndAppliesProgram(t *testing.T) {
         t.Errorf("%s: manifest entry mismatch: %#v", probe.name, ctx.Entry)
       }
     }
+  }
+
+  // Without an entry the linked packages stay idle.
+  t.Setenv(driver.LinkedPluginsEnv, "")
+  idle, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  if err != nil || len(diags) != 0 {
+    t.Fatalf("load without a manifest: %v %v", err, diags)
+  }
+  defer idle.Close()
+  if _, err := idle.EmitWithPluginTransformers(nil, func(shimtspath.RootedFilePath, string, *shimcompiler.WriteFileData) error { return nil }); err != nil {
+    t.Fatal(err)
+  }
+  if idle.SourcePreamble != "" || first.applied != 1 || len(first.contexts) != 2 {
+    t.Errorf("a package without an entry ran: preamble %q, applied %d, contexts %d", idle.SourcePreamble, first.applied, len(first.contexts))
   }
 }
