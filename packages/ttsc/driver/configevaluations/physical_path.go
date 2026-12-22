@@ -8,15 +8,15 @@ import (
 // PhysicalPath returns the absolute path of a config input behind every link, as
 // Node's realpath names it, or nil when nothing exists there.
 //
-// Windows opens files below a junction although filepath.EvalSymlinks may refuse
-// the whole path, so a refused path is followed link by link.
+// filepath.EvalSymlinks refuses a path below a Windows junction and returns a
+// path that ends at one as it is, so both are followed link by link.
 //
-// @evidence contracts/common.md#principled-implementation The operating system resolves the path, and only a path it refuses is followed through the links it reports.
+// @evidence contracts/common.md#principled-implementation The operating system resolves the path, and only a path it refuses or leaves at a link is followed through the links it reports.
 // @evidence contracts/common.md#clear-and-simple-design One resolver serves the proof a plugin reports for a JSON config and the comparison of a kept evaluation.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A path without a target answers nil, never its own spelling.
 // @evidence contracts/common.md#meaningful-documentation The comment states the result, the missing case and why links are followed by hand.
 // @evidence contracts/portability.md#os-neutral-implementation Links are recognized by os.Readlink on every platform, which covers junctions without a test of the platform.
-// @evidence contracts/performance.md#efficient-algorithms An ordinary path takes one resolution. A linked one takes one more per link, at most 255.
+// @evidence contracts/performance.md#efficient-algorithms An ordinary path takes one resolution and one question whether a link is left. A linked one takes one more per link, at most 255.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is an observation of the present state, so an earlier one cannot replace it.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No handle outlives the call and nothing is retained.
 func PhysicalPath(file string) *string {
@@ -37,10 +37,13 @@ func PhysicalPath(file string) *string {
         return nil
       }
       evaluated = filepath.Clean(evaluated)
-      if _, statErr := os.Stat(evaluated); statErr != nil {
-        return nil
+      if _, linkErr := os.Readlink(evaluated); linkErr != nil {
+        if _, statErr := os.Stat(evaluated); statErr != nil {
+          return nil
+        }
+        return &evaluated
       }
-      return &evaluated
+      resolved = evaluated
     }
     next, ok := followNearestLink(resolved)
     if !ok {

@@ -14,7 +14,8 @@ import (
 //
 //  1. Put a file behind a linked directory.
 //  2. Require its physical path through the link and directly.
-//  3. Require no path for a file missing behind the link.
+//  3. Require the same of the directory itself, whose path ends at the link.
+//  4. Require no path for a file missing behind the link.
 //
 // @evidence contracts/testing.md#behavioral-verification PhysicalPath returns the target file for an input read through a link and nil for a missing one.
 // @evidence contracts/testing.md#independent-expectations filepath.EvalSymlinks on the target directory, which no link precedes, is the filesystem's own answer.
@@ -45,6 +46,11 @@ func TestPhysicalPathFollowsADirectoryLink(t *testing.T) {
   for _, directory := range []string{link, target} {
     if got := PhysicalPath(filepath.Join(directory, "input")); got == nil || *got != want {
       t.Errorf("physical path below %s = %v, want %q", directory, got, want)
+    }
+  }
+  for _, directory := range []string{link, target} {
+    if got := PhysicalPath(directory); got == nil || *got != physical {
+      t.Errorf("physical path of %s = %v, want %q", directory, got, physical)
     }
   }
   if got := PhysicalPath(filepath.Join(link, "missing")); got != nil {
