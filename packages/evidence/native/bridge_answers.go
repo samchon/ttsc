@@ -1,6 +1,7 @@
 package evidence
 
 import (
+  "bytes"
   "crypto/sha256"
   "encoding/hex"
   "encoding/json"
@@ -115,7 +116,9 @@ func shortDigest(text string) string {
 }
 
 // find decodes the answer kept for the documents into outcome, unless a module
-// it was made with changed. A damaged file counts as none.
+// it was made with changed. A damaged file counts as none, and so does one of
+// another version whose outcome has other fields. outcome holds nothing of use
+// when the answer is false.
 func (answers *bridgeAnswers) find(documents string, outcome any) bool {
   if answers == nil || documents == "" {
     return false
@@ -139,6 +142,12 @@ func (answers *bridgeAnswers) find(documents string, outcome any) bool {
     answers.current[string(kept.Observed)] = current
   }
   if !current || json.Unmarshal(kept.Outcome, outcome) != nil {
+    return false
+  }
+  // The decoder passes over a field it does not know and one that is missing, as
+  // another version of this program leaves them. Only an outcome that reads back
+  // to the kept bytes is whole.
+  if whole, err := json.Marshal(outcome); err != nil || !bytes.Equal(whole, kept.Outcome) {
     return false
   }
   // The modification time of an answer is its last use.

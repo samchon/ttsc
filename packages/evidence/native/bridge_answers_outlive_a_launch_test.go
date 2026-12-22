@@ -29,7 +29,7 @@ import (
  *
  * @evidence contracts/testing.md#behavioral-verification Both inventory loaders run over real files with one supplied process. Each launch compares the documents that were asked for and the units that arrived, and the last step lists the store.
  * @evidence contracts/testing.md#independent-expectations The documents a process is due for are literals of the step. The units are derived from the bytes on disk, so an answer of an earlier state differs.
- * @evidence contracts/testing.md#distinguishing-cases An edited document, an edited file it refers to, a returned text, a parser of other bytes, a module that appears where it was looked for in vain, another executable and each kind of NODE_OPTIONS move separately. A refusal, a URL, an incomplete observation, a shim and a damaged file are asked in every launch.
+ * @evidence contracts/testing.md#distinguishing-cases An edited document, an edited file it refers to, a returned text, a parser of other bytes, a module that appears where it was looked for in vain, another executable and each kind of NODE_OPTIONS move separately. A refusal, a URL, an incomplete observation, a shim, a damaged file and an outcome with other fields are asked in every launch.
  * @evidence contracts/testing.md#execution-ownership TestBridgeAnswersOutliveALaunch owns one temporary installation and starts nothing. The clock is a variable of the case.
  */
 func TestBridgeAnswersOutliveALaunch(t *testing.T) {
@@ -221,6 +221,9 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
     unproven.end()
   }
 
+  if err := os.RemoveAll(store); err != nil {
+    t.Fatal(err)
+  }
   launch("proven again", all...)
   names := func() []string {
     entries, err := os.ReadDir(store)
@@ -233,41 +236,68 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
     }
     return found
   }
-  for _, name := range names() {
-    if err := os.WriteFile(filepath.Join(store, name), []byte(`{"observed":{`), 0o644); err != nil {
-      t.Fatal(err)
+  // The outcome of another version is valid JSON, but not this one's.
+  outcome := func(change func(string) string) func(string) string {
+    return func(body string) string {
+      head, tail, found := strings.Cut(body, `"outcome":`)
+      if !found {
+        t.Fatalf("an answer without an outcome: %s", body)
+      }
+      return head + `"outcome":` + change(strings.TrimSuffix(tail, "}")) + "}"
     }
   }
-  launch("damaged files", all...)
+  for _, damage := range []struct {
+    name  string
+    apply func(body string) string
+  }{
+    {"an empty outcome", outcome(func(string) string { return "{}" })},
+    {"no value", outcome(func(string) string { return "null" })},
+    {"a renamed field", outcome(func(value string) string { return strings.Replace(value, `"Rejected"`, `"Refused"`, 1) })},
+    {"an unknown field", outcome(func(value string) string { return strings.TrimSuffix(value, "}") + `,"Later":1}` })},
+    {"no outcome", func(body string) string { return strings.Replace(body, `"outcome"`, `"result"`, 1) }},
+    {"no answer", func(string) string { return "null" }},
+    {"a part of the file", func(body string) string { return body[:len(body)/2] }},
+  } {
+    for _, name := range names() {
+      file := filepath.Join(store, name)
+      body, err := os.ReadFile(file)
+      if err == nil {
+        err = os.WriteFile(file, []byte(damage.apply(string(body))), 0o644)
+      }
+      if err != nil {
+        t.Fatal(err)
+      }
+    }
+    launch(damage.name, all...)
+  }
   launch("damaged files replaced")
 
   // A month later the used answers stay and every other one goes.
   clock = clock.Add(20 * 24 * time.Hour)
   launch("within the month")
   clock = clock.Add(20 * 24 * time.Hour)
-  for _, name := range []string{".staging-1", "of-another-project"} {
-    if err := os.WriteFile(filepath.Join(store, name), nil, 0o644); err != nil {
+  for name, age := range map[string]time.Duration{
+    ".staging-1": 2 * time.Hour, "of-another-project": 2 * time.Hour, "unused": 31 * 24 * time.Hour,
+  } {
+    file := filepath.Join(store, name)
+    if err := os.WriteFile(file, nil, 0o644); err != nil {
+      t.Fatal(err)
+    }
+    if err := os.Chtimes(file, clock, clock.Add(-age)); err != nil {
       t.Fatal(err)
     }
   }
-  if err := os.Chtimes(filepath.Join(store, ".staging-1"), clock, clock.Add(-2*time.Hour)); err != nil {
-    t.Fatal(err)
-  }
-  if err := os.Chtimes(filepath.Join(store, "of-another-project"), clock, clock.Add(-2*time.Hour)); err != nil {
-    t.Fatal(err)
-  }
   write(map[string]string{"prisma/a.prisma": moved + "\n"})
   launch("a new answer", "schema")
-  if found := names(); len(found) != 5 || !slices.Contains(found, "of-another-project") || slices.Contains(found, ".staging-1") {
+  if found := names(); len(found) != 5 || !slices.Contains(found, "of-another-project") || slices.Contains(found, ".staging-1") || slices.Contains(found, "unused") {
     t.Errorf("the store holds %q", found)
   }
-  config := decodeInventoryConfig(t, root, `{"claims":[]}`)
-  config.bridge = bridge
-  kept := openBridgeAnswers(config.bridge, swaggerBridge, root)
+  clock = clock.Add(time.Second)
+  outcomes := map[string]any{}
   for index := range bridgeAnswersLimit {
-    clock = clock.Add(time.Second)
-    kept.keep(observe(), map[string]any{decimal(index): swaggerDocumentOutcome{}})
+    outcomes[decimal(index)] = swaggerDocumentOutcome{}
   }
+  openBridgeAnswers(bridge, swaggerBridge, root).keep(observe(), outcomes)
   // The two documents are the oldest of their loader. The schema is of another.
   if found := names(); len(found) != bridgeAnswersLimit+3 {
     t.Errorf("the store holds %d files", len(found))
