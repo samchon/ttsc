@@ -913,9 +913,10 @@ func (p *residentProject) compile(name string, change ResidentChange) ResidentCo
     })
     status, output = p.tsc(full, p.options.Args)
     // That build writes every declaration, so the last of them counts as the
-    // last that changed. Only the build that knew the former ones can say it.
+    // last that changed. A resident compile that starts over records the same
+    // one. Otherwise only the build that knew the former ones can say it.
     for name, file := range full.files {
-      if strings.HasSuffix(name, ".tsbuildinfo") {
+      if !p.forgets && strings.HasSuffix(name, ".tsbuildinfo") {
         file.text = latestDeclaration.ReplaceAllLiteralString(file.text, latestDeclaration.FindString(disk.files[name].text))
         full.files[name] = file
       }
