@@ -69,7 +69,9 @@ var editorLint *editorLintState
 // Production leaves it nil.
 var commandWork *lspCommandWork
 
-// lspCommandWork is one command's copy, load and per-pass parse counts.
+// lspCommandWork is one command's copy, load and per-pass parse counts. A
+// command on a Program counts the parses behind each writing pass, and one that
+// formats a text alone the parse in front of every pass.
 type lspCommandWork struct {
   Copied int
   Loads  int

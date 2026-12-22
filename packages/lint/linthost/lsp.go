@@ -1053,6 +1053,9 @@ func lspWorkspaceEditForCommand(opts *lspCommandOptions) (*lspWorkspaceEdit, int
     fmt.Fprintln(stderr, err)
     return nil, 2
   }
+  if opts.command == commandFormatDocument && engine.formatsAlone() {
+    return lspFormatText(opts, target, original, engine)
+  }
   return lspWorkspaceEditForSeededCommand(opts, target, original, nil, engine)
 }
 
@@ -1222,9 +1225,9 @@ func lspWorkspaceEditForSeededCommand(
 // format-class rules. It is the path behind --content-stdin for
 // ttsc.format.document.
 //
-// Built-in format rules are AST+source only and use the lightweight single-file
-// parser below. Contributor format rules conservatively require a checker, so
-// they use a temporary project seeded with `content`. Both branches derive
+// Built-in format rules are AST+source only and use lspFormatText. Contributor
+// format rules conservatively require a checker, so they use a temporary
+// project seeded with `content`. Both branches derive
 // findings and edits from the supplied buffer; neither uses stale disk content
 // as the document or mutates the original project.
 //
@@ -1258,7 +1261,6 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
     // Contributor format rules conservatively require a checker. Seed the
     // dirty text into the temporary project so the checker, findings, fix
     // ranges, and final WorkspaceEdit all describe the same editor document.
-    // Built-in AST-only format rules keep the fast single-file path below.
     // Pass the LOGICAL target: the seeded command indexes it into the temp
     // workspace (which mirrors the project's logical layout), so a
     // project-internal symlink/junction must keep its logical name here too.
@@ -1271,6 +1273,16 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
       engine,
     )
   }
+  return lspFormatText(opts, target, content, engine)
+}
+
+// lspFormatText formats content, the text of the document at target, for an
+// engine whose rules read nothing but that document. It parses the text alone
+// and needs neither the project's configuration nor what the document imports,
+// so a saved document and an unsaved buffer with the same text give the same
+// edit.
+func lspFormatText(opts *lspCommandOptions, target string, content string, engine *Engine) (*lspWorkspaceEdit, int) {
+  stderr := opts.stderrWriter()
   scriptKind := scriptKindForPath(target)
 
   text := content
@@ -1284,7 +1296,7 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
   }
   parseOptions := shimast.SourceFileParseOptions{
     FileName: parseName,
-    // No tsconfig is read here, so the buffer is parsed as a module. A script
+    // No tsconfig is read here, so the text is parsed as a module. A script
     // reads `await (...)` as a call, and a trailing comma in it breaks a module
     // (#2285). The module reading is safe for both: a script's call to something
     // named `await` only goes without that comma.
@@ -1292,6 +1304,7 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
   }
   for pass := 0; pass < maxFormatPasses; pass++ {
     file := shimparser.ParseSourceFile(parseOptions, text, scriptKind)
+    commandWork.parsed(1)
     if file == nil || len(file.Diagnostics()) > 0 || len(file.JSDiagnostics()) > 0 {
       // Reject both parser diagnostic arrays before applying AST/source rules.
       // Compiler-option-dependent diagnostics belong to the Program path.
