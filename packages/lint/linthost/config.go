@@ -2875,27 +2875,11 @@ func loadJSONConfigFile(location string) (any, error) {
 // beside its native identity. The BOM affects the byte witness even though JSON
 // decoding strips it. Read failures never produce a complete config proof.
 func loadJSONConfigEvaluation(location string) (evaluatedConfigFile, error) {
-  beforePhysical := configDependencyRealpath(location)
-  file, err := os.Open(location)
+  body, physical, stable, err := readSettledFile(location, configDependencyRealpath)
   if err != nil {
     return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: read config file %s: %w", location, err)
   }
-  before, beforeErr := file.Stat()
-  body, readErr := io.ReadAll(file)
-  after, afterErr := file.Stat()
-  closeErr := file.Close()
-  if readErr != nil {
-    return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: read config file %s: %w", location, readErr)
-  }
-  if closeErr != nil {
-    return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: close config file %s: %w", location, closeErr)
-  }
   digest := sha256.Sum256(body)
-  selected, selectedErr := os.Stat(location)
-  physical := configDependencyRealpath(location)
-  stable := beforeErr == nil && afterErr == nil && selectedErr == nil && os.SameFile(before, after) && os.SameFile(after, selected) &&
-    before.Mode() == after.Mode() && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime()) &&
-    sameConfigDependencyRealpath(beforePhysical, physical)
   body = bytes.TrimPrefix(body, []byte{0xEF, 0xBB, 0xBF})
   out, err := decodeConfigJSON(body)
   if err != nil {
@@ -3059,8 +3043,7 @@ func normalizeConfigDependencyFingerprints(
   seen := make(map[string]configDependencyFingerprint, len(input))
   normalized := make([]configDependencyFingerprint, 0, len(input))
   for _, dependency := range input {
-    if strings.TrimSpace(dependency.Path) == "" ||
-      !filepath.IsAbs(dependency.Path) ||
+    if !filepath.IsAbs(dependency.Path) ||
       (dependency.Realpath != nil && !filepath.IsAbs(*dependency.Realpath)) ||
       (dependency.Digest != "" && len(dependency.Digest) != sha256.Size*2) ||
       strings.ToLower(dependency.Digest) != dependency.Digest ||
@@ -3072,10 +3055,8 @@ func normalizeConfigDependencyFingerprints(
         dependency.Scope != configDependencyWatch) {
       return nil, false
     }
-    if dependency.Digest != "" {
-      if _, err := hex.DecodeString(dependency.Digest); err != nil {
-        return nil, false
-      }
+    if _, err := hex.DecodeString(dependency.Digest); err != nil {
+      return nil, false
     }
     if !validConfigDependencyEntries(dependency) {
       return nil, false
@@ -3085,7 +3066,6 @@ func normalizeConfigDependencyFingerprints(
     if previous, exists := seen[key]; exists {
       if previous.Digest != dependency.Digest ||
         previous.IdentityStable != dependency.IdentityStable ||
-        previous.Kind != dependency.Kind ||
         !sameConfigDependencyRealpath(previous.Realpath, dependency.Realpath) ||
         !maps.Equal(previous.Entries, dependency.Entries) ||
         previous.Scope != dependency.Scope {

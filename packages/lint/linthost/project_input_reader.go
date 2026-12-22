@@ -105,40 +105,47 @@ func equalObservedString(a, b *string) bool {
   return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
-// ReadFile owns and closes one descriptor, hashing its returned raw bytes only
-// after descriptor/path metadata and physical spelling checks. Those checks
-// detect sampled changes; they do not prove every possible filesystem ABA.
-// Query/read/close failures withdraw authority without rereading for proof.
-func (r *projectInputReader) ReadFile(name string) ([]byte, error) {
+// readSettledFile reads a file through one descriptor and names the physical
+// path the content belongs to. settled reports that the descriptor, the entry
+// under name and the physical path were the same before and after the read.
+// Those checks detect sampled changes; they do not prove every possible
+// filesystem ABA. physicalPath resolves the path at both ends.
+func readSettledFile(name string, physicalPath func(name string) *string) (content []byte, physical *string, settled bool, err error) {
   file, err := os.Open(name)
   if err != nil {
-    if os.IsNotExist(err) {
-      r.record(name, nil, nil)
-    } else {
-      r.Unavailable()
-    }
-    return nil, err
+    return nil, nil, false, err
   }
   before, beforeErr := file.Stat()
   selectedBefore, selectedBeforeErr := os.Stat(name)
-  physicalBefore := r.physicalPath(name)
+  physicalBefore := physicalPath(name)
   content, readErr := io.ReadAll(file)
   after, afterErr := file.Stat()
   closeErr := file.Close()
   selected, selectedErr := os.Stat(name)
-  physical := r.physicalPath(name)
-  stable := beforeErr == nil && afterErr == nil && selectedBeforeErr == nil && selectedErr == nil &&
+  physical = physicalPath(name)
+  settled = beforeErr == nil && afterErr == nil && selectedBeforeErr == nil && selectedErr == nil &&
     physical != nil && equalObservedString(physicalBefore, physical) &&
     os.SameFile(before, selectedBefore) && os.SameFile(before, after) && os.SameFile(after, selected) &&
     before.Mode() == after.Mode() && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
-  if readErr != nil || closeErr != nil || !stable {
+  return content, physical, settled, errors.Join(readErr, closeErr)
+}
+
+// ReadFile records the digest of the raw bytes it returns. A failed or
+// unsettled read withdraws authority without rereading for proof.
+func (r *projectInputReader) ReadFile(name string) ([]byte, error) {
+  content, physical, settled, err := readSettledFile(name, r.physicalPath)
+  if os.IsNotExist(err) {
+    r.record(name, nil, nil)
+    return nil, err
+  }
+  if err != nil || !settled {
     r.Unavailable()
-    return content, errors.Join(readErr, closeErr)
+    return content, err
   }
   hash := sha256.Sum256(content)
   digest := hex.EncodeToString(hash[:])
   r.record(name, &digest, physical)
-  return content, readErr
+  return content, nil
 }
 
 // Stat records native target kind and resolved spelling beside its actual
