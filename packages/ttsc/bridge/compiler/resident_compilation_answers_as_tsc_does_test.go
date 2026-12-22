@@ -224,7 +224,8 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //     update does not read. Turn `incremental` on and off between two compiles.
 //  5. Edit in place and load again: the previous Program is garbage afterwards.
 //     Rest the host: the Program that was checked is garbage too, nothing is
-//     asked of the disk, and the next compile answers as before.
+//     asked of the disk, its changes stay compared, and the next compile answers
+//     as before.
 //  6. Name an edited file as somebody else's input: the Program does not move,
 //     unless the file is a manifest.
 //     Leave an edit untold in an incomplete change: it is found. Edit a file
@@ -656,6 +657,10 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
       }
       if len(project.disk.asked) != 0 {
         t.Errorf("the rest did %q", project.disk.asked)
+      }
+      // The next compile would compare the same generation again.
+      if !project.host.state.Settled() {
+        t.Error("the rest forgot that the changes were compared")
       }
       rested := project.host.program
       if project.host.Rest(); project.host.program != rested {
