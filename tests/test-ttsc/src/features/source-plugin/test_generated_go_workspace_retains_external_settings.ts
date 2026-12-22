@@ -47,16 +47,18 @@ export function test_generated_go_workspace_retains_external_settings(): void {
           (proof) =>
             PluginBuildEnvironmentWitness.retainForRecovery(observed, proof),
           () =>
-            go.run(() => SourcePluginWorkspace.writeGoWork(
-              scratch,
-              [],
-              go.binary,
-              "workspace-settings",
-              env,
-              undefined,
-              undefined,
-              root,
-            )),
+            go.run(() =>
+              SourcePluginWorkspace.writeGoWork(
+                scratch,
+                [],
+                go.binary,
+                "workspace-settings",
+                env,
+                undefined,
+                undefined,
+                root,
+              ),
+            ),
         ),
       /setting the Go workspace version.*failed/i,
     );
@@ -154,15 +156,17 @@ function verifyWindowsDefaultSettings(
   fs.writeFileSync(first, "GOFLAGS=-trimpath\n");
   fs.writeFileSync(second, "GOFLAGS=-buildvcs=false\n");
   const read = (cwd: string) =>
-    go.run(() => GoEnvironmentReading.read(
-      go.binary,
-      cwd,
-      local,
-      ["GOFLAGS"],
-      witness,
-      undefined,
-      root,
-    ))?.values;
+    go.run(() =>
+      GoEnvironmentReading.read(
+        go.binary,
+        cwd,
+        local,
+        ["GOFLAGS"],
+        witness,
+        undefined,
+        root,
+      ),
+    )?.values;
   assert.equal(read(root)?.GOFLAGS, "-trimpath");
   assert.equal(read(scratch)?.GOFLAGS, "-buildvcs=false");
   assert.equal(GoWorkspaceEnvironment.canUseOrigin(local, witness), false);
@@ -182,16 +186,18 @@ function verifyWindowsDefaultSettings(
         (proof) =>
           PluginBuildEnvironmentWitness.retainForRecovery(captures, proof),
         () =>
-          go.run(() => SourcePluginWorkspace.writeGoWork(
-            scratch,
-            [],
-            go.binary,
-            "workspace-default-settings",
-            { ...env, APPDATA: `../${profile}` },
-            undefined,
-            undefined,
-            root,
-          )),
+          go.run(() =>
+            SourcePluginWorkspace.writeGoWork(
+              scratch,
+              [],
+              go.binary,
+              "workspace-default-settings",
+              { ...env, APPDATA: `../${profile}` },
+              undefined,
+              undefined,
+              root,
+            ),
+          ),
       ),
     /setting the Go workspace version.*failed/i,
   );

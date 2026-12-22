@@ -15,9 +15,9 @@ import { answerCommands } from "../../internal/answerCommands";
  *
  * Without `GOTOOLCHAIN=local`, which is how every project starts, an overlay
  * can make the workspace select another toolchain than the plugin's module. The
- * workspace is therefore generated before the key is known. It has to be the one
- * Go then builds in, has to disappear on every path, and must not be generated
- * again by the next launch.
+ * workspace is therefore generated before the key is known. It has to be the
+ * one Go then builds in, has to disappear on every path, and must not be
+ * generated again by the next launch.
  *
  * 1. Build, and build again.
  * 2. Move the settings file without and with an effect on the build.
@@ -124,7 +124,10 @@ export function test_a_build_under_automatic_toolchains_asks_its_workspace_once(
 
   // 1. The workspace that answered is the one that is built.
   const first = build();
-  assert.deepEqual([first.asked, first.matchesSource], [["work", "build"], true]);
+  assert.deepEqual(
+    [first.asked, first.matchesSource],
+    [["work", "build"], true],
+  );
   const again = build();
   assert.equal(commands.length, 0, "a later launch asks Go nothing");
   assert.deepEqual([again.binary, again.matchesSource], [first.binary, true]);
@@ -132,7 +135,10 @@ export function test_a_build_under_automatic_toolchains_asks_its_workspace_once(
   // 2. A moved input is asked about; only a changed answer builds.
   edit(settings, "# a comment\n");
   const commented = build();
-  assert.deepEqual([commented.asked, commented.binary], [["work"], first.binary]);
+  assert.deepEqual(
+    [commented.asked, commented.binary],
+    [["work"], first.binary],
+  );
   edit(settings, "GOFLAGS=-tags=written\n");
   const tagged = build();
   assert.deepEqual(tagged.asked, ["work", "build"]);
@@ -153,7 +159,10 @@ export function test_a_build_under_automatic_toolchains_asks_its_workspace_once(
   );
   delegated = false;
   const local = build();
-  assert.deepEqual([local.asked, local.matchesSource], [["work", "build"], true]);
+  assert.deepEqual(
+    [local.asked, local.matchesSource],
+    [["work", "build"], true],
+  );
   assert.notEqual(local.binary, selected.binary);
 
   // 4. A failure leaves its inputs to the watcher and no folder to anybody.

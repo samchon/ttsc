@@ -87,7 +87,11 @@ export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_whil
         arg.startsWith("--config="),
       );
       if (config !== undefined)
-        assert.equal(fs.readFileSync(config.slice(9), "utf8"), "", "no preloads");
+        assert.equal(
+          fs.readFileSync(config.slice(9), "utf8"),
+          "",
+          "no preloads",
+        );
       seen.push({
         program: fs.readFileSync(evaluation.command.args.at(-1)!, "utf8"),
         siblings: fs.readdirSync(path.dirname(evaluation.out)).sort(),
@@ -139,7 +143,10 @@ export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_whil
     [false, true],
   );
   const request = file("plugin/index.ts");
-  for (const [index, { command, out, rowsOut }] of first.evaluations.entries()) {
+  for (const [
+    index,
+    { command, out, rowsOut },
+  ] of first.evaluations.entries()) {
     const scratch = path.dirname(out);
     assert.equal(command.binary, node);
     assert.equal(command.cwd, root);
@@ -190,7 +197,10 @@ export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_whil
     seen.map(({ program }) => program),
     [COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE, PLUGIN_DESCRIPTOR_SHIM_SOURCE],
   );
-  assert.ok(seen[1]!.siblings.includes("tsconfig.json"), "ttsx needs a project");
+  assert.ok(
+    seen[1]!.siblings.includes("tsconfig.json"),
+    "ttsx needs a project",
+  );
 
   // A proven answer of ttsx starts neither evaluator again.
   assert.equal(load("index.ts").count, 0);
@@ -204,7 +214,11 @@ export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_whil
   }
   fs.writeFileSync(file("plugin/name.ts"), member);
   assert.equal(load("index.ts").count, 0, "the first answer holds again");
-  for (const name of ["plugin/tsconfig.json", "plugin/name.ts", "plugin/index.ts"]) {
+  for (const name of [
+    "plugin/tsconfig.json",
+    "plugin/name.ts",
+    "plugin/index.ts",
+  ]) {
     fs.appendFileSync(file(name), "\n");
     assert.equal(load("index.ts").count, 2, `edited ${name}`);
     assert.equal(load("index.ts").count, 0, `kept after ${name}`);
@@ -344,7 +358,10 @@ export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_whil
       "another physical path",
       (evaluation) => {
         reported(evaluation);
-        const paths = evaluation.report!.inputRealpaths as Record<string, string>;
+        const paths = evaluation.report!.inputRealpaths as Record<
+          string,
+          string
+        >;
         paths[file("plugin/index.cjs")] = file("plugin/name.ts");
       },
       answered,
@@ -454,7 +471,12 @@ export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_whil
     ["a reporting switch", { TTSC_EXPLAIN_CACHE: "1" }, {}, [0, 0]],
     ["a run channel", { TTSX_RUNTIME_ANY: "run" }, {}, [0, 0]],
     ["a variable", { TTSC_UNIT_VALUE: "1" }, {}, [1, 0]],
-    ["an option that loads no code", { NODE_OPTIONS: "--no-warnings" }, {}, [1, 0]],
+    [
+      "an option that loads no code",
+      { NODE_OPTIONS: "--no-warnings" },
+      {},
+      [1, 0],
+    ],
     ["an option that selects files", { NODE_OPTIONS: "-C unit" }, {}, [1, 1]],
     ["the preloads of a ttsx run", given, {}, [1, 0]],
     ["the native helper", {}, { binary: node }, [1, 0]],

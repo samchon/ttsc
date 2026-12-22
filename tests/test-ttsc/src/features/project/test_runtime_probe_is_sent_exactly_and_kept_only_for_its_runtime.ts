@@ -18,8 +18,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * Verifies how a JavaScript runtime is asked what it is, what every answer
  * means, and that an answer is kept only for the executable that gave it.
  *
- * The probe costs a process start on every launch, so its answer is recorded.
- * A wrapper, a relative name or a startup file can select another runtime while
+ * The probe costs a process start on every launch, so its answer is recorded. A
+ * wrapper, a relative name or a startup file can select another runtime while
  * the probed file stays the same, so none of those may be recorded.
  *
  * 1. Compare the request and run its program against a supplied Node and Bun.
@@ -322,7 +322,10 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
   // Inside a ttsx run the user's options count, not the preloads ttsx added.
   const nested = TtsxNodeOptions.give(inert, "--require=/ttsx/preload.js");
   assert.equal(probe(runtime, nested).sent.length, 0);
-  assert.equal(probe(unread, nested).sent[0]!.env.NODE_OPTIONS, "--no-warnings");
+  assert.equal(
+    probe(unread, nested).sent[0]!.env.NODE_OPTIONS,
+    "--no-warnings",
+  );
 
   // A trusted preload counts only as the same graph in parent and child.
   const helper = write("preload/helper.js", "module.exports = 1;\n");

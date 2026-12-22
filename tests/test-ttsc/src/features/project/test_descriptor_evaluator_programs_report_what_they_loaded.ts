@@ -125,7 +125,9 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
             log.push(`end ${token} ${name(selected)}`),
           finish: () => {
             log.push("finish");
-            const read = recorded.filter((one) => one !== host.preloads?.unread);
+            const read = recorded.filter(
+              (one) => one !== host.preloads?.unread,
+            );
             const map = Object.fromEntries(read.map((one) => [one, "proof"]));
             return {
               complete: host.complete !== false,
@@ -326,8 +328,14 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
     load: (hooks) => {
       const parentURL = pathToFileURL(request).href;
       const next = { url: pathToFileURL(file("dep.ts")).href };
-      assert.equal(hooks!.resolve("./dep", { parentURL }, () => next), next);
-      assert.equal(hooks!.load("u", {}, () => "loaded"), "loaded");
+      assert.equal(
+        hooks!.resolve("./dep", { parentURL }, () => next),
+        next,
+      );
+      assert.equal(
+        hooks!.load("u", {}, () => "loaded"),
+        "loaded",
+      );
       return { default: clean };
     },
   });
@@ -420,7 +428,11 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
   for (const [label, load, retry] of [
     ["a sibling without its extension", missing("./dep", request), true],
     ["a folder with a TypeScript index", missing("./folder", request), true],
-    ["an import of a dependency", missing("./dep", file("folder/index.mts")), false],
+    [
+      "an import of a dependency",
+      missing("./dep", file("folder/index.mts")),
+      false,
+    ],
     ["an import without a known parent", missing("./dep"), true],
     ["a JavaScript sibling", missing("./plain", request), false],
     ["a missing sibling", missing("./absent", request), false],

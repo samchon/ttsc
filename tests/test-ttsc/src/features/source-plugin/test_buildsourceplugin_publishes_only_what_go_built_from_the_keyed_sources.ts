@@ -17,16 +17,16 @@ import { answerCommands } from "../../internal/answerCommands";
  * nothing but the binary Go finished from them.
  *
  * The cache serves a published binary for as long as its key holds. A binary
- * from a half-finished build, from a source that moved under Go, or from another
- * toolchain would therefore be served for good.
+ * from a half-finished build, from a source that moved under Go, or from
+ * another toolchain would therefore be served for good.
  *
  * 1. Build a module with an overlay, a contributor and a replacement by its bare
  *    parent directory; compare every command and what Go finds on disk.
  * 2. End the build in every way Go can end it, and build again.
  * 3. Edit a source and exchange the toolchain while the build runs.
  * 4. Refuse the layouts a contributor merge would overwrite.
- * 5. Refuse a cache inside a source, end a load's epoch, and compare what a compile
- *    and an adoption remove from the cache.
+ * 5. Refuse a cache inside a source, end a load's epoch, and compare what a
+ *    compile and an adoption remove from the cache.
  *
  * @evidence contracts/testing.md#behavioral-verification buildSourcePlugin runs whole: key, scratch copies, lock, publication and reuse on real files. The authored build reads the scratch workspace as Go would and writes what it found there as the binary, so the published bytes show which sources reached Go.
  * @evidence contracts/testing.md#independent-expectations The commands, flags, variables and messages are literals. The parent module's text is written once in its source and expected in the binary.
@@ -34,9 +34,7 @@ import { answerCommands } from "../../internal/answerCommands";
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` answers through the launch owner of the product. `test_go_commands_are_sent_exactly_and_their_failures_named` owns the queries before a build.
  */
 export function test_buildsourceplugin_publishes_only_what_go_built_from_the_keyed_sources(): void {
-  const root = TestProject.physicalPath(
-    TestProject.tmpdir("ttsc-build-asks-"),
-  );
+  const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-build-asks-"));
   const parent = path.join(root, "parent");
   const source = path.join(parent, "child");
   const overlay = path.join(root, "overlay");
@@ -164,8 +162,11 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
   const scratch = run[0]!.cwd;
   assert.ok(path.relative(root, scratch).startsWith(".."));
   const copy = run[0]!.args[2]!.split("=")[2]!;
-  assert.ok(copy.startsWith(path.join(scratch, ".ttsc", "external") + path.sep));
-  const name = process.platform === "win32" ? ".ttsc-plugin.exe" : ".ttsc-plugin";
+  assert.ok(
+    copy.startsWith(path.join(scratch, ".ttsc", "external") + path.sep),
+  );
+  const name =
+    process.platform === "win32" ? ".ttsc-plugin.exe" : ".ttsc-plugin";
   assert.deepEqual(
     run.map(({ args }) => args),
     [
@@ -277,8 +278,7 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
 
   // A package of the other kind than the host was composed for.
   assert.throws(
-    () =>
-      build("kind", { packageOwnership: [{ entry: ".", kind: "linked" }] }),
+    () => build("kind", { packageOwnership: [{ entry: ".", kind: "linked" }] }),
     /selected executable, expected linked/,
   );
   assert.equal(builds().length, 0);
@@ -305,7 +305,10 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
   // After the copy the binary still belongs to the sources that were keyed.
   once("build", () => append(path.join(source, "main.go")));
   const held = build("edits").binary;
-  assert.equal(JSON.parse(fs.readFileSync(held, "utf8")).main, "package main\n");
+  assert.equal(
+    JSON.parse(fs.readFileSync(held, "utf8")).main,
+    "package main\n",
+  );
   const edited = build("edits").binary;
   assert.notEqual(edited, held);
   assert.equal(
@@ -342,9 +345,21 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
 
   // 4. A merge never overwrites what the host ships.
   for (const [file, text, message] of [
-    ["parent/child/contrib/own.go", "package contrib\n", /already ships a contrib\//],
-    ["parent/child/ttsc_contributions.go", "package main\n", /already ships ttsc_contributions\.go/],
-    ["rule/go.mod", "module example.com/rule\n", /must ship Go source as a package/],
+    [
+      "parent/child/contrib/own.go",
+      "package contrib\n",
+      /already ships a contrib\//,
+    ],
+    [
+      "parent/child/ttsc_contributions.go",
+      "package main\n",
+      /already ships ttsc_contributions\.go/,
+    ],
+    [
+      "rule/go.mod",
+      "module example.com/rule\n",
+      /must ship Go source as a package/,
+    ],
   ] as const) {
     TestProject.writeFiles(root, { [file]: text });
     assert.throws(() => build("layout"), message);
