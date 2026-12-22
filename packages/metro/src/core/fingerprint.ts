@@ -112,6 +112,7 @@ import type {
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { filesystemPathIdentityKey } from "ttsc/path-identity";
 
 import type { SnapshotReadOperations } from "./SnapshotReadOperations";
 import type { SnapshotWriteOperations } from "./SnapshotWriteOperations";
@@ -2403,10 +2404,7 @@ export function createSnapshotRecorder(
  * a distinct input. Only the Windows volume root is case-normalized.
  */
 function snapshotPathKey(file: string): string {
-  const resolved = path.resolve(file);
-  if (process.platform !== "win32") return resolved;
-  const root = path.parse(resolved).root;
-  return `${root.toLowerCase()}${resolved.slice(root.length)}`;
+  return filesystemPathIdentityKey(path.resolve(file));
 }
 
 /** Persist the exact filesystem state one run's static key observed. */

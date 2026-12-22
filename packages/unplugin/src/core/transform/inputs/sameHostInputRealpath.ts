@@ -1,6 +1,6 @@
-import path from "node:path";
 import {
   type FilesystemPathIdentityContext,
+  filesystemPathIdentityKey,
   resolveFilesystemPath,
 } from "ttsc/path-identity";
 
@@ -67,8 +67,8 @@ export function sameHostInputRealpath(
 
 /** One absolute spelling of a path, whichever separators reported it. */
 function nativeSpelling(file: string, platform: NodeJS.Platform): string {
-  const resolved = resolveFilesystemPath(file, platform);
-  if (platform !== "win32") return resolved;
-  const { root } = path.win32.parse(resolved);
-  return root.toLowerCase() + resolved.slice(root.length);
+  return filesystemPathIdentityKey(
+    resolveFilesystemPath(file, platform),
+    platform,
+  );
 }

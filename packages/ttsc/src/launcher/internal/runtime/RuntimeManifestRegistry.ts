@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { EmitOwnershipIndex } from "../../../compiler/internal/EmitOwnershipIndex";
+import { realPath } from "../../../internal/pathIdentity/realPath";
 import { RuntimeEmitProvenance } from "./RuntimeEmitProvenance";
 import type { RuntimeManifest } from "./RuntimeManifest";
-import { realPath } from "./realPath";
 
 /**
  * Every checked entry emit this runtime may serve from, and the lookup that

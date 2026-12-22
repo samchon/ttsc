@@ -116,7 +116,10 @@ export async function test_plugin_export_targets_preserve_selection_and_rejectio
       physicalDescriptor,
     );
     const missing = path.join(lexicalRoot, "missing-descriptor.cjs");
-    assert.equal(PluginPackageResolution.resolveRealPath(missing), missing);
+    assert.equal(
+      PluginPackageResolution.resolvePluginRequest(missing, root),
+      missing,
+    );
     for (const project of ["first-project", "second-project"]) {
       const projectRoot = path.join(root, project);
       await FileSystemIterator.write(projectRoot, {

@@ -133,16 +133,7 @@ export namespace systemTempOutsideProject {
       } catch {
         continue;
       }
-      const inside = [...roots].some((root) => {
-        const relative = path.relative(root, physical);
-        return (
-          relative === "" ||
-          (!path.isAbsolute(relative) &&
-            relative !== ".." &&
-            !relative.startsWith(`..${path.sep}`))
-        );
-      });
-      if (inside) continue;
+      if ([...roots].some((root) => isPathWithin(physical, root))) continue;
       if (!markedAncestry(physical, home))
         yield { spelling: candidate, directory: physical };
     }

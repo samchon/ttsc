@@ -1,4 +1,5 @@
 import path from "node:path";
+import { filesystemPathIdentityKey } from "ttsc/path-identity";
 
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { resultFilesystem } from "../cache/resultFilesystem";
@@ -176,7 +177,7 @@ export class TtscInputLocations {
     const { proven } = generationLocations(this.cached);
     if (proven.get(spelled) === directory) return true;
     let physical: string | null = path.join(directory, path.basename(spelled));
-    if (physical !== nativeSpelling(recorded)) {
+    if (nativeSpelling(physical) !== nativeSpelling(recorded)) {
       physical = hostInputRealpath(input, resultFilesystem(this.cached.result));
       if (
         !sameHostInputRealpath(
@@ -220,8 +221,5 @@ function generationLocations(
 
 /** The absolute path in one spelling; the compiler can lower a drive letter. */
 function nativeSpelling(file: string): string {
-  const absolute = path.resolve(file);
-  return /^[a-z]:/.test(absolute)
-    ? absolute[0]!.toUpperCase() + absolute.slice(1)
-    : absolute;
+  return filesystemPathIdentityKey(path.resolve(file));
 }

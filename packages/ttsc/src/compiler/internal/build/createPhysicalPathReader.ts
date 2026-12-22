@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { realPath } from "../../../launcher/internal/runtime/realPath";
+import { realPath } from "../../../internal/pathIdentity/realPath";
 
 /**
  * Resolve many files to their physical paths with one resolution and one

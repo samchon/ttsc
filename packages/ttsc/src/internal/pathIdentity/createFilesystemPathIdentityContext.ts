@@ -5,6 +5,8 @@ import type { FilesystemPathIdentity } from "./FilesystemPathIdentity";
 import type { FilesystemPathIdentityContext } from "./FilesystemPathIdentityContext";
 import type { FilesystemPathIdentityOperations } from "./FilesystemPathIdentityOperations";
 import { createCaseSensitivityObservations } from "./createCaseSensitivityObservations";
+import { filesystemPathIdentityKey } from "./filesystemPathIdentityKey";
+import { foldAsciiCase } from "./foldAsciiCase";
 import { isFilesystemPathIdentityWithin } from "./isFilesystemPathIdentityWithin";
 import { resolveFilesystemPath } from "./resolveFilesystemPath";
 
@@ -270,21 +272,7 @@ function cachedCaseSensitivity(
 }
 
 function physicalRealpath(location: string): string {
-  return fs.realpathSync.native?.(location) ?? fs.realpathSync(location);
-}
-
-function filesystemPathIdentityKey(
-  location: string,
-  platform: NodeJS.Platform,
-): string {
-  if (platform !== "win32") return location;
-  const root = path.win32.parse(location).root;
-  return `${root.toLowerCase()}${location.slice(root.length)}`;
-}
-
-/** ASCII folding is the case equivalence observed by the read-only probes. */
-function foldAsciiCase(value: string): string {
-  return value.replace(/[A-Z]/g, (character) => character.toLowerCase());
+  return fs.realpathSync.native(location);
 }
 
 function isMissingFilesystemEntry(error: unknown): boolean {

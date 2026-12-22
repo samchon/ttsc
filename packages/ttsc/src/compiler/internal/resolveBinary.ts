@@ -75,6 +75,5 @@ export function resolveBinary(
  * local build output is in the sibling native directory of that tree.
  */
 function packageRootDir(): string {
-  const moduleDir = path.resolve(__dirname, "..", "..");
-  return fs.realpathSync.native?.(moduleDir) ?? fs.realpathSync(moduleDir);
+  return fs.realpathSync.native(path.resolve(__dirname, "..", ".."));
 }

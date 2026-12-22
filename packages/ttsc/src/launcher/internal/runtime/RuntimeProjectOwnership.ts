@@ -5,8 +5,8 @@ import path from "node:path";
 import { observeWorkspaceInput } from "../../../compiler/internal/build/observeWorkspaceInput";
 import { isOutsideRelativePath } from "../../../compiler/internal/isOutsideRelativePath";
 import { PnpmWorkspace } from "../../../internal/PnpmWorkspace";
+import { realPath } from "../../../internal/pathIdentity/realPath";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
-import { realPath } from "./realPath";
 
 /**
  * Physical installed-source and owning-project authority for runtime loading.

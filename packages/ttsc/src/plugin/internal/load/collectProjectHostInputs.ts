@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 import type { ParsedTexts } from "../../../internal/ParsedTexts";
+import { realPath } from "../../../internal/pathIdentity/realPath";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import { PluginPackageResolution } from "./PluginPackageResolution";
 import { ProjectPluginEntries } from "./ProjectPluginEntries";
@@ -54,9 +55,7 @@ export function collectProjectHostInputs(
     );
     const projectRoot = path.dirname(manifest);
     const resolvedManifest =
-      discovered === undefined
-        ? undefined
-        : PluginPackageResolution.resolveRealPath(manifest);
+      discovered === undefined ? undefined : realPath(manifest);
     const samePhysicalRoot =
       resolvedManifest !== undefined &&
       path.dirname(resolvedManifest) === projectRoot;

@@ -7,9 +7,8 @@ import path from "node:path";
  * selects the build root passed to `buildNativeCompiler` for `cmd/ttsc`;
  * existence checks do not parse those entries or validate the command tree.
  *
- * Uses `fs.realpathSync.native` when available to produce the physical anchor
- * passed to the Go build. It does not model every Go toolchain path
- * convention.
+ * The native real path is the physical anchor passed to the Go build. It does
+ * not model every Go toolchain path convention.
  *
  * Throws when the shipped package metadata and Go module cannot be found,
  * indicating an incomplete installation rather than a missing Go workspace.
@@ -32,7 +31,7 @@ export function packageRootDir(): string {
       fs.existsSync(path.join(current, "package.json")) &&
       fs.existsSync(path.join(current, "go.mod"))
     ) {
-      return fs.realpathSync.native?.(current) ?? fs.realpathSync(current);
+      return fs.realpathSync.native(current);
     }
     const parent = path.dirname(current);
     if (parent === current) {

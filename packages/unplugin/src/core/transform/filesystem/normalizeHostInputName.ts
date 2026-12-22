@@ -1,3 +1,5 @@
+import { foldAsciiCase } from "ttsc/path-identity";
+
 /**
  * Fold ASCII letters for a directory watch's coarse name filter.
  *
@@ -23,7 +25,5 @@ export function normalizeHostInputName(
   name: string,
   caseSensitive: boolean,
 ): string {
-  return caseSensitive
-    ? name
-    : name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  return caseSensitive ? name : foldAsciiCase(name);
 }

@@ -249,6 +249,8 @@ Existing path segments use their physical spelling. For a prospective path whose
 
 `resolve(location)` returns `{ key, path }`. Use `key` for maps and sets, and retain `path` when a filesystem operation needs canonical spelling. `isWithin(root, candidate)` compares the same canonical identities. `caseSensitive(directory)` returns `true` for observed sensitivity, `false` for observed insensitivity, or `undefined` when the probe cannot establish either. With unknown behavior, different keys for missing spellings do not prove distinct physical entries or complete watcher coverage.
 
+A caller that already holds a normalized physical path gets the same key from `filesystemPathIdentityKey(location)` without asking the filesystem: only a Windows volume root folds. `foldAsciiCase(name)` folds a name of a directory observed case-insensitive.
+
 For observation routing, `lexicalKey`, `lexicalMatches` and `lexicalIsWithin` retain link and short-name components. Matching admits possible ASCII case aliases under unknown policy and conservatively retains non-ASCII component pairs as candidates. These methods select observations to examine; they do not establish physical equality or authorize cache reuse.
 
 Realpath errors other than a missing entry throw by default. A bundler or editor that deliberately tolerates files moving during a scan can construct the context with `{ throwOnRealpathError: false }`; unreadable locations are then treated as missing for that transaction. The optional `platform`, `realpath`, and `caseSensitive` operations are for controlled host integration and tests. Most callers should use the defaults.

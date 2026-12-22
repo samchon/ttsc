@@ -13,6 +13,7 @@ import type { RuntimeBuildCache } from "../../../compiler/internal/build/Runtime
 import type { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { realPath } from "../../../internal/pathIdentity/realPath";
 import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import { inlineServedSourceMap } from "../inlineServedSourceMap";
@@ -38,7 +39,6 @@ import { checkNodeRuntimeSupport } from "./checkNodeRuntimeSupport";
 import { commonJsExportNames } from "./commonJsExportNames";
 import { commonJsImportFacade } from "./commonJsImportFacade";
 import { modulePhysicalPath } from "./modulePhysicalPath";
-import { realPath } from "./realPath";
 import { restoreStrippedNodeBuiltinScheme } from "./restoreStrippedNodeBuiltinScheme";
 
 /**

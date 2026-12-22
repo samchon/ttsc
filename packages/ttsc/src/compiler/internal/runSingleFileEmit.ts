@@ -38,7 +38,7 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * @evidence contracts/common.md#principled-implementation The supplied invocation selection or legacy locator establishes one project and compiler argument base; current response observations, effective rootDir precedence and isolated emission preserve that producing invocation; its emitted-source provenance and current physical source identity select the actual written output before optional caller-directed writing.
  * @evidence contracts/common.md#clear-and-simple-design One operation owns project emission, optional public copy and returned text. A supplied existing selection replaces repeated discovery; delegated option interpretation and provenance retain their owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing or ambiguous provenance cannot become ownership through basename, source-map presence or extension precedence; inferred-root pinning addresses the compiler's injected-outDir requirement.
- * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain exact-source selection, missing owned output and temporary lifetime; the private realpath helper describes unavailable identity without a test-specific premise.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain exact-source selection, missing owned output and temporary lifetime.
  * @evidence contracts/performance.md#efficient-algorithms A supplied project avoids another discovery; otherwise legacy discovery remains. Sequential response freshness checks and effective-option inspection precede one full project build, followed by publication reobservation. Output enumeration visits directory entries and sorts output paths; provenance indexing resolves native output identities and processes source associations. Only selected output content is read here, with optional caller output writing; path/association/output bytes and delegated native/build costs remain part of this call.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work This invocation observes the project's current compiler/plugin effects and owns no valid-generation cache; equivalent build sharing belongs to higher-level runtime owners.
@@ -87,11 +87,7 @@ export namespace runSingleFileEmit {
     selection?: ReturnType<typeof CompilerProjectSelection.read>,
   ): WatchInputPublication.Sequence<string> {
     const cwd = path.resolve(options.cwd ?? process.cwd());
-    const sourceFile = realpathIfExists(
-      path.isAbsolute(options.file)
-        ? options.file
-        : path.resolve(cwd, options.file),
-    );
+    const sourceFile = path.resolve(cwd, options.file);
     const project =
       selection?.project ??
       readProjectConfig({
@@ -200,18 +196,5 @@ export namespace runSingleFileEmit {
         throw cleanupError;
       }
     }
-  }
-}
-
-/**
- * Resolve a physical target when native realpath succeeds; otherwise preserve
- * the requested lexical spelling so project diagnostics and ownership lookup
- * decide its actual outcome.
- */
-function realpathIfExists(file: string): string {
-  try {
-    return fs.realpathSync(file);
-  } catch {
-    return file;
   }
 }

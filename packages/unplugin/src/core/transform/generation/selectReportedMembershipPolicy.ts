@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
+import { foldAsciiCase } from "ttsc/path-identity";
 
 import type { ITtscProjectMembershipPolicy } from "../../tsconfig/ITtscProjectMembershipPolicy";
 import { applyCompilerMembership } from "./applyCompilerMembership";
@@ -45,10 +46,8 @@ export function selectReportedMembershipPolicy(
   );
   // ASCII equivalence cannot introduce Unicode expansion collisions. Other
   // spelling changes conservatively require a fresh walk under the report.
-  const asciiFold = (value: string): string =>
-    value.replace(/[A-Z]/g, (character) => character.toLowerCase());
   const canonical = (value: string): string =>
-    policy.useCaseSensitiveFileNames === false ? asciiFold(value) : value;
+    policy.useCaseSensitiveFileNames === false ? foldAsciiCase(value) : value;
   const root = primed.rootFileSpecs?.root;
   const anchors =
     root === undefined
@@ -80,7 +79,7 @@ export function selectReportedMembershipPolicy(
     membershipPolicyLearned:
       (reported !== undefined &&
         reported !== primed.useCaseSensitiveFileNames) ||
-      !sameSet(primed.inputExtensions, policy.inputExtensions, asciiFold) ||
+      !sameSet(primed.inputExtensions, policy.inputExtensions, foldAsciiCase) ||
       !sameSet(
         primed.excludedDirectories,
         policy.excludedDirectories,

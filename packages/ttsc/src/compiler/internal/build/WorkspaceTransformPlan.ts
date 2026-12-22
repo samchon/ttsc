@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
+import { realPath } from "../../../internal/pathIdentity/realPath";
 import { RuntimeProjectOwnership } from "../../../launcher/internal/runtime/RuntimeProjectOwnership";
-import { realPath } from "../../../launcher/internal/runtime/realPath";
 import type { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
 import { CompilerTarget } from "../../../plugin/internal/source/CompilerTarget";
 import { touchPluginCacheEntryInUse } from "../../../plugin/internal/source/touchPluginCacheEntryInUse";

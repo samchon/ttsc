@@ -7,6 +7,7 @@ import { HeldTerminationSignals } from "../HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../OwnedSynchronousProcess";
 import { parseWindowsDirectoryCaseSensitivity } from "../parseWindowsDirectoryCaseSensitivity";
 import type { FilesystemPathIdentityOperations } from "./FilesystemPathIdentityOperations";
+import { foldAsciiCase } from "./foldAsciiCase";
 import { resolveFilesystemPath } from "./resolveFilesystemPath";
 
 /**
@@ -57,7 +58,7 @@ export function createCaseSensitivityObservations(
   const probes = {
     lstat: operations.lstat ?? fs.lstatSync,
     readdir: operations.readdir ?? fs.readdirSync,
-    realpath: operations.realpath ?? physicalRealpath,
+    realpath: operations.realpath ?? fs.realpathSync.native,
     run: operations.run ?? runWindowsCommand,
   };
   const answers = new Map<string, boolean | undefined>();
@@ -75,10 +76,6 @@ export function createCaseSensitivityObservations(
     answers.set(key, answer);
     return answer;
   };
-}
-
-function physicalRealpath(location: string): string {
-  return fs.realpathSync.native?.(location) ?? fs.realpathSync(location);
 }
 
 function filesystemDirectoryIsCaseSensitive(
@@ -243,11 +240,6 @@ function alternateCase(value: string): string {
       ? character.toUpperCase()
       : character.toLowerCase(),
   );
-}
-
-/** ASCII folding is the case equivalence observed by the read-only probes. */
-function foldAsciiCase(value: string): string {
-  return value.replace(/[A-Z]/g, (character) => character.toLowerCase());
 }
 
 function isMissingFilesystemEntry(error: unknown): boolean {
