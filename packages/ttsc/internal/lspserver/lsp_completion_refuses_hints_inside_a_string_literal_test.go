@@ -37,9 +37,9 @@ func TestLSPCompletionRefusesHintsInsideAStringLiteral(t *testing.T) {
   const blockURI = "file:///project/src/block.ts"
   proxy := &Proxy{
     source: jsdocTagCompletionHintSource{},
-    documentText: map[string]string{
-      literalURI: "const example = \"/** @par\";\n",
-      blockURI:   "/**\n * @par\n */\nexport const value = 1;\n",
+    documentText: map[string]*documentLines{
+      literalURI: newDocumentLines("const example = \"/** @par\";\n"),
+      blockURI:   newDocumentLines("/**\n * @par\n */\nexport const value = 1;\n"),
     },
   }
 

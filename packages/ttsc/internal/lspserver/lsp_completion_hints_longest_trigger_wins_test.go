@@ -134,25 +134,6 @@ func TestCursorInJSDocTracksTheBlock(t *testing.T) {
   }
 }
 
-// TestLinePrefixStopsAtTheLine pins that a trigger is line-local.
-//
-// A trigger matched against the whole document would let a `@evidence` three
-// lines up offer anchors on an unrelated line.
-//
-// @evidence contracts/testing.md#behavioral-verification Direct linePrefixAt calls return the literal last-line prefix at one multiline end offset and no at byte offset two of no newline. This checks text only up to the supplied cursor, not the entire single-line document or actual trigger matching.
-// @evidence contracts/testing.md#independent-expectations The expected prefixes are literal strings.
-// @evidence contracts/testing.md#distinguishing-cases A multi-line text and a single line distinguish line-local from document-wide matching.
-// @evidence contracts/testing.md#execution-ownership The discoverable Go unit directly calls actual linePrefixAt with two authored strings and offsets. It uses no substitute operation, native process, temporary directory, installed consumer or product host; CR boundaries and invalid offsets are outside its two cases.
-func TestLinePrefixStopsAtTheLine(t *testing.T) {
-  text := "/**\n * @evidence docs/spec.md#pri"
-  if got, want := linePrefixAt(text, len(text)), " * @evidence docs/spec.md#pri"; got != want {
-    t.Errorf("linePrefixAt = %q, want %q", got, want)
-  }
-  if got := linePrefixAt("no newline", 2); got != "no" {
-    t.Errorf("linePrefixAt with no newline = %q, want %q", got, "no")
-  }
-}
-
 func inserts(items []LSPCompletionItem) []string {
   out := []string{}
   for _, item := range items {

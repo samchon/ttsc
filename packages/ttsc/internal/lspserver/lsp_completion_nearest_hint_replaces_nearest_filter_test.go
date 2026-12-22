@@ -28,7 +28,7 @@ func TestLSPCompletionNearestHintReplacesNearestFilter(t *testing.T) {
   const text = "/** @evidence first @pa"
   proxy := &Proxy{
     source:       nearestCompletionHintSource{},
-    documentText: map[string]string{uri: text},
+    documentText: map[string]*documentLines{uri: newDocumentLines(text)},
   }
   params, _ := json.Marshal(map[string]any{
     "textDocument": map[string]any{"uri": uri},

@@ -39,7 +39,7 @@ func TestLSPCompletionReplacesFullFilterInRankOrder(t *testing.T) {
   const text = "/** 😀 @evidence 文档/sp"
   proxy := &Proxy{
     source:       rankedCompletionHintSource{},
-    documentText: map[string]string{uri: text},
+    documentText: map[string]*documentLines{uri: newDocumentLines(text)},
   }
   params, _ := json.Marshal(map[string]any{
     "textDocument": map[string]any{"uri": uri},

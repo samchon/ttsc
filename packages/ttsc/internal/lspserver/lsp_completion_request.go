@@ -91,20 +91,25 @@ func (p *Proxy) completionItemsFor(env Envelope) pendingCompletionRequest {
   if len(env.Params) == 0 || json.Unmarshal(env.Params, &params) != nil {
     return pendingCompletionRequest{}
   }
+  linePrefix, ok := p.cachedLinePrefix(params.TextDocument.URI, lspPositionWire(params.Position))
+  if !ok {
+    return pendingCompletionRequest{}
+  }
+  if !anyCompletionHintCouldApply(hints, linePrefix) {
+    // Every hint is already refused on grounds the cursor's scope cannot
+    // rescue, so returning here skips cursorInJSDoc — which needs the whole
+    // text and scans it from byte zero, is the dominant cost of this request,
+    // and is pure waste on every keystroke that is not inside a trigger.
+    return pendingCompletionRequest{}
+  }
+  // The pump that edits the cached text also runs this handler, so the text is
+  // the one the prefix was taken from.
   text, ok := p.cachedDocumentText(params.TextDocument.URI)
   if !ok {
     return pendingCompletionRequest{}
   }
   offset, ok := offsetForPosition(text, params.Position.Line, params.Position.Character)
   if !ok {
-    return pendingCompletionRequest{}
-  }
-  linePrefix := linePrefixAt(text, offset)
-  if !anyCompletionHintCouldApply(hints, linePrefix) {
-    // Every hint is already refused on grounds the cursor's scope cannot
-    // rescue, so returning here skips cursorInJSDoc — which scans the document
-    // from byte zero, is the dominant cost of this request, and is pure waste
-    // on every keystroke that is not inside a trigger.
     return pendingCompletionRequest{}
   }
   items, filter := matchCompletionHints(

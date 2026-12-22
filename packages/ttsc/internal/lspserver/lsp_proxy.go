@@ -235,13 +235,13 @@ type Proxy struct {
   // documentText caches the live editor buffer per uri so the
   // textDocument/formatting handler can format the in-memory text instead
   // of the on-disk file. didOpen / full-sync didChange seed it with the full
-  // text, and incremental (ranged) didChange splices each edit into the
-  // cached text so it tracks the live buffer (see cacheDidChangeText).
+  // text, and incremental (ranged) didChange replaces only the lines an edit
+  // touches, so it tracks the live buffer (see cacheDidChangeText).
   // didClose evicts the entry; a ranged change with no cached base, or a
   // position the proxy cannot map, also drops the entry so the formatting
   // handler falls back to a disk read. Guarded by diagnosticsMu like the
   // other per-uri document state.
-  documentText map[string]string
+  documentText map[string]*documentLines
 
   // decodeParams reads the params of a document notification; nil is
   // json.Unmarshal.
@@ -332,7 +332,7 @@ func NewProxy(opts ProxyOptions) *Proxy {
     documentGeneration:             make(map[string]uint64),
     dirtyDocuments:                 make(map[string]struct{}),
     dirtyVersions:                  make(map[string]*int),
-    documentText:                   make(map[string]string),
+    documentText:                   make(map[string]*documentLines),
   }
   // Optional-interface assertion for the same reason pluginCompletionHints uses
   // one: a source that publishes no corpus, NullPluginSource included, simply
@@ -373,7 +373,7 @@ func (p *Proxy) documentOverlays() []DocumentOverlay {
     if !ok {
       continue
     }
-    overlays = append(overlays, DocumentOverlay{URI: uri, Text: text})
+    overlays = append(overlays, DocumentOverlay{URI: uri, Text: text.String()})
   }
   return overlays
 }
@@ -1108,7 +1108,11 @@ func (p *Proxy) handleFormattingRequest(env Envelope) (bool, error) {
   }
   uri := params.TextDocument.URI
   p.diagnosticsMu.Lock()
-  content, hasContent := p.documentText[uri]
+  content := ""
+  buffer, hasContent := p.documentText[uri]
+  if hasContent {
+    content = buffer.String()
+  }
   generation := p.documentGeneration[uri]
   p.diagnosticsMu.Unlock()
   p.pendingMu.Lock()
@@ -1713,7 +1717,7 @@ func (p *Proxy) clearDocumentDiagnostics(uri string) {
 func (p *Proxy) cacheDidOpenText(params documentNotification) {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
-  p.documentText[params.TextDocument.URI] = params.TextDocument.Text
+  p.documentText[params.TextDocument.URI] = newDocumentLines(params.TextDocument.Text)
 }
 
 // cacheDidChangeText refreshes the buffer cache from a didChange notification.
@@ -1738,33 +1742,24 @@ func (p *Proxy) cacheDidChangeText(params documentNotification) {
   uri := params.TextDocument.URI
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
-  text, hasBase := p.documentText[uri]
+  text := p.documentText[uri]
   for _, change := range params.ContentChanges {
     if change.Range == nil {
       // Full-document replacement: overwrite the cached text wholesale. A
       // subsequent ranged change in the same notification patches this value.
-      text = change.Text
-      hasBase = true
+      text = newDocumentLines(change.Text)
+      p.documentText[uri] = text
       continue
     }
-    if !hasBase {
-      // Ranged change with no trustworthy base: drop the entry so formatting
-      // falls back to disk rather than patching against missing text.
+    // Without a trustworthy base there is nothing to patch, and a position the
+    // proxy cannot map (out of range, malformed) means the cache and the editor
+    // have diverged. Drop the entry so the next format reads disk instead of a
+    // corrupted buffer.
+    if text == nil || !text.replace(*change.Range, change.Text) {
       delete(p.documentText, uri)
       return
     }
-    start, okStart := lspPositionToByteOffset(text, change.Range.Start)
-    end, okEnd := lspPositionToByteOffset(text, change.Range.End)
-    if !okStart || !okEnd || start > end {
-      // A position the proxy cannot map (out of range, malformed) means the
-      // cache and the editor have diverged; drop the entry so the next format
-      // reads disk instead of corrupting the buffer.
-      delete(p.documentText, uri)
-      return
-    }
-    text = text[:start] + change.Text + text[end:]
   }
-  p.documentText[uri] = text
 }
 
 // lspPositionWire and lspRangeWire decode an LSP Position/Range from a
@@ -1866,7 +1861,23 @@ func (p *Proxy) cachedDocumentText(uri string) (string, bool) {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
   text, ok := p.documentText[uri]
-  return text, ok
+  if !ok {
+    return "", false
+  }
+  return text.String(), true
+}
+
+// cachedLinePrefix returns the cached text between the start of a position's
+// line and the position. Unlike cachedDocumentText it does not put an edited
+// document together, which a completion request would cost at every keystroke.
+func (p *Proxy) cachedLinePrefix(uri string, position lspPositionWire) (string, bool) {
+  p.diagnosticsMu.Lock()
+  defer p.diagnosticsMu.Unlock()
+  text, ok := p.documentText[uri]
+  if !ok {
+    return "", false
+  }
+  return text.linePrefix(position)
 }
 
 func (p *Proxy) markDocumentDirty(uri string, version *int) error {

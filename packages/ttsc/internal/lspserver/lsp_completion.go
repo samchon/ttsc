@@ -90,20 +90,3 @@ func anyCompletionHintCouldApply(hints []LSPCompletionHint, linePrefix string) b
   }
   return false
 }
-
-// linePrefixAt returns the text from the start of the cursor's line up to the
-// cursor.
-//
-// This is what a trigger matches against. It stops at the line start because a
-// trigger is line-local by construction: a corpus that could match across lines
-// would need the enclosing declaration, which the proxy does not have.
-func linePrefixAt(text string, offset int) string {
-  if offset < 0 || offset > len(text) {
-    return ""
-  }
-  head := text[:offset]
-  if start := strings.LastIndexAny(head, "\r\n"); start != -1 {
-    return head[start+1:]
-  }
-  return head
-}
