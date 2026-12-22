@@ -302,7 +302,7 @@ export namespace PluginContentIdentities {
    * @evidence contracts/portability.md#os-neutral-implementation Separability is the observer's per-device judgement; record files use native path joins and atomic same-directory replacement.
    * @evidence contracts/performance.md#efficient-algorithms A hit uses one population observation. A qualified listing lets the observer check its recorded members without enumerating their directories. A miss adds the content read and checks again only when the initial observation was separable. Record identity hashes fixed framing text.
    * @evidence contracts/performance.md#reuse-equivalent-work Processes share a digest only for the same family, subject, version and current separable signature that the producing read was bracketed by, and an observer's listing with it.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One small file per subject is published atomically and aged out by the single-file collector; hits refresh its use time, or rewrite it once with the listing their walk read; nothing is retained in memory.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One small file per subject is published atomically and aged out by the single-file collector; the first hit of a store refreshes its use time, or rewrites it once with the listing its walk read. The store keeps each record it used, without a listing, until it is dropped.
    */
   export function digest(
     store: Store | undefined,
@@ -322,8 +322,13 @@ export namespace PluginContentIdentities {
     )
       return read();
     const file = recordFile(store, kind, subject);
-    const known = readRecord(file);
+    const held = heldRecords.get(store);
+    const recent = held?.get(file);
+    let known = recent ?? readRecord(file);
     const before = observe(store.references, known?.listing);
+    // Another process may have recorded the population this one now sees.
+    if (recent !== undefined && recent.signature !== before?.signature)
+      known = readRecord(file);
     if (before?.separable === true) {
       if (
         known !== undefined &&
@@ -347,7 +352,15 @@ export namespace PluginContentIdentities {
           } catch {
             // The record still stands; only the next proof walks again.
           }
-        else recordCacheFileUse(file);
+        else if (known !== recent) {
+          recordCacheFileUse(file);
+          // A listing can name thousands of files, so it stays on disk.
+          if (known.listing === undefined) {
+            if (held === undefined)
+              heldRecords.set(store, new Map([[file, known]]));
+            else held.set(file, known);
+          }
+        }
         E2ETrace.capabilityResolution("plugin-content-identity", {
           kind,
           subject,
@@ -804,6 +817,13 @@ export namespace PluginContentIdentities {
 
   /** Per-store lazy temporary-volume minters, released when the store drops. */
   const temporaryMinters = new WeakMap<Store, () => void>();
+
+  /**
+   * Records each store already read and touched, by their files. A program asks
+   * for its compiler once per module it compiles alone (samchon/ttsc#2525). The
+   * subject's metadata is still observed on every request.
+   */
+  const heldRecords = new WeakMap<Store, Map<string, IRecord>>();
 
   interface IRecord {
     format: string;

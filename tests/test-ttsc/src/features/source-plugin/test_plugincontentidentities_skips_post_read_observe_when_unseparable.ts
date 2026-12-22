@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
@@ -19,7 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    nothing is recorded.
  * 2. Run `digest` with a stable separable observation; assert `observe` runs twice
  *    (before and after `read`), then a second call reuses the record with one
- *    `observe` and zero `read` calls.
+ *    `observe` and zero `read` calls. Delete the record: the store still answers
+ *    from its one reading of it, and reads a moved subject anew.
  * 3. Run `digest` with a separable observation whose signature moves during
  *    `read`; assert `observe` runs twice and nothing is recorded.
  *
@@ -144,6 +146,35 @@ export function test_plugincontentidentities_skips_post_read_observe_when_unsepa
       assert.equal(second, "digest-stable");
       assert.equal(observes, 1);
       assert.equal(reads, 0);
+
+      // The store read that record once (samchon/ttsc#2525), so losing the file
+      // changes nothing until the subject itself moves.
+      fs.rmSync(
+        PluginContentIdentities.recordLocation(
+          store,
+          "separable-kind",
+          subject,
+        ),
+      );
+      const ask = (signature: string, separable = true): string =>
+        PluginContentIdentities.digest(
+          store,
+          "separable-kind",
+          subject,
+          () => {
+            observes += 1;
+            return { separable, signature };
+          },
+          () => `digest-of-${signature}`,
+        );
+      observes = 0;
+      assert.equal(ask("sig-stable"), "digest-stable");
+      assert.equal(observes, 1);
+      assert.equal(ask("sig-stable", false), "digest-of-sig-stable");
+      assert.equal(ask("sig-other"), "digest-of-sig-other");
+      // Another process may have recorded what this one sees next.
+      assert.equal(ask("sig-other"), "digest-of-sig-other");
+      assert.equal(ask("sig-stable"), "digest-of-sig-stable");
     },
   );
 
