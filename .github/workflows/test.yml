@@ -44,14 +44,13 @@ jobs:
           go-version: ${{ steps.go.outputs.go-version }}
       - run: pnpm install --frozen-lockfile
       # Units run no native program, so they need only the JavaScript they import.
+      # build.yml reports the type errors; here one would hide every test result.
       - name: Prepare the JavaScript artifacts of the units
         id: unit-build
         run: |
-          pnpm --filter @ttsc/lint run build
+          pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm --filter @ttsc/evidence run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm --filter ttsc run build
+          pnpm --filter ttsc exec node build/pack.cjs
           exit $LASTEXITCODE
       - name: Run pnpm run test:go
         id: go-tests
