@@ -25,7 +25,7 @@ import (
 func TestCheckObservationsPublishCompilerPredicates(t *testing.T) {
   runBesideOthers(t)
   root := t.TempDir()
-  index :=[]byte(`import { dependency } from "./dependency"; const value: number = "wrong"; export { value, dependency };`)
+  index := []byte(`import { dependency } from "./dependency"; const value: number = "wrong"; export { value, dependency };`)
   dependency := []byte(`export const dependency = 1;`)
   for name, body := range map[string][]byte{
     "index.ts":         index,
