@@ -52,12 +52,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --filter ttsc exec node build/pack.cjs
           exit $LASTEXITCODE
+      # The units write thousands of small files. The work drive of the Windows
+      # runner takes them in half the time of its system drive, but creates no
+      # 8.3 names, which some units resolve.
+      - name: Let the work drive create short names
+        if: ${{ runner.os == 'Windows' }}
+        run: |
+          fsutil 8dot3name set (Split-Path -Qualifier $env:RUNNER_TEMP) 0
+          exit $LASTEXITCODE
       - name: Run pnpm run test:go
         id: go-tests
         env:
           # Go's event stream feeds the receipt gate; the console stays plain.
           TTSC_CI_GO_JSON: ${{ runner.temp }}/go-7.1.jsonl
-        run: pnpm run test:go
+        run: |
+          if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
+          pnpm run test:go
+          exit $LASTEXITCODE
       # config/test-go-race.mjs lists the code that shares state between goroutines.
       # The race detector needs cgo, which the Linux runner provides.
       - run: pnpm run test:go:race
@@ -70,6 +81,7 @@ jobs:
         env:
           TTSC_UNIT_TRACE: ${{ runner.temp }}/test-unit-traces
         run: |
+          if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
           [IO.Directory]::CreateDirectory($env:TTSC_UNIT_TRACE) | Out-Null
           pnpm run test:units
           exit $LASTEXITCODE
