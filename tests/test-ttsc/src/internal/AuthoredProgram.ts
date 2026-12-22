@@ -47,7 +47,15 @@ export namespace AuthoredProgram {
     const result: IResult = { code: 0, commands: [], reports: [] };
     const worker = new Worker(args[entry]!, {
       argv: args.slice(entry + 1),
-      env: { ...options.env, NODE_OPTIONS: nodeOptions },
+      // Unlike a process, a thread takes an undefined value as text.
+      env: {
+        ...Object.fromEntries(
+          Object.entries(options.env ?? {}).filter(
+            ([, value]) => value !== undefined,
+          ),
+        ),
+        NODE_OPTIONS: nodeOptions,
+      },
       execArgv: [...PRELOADS.flatMap((file) => ["--require", file]), ...flags],
       workerData: { ttsxProgram: root },
     });

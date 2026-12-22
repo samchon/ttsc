@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
+import { AuthoredProgram } from "../../internal/AuthoredProgram";
+
+/**
+ * Verifies that a descriptor evaluation reports each module it loaded, in one
+ * order on both of its channels, and calls itself incomplete when it could not.
+ *
+ * The plugin loader reuses a descriptor's answer while its reported inputs
+ * stand. A lost line, or a report that claims to be whole without its file,
+ * keeps an answer whose module has changed (samchon/ttsc#2350).
+ *
+ * 1. Load several modules under the real hooks, and compare the report file with
+ *    the snapshot the evaluator returns.
+ * 2. Give a directory as the report file: the modules still run.
+ * 3. Name no report file, and let another hook select a file that is not there.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The real hooks, recorder and report run under Node's module loader in a thread and write a real file.
+ * @evidence contracts/testing.md#independent-expectations The module list is authored, each member names its own index, and the order is that of the requests.
+ * @evidence contracts/testing.md#distinguishing-cases One written report against a refused, a missing and an unproved one; a lookup that finds nothing stays an ordinary, complete observation.
+ * @evidence contracts/testing.md#execution-ownership One unit owns the project; each evaluator thread has ended when its result is read, and no process starts.
+ */
+export async function test_descriptor_evaluations_report_every_input_in_order(): Promise<void> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-descriptor-report-"),
+  );
+  new AuthoredCompiler(root);
+  const at = (name: string): string => path.join(root, name);
+  const members = Array.from({ length: 5 }, (_, index) =>
+    at(`member-${index}.cjs`),
+  );
+  members.forEach((file, index) =>
+    fs.writeFileSync(file, `module.exports = ${index};\n`),
+  );
+  fs.writeFileSync(
+    at("evaluator.cjs"),
+    `const values = [];
+process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE = "1";
+for (const file of JSON.parse(process.argv[2])) values.push(require(file));
+try { require("./nowhere.cjs"); } catch (error) { values.push(error.code); }
+import("selected")
+  .catch(() => {})
+  .then(() => report({ values, observed: descriptorInputs() }));
+`,
+  );
+  // Preloaded before the runtime, so the runtime sees what it selected.
+  fs.writeFileSync(
+    at("selects.cjs"),
+    `require("node:module").registerHooks({
+  resolve: (specifier, context, next) =>
+    specifier === "selected"
+      ? { shortCircuit: true, url: ${JSON.stringify(pathToFileURL(at("absent.cjs")).href)} }
+      : next(specifier, context),
+});
+`,
+  );
+  const evaluate = async (
+    out: string | undefined,
+    nodeOptions?: string,
+  ): Promise<{ complete: boolean; lines: string[] }> => {
+    const { code, error, reports } = await AuthoredProgram.run(
+      root,
+      {
+        args: [at("evaluator.cjs"), JSON.stringify(members)],
+        command: process.execPath,
+        options: {
+          env: {
+            ...process.env,
+            TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE: "0",
+            TTSC_PLUGIN_DESCRIPTOR_INPUTS_OUT: out,
+          },
+        },
+      },
+      nodeOptions,
+    );
+    assert.equal(code, 0, String(error));
+    const [{ observed, values }] = reports as [
+      {
+        observed: { complete: boolean; lines: string[] };
+        values: unknown[];
+      },
+    ];
+    // Whatever becomes of the report, the descriptor gets its modules.
+    assert.deepEqual(values, [0, 1, 2, 3, 4, "MODULE_NOT_FOUND"]);
+    return observed;
+  };
+
+  // 1. Both channels hold the same lines.
+  const whole = await evaluate(at("inputs.ndjson"));
+  assert.equal(whole.complete, true);
+  assert.equal(
+    fs.readFileSync(at("inputs.ndjson"), "utf8"),
+    whole.lines.join(""),
+  );
+  const records = (observed: { lines: string[] }) =>
+    observed.lines.map(
+      (line) => JSON.parse(line) as { resolved?: string; unstable?: boolean },
+    );
+  const resolved = records(whole).map((record) => record.resolved);
+  assert.deepEqual(
+    [...new Set(resolved.filter((file) => members.includes(file!)))],
+    members,
+  );
+  assert.ok(!records(whole).some((record) => record.unstable));
+
+  // 2 and 3. A report that is not whole says so.
+  assert.equal((await evaluate(root)).complete, false, "a refused file");
+  assert.equal((await evaluate(undefined)).complete, false, "no file");
+  const selects = `--require "${at("selects.cjs").replace(/\\/g, "/")}"`;
+  const selected = await evaluate(at("selected.ndjson"), selects);
+  assert.deepEqual(
+    records(selected)
+      .filter((record) => record.resolved === at("absent.cjs"))
+      .map((record) => record.unstable),
+    [true],
+    "a selected file that is not there proves nothing",
+  );
+}

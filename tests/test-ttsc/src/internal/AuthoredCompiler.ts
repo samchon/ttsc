@@ -76,11 +76,20 @@ export class AuthoredCompiler {
     fs.chmodSync(this.binary, 0o755);
   }
 
-  /** Run a synchronous task whose compiler commands are answered here. */
-  public run<T>(task: () => T): T {
+  /**
+   * Run a synchronous task whose compiler commands are answered here.
+   *
+   * @param others Answers every other program; without it, one is an error.
+   */
+  public run<T>(
+    task: () => T,
+    others?: (command: answerCommands.ICommand) => answerCommands.IReply,
+  ): T {
     return answerCommands((command) => {
-      if (command.binary !== this.binary)
+      if (command.binary !== this.binary) {
+        if (others !== undefined) return others(command);
         throw new Error(`An unexpected command: ${command.binary}`);
+      }
       this.commands.push(command);
       const compiles =
         AuthoredCompiler.parse(command.args).has("--listEmittedFiles") &&

@@ -37,9 +37,16 @@ function become(root: string): void {
   const { AuthoredCompiler: Compiler } = runtime(
     at("tests/test-ttsc/src/internal/AuthoredCompiler.ts"),
   ) as { AuthoredCompiler: typeof AuthoredCompiler };
-  // The runtime loads these two on demand, when the loader is gone.
+  const { PluginDescriptorInputReport } = runtime(
+    "./PluginDescriptorInputReport",
+  ) as typeof import("../../../../packages/ttsc/src/launcher/internal/runtime/PluginDescriptorInputReport");
+  const { PluginDescriptorInputObservation } = runtime(
+    "./PluginDescriptorInputObservation",
+  ) as typeof import("../../../../packages/ttsc/src/launcher/internal/runtime/PluginDescriptorInputObservation");
+  // The runtime loads these three on demand, when the loader is gone.
   runtime("./RuntimeBuildPath");
   runtime("./RuntimeServePath");
+  runtime("../../../plugin/internal/load/createResolutionInputRecorder");
   const compiler = new Compiler(root, true);
 
   // The runtime asks Node about the shape of a module it ships as JavaScript.
@@ -77,6 +84,11 @@ function become(root: string): void {
       answer(() => next(specifier, context)),
   });
   Object.assign(globalThis, {
+    // Ends the report of a descriptor evaluation and returns what it holds.
+    descriptorInputs: () => {
+      PluginDescriptorInputReport.finish();
+      return PluginDescriptorInputObservation.snapshot();
+    },
     report: (value: unknown) => parentPort!.postMessage({ report: value }),
   });
 }

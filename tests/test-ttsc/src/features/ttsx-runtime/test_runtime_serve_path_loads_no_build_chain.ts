@@ -3,19 +3,21 @@ import fs from "node:fs";
 import { assert, path, workspaceRoot } from "../../internal/script-unit";
 
 /**
- * Verifies that the modules serving a checked entry build load without the
- * runtime build chain.
+ * Verifies that neither the runtime hooks nor the modules serving a checked
+ * entry build load the runtime build chain.
  *
  * Every TypeScript module a warm run loads is served from its entry build, yet
  * the serving lane reached its modules through the build barrel, so each warm
  * run's process loaded `runBuild`, the plugin loader and the compiler spawn
  * (about 250 modules, 0.3 s on a 6000-module project) before its first module
- * ran.
+ * ran. A process that loads no TypeScript, such as the evaluator of a CommonJS
+ * plugin descriptor, needs only the hooks.
  *
  * 1. Follow every import that remains at run time from the serving barrel.
  * 2. Require the barrel's own serving modules among them, and none of the build
  *    chain's modules.
- * 3. Follow the build barrel the same way and find the same build modules there,
+ * 3. Follow the preload of every process: it also reaches no serving module.
+ * 4. Follow the build barrel the same way and find the same build modules there,
  *    so the walk can see them.
  *
  * @evidence contracts/testing.md#behavioral-verification The walk reads the maintained sources, whose static imports are what Node loads first.
@@ -58,6 +60,7 @@ export function test_runtime_serve_path_loads_no_build_chain(): void {
     return found;
   };
   const buildChain = [
+    "compiler/internal/build/RuntimeBuildCache.ts",
     "compiler/internal/build/runBuild.ts",
     "compiler/internal/spawnNative.ts",
     "launcher/internal/buildSingleRootProject.ts",
@@ -73,6 +76,14 @@ export function test_runtime_serve_path_loads_no_build_chain(): void {
     assert.ok(serve.has(module), module);
   for (const module of buildChain)
     assert.equal(serve.has(module), false, module);
+
+  const preload = loaded("../runtimeHookPreload.ts");
+  assert.ok(preload.has("launcher/internal/runtime/installRuntimeHooks.ts"));
+  for (const module of [
+    ...buildChain,
+    "launcher/internal/runtime/RuntimeManifestRegistry.ts",
+  ])
+    assert.equal(preload.has(module), false, module);
 
   const build = loaded("RuntimeBuildPath.ts");
   for (const module of buildChain) assert.ok(build.has(module), module);
