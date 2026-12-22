@@ -23,8 +23,8 @@ const O_RDWR = 2;
  *
  * 1. Mutate the array handed to `writeFile` and the array returned by `readFile`,
  *    and read the file again.
- * 2. Read the text, change the file through a descriptor and by a replacement,
- *    and read it again after each.
+ * 2. Read the text, change the file through a descriptor and by a replacement, and
+ *    read it again after each.
  * 3. Reach one file through dot, dot-dot, repeated-slash, backslash and
  *    over-the-root spellings, then assert `stat` and `readdir` on a file, a
  *    directory and missing or wrong-kind paths.

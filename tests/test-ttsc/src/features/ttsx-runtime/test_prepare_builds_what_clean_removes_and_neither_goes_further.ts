@@ -16,15 +16,16 @@ import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCac
  * removal, or a Go cache of the user inside a named directory, cannot be taken
  * back.
  *
- * 1. Prepare a project without a plugin, then with one, twice, and once with a
- *    source Go refuses. Compare the report, the builds and the files.
+ * 1. Prepare a project without a plugin, then with one, again, through a link to
+ *    the project, and once with a source Go refuses. Compare the report, the
+ *    builds and the files.
  * 2. Clean with a project-wide Go cache directory and with the user's own cache
  *    inside the named directory. The prepared binary must stay.
  * 3. Clean the project, then clean again with nothing left.
  *
  * @evidence contracts/testing.md#behavioral-verification The command dispatcher runs whole over a real project and cache; the reported paths are read back from disk.
  * @evidence contracts/testing.md#independent-expectations The binary's bytes, the number of builds and the reports are written out here.
- * @evidence contracts/testing.md#distinguishing-cases No plugin, a cold, an unchanged and a failed build, a refused and a protected directory, a full and an empty cleanup.
+ * @evidence contracts/testing.md#distinguishing-cases No plugin, a cold, an unchanged and a failed build, a working directory in another spelling, a refused and a protected directory, a full and an empty cleanup.
  * @evidence contracts/testing.md#execution-ownership A unit over one private project; Go and the descriptor runtime are answered here, so no process starts.
  */
 export function test_prepare_builds_what_clean_removes_and_neither_goes_further(): void {
@@ -80,11 +81,12 @@ export function test_prepare_builds_what_clean_removes_and_neither_goes_further(
   const ttsc = (
     argv: readonly string[],
     environment: Record<string, string> = {},
+    cwd: string = root,
   ) => {
     builds = 0;
     const { status, stderr, stdout } = withCapturedTtscCacheCommand(
       root,
-      [...argv, "--cwd", root],
+      [...argv, "--cwd", cwd],
       {
         environment: {
           CGO_ENABLED: "0",
@@ -126,12 +128,20 @@ export function test_prepare_builds_what_clean_removes_and_neither_goes_further(
     assert.equal(fs.readFileSync(binary, "utf8"), "authored binary", name);
   kept("the prepared binary");
   AuthoredGoTool.settle();
-  const warm = ttsc(["prepare", ...plugin]);
-  assert.deepEqual(
-    [warm.status, warm.builds, warm.stdout],
-    [0, 0, cold.stdout],
-    "an unchanged plugin is prepared already",
+  const linked = path.join(temporary, "linked");
+  fs.symlinkSync(
+    root,
+    linked,
+    process.platform === "win32" ? "junction" : "dir",
   );
+  for (const cwd of [root, linked]) {
+    const warm = ttsc(["prepare", ...plugin], {}, cwd);
+    assert.deepEqual(
+      [warm.status, warm.builds, warm.stdout],
+      [0, 0, cold.stdout],
+      `an unchanged plugin is prepared already, from ${cwd}`,
+    );
+  }
   fs.appendFileSync(file("host/main.go"), "// broken\n");
   AuthoredGoTool.settle();
   failure = { status: 1, stderr: "main.go:2: bad\n" };
