@@ -38,9 +38,12 @@ func assertSolidCheckerFindings(
 ) {
   t.Helper()
   const fileName = "component.tsx"
-  root := seedLintProjectFile(t, fileName, source)
+  root := memoryProjectRoot(t)
   engine.SetCurrentDirectory(root)
-  program, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{
+  program, diagnostics, err := loadMemoryProgram(t, root, map[string]string{
+    "tsconfig.json":   lintProjectConfig(t, fileName),
+    "src/" + fileName: source,
+  }, loadProgramOptions{
     forceNoEmit:      true,
     needsRuleChecker: true,
   })
