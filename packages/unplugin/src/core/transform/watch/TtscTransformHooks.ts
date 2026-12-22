@@ -97,6 +97,15 @@ export interface TtscTransformHooks {
    * module: compile warnings, a module outside the program, an alias that was
    * not forwarded. Each text ends with a newline. Left unset, they go to
    * stderr.
+   *
+   * @evidence contracts/common.md#principled-implementation One text per report reaches the host that owns the user's terminal.
+   * @evidence contracts/common.md#clear-and-simple-design One callback takes finished text, so the host formats nothing.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A host receives its own reports without replacing the process's stderr.
+   * @evidence contracts/common.md#meaningful-documentation The comment names the reported texts, their newline and the default.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The callback receives text and performs no native operation.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The declaration has no computation.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each report is delivered once and leaves no work to reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The declaration retains no text.
    */
   notice?: (text: string) => void;
 

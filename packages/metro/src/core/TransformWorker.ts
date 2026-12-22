@@ -32,14 +32,17 @@ export interface TransformWorker {
   generations: ReturnType<typeof createTtscTransformCache>;
 
   /** The options `withTtsc` published. */
-  options: () => ResolvedTtscMetroOptions;
+  options: FirstUse<ResolvedTtscMetroOptions>;
 
   /** The same options as the shared transform core takes them. */
-  compile: () => ReturnType<typeof resolveOptions>;
+  compile: FirstUse<ReturnType<typeof resolveOptions>>;
 
   /** Records inputs under the run identity the worker inherited. */
-  recorder: () => ReturnType<typeof createSnapshotRecorder>;
+  recorder: FirstUse<ReturnType<typeof createSnapshotRecorder>>;
 }
+
+/** A value made by the first call and returned by every later one. */
+type FirstUse<T> = () => T;
 
 /**
  * Create the state of one Metro worker.

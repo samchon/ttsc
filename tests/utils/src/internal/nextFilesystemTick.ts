@@ -20,6 +20,14 @@ import { threadId } from "node:worker_threads";
  *   the case.
  * @returns A stamp in nanoseconds later than every earlier write's, and no
  *   later than any following one's.
+ * @evidence contracts/common.md#principled-implementation The filesystem that stamps the inputs is asked for its clock, and both the modification and the change stamp must advance.
+ * @evidence contracts/common.md#clear-and-simple-design One probe file and one bounded loop decide the tick.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No fixed sleep stands for a clock step; a clock that never advances fails the case.
+ * @evidence contracts/common.md#meaningful-documentation The prose explains why stamps must differ and why the probe stays in place.
+ * @evidence contracts/portability.md#os-neutral-implementation Nanosecond stamps of the actual device are compared, so no platform's resolution is assumed.
+ * @evidence contracts/performance.md#efficient-algorithms The wait ends at the first later stamp, after about one millisecond an attempt.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call needs a tick later than its own start, so an earlier answer cannot serve it.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Attempts are bounded, no descriptor stays open, and a thread keeps one probe per directory.
  */
 export function nextFilesystemTick(directory: string = os.tmpdir()): bigint {
   const probe = path.join(directory, `tick-${process.pid}-${threadId}.probe`);
