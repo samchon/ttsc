@@ -6,6 +6,7 @@ import { CachePrunePolicy } from "../../../../../packages/ttsc/src/plugin/intern
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
 import { buildSourcePlugin } from "../../../../../packages/ttsc/src/plugin/internal/source/buildSourcePlugin";
+import { goReplacementCommands } from "../../../../../packages/ttsc/src/plugin/internal/source/goReplacementCommands";
 import { pluginModuleReplaceDirectories } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginModuleReplaceDirectories";
 import { resolveSourceBuildCachePaths } from "../../../../../packages/ttsc/src/plugin/internal/source/resolveSourceBuildCachePaths";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -155,6 +156,26 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
   assert.deepEqual(replacements(), [
     { directory: parent, modulePath: "example.com/parent", spelled: ".." },
   ]);
+
+  // One process takes as many replacements as its command line holds. Each of
+  // these flags has 13 characters (samchon/ttsc#2815).
+  const rows = ["a", "b", "c"].map((modulePath) => ({
+    directory: "/d",
+    modulePath,
+  }));
+  const edits = (limit?: number) =>
+    goReplacementCommands(rows, limit).map(([mod, edit, ...flags]) => {
+      assert.deepEqual([mod, edit], ["mod", "edit"]);
+      return flags.map((flag) => flag.slice("-replace=".length));
+    });
+  assert.deepEqual(edits(), [["a=/d", "b=/d", "c=/d"]]);
+  assert.deepEqual(edits(26), [["a=/d", "b=/d"], ["c=/d"]]);
+  assert.deepEqual(edits(1), [["a=/d"], ["b=/d"], ["c=/d"]]);
+  assert.deepEqual(goReplacementCommands([]), []);
+  assert.deepEqual(
+    goReplacementCommands([{ ...rows[0]!, version: "v1.0.0" }]),
+    [["mod", "edit", "-replace=a@v1.0.0=/d"]],
+  );
 
   const first = build("cache");
   const run = commands.filter(

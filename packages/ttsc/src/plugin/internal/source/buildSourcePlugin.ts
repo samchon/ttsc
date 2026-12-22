@@ -29,6 +29,7 @@ import { computeCacheKey } from "./computeCacheKey";
 import { createExternalSourceSnapshotLayout } from "./createExternalSourceSnapshotLayout";
 import { ensureExecutableGoToolchain } from "./ensureExecutableGoToolchain";
 import { goCommandFailure } from "./goCommandFailure";
+import { goReplacementCommands } from "./goReplacementCommands";
 import { goToolchainVariables } from "./goToolchainVariables";
 import { pluginModuleReplaceDirectories } from "./pluginModuleReplaceDirectories";
 import { pruneGoBuildCacheRoot } from "./pruneGoBuildCacheRoot";
@@ -733,6 +734,7 @@ function prepareSourceWorkspace(
     opts.goBinary,
     opts.env,
     opts.projectRoot,
+    opts.pluginName,
   );
   const goModReader = opts.goModReader;
   OwnedSynchronousProcess.checkpoint();
@@ -1348,28 +1350,21 @@ function anchorReplaceDirectories(
   goBinary: string,
   env: NodeJS.ProcessEnv,
   projectRoot: string,
+  pluginName: string,
 ): void {
-  for (const replacement of replacements) {
+  for (const command of goReplacementCommands(replacements)) {
     OwnedSynchronousProcess.checkpoint();
-    const old =
-      replacement.version === undefined
-        ? replacement.modulePath
-        : `${replacement.modulePath}@${replacement.version}`;
-    const result = spawnGoTool(
-      goBinary,
-      ["mod", "edit", `-replace=${old}=${replacement.directory}`],
-      {
-        cwd: scratchDir,
-        projectRoot,
-        encoding: "utf8",
-        env: GoSourceInputs.goBuildEnv(goBinary, undefined, env),
-        windowsHide: true,
-      },
-    );
+    const result = spawnGoTool(goBinary, command, {
+      cwd: scratchDir,
+      projectRoot,
+      encoding: "utf8",
+      env: GoSourceInputs.goBuildEnv(goBinary, undefined, env),
+      windowsHide: true,
+    });
     OwnedSynchronousProcess.checkpoint();
     if (result.error !== undefined || result.status !== 0)
       throw new Error(
-        `ttsc: anchoring the replacement of ${old} failed: ${
+        `ttsc: anchoring the replacements of plugin "${pluginName}" failed: ${
           result.error?.message ?? goCommandFailure(result)
         }`,
       );

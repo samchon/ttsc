@@ -164,17 +164,20 @@ export class AuthoredGoTool {
     }
     if (name === "mod" && rest[0] === "edit" && rest[1] === "-json")
       return AuthoredGoTool.manifest(fs.readFileSync(rest[2]!));
-    const replaced = /^-replace=(.+?)=(.+)$/.exec(rest[1] ?? "");
-    if (name === "mod" && rest[0] === "edit" && replaced !== null) {
+    if (
+      name === "mod" &&
+      rest[0] === "edit" &&
+      rest.length > 1 &&
+      rest.slice(1).every((flag) => flag.startsWith("-replace="))
+    ) {
       const file = path.join(query.cwd, "go.mod");
-      const lines = fs
-        .readFileSync(file, "utf8")
-        .split("\n")
-        .filter((line) => !line.startsWith(`replace ${replaced[1]} `));
-      fs.writeFileSync(
-        file,
-        `${lines.join("\n")}\nreplace ${replaced[1]} => ${replaced[2]}\n`,
-      );
+      let lines = fs.readFileSync(file, "utf8").split("\n");
+      for (const flag of rest.slice(1)) {
+        const [, old, next] = /^-replace=(.+?)=(.+)$/.exec(flag)!;
+        lines = lines.filter((line) => !line.startsWith(`replace ${old} `));
+        lines.push(`replace ${old} => ${next}`, "");
+      }
+      fs.writeFileSync(file, lines.join("\n"));
       return {};
     }
     if (name === "work" && rest[0] === "use") return {};
