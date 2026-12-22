@@ -4,6 +4,7 @@ import (
   "errors"
   "os"
   "path/filepath"
+  "slices"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -59,7 +60,18 @@ func (checkServeProgramPluginProbe) ApplyProgram(program *driver.Program, _ driv
   return nil
 }
 
-func (checkServeCheckingProbe) CheckDiagnostics(_ *driver.Program, ctx driver.PluginContext) []driver.Diagnostic {
+// checkServeReported notes what each linked check was told about the changes
+// since the one before it.
+var checkServeReported []checkServeReport
+
+type checkServeReport struct {
+  changed  []string
+  complete bool
+}
+
+func (checkServeCheckingProbe) CheckDiagnostics(program *driver.Program, ctx driver.PluginContext) []driver.Diagnostic {
+  changed, complete := program.ReportedChanges()
+  checkServeReported = append(checkServeReported, checkServeReport{slices.Clone(changed), complete})
   input := filepath.Join(ctx.Cwd, "pnpm-workspace.yaml")
   if _, err := os.Stat(input); os.IsNotExist(err) {
     ctx.ReportWorkspaceChecks("", nil, map[string]string{input: "missing"})

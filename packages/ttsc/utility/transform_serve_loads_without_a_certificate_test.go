@@ -20,7 +20,8 @@ import (
 // changed, and one that leaves out an entry the client lacks loses it.
 //
 //  1. Ask for the kept Program with a valid certificate and with one defect in
-//     each part of it. Only the valid one may move the Program.
+//     each part of it. Only the valid one may move the Program. Name the first
+//     answer to another host, which must answer in full.
 //  2. Edit a source so that only its source map changes, and require the entry
 //     in the difference.
 //  3. Release the project and require its next certified request to load.
@@ -93,6 +94,17 @@ func TestTransformServeLoadsWithoutACertificate(t *testing.T) {
   }
   if state.advance(nil, certificate, opts) != nil {
     t.Error("a project without a kept Program was moved")
+  }
+
+  // The first answer of a host started later has another name, so the answer of
+  // an earlier process is no base for a difference.
+  later := &transformServeState{}
+  defer later.close()
+  own, _ := askTransformServe(t, later, transformServeRequest{Nonce: "own", Args: args})
+  foreign, stderr := askTransformServe(t, later, transformServeRequest{Nonce: "foreign", Args: args, Generation: first.Generation, Complete: true})
+  if own.Generation == "" || own.Generation == first.Generation || foreign.Status != 0 ||
+    foreign.Telemetry.ProgramLoads != 1 || envelope(foreign).Delta != nil {
+    t.Errorf("another host named its first answer %q beside %q and answered %+v %s", own.Generation, first.Generation, foreign, stderr)
   }
 
   // 2. The map alone.
