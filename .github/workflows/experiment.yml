@@ -15,9 +15,26 @@ defaults:
     shell: bash
 
 jobs:
-  run:
-    name: run (${{ matrix.runner }})
+  # A line "# item: <name>" of the command asks for a job of its own, which reads
+  # the name from EXPERIMENT_ITEM. A command without one is a single job.
+  plan:
     if: ${{ github.event.inputs.experiment == 'run' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      items: ${{ steps.items.outputs.items }}
+    steps:
+      - id: items
+        run: |
+          node -e '
+            const { command = "" } = require(process.env.GITHUB_EVENT_PATH).inputs;
+            const items = [...command.matchAll(/^# item: (\S+)$/gm)].map((match) => match[1]);
+            console.log("items=" + JSON.stringify(items.length === 0 ? [""] : items));
+          ' >> "$GITHUB_OUTPUT"
+
+  run:
+    name: run (${{ matrix.runner }}${{ matrix.item && format(', {0}', matrix.item) }})
+    needs: plan
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -26,6 +43,7 @@ jobs:
       # request finds the others free.
       max-parallel: 1
       matrix:
+        item: ${{ fromJSON(needs.plan.outputs.items) }}
         runner: ${{ fromJSON('{"linux":["ubuntu-latest"],"windows":["windows-2025"],"macos":["macos-15"],"arm":["ubuntu-24.04-arm"],"all":["ubuntu-latest","windows-2025","macos-15"]}')[github.event.inputs.os] }}
     steps:
       - uses: actions/checkout@v7
@@ -65,6 +83,8 @@ jobs:
           pnpm --filter "@ttsc/$(node -p 'process.platform + "-" + process.arch')" run build
           pnpm --filter @ttsc/graph run build
       - name: Run the command
+        env:
+          EXPERIMENT_ITEM: ${{ matrix.item }}
         run: |
           node -e 'process.stdout.write(require(process.env.GITHUB_EVENT_PATH).inputs.command + "\n")' > "$RUNNER_TEMP/command.sh"
           cat "$RUNNER_TEMP/command.sh"
