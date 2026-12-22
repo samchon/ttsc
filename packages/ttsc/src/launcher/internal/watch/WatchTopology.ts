@@ -5,8 +5,6 @@ import path from "node:path";
 import { ReloadDirectoryEntries } from "../../../compiler/internal/build/ReloadDirectoryEntries";
 import { compilerIncludeDirectories } from "../../../compiler/internal/input/compilerIncludeDirectories";
 import { CompilerProjectSelection } from "../../../compiler/internal/project/CompilerProjectSelection";
-import { readJsoncFile } from "../../../compiler/internal/project/readJsoncFile";
-import { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { normalizeCompilerEnumValue } from "../../../flags/normalizeCompilerEnumValue";
 import { readCompilerOptionValues } from "../../../flags/readCompilerOptionValues";
@@ -67,6 +65,7 @@ import {
   type CreatedDirectory,
   readCreatedDirectory,
 } from "./readCreatedDirectory";
+import { readReferencedProjects } from "./readReferencedProjects";
 import { registeredDirectoriesMayHoldInputs } from "./registeredDirectoriesMayHoldInputs";
 import { reloadDirectoryEntryCounts } from "./reloadDirectoryEntryCounts";
 import { reloadInputsForFailedTopologyRefresh } from "./reloadInputsForFailedTopologyRefresh";
@@ -5997,35 +5996,6 @@ function unspokenImports(
   };
 }
 
-function readReferencedProjects(
-  root: ITtscParsedProjectConfig,
-  identities: ProjectInputPathIdentityContext,
-): ITtscParsedProjectConfig[] {
-  const projects: ITtscParsedProjectConfig[] = [];
-  const queue = [root];
-  const seen = new Set<string>();
-  // Projects of a workspace refer to the same few others.
-  const read = new Set<string>();
-  for (let cursor = 0; cursor < queue.length; cursor++) {
-    const project = queue[cursor]!;
-    const key = WatchPaths.pathKey(project.path, identities);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    projects.push(project);
-    for (const reference of readProjectReferences(project)) {
-      if (read.has(reference)) continue;
-      read.add(reference);
-      queue.push(
-        readProjectConfig({
-          cwd: path.dirname(project.path),
-          tsconfig: reference,
-        }),
-      );
-    }
-  }
-  return projects;
-}
-
 /**
  * The suffixes the projects' content mappers admit, over every config in their
  * chains: an overridden declaration only costs a listing more. They come from
@@ -6050,30 +6020,6 @@ function contentMapperSuffixes(
             suffixes.add(suffix.toLowerCase());
   }
   return [...suffixes].sort();
-}
-
-function readProjectReferences(project: ITtscParsedProjectConfig): string[] {
-  const tsconfig = project.path;
-  const parsed = project.configFiles?.get(tsconfig) ?? readJsoncFile(tsconfig);
-  if (
-    isRecord(parsed) === false ||
-    Array.isArray(parsed.references) === false
-  ) {
-    return [];
-  }
-  const base = path.dirname(tsconfig);
-  const references: string[] = [];
-  for (const reference of parsed.references) {
-    if (
-      isRecord(reference) === false ||
-      typeof reference.path !== "string" ||
-      reference.path.length === 0
-    ) {
-      continue;
-    }
-    references.push(path.resolve(base, reference.path));
-  }
-  return references;
 }
 
 function resolveCompilerOutputs(

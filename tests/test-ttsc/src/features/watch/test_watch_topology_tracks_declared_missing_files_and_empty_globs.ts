@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ProjectInputWatchRules } from "../../../../../packages/ttsc/src/launcher/internal/watch/ProjectInputWatchRules";
 import { type WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { literalGlobRoot } from "../../../../../packages/ttsc/src/launcher/internal/watch/literalGlobRoot";
 import { projectInputActiveWatchDirectories } from "../../../../../packages/ttsc/src/launcher/internal/watch/projectInputActiveWatchDirectories";
 import { projectInputEventShouldNotify } from "../../../../../packages/ttsc/src/launcher/internal/watch/projectInputEventShouldNotify";
-import { projectInputWatchDirectories } from "../../../../../packages/ttsc/src/launcher/internal/watch/projectInputWatchDirectories";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import {
   deliverWatchEvent,
@@ -122,18 +122,19 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
         files: [stagedAncestorFile, stagedDescendantFile],
         globs: [],
       });
-      const stagedAncestorRoots = projectInputWatchDirectories(
-        path.dirname(stagedAncestorFile),
-        root,
-      );
-      const stagedDescendantRoots = projectInputWatchDirectories(
-        path.dirname(stagedDescendantFile),
-        root,
-      );
+      const watchRoot = (location: string): string => {
+        const found = ProjectInputWatchRules.projectInputRecursiveWatchRoot(
+          path.dirname(location),
+          root,
+        );
+        assert.ok(found, `${location} has a watch root`);
+        return found;
+      };
+      const stagedDescendantRoot = watchRoot(stagedDescendantFile);
       assert.deepEqual(
         projectInputActiveWatchDirectories([
-          ...stagedAncestorRoots,
-          ...stagedDescendantRoots,
+          watchRoot(stagedAncestorFile),
+          stagedDescendantRoot,
         ]),
         [stagedRoot],
         "a recursive ancestor must cover its retained descendant root",
@@ -163,7 +164,7 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
         "the live watcher map must promote the retained child",
       );
       assert.deepEqual(
-        projectInputActiveWatchDirectories(stagedDescendantRoots),
+        projectInputActiveWatchDirectories([stagedDescendantRoot]),
         [path.join(stagedRoot, "a")],
         "the retained descendant root must become active on its own",
       );
@@ -198,17 +199,14 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
           path.join(root, "dist", "**", "*.json"),
         ],
       });
-      assert.deepEqual(
-        projectInputWatchDirectories(
-          path.dirname(path.join(root, "docs", "nested", "missing.md")),
-          root,
-        ),
-        [root],
+      assert.equal(
+        watchRoot(path.join(root, "docs", "nested", "missing.md")),
+        root,
         "an internal declaration must use one stable project-root handle",
       );
-      assert.deepEqual(
-        projectInputWatchDirectories(path.dirname(externalFile), root),
-        [externalRoot],
+      assert.equal(
+        watchRoot(externalFile),
+        externalRoot,
         "a missing external tree must use one nearest-ancestor handle",
       );
 
