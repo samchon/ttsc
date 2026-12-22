@@ -91,6 +91,10 @@ type ResidentDiagnostics struct {
   // previous one and before any file is checked. Nothing the state owns reaches
   // the previous Program from then on.
   BeforeQuery func()
+  // Report, when set, returns the semantic findings the host reports out of
+  // those the compiler found, before upstream decides from their number whether
+  // to ask for declaration diagnostics. What is stored stays complete.
+  Report func([]*innerast.Diagnostic) []*innerast.Diagnostic
 
   wrapper *incremental.Program
   // globals maps each file that affects the global scope, before or after a
@@ -229,7 +233,7 @@ func (s *ResidentDiagnostics) LoadBuildInfo(parsed *innertsoptions.ParsedCommand
 // restore replaces the state with old, a wrapper read from build information.
 // A nil old leaves the state without a previous generation.
 func (s *ResidentDiagnostics) restore(old *incremental.Program) {
-  *s = ResidentDiagnostics{BeforeQuery: s.BeforeQuery, wrapper: old, fromBuildInfo: old != nil}
+  *s = ResidentDiagnostics{BeforeQuery: s.BeforeQuery, Report: s.Report, wrapper: old, fromBuildInfo: old != nil}
 }
 
 // WriteBuildInfo serializes the current incremental wrapper's state using
@@ -378,11 +382,11 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
   return s.moved, true
 }
 
-// Diagnostics returns program's raw whole-Program report, equal to a cold
-// load's, and makes program the generation the next call reuses. Every
-// SourceFile the report names is program's own. The previous generation is
-// released before the query, so its checkers are collectable while program is
-// checked.
+// Diagnostics returns program's whole-Program report, equal to a cold load's,
+// and makes program the generation the next call reuses. The report is raw
+// unless Report is set. Every SourceFile it names is program's own. The previous
+// generation is released before the query, so its checkers are collectable while
+// program is checked.
 //
 // A query that stops before the semantic stage keeps program's wrapper, whose
 // pending changes the next generation compares.
@@ -397,7 +401,13 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous wrapper becomes unreachable from the state before checking starts; the returned slice belongs to the caller.
 func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program) []*innerast.Diagnostic {
   s.begin(ctx, program)
-  return GetDiagnosticsOfAnyProgram(ctx, s.wrapper, nil, false, s.wrapper.GetBindDiagnostics, s.semantic)
+  return GetDiagnosticsOfAnyProgram(ctx, s.wrapper, nil, false, s.wrapper.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
+    found := s.semantic(ctx, file)
+    if s.Report != nil {
+      found = s.Report(found)
+    }
+    return found
+  })
 }
 
 // begin makes program the current generation and releases the previous one, so

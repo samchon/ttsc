@@ -16,6 +16,7 @@ package compiler
 import (
   "context"
   "reflect"
+  "slices"
   "time"
   _ "unsafe"
 
@@ -68,9 +69,9 @@ import (
 // @evidence contracts/performance.md#reuse-equivalent-work The supplied checked Program is reused, while no previous incremental wrapper is admitted. Skipping effectful emission requires identity and invalidation covering all plugin/runtime/configuration/contributor dependencies and effects; quiet source text alone cannot authorize it.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The invocation acquires an incremental snapshot with file/reference/pending/diagnostic state plus temporary emission and build-info serialization storage. It retains the supplied Program while upstream work runs; returned results and WriteFile callback data may retain output or semantic references afterward. This adapter keeps no historical snapshot registry or independent running-task owner, and caller/host/upstream own result, callback and Program lifetimes on success, error or cancellation.
 //
-// withheld, when not nil, names findings that must not close the noEmitOnError
-// gate, as for EmitFromBuildInfo.
-func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitOptions, withheld func([]*innerast.Diagnostic) bool) *EmitResult {
+// report, when not nil, selects the findings that close the noEmitOnError gate,
+// as for EmitFromBuildInfo.
+func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) *EmitResult {
   incrementalProgram := incremental.NewProgram(
     program,
     nil,
@@ -78,25 +79,40 @@ func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitO
     time.Now,
     false,
   )
-  return emitPastWithheld(ctx, incrementalProgram, options, withheld)
+  return emitPastWithheld(ctx, incrementalProgram, options, report)
 }
 
 // emitPastWithheld emits as inc.Emit does, but when noEmitOnError would stop it
-// only for findings that withheld accepts, it emits with the option off.
+// only for semantic findings that report leaves out, it emits with the option
+// off. Such a finding also keeps the compiler's own gate from asking for
+// declaration diagnostics, so those are added to the result of a stopped emit.
 //
 // The option belongs to the emit state a build info records. It is off only
 // after inc compared its options with the recorded ones, and the build info
 // written meanwhile states it as on. Otherwise every second build would find
 // the option changed and emit every file again.
-func emitPastWithheld(ctx context.Context, inc *incremental.Program, options EmitOptions, withheld func([]*innerast.Diagnostic) bool) *EmitResult {
+func emitPastWithheld(ctx context.Context, inc *incremental.Program, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) *EmitResult {
   settings := inc.Options()
-  if withheld == nil || settings.NoEmit.IsTrue() || !settings.NoEmitOnError.IsTrue() {
+  if report == nil || settings.NoEmit.IsTrue() || !settings.NoEmitOnError.IsTrue() {
     return inc.Emit(ctx, options)
   }
   // inc keeps the findings, so its own gate does not compute them again.
-  gate := innercompiler.HandleNoEmitOptions(ctx, inc, options.TargetSourceFiles, nil)
-  if gate == nil || ctx.Err() != nil || !withheld(gate.Diagnostics) {
+  withheld := false
+  gate := GetDiagnosticsOfAnyProgram(ctx, inc, options.TargetSourceFiles, true, inc.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
+    found := inc.GetSemanticDiagnostics(ctx, file)
+    kept := report(found)
+    withheld = withheld || len(kept) != len(found)
+    return kept
+  })
+  if !withheld || ctx.Err() != nil {
     return inc.Emit(ctx, options)
+  }
+  if len(gate) != 0 {
+    result := inc.Emit(ctx, options)
+    if result != nil {
+      result.Diagnostics = SortAndDeduplicateDiagnostics(append(slices.Clone(result.Diagnostics), gate...))
+    }
+    return result
   }
   write := options.WriteFile
   if write == nil {
@@ -132,9 +148,9 @@ func emitPastWithheld(ctx context.Context, inc *incremental.Program, options Emi
 // whole-program diagnostics and the exact number of files whose semantic
 // diagnostics were computed in this call (0 when NoCheck is enabled).
 //
-// withheld, when not nil, reports whether findings are all ones the caller
-// keeps from its reports. Such findings do not close the noEmitOnError gate; the
-// returned diagnostics still hold them.
+// report, when not nil, returns the semantic findings the caller reports out of
+// those it is given. The others do not close the noEmitOnError gate and hide no
+// declaration diagnostic. The returned diagnostics may still hold them.
 //
 // @evidence contracts/common.md#principled-implementation Delegates build-info decoding, affected-file calculation, diagnostic collection and incremental emit directly to upstream incremental.ReadBuildInfoProgram and incremental.NewProgram.
 // @evidence contracts/common.md#clear-and-simple-design One entry point coordinates the upstream incremental diagnostic and emit stages for in-process hosts without duplicating affected-file analysis.
@@ -144,7 +160,7 @@ func emitPastWithheld(ctx context.Context, inc *incremental.Program, options Emi
 // @evidence contracts/performance.md#efficient-algorithms Hashes loaded sources and checks/emits only upstream's affected files when buildInfoBytes matches; falls back to linear whole-program work on a miss.
 // @evidence contracts/performance.md#reuse-equivalent-work Reuses upstream's per-file semantic diagnostics and emit state across processes under upstream's version, reference, signature and option proof.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The incremental wrapper and snapshot live only for this call; emitted files transfer through options.WriteFile and returned results belong to the caller.
-func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsoptions.ParsedCommandLine, buildInfoBytes []byte, options EmitOptions, withheld func([]*innerast.Diagnostic) bool) (*EmitResult, []*innerast.Diagnostic, int) {
+func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsoptions.ParsedCommandLine, buildInfoBytes []byte, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) (*EmitResult, []*innerast.Diagnostic, int) {
   var oldProgram *incremental.Program
   if parsed != nil && len(buildInfoBytes) > 0 && parsed.CompilerOptions() != nil && parsed.CompilerOptions().TsBuildInfoFile != "" {
     oldProgram = readBuildInfoProgramFromBytes(parsed, program.Host(), parsed.CompilerOptions().TsBuildInfoFile, buildInfoBytes)
@@ -170,9 +186,13 @@ func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsopt
         }
       }
     }
-    return inc.GetSemanticDiagnostics(ctx, file)
+    found := inc.GetSemanticDiagnostics(ctx, file)
+    if report != nil {
+      found = report(found)
+    }
+    return found
   })
-  emitResult := emitPastWithheld(ctx, inc, options, withheld)
+  emitResult := emitPastWithheld(ctx, inc, options, report)
   if emitResult != nil && len(emitResult.Diagnostics) > 0 {
     diagnostics = append(diagnostics, emitResult.Diagnostics...)
   }

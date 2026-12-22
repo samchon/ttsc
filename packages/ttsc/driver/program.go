@@ -1815,6 +1815,7 @@ func (p *Program) Diagnostics() []Diagnostic {
     // An updated generation re-checks only what upstream marks affected and
     // the files whose stored diagnostics name a replaced file. Text versions
     // are what upstream compares, so ASTs a linked plugin mutated never reuse.
+    p.incremental.Report = filterDiagnostics
     raw = p.incremental.Diagnostics(ctx, p.TSProgram)
     p.checkedFiles = p.incremental.Checked()
   } else {
@@ -1824,7 +1825,7 @@ func (p *Program) Diagnostics() []Diagnostic {
       nil,
       false,
       p.TSProgram.GetBindDiagnostics,
-      p.TSProgram.GetSemanticDiagnostics,
+      reportedSemantics(p.TSProgram),
     )
   }
   if p.wholeDiagnosticsOf != p.TSProgram {

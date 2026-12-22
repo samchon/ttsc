@@ -256,7 +256,7 @@ func (p *Program) EmitIncremental(buildInfoBytes []byte, writeFile shimcompiler.
     p.ParsedConfig,
     buildInfoBytes,
     shimcompiler.EmitOptions{WriteFile: wf},
-    onlyWithheld,
+    filterDiagnostics,
   )
   return result, p.convertProgramDiagnostics(rawDiags), checked, nil
 }
@@ -347,17 +347,21 @@ func (p *Program) emit(rs *RewriteSet, target *ast.SourceFile, writeFile shimcom
 // only add a snapshot computation nothing reads.
 //
 // The compiler's own noEmitOnError gate knows nothing of the findings this
-// driver withholds. When only those closed it, both lanes emit with the option
-// off (samchon/ttsc#2462).
+// driver withholds. When only those closed it, both lanes ask for the
+// declaration errors the withheld findings hid, and emit with the option off
+// when there are none (samchon/ttsc#2462).
 func (p *Program) emitProgram(emit shimcompiler.EmitOptions) *shimcompiler.EmitResult {
   ctx := context.Background()
   if shimcompiler.EmitsWholeProgram(emit) && p.emitsBuildInfo() {
-    return shimcompiler.EmitFreshWithBuildInfo(ctx, p.TSProgram, emit, onlyWithheld)
+    return shimcompiler.EmitFreshWithBuildInfo(ctx, p.TSProgram, emit, filterDiagnostics)
   }
   result := p.TSProgram.Emit(ctx, emit)
   options := p.TSProgram.Options()
   if !result.EmitSkipped || options.NoEmit.IsTrue() || !options.NoEmitOnError.IsTrue() || !onlyWithheld(result.Diagnostics) {
     return result
+  }
+  if closed := closedGate(ctx, p.TSProgram, emit.TargetSourceFiles); closed != nil {
+    return closed
   }
   options.NoEmitOnError = shimcore.TSFalse
   defer func() { options.NoEmitOnError = shimcore.TSTrue }()
