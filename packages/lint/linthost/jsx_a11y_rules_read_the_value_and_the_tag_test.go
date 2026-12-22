@@ -39,7 +39,10 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
       `<label>Name <input /></label>`,
       `<label>Name <div><select /></div></label>`,
       `<label>Name <><textarea /></></label>`,
+      `<label>Name <button /></label>`,
       `<label>Name <meter /></label>`,
+      `<label>Name <output /></label>`,
+      `<label>Name <progress /></label>`,
       `<label>Name <Field /></label>`,
       `<label>Name <Form.Field /></label>`,
       `<label>Name {field}</label>`,
@@ -49,6 +52,7 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
       {`<label>Name <input type="hidden" /></label>`, "associated with a control", ""},
       {`<label>{"Name"}</label>`, "associated with a control", ""},
       {`<label>{1}{null}</label>`, "associated with a control", ""},
+      {`<label htmlFor={undefined}>Name</label>`, "associated with a control", ""},
     },
   }
   rules := map[string]expectation{
@@ -136,6 +140,8 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         {`<a><b></b><></></a>`, "accessible content", ""},
         {`<a><img alt="" /></a>`, "accessible content", ""},
         {`<a><b aria-hidden="true">Home</b></a>`, "accessible content", ""},
+        {`<a><b hidden>Home</b></a>`, "accessible content", ""},
+        {`<a children={null} />`, "accessible content", ""},
       },
     },
     "jsx-a11y/anchor-is-valid": {
@@ -161,13 +167,16 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         `<div aria-activedescendant="item-1" tabIndex={0} />`,
         `<div aria-activedescendant="item-1" tabIndex={order} />`,
         `<div aria-activedescendant="item-1" {...props} />`,
+        `<div aria-activedescendant={undefined} />`,
         `<input aria-activedescendant="item-1" />`,
+        `<input aria-activedescendant="item-1" disabled={busy} />`,
         `<a href="/list" aria-activedescendant="item-1">List</a>`,
         `<List aria-activedescendant="item-1" />`,
         `<Layout.List aria-activedescendant="item-1" />`,
       },
       reported: []report{
         {`<div aria-activedescendant="item-1" />`, "must define tabIndex", ""},
+        {`<div aria-activedescendant="item-1" tabIndex={undefined} />`, "must define tabIndex", ""},
         {`<a aria-activedescendant="item-1">List</a>`, "must define tabIndex", ""},
       },
     },
@@ -185,6 +194,7 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         `<div aria-hidden="" />`,
         `<div aria-checked="mixed" aria-pressed="mixed" />`,
         `<div aria-valuenow="0.5" aria-valuemin="-1" aria-valuemax={1.5} />`,
+        `<div aria-valuenow={-0.5} aria-colcount={-1} aria-level={+2} aria-setsize={-count} aria-posinset={!1} />`,
         `<div aria-level={2} aria-label="yes" />`,
       },
       reported: []report{
@@ -195,6 +205,7 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         {`<div aria-valuenow="NaN" />`, "aria-valuenow must be numeric", `aria-valuenow`},
         {`<div aria-valuemax="Infinity" />`, "aria-valuemax must be numeric", `aria-valuemax`},
         {`<div aria-level="1.5" />`, "aria-level must be numeric", `aria-level`},
+        {`<div aria-level={-1.5} />`, "aria-level must be numeric", `aria-level`},
         {`<div aria-level />`, "aria-level must be numeric", `aria-level`},
       },
     },
@@ -218,6 +229,7 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
       accepted: []string{
         `<div aria-label="description" />`,
         `<meta charSet="utf-8" {...props} />`,
+        `<meta role={undefined} aria-label={null} />`,
         `<title>Home</title>`,
         `<Meta role="none" />`,
       },
@@ -265,8 +277,14 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         `<div onClick={run} onKeyDown={run} />`,
         `<div onClick={run} onKeyUp={run} />`,
         `<div onClick={run} onKeyPress={run} />`,
+        `<div onclick={run} onkeydown={run} />`,
+        `<div onclick={run} onkeyup={run} />`,
+        `<div onclick={run} onkeypress={run} />`,
+        `<div onClick={undefined} />`,
         `<div onClick={run} {...props} />`,
         `<div onClick={run} hidden />`,
+        `<div onClick={run} hidden={closed} />`,
+        `<div onClick={run} role="banana button" />`,
         `<div onClick={run} aria-hidden="true" />`,
         `<div onClick={run} role="button" />`,
         `<div onClick={run} role="menu" />`,
@@ -281,6 +299,11 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
       },
       reported: []report{
         {`<div onClick={() => {}} />`, "handle keyboard events", ""},
+        {`<div onclick={run} />`, "handle keyboard events", ""},
+        {`<div onClick={run} onKeyDown={null} />`, "handle keyboard events", ""},
+        {`<div onClick={run} role={undefined} />`, "handle keyboard events", ""},
+        {`<div onClick={run} hidden={false} />`, "handle keyboard events", ""},
+        {`<div onClick={run} hidden={undefined} />`, "handle keyboard events", ""},
         {`<div onClick={run} aria-hidden="false" />`, "handle keyboard events", ""},
         {`<a onClick={run} />`, "handle keyboard events", ""},
         {`<li role="listitem" onClick={run} />`, "handle keyboard events", ""},
@@ -301,7 +324,10 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         `<input type="button" value="Save" />`,
         `<input type="hidden" />`,
         `<select title="Size" />`,
+        `<label><select><option>A</option></select></label>`,
+        `<textarea aria-label="Note">text</textarea>`,
         `<a />`,
+        `<a href={undefined} />`,
         `<Button />`,
       },
       reported: []report{
@@ -312,6 +338,8 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         {`<input type="button" />`, "accessible label", ""},
         {`<input type="image" />`, "accessible label", ""},
         {`<div><textarea /></div>`, "accessible label", `<textarea`},
+        {`<select><option>A</option></select>`, "accessible label", ""},
+        {`<textarea>text</textarea>`, "accessible label", ""},
         {`<div role="checkbox" />`, "accessible label", ""},
         {`<a href="/home" />`, "accessible label", ""},
       },
@@ -403,6 +431,8 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
       reported: []report{
         {`<div role="button" />`, "must be focusable", ""},
         {`<a role="button" />`, "must be focusable", ""},
+        {`<div role="banana button" />`, "must be focusable", ""},
+        {`<div role="button" tabIndex={undefined} />`, "must be focusable", ""},
         {`<input type="hidden" role="button" />`, "must be focusable", ""},
       },
     },
@@ -448,6 +478,7 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         {`<video src="/movie.mp4" />`, "caption tracks", ""},
         {`<audio />`, "caption tracks", ""},
         {`<video muted={false} />`, "caption tracks", ""},
+        {`<video muted={undefined} />`, "caption tracks", ""},
         {`<video>text{null}<source /></video>`, "caption tracks", ""},
         {`<video><track kind="chapters" /></video>`, "caption tracks", ""},
       },
@@ -456,6 +487,9 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
       accepted: []string{
         `<div onMouseOver={run} onFocus={run} />`,
         `<div onMouseOut={run} onBlur={run} />`,
+        `<div onmouseover={run} onfocus={run} />`,
+        `<div onmouseout={run} onblur={run} />`,
+        `<div onMouseOver={undefined} />`,
         `<div onMouseOver={run} {...props} />`,
         `<Row onMouseOver={run} />`,
         `<Layout.Row onMouseOut={run} />`,
@@ -463,11 +497,17 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
       reported: []report{
         {`<div onMouseOver={() => {}} />`, "onMouseOver must be paired with onFocus", ""},
         {`<div onMouseOut={run} onFocus={run} />`, "onMouseOut must be paired with onBlur", ""},
+        {`<div onmouseover={run} />`, "onMouseOver must be paired with onFocus", ""},
+        {`<div onmouseout={run} />`, "onMouseOut must be paired with onBlur", ""},
+        {`<div onMouseOver={run} onFocus={undefined} />`, "onMouseOver must be paired with onFocus", ""},
       },
     },
     "jsx-a11y/no-access-key": {
-      accepted: []string{`<button>Save</button>`},
-      reported: []report{{`<button accessKey="s">Save</button>`, "Do not use accessKey", `accessKey`}},
+      accepted: []string{`<button>Save</button>`, `<button accessKey={undefined}>Save</button>`, `<button accessKey={null}>Save</button>`},
+      reported: []report{
+        {`<button accessKey="s">Save</button>`, "Do not use accessKey", `accessKey`},
+        {`<button accessKey={key}>Save</button>`, "Do not use accessKey", `accessKey`},
+      },
     },
     "jsx-a11y/no-aria-hidden-on-focusable": {
       accepted: []string{
@@ -475,6 +515,11 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         `<button aria-hidden={hidden}>Save</button>`,
         `<button aria-hidden="true" disabled>Save</button>`,
         `<button aria-hidden="true" tabIndex="-1">Save</button>`,
+        `<button aria-hidden="true" tabIndex={-1}>Save</button>`,
+        `<button aria-hidden="true" tabIndex={order}>Save</button>`,
+        `<button aria-hidden="true" disabled={busy}>Save</button>`,
+        `<button aria-hidden="true" {...props}>Save</button>`,
+        `<a href={undefined} aria-hidden="true">Save</a>`,
         `<a aria-hidden="true">Save</a>`,
         `<div aria-hidden="true" />`,
       },
@@ -482,12 +527,18 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         {`<button aria-hidden="true">Save</button>`, "must not be aria-hidden", ""},
         {`<a href="/home" aria-hidden>Home</a>`, "must not be aria-hidden", ""},
         {`<div aria-hidden={true} tabIndex={0} />`, "must not be aria-hidden", ""},
+        {`<div aria-hidden tabindex="0" />`, "must not be aria-hidden", ""},
+        {`<div {...props} aria-hidden="true" tabIndex={0} />`, "must not be aria-hidden", ""},
+        {`<button aria-hidden="true" disabled={false} tabIndex={undefined}>Save</button>`, "must not be aria-hidden", ""},
       },
     },
     "jsx-a11y/no-autofocus": {
-      accepted: []string{`<input />`},
+      accepted: []string{`<input />`, `<input autoFocus={false} />`, `<input autoFocus={undefined} />`, `<input autoFocus={null} />`},
       reported: []report{
         {`<input autoFocus />`, "Do not use autoFocus", `autoFocus`},
+        {`<input autoFocus={true} />`, "Do not use autoFocus", `autoFocus`},
+        {`<input autoFocus={open} />`, "Do not use autoFocus", `autoFocus`},
+        {`<input autoFocus="false" />`, "Do not use autoFocus", `autoFocus`},
         {`<input autofocus />`, "Do not use autoFocus", `autofocus`},
       },
     },
@@ -550,6 +601,7 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         `<section tabIndex="-1" />`,
         `<section tabIndex={order} />`,
         `<div tabIndex={0} {...props} />`,
+        `<section tabIndex={-1} />`,
         `<div tabIndex={0} role="button" />`,
         `<div tabIndex={0} role="tabpanel" />`,
         `<div tabIndex={0} role={role} />`,
@@ -560,6 +612,7 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
       reported: []report{
         {`<section tabIndex={0} />`, "must not be focusable with tabIndex", ""},
         {`<a tabIndex={0} />`, "must not be focusable with tabIndex", ""},
+        {`<div tabindex="0" />`, "must not be focusable with tabIndex", ""},
         {`<div role="list" tabIndex="0" />`, "must not be focusable with tabIndex", ""},
         {`<input type="hidden" tabIndex={0} />`, "must not be focusable with tabIndex", ""},
       },
@@ -585,6 +638,7 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         `<div role={role} onClick={run} />`,
         `<div onClick={run} {...props} />`,
         `<div onClick={run} hidden />`,
+        `<div onClick={null} />`,
         `<div onFocus={run} />`,
         `<li onClick={run} />`,
         `<option onClick={run} />`,
@@ -594,6 +648,7 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
       reported: []report{
         {`<div onClick={() => {}} />`, "Static elements with interaction handlers", ""},
         {`<span onKeyUp={run} />`, "Static elements with interaction handlers", ""},
+        {`<span onClick={run} role={undefined} />`, "Static elements with interaction handlers", ""},
         {`<a onMouseDown={run} />`, "Static elements with interaction handlers", ""},
         {`<input type="hidden" onClick={run} />`, "Static elements with interaction handlers", ""},
       },
@@ -613,6 +668,8 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         `<input type="range" role="slider" />`,
         `<h1 role="heading" />`,
         `<option role="option" />`,
+        `<select role="combobox" />`,
+        `<input list="names" role="combobox" />`,
         `<span role="checkbox" {...props} />`,
         `<div role="checkbox" aria-checked="false" />`,
         `<div role="combobox" aria-controls="list" aria-expanded={open} />`,
@@ -620,6 +677,15 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
       },
       reported: []report{
         {`<div role="checkbox" />`, "Role checkbox requires aria-checked", ""},
+        {`<div role="banana checkbox" />`, "Role checkbox requires aria-checked", ""},
+        {`<div role="checkbox" aria-checked={undefined} />`, "Role checkbox requires aria-checked", ""},
+        {`<div role="menuitemcheckbox" />`, "Role menuitemcheckbox requires aria-checked", ""},
+        {`<div role="menuitemradio" />`, "Role menuitemradio requires aria-checked", ""},
+        {`<div role="radio" />`, "Role radio requires aria-checked", ""},
+        {`<div role="switch" />`, "Role switch requires aria-checked", ""},
+        {`<div role="slider" />`, "Role slider requires aria-valuenow", ""},
+        {`<div role="spinbutton" />`, "Role spinbutton requires aria-valuenow", ""},
+        {`<select multiple role="combobox" />`, "Role combobox requires aria-controls", ""},
         {`<div role="heading" />`, "Role heading requires aria-level", ""},
         {`<div role="option" />`, "Role option requires aria-selected", ""},
         {`<input role="combobox" />`, "Role combobox requires aria-controls", ""},
@@ -632,6 +698,7 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         `<div role="button" aria-pressed="true">Bold</div>`,
         `<button aria-pressed="true">Bold</button>`,
         `<div role="button" aria-pressed="true" />`,
+        `<div role="button" aria-checked={undefined} />`,
         `<div role="button" aria-label="Bold" aria-checkd="true" />`,
         `<div role="banana" aria-checked="true" />`,
         `<div role="dialog" aria-modal="true" />`,
@@ -655,6 +722,7 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
       accepted: []string{
         `<th scope="col">Value</th>`,
         `<td>Value</td>`,
+        `<td scope={undefined}>Value</td>`,
         `<Cell scope="col" />`,
         `<Table.Cell scope="col" />`,
       },
@@ -675,14 +743,25 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
   }
   rules["jsx-a11y/aria-unsupported-elements"] = unsupported
 
+  static := rules["jsx-a11y/no-static-element-interactions"]
+  for _, handler := range strings.Fields("onclick onmousedown onMouseUp onmouseup onKeyDown onkeydown onkeyup onKeyPress onkeypress") {
+    static.reported = append(static.reported, report{"<div " + handler + "={run} />", "Static elements with interaction handlers", ""})
+  }
+  rules["jsx-a11y/no-static-element-interactions"] = static
+
   redundant := rules["jsx-a11y/no-redundant-roles"]
+  // HTML gives these inputs no role.
+  for _, kind := range strings.Fields("color date datetime-local file month password time week") {
+    redundant.accepted = append(redundant.accepted, `<input type="`+kind+`" role="textbox" />`)
+  }
   for element, role := range map[string]string{
     "a href='/'": "link", "area href='/'": "link", "article": "article", "aside": "complementary",
     "button": "button", "datalist": "listbox", "details": "group", "dialog": "dialog", "h3": "heading",
     "hr": "separator", "img": "img", "input": "textbox", "input list='names'": "combobox",
     "input type='checkbox'": "checkbox", "input type='email'": "textbox", "input type='number'": "spinbutton",
     "input type='radio'": "radio", "input type='range'": "slider", "input type='search'": "searchbox",
-    "input type='submit'": "button", "li": "listitem", "main": "main", "meter": "meter", "nav": "navigation",
+    "input type='submit'": "button", "input type='image'": "button", "input type='reset'": "button",
+    "input type='button'": "button", "tfoot": "rowgroup", "thead": "rowgroup", "li": "listitem", "main": "main", "meter": "meter", "nav": "navigation",
     "ol": "list", "option": "option", "output": "status", "progress": "progressbar", "select": "combobox",
     "select multiple": "listbox", "select size='4'": "listbox", "table": "table", "tbody": "rowgroup",
     "td": "cell", "textarea": "textbox", "th": "columnheader", "th scope='row'": "rowheader", "tr": "row",

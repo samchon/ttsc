@@ -16,6 +16,9 @@ type jsxAttr struct {
   value   string
   known   bool
   boolean bool
+  // absent is true for `null`, `undefined` and an empty `{}`, which leave the
+  // element as if the attribute were not written.
+  absent bool
 }
 
 type jsxElementInfo struct {
@@ -113,9 +116,19 @@ func jsxAttrs(node *shimast.Node) (map[string]jsxAttr, bool) {
       value:   jsxAttrValue(attr.Initializer),
       known:   jsxAttrValueKnown(attr.Initializer),
       boolean: attr.Initializer == nil,
+      absent:  jsxAttrValueIsAbsent(attr.Initializer),
     }
   }
   return out, spread
+}
+
+// jsxAttrValueIsAbsent reports whether the value leaves the attribute unset.
+func jsxAttrValueIsAbsent(node *shimast.Node) bool {
+  if node == nil || node.Kind != shimast.KindJsxExpression {
+    return false
+  }
+  expression := unwrapReferenceExpression(node.AsJsxExpression().Expression)
+  return expression == nil || expression.Kind == shimast.KindNullKeyword || identifierText(expression) == "undefined"
 }
 
 func jsxAttrName(node *shimast.Node) string {
@@ -159,9 +172,32 @@ func jsxAttrValue(node *shimast.Node) string {
       }
       return "false"
     }
-    return numericLiteralText(expression)
+    text, _ := jsxNumberText(expression)
+    return text
   }
   return ""
+}
+
+// jsxNumberText reads a number literal with its sign.
+func jsxNumberText(expression *shimast.Node) (string, bool) {
+  if expression.Kind == shimast.KindNumericLiteral {
+    return numericLiteralText(expression), true
+  }
+  if expression.Kind != shimast.KindPrefixUnaryExpression {
+    return "", false
+  }
+  unary := expression.AsPrefixUnaryExpression()
+  operand := unwrapReferenceExpression(unary.Operand)
+  if operand == nil || operand.Kind != shimast.KindNumericLiteral {
+    return "", false
+  }
+  switch unary.Operator {
+  case shimast.KindMinusToken:
+    return "-" + numericLiteralText(operand), true
+  case shimast.KindPlusToken:
+    return numericLiteralText(operand), true
+  }
+  return "", false
 }
 
 func jsxAttrValueKnown(node *shimast.Node) bool {
@@ -177,9 +213,11 @@ func jsxAttrValueKnown(node *shimast.Node) bool {
       return true
     }
     switch expression.Kind {
-    case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral, shimast.KindTrueKeyword, shimast.KindFalseKeyword, shimast.KindNumericLiteral:
+    case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral, shimast.KindTrueKeyword, shimast.KindFalseKeyword:
       return true
     }
+    _, number := jsxNumberText(expression)
+    return number
   }
   return false
 }
@@ -189,7 +227,7 @@ func jsxAttrValueKnown(node *shimast.Node) bool {
 // an ARIA one.
 func jsxAttrRenders(attrs map[string]jsxAttr, name string) bool {
   attr, ok := attrs[name]
-  if !ok {
+  if !ok || attr.absent {
     return false
   }
   aria := strings.HasPrefix(name, "aria-")
@@ -200,17 +238,8 @@ func jsxAttrRenders(attrs map[string]jsxAttr, name string) bool {
   if initializer.Kind != shimast.KindJsxExpression {
     return true
   }
-  expression := unwrapReferenceExpression(initializer.AsJsxExpression().Expression)
-  if expression == nil {
-    return false
-  }
-  switch expression.Kind {
-  case shimast.KindNullKeyword:
-    return false
-  case shimast.KindTrueKeyword, shimast.KindFalseKeyword:
-    return aria
-  }
-  return identifierText(expression) != "undefined"
+  _, boolean := isLiteralBoolean(unwrapReferenceExpression(initializer.AsJsxExpression().Expression))
+  return aria || !boolean
 }
 
 // jsxAttrMayHoldText reports whether the attribute renders and is not known to
@@ -226,9 +255,10 @@ func jsxIsDOMElement(info jsxElementInfo) bool {
   return info.tag != "" && info.tag[0] >= 'a' && info.tag[0] <= 'z'
 }
 
+// jsxHasAttr reports whether one of the attributes is set to something.
 func jsxHasAttr(attrs map[string]jsxAttr, names ...string) bool {
   for _, name := range names {
-    if _, ok := attrs[name]; ok {
+    if attr, ok := attrs[name]; ok && !attr.absent {
       return true
     }
   }
@@ -277,12 +307,17 @@ func jsxNumericAttr(attrs map[string]jsxAttr, names ...string) (int, bool) {
 // jsxHasAccessibleLabel reports whether an element can have a name: from an
 // attribute, or from content.
 func jsxHasAccessibleLabel(info jsxElementInfo) bool {
+  return jsxHasLabelAttribute(info) ||
+    jsxHasAttr(info.attrs, "children", "dangerouslySetInnerHTML") || jsxChildrenHaveAccessibleContent(info.children)
+}
+
+func jsxHasLabelAttribute(info jsxElementInfo) bool {
   for _, name := range []string{"aria-label", "aria-labelledby", "alt", "title"} {
     if jsxAttrMayHoldText(info.attrs, name) {
       return true
     }
   }
-  return jsxHasAttr(info.attrs, "children", "dangerouslySetInnerHTML") || jsxChildrenHaveAccessibleContent(info.children)
+  return false
 }
 
 func jsxChildrenHaveAccessibleContent(children *shimast.NodeList) bool {
@@ -430,11 +465,11 @@ func jsxIsFormControl(info jsxElementInfo) bool {
 }
 
 func jsxIsHidden(info jsxElementInfo) bool {
-  if value, ok := jsxBoolAttr(info.attrs, "aria-hidden"); ok && value {
+  if value, _ := jsxBoolAttr(info.attrs, "aria-hidden"); value {
     return true
   }
-  _, hidden := info.attrs["hidden"]
-  return hidden
+  hidden, known := jsxBoolAttr(info.attrs, "hidden")
+  return hidden || !known && jsxHasAttr(info.attrs, "hidden")
 }
 
 // jsxIsKnownHidden reports whether an element is hidden for certain, so that
@@ -461,17 +496,23 @@ func jsxHasMouseOrKeyboardInteraction(attrs map[string]jsxAttr) bool {
   )
 }
 
+// jsxRole returns the role a browser gives the element: the first token that
+// names one. The second result is false when the file does not show the value.
 func jsxRole(attrs map[string]jsxAttr) (string, bool) {
   attr, ok := jsxKnownAttr(attrs, "role")
   if !ok {
     return "", false
   }
-  for _, token := range strings.Fields(strings.ToLower(attr.value)) {
-    if token != "" {
-      return token, true
+  return jsxFirstValidRole(attr.value), true
+}
+
+func jsxFirstValidRole(value string) string {
+  for _, token := range strings.Fields(strings.ToLower(value)) {
+    if jsxA11yRoles[token] || jsxModuleRoles[token] {
+      return token
     }
   }
-  return "", true
+  return ""
 }
 
 func jsxImplicitRole(info jsxElementInfo) string {
@@ -582,13 +623,20 @@ func jsxIsPresentational(info jsxElementInfo) bool {
   return role == "none" || role == "presentation"
 }
 
-func jsxIsFocusable(info jsxElementInfo) bool {
-  if disabled, ok := jsxBoolAttr(info.attrs, "disabled"); ok && disabled {
+// jsxIsKnownFocusable reports whether the element is in the tab order for
+// certain. A computed `disabled` or `tabIndex`, or a spread, can take it out.
+func jsxIsKnownFocusable(info jsxElementInfo) bool {
+  if disabled, known := jsxBoolAttr(info.attrs, "disabled"); disabled || !known && jsxHasAttr(info.attrs, "disabled") {
     return false
   }
   if value, ok := jsxNumericAttr(info.attrs, "tabIndex", "tabindex"); ok {
     return value >= 0
   }
+  return !info.spread && !jsxHasAttr(info.attrs, "tabIndex", "tabindex") && jsxTakesFocus(info)
+}
+
+// jsxTakesFocus reports whether the tag takes the focus without a tabIndex.
+func jsxTakesFocus(info jsxElementInfo) bool {
   switch info.tag {
   case "button", "input", "select", "textarea":
     return jsxIsFormControl(info)
@@ -766,19 +814,22 @@ func jsxRoleSupportsProp(role, prop string) bool {
   return jsxGlobalAriaProps[prop] || slices.Contains(strings.Fields(jsxRoleSupportedProps[role]), strings.TrimPrefix(prop, "aria-"))
 }
 
-// jsxNativeState returns the state an element holds without an ARIA property.
-func jsxNativeState(info jsxElementInfo) string {
+// jsxHasNativeState reports whether the element holds the state an ARIA
+// property would tell.
+func jsxHasNativeState(info jsxElementInfo, property string) bool {
   switch jsxImplicitRole(info) {
   case "checkbox", "radio":
-    return "aria-checked"
+    return property == "aria-checked"
+  case "combobox":
+    return property == "aria-controls" || property == "aria-expanded"
   case "heading":
-    return "aria-level"
+    return property == "aria-level"
   case "option":
-    return "aria-selected"
+    return property == "aria-selected"
   case "slider", "spinbutton":
-    return "aria-valuenow"
+    return property == "aria-valuenow"
   }
-  return ""
+  return false
 }
 
 var jsxRolePreferredTag = map[string]string{
@@ -909,7 +960,7 @@ func (jsxA11yAriaActivedescendantHasTabindex) Visits() []shimast.Kind {
 func (jsxA11yAriaActivedescendantHasTabindex) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
   if jsxHasAttr(info.attrs, "aria-activedescendant") && jsxIsDOMElement(info) && !info.spread &&
-    !jsxHasAttr(info.attrs, "tabIndex", "tabindex") && !jsxIsFocusable(info) {
+    !jsxHasAttr(info.attrs, "tabIndex", "tabindex") && !jsxTakesFocus(info) {
     ctx.Report(info.opening, "Elements with aria-activedescendant must define tabIndex.")
   }
 }
@@ -972,17 +1023,13 @@ func (jsxA11yAriaRole) Check(ctx *Context, node *shimast.Node) {
   if attr == nil || attr.Name() == nil || jsxAttrName(attr.Name()) != "role" || !jsxAttrValueKnown(attr.Initializer) {
     return
   }
-  tokens := strings.Fields(strings.ToLower(jsxAttrValue(attr.Initializer)))
-  if len(tokens) == 0 {
+  value := jsxAttrValue(attr.Initializer)
+  switch {
+  case strings.TrimSpace(value) == "":
     ctx.Report(node, "Role must not be empty.")
-    return
+  case jsxFirstValidRole(value) == "":
+    ctx.Report(node, "Role must be a valid ARIA role.")
   }
-  for _, token := range tokens {
-    if jsxA11yRoles[token] || jsxModuleRoles[token] {
-      return
-    }
-  }
-  ctx.Report(node, "Role must be a valid ARIA role.")
 }
 
 type jsxA11yAriaUnsupportedElements struct{}
@@ -999,8 +1046,8 @@ func (jsxA11yAriaUnsupportedElements) Check(ctx *Context, node *shimast.Node) {
       ctx.Report(info.opening, "This element does not support ARIA roles.")
       return
     }
-    for name := range info.attrs {
-      if strings.HasPrefix(strings.ToLower(name), "aria-") {
+    for name, attr := range info.attrs {
+      if !attr.absent && strings.HasPrefix(strings.ToLower(name), "aria-") {
         ctx.Report(info.opening, "This element does not support ARIA attributes.")
         return
       }
@@ -1162,7 +1209,12 @@ func (jsxA11yControlHasAssociatedLabel) Visits() []shimast.Kind {
 }
 func (jsxA11yControlHasAssociatedLabel) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
-  if jsxIsDOMElement(info) && jsxIsInteractive(info) && !info.spread && !jsxHasAccessibleLabel(info) && !jsxMayHaveLabelElement(info, node) {
+  named := jsxHasLabelAttribute(info)
+  // The content of a select or a textarea is its value, not its name.
+  if info.tag != "select" && info.tag != "textarea" {
+    named = jsxHasAccessibleLabel(info)
+  }
+  if jsxIsDOMElement(info) && jsxIsInteractive(info) && !info.spread && !named && !jsxMayHaveLabelElement(info, node) {
     ctx.Report(info.opening, "Interactive controls must have an accessible label.")
   }
 }
@@ -1225,13 +1277,14 @@ func (jsxA11yHtmlHasLang) Check(ctx *Context, node *shimast.Node) {
   if info.tag != "html" {
     return
   }
-  if !jsxHasAttr(info.attrs, "lang") {
+  attr, ok := info.attrs["lang"]
+  if !ok {
     if !info.spread {
       ctx.Report(info.opening, "The html element must have a lang attribute.")
     }
     return
   }
-  if attr := info.attrs["lang"]; jsxA11yHtmlLangIsStaticallyFalsy(attr) {
+  if jsxA11yHtmlLangIsStaticallyFalsy(attr) {
     ctx.Report(attr.node, "The html element must have a non-empty lang attribute.")
   }
 }
@@ -1320,7 +1373,7 @@ func (jsxA11yInteractiveSupportsFocus) Check(ctx *Context, node *shimast.Node) {
   if !jsxIsDOMElement(info) || info.spread || jsxHasAttr(info.attrs, "tabIndex", "tabindex", "disabled", "aria-disabled") {
     return
   }
-  if role, ok := jsxRole(info.attrs); ok && jsxInteractiveRoles[role] && !jsxIsFocusable(info) {
+  if role, ok := jsxRole(info.attrs); ok && jsxInteractiveRoles[role] && !jsxTakesFocus(info) {
     ctx.Report(info.opening, "Elements with interactive roles must be focusable.")
   }
 }
@@ -1449,7 +1502,7 @@ func (jsxA11yNoAccessKey) Name() string           { return "jsx-a11y/no-access-k
 func (jsxA11yNoAccessKey) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindJsxAttribute} }
 func (jsxA11yNoAccessKey) Check(ctx *Context, node *shimast.Node) {
   attr := node.AsJsxAttribute()
-  if attr != nil && attr.Name() != nil && jsxAttrName(attr.Name()) == "accessKey" {
+  if attr != nil && attr.Name() != nil && jsxAttrName(attr.Name()) == "accessKey" && !jsxAttrValueIsAbsent(attr.Initializer) {
     ctx.Report(node, "Do not use accessKey.")
   }
 }
@@ -1462,7 +1515,7 @@ func (jsxA11yNoAriaHiddenOnFocusable) Visits() []shimast.Kind {
 }
 func (jsxA11yNoAriaHiddenOnFocusable) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
-  if hidden, ok := jsxBoolAttr(info.attrs, "aria-hidden"); ok && hidden && jsxIsFocusable(info) {
+  if hidden, ok := jsxBoolAttr(info.attrs, "aria-hidden"); ok && hidden && jsxIsKnownFocusable(info) {
     ctx.Report(info.opening, "Focusable elements must not be aria-hidden.")
   }
 }
@@ -1476,10 +1529,17 @@ func (jsxA11yNoAutofocus) Check(ctx *Context, node *shimast.Node) {
   if attr == nil || attr.Name() == nil {
     return
   }
-  name := jsxAttrName(attr.Name())
-  if name == "autoFocus" || name == "autofocus" {
-    ctx.Report(node, "Do not use autoFocus.")
+  if name := jsxAttrName(attr.Name()); name != "autoFocus" && name != "autofocus" || jsxAttrValueIsAbsent(attr.Initializer) {
+    return
   }
+  if attr.Initializer != nil && attr.Initializer.Kind == shimast.KindJsxExpression {
+    // React compares no text here, so only the boolean turns it off.
+    expression := unwrapReferenceExpression(attr.Initializer.AsJsxExpression().Expression)
+    if value, ok := isLiteralBoolean(expression); ok && !value {
+      return
+    }
+  }
+  ctx.Report(node, "Do not use autoFocus.")
 }
 
 type jsxA11yNoDistractingElements struct{}
@@ -1632,7 +1692,7 @@ func (jsxA11yRoleHasRequiredAriaProps) Check(ctx *Context, node *shimast.Node) {
     return
   }
   for _, required := range jsxRoleRequiredProps[role] {
-    if !jsxHasAttr(info.attrs, required) && jsxNativeState(info) != required {
+    if !jsxHasAttr(info.attrs, required) && !jsxHasNativeState(info, required) {
       ctx.Report(info.opening, "Role "+role+" requires "+required+".")
       return
     }
@@ -1659,7 +1719,7 @@ func (jsxA11yRoleSupportsAriaProps) Check(ctx *Context, node *shimast.Node) {
   property, first := "", (*shimast.Node)(nil)
   for name, attr := range info.attrs {
     lower := strings.ToLower(name)
-    if !jsxAriaProps[lower] || jsxRoleSupportsProp(role, lower) {
+    if attr.absent || !jsxAriaProps[lower] || jsxRoleSupportsProp(role, lower) {
       continue
     }
     if first == nil || attr.node.Pos() < first.Pos() {

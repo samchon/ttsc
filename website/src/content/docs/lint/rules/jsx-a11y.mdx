@@ -255,7 +255,7 @@ export const X = () => <div onClick={() => {}} />;
 
 Require interactive controls to have an accessible label (visible text, `aria-label`, or `aria-labelledby`).
 
-A field inside a `<label>` or a component passes, and so does a field with an `id`, which a label elsewhere can reference.
+A field inside a `<label>` or a component passes, and so does a field with an `id`, which a label elsewhere can reference. The options of a `<select>` and the text of a `<textarea>` are values, not names.
 
 Example:
 
@@ -428,7 +428,7 @@ export const X = () => <button aria-hidden="true">Save</button>;
 
 ### `jsx-a11y/no-autofocus`
 
-Reject `autoFocus` / `autofocus` JSX attributes, they steal focus on page load and disorient keyboard users.
+Reject `autoFocus` / `autofocus` JSX attributes, they steal focus on page load and disorient keyboard users. `autoFocus={false}` passes.
 
 Example:
 
