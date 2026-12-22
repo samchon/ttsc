@@ -158,6 +158,8 @@ import { positionOf } from "../internal/unplugin/internal/source-map/positionOf"
  * publications and load completion remain blocked; the cold epoch must also
  * leave its native artifact population absent until registration finishes. The
  * same three loads retain their real Go builds and final source assertions.
+ * Phases that load a plugin and never run its host, these among them, build a
+ * producer that imports no package, so they link no compiler (#2355).
  * Mixed-package transform/check failures and an actual missing selected Go tool
  * must retain those repair interests without reaching a native build. Their
  * setup/removal errors remain separate, and uncertain source restoration denies
@@ -285,6 +287,12 @@ async function runResidentLoaderPool(): Promise<void> {
         "cmd/public-probe",
       ),
       publicCommand: true,
+    };
+    // Phases that load a plugin and never run its host need no compiler in it.
+    const plainProducer = path.join(workspace.root, "tools/plain-producer");
+    const plainProbe = {
+      ...publicNativeProbe,
+      fixtureSource: path.join(plainProducer, "cmd/producer"),
     };
     // Public preparation pays for this same producer before either adapter starts.
     // Two simultaneous instance cache owners differ only in their environment;
@@ -921,7 +929,7 @@ async function runResidentLoaderPool(): Promise<void> {
         "descriptor-" + observation + ".txt",
       );
       const entry = {
-        ...nativeProbe,
+        ...plainProbe,
         ...(observation === "collection"
           ? {
               transform: path.join(workspace.root, "descriptors/default.cjs"),
@@ -1264,7 +1272,7 @@ async function runResidentLoaderPool(): Promise<void> {
               env: withSharedDefaultObjects(descriptorEnv),
               entries: [
                 {
-                  ...publicNativeProbe,
+                  ...plainProbe,
                   transform,
                   selectionMode,
                   selectionNearer,
@@ -1424,7 +1432,7 @@ async function runResidentLoaderPool(): Promise<void> {
               env: withSharedDefaultObjects(descriptorEnv),
               entries: [
                 {
-                  ...publicNativeProbe,
+                  ...plainProbe,
                   transform,
                   selectionMode: "mapped-record",
                   selectionSpecifier: "#observation-selection",
@@ -1542,7 +1550,7 @@ async function runResidentLoaderPool(): Promise<void> {
         const config = JSON.parse(originalConfig.toString("utf8"));
         config.compilerOptions.plugins = [
           {
-            ...publicNativeProbe,
+            ...plainProbe,
             transform: "./node_modules/batch-selected-descriptor/default.cjs",
           },
         ];
@@ -1658,9 +1666,8 @@ async function runResidentLoaderPool(): Promise<void> {
         fs.rmSync(owned, { recursive: true, force: true });
       }
     }
-    const replacementModule = path.dirname(nativeProbe.fixtureSource);
-    const replacementManifest = path.join(replacementModule, "go.mod");
-    const originalReplacementManifest = fs.readFileSync(replacementManifest);
+    const plainManifest = path.join(plainProducer, "go.mod");
+    const originalPlainManifest = fs.readFileSync(plainManifest);
     const replacementInput = path.join(workspace.root, "replacement-input");
     const replacementFixture = path.join(
       TestProject.WORKSPACE_ROOT,
@@ -1672,7 +1679,7 @@ async function runResidentLoaderPool(): Promise<void> {
     );
     const moduleAlias = path.join(workspace.root, "replacement-module-alias");
     const internalReplacement = path.join(
-      replacementModule,
+      plainProducer,
       "internal-replacement",
     );
     for (const owned of [
@@ -1689,25 +1696,25 @@ async function runResidentLoaderPool(): Promise<void> {
     try {
       fs.cpSync(replacementFixture, replacementInput, { recursive: true });
       fs.symlinkSync(replacementInput, replacementAlias, "junction");
-      fs.symlinkSync(replacementModule, moduleAlias, "junction");
+      fs.symlinkSync(plainProducer, moduleAlias, "junction");
       const manifest = (target: string): string =>
-        originalReplacementManifest.toString("utf8") +
+        originalPlainManifest.toString("utf8") +
         "\nrequire example.com/batch-replacement v0.0.0\nreplace example.com/batch-replacement => " +
         JSON.stringify(target.split(path.sep).join("/")) +
         "\n";
       const expected = [
         fs.realpathSync.native(replacementInput),
-        fs.realpathSync.native(replacementModule),
+        fs.realpathSync.native(plainProducer),
       ].sort();
       // These are directive epochs on one module and one loader cache. A changed
       // target does not materialize another project or replay an old fixture.
       for (const [spelling, target] of [
         ["absolute", replacementInput],
-        ["relative", path.relative(replacementModule, replacementInput)],
+        ["relative", path.relative(plainProducer, replacementInput)],
         ["physical-link", replacementAlias],
       ] as const) {
         try {
-          fs.writeFileSync(replacementManifest, manifest(target));
+          fs.writeFileSync(plainManifest, manifest(target));
           let reported: readonly string[] | undefined;
           const publications: string[][] = [];
           const registration = Promise.withResolvers<void>();
@@ -1721,7 +1728,7 @@ async function runResidentLoaderPool(): Promise<void> {
             tsconfig: configPath,
             cacheDir: publicationCache,
             env: withSharedDefaultObjects(descriptorEnv),
-            entries: [publicNativeProbe],
+            entries: [plainProbe],
             onWatchInputs: (inputs) => {
               reported = inputs;
               publications.push([...inputs]);
@@ -1768,8 +1775,8 @@ async function runResidentLoaderPool(): Promise<void> {
           assert.deepEqual(
             publications[0],
             [
-              fs.realpathSync.native(replacementModule),
-              fs.realpathSync.native(publicNativeProbe.fixtureSource),
+              fs.realpathSync.native(plainProducer),
+              fs.realpathSync.native(plainProbe.fixtureSource),
             ].sort(),
             "replacement discovery must follow structural watch publication: " +
               spelling,
@@ -1809,11 +1816,11 @@ async function runResidentLoaderPool(): Promise<void> {
       }
       fs.cpSync(replacementFixture, internalReplacement, { recursive: true });
       fs.writeFileSync(
-        replacementManifest,
+        plainManifest,
         manifest(path.join(moduleAlias, "internal-replacement")),
       );
       assert.deepEqual(
-        pluginModuleReplaceDirectories(replacementModule, descriptorEnv),
+        pluginModuleReplaceDirectories(plainProducer, descriptorEnv),
         [],
         "actual Go directive JSON and physical containment must keep an aliased internal target inside its source owner",
       );
@@ -1829,8 +1836,7 @@ async function runResidentLoaderPool(): Promise<void> {
       const restored = await TestExecutor.collectPhases([
         {
           name: "restore replacement manifest",
-          run: () =>
-            fs.writeFileSync(replacementManifest, originalReplacementManifest),
+          run: () => fs.writeFileSync(plainManifest, originalPlainManifest),
         },
         ...[replacementAlias, moduleAlias].map((link) => ({
           name: "remove replacement link " + link,
@@ -1871,6 +1877,8 @@ async function runResidentLoaderPool(): Promise<void> {
         );
       }
     }
+    const replacementModule = path.dirname(nativeProbe.fixtureSource);
+    const replacementManifest = path.join(replacementModule, "go.mod");
     // Rejected source metadata still publishes structural repair interests;
     // these existing source owners never reach a native build in this epoch.
     const watchFailurePackage = publicNativeProbe.fixtureSource;
@@ -4153,7 +4161,7 @@ async function runResidentLoaderPool(): Promise<void> {
         env: withSharedDefaultObjects(descriptorEnv),
         entries: [
           {
-            ...publicNativeProbe,
+            ...plainProbe,
             cacheObservation: "descriptor-aba",
             evaluationCounter: proofCounter,
             observationDependency: proofDependency,
@@ -4202,7 +4210,7 @@ async function runResidentLoaderPool(): Promise<void> {
         env: withSharedDefaultObjects(descriptorEnv),
         entries: [
           {
-            ...publicNativeProbe,
+            ...plainProbe,
             cacheObservation: "descriptor-retarget",
             evaluationCounter: proofCounter,
             observationLink: proofLink,
