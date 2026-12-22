@@ -1,12 +1,14 @@
-// unicorn/no-unnecessary-await reports ordinary literal values whose await
-// typically only adds a scheduling boundary. Removing await can change task
-// ordering even for a primitive. Object/array/RegExp literal classification
-// assumes unchanged built-in prototypes; own then or unknown object properties
-// and prototype setters are excluded because they can introduce thenables.
+// unicorn/no-unnecessary-await: `await` on a value that cannot be a promise only
+// adds a scheduling boundary, and often stands where a promise was meant, as in
+// `await [a, b]`.
 //
-// AST-only: primitive literals and ordinary array/RegExp literals are reported.
-// Object literals require known properties without then, computed names,
-// spreads or __proto__. Unknown identifiers and calls are left alone.
+// The rule reads the syntax of the operand. Literals, functions, classes, JSX,
+// the results of operators and of another `await` are no promises. An object
+// literal counts only while all its names are known and none is `then` or
+// `__proto__`, since it could be a thenable otherwise. Names and calls are left
+// alone, and so are assignments and logical expressions, whose value is that of
+// an operand. Removing the `await` can change the order of tasks, so the rule
+// offers no fix.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-unnecessary-await.md
 package linthost
 
@@ -19,15 +21,18 @@ func (unicornNoUnnecessaryAwait) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindAwaitExpression}
 }
 func (unicornNoUnnecessaryAwait) Check(ctx *Context, node *shimast.Node) {
-  await := node.AsAwaitExpression()
-  if await == nil || await.Expression == nil {
-    return
+  if unicornIsNoPromise(node.AsAwaitExpression().Expression) {
+    ctx.Report(node, "Don't `await` a non-thenable expression.")
   }
-  operand := stripParens(await.Expression)
-  if operand == nil {
-    return
+}
+
+// unicornIsNoPromise reports whether the syntax of node rules out a thenable.
+func unicornIsNoPromise(node *shimast.Node) bool {
+  node = stripParens(node)
+  if node == nil {
+    return false
   }
-  switch operand.Kind {
+  switch node.Kind {
   case shimast.KindStringLiteral,
     shimast.KindNumericLiteral,
     shimast.KindBigIntLiteral,
@@ -37,13 +42,34 @@ func (unicornNoUnnecessaryAwait) Check(ctx *Context, node *shimast.Node) {
     shimast.KindTrueKeyword,
     shimast.KindFalseKeyword,
     shimast.KindNullKeyword,
-    shimast.KindArrayLiteralExpression:
-    ctx.Report(node, "Don't `await` a non-thenable expression.")
-  case shimast.KindObjectLiteralExpression:
-    if unicornAwaitObjectHasKnownPlainProperties(operand) {
-      ctx.Report(node, "Don't `await` a non-thenable expression.")
+    shimast.KindArrayLiteralExpression,
+    shimast.KindArrowFunction,
+    shimast.KindFunctionExpression,
+    shimast.KindClassExpression,
+    shimast.KindAwaitExpression,
+    shimast.KindPrefixUnaryExpression,
+    shimast.KindPostfixUnaryExpression,
+    shimast.KindTypeOfExpression,
+    shimast.KindVoidExpression,
+    shimast.KindDeleteExpression,
+    shimast.KindJsxElement,
+    shimast.KindJsxSelfClosingElement,
+    shimast.KindJsxFragment:
+    return true
+  case shimast.KindBinaryExpression:
+    binary := node.AsBinaryExpression()
+    switch operator := binary.OperatorToken.Kind; operator {
+    case shimast.KindCommaToken:
+      return unicornIsNoPromise(binary.Right)
+    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+      return false
+    default:
+      return !isAssignmentOperator(operator)
     }
+  case shimast.KindObjectLiteralExpression:
+    return unicornAwaitObjectHasKnownPlainProperties(node)
   }
+  return false
 }
 
 // unicornAwaitObjectHasKnownPlainProperties excludes then, prototype setters,

@@ -1097,7 +1097,7 @@ arr.splice(0, arr.length);
 
 ### `unicorn/no-unnecessary-await`
 
-Reject `await` on non-thenable expressions.
+Reject `await` on an expression that cannot be a promise: a literal, a function, a class, JSX, the result of an operator or of another `await`.
 
 Example:
 
@@ -1220,7 +1220,7 @@ const s = new Set([]);
 
 ### `unicorn/no-useless-error-capture-stack-trace`
 
-Reject `Error.captureStackTrace(this, constructor)` when the surrounding subclass relies on the default `Error` capture.
+Reject `Error.captureStackTrace(this)` in the constructor of a class that extends a built-in error, which captures the stack already. A second argument other than the class itself removes frames and is accepted.
 
 Example:
 

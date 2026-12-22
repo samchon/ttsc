@@ -518,11 +518,11 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-unnecessary-array-splice-count"?: TtscLintRuleSetting;
 
   /**
-   * Reject `await` on non-thenable expressions.
+   * Reject `await` on an expression that cannot be a promise: a literal, a
+   * function, a class, JSX, the result of an operator or of another `await`.
    *
-   * The AST baseline reports ordinary literals under unchanged built-in
-   * prototypes; objects with then, spreads, computed keys or prototype setters
-   * are excluded. Removing await can still change scheduling.
+   * Object literals with `then`, spreads, computed keys or a prototype setter are
+   * excluded. Removing `await` can still change scheduling.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-unnecessary-await.md
    */
@@ -579,9 +579,10 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-useless-collection-argument"?: TtscLintRuleSetting;
 
   /**
-   * Recommend omitting repeated this-target stack capture. A supplied filter
-   * must name the surrounding constructor or new.target; external frame filters
-   * are retained. The AST matcher does not prove inheritance.
+   * Reject `Error.captureStackTrace(this)` in the constructor of a class that
+   * extends a built-in error, which captures the stack already. A second argument
+   * must be the class itself, `new.target` or `this.constructor`; another function
+   * removes frames and is accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-error-capture-stack-trace.md
    */

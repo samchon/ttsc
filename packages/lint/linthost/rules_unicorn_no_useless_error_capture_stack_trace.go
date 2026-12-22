@@ -1,9 +1,11 @@
-// unicorn/no-useless-error-capture-stack-trace reports the explicit this-target
-// capture policy. A supplied constructor filter must name the surrounding
-// constructor or new.target; an external filter can remove meaningful frames.
-// The name-based matcher does not prove Error inheritance or builtin identity.
-// It retains the existing no-filter policy without claiming every such call
-// produces an equivalent runtime stack. No automatic rewrite is supplied.
+// unicorn/no-useless-error-capture-stack-trace: a built-in `Error` constructor
+// captures the stack itself, so a subclass that captures it once more in its own
+// constructor repeats the work.
+//
+// The rule reports `Error.captureStackTrace(this)` in the constructor of a class
+// that extends a built-in error. A second argument must name the class itself, as
+// `MyError`, `new.target` or `this.constructor`: another function removes frames
+// the default capture keeps. Any other object has no stack without the call.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-error-capture-stack-trace.md
 package linthost
 
@@ -19,43 +21,40 @@ func (unicornNoUselessErrorCaptureStackTrace) Visits() []shimast.Kind {
 }
 func (unicornNoUselessErrorCaptureStackTrace) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
+  if call.Arguments == nil || len(call.Arguments.Nodes) == 0 ||
+    stripParens(call.Arguments.Nodes[0]).Kind != shimast.KindThisKeyword ||
+    !readsGlobalMember(ctx, call.Expression, "Error", "captureStackTrace") {
     return
   }
-  if !isMatchingPropertyAccess(call.Expression, "Error", "captureStackTrace") {
+  scope := node.Parent
+  for scope != nil && !isFunctionLikeKind(scope) {
+    scope = scope.Parent
+  }
+  if scope == nil || scope.Kind != shimast.KindConstructor || !unicornCustomErrorDefinitionExtendsError(ctx, scope.Parent) {
     return
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) < 1 {
+  if len(call.Arguments.Nodes) > 1 && !unicornNamesOwnClass(ctx, call.Arguments.Nodes[1], scope.Parent) {
     return
-  }
-  first := stripParens(call.Arguments.Nodes[0])
-  if first == nil || first.Kind != shimast.KindThisKeyword {
-    return
-  }
-  if len(call.Arguments.Nodes) >= 2 {
-    filter := stripParens(call.Arguments.Nodes[1])
-    var constructor *shimast.Node
-    for parent := node.Parent; parent != nil; parent = parent.Parent {
-      if parent.Kind == shimast.KindConstructor {
-        constructor = parent
-        break
-      }
-      if isFunctionLikeKind(parent) {
-        break
-      }
-    }
-    if constructor == nil || constructor.Parent == nil || filter == nil {
-      return
-    }
-    owner := constructor.Parent.Name()
-    if filter.Kind != shimast.KindMetaProperty && (filter.Kind != shimast.KindIdentifier || identifierText(filter) != identifierText(owner)) {
-      return
-    }
-    if filter.Kind == shimast.KindMetaProperty && nodeText(ctx.File, filter) != "new.target" {
-      return
-    }
   }
   ctx.Report(node, "Don't call `Error.captureStackTrace(this, ...)` in an `Error` subclass — the default capture already happens.")
+}
+
+// unicornNamesOwnClass reports whether node, which stands in the constructor of
+// class, reads that class.
+func unicornNamesOwnClass(ctx *Context, node, class *shimast.Node) bool {
+  node = stripParens(node)
+  if node.Kind == shimast.KindMetaProperty {
+    return nodeText(ctx.File, node) == "new.target"
+  }
+  if member, ok := referenceMemberParts(node); ok {
+    return member.staticKey != nil && *member.staticKey == "constructor" &&
+      stripParens(member.object).Kind == shimast.KindThisKeyword
+  }
+  if name := identifierText(node); name == "" || name != identifierText(class.Name()) {
+    return false
+  }
+  binding := lexicalScopesOf(ctx, node).bindingOf(node)
+  return binding != nil && binding.declaration == class
 }
 
 func init() {
