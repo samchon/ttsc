@@ -59,7 +59,9 @@ export async function test_compilertraceobservations_move_with_every_answer_the_
     },
     include: ["src"],
     exclude: ["src/generated"],
-    references: [{ path: "./lib" }],
+    references: ["./lib", "./absent", "./gone.json", "./empty"].map((path) => ({
+      path,
+    })),
   });
   const referenced = (extra: Record<string, unknown> = {}) => ({
     compilerOptions: {
@@ -69,6 +71,7 @@ export async function test_compilertraceobservations_move_with_every_answer_the_
       ...extra,
     },
     include: ["src"],
+    references: [{ path: "../deep" }, { path: ".." }],
   });
   const app = {
     name: "app",
@@ -91,6 +94,9 @@ export async function test_compilertraceobservations_move_with_every_answer_the_
   write("lib/tsconfig.json", referenced());
   write("lib/src/index.ts", "export const lib: number = 1;\n");
   write("lib/dist/index.d.ts", "export declare const lib: number;\n");
+  write("deep/tsconfig.json", { files: [] });
+  write("empty/readme.md", "");
+  write("node_modules/dep/extra.js", "");
   write("node_modules/dep/package.json", dependency);
   write("node_modules/dep/index.d.ts", "export declare const dep: number;\n");
   write("node_modules/@types/foo/package.json", { name: "@types/foo" });
@@ -100,6 +106,9 @@ export async function test_compilertraceobservations_move_with_every_answer_the_
     `======== Resolving module './helper' from '${at("src/main.ts")}'. ========`,
     `File '${at("src/helper.ts")}' does not exist.`,
     `File '${at("src/helper.tsx")}' exists - use it as a name resolution result.`,
+    `File '${at("src/late.ts")}' does not exist according to earlier cached lookups.`,
+    `Directory '${at("src/nested/node_modules")}' does not exist, skipping all lookups in it.`,
+    `File '${at("node_modules/dep/extra.js")}' exists according to earlier cached lookups.`,
     `Found 'package.json' at '${at("node_modules/dep/package.json")}'.`,
     `File '${at("node_modules/dep/index.d.ts")}' exists - use it as a name resolution result.`,
     `Resolving real path for '${at("node_modules/dep/index.d.ts")}', result '${at("node_modules/dep/index.d.ts")}'.`,
@@ -121,18 +130,20 @@ export async function test_compilertraceobservations_move_with_every_answer_the_
   const record = (
     compilerArgs: string[] = [],
     configPaths = [at("tsconfig.json")],
+    output = report,
+    manifestLine: "7.1" | null = "7.1",
   ) => {
     const manifests: Record<string, string> = {};
     const contents = session();
     try {
       const observations = CompilerTraceObservations.observe({
-        output: report,
+        output,
         configPaths,
         configInputs: [],
         compilerArgs,
         contents,
         manifests,
-        manifestLine: "7.1",
+        manifestLine: manifestLine ?? undefined,
       });
       return { manifests, observations };
     } finally {
@@ -163,10 +174,10 @@ export async function test_compilertraceobservations_move_with_every_answer_the_
 
   const source = "export const added = 1;\n";
   interface Row {
-    /** The file the change writes over or creates. */
+    /** The file the change writes over, creates or, without a text, removes. */
     file: string;
 
-    text: unknown;
+    text?: unknown;
 
     /** The input the replay names; absent when the build stays valid. */
     moved?: string;
@@ -239,19 +250,39 @@ export async function test_compilertraceobservations_move_with_every_answer_the_
       text: config({ types: ["*"], strict: true }),
       moved: "tsconfig.json",
     },
+    // What was missing or there according to an earlier lookup counts as well.
+    { file: "src/late.ts", text: source, moved: "src/late.ts" },
+    {
+      file: "src/nested/node_modules/dep/index.d.ts",
+      text: "export declare const dep: string;\n",
+      moved: "src/nested/node_modules",
+    },
+    { file: "node_modules/dep/extra.js", moved: "node_modules/dep/extra.js" },
+    // A nearer manifest decides the module format of the files beside it.
+    {
+      file: "src/nested/package.json",
+      text: { type: "module" },
+      moved: "src/nested/package.json",
+    },
+    { file: "deep/tsconfig.json", text: {}, moved: "deep/tsconfig.json" },
+    { file: "absent/tsconfig.json", text: {}, moved: "absent" },
+    { file: "gone.json", text: {}, moved: "gone.json" },
+    { file: "empty/tsconfig.json", text: {}, moved: "empty/tsconfig.json" },
   ];
   /** Make the change, judge it, and put the earlier tree back. */
   const changed = <T>(row: Row, judge: () => T): T => {
     const file = at(row.file);
-    const directory = path.dirname(file);
     const before = fs.existsSync(file) ? fs.readFileSync(file) : undefined;
-    const created = !fs.existsSync(directory);
-    write(row.file, row.text);
+    let created = file;
+    while (!fs.existsSync(path.dirname(created)))
+      created = path.dirname(created);
+    if (row.text === undefined) fs.rmSync(file);
+    else write(row.file, row.text);
     try {
       return judge();
     } finally {
       if (before !== undefined) fs.writeFileSync(file, before);
-      else fs.rmSync(created ? directory : file, { recursive: true });
+      else fs.rmSync(created, { recursive: true });
     }
   };
   const named = (name: string | undefined): string | undefined =>
@@ -270,7 +301,39 @@ export async function test_compilertraceobservations_move_with_every_answer_the_
   if (failures.length !== 0)
     throw new AggregateError(failures, "changes judged against the record");
 
+  // A report that names no file, one the tree does not have, or one it calls
+  // missing is not the report of this tree.
+  for (const output of [
+    "",
+    `${report}${at("src/unwritten.ts")}\n`,
+    `${report}File '${at("src/main.ts")}' does not exist.\n`,
+  ])
+    assert.equal(record([], undefined, output).observations, undefined, output);
+  assert.equal(
+    changed({ file: "lib/tsconfig.json", text: "{" }, () => record())
+      .observations,
+    undefined,
+    "a referenced project nobody can read",
+  );
+  // Another compiler may read other members, so its manifests count whole.
+  assert.notDeepEqual(recorded.manifests, {});
+  assert.deepEqual(record([], undefined, report, null).manifests, {});
+
   assert.equal(record(["--types", "*"]).observations, undefined);
+  // Declared type roots replace the installed ones.
+  write("types/own/index.d.ts", "declare const own: number;\n");
+  write("tsconfig.json", config({ types: ["*"], typeRoots: ["./types"] }));
+  const declared = record();
+  changed(rows[5]!, () => assert.equal(replay(declared), undefined));
+  for (const row of [
+    { file: "types/more/index.d.ts", text: "", moved: "types" },
+    {
+      file: "types/own/package.json",
+      text: { typings: null },
+      moved: "types/own/package.json",
+    },
+  ])
+    changed(row, () => assert.equal(replay(declared), at(row.moved)));
   write("tsconfig.json", config({}));
   const unlisted = record();
   assert.ok(unlisted.observations !== undefined);

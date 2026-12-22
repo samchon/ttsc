@@ -74,6 +74,7 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
     plugins: ITtscLoadedNativePlugin[],
     options: RunBuildOptions,
     answers: Record<string, Answer> = {},
+    unloadable?: Error,
   ) => {
     log = [];
     const edges: BuildEdges = {
@@ -84,6 +85,7 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
           options.format === true,
           "only a format needs no transform host",
         );
+        if (unloadable !== undefined) throw unloadable;
         return { nativePlugins: plugins } as unknown as ReturnType<
           typeof loadProjectPlugins
         >;
@@ -144,6 +146,16 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
     "src/a.ts(1,1): error TS2322: Type 'string' is not assignable to type 'number'.\n";
   const broken: Answer = { status: 2, stdout: typeError };
   const ledger = new TestFailureLedger();
+  // A run gives these up. After any other failure it may use what was emitted.
+  const rejected = [
+    "a fix that leaves errors builds nothing",
+    "a fix that reported every error is not checked again",
+    "a whole failed check",
+    "a failed check without a receipt",
+    "a killed check, whatever it reported",
+    "the second check fails",
+    "a failed format",
+  ];
   for (const [name, plugins, options, answers, programs, status] of [
     // 1. Every program passes.
     ["compiler alone", [], emit, {}, ["tsc emit guarded"], 0],
@@ -334,6 +346,33 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
       const result = build(plugins, options, answers);
       assert.deepEqual(log, programs);
       assert.equal(result.status, status);
+      assert.equal(result.checkFailed === true, rejected.includes(name));
+    });
+
+  // Plugins that do not load end the build. The compiler still checks.
+  ledger.row("a load that fails", () => {
+    const answers = { "tsc check": broken };
+    const result = build([lint], emit, answers, new Error("no such plugin"));
+    assert.deepEqual(log, ["tsc check"]);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /no such plugin/);
+    assert.match(result.stdout + result.stderr, /TS2322/);
+  });
+  // Nobody knows which project an unread response file selects, so a compiler
+  // that found nothing wrong with it proves nothing about this one.
+  for (const [status, words, message] of [
+    [0, "", /^ttsc: compiler project selection unavailable: .*ENOENT/],
+    [1, "error TS6050: Unable to open file.\n", /^error TS6050/],
+  ] as const)
+    ledger.row(`an unread response file and compiler status ${status}`, () => {
+      const result = build(
+        [lint],
+        { ...emit, passthrough: ["@absent.rsp"] },
+        { "tsc emit": { status, stderr: words } },
+      );
+      assert.deepEqual(log, ["tsc emit"], "no plugin is loaded for it");
+      assert.equal(result.status, status === 0 ? 2 : status);
+      assert.match(result.stderr, message);
     });
 
   // Of a failure without a receipt, both the plugin's words and the compiler's
