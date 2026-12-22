@@ -474,7 +474,7 @@ func (a *storedAnswers) load() *storedAnswer {
     return nil
   }
   answer.cut = len(rest) != 0
-  shards :=slices.Collect(maps.Values(answer.shards))
+  shards := slices.Collect(maps.Values(answer.shards))
   var damaged atomic.Bool
   forEachConcurrently(len(shards), func(index int) {
     if sum := sha256.Sum256(shards[index].encoded); hex.EncodeToString(sum[:]) != shards[index].Digest {
