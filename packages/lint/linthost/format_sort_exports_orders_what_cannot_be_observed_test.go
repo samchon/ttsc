@@ -45,6 +45,16 @@ func TestFormatSortExportsOrdersWhatCannotBeObserved(t *testing.T) {
       want:    "interface Local {}\nexport type Public = Local;\nexport { empty as \"\", z as Zebra, apple, type T as A };\nexport { /* keep */ y, b };\n",
     },
     {
+      name: "names and modules without regard to case",
+      src:  "export * from \"./B\";\nexport * from \"./a\";\nconst b = 1;\nexport { b, b as C, b as a };\n",
+      want: "export * from \"./a\";\nexport * from \"./B\";\nconst b = 1;\nexport { b as a, b, b as C };\n",
+    },
+    {
+      name:    "modules with regard to case",
+      options: `{"caseSensitive":true}`,
+      src:     "export * from \"./B\";\nexport * from \"./a\";\n",
+    },
+    {
       name: "nested namespaces",
       ext:  ".d.ts",
       src: "/** Local namespace. */\ndeclare namespace Local {\n  type Inside = string;\n  export namespace Nested {\n" +
