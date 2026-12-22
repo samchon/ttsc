@@ -468,7 +468,7 @@ func findMemberSeparator(src string, node *shimast.Node, isClassField bool) int 
 //     signature (`(` / `<`) for type members (a leading `[` is an index
 //     signature there, not a continuation). Prettier defends the same
 //     shapes, printing `a: number;` ahead of a call signature even under
-//     semi:false. A bare `get`, `set` or `static` keeps it as well; see
+//     semi:false. A bare name like `get` or `static` keeps it as well; see
 //     memberNameReadsAsModifier.
 func memberSemicolonRedundant(src string, node *shimast.Node, after int, isClassField bool) bool {
   i, sawNewline := scanPastTrivia(src, after)
@@ -505,18 +505,25 @@ func memberSemicolonRedundant(src string, node *shimast.Node, after int, isClass
 
 // memberNameReadsAsModifier reports whether a member is nothing but a name that
 // becomes a modifier of the next member once the separator at sepPos is gone.
-// The parser reads `get`, `set` and `static` that way even across a line break;
-// every other modifier needs its member on the same line. A quoted name counts
-// in a type, where format/quote-props can drop the quotes.
+// A quoted name counts in a type, where format/quote-props can drop the quotes.
 func memberNameReadsAsModifier(src string, node *shimast.Node, sepPos int, isClassField bool) bool {
   name := node.Name()
   if name == nil || name.Kind != shimast.KindIdentifier && (isClassField || name.Kind != shimast.KindStringLiteral) {
     return false
   }
-  switch name.Text() {
-  case "get", "set", "static":
-    next, _ := scanPastTrivia(src, name.End())
-    return next == sepPos
+  if !isModifierAcrossLines(name.Text()) {
+    return false
+  }
+  next, _ := scanPastTrivia(src, name.End())
+  return next == sepPos
+}
+
+// isModifierAcrossLines reports whether the parser takes name as a modifier of a
+// member on a later line. Every other modifier needs its member on its own line.
+func isModifierAcrossLines(name string) bool {
+  switch name {
+  case "get", "set", "static", "export", "default", "const":
+    return true
   }
   return false
 }

@@ -39,8 +39,8 @@ func TestFormatQuotePropsFollowTheMode(t *testing.T) {
     {
       name:    "as-needed name of a modifier",
       options: asNeeded,
-      src:     "interface A {\n  \"get\"\n  a: 1\n  \"set\"\n  b: 1\n  \"static\"\n  c: 1\n  \"get\": 1\n  \"set\"?: 1\n  \"static\"(): 1\n}\n",
-      want:    "interface A {\n  \"get\"\n  a: 1\n  \"set\"\n  b: 1\n  \"static\"\n  c: 1\n  get: 1\n  set?: 1\n  static(): 1\n}\n",
+      src:     "interface A {\n  \"get\"\n  a: 1\n  \"set\"\n  b: 1\n  \"static\"\n  c: 1\n  \"export\"\n  d: 1\n  \"get\": 1\n  \"set\"?: 1\n  \"static\"(): 1\n}\n",
+      want:    "interface A {\n  \"get\"\n  a: 1\n  \"set\"\n  b: 1\n  \"static\"\n  c: 1\n  \"export\"\n  d: 1\n  get: 1\n  set?: 1\n  static(): 1\n}\n",
     },
     {name: "as-needed number", options: asNeeded, src: "const e = { \"123\": 1 };\n"},
 

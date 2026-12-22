@@ -189,21 +189,18 @@ func propertyKeyName(prop *shimast.Node) *shimast.Node {
 
 // unquotedKeyReadsAsKeyword reports whether the parser would stop reading the
 // key that ends at end as a name without its quotes. In a type, `new(): T` is a
-// construct signature, and a `get`, `set` or `static` with nothing behind it on
+// construct signature, and a name like `get` or `static` with nothing behind it on
 // its line becomes a modifier of the next member.
 func unquotedKeyReadsAsKeyword(src string, holder *shimast.Node, ident string, end int) bool {
   next, _ := scanPastTrivia(src, end)
   if next >= len(src) {
     return false
   }
-  switch ident {
-  case "new":
+  if ident == "new" {
     return (holder.Kind == shimast.KindInterfaceDeclaration || holder.Kind == shimast.KindTypeLiteral) &&
       (src[next] == '(' || src[next] == '<')
-  case "get", "set", "static":
-    return !strings.ContainsRune(":?(<;,}", rune(src[next]))
   }
-  return false
+  return isModifierAcrossLines(ident) && !strings.ContainsRune(":?(<;,}", rune(src[next]))
 }
 
 // unquotableIdentifier returns the bare identifier a quoted string key can
