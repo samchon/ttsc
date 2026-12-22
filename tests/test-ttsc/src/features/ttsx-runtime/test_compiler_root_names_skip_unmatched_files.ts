@@ -12,7 +12,8 @@ import { readJsoncFile } from "../../../../../packages/ttsc/src/compiler/interna
  *
  * Recording every directory name rebuilt a project when a note was added beside
  * a source (samchon/ttsc#2154). Reading the project's own options alone missed
- * a JavaScript root under an inherited `allowJs` (samchon/ttsc#2460).
+ * a JavaScript root under an inherited `allowJs`, or under the one that a
+ * `jsconfig.json` implies (samchon/ttsc#2460).
  *
  * 1. Filter one listing under each owner and value of the options that decide:
  *    TypeScript names always stay, a restated option keeps every name.
@@ -95,6 +96,31 @@ export function test_compiler_root_names_skip_unmatched_files(): void {
         expected,
         JSON.stringify([inherited, own, args]),
       );
+    // The compiler allows JavaScript in each config named `jsconfig.json`.
+    for (const [expected, ...chain] of [
+      [true, ["jsconfig.json", {}]],
+      [true, ["jsconfig.json", { checkJs: false }]],
+      [false, ["jsconfig.json", { allowJs: false }]],
+      [true, ["jsconfig.json", { allowJs: null }]],
+      [false, ["base.json", {}], ["jsconfig.json", { allowJs: null }]],
+      [true, ["base.json", { allowJs: false }], ["jsconfig.json", {}]],
+      [true, ["jsconfig.json", {}], ["tsconfig.json", {}]],
+      [false, ["jsconfig.json", {}], ["tsconfig.json", { allowJs: false }]],
+      [false, ["jsconfig.base.json", {}]],
+    ] as [boolean, ...[string, object][]][]) {
+      for (const [name, compilerOptions] of chain)
+        fs.writeFileSync(
+          path.join(root, name),
+          JSON.stringify({ compilerOptions, include: ["src"] }),
+        );
+      assert.equal(
+        CompilerRootNames.extensions(
+          chain.map(([name]) => path.join(root, name)),
+        )?.includes(".js"),
+        expected,
+        JSON.stringify(chain),
+      );
+    }
     fs.writeFileSync(base, "{");
     assert.equal(CompilerRootNames.extensions([base, config]), undefined);
     assert.equal(CompilerRootNames.extensions([]), undefined);
@@ -142,6 +168,16 @@ export function test_compiler_root_names_skip_unmatched_files(): void {
       JSON.stringify({ compilerOptions: {}, include: ["src", "other"] }),
     );
     assert.notEqual(sourceRoot([config]), before);
+    fs.mkdirSync(path.join(root, "scripts"));
+    fs.writeFileSync(path.join(root, "scripts", "run.js"), "");
+    for (const [name, expected] of [
+      ["tsconfig.json", path.join(root, "src")],
+      ["jsconfig.json", root],
+    ] as const) {
+      const file = path.join(root, name);
+      fs.writeFileSync(file, JSON.stringify({ include: ["src", "scripts"] }));
+      assert.equal(sourceRoot([file]), expected, name);
+    }
   } finally {
     fs.rmSync(root, { force: true, recursive: true });
   }

@@ -40,7 +40,8 @@ export namespace CompilerRootNames {
    * WARNING (samchon/ttsc#2460): the options are the inherited ones. A base
    * config that sets `allowJs`, or `checkJs` without it, makes a new JavaScript
    * file a root, and a listing without its name let a stored build answer for a
-   * file nobody checked. A JSON file is a root when an `include` pattern ends
+   * file nobody checked. A `jsconfig.json` allows JavaScript without saying so,
+   * and hands that on to a config that extends it. A JSON file is a root when an `include` pattern ends
    * in `.json`, which a module resolution can allow without
    * `resolveJsonModule`.
    *
@@ -52,7 +53,7 @@ export namespace CompilerRootNames {
    * @evidence contracts/common.md#clear-and-simple-design One merge of the chain decides the list.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable config or a restated option answers undefined, which keeps the raw listing.
    * @evidence contracts/common.md#meaningful-documentation The summary states both answers, and the warning why the chain is read.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation Only option values are read; no path is compared.
+   * @evidence contracts/portability.md#os-neutral-implementation The host's path API gives the file name that implies `allowJs`, compared exactly as the compiler compares it.
    * @evidence contracts/performance.md#efficient-algorithms One read per config of the chain.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each recording and replay reads the current configs.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The returned array is the caller's.
@@ -87,8 +88,8 @@ export namespace CompilerRootNames {
   }
 
   /**
-   * The compiler options and `include` a config chain declares, the nearest
-   * declaration winning, or undefined when a config cannot be read.
+   * The compiler options and `include` a config chain declares, with the
+   * `allowJs` that a `jsconfig.json` implies, the nearest one winning, or undefined when a config cannot be read.
    */
   function declaredOptions(
     configPaths: readonly string[],
@@ -104,7 +105,18 @@ export namespace CompilerRootNames {
       } catch {
         return undefined;
       }
-      Object.assign(options, config.compilerOptions);
+      const own = { ...(config.compilerOptions as object | undefined) } as {
+        allowJs?: unknown;
+      };
+      // Every config of this name brings its own default, also as a base and
+      // over one. A null resets what is inherited, but alone it is skipped.
+      if (
+        path.basename(file) === "jsconfig.json" &&
+        (own.allowJs === undefined ||
+          (own.allowJs === null && configPaths.length === 1))
+      )
+        own.allowJs = true;
+      Object.assign(options, own);
       if ("include" in config) include = config.include;
     }
     return { options, include };
