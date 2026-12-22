@@ -35,7 +35,7 @@ func TestSuggestionRulesAskOnlyForAnEqualForm(t *testing.T) {
 
     {"no-useless-computed-key", "f({ ['a']: 1, [1]: 1, [('b')]() {}, get ['c']() { return 1; }, set ['c'](v) {} });", "", []string{"['a']", "[1]", "[('b')]", "['c']", "['c']"}},
     {"no-useless-computed-key", "class A { ['a'] = 1; static ['constructor']() {} ['prototype']() {} get ['b']() { return 1; } } const { ['c']: d } = e;", "", []string{"['a']", "['constructor']", "['prototype']", "['b']", "['c']"}},
-    {"no-useless-computed-key", "f({ ['__proto__']: 1, [a]: 1, [`${a}`]: 1, b: 1 }); class A { ['constructor']() {} static ['prototype']() {} static ['constructor'] = 1; } const { d } = e;", "", nil},
+    {"no-useless-computed-key", "f({ ['__proto__']: 1, [a]: 1, [`${a}`]: 1, [`a`]: 1, [1n]: 1, b: 1 }); class A { ['constructor']() {} static ['prototype']() {} static ['constructor'] = 1; } const { d } = e;", "", nil},
 
     {"operator-assignment", "x = x - 1; x = x % 2; x = x << 1; x = x >> 1; x = x >>> 1; x = (x + 1); a.b = a['b'] ** 2; x = y * x; x = y | x;", "", []string{"x = x - 1", "x = x % 2", "x = x << 1", "x = x >> 1", "x = x >>> 1", "x = (x + 1)", "a.b = a['b'] ** 2", "x = y * x", "x = y | x"}},
     {"operator-assignment", "x = y - x; x = 'a' + x; x = x && y; x = x == y; f().a = f().a + 1; x = y + 1; x += x + 1; x = x;", "", nil},

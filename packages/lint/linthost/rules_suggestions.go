@@ -1315,15 +1315,12 @@ func (noUselessComputedKey) Check(ctx *Context, node *shimast.Node) {
   if computed == nil || computed.Expression == nil {
     return
   }
-  // Only fire when the computed key is a string / numeric / template
-  // literal — a bare identifier inside `[ ]` reads its *value* and is
-  // not equivalent to the same identifier as a static key.
+  // Only fire when the computed key is a string or numeric literal. A bare
+  // identifier inside `[ ]` reads its *value*, a template is no property name
+  // without the brackets, and TypeScript rejects a bigint there.
   expr := stripParens(computed.Expression)
   switch expr.Kind {
-  case shimast.KindStringLiteral,
-    shimast.KindNoSubstitutionTemplateLiteral,
-    shimast.KindNumericLiteral,
-    shimast.KindBigIntLiteral:
+  case shimast.KindStringLiteral, shimast.KindNumericLiteral:
     if !computedKeyChangesMeaning(node, stringLiteralText(expr)) {
       ctx.Report(name, "Unnecessarily computed property key.")
     }
