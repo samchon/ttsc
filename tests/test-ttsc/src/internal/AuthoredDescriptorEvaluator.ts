@@ -71,7 +71,10 @@ export class AuthoredDescriptorEvaluator {
     );
   }
 
-  /** The answer of a runtime that is the executable it was started from. */
+  /**
+   * The answer of a runtime that is the executable it was started from and that
+   * loaded no module before the probe.
+   */
   public static runtime(
     executable: string,
     features: { bun?: boolean; registerHooks?: boolean } = {},
@@ -80,6 +83,7 @@ export class AuthoredDescriptorEvaluator {
       stdout: JSON.stringify({
         bun: false,
         executable,
+        preloadGraph: [],
         registerHooks: true,
         ...features,
       }),

@@ -35,10 +35,7 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  */
 export function test_plugin_load_answers_hold_only_while_their_inputs_do(): void {
   const root = TestProject.physicalPath(
-    TestProject.tmpdir(
-      "ttsc-plugin-load-answers-",
-      path.join(TestProject.WORKSPACE_ROOT, ".cache"),
-    ),
+    TestProject.tmpdir("ttsc-plugin-load-answers-"),
   );
   const cacheDir = path.join(root, "cache");
   const answers = path.join(

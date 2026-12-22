@@ -24,7 +24,7 @@ import { declaresHostInputReads } from "../../../../../packages/ttsc/src/plugin/
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual declaresHostInputReads and PluginDescriptorEvaluationCache.write/read on private files. Literal declaration booleans, exact returned evaluations, absent publication and null misses distinguish declaration, persistence and currentness.
  * @evidence contracts/testing.md#independent-expectations Independent SHA-256 over authored bytes and native realpath over owned inputs supply observations; unchanged inputs permit the exact authored answer, changed bytes/candidate existence/physical target require null. Explicit declaration tables and writer refusals are contract expectations, not outputs copied from cache helpers.
- * @evidence contracts/testing.md#distinguishing-cases Includes empty/absent/malformed declarations, missing input keys, invalid declared values, incomplete observations, conflicting declared content, empty proof, extra external content without invented realpath, unchanged hits, content movement/restoration, missing candidate appearance, identical-content directory-link retargeting, a folder without content behind a link, a dated hit against an undated miss, a marked default store against a foreign entry path and an unusable marker, prior proof-generation and foreign-format refusal, each malformed input row, a missing descriptor, corrupt entries and a directory at the entry path. Directory read refusal is not certification of permission-denied input behavior.
+ * @evidence contracts/testing.md#distinguishing-cases Includes empty/absent/malformed declarations, missing input keys, invalid declared values, incomplete observations, conflicting declared content, empty proof, extra external content without invented realpath, unchanged hits, content movement/restoration, missing candidate appearance, identical-content directory-link retargeting, a folder and a file no read succeeds on behind a link, a dated hit against an undated miss, a marked default store against a foreign entry path and an unusable marker, prior proof-generation and foreign-format refusal, each malformed input row, a missing descriptor, corrupt entries and a directory at the entry path. Directory read refusal is not certification of permission-denied input behavior.
  * @evidence contracts/testing.md#execution-ownership One matching source unit directly invokes production-used policies without locate, evaluator, Go, compiler, installation or product host. Native files and a Windows junction/POSIX directory link are owned inputs; failures are aggregated and final root cleanup errors retained. Authored observation completeness is a premise, not producer or atomic-snapshot certification; selection/runtime remain unexecuted.
  */
 export function test_descriptor_evaluation_cache_preserves_declared_observation_policy(): void {
@@ -229,22 +229,41 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
       PluginDescriptorEvaluationCache.write(unmarked, value, refused);
       assert.equal(fs.existsSync(unmarked), false);
     });
-    check("folder reached through a link", () => {
+    check("folder and unreadable file reached through a link", () => {
       const target = path.join(root, "folder");
       const alias = path.join(root, "folder-alias");
+      const locked = path.join(alias, "locked.txt");
       fs.mkdirSync(target);
+      fs.writeFileSync(path.join(target, "locked.txt"), bytes, "utf8");
       fs.symlinkSync(
         target,
         alias,
         process.platform === "win32" ? "junction" : "dir",
       );
       const value = evaluation();
-      value.inputs = [alias];
-      value.hostInputHashes = { [alias]: null };
-      value.hostInputRealpaths = { [alias]: target };
+      value.inputs = [alias, locked];
+      value.hostInputHashes = {
+        [alias]: digest("ttsc:host-input:directory\0"),
+        [locked]: null,
+      };
+      value.hostInputRealpaths = {
+        [alias]: target,
+        [locked]: path.join(target, "locked.txt"),
+      };
       const entry = path.join(root, "folder.json");
       PluginDescriptorEvaluationCache.write(entry, value);
-      assert.deepEqual(PluginDescriptorEvaluationCache.read(entry), value);
+      assert.deepEqual(
+        PluginDescriptorEvaluationCache.read(
+          entry,
+          HostInputObservationPhase.create({ readFile: () => undefined }),
+        ),
+        value,
+      );
+      assert.equal(
+        PluginDescriptorEvaluationCache.read(entry),
+        null,
+        "a file that can be read again is another state",
+      );
     });
     check("prior producer proof generation", () => {
       const entry = path.join(root, "previous-generation.json");
