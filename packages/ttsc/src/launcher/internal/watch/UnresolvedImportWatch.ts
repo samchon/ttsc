@@ -56,7 +56,7 @@ export class UnresolvedImportWatch {
   private readonly watchers = new Map<string, DirectoryWatcher>();
 
   /** Nothing is asked or watched before the first `follow`. */
-  public constructor(private readonly topology: UnresolvedImportWatch.Owner) {}
+  public constructor(private readonly topology: Owner) {}
 
   /**
    * Take what the last build left unresolved.
@@ -85,15 +85,6 @@ export class UnresolvedImportWatch {
 
   /**
    * The question or decision still in progress, if any.
-   *
-   * @evidence contracts/common.md#principled-implementation Both the running question and the decision an event scheduled count.
-   * @evidence contracts/common.md#clear-and-simple-design One getter serves the topology's idle barrier.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Quiet time stands for nothing.
-   * @evidence contracts/common.md#meaningful-documentation The summary states what undefined means.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation No native operation runs.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms Two fields are read.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The present state is read.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is kept for the caller.
    */
   public get pending(): Promise<void> | undefined {
     return (
@@ -288,33 +279,20 @@ export class UnresolvedImportWatch {
   }
 }
 
-export namespace UnresolvedImportWatch {
-  /**
-   * What the watch uses of the topology that owns it.
-   *
-   * @evidence contracts/common.md#principled-implementation Each member is the topology's own answer: its project, its watchers, its members and its callbacks.
-   * @evidence contracts/common.md#clear-and-simple-design Six members separate this watch from the topology's state.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Every member runs the topology's production operation.
-   * @evidence contracts/common.md#meaningful-documentation Each member states what it answers.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation The signatures execute nothing.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms The signatures choose no algorithm.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The signatures grant no reuse.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signatures acquire nothing.
-   */
-  export interface Owner {
-    /** Whether a directory's entries reach the topology now, asked per batch. */
-    hears: () => (directory: string) => boolean;
-    /** Whether a file is a member of the watched Program. */
-    holds: (file: string) => boolean;
-    /** Ask the compiler where it looked for the imports it cannot resolve. */
-    locate: () => Promise<ReturnType<typeof locateUnresolvedImports>>;
-    /** A place moved, or several did when no single file stands for them. */
-    onAppear: (location: string | undefined) => void;
-    /** The compiler or a watch failed. */
-    onError: (error: unknown) => void;
-    openDirectoryWatch: typeof watchDirectory;
-  }
-}
+/** What the watch uses of the topology that owns it. */
+type Owner = {
+  /** Whether a directory's entries reach the topology now, asked per batch. */
+  hears: () => (directory: string) => boolean;
+  /** Whether a file is a member of the watched Program. */
+  holds: (file: string) => boolean;
+  /** Ask the compiler where it looked for the imports it cannot resolve. */
+  locate: () => Promise<ReturnType<typeof locateUnresolvedImports>>;
+  /** A place moved, or several did when no single file stands for them. */
+  onAppear: (location: string | undefined) => void;
+  /** The compiler or a watch failed. */
+  onError: (error: unknown) => void;
+  openDirectoryWatch: typeof watchDirectory;
+};
 
 /** Fold a name as the loosest filesystem does. */
 function fold(name: string): string {

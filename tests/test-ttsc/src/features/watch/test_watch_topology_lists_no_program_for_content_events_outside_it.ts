@@ -25,6 +25,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * report a file copied in with an older birth time as `change`, so it keeps the
  * name rules and lists for each of these events.
  *
+ * Each backend's rules are followed on every system.
+ *
  * 1. Watch a project whose listing holds `src/main.ts` beside untracked
  *    `src/sibling.ts`, `src/types.d.ts` and `src/vendor.js`, and deliver
  *    `change` for each after reading it, including a `package.json` written
@@ -50,6 +52,10 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_lists_no_program_for_content_events_outside_it(): Promise<void> {
+  await Promise.all((["win32", "linux", "darwin"] as const).map(run));
+}
+
+async function run(platform: "darwin" | "linux" | "win32"): Promise<void> {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-watch-content-outside-"),
   );
@@ -102,16 +108,21 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
       listings++;
       return [main];
     },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { platform, streams: () => true },
   );
   const decided = async () => {
     await topology.whenIdle();
   };
   let counted = 0;
   const listed = (expected: number, message: string) => {
-    assert.equal(listings - counted, expected, message);
+    assert.equal(listings - counted, expected, `${platform}: ${message}`);
     counted = listings;
   };
-  const narrowed = process.platform === "win32" || process.platform === "linux";
+  const narrowed = platform !== "darwin";
   const read = (file: string) => {
     fs.readFileSync(file);
     deliverWatchEvent(recorder.watchers, file, "change");
@@ -128,7 +139,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     deliverWatchEvent(recorder.watchers, source, "change");
     await decided();
     listed(
-      process.platform === "win32" ? 0 : 1,
+      platform === "win32" ? 0 : 1,
       "only the recursive Windows backend reports the directory's entries",
     );
 
@@ -191,7 +202,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     await decided();
     listed(1, "a source moved in lists");
     // Only the recursive Windows backend hears a directory holding no member.
-    if (process.platform === "win32") {
+    if (platform === "win32") {
       changes.length = 0;
       fs.writeFileSync(unrelated, JSON.stringify({ name: "tools", v: 2 }));
       deliverWatchEvent(recorder.watchers, unrelated, "change");

@@ -1,8 +1,6 @@
-import type {
-  SpawnSyncOptions,
-  SpawnSyncReturns,
-} from "node:child_process";
+import type { SpawnSyncOptions, SpawnSyncReturns } from "node:child_process";
 
+import type { ensureExecutable } from "../../../compiler/internal/ensureExecutable";
 import type { resolveBinary } from "../../../compiler/internal/resolveBinary";
 import type { resolveTsgo } from "../../../compiler/internal/resolveTsgo";
 import type { spawnNative } from "../../../compiler/internal/spawnNative";
@@ -28,13 +26,13 @@ import type { loadProjectPlugins } from "../../../plugin/internal/load/loadProje
  */
 export interface LSPLaunchEdges {
   /** Find the native server, or null when none is installed. */
-  readonly binary: () => string | null;
+  readonly binary: FindServer;
 
   /** What the server and its sidecars inherit. */
   readonly env: NodeJS.ProcessEnv;
 
   /** Find the native helper that loads plugins. */
-  readonly helper: () => ReturnType<typeof resolveBinary>;
+  readonly helper: typeof resolveBinary;
 
   /** Select the Node executable a sidecar runs its JavaScript with. */
   readonly node: typeof resolveNodeBinary;
@@ -43,23 +41,31 @@ export interface LSPLaunchEdges {
   readonly plugins: typeof loadProjectPlugins;
 
   /** Let the server's file be executed. */
-  readonly prepare: (binary: string) => void;
+  readonly prepare: typeof ensureExecutable;
 
   /** Ask a plugin sidecar one question. */
   readonly spawn: typeof spawnNative;
 
   /** Run the server to its end: once for its options, once as the session. */
-  readonly start: (
-    binary: string,
-    args: readonly string[],
-    options: SpawnSyncOptions,
-  ) => SpawnSyncReturns<string | Buffer>;
+  readonly start: StartServer;
 
-  readonly stderr: { write(text: string | Buffer): unknown };
-  readonly stdout: { write(text: string | Buffer): unknown };
+  readonly stderr: Output;
+  readonly stdout: Output;
 
   /** Find the project's compiler. */
-  readonly tsgo: (
-    options?: Parameters<typeof resolveTsgo>[0],
-  ) => ReturnType<typeof resolveTsgo>;
+  readonly tsgo: FindCompiler;
 }
+
+type FindServer = () => string | null;
+
+type FindCompiler = (
+  options?: Parameters<typeof resolveTsgo>[0],
+) => ReturnType<typeof resolveTsgo>;
+
+type StartServer = (
+  binary: string,
+  args: readonly string[],
+  options: SpawnSyncOptions,
+) => SpawnSyncReturns<string | Buffer>;
+
+type Output = { write(text: string | Buffer): unknown };

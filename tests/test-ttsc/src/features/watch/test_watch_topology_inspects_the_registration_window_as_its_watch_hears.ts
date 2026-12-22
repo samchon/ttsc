@@ -65,6 +65,7 @@ export async function test_watch_topology_inspects_the_registration_window_as_it
   const listings = async (
     fixture: ReturnType<typeof project>,
     window: () => void = () => undefined,
+    platform: NodeJS.Platform = process.platform,
   ): Promise<number> => {
     let listed = 0;
     let next: (() => void) | undefined = window;
@@ -93,6 +94,11 @@ export async function test_watch_topology_inspects_the_registration_window_as_it
         next = undefined;
         return [fixture.main];
       },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { platform, streams: () => true },
     );
     try {
       topology.refresh(false);
@@ -117,11 +123,16 @@ export async function test_watch_topology_inspects_the_registration_window_as_it
   // Writing moved each change time, which no call sets back: let the read
   // start past the slack it keeps for the file time's granularity.
   await waitPastFileTimeSlack(installedBefore.root);
-  assert.equal(
-    await listings(installedBefore),
-    process.platform === "win32" ? 2 : 1,
-    "an unchanged package tree costs a listing only where the backend hears below it",
-  );
+  for (const [platform, listed] of [
+    ["win32", 2],
+    ["linux", 1],
+    ["darwin", 1],
+  ] as const)
+    assert.equal(
+      await listings(installedBefore, undefined, platform),
+      listed,
+      `an unchanged package tree costs a listing only where the backend hears below it: ${platform}`,
+    );
 
   // Names the compiler never reads, written in the window and before it.
   const quiet = project("ttsc-watch-window-quiet-", {

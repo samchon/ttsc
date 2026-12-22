@@ -563,15 +563,14 @@ export const test_ttscserver_selection_snapshot_retains_reload_fingerprints =
     }
   };
 
-/** Exercise manifest allocation with a file alias and a chosen temp directory. */
+/** The manifest is placed outside every root of a project behind a file alias. */
 function verifyManifestConfigBoundary(): void {
   const root = TestProject.physicalPath(
-    TestProject.tmpdir("ttscserver-manifest-config-", "/tmp"),
+    TestProject.tmpdir("ttscserver-manifest-config-"),
   );
   const invocation = path.join(root, "invocation");
   const logical = path.join(root, "logical");
   const physical = path.join(root, "physical");
-  const inherited = process.env.TMPDIR;
   try {
     for (const dir of [invocation, logical, physical]) fs.mkdirSync(dir);
     const config = path.join(logical, "tsconfig.json");
@@ -583,21 +582,30 @@ function verifyManifestConfigBoundary(): void {
     });
     assert.equal(identity.logicalProjectRoot, logical);
     assert.equal(identity.physicalProjectRoot, physical);
-    // The case is synchronous, so no other one sees this directory.
-    process.env.TMPDIR = physical;
-    const parents = [invocation, identity].map((project) => {
-      const transport = materializeLSPPluginManifest({}, project);
-      try {
-        return path.dirname(path.dirname(transport.path));
-      } finally {
-        transport.dispose();
-      }
+    const asked = [invocation, identity].map((project) => {
+      const request: unknown[] = [];
+      const directory = path.join(root, "chosen");
+      const transport = materializeLSPPluginManifest(
+        { plugins: [] },
+        project,
+        (...args) => {
+          request.push(...args);
+          fs.mkdirSync(directory);
+          return directory;
+        },
+      );
+      assert.equal(path.dirname(transport.path), directory);
+      assert.equal(fs.readFileSync(transport.path, "utf8"), '{"plugins":[]}');
+      transport.dispose();
+      assert.equal(fs.existsSync(directory), false);
+      return request;
     });
-    assert.deepEqual(parents, [physical, fs.realpathSync.native("/tmp")]);
-    assert.deepEqual(fs.readdirSync(physical), ["custom.json"]);
+    assert.deepEqual(asked[0], ["ttsc-lsp-", invocation, undefined]);
+    const [prefix, project, roots] = asked[1]!;
+    assert.deepEqual([prefix, project], ["ttsc-lsp-", logical]);
+    for (const excluded of [logical, physical])
+      assert.ok((roots as string[]).includes(excluded), excluded);
   } finally {
-    if (inherited === undefined) delete process.env.TMPDIR;
-    else process.env.TMPDIR = inherited;
     fs.rmSync(root, { recursive: true });
   }
 }

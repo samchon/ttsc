@@ -55,6 +55,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_lets_a_following_report_answer_the_listing_after_registration(): Promise<void> {
+  for (const platform of ["win32", "linux", "darwin"] as const)
+    await run(platform);
+}
+
+async function run(platform: "darwin" | "linux" | "win32"): Promise<void> {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-watch-report-follows-"),
   );
@@ -130,6 +135,11 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
         afterLibraryListing = undefined;
         return answer;
       },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { platform, streams: () => true },
     );
     current = topology;
     return { changes, compiler, library, listed, recorder, topology };
@@ -255,7 +265,7 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     await settled();
     assert.equal(
       edited(late.changes, deeper),
-      process.platform !== "win32",
+      platform !== "win32",
       `a member written after its build began, in a directory nothing watched, rebuilds as its edit unless a recursive watcher heard it: ${JSON.stringify(late.changes)}`,
     );
     assert.ok(

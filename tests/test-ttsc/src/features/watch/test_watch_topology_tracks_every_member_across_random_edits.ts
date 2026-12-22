@@ -27,7 +27,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * The Program is what `main.ts` reaches through imports, so untracked sources
  * lie beside it; an import added to a member is followed by a build that
  * reports or throws, as `runWatch` follows it. Events are those each backend
- * delivers: Windows watches recursively, Linux and macOS per directory.
+ * delivers: Windows watches recursively, Linux and macOS per directory. The seeds
+ * take turns over the three, on every system.
  *
  * 1. Watch a project whose listing is the sources `main.ts` reaches, with
  *    untracked sources and a `package.json` written past the file-time slack.
@@ -45,10 +46,15 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_tracks_every_member_across_random_edits(): Promise<void> {
-  for (let seed = 1; seed <= 10; ++seed) await run(seed);
+  const platforms = ["win32", "linux", "darwin"] as const;
+  for (let seed = 1; seed <= 12; ++seed)
+    await run(seed, platforms[seed % platforms.length]!);
 }
 
-async function run(seed: number): Promise<void> {
+async function run(
+  seed: number,
+  platform: "darwin" | "linux" | "win32",
+): Promise<void> {
   const root = TestProject.physicalPath(
     TestProject.tmpdir(`ttsc-watch-random-members-${seed}-`),
   );
@@ -119,18 +125,23 @@ async function run(seed: number): Promise<void> {
       ++listings;
       return members();
     },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { platform, streams: () => true },
   );
   const settled = async () => {
     await topology.whenIdle();
   };
-  const narrowed = process.platform === "win32" || process.platform === "linux";
+  const narrowed = platform !== "darwin";
   let state = seed * 2654435761;
   const next = (bound: number): number => {
     state = (Math.imul(state, 1103515245) + 12345) >>> 0;
     return state % bound;
   };
   const history: string[] = [];
-  const context = () => `seed ${seed} after ${history.join(" ")}`;
+  const context = () => `${platform} seed ${seed} after ${history.join(" ")}`;
   // A change naming the file, or a compiler invalidation naming none, which
   // rebuilds everything, hears an edit.
   const reported = (file: string): boolean =>
@@ -268,7 +279,7 @@ async function run(seed: number): Promise<void> {
           // A per-directory backend hears only the new directory; the
           // recursive Windows backend hears its entry too.
           deliverWatchEvent(recorder.watchers, directory, "rename");
-          if (process.platform === "win32")
+          if (platform === "win32")
             deliverWatchEvent(recorder.watchers, file, "rename");
         });
         history.push(`nest:${path.relative(source, file)}`);

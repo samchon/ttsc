@@ -26,9 +26,7 @@ export interface BuildEdges {
   readonly spawn?: typeof spawnNative;
 
   /** Start a resident host of its own. */
-  readonly resident?: (
-    options: ResidentCheckProcessOptions,
-  ) => ResidentCheckProcessPool.Process;
+  readonly resident?: StartResident;
 
   /** Select the Node executable a plugin runs its JavaScript with. */
   readonly node?: typeof resolveNodeBinary;
@@ -36,3 +34,7 @@ export interface BuildEdges {
   /** Load the project's plugins, building the ones without a binary. */
   readonly plugins?: typeof loadProjectPlugins.steps;
 }
+
+type StartResident = (
+  options: ResidentCheckProcessOptions,
+) => ResidentCheckProcessPool.Process;

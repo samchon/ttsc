@@ -453,6 +453,9 @@ export class WatchTopology {
    *   native compiler on a thread of its own.
    * @param locateUnresolvedImports Where the compiler looked for the imports a
    *   build left unresolved; the default asks it on a thread of its own.
+   * @param backend Whose rules the opened watches follow: what a recursive one
+   *   hears, which names arrive and what is lost without notice. It says
+   *   nothing about paths, which follow the filesystem of this process.
    */
   public constructor(
     private readonly options: WatchTopologyOptions,
@@ -465,6 +468,7 @@ export class WatchTopology {
     private readonly snapshots: WatchTopologySnapshots = WatchFileSnapshot,
     private readonly getCompilerInputsInBackground: typeof listCompilerInputsInWorker = listCompilerInputsInWorker,
     locateUnresolvedImports: typeof locateUnresolvedImportsInWorker = locateUnresolvedImportsInWorker,
+    private readonly backend: WatchBackend = NATIVE_BACKEND,
   ) {
     this.beginLexicalTransaction();
     this.unresolvedImports = new UnresolvedImportWatch({
@@ -622,7 +626,7 @@ export class WatchTopology {
   private observeUnlistedProject(): void {
     if (this.unlistedDirectories !== undefined) return;
     this.unlistedDirectories = new Set();
-    if (process.platform === "win32") return;
+    if (this.backend.platform === "win32") return;
     this.beginLexicalTransaction();
     const since = this.compilerListings.values().next().value?.pendingSince;
     const root = this.resolved?.members.projects[0]?.project.root;
@@ -1681,7 +1685,7 @@ export class WatchTopology {
       if (
         !notification.rename &&
         !notification.gap &&
-        process.platform !== "darwin"
+        this.backend.platform !== "darwin"
       )
         return;
       const resolved = resolveFilesystemPath(changed);
@@ -1716,7 +1720,7 @@ export class WatchTopology {
     for (const { changed, gap, lane, rename } of notifications) {
       if (lane !== "compiler") continue;
       if (changed === undefined || gap) return this.links.forget();
-      if (rename || process.platform === "darwin") this.links.doubt(changed);
+      if (rename || this.backend.platform === "darwin") this.links.doubt(changed);
     }
   }
 
@@ -1821,7 +1825,7 @@ export class WatchTopology {
     if (
       this.retireReplacedWatchers(this.directoryWatchers, named) ||
       // An ordinary directory became a link, or the other way around.
-      (process.platform === "win32" && this.outermost === undefined)
+      (this.backend.platform === "win32" && this.outermost === undefined)
     ) {
       heard = new Map(this.directoryWatchers);
       this.syncDirectoryWatchers();
@@ -1832,7 +1836,7 @@ export class WatchTopology {
       }
     }
     const members =
-      process.platform === "win32" && !compared
+      this.backend.platform === "win32" && !compared
         ? named
             .flatMap((directory) => this.membersWithin(directory))
             .filter((file) => fs.existsSync(file))
@@ -1858,7 +1862,7 @@ export class WatchTopology {
     const { changed, location } = notification;
     if (changed === undefined || !notification.rename) return [];
     const named =
-      process.platform !== "win32" &&
+      this.backend.platform !== "win32" &&
       path.basename(changed) === path.basename(location) &&
       !fs.existsSync(changed)
         ? [location]
@@ -1935,7 +1939,7 @@ export class WatchTopology {
    * events without notice, every file has one as a second source.
    */
   private watchedFiles(): ReadonlyMap<string, string> {
-    if (process.platform === "darwin" && FseventsStreams.shared() === undefined)
+    if (this.backend.platform === "darwin" && !this.backend.streams())
       return this.files;
     this.settleLinks();
     return this.linkedFiles;
@@ -2067,7 +2071,7 @@ export class WatchTopology {
     this.settleLinks();
     let desired: ReadonlyMap<string, string>;
     if (
-      process.platform === "win32" &&
+      this.backend.platform === "win32" &&
       this.observedDirectories.size === 0 &&
       this.outermost?.source === this.directories
     ) {
@@ -2092,7 +2096,7 @@ export class WatchTopology {
         this.linkHolders = this.directories;
         this.links.retain(next.values());
       }
-      if (process.platform === "win32") {
+      if (this.backend.platform === "win32") {
         const population = [...next.keys()].join("\0");
         const source =
           this.observedDirectories.size === 0 ? this.directories : undefined;
@@ -2128,7 +2132,7 @@ export class WatchTopology {
       this.directoryWatchers,
       desired,
       "compiler",
-      process.platform === "win32",
+      this.backend.platform === "win32",
       (location, error) => this.callbacks.onError(location, error),
     ).registered;
   }
@@ -2376,7 +2380,7 @@ export class WatchTopology {
    * that too where the link leads to a place it watches.
    */
   private unheardDirectories(created: readonly string[]): readonly string[] {
-    if (process.platform !== "win32") return created;
+    if (this.backend.platform !== "win32") return created;
     let heard: ((directory: string) => boolean) | undefined;
     return created.filter((directory) => {
       if (!isSymbolicLink(directory)) return false;
@@ -2464,7 +2468,7 @@ export class WatchTopology {
       const known = answers.get(key);
       if (known !== undefined) return known;
       let answer = watched.has(key);
-      if (!answer && process.platform === "win32") {
+      if (!answer && this.backend.platform === "win32") {
         const parent = path.dirname(directory);
         answer =
           parent !== directory &&
@@ -2499,7 +2503,7 @@ export class WatchTopology {
     return registeredDirectoriesMayHoldInputs({
       changedAt: compilerEntryChangedAt,
       directories: directories.values(),
-      recursive: process.platform === "win32",
+      recursive: this.backend.platform === "win32",
       // Outputs and ttsc's own build cache hold nothing the compiler reads,
       // however recently a build wrote there.
       settled: (directory) => {
@@ -2585,7 +2589,7 @@ export class WatchTopology {
       identities: this.lexicalIdentities,
       outputFiles: this.outputFiles,
       outputs: this.outputs.values(),
-      platform: process.platform,
+      platform: this.backend.platform,
       readSince: this.compilerMembershipReadSince(),
       trackedFiles: this.files,
       trackedIndex: this.trackedFilesIndex(),
@@ -2655,7 +2659,7 @@ export class WatchTopology {
       changed !== undefined &&
       !notification.rename &&
       !notification.gap &&
-      (process.platform === "win32" || process.platform === "linux") &&
+      (this.backend.platform === "win32" || this.backend.platform === "linux") &&
       !this.unreportedBuild &&
       !this.rootListingPending() &&
       !isPackageManifest(changed) &&
@@ -2796,7 +2800,7 @@ export class WatchTopology {
     since: number,
   ): Promise<string[]> {
     const found: string[] = [];
-    const recursive = process.platform === "win32";
+    const recursive = this.backend.platform === "win32";
     const { extensions } = this.trackedFilesIndex();
     const mapped = this.resolved?.mapped ?? [];
     const ownWrites = this.ownWriteDirectories();
@@ -4512,7 +4516,12 @@ export class WatchTopology {
       // the scan below observe whatever the gap swallowed.
       const strandsWatchers =
         changed !== undefined &&
-        projectInputReplacementStrandsWatchers(population, changed, identities);
+        projectInputReplacementStrandsWatchers(
+          population,
+          changed,
+          identities,
+          this.backend.platform,
+        );
       if (strandsWatchers) {
         this.retireProjectInputWatcher(location, identities);
         this.syncProjectInputWatchers();
@@ -5203,6 +5212,19 @@ type WatchTopologyCallbacks = {
    */
   onRewrite?(change: WatchInputChange, changedAt: number): void;
   onTopologyChange(): void;
+};
+
+/** The notification rules of the directory and file watches of a topology. */
+type WatchBackend = {
+  platform: NodeJS.Platform;
+
+  /** Whether macOS directory watches announce the events they lose. */
+  streams: () => boolean;
+};
+
+const NATIVE_BACKEND: WatchBackend = {
+  platform: process.platform,
+  streams: () => FseventsStreams.shared() !== undefined,
 };
 
 type ResolvedWatchTopology = {

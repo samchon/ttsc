@@ -21,37 +21,29 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Author the nine config, membership, lane, fingerprint and owner-handoff
  *    scenarios.
  * 2. Drive swallowed and event-first transitions through the directory owners. The
- *    recursive Windows mixed-membership scenario remains specific to that
- *    backend.
+ *    mixed-membership scenario follows the recursive rules of Windows on every
+ *    system.
  * 3. Collect every scenario result and require exact reports, errors and handle
  *    retirements.
  *
  * @evidence contracts/testing.md#behavioral-verification Preserves all nine handoff scenarios: swallowed config and membership events, event-first deduplication, deleted JSON handoff, Windows mixed membership, transient directory failure, replacement under a kept directory owner, config-deletion containment and close cancellation.
  * @evidence contracts/testing.md#independent-expectations Authored config/source/JSON changes, literal error and notification counts, distinct inode assertions and exact close counts define independent handoff outcomes.
- * @evidence contracts/testing.md#distinguishing-cases A swallowed config deletion reports one config change and, with nothing new in the registered directories, no listing error. A swallowed new compiler member reports one named compiler invalidation and no selection reload. A backend event that wins reconciliation reports one compiler change. Delayed events preserve the consumed project creation, mixed membership reload and reload-file or reload-directory decisions. An ENOENT directory read yields one config change and no error. An identical replacement is quiet until its next edit, and one beside a config deletion repeats neither the config notice nor lists. Close cancels reconciliation. No member heard through its directory acquires an owner of its own, and a replacement keeps every directory owner. Windows runs the recursive mixed-membership case.
+ * @evidence contracts/testing.md#distinguishing-cases A swallowed config deletion reports one config change and, with nothing new in the registered directories, no listing error. A swallowed new compiler member reports one named compiler invalidation and no selection reload. A backend event that wins reconciliation reports one compiler change. Delayed events preserve the consumed project creation, mixed membership reload and reload-file or reload-directory decisions. An ENOENT directory read yields one config change and no error. An identical replacement is quiet until its next edit, and one beside a config deletion repeats neither the config notice nor lists. Close cancels reconciliation. No member heard through its directory acquires an owner of its own, and a replacement keeps every directory owner. The mixed-membership case runs under the recursive rules on every system.
  * @evidence contracts/testing.md#execution-ownership Actual source WatchTopology and directory adapters consume recorded notifications and explicitly supplied absolute compiler membership. This unit starts no compiler process or native watcher; retained native E2E cases own compiler population and physical delivery. Every original semantic assertion remains in this unit.
  */
 export async function test_watch_topology_reconciles_compiler_inputs_after_registration() {
   const failures: Error[] = [];
-  for (const [run, platform] of [
-    [verifySwallowedConfigDeletion, "any"],
-    [verifySwallowedCompilerMembership, "any"],
-    [verifyBackendEventWinsReconciliation, "any"],
-    [verifyDeletedProjectMemberReconcilesBeforeFileNotification, "any"],
-    [verifyWindowsProjectCompilerMembershipHandoff, "win32"],
-    [verifyTransientReloadDirectoryFingerprintRace, "any"],
-    [verifyAtomicReplacementKeepsItsDirectoryOwner, "any"],
-    [verifyReplacementDoesNotRepeatConfigDeletion, "any"],
-    [verifyCloseCancelsReconciliation, "any"],
-  ] as const) {
-    // A scenario owned by another platform is reported rather than passed
-    // silently, so the run never claims coverage it did not execute.
-    if (platform === "win32" && process.platform !== "win32") {
-      console.log(
-        `  - ${run.name}: SKIPPED on ${process.platform} (${platform}-only scenario; no coverage claimed)`,
-      );
-      continue;
-    }
+  for (const run of [
+    verifySwallowedConfigDeletion,
+    verifySwallowedCompilerMembership,
+    verifyBackendEventWinsReconciliation,
+    verifyDeletedProjectMemberReconcilesBeforeFileNotification,
+    verifyWindowsProjectCompilerMembershipHandoff,
+    verifyTransientReloadDirectoryFingerprintRace,
+    verifyAtomicReplacementKeepsItsDirectoryOwner,
+    verifyReplacementDoesNotRepeatConfigDeletion,
+    verifyCloseCancelsReconciliation,
+  ]) {
     try {
       await run();
     } catch (error) {
@@ -346,6 +338,8 @@ async function verifyWindowsProjectCompilerMembershipHandoff(): Promise<void> {
     errors,
     () => (topologyChanges += 1),
     openFileWatch,
+    undefined,
+    { platform: "win32", streams: () => false },
   );
   try {
     topology.refresh(false);
@@ -864,6 +858,7 @@ function createTopology(
   onTopologyChange: () => void = () => undefined,
   openFileWatch: typeof fs.watch = fs.watch,
   readDirectory: typeof fs.readdirSync = fs.readdirSync,
+  backend?: ConstructorParameters<typeof WatchTopology>[10],
 ): WatchTopology {
   return new WatchTopology(
     {
@@ -892,6 +887,11 @@ function createTopology(
       assert.ok(inputs, "the case did not author compiler membership");
       return inputs;
     },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    backend,
   );
 }
 

@@ -169,10 +169,17 @@ export namespace WatchTopologyWorkerProtocol {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The type acquires nothing; its implementations own their threads and ports.
    */
   export interface Endpoint {
-    on(event: "message", listener: (reply: Reply) => void): unknown;
-    on(event: "error", listener: (error: unknown) => void): unknown;
-    once(event: "exit", listener: (code: number) => void): unknown;
-    postMessage(request: Request): void;
-    terminate(): Promise<unknown>;
+    on: Listen;
+    once: ListenOnce;
+    postMessage: Post;
+    terminate: Terminate;
   }
+
+  type Listen = {
+    (event: "message", listener: (reply: Reply) => void): unknown;
+    (event: "error", listener: (error: unknown) => void): unknown;
+  };
+  type ListenOnce = (event: "exit", listener: (code: number) => void) => unknown;
+  type Post = (request: Request) => void;
+  type Terminate = () => Promise<unknown>;
 }
