@@ -23,20 +23,12 @@ import {
  * @evidence contracts/testing.md#behavioral-verification The real serializer and resolver run over TTSC_METRO_OPTIONS. Each row compares the complete resolved value, including which optional keys exist.
  * @evidence contracts/testing.md#independent-expectations Every payload and expected value is an authored literal of the documented transport; none comes from the resolver.
  * @evidence contracts/testing.md#distinguishing-cases A full payload contrasts with an absent, empty, malformed and non-object one. Explicit false contrasts with an omitted field, mixed arrays with a bare string, and a private identity with an empty, numeric, null, absent and user-written one.
- * @evidence contracts/testing.md#execution-ownership Unit layer: two in-process functions of packages/metro/src/core/options.ts, with the variable restored after every row.
+ * @evidence contracts/testing.md#execution-ownership Unit layer: two in-process functions of packages/metro/src/core/options.ts, each row in an environment of its own.
  */
 export function test_options_cross_the_worker_environment(): void {
   const published = process.env[ENV_KEY];
-  const resolve = (raw: string | undefined): unknown => {
-    if (raw === undefined) delete process.env[ENV_KEY];
-    else process.env[ENV_KEY] = raw;
-    try {
-      return resolveOptionsFromEnv();
-    } finally {
-      if (published === undefined) delete process.env[ENV_KEY];
-      else process.env[ENV_KEY] = published;
-    }
-  };
+  const resolve = (raw: string | undefined): unknown =>
+    resolveOptionsFromEnv(raw === undefined ? {} : { [ENV_KEY]: raw });
   const discovery = {
     compilerOptions: undefined,
     precompile: undefined,
