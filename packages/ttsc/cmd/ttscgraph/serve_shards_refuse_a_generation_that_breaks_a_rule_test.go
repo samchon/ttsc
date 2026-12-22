@@ -182,19 +182,23 @@ func TestServeShardsRefuseAGenerationThatBreaksARule(t *testing.T) {
   refuse("one config under two paths", err, "config paths ")
   refuse("an external endpoint nobody described", installExternalShard(shards{}, identity, nil, map[string]int{"lib": 1, "released": 0}), "external edge target is absent from committed endpoints: lib")
 
-  // A finding goes to its owner, whatever it carried before.
+  // A finding goes to its owner, whatever it carried before, and takes the wire
+  // path the owner already holds: neither file here exists on disk.
   key := metadataServeGraphShardKey(identity)
+  config := identity.project + "/config/tsconfig.json"
   held := shards{
-    "a": {Diagnostics: []graph.Diagnostic{{File: "a.ts", Code: 1}}},
-    "b": {Diagnostics: []graph.Diagnostic{{File: "b.ts", Code: 1}}},
+    "a": {Source: &graph.SourceDigest{File: "a.ts"}, Diagnostics: []graph.Diagnostic{{File: "a.ts", Code: 1}}},
+    "b": {Source: &graph.SourceDigest{File: "b.ts"}, Diagnostics: []graph.Diagnostic{{File: "b.ts", Code: 1}}},
+    "c": {Config: &graph.FileDigest{File: "held.json"}},
     key: {},
   }
-  reported := []graph.Diagnostic{{File: file, Code: 1}, {Code: 2, Message: "y"}, {Code: 2, Message: "x"}}
-  moved, err := assignServeGraphDiagnostics(held, identity, reported, map[string]string{file: "a"})
+  reported := []graph.Diagnostic{{File: file, Code: 1}, {File: config, Code: 3}, {Code: 2, Message: "y"}, {Code: 2, Message: "x"}}
+  moved, err := assignServeGraphDiagnostics(held, identity, reported, map[string]string{file: "a", config: "c"})
   if err != nil {
     t.Fatal(err)
   }
-  if moved["a"] || !moved["b"] || !moved[key] || len(held["b"].Diagnostics) != 0 ||
+  if moved["a"] || !moved["b"] || !moved["c"] || !moved[key] || len(held["b"].Diagnostics) != 0 ||
+    !slices.Equal(held["c"].Diagnostics, []graph.Diagnostic{{File: "held.json", Code: 3}}) ||
     !slices.Equal(held[key].Diagnostics, []graph.Diagnostic{{Code: 2, Message: "x"}, {Code: 2, Message: "y"}}) {
     t.Errorf("assigned findings: moved %v, held %+v", moved, held)
   }

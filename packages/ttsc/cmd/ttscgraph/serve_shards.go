@@ -977,15 +977,17 @@ func assignServeGraphDiagnostics(
   for _, diagnostic := range diagnostics {
     key := metadataKey
     if diagnostic.File != "" {
-      owner, ok := sourceKeys[diagnostic.File]
-      if !ok {
+      // The owner carries the wire path of its file. Projecting the finding's
+      // own path would resolve links on disk for every finding of every edit.
+      key = sourceKeys[diagnostic.File]
+      switch owner := shards[key]; {
+      case owner.Source != nil:
+        diagnostic.File = owner.Source.File
+      case owner.Config != nil:
+        diagnostic.File = owner.Config.File
+      default:
         return nil, fmt.Errorf("ttscgraph: diagnostic source is absent from shard manifest: %s", diagnostic.File)
       }
-      relative, err := serveGraphFile(identity.project, diagnostic.File, identity.caseSensitive)
-      if err != nil {
-        return nil, err
-      }
-      key, diagnostic.File = owner, relative
     }
     owned[key] = append(owned[key], diagnostic)
   }

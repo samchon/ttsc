@@ -305,7 +305,7 @@ func TypescriptVersion() string { return shimcore.Version() }
 // node, edge, span, and diagnostic through its one cached path mapper.
 // texts maps a source file's path to the text the checker read (as SourceTexts
 // returns it); disk maps that path to the hex digest of its on-disk bytes, and
-// a path absent from it is reported with an empty Disk. configs and roots come
+// a path absent from it is reported with an empty Disk. configs and roots
 // must come from the same capture that produced texts. This constructor does not authenticate that origin or the completeness of declared capabilities.
 //
 // @evidence contracts/common.md#principled-implementation Supplied text is hashed directly and disk/config/root identities are copied. The caller must establish their common acquisition and declared capability coverage; sorting does not authenticate either.
