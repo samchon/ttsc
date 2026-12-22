@@ -23,7 +23,8 @@ import (
 //     each part of it. Only the valid one may move the Program. Name the first
 //     answer to another host, which must answer in full.
 //  2. Edit a source so that only its source map changes, and require the entry
-//     in the difference.
+//     in the difference. Then fail with a moved import, and require the edit
+//     after it to load.
 //  3. Release the project and require its next certified request to load.
 //  4. Link a plugin that changes trees, and require answers without a name and
 //     no Program kept: the difference from the last named answer, then the whole.
@@ -121,6 +122,19 @@ func TestTransformServeLoadsWithoutACertificate(t *testing.T) {
     t.Errorf("a changed map was left out: %s", mapped.Stdout)
   }
 
+  // A failed edit that moves an import rebuilds the Program from inputs the
+  // client's answer does not name, so a later certificate cannot describe it.
+  for _, text := range []string{"missing", "[missing]"} {
+    writeCheckServeFile(t, source, "import { missing } from \"./missing\";\nexport const value = "+text+";\n")
+    drifted, stderr := askTransformServe(t, state, transformServeRequest{
+      Nonce: text, Args: args, Generation: mapped.Generation, Complete: true, Changed: []string{source},
+    })
+    if drifted.Status != 2 || drifted.Generation != "" || drifted.Telemetry.ProgramLoads != 1 || drifted.Telemetry.ProgramUpdates != 0 {
+      t.Errorf("an edit to %s after a failed import: %+v %s", text, drifted, stderr)
+    }
+  }
+  writeCheckServeFile(t, source, "export const value =  1;\n")
+
   // 3. The release.
   released, stderr := askTransformServe(t, state, transformServeRequest{
     Nonce: "released", Args: args, Release: []string{""}, Generation: mapped.Generation, Complete: true,
@@ -152,15 +166,55 @@ func TestTransformServeLoadsWithoutACertificate(t *testing.T) {
   }
   t.Setenv("TTSC_LINKED_TRANSFORM_PROJECTS", "")
 
-  // 5. The graph.
+  // 5. The graph. Every call makes its own pointer, as two generations do.
+  held1, held2, yes, no := "1", "2", true, false
+  proofs := func(moved, found *string) map[string]*string {
+    same := held1
+    return map[string]*string{"same": &same, "moved": moved, "found": found, "absent": nil}
+  }
+  observed := func(moved *bool) map[string]driver.TransformInputObservation {
+    same := yes
+    return map[string]driver.TransformInputObservation{"same": {FileExists: &same}, "moved": {FileExists: moved}}
+  }
   for _, whole := range []bool{false, true} {
     run := &transformRun{
-      base:       &transformAnswer{graph: &driver.TransformGraph{Edges: map[string][]string{"a.ts": {"b.ts"}, "c.ts": nil}, Globals: []string{"g.d.ts"}}},
+      base: &transformAnswer{graph: &driver.TransformGraph{
+        Edges:             map[string][]string{"a.ts": {"b.ts"}, "c.ts": nil},
+        Globals:           []string{"g.d.ts"},
+        ResolutionInputs:  []string{"package.json"},
+        Candidates:        map[string][]string{"same": {"a"}, "moved": {"a"}},
+        InputHashes:       proofs(&held1, nil),
+        InputRealpaths:    proofs(&held1, nil),
+        InputObservations: observed(&yes),
+      }},
       baseID:     "held-1",
       wholeGraph: whole,
     }
-    out := transformResult{Graph: &driver.TransformGraph{Edges: map[string][]string{"a.ts": {"b.ts"}, "d.ts": {"a.ts"}}, Globals: []string{"g.d.ts"}}}
+    out := transformResult{Graph: &driver.TransformGraph{
+      Edges:             map[string][]string{"a.ts": {"b.ts"}, "d.ts": {"a.ts"}},
+      Globals:           []string{"g.d.ts"},
+      ResolutionInputs:  []string{"package.json"},
+      Candidates:        map[string][]string{"same": {"a"}, "moved": {"b"}},
+      InputHashes:       proofs(&held2, &held1),
+      InputRealpaths:    proofs(&held2, &held1),
+      InputObservations: observed(&no),
+    }}
     run.settle(&out)
+    proven, moved, same := []string{"found", "moved"}, []string{"moved"}, []string{"dependenciesComplete", "graph.globals", "graph.resolutionInputs"}
+    if whole {
+      proven, moved, same = []string{"absent", "found", "moved", "same"}, []string{"moved", "same"}, same[:1]
+    }
+    for section, c := range map[string]struct{ got, want []string }{
+      "hashes":       {slices.Sorted(maps.Keys(out.Graph.InputHashes)), proven},
+      "realpaths":    {slices.Sorted(maps.Keys(out.Graph.InputRealpaths)), proven},
+      "observations": {slices.Sorted(maps.Keys(out.Graph.InputObservations)), moved},
+      "candidates":   {slices.Sorted(maps.Keys(out.Graph.Candidates)), moved},
+      "unsent lists": {out.Delta.Same, same},
+    } {
+      if !slices.Equal(c.got, c.want) {
+        t.Errorf("whole=%v: the answer holds the %s %q, want %q", whole, section, c.got, c.want)
+      }
+    }
     edges, globals := []string{"d.ts"}, 0
     if whole {
       edges, globals = []string{"a.ts", "d.ts"}, 1

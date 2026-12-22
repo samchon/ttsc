@@ -28,6 +28,8 @@ import (
 //  2. After each answer require every mapper project opened so far to be
 //     closed, and the generation's Program to stay kept for lending.
 //  3. Build and rebuild the same project in a serve host and require the same.
+//  4. Check it in a check-serve host, then break its config: the Program kept for
+//     the repair has no open mapper project.
 //
 // @evidence contracts/testing.md#behavioral-verification The real transform-serve request handler and serve rebuild load the project through a mapper speaking the compiler's protocol; its request log is read after each answer, and the kept Program is read from the host state.
 // @evidence contracts/testing.md#independent-expectations A one-shot run closes every project it opens before it exits, so the oracle is that the mapper has received one closeProject per openProject when an answer is out; a successful status needs the mapper, because index.ts reads a column only the mapped text declares.
@@ -106,4 +108,23 @@ func TestResidentHostsStopTheContentMappersOfAKeptProgram(t *testing.T) {
   if serve.lender == nil {
     t.Fatal("serve edit: the host kept no Program to lend")
   }
+
+  // A check host keeps its mappers with its Program, which follows edits. The
+  // Program it drops for a load that fails waits for the repair without them.
+  log = serveMapper()
+  base, ok := parseHostOptions("check-serve", args, nil, nil)
+  if !ok {
+    t.Fatal("check-serve options were refused")
+  }
+  base.noEmit = true
+  check := &checkServeState{command: "check-serve", base: base}
+  defer check.close()
+  if first := serveCheckLine(t, check, checkServeRequest{}); first.Status != 0 || log.Count("openProject") != 1 || log.Count("closeProject") != 0 {
+    t.Fatalf("check-serve initial: %+v: %s", first, log.Methods())
+  }
+  write("tsconfig.json", "{")
+  if failed := serveCheckLine(t, check, checkServeRequest{Invalidate: true}); failed.Status != 2 || check.retired == nil {
+    t.Fatalf("check-serve failure: %+v, a Program kept to lend: %t", failed, check.retired != nil)
+  }
+  requireClosed("check-serve failure", 1)
 }

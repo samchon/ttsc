@@ -21,7 +21,8 @@ import (
 //     source in the reported files.
 //  2. Fix the source, then break it again, requiring incremental updates whose
 //     status and diagnostics equal a cold check each time.
-//  3. Add a new root and require the next cycle to load again.
+//  3. Move an import, which rebuilds the Program: the cycle counts as a load.
+//  4. Add a new root and require the next cycle to load again.
 //
 // @evidence contracts/testing.md#behavioral-verification Real checkServeState cycles must match cold RunCheckWithIO status and stderr after each edit, report growing update counts while reused, list the checked source, acknowledge complete reports and reload for an unknown root; a stale Program, a missing acknowledgement or a missed reload fails an assertion.
 // @evidence contracts/testing.md#independent-expectations Cold RunCheckWithIO of the same files is the differential oracle for diagnostics; load and update counts follow the protocol (one load, one update per compatible edit, a load for a new root).
@@ -62,10 +63,17 @@ func TestCheckServeReusesProgramAndMatchesColdCheck(t *testing.T) {
     assertColdCheck(t, args, cycle)
   }
 
+  writeCheckServeFile(t, source, "import { missing } from \"./missing\";\nexport const value = missing;\n")
+  moved := serveCheckLine(t, state, checkServeRequest{Changed: []string{source}})
+  if moved.Telemetry.Reused || moved.Telemetry.ProgramLoads != 2 || moved.Telemetry.ProgramUpdates != 2 {
+    t.Fatalf("new import cycle = %#v", moved)
+  }
+  assertColdCheck(t, args, moved)
+
   added := filepath.Join(root, "src", "added.ts")
   writeCheckServeFile(t, added, "export const added = 1;\n")
   reloaded := serveCheckLine(t, state, checkServeRequest{Changed: []string{added}})
-  if reloaded.Telemetry.Reused || reloaded.Telemetry.ProgramLoads != 2 ||
+  if reloaded.Telemetry.Reused || reloaded.Telemetry.ProgramLoads != 3 ||
     !reportsFile(reloaded.ProgramFiles, added) {
     t.Fatalf("new root cycle = %#v", reloaded)
   }

@@ -437,7 +437,6 @@ func (s *transformServeState) commit(project string, prog *driver.Program, next 
     return
   }
   _ = prog.ReleaseContentMappers()
-  prog.ResetSourceProjection()
   if s.committed == nil {
     s.committed = make(map[string]*driver.Program)
   }

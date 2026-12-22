@@ -50,9 +50,13 @@ func TestTransformFailureRetainsMissingResolutionGraph(t *testing.T) {
   var result struct {
     TypeScript  map[string]string `json:"typescript"`
     Diagnostics []struct {
-      Category string  `json:"category"`
-      Code     int     `json:"code"`
-      File     *string `json:"file"`
+      Category  string  `json:"category"`
+      Code      int     `json:"code"`
+      File      *string `json:"file"`
+      Start     *int    `json:"start"`
+      Length    *int    `json:"length"`
+      Line      int     `json:"line"`
+      Character int     `json:"character"`
     } `json:"diagnostics"`
     Graph *driver.TransformGraph `json:"graph"`
   }
@@ -64,6 +68,10 @@ func TestTransformFailureRetainsMissingResolutionGraph(t *testing.T) {
   }
   if len(result.Diagnostics) != 1 || result.Diagnostics[0].Code != 2307 || result.Diagnostics[0].Category != "error" || result.Diagnostics[0].File == nil {
     t.Fatalf("missing structured compiler diagnostic: %+v", result.Diagnostics)
+  }
+  // 'typed-dep' with its quotes is 11 characters, after 27 of the first line.
+  if at := result.Diagnostics[0]; at.Start == nil || *at.Start != 27 || at.Length == nil || *at.Length != 11 || at.Line != 1 || at.Character != 28 {
+    t.Fatalf("the diagnostic does not stand at the module name: %+v", at)
   }
   if filepath.Clean(*result.Diagnostics[0].File) != filepath.Join(root, "main.ts") {
     t.Fatalf("missing dependency diagnostic belongs to %q, want main.ts", *result.Diagnostics[0].File)

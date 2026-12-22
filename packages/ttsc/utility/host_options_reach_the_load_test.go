@@ -6,6 +6,8 @@ import (
   "slices"
   "strings"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
 // TestHostOptionsReachTheLoad verifies which private options each command
@@ -139,6 +141,14 @@ func TestHostOptionsReachTheLoad(t *testing.T) {
       t.Errorf("verbatim sources of %s: %t, %q", manifest, ok, report)
     }
   }
+
+  // The launcher names the config an author wrote beside a generated wrapper. Only
+  // an absolute name is one, so the refusal shows that the load received it.
+  t.Setenv(driver.SemanticConfigPathEnv, "authored.json")
+  if _, ok, report := load(hostOptions{}); ok || !strings.Contains(report, "authored.json") {
+    t.Errorf("the load did not take the authored config's name: %t, %q", ok, report)
+  }
+  t.Setenv(driver.SemanticConfigPathEnv, "")
 
   project := []string{"--cwd", root, "--tsconfig", "tsconfig.json"}
   for _, c := range []struct {

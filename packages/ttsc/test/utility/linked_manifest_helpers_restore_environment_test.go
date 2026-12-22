@@ -56,6 +56,15 @@ func TestUtilityLinkedManifestHelpersRestoreEnvironment(t *testing.T) {
   if got := os.Getenv(driver.LinkedPluginsEnv); got != "previous" {
     t.Fatalf("manifest env was not restored: %q", got)
   }
+  // A host without plugins must not run the ones an outer invocation named.
+  restore = utilitySetLinkedPluginManifest(" ")
+  if got, ok := os.LookupEnv(driver.LinkedPluginsEnv); ok {
+    t.Fatalf("an empty manifest kept the earlier one: %q", got)
+  }
+  restore()
+  if got := os.Getenv(driver.LinkedPluginsEnv); got != "previous" {
+    t.Fatalf("a cleared manifest was not restored: %q", got)
+  }
   if err := os.Unsetenv(driver.LinkedPluginsEnv); err != nil {
     t.Fatal(err)
   }
