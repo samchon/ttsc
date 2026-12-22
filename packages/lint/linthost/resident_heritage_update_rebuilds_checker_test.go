@@ -30,7 +30,7 @@ func TestResidentHeritageUpdateRebuildsChecker(t *testing.T) {
   writeFile(t, filepath.Join(root, "string-default.ts"), "export interface Box<T = string> {}\n")
   writeFile(t, filepath.Join(root, "number-default.ts"), "export interface Box<T = number> {}\n")
   writeFile(t, main, "import { Box } from './string-default';\ninterface Result extends Box<string> {}\n")
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true, needsRuleChecker: true})
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{forceNoEmit: true, needsRuleChecker: true})
   if err != nil || len(diags) != 0 {
     t.Fatalf("load: err=%v diagnostics=%v", err, diags)
   }

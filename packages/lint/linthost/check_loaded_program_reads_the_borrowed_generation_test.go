@@ -24,7 +24,7 @@ import (
 func TestCheckLoadedProgramReadsTheBorrowedGeneration(t *testing.T) {
   root := seedLintProject(t, "export async function run() { var value = 1; await value; }\n")
   seedLintRules(t, root, map[string]string{"typescript/await-thenable": "error", "no-var": "warn"})
-  prog, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true, needsRuleChecker: true})
+  prog, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{forceNoEmit: true, needsRuleChecker: true})
   if err != nil || len(diagnostics) != 0 || prog == nil {
     t.Fatalf("load Program: diagnostics=%v err=%v", diagnostics, err)
   }
@@ -62,7 +62,7 @@ func TestCheckLoadedProgramReadsTheBorrowedGeneration(t *testing.T) {
     repeat.Observations.InputObservations[config].NativePredicates[0].Digest != observed.InputObservations[config].NativePredicates[0].Digest {
     t.Fatalf("repeated borrowed check: result=%+v engine builds=%d err=%v", repeat, state.engineBuilds, err)
   }
-  repaired, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true, needsRuleChecker: true})
+  repaired, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{forceNoEmit: true, needsRuleChecker: true})
   if err != nil || len(diagnostics) != 0 || repaired == nil {
     t.Fatalf("load repaired Program: diagnostics=%v err=%v", diagnostics, err)
   }

@@ -35,7 +35,7 @@ func TestConfigMatchSharesFreshSourcePaths(t *testing.T) {
     writeFile(t, filepath.Join(first, fmt.Sprintf("source%d.ts", i)), "export {};")
   }
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"noLib":true},"include":["alias/*.ts"]}`)
-  p, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true})
+  p, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{forceNoEmit: true})
   if err != nil || len(diagnostics) != 0 || p == nil {
     t.Fatalf("load: %v, diagnostics: %v", err, diagnostics)
   }

@@ -2,8 +2,10 @@ package linthost
 
 import (
   "path/filepath"
+  "slices"
   "sort"
   "strconv"
+  "strings"
   "testing"
 )
 
@@ -11,21 +13,21 @@ import (
 // compares the observed finding fingerprints after an incremental edit and a
 // cold load of the edited project.
 //
-// The two paths share rule implementations. Their nonempty and changed-result
-// guards distinguish an ignored edit, while differential equality checks rule,
-// file basename, positions and message. Configuring the registry on these two
+// The two paths share rule implementations. The finding on a removed var tells
+// an ignored edit, while differential equality checks rule, file basename,
+// positions and message. Configuring the registry on these two
 // TypeScript files does not exercise every rule branch or certify shared rule
 // correctness, severity, fixes or suggestions.
 //
 //  1. Enable every registered rule and lint a two-file project cold.
 //  2. Edit one file on disk, applyChange only that file, and re-lint the warm
 //     Program.
-//  3. Assert the findings equal a cold load of the edited project, and that the
-//     edit changed the findings at all (so the comparison cannot pass vacuously).
+//  3. Assert the finding on the removed var is gone, and the findings equal a
+//     cold load of the edited project.
 //
 // @evidence contracts/testing.md#behavioral-verification Every registered rule is enabled before and after the authored source edit; the observed incremental and cold finding fingerprints must agree and differ from the original nonempty result.
-// @evidence contracts/testing.md#independent-expectations Cold loading provides a differential oracle independent of the incremental update mechanism but shares rule implementations, so shared rule defects remain indistinguishable. The original nonempty set and changed-result assertion reject vacuous reuse.
-// @evidence contracts/testing.md#distinguishing-cases One source edit turns var into const, loose into strict equality and adds a declaration; the incremental fingerprint (rule, file basename, positions and message of each nonnil observed finding) must differ from the pre-edit fingerprint, which also requires that the seed produced findings, and must equal the fingerprint of a freshly loaded Program. Only this one edit shape is covered.
+// @evidence contracts/testing.md#independent-expectations Cold loading provides a differential oracle independent of the incremental update mechanism but shares rule implementations, so shared rule defects remain indistinguishable. The authored var states by itself which finding exists before the edit and is gone after it.
+// @evidence contracts/testing.md#distinguishing-cases One source edit turns var into const, loose into strict equality and adds a declaration; the incremental fingerprint (rule, file basename, positions and message of each nonnil observed finding) must lack the pre-edit finding of no-var and equal the fingerprint of a freshly loaded Program. Only this one edit shape is covered.
 // @evidence contracts/testing.md#execution-ownership Loads Programs with loadProgram, applies applyChange and configures every registered rule in an Engine for runLintCycle on temporary files in one process; because both paths share the rule implementations, a defect common to both would not be detected.
 func TestResidentWholeCorpusMatchesColdLoad(t *testing.T) {
   root := t.TempDir()
@@ -39,8 +41,6 @@ func TestResidentWholeCorpusMatchesColdLoad(t *testing.T) {
   "files": ["a.ts", "b.ts"]
 }
 `)
-  // The authored source must produce a nonempty finding set; comparing two empty
-  // sets would not distinguish an ignored edit.
   writeFile(t, filepath.Join(root, "a.ts"), `export const a = 1;
 export function keep(value: string): string {
   return value;
@@ -76,7 +76,7 @@ export function twice(n: number) {
   load := func(label string) *program {
     t.Helper()
     engine := newEngine()
-    prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+    prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{
       forceNoEmit:      true,
       needsRuleChecker: engine.NeedsTypeChecker(),
     })
@@ -92,9 +92,6 @@ export function twice(n: number) {
   warm := load("cold")
   defer warm.close()
   before := fingerprintFindings(warm.runLintCycle(newEngine()))
-  if len(before) == 0 {
-    t.Fatal("the corpus produced no findings on the seed source; the fixture cannot detect drift")
-  }
 
   // Edit b.ts on disk: `var` becomes `const`, the loose `==` becomes `===`, and
   // a statement is added. a.ts is untouched and its AST must be reused.
@@ -114,8 +111,14 @@ export function twice(n: number) {
   defer cold.close()
   want := fingerprintFindings(cold.runLintCycle(newEngine()))
 
-  if equalFingerprints(incremental, before) {
-    t.Fatal("the edit did not change any finding; the comparison would pass even if applyChange did nothing")
+  // The edit removes the only var of the project, so the finding on it goes.
+  reported := func(findings []string) bool {
+    return slices.ContainsFunc(findings, func(finding string) bool {
+      return strings.HasPrefix(finding, "no-var|b.ts|")
+    })
+  }
+  if !reported(before) || reported(incremental) {
+    t.Fatalf("no-var on b.ts before the edit = %t, after it = %t, want true and false", reported(before), reported(incremental))
   }
   if !equalFingerprints(incremental, want) {
     t.Fatalf(

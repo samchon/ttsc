@@ -46,7 +46,7 @@ func TestProgramFileRulesBorrowTheAssignedChecker(t *testing.T) {
   }{{4, false}, {4, true}, {1, false}} {
     single := pool.single
     engine := NewEngine(RuleConfig{name: SeverityWarn})
-    prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+    prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{
       checkers: pool.checkers, singleThreaded: single, needsRuleChecker: engine.needsStandalone,
     })
     if err != nil || len(diags) != 0 || prog == nil {

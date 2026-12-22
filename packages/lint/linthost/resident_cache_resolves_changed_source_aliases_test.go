@@ -18,6 +18,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The alternate spelling alone updates the source on a case-insensitive filesystem. A missing alternate path on a case-sensitive volume forces reacquisition. The check-serve telemetry test covers repeated notifications through the same applyChangedSources loop and counts actual updates.
 // @evidence contracts/testing.md#execution-ownership Exercises residentProgramCache in the package Go test process with a real temporary project and compiler Program, without a launched editor or daemon.
 func TestResidentCacheResolvesChangedSourceAliases(t *testing.T) {
+  runBesideOthers(t)
   root := seedLintProject(t, "export const value = 1;\n")
   opts := &lspCommandOptions{cwd: root, tsconfig: filepath.Join(root, "tsconfig.json")}
   cache := newResidentProgramCache()

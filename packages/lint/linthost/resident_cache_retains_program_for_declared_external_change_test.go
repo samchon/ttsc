@@ -22,6 +22,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The same unknown path docs/spec.md is applied twice: first with an external classification, which must leave the exact warm Program returned by the next acquisition, then without one, which must empty the cache. The classification is therefore the only variable between retention and discard; tracked TypeScript source changes are owned by other resident tests.
 // @evidence contracts/testing.md#execution-ownership Calls residentProgramCache.acquire, applyChanges and invalidate directly on one temporary project; Programs are loaded in process and no daemon is started.
 func TestResidentCacheRetainsProgramForDeclaredExternalChange(t *testing.T) {
+  runBesideOthers(t)
   root := seedLintProject(t, "export const value = 1;\n")
   opts := &lspCommandOptions{
     cwd:      root,

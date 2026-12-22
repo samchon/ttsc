@@ -28,7 +28,7 @@ func TestWindowsProjectSourceSelectionPreservesPhysicalAliases(t *testing.T) {
     }
   }
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"commonjs","preserveSymlinks":true},"files":["owned/main.ts"]}`)
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{})
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{})
   if err != nil || len(diags) != 0 {
     t.Fatalf("load: err=%v diagnostics=%v", err, diags)
   }

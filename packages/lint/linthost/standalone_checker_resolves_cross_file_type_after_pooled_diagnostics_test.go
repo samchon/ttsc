@@ -47,7 +47,7 @@ export declare const box: Box<string>;
 export const result = box.value;
 `)
 
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{
     checkers:         4,
     needsRuleChecker: true,
   })

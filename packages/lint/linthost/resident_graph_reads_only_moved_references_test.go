@@ -58,7 +58,7 @@ func TestResidentGraphReadsOnlyMovedReferences(t *testing.T) {
   files := shimcompiler.NewParsedFileCache()
   load := func() *program {
     t.Helper()
-    prog, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true, parsedFiles: files})
+    prog, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{forceNoEmit: true, parsedFiles: files})
     if err != nil || len(diagnostics) != 0 || prog == nil {
       t.Fatalf("load: %v, diagnostics: %v", err, diagnostics)
     }

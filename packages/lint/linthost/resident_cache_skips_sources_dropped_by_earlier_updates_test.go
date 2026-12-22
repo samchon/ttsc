@@ -18,6 +18,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The notification names the import edit before the dropped source, the order that reached the Program update with a source the new Program no longer contains. TestResidentCacheResolvesChangedSourceAliases covers a single retained source.
 // @evidence contracts/testing.md#execution-ownership Exercises residentProgramCache in the package Go test process with a real temporary project and compiler Program, without a launched editor or daemon.
 func TestResidentCacheSkipsSourcesDroppedByEarlierUpdates(t *testing.T) {
+  runBesideOthers(t)
   root := seedLintProject(t, "import \"./a\";\nexport const main = 1;\n")
   a := filepath.Join(root, "src", "a.ts")
   b := filepath.Join(root, "src", "b.ts")

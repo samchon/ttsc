@@ -27,6 +27,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Unchanged cycles, body edits and unrelated files separate reuse from created, deleted, shadowing, renamed, linked and out-of-Program targets, import edits and option changes, with a syntax rule and a type-aware one.
 // @evidence contracts/testing.md#execution-ownership In-process cycles over a temporary project; counters belong to the state under test.
 func TestResidentBoundaryRulesFollowMovedTargetsOnly(t *testing.T) {
+  runBesideOthers(t)
   for name, rule := range map[string]string{
     "syntax": "boundaries/element-types",
     "types":  "boundaries/dependencies",
