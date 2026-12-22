@@ -197,14 +197,14 @@ export async function test_resident_transform_serve_host_answers_as_the_command_
   );
   const answering = large.client.run([], {});
   while (nonce === "") await turn();
-  const text = "x".repeat(32 << 20);
+  const text = "x".repeat(8 << 20);
   const frames = authorTransformServe.frames(nonce, {
     reply: { status: 0, stdout: text },
   });
   const stream = Buffer.from(frames.stdout);
   const chunks: Buffer[] = [];
-  for (let at = 0; at < stream.length; at += 16 << 10)
-    chunks.push(stream.subarray(at, at + (16 << 10)));
+  for (let at = 0; at < stream.length; at += 2 << 10)
+    chunks.push(stream.subarray(at, at + (2 << 10)));
   // A plain reader joins the chunks once and parses the line once.
   let started = process.cpuUsage();
   JSON.parse(Buffer.concat(chunks).toString("utf8"));
