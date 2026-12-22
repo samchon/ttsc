@@ -8,6 +8,7 @@ import { TtscGraphSession } from "../../../../packages/graph/src/model/TtscGraph
 import { loadGraph } from "../../../../packages/graph/src/model/loadGraph";
 import { publishArtifactsResident } from "../../../../packages/graph/src/model/publishedArtifacts";
 import { TestProject } from "../../../utils/src/TestProject";
+import { serveContract } from "./internal/graphContract";
 import {
   type ISuppliedAnswer,
   type ISuppliedProgram,
@@ -43,14 +44,7 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
   );
   const cwd = path.join(temporary, "project");
   fs.mkdirSync(cwd);
-  const dump = JSON.stringify(
-    JSON.parse(
-      fs.readFileSync(
-        path.join(process.cwd(), "contract", "serve.json"),
-        "utf8",
-      ),
-    ).steps[0].dump,
-  );
+  const dump = JSON.stringify(serveContract().steps[0]!.dump);
   const machine = (
     run: (program: ISuppliedProgram) => ISuppliedAnswer,
     plugins: readonly ITtscCapabilityPlugin[] = [],

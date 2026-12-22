@@ -5,6 +5,7 @@ import path from "node:path";
 import { launchGraph } from "../../../../packages/graph/src/internal/launchGraph";
 import { OwnedSynchronousProcess } from "../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
 import { TestProject } from "../../../utils/src/TestProject";
+import { serveContract } from "./internal/graphContract";
 import {
   SuppliedChild,
   settle,
@@ -42,14 +43,7 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
   fs.mkdirSync(cwd);
   fs.writeFileSync(path.join(temporary, "index.html"), "<main>graph</main>");
   fs.writeFileSync(path.join(temporary, "viewer.js"), "draw();");
-  const dump = JSON.stringify(
-    JSON.parse(
-      fs.readFileSync(
-        path.join(process.cwd(), "contract", "serve.json"),
-        "utf8",
-      ),
-    ).steps[0].dump,
-  );
+  const dump = JSON.stringify(serveContract().steps[0]!.dump);
   const before = new Set(SIGNALS.flatMap((name) => process.listeners(name)));
   /** The listeners viewers hold, by signal, in the order they were installed. */
   const held = (name: (typeof SIGNALS)[number]) =>

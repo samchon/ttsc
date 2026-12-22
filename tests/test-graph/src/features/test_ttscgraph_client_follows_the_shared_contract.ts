@@ -6,29 +6,8 @@ import type { TtscGraphMemory } from "../../../../packages/graph/src/model/TtscG
 import { TtscGraphSession } from "../../../../packages/graph/src/model/TtscGraphSession";
 import { loadGraph } from "../../../../packages/graph/src/model/loadGraph";
 import { TestProject } from "../../../utils/src/TestProject";
+import { serveContract, sidecarContract } from "./internal/graphContract";
 import { SuppliedChild, suppliedGraphHost } from "./internal/suppliedGraphHost";
-
-/** What the lint host answers, held by its own case in packages/lint. */
-interface ISidecar {
-  serve: string[];
-  exchange: {
-    request: string;
-    command: string[];
-    reply: { result: unknown };
-  }[];
-}
-
-interface IContract {
-  serve: string[];
-  dump: string[];
-  steps: {
-    name: string;
-    edit?: Record<string, string | null>;
-    request: string;
-    response: { mode: string; changed: boolean; error?: string };
-    dump?: { nodes: unknown[] };
-  }[];
-}
 
 /**
  * Verifies the client asks the graph server exactly what the shared contract
@@ -57,12 +36,8 @@ interface IContract {
  * @evidence contracts/testing.md#execution-ownership Runs in this process with supplied programs, so nothing is started. The session is closed and its temporary directory removed.
  */
 export async function test_ttscgraph_client_follows_the_shared_contract(): Promise<void> {
-  const read = (name: string) =>
-    JSON.parse(
-      fs.readFileSync(path.join(process.cwd(), "contract", name), "utf8"),
-    );
-  const contract: IContract = read("serve.json");
-  const lint: ISidecar = read("sidecar.json");
+  const contract = serveContract();
+  const lint = sidecarContract();
   const temporary = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-graph-contract-"),
   );

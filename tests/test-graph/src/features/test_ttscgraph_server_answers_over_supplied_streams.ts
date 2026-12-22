@@ -5,6 +5,7 @@ import type { PassThrough } from "node:stream";
 
 import { launchGraph } from "../../../../packages/graph/src/internal/launchGraph";
 import { TestProject } from "../../../utils/src/TestProject";
+import { serveContract } from "./internal/graphContract";
 import {
   SuppliedChild,
   settle,
@@ -34,12 +35,10 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
   const temporary = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-graph-server-"),
   );
-  const contract = JSON.parse(
-    fs.readFileSync(path.join(process.cwd(), "contract", "serve.json"), "utf8"),
-  );
-  const [initial, unchanged] = contract.steps.map(
-    (step: { response: unknown }) => JSON.stringify(step.response),
-  );
+  const contract = serveContract();
+  const [initial, unchanged] = contract.steps.map((step) =>
+    JSON.stringify(step.response),
+  ) as [string, string];
   const serve = (
     answers: readonly string[],
     end: (child: SuppliedChild) => void = (child) => child.close(0),
@@ -99,7 +98,10 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
       hello.serverInfo.version,
       JSON.parse(
         fs.readFileSync(
-          path.join(process.cwd(), "../../packages/graph/package.json"),
+          path.join(
+            TestProject.WORKSPACE_ROOT,
+            "packages/graph/package.json",
+          ),
           "utf8",
         ),
       ).version,
@@ -140,8 +142,8 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
     assert.match(killed.supplied.written.stderr, /signal=SIGKILL/u);
 
     const refusal = contract.steps.find(
-      (step: { response: { error?: string } }) => step.response.error,
-    ).response;
+      (step) => step.response.error,
+    )!.response;
     for (const [answers, env, message] of [
       [
         [JSON.stringify({ ...refusal, id: 1 })],
