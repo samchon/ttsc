@@ -35,6 +35,7 @@ func TestEmitWithPluginTransformerEmitsDeclarationOutputs(t *testing.T) {
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020",
     "rootDir": "src",
@@ -55,7 +56,7 @@ func TestEmitWithPluginTransformerEmitsDeclarationOutputs(t *testing.T) {
     "  readonly value: string;",
     "}",
     "export const payload: Payload = { label: 'kept', value: 'before' };",
-    "console.log(payload.value);",
+    "export const copy: string = payload.value;",
     "export const value: number = 1;",
     "",
   }, "\n"))
@@ -122,7 +123,7 @@ func TestEmitWithPluginTransformerEmitsDeclarationOutputs(t *testing.T) {
   if !strings.Contains(plugin["index.js"], "exports.value = 2;") {
     t.Fatalf("plugin transform did not affect JavaScript:\n%s", plugin["index.js"])
   }
-  for _, literal := range []string{"input => input.value", "GO DRIVER EMIT PLUGIN", "console.log(exports.payload.value)", "//# sourceMappingURL=index.js.map"} {
+  for _, literal := range []string{"input => input.value", "GO DRIVER EMIT PLUGIN", "exports.copy = exports.payload.value;", "//# sourceMappingURL=index.js.map"} {
     if !strings.Contains(plugin["index.js"], literal) {
       t.Fatalf("JavaScript lost %q:\n%s", literal, plugin["index.js"])
     }
@@ -202,6 +203,7 @@ func TestEmitWithPluginTransformerEmitDeclarationOnlyOutputs(t *testing.T) {
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020",
     "rootDir": "src",

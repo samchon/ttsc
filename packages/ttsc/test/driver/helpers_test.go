@@ -7,7 +7,9 @@ import (
   "slices"
   "testing"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimprinter "github.com/microsoft/typescript-go/shim/printer"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -41,28 +43,27 @@ func writeProjectFile(t *testing.T, root, name, contents string) {
 }
 
 // utf8BOM is the byte order mark `emitBOM` prepends, the same three bytes
-// tsgo's stringutil.AddUTF8ByteOrderMark writes. Shared: the emit lanes'
-// parity, WriteFileData, and source-preamble cases all witness it.
+// tsgo's stringutil.AddUTF8ByteOrderMark writes.
 const utf8BOM = "\ufeff"
 
 // emittedArtifact is one WriteFile callback invocation: the artifact's text and
 // the WriteFileData the emit lane handed the callback alongside it, copied so a
 // later write cannot mutate what an earlier one reported. data is nil when the
-// lane passed none — which is what tsgo's emitter does for the external source
-// map, and what the plugin lane must therefore do too.
+// lane passed none.
 type emittedArtifact struct {
   text string
   data *shimcompiler.WriteFileData
 }
 
-// emitFixtureArtifacts compiles the project at root and returns its emitted
-// artifacts by base name, through the plain tsgo emit (EmitAllRaw) or through
-// the hand-assembled plugin-transform lane (EmitLinkedTransforms, no
-// transforms). The plain lane is the oracle every plugin-lane assertion is
-// compared against. Each call builds its own Program so the two lanes never
-// observe each other's per-node emit state. Without a plugin manifest no
-// registered plugin runs, so the registry needs no reset.
-func emitFixtureArtifacts(t *testing.T, root string, viaPluginLane bool) map[string]emittedArtifact {
+// keptSource is a plugin transform that changes nothing. An emit without any
+// transform is the compiler's own, so this selects the assembled lane.
+func keptSource(_ *shimprinter.EmitContext, source *shimast.SourceFile) *shimast.SourceFile {
+  return source
+}
+
+// emitOnBothLanes loads the project at root once and returns its artifacts by
+// base name, as the compiler's emitter and as the plugin lane write them.
+func emitOnBothLanes(t *testing.T, root string) (plain, plugin map[string]emittedArtifact) {
   t.Helper()
   prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
   if err != nil {
@@ -73,34 +74,25 @@ func emitFixtureArtifacts(t *testing.T, root string, viaPluginLane bool) map[str
   }
   defer prog.Close()
 
-  emitted := map[string]emittedArtifact{}
-  write := func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
-    artifact := emittedArtifact{text: text}
-    if data != nil {
-      copied := *data
-      artifact.data = &copied
+  recordTo := func(emitted map[string]emittedArtifact) shimcompiler.WriteFile {
+    return func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
+      artifact := emittedArtifact{text: text}
+      if data != nil {
+        copied := *data
+        artifact.data = &copied
+      }
+      emitted[filepath.Base(string(fileName))] = artifact
+      return nil
     }
-    emitted[filepath.Base(string(fileName))] = artifact
-    return nil
   }
-  if viaPluginLane {
-    emitDiags, err := prog.EmitLinkedTransforms(write)
-    if err != nil {
-      t.Fatal(err)
-    }
-    if len(emitDiags) != 0 {
-      t.Fatalf("unexpected emit diagnostics: %#v", emitDiags)
-    }
-    return emitted
+  plain, plugin = map[string]emittedArtifact{}, map[string]emittedArtifact{}
+  if _, emitDiags, err := prog.EmitAllRaw(recordTo(plain)); err != nil || len(emitDiags) != 0 {
+    t.Fatalf("plain emit: diagnostics=%#v err=%v", emitDiags, err)
   }
-  _, emitDiags, err := prog.EmitAllRaw(write)
-  if err != nil {
-    t.Fatal(err)
+  if emitDiags, err := prog.EmitWithPluginTransformer(keptSource,recordTo(plugin)); err != nil || len(emitDiags) != 0 {
+    t.Fatalf("plugin emit: diagnostics=%#v err=%v", emitDiags, err)
   }
-  if len(emitDiags) != 0 {
-    t.Fatalf("unexpected emit diagnostics: %#v", emitDiags)
-  }
-  return emitted
+  return plain, plugin
 }
 
 // sortedKeys returns a map's keys in a deterministic order for comparison and

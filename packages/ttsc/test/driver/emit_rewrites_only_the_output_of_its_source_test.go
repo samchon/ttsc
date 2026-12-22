@@ -20,11 +20,12 @@ import (
 //
 //  1. Load two `index.ts` files, and register a rewrite of the outer one.
 //  2. Emit the inner one alone, and require its script without the marker.
-//  3. Emit both, and require the replacement in the outer script only.
+//  3. Emit both, and require the replacement in the outer script only, not in
+//     its map.
 //
 // @evidence contracts/testing.md#behavioral-verification EmitFile and EmitAll write the scripts of a loaded Program, and each script's text is checked.
 // @evidence contracts/testing.md#independent-expectations The authored inner source holds no plugin call, so nothing in its script may change; the outer replacement is a literal of this case.
-// @evidence contracts/testing.md#distinguishing-cases Two sources share a base name in different folders, and only one has a registered rewrite.
+// @evidence contracts/testing.md#distinguishing-cases Two sources share a base name in different folders, and only one has a registered rewrite. Its map shares the script's name up to the last extension.
 // @evidence contracts/testing.md#execution-ownership This Go unit loads one Program over a temporary project in process and captures the writes in memory.
 func TestDriverEmitRewritesOnlyTheOutputOfItsSource(t *testing.T) {
   root := t.TempDir()
@@ -35,6 +36,7 @@ func TestDriverEmitRewritesOnlyTheOutputOfItsSource(t *testing.T) {
     "target": "es2020",
     "rootDir": "src",
     "outDir": "bin",
+    "sourceMap": true,
     "strict": true
   },
   "files": ["src/deep/index.ts", "src/index.ts"]
@@ -60,7 +62,11 @@ export const outer = plugin.make();
 
   emitted := map[string]string{}
   write := func(name shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
-    emitted[filepath.Base(filepath.Dir(string(name)))] = text
+    folder := filepath.Base(filepath.Dir(string(name)))
+    if filepath.Ext(string(name)) == ".map" {
+      folder += " map"
+    }
+    emitted[folder] = text
     return nil
   }
   requireInner := func() {
@@ -79,5 +85,8 @@ export const outer = plugin.make();
   requireInner()
   if text := emitted["bin"]; !strings.Contains(text, driver.RewriteSentinel) || !strings.Contains(text, `exports.outer = "replaced";`) {
     t.Fatalf("the outer script was not rewritten:\n%s", text)
+  }
+  if text := emitted["bin map"]; !strings.HasPrefix(text, "{") || strings.Contains(text, driver.RewriteSentinel) || strings.Contains(text, "replaced") {
+    t.Fatalf("the outer map is not the compiler's own:\n%s", text)
   }
 }

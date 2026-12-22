@@ -76,7 +76,7 @@ func TestEmitConfinesOutputsToTheConfiguredDirectories(t *testing.T) {
       return diagnostics, err
     }},
     {"EmitWithPluginTransformers", func(write shimcompiler.WriteFile) ([]driver.Diagnostic, error) {
-      return prog.EmitWithPluginTransformers(nil, write)
+      return prog.EmitWithPluginTransformers([]driver.PluginTransform{keptSource}, write)
     }},
     {"EmitIncremental", func(write shimcompiler.WriteFile) ([]driver.Diagnostic, error) {
       // Its diagnostics are those of the whole Program, which rightly say that

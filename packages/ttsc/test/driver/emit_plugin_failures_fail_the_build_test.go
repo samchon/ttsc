@@ -16,12 +16,6 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
-// keptSource is a transform that changes nothing. It moves an emit from the
-// compiler's own lane to the one the driver assembles.
-func keptSource(_ *shimprinter.EmitContext, file *shimast.SourceFile) *shimast.SourceFile {
-  return file
-}
-
 // TestEmitPluginWriteFailuresFailTheBuild verifies that a plugin emit which
 // cannot write an artifact never reports success, and that the default writer
 // creates the output directory.

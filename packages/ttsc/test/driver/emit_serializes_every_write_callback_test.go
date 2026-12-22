@@ -85,7 +85,7 @@ func TestDriverEmitSerializesEveryWriteCallback(t *testing.T) {
       return diagnostics, err
     }},
     {"EmitWithPluginTransformers", `plugin.make("%s")`, func(write shimcompiler.WriteFile) ([]driver.Diagnostic, error) {
-      return prog.EmitWithPluginTransformers(nil, write)
+      return prog.EmitWithPluginTransformers([]driver.PluginTransform{keptSource}, write)
     }},
   } {
     t.Run(operation.name, func(t *testing.T) {

@@ -2,35 +2,40 @@ package driver_test
 
 import (
   "cmp"
+  "path"
   "slices"
   "strings"
   "testing"
+
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 )
 
-// printerOptionCase is one compiler-option setting and the observable property
-// it must produce, checked on both emit lanes.
+// artifactWitness is what one emitted artifact must hold under an option set.
+type artifactWitness struct {
+  // prefix is what the artifact begins with. A byte order mark anywhere else
+  // is not one.
+  prefix string
+  want   []string
+  deny   []string
+}
+
+// printerOptionCase is one compiler-option set with the observable properties
+// it owes on both emit lanes.
 type printerOptionCase struct {
   name string
   // options is spliced into the fixture tsconfig's `compilerOptions`.
   options string
-  // path is the project's only member, index.ts when empty.
-  path   string
+  // member is the project's only file, index.ts when empty.
+  member string
+  // source is the member's text, printerOptionSource when empty.
   source string
-  // file is the emitted artifact the witnesses below are read from.
-  file string
-  want []string
-  deny []string
-  // wantPrefix is a witness the artifact must begin with, for properties that
-  // are about position rather than presence — `emitBOM`'s mark is only correct
-  // as the file's first bytes.
-  wantPrefix string
-  // denyFiles are artifacts the option set must NOT produce.
+  files  map[string]artifactWitness
+  // denyFiles are artifacts the option set must not produce.
   denyFiles []string
 }
 
 const (
-  printerOptionComment   = "// TTSC_PRINTER_OPTIONS_COMMENT\nexport const a = 0;\n"
-  printerOptionSeparator = "export const million = 1_000_000;\n"
+  printerOptionSource    = "// TTSC_PRINTER_OPTIONS_COMMENT\nexport const million = 1_000_000;\n"
   printerOptionDecorator = `function seal(target: Function): void {
   Object.seal(target);
 }
@@ -40,256 +45,128 @@ export class Widget {
   public size: number = 7;
 }
 `
+  sourceMappingURLComment = "//# sourceMappingURL="
 )
 
-// TestEmitPluginTransformMatchesPlainEmitForPrinterOptions verifies that the
-// plugin-transform emit lane honors the authored printer-option cases and
-// emits the same artifact set and bytes as the plain lane for those inputs.
+// TestEmitPluginTransformMatchesPlainEmitForPrinterOptions Verifies the lane
+// that runs plugin transforms prints what the compiler's own emitter prints.
 //
-// `EmitWithPluginTransformers` hand-assembles tsgo's JavaScript emit because
-// `Program.Emit` has no transformer hook, and prints through the shim's
-// `PrintFileWithSourceMap`. That helper builds `printer.PrinterOptions` by hand
-// from the oracle in `internal/compiler/emitter.go::emitJSFile`; every field it
-// omits takes the Go zero value, so the option is silently ignored on the plugin
-// lane while a plain build honors it. `removeComments`, `noEmitHelpers`, and
-// `target` are among the fields that coverage spot-checking `sourceMap` alone
-// would miss. Independent literal witnesses check the named properties, while
-// lane comparison detects byte or artifact divergence for the authored inputs.
-// The shared native implementation is not an independent oracle for every
-// possible printing defect or compiler option.
+// `Program.Emit` takes no transform, so EmitWithPluginTransformers assembles the
+// JavaScript itself. An option it forgets to forward is ignored in silence, and
+// only for projects with a transform. An editor that relocates the map trailer
+// also reads its offset from the write callback, on either lane.
 //
-// `emitBOM` belongs in the same table even though it is not a `PrinterOptions`
-// field: `printSourceFile` applies it to the printed text, outside the struct,
-// which is why forwarding the whole struct never reached it and why the emitted
-// bytes are still the thing that proves it. Its witness is a prefix, not a
-// substring — a mark anywhere but first is not a byte order mark.
+//  1. Emit each option set through the compiler, then through an identity
+//     transform, which alone selects the assembled lane.
+//  2. Require the literal witnesses of the option in the assembled output.
+//  3. Require the same artifacts with the same bytes on both lanes.
+//  4. Require the callback data of every artifact to describe its own text.
 //
-//  1. For each option set, materialize one project and compile it twice: once
-//     through `EmitAllRaw` (plain tsgo emit) and once through
-//     `EmitLinkedTransforms` (the hand-assembled plugin lane, no transforms).
-//  2. Assert the plugin lane carries the option's observable witness, with a
-//     negative twin one property away where it must not.
-//  3. Assert both lanes emitted the same artifact set with byte-identical text.
-//
-// @evidence contracts/testing.md#behavioral-verification Runs real raw and plugin-lane emits for each authored option row, checking literal required/forbidden tokens, prefixes and artifacts plus complete byte/set parity.
-// @evidence contracts/testing.md#independent-expectations Literal witnesses independently specify comments, helpers, numeric separator threshold, line endings, BOM, map options and map roots; the raw native emitter separately owns compatibility of remaining bytes.
-// @evidence contracts/testing.md#distinguishing-cases Positive/negative option twins and exact ES2020/ES2021 separator threshold distinguish forwarding errors; inline/external maps, BOM placement, a nested member under each source and map root, and a JSON member cover shared-artifact boundaries.
-// @evidence contracts/testing.md#execution-ownership The owning Go unit uses actual emitter helpers with separately loaded Programs for raw/plugin lanes and local write maps, closes both Programs and invokes no native host.
+// @evidence contracts/testing.md#behavioral-verification EmitAllRaw and EmitWithPluginTransformer write one loaded Program, and every text, artifact name and WriteFileData of both lanes is checked.
+// @evidence contracts/testing.md#independent-expectations The witnesses are literals written from the options' documented meaning; the trailer's offset is measured in the written text. The compiler's emitter judges the remaining bytes.
+// @evidence contracts/testing.md#distinguishing-cases Options stand beside their absence: comments, helpers, line ends, marks, no map, an external and an inline one. ES2020 and ES2021 meet the numeric separator's threshold, a nested member lies under each source and map root, and a JSON member gets no map.
+// @evidence contracts/testing.md#execution-ownership This Go unit loads one small Program per option set in process and captures the writes in memory.
 func TestEmitPluginTransformMatchesPlainEmitForPrinterOptions(t *testing.T) {
+  runBesideOthers(t)
+  const comment = "TTSC_PRINTER_OPTIONS_COMMENT"
   cases := []printerOptionCase{
     {
-      name:    "remove_comments_strips_the_authored_comment",
+      name:    "no map",
+      options: `"target": "es2020", "newLine": "lf"`,
+      files: map[string]artifactWitness{
+        "index.js": {want: []string{comment, "1000000"}, deny: []string{"1_000_000", "\r\n", utf8BOM, sourceMappingURLComment}},
+      },
+      denyFiles: []string{"index.js.map"},
+    },
+    {
+      name:    "an external map of a nested member",
+      options: `"target": "es2020", "rootDir": ".", "sourceMap": true`,
+      member:  "deep/index.ts",
+      files: map[string]artifactWitness{
+        "index.js":     {want: []string{comment, "//# sourceMappingURL=index.js.map"}},
+        "index.js.map": {want: []string{`"sources":["../../deep/index.ts"]`}, deny: []string{"sourceRoot", "sourcesContent"}},
+      },
+    },
+    {
+      // The trailer is written as a comment and is the one that must stay.
+      name:    "removed comments",
       options: `"target": "es2020", "sourceMap": true, "removeComments": true`,
-      source:  printerOptionComment,
-      file:    "index.js",
-      // The sourceMappingURL trailer is written as a printer comment after the
-      // print pass, so it must survive removeComments — the one comment the
-      // option is not allowed to strip.
-      want: []string{"//# sourceMappingURL=index.js.map"},
-      deny: []string{"TTSC_PRINTER_OPTIONS_COMMENT"},
+      files: map[string]artifactWitness{
+        "index.js": {want: []string{"//# sourceMappingURL=index.js.map"}, deny: []string{comment}},
+      },
     },
     {
-      name:    "comments_survive_without_remove_comments",
-      options: `"target": "es2020", "sourceMap": true`,
-      source:  printerOptionComment,
-      file:    "index.js",
-      want:    []string{"TTSC_PRINTER_OPTIONS_COMMENT", "//# sourceMappingURL=index.js.map"},
-    },
-    {
-      name:    "no_emit_helpers_suppresses_the_decorator_helper",
+      name:    "a decorator without its helper",
       options: `"target": "es2020", "experimentalDecorators": true, "noEmitHelpers": true`,
       source:  printerOptionDecorator,
-      file:    "index.js",
-      // The call site proves the construct still needs the helper; only its
-      // definition is withheld, which is exactly what noEmitHelpers means.
-      want: []string{"__decorate("},
-      deny: []string{"var __decorate"},
+      files: map[string]artifactWitness{
+        "index.js": {want: []string{"__decorate("}, deny: []string{"var __decorate"}},
+      },
     },
     {
-      name:    "decorator_helper_is_emitted_without_no_emit_helpers",
+      name:    "a decorator with its helper",
       options: `"target": "es2020", "experimentalDecorators": true`,
       source:  printerOptionDecorator,
-      file:    "index.js",
-      want:    []string{"var __decorate"},
+      files:   map[string]artifactWitness{"index.js": {want: []string{"var __decorate"}}},
     },
     {
-      name:    "target_es2022_preserves_a_numeric_separator",
-      options: `"target": "es2022"`,
-      source:  printerOptionSeparator,
-      file:    "index.js",
-      want:    []string{"1_000_000"},
+      name:    "separators and carriage returns",
+      options: `"target": "es2021", "newLine": "crlf", "sourceMap": true`,
+      files:   map[string]artifactWitness{"index.js": {want: []string{"1_000_000", "\r\n//# sourceMappingURL="}}},
     },
     {
-      name: "target_es2021_preserves_a_numeric_separator",
-      // ES2021 is the exact threshold in `getLiteralTextFlagsAllowNumericSeparator`
-      // (`p.Options.Target >= core.ScriptTargetES2021`), so it is the inclusive
-      // side of the boundary.
-      options: `"target": "es2021"`,
-      source:  printerOptionSeparator,
-      file:    "index.js",
-      want:    []string{"1_000_000"},
-    },
-    {
-      name: "target_es2020_canonicalizes_a_numeric_separator",
-      // One step below the threshold: the exclusive side of the same boundary.
-      options: `"target": "es2020"`,
-      source:  printerOptionSeparator,
-      file:    "index.js",
-      want:    []string{"1000000"},
-      deny:    []string{"1_000_000"},
-    },
-    {
-      name:    "target_es5_canonicalizes_a_numeric_separator",
-      options: `"target": "es5"`,
-      source:  printerOptionSeparator,
-      file:    "index.js",
-      want:    []string{"1000000"},
-      deny:    []string{"1_000_000"},
-    },
-    {
-      name:    "new_line_crlf_terminates_emitted_lines",
-      options: `"target": "es2020", "newLine": "crlf"`,
-      source:  printerOptionComment,
-      file:    "index.js",
-      want:    []string{"\r\n"},
-    },
-    {
-      name:    "new_line_lf_terminates_emitted_lines",
-      options: `"target": "es2020", "newLine": "lf"`,
-      source:  printerOptionComment,
-      file:    "index.js",
-      deny:    []string{"\r\n"},
-    },
-    {
-      name:      "inline_source_map_embeds_the_map_instead_of_a_map_file",
-      options:   `"target": "es2020", "inlineSourceMap": true`,
-      source:    printerOptionComment,
-      file:      "index.js",
-      want:      []string{"//# sourceMappingURL=data:application/json;base64,"},
+      name:    "an inline map",
+      options: `"target": "es2020", "inlineSourceMap": true`,
+      files: map[string]artifactWitness{
+        "index.js": {want: []string{"//# sourceMappingURL=data:application/json;base64,"}},
+      },
       denyFiles: []string{"index.js.map"},
     },
     {
-      name:    "inline_sources_embeds_the_source_text_in_the_map",
-      options: `"target": "es2020", "sourceMap": true, "inlineSources": true`,
-      source:  printerOptionComment,
-      file:    "index.js.map",
-      want:    []string{"sourcesContent"},
-    },
-    {
-      name:    "external_map_omits_source_text_without_inline_sources",
-      options: `"target": "es2020", "sourceMap": true`,
-      source:  printerOptionComment,
-      file:    "index.js.map",
-      deny:    []string{"sourcesContent"},
-    },
-    {
-      name:      "no_map_options_emit_no_source_mapping_url",
-      options:   `"target": "es2020"`,
-      source:    printerOptionComment,
-      file:      "index.js",
-      deny:      []string{"//# sourceMappingURL="},
-      denyFiles: []string{"index.js.map"},
-    },
-    {
-      name:    "emit_bom_marks_the_emitted_javascript",
+      name:    "a mark",
       options: `"target": "es2020", "emitBOM": true`,
-      source:  printerOptionComment,
-      file:    "index.js",
-      // The mark is the file's first bytes and nothing else moves; the authored
-      // comment still follows it, so the option cannot be faked by emitting a
-      // mark instead of the program.
-      wantPrefix: utf8BOM,
-      want:       []string{"TTSC_PRINTER_OPTIONS_COMMENT"},
+      files:   map[string]artifactWitness{"index.js": {prefix: utf8BOM, want: []string{comment}}},
     },
     {
-      name:    "no_emit_bom_leaves_the_javascript_unmarked",
-      options: `"target": "es2020"`,
-      source:  printerOptionComment,
-      file:    "index.js",
-      deny:    []string{utf8BOM},
-    },
-    {
-      name: "emit_bom_precedes_the_source_map_trailer",
-      // The mark is applied after the whole printed text, trailer included, so
-      // both must be present and the mark must still be first.
-      options:    `"target": "es2020", "sourceMap": true, "emitBOM": true`,
-      source:     printerOptionComment,
-      file:       "index.js",
-      wantPrefix: utf8BOM,
-      want:       []string{"//# sourceMappingURL=index.js.map"},
-    },
-    {
-      name: "emit_bom_leaves_the_external_source_map_unmarked",
-      // printSourceFile writes the map through `writeText(sourceMapFilePath,
-      // sourceMap, nil)` before the mark is applied to the JavaScript, so
-      // `emitBOM` never reaches the `.js.map` — a mark there would also make it
-      // unparseable to a strict JSON reader.
+      // A mark in the map would break a strict JSON reader.
+      name:    "a mark beside an external map",
       options: `"target": "es2020", "sourceMap": true, "emitBOM": true`,
-      source:  printerOptionComment,
-      file:    "index.js.map",
-      deny:    []string{utf8BOM},
+      files: map[string]artifactWitness{
+        "index.js":     {prefix: utf8BOM, want: []string{"//# sourceMappingURL=index.js.map"}},
+        "index.js.map": {prefix: "{", deny: []string{utf8BOM}},
+      },
     },
     {
-      name: "emit_bom_marks_the_javascript_carrying_an_inline_map",
-      // The inline map is base64 inside the JavaScript, so the mark and the map
-      // share one artifact: the boundary where applying the mark to the wrong
-      // string would corrupt the trailer.
-      options:    `"target": "es2020", "inlineSourceMap": true, "emitBOM": true`,
-      source:     printerOptionComment,
-      file:       "index.js",
-      wantPrefix: utf8BOM,
-      want:       []string{"//# sourceMappingURL=data:application/json;base64,"},
-      denyFiles:  []string{"index.js.map"},
+      name:    "a source root with embedded sources",
+      options: `"target": "es2020", "rootDir": ".", "sourceMap": true, "inlineSources": true, "sourceRoot": "https://example.test/src"`,
+      member:  "deep/index.ts",
+      files: map[string]artifactWitness{
+        "index.js.map": {want: []string{`"sourceRoot":"https://example.test/src/"`, `"sources":["deep/index.ts"]`, `"sourcesContent":["// ` + comment}},
+      },
     },
     {
-      name:    "a_map_names_its_source_from_the_output_folder",
-      options: `"target": "es2020", "rootDir": ".", "sourceMap": true`,
-      path:    "deep/index.ts",
-      source:  printerOptionComment,
-      file:    "index.js.map",
-      want:    []string{`"sources":["../../deep/index.ts"]`},
-      deny:    []string{"sourceRoot"},
-    },
-    {
-      name:    "source_root_names_the_source_from_the_root_folder",
-      options: `"target": "es2020", "rootDir": ".", "sourceMap": true, "sourceRoot": "https://example.test/src"`,
-      path:    "deep/index.ts",
-      source:  printerOptionComment,
-      file:    "index.js.map",
-      want:    []string{`"sourceRoot":"https://example.test/src/"`, `"sources":["deep/index.ts"]`},
-    },
-    {
-      name:    "a_relative_map_root_names_the_source_from_the_map_folder",
+      name:    "a relative map root",
       options: `"target": "es2020", "rootDir": ".", "sourceMap": true, "mapRoot": "maps/a b"`,
-      path:    "deep/index.ts",
-      source:  printerOptionComment,
-      file:    "index.js.map",
-      want:    []string{`"sources":["../../../deep/index.ts"]`},
+      member:  "deep/index.ts",
+      files: map[string]artifactWitness{
+        "index.js":     {want: []string{"//# sourceMappingURL=../../maps/a%20b/deep/index.js.map"}},
+        "index.js.map": {want: []string{`"sources":["../../../deep/index.ts"]`}},
+      },
     },
     {
-      name:    "a_relative_map_root_leads_from_the_script_to_the_map_folder",
-      options: `"target": "es2020", "rootDir": ".", "sourceMap": true, "mapRoot": "maps/a b"`,
-      path:    "deep/index.ts",
-      source:  printerOptionComment,
-      file:    "index.js",
-      want:    []string{"//# sourceMappingURL=../../maps/a%20b/deep/index.js.map"},
-    },
-    {
-      name:    "a_map_root_address_is_kept_whole",
+      name:    "a map root address",
       options: `"target": "es2020", "rootDir": ".", "sourceMap": true, "mapRoot": "https://example.test/maps"`,
-      path:    "deep/index.ts",
-      source:  printerOptionComment,
-      file:    "index.js",
-      want:    []string{"//# sourceMappingURL=https://example.test/maps/deep/index.js.map"},
+      member:  "deep/index.ts",
+      files: map[string]artifactWitness{
+        "index.js": {want: []string{"//# sourceMappingURL=https://example.test/maps/deep/index.js.map"}},
+      },
     },
     {
-      name:      "a_json_member_gets_no_map",
+      name:      "a JSON member",
       options:   `"target": "es2020", "sourceMap": true, "resolveJsonModule": true`,
-      path:      "data.json",
+      member:    "data.json",
       source:    "{ \"a\": 1 }\n",
-      file:      "data.json",
-      want:      []string{`"a": 1`},
-      deny:      []string{"sourceMappingURL"},
+      files:     map[string]artifactWitness{"data.json": {want: []string{`"a": 1`}, deny: []string{"sourceMappingURL"}}},
       denyFiles: []string{"data.json.map"},
     },
   }
@@ -298,7 +175,7 @@ func TestEmitPluginTransformMatchesPlainEmitForPrinterOptions(t *testing.T) {
     t.Run(testCase.name, func(t *testing.T) {
       t.Parallel()
       root := t.TempDir()
-      member := cmp.Or(testCase.path, "index.ts")
+      member := cmp.Or(testCase.member, "index.ts")
       writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
     "lib":["es5"],"skipDefaultLibCheck":true,
@@ -310,45 +187,71 @@ func TestEmitPluginTransformMatchesPlainEmitForPrinterOptions(t *testing.T) {
   "files": ["`+member+`"]
 }
 `)
-      writeProjectFile(t, root, member, testCase.source)
+      writeProjectFile(t, root, member, cmp.Or(testCase.source, printerOptionSource))
+      plain, plugin := emitOnBothLanes(t, root)
 
-      plain := emitFixtureArtifacts(t, root, false)
-      plugin := emitFixtureArtifacts(t, root, true)
-
-      artifact, ok := plugin[testCase.file]
-      if !ok {
-        t.Fatalf("plugin lane did not emit %s; got %v", testCase.file, sortedKeys(plugin))
-      }
-      text := artifact.text
-      if testCase.wantPrefix != "" && !strings.HasPrefix(text, testCase.wantPrefix) {
-        t.Fatalf("plugin lane %s does not begin with %q; the option was not applied to the printed text:\n%q", testCase.file, testCase.wantPrefix, text)
-      }
-      for _, want := range testCase.want {
-        if !strings.Contains(text, want) {
-          t.Fatalf("plugin lane %s is missing %q; the compiler option did not reach the emitted text:\n%q", testCase.file, want, text)
+      for name, witness := range testCase.files {
+        artifact, ok := plugin[name]
+        if !ok {
+          t.Fatalf("the plugin lane did not emit %s; got %v", name, sortedKeys(plugin))
         }
-      }
-      for _, deny := range testCase.deny {
-        if strings.Contains(text, deny) {
-          t.Fatalf("plugin lane %s still contains %q; the compiler option did not reach the emitted text:\n%q", testCase.file, deny, text)
+        if !strings.HasPrefix(artifact.text, witness.prefix) {
+          t.Errorf("%s does not begin with %q:\n%q", name, witness.prefix, artifact.text)
+        }
+        for _, want := range witness.want {
+          if !strings.Contains(artifact.text, want) {
+            t.Errorf("%s is missing %q:\n%q", name, want, artifact.text)
+          }
+        }
+        for _, deny := range witness.deny {
+          if strings.Contains(artifact.text, deny) {
+            t.Errorf("%s still holds %q:\n%q", name, deny, artifact.text)
+          }
         }
       }
       for _, denied := range testCase.denyFiles {
         if _, present := plugin[denied]; present {
-          t.Fatalf("plugin lane emitted %s, which this option set must not produce; got %v", denied, sortedKeys(plugin))
+          t.Errorf("the plugin lane emitted %s", denied)
         }
       }
-
-      // The plain lane is the oracle: an option the hand-assembled lane drops
-      // shows up here as a byte divergence even when no witness above names it.
       if got, want := sortedKeys(plugin), sortedKeys(plain); !slices.Equal(got, want) {
-        t.Fatalf("emitted artifact sets differ: plugin lane %v, plain lane %v", got, want)
+        t.Fatalf("the artifact sets differ: plugin lane %v, plain lane %v", got, want)
       }
-      for name, plainArtifact := range plain {
-        if plugin[name].text != plainArtifact.text {
-          t.Fatalf("plugin lane %s diverges from the plain tsgo emit\nplain:\n%q\nplugin:\n%q", name, plainArtifact.text, plugin[name].text)
+      for name, artifact := range plain {
+        if plugin[name].text != artifact.text {
+          t.Errorf("%s differs from the compiler's own\nplain:\n%q\nplugin:\n%q", name, artifact.text, plugin[name].text)
         }
       }
+      assertWriteFileData(t, "plain", plain, path.Base(member))
+      assertWriteFileData(t, "plugin", plugin, path.Base(member))
     })
+  }
+}
+
+// assertWriteFileData checks what one lane told its write callback beside each
+// text. Every artifact names its source. A script reports where its map trailer
+// starts, counted before the byte order mark is prepended, or -1 without one; a
+// map reports nothing more.
+func assertWriteFileData(t *testing.T, lane string, artifacts map[string]emittedArtifact, source string) {
+  t.Helper()
+  for name, artifact := range artifacts {
+    data := artifact.data
+    if data == nil {
+      t.Errorf("the %s lane passed no WriteFileData for %s", lane, name)
+      continue
+    }
+    if data.SourceFile == nil || shimtspath.FileBaseName(data.SourceFile.FileName()) != source {
+      t.Errorf("the %s lane did not name %s as the source of %s", lane, source, name)
+    }
+    if len(data.Diagnostics) != 0 || data.BuildInfo != nil || data.SkippedDtsWrite {
+      t.Errorf("the %s lane reported more than a clean write for %s: %#v", lane, name, data)
+    }
+    position := 0
+    if !strings.HasSuffix(name, ".map") {
+      position = strings.LastIndex(strings.TrimPrefix(artifact.text, utf8BOM), sourceMappingURLComment)
+    }
+    if data.SourceMapUrlPos != position {
+      t.Errorf("the %s lane reported offset %d for %s, want %d", lane, data.SourceMapUrlPos, name, position)
+    }
   }
 }
