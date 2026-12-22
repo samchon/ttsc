@@ -7,7 +7,8 @@ import "testing"
 // line, as Prettier 3 decides it at width eighty.
 //
 //  1. Write one source per call shape: a hugged last or first argument, several
-//     callbacks, test calls, decorators and React hooks.
+//     callbacks, test calls, decorators and React hooks. Write every kind of
+//     argument behind a callback, and every name of a test call.
 //  2. Format each of them, and format each result again.
 //  3. Require the canonical layouts unchanged and the flat ones broken.
 //
@@ -439,5 +440,74 @@ func TestCommandFormatLaysOutCallArguments(t *testing.T) {
   [depAlpha, depBeta, depGamma, depDelta, depEpsilonXXXXXXXXXXXXXXXXXXX],
 );
 `},
+    {name: "react_hook_function_expression_explodes", src: `useEffectX(
+  function () {
+    doThing();
+  },
+  [dep],
+);
+`},
   })
+
+  // The same callback in front of each kind of argument. Both layouts are
+  // written, and only one of them may stay.
+  var cases []formatCase
+  for argument, hugs := range map[string]bool{
+    "target": true, `"text"`: true, "10": true, "1n": true, "true": true, "false": true, "null": true, "this": true,
+    "a.b": true, "a[0]": true, "[]": true, "{}": true, "-1": true, "!a": true, "a - b": true, "a && b": true,
+    "make()": true, "make(1)": true, "make(-1)": true, "make(a!)": true, "make(a.b)": true, "make(a[0])": true,
+    "make([])": true, "make({})": true, "make(deep())": true, "make!()": true, "(make)(1)": true, "a.b(1)": true,
+    "new Map": true, "new Map()": true, "new Map(a)": true,
+    "make() as T": true, "a as string[][]": true, "a as Ref<string>": true, "a satisfies T[]": true,
+    "a as any": true, "a as unknown": true, "a as number": true, "a as boolean": true, "a as never": true,
+    "a as undefined": true, "a as null": true, "a as object": true, "a as symbol": true, "a as bigint": true,
+    `a as "x"`: true, "a as `x${string}`": true,
+
+    "a ? b : c": false, "[a]": false, "{ a: 1 }": false, "a - b - c": false, "make() - 1": false, "-make()": false,
+    "`x${a}`": false, "make(1, 2)": false, "make(deep(1))": false, "make([1])": false, "make({ a: 1 })": false,
+    "make(a.b(1, 2).c)": false, "new Map([a])": false, "new Map(a, b)": false,
+    "(a - b) as T": false, "make(1) as T": false, "a as string[][][]": false, "a as Map<A, B>": false,
+    "a as A | B": false, "a as () => void": false, "a as [string]": false, "a satisfies A | B": false,
+  } {
+    hugged := "run((x) => {\n  x();\n}, " + argument + ");\n"
+    exploded := "run(\n  (x) => {\n    x();\n  },\n  " + argument + ",\n);\n"
+    if hugs {
+      cases = append(cases, formatCase{name: argument, src: exploded, want: hugged})
+    } else {
+      cases = append(cases, formatCase{name: argument, src: hugged, want: exploded})
+    }
+  }
+
+  // A test call by its name, its description and its timeout.
+  const long = "a description that alone is longer than the eighty columns that one line may take"
+  testCall := func(hugs bool, callee, description, callback, rest string) {
+    broken := callee + "(\n  " + description + ",\n  " + callback + " {\n    run();\n  },\n);\n"
+    if rest != "" {
+      broken = callee + "(\n  " + description + ",\n  " + callback + " {\n    run();\n  },\n  " + rest + ",\n);\n"
+      rest = ", " + rest
+    }
+    whole := callee + "(" + description + ", " + callback + " {\n  run();\n}" + rest + ");\n"
+    if hugs {
+      whole, broken = broken, whole
+    }
+    cases = append(cases, formatCase{name: callee + description[:1] + callback + rest, src: whole, want: broken})
+  }
+  for _, callee := range []string{
+    "it", "it.only", "it.skip", "describe", "describe.only", "describe.skip", "test", "test.only", "test.skip",
+    "test.fixme", "test.step", "test.describe", "test.describe.only", "test.describe.skip", "test.describe.fixme",
+    "test.describe.parallel", "test.describe.parallel.only", "test.describe.serial", "test.describe.serial.only",
+    "skip", "xit", "xdescribe", "xtest", "fit", "fdescribe", "ftest",
+  } {
+    testCall(true, callee, `"`+long+`"`, "() =>", "")
+  }
+  for _, callee := range []string{"it.todo", "test.each", "this.test", "suite().test", `test["only"]`, "test?."} {
+    testCall(false, callee, `"`+long+`"`, "() =>", "")
+  }
+  testCall(true, "test", "`"+long+"`", "() =>", "")
+  testCall(true, "test", "`"+long+"${a}`", "function ()", "")
+  testCall(false, "test", "NAME + `"+long+"`", "() =>", "")
+  testCall(true, "test", `"`+long+`"`, "function (done)", "2500")
+  testCall(false, "test", `"`+long+`"`, "function (a, b)", "2500")
+  testCall(false, "test", `"`+long+`"`, "() =>", "LIMIT")
+  assertFormatCases(t, map[string]any{}, cases)
 }
