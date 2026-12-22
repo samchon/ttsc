@@ -47,8 +47,8 @@ The retired `case_evidence_consumer_batch_accepts_complete_graphs` previously ra
 | `swagger-outside` | Ancestor schema normalizes and its operation is covered. `TestOutOfProjectSwaggerDocumentsAreAcceptedAndWatched` and `evidence.consumer`. |
 | `central-exclusion-carriers` | Independent claim/reference exclusions cover their own obligations. `TestGraphKeepsExclusionCarriersClaimLocal` and `TestGraphAcceptsFileLevelPrismaExclusionCarrier`. |
 | `invalid-central-exclusion-carriers` | Wrong TS declaration/carrier, Prisma ownership and discarded comment each report their actual cause. `TestGraphRejectsPrivateTypeScriptExclusionCarriers` and `TestGraphRejectsInvalidFileLevelPrismaCarrierTags`. |
-| `overlapping-prisma-claims` | `TestGraphAttributesOverlappingPrismaTargetsByHost` uses the actual Prisma bridge. Withdrawing only the property citation leaves the column owed. |
-| `swagger-file` | `TestSwaggerGraphPreservesYAMLAndRefusedDocumentOutcomes` normalizes Swagger 2 YAML through the built bridge and passes its canonical POST citation. |
+| `overlapping-prisma-claims` | `TestGraphAttributesOverlappingPrismaTargetsByHost` evaluates both claims over one authored decoded schema. Withdrawing only the property citation leaves the column owed. |
+| `swagger-file` | `test_swagger_operation_digests_cover_effective_contracts` normalizes Swagger 2 documents and `test_swagger_source_loader_preserves_raw_reference_provenance` reads YAML ones. `TestEvidenceBridge` owns the request and answer between the graph and the normalizer. `TestSwaggerOperationsParticipateInCoverage` accepts the canonical POST citation. |
 | `typed-config` | Public graph and base reference typing retains strict/cardinality and separate checklist. `test_evidence_config_preserves_public_rule_types` plus strict and checklist native owners above. |
 | `selected-hosts-active` | `TestGraphActivatesEachSelectedHostKind` requires two Markdown obligations and one Prisma obligation from three independently selected hosts. |
 | `prisma-graph` | Schema model, fields and relations are acknowledged in both directions. `TestPrismaMaterializesModelColumnAndRelationUnits`; retain native Prisma transport in the backend. |
@@ -60,7 +60,7 @@ The retired `case_evidence_consumer_batch_accepts_complete_graphs` previously ra
 | `swagger-directory` | `TestSwaggerConfigurationRejectsClaimAndLocatorViolations` requires the directory shape diagnostic. The TypeScript loader unit covers source rejection independently. |
 | `prisma-line-comment` | A discarded comment fails and names the rejected form. `TestPrismaReportsDiscardedCommentAndFileLevelEvidence`. |
 | `prisma-dangling` | `TestGraphDistinguishesUncitedPrismaMembersAndDanglingTargets` separately requires unresolved `prisma:Discount`. |
-| `swagger-invalid` | `TestSwaggerGraphPreservesYAMLAndRefusedDocumentOutcomes` requires the exact source and normalization category without an empty or missing-coverage finding. |
+| `swagger-invalid` | `TestSwaggerFailuresKeepTheLevelOfTheirSource` requires exactly one normalization diagnostic for each refused source, naming that source. `TestReferenceLoaderFailureSuppressesOnlyItsOwnDerivedFindings` requires that a failed reference adds no empty-source or missing-coverage finding. |
 | `readme-cite` | `evidence.consumer` requires the original citation-only namespace import under `noUnusedLocals`. `TestGraphResolvesInlineLinkThroughNamespaceImport` checks resolver semantics. |
 | `readme-configure` | `evidence.consumer` runs the exact opening README config with the four rules enabled. |
 | `readme-markdown-citation` | `TestGraphResolvesMarkdownCitationsFromTheProjectRoot` verifies the nested README reference and the obligation after removing its citation. |
