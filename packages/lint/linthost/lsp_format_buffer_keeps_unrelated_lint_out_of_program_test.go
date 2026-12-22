@@ -14,7 +14,9 @@ import (
 // 2. Require the exact editor edit and unchanged disk twin.
 // 3. Do the same for the saved document, which the command reads from disk, and
 //    count two parses for one settling edit and one for a formatted document.
-// 4. Reject invalid options for an ordinary lint rule before formatting.
+// 4. Format a script that names a variable `await` and a JavaScript text with a
+//    type, as `ttsc format` does, and leave a text with a syntax error alone.
+// 5. Reject invalid options for an ordinary lint rule before formatting.
 //
 // @evidence contracts/testing.md#behavioral-verification The real lsp-execute-command validates the lint configuration and returns authored semicolon edits with the disk file unchanged. Configured project callbacks stay at zero, and the compiler config's absent root would fail if unrelated lint forced Program loading.
 // @evidence contracts/testing.md#independent-expectations Authored buffer lines and disk text define separate exact results. The invalid no-var option has a literal expected error and nonzero exit.
@@ -64,6 +66,18 @@ func TestLSPFormatBufferKeepsUnrelatedLintOutOfProgram(t *testing.T) {
     writeFile(t, target, disk)
     if work.Loads != 0 || work.Copied != 0 || len(work.Parsed) != 1 {
       t.Fatalf("a formatted document took %+v, want 1 parse", *work)
+    }
+    script := lintTestFileURI(t, filepath.Join(root, "src", "script.js"))
+    for source, want := range map[string]string{
+      "var await = 1\n":         "var await = 1;\n",
+      "let typed: number = 1\n": "let typed: number = 1;\n",
+    } {
+      if got := executeLSPFormatBufferAppliedTextForTest(t, root, script, source, source); got != want {
+        t.Errorf("the script %q became %q, want %q", source, got, want)
+      }
+    }
+    if edit := executeLSPFormatBufferEditForTest(t, root, script, "let a = = 1\n"); edit != nil && len(edit.Changes) != 0 {
+      t.Errorf("a text with a syntax error was edited: %+v", edit)
     }
     if count := dirtyBufferFormatProjectCalls.Load() - before; count != 0 {
       t.Fatalf("builtin buffer format ran an unrelated project rule %d times", count)

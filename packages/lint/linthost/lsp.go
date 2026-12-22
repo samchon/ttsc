@@ -18,7 +18,6 @@ import (
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcore "github.com/microsoft/typescript-go/shim/core"
-  shimparser "github.com/microsoft/typescript-go/shim/parser"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
@@ -1225,9 +1224,9 @@ func lspWorkspaceEditForSeededCommand(
 // format-class rules. It is the path behind --content-stdin for
 // ttsc.format.document.
 //
-// Built-in format rules are AST+source only and use lspFormatText. Contributor
-// format rules conservatively require a checker, so they use a temporary
-// project seeded with `content`. Both branches derive
+// Built-in format rules are AST+source only and use lspFormatText. An engine
+// with a contributor's format rule uses the project with `content` in place of
+// the document, as the saved document does. Both branches derive
 // findings and edits from the supplied buffer; neither uses stale disk content
 // as the document or mutates the original project.
 //
@@ -1257,10 +1256,11 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
     fmt.Fprintln(stderr, err)
     return nil, 2
   }
-  if engine.NeedsTypeChecker() {
-    // Contributor format rules conservatively require a checker. Seed the
-    // dirty text into the temporary project so the checker, findings, fix
-    // ranges, and final WorkspaceEdit all describe the same editor document.
+  if !engine.formatsAlone() {
+    // A contributor's format rule can read types, project results and other
+    // files. Seed the dirty text into the temporary project so the checker,
+    // findings, fix ranges, and final WorkspaceEdit all describe the same
+    // editor document.
     // Pass the LOGICAL target: the seeded command indexes it into the temp
     // workspace (which mirrors the project's logical layout), so a
     // project-internal symlink/junction must keep its logical name here too.
@@ -1277,54 +1277,36 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
 }
 
 // lspFormatText formats content, the text of the document at target, for an
-// engine whose rules read nothing but that document. It parses the text alone
-// and needs neither the project's configuration nor what the document imports,
-// so a saved document and an unsaved buffer with the same text give the same
-// edit.
+// engine whose rules read nothing but that document. It is what `ttsc format`
+// does to one file: it parses the text alone and needs neither the project's
+// configuration nor what the document imports. A saved document, an unsaved
+// buffer with the same text and the command therefore give the same result.
 func lspFormatText(opts *lspCommandOptions, target string, content string, engine *Engine) (*lspWorkspaceEdit, int) {
   stderr := opts.stderrWriter()
-  scriptKind := scriptKindForPath(target)
-
-  text := content
-  converged := false
   // The parser takes a rooted file name: the normalized, forward-slash form of
   // `target`, which filePathFromURI made absolute.
-  parseName, ok := shimtspath.TryRootedFilePathFromAbsolute(target)
+  name, ok := shimtspath.TryRootedFilePathFromAbsolute(target)
   if !ok {
     fmt.Fprintf(stderr, "@ttsc/lint: LSP format target is not a rooted path: %s\n", target)
     return nil, 2
   }
-  parseOptions := shimast.SourceFileParseOptions{
-    FileName: parseName,
-    // No tsconfig is read here, so the text is parsed as a module. A script
-    // reads `await (...)` as a call, and a trailing comma in it breaks a module
-    // (#2285). The module reading is safe for both: a script's call to something
-    // named `await` only goes without that comma.
-    ExternalModuleIndicatorOptions: shimast.ExternalModuleIndicatorOptions{Force: true},
-  }
-  for pass := 0; pass < maxFormatPasses; pass++ {
-    file := shimparser.ParseSourceFile(parseOptions, text, scriptKind)
+  formatter := fileFormatter{engine: engine, currentDirectory: opts.cwd, cycle: &cycleMemo{}}
+  result := formatter.formatText(name, content)
+  for range result.parsed + 1 {
     commandWork.parsed(1)
-    if file == nil || len(file.Diagnostics()) > 0 || len(file.JSDiagnostics()) > 0 {
-      // Reject both parser diagnostic arrays before applying AST/source rules.
-      // Compiler-option-dependent diagnostics belong to the Program path.
-      return nil, 0
-    }
-    findings := filterFormatFindings(engine.Run([]*shimast.SourceFile{file}, nil))
-    next, applied := applyFindingFixesToText(text, findings)
-    if applied == 0 {
-      converged = true
-      break
-    }
-    text = next
   }
-  if !converged {
+  if result.file == nil {
+    return nil, 0 // already formatted
+  }
+  if result.unsettled != nil {
     fmt.Fprintf(stderr,
       "@ttsc/lint: LSP %s cascade did not converge after %d passes\n",
       opts.command, maxFormatPasses)
     return nil, 2
   }
-  return workspaceEditForFullDocument(opts.uri, content, text), 0
+  // A document with a syntax error, its own or one its formatted text would
+  // get, keeps its text.
+  return workspaceEditForFullDocument(opts.uri, content, result.text), 0
 }
 
 // scriptKindForPath maps a file extension to the tsgo ScriptKind the parser
