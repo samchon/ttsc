@@ -851,7 +851,6 @@ export async function test_graph_observation_merge_preserves_predicates_and_lega
     digest: sha("different directory"),
   };
   const traceRoot = TestProject.tmpdir("native-directory-replay-");
-  const previousTrace = process.env.TTSC_E2E_TRACE;
   let directoryQueries = 0;
   const countedView = {
     ...nativeView,
@@ -865,53 +864,20 @@ export async function test_graph_observation_merge_preserves_predicates_and_lega
       return nativeView.readdirRaw(location);
     },
   };
-  try {
-    delete process.env.TTSC_E2E_TRACE;
-    assert.equal(
-      nativeInputPredicateMatches(
-        nativeDirectory,
-        refusedDirectory,
-        countedView,
-        identities,
-      ),
-      false,
+  const replay = (
+    witness: typeof directoryWitness,
+    view: typeof nativeView,
+    trace?: string,
+  ): boolean =>
+    nativeInputPredicateMatches(
+      nativeDirectory,
+      witness,
+      view,
+      identities,
+      trace === undefined ? {} : { TTSC_E2E_TRACE: trace },
     );
-    assert.equal(directoryQueries, 1);
-    assert.deepEqual(
-      fs.readdirSync(traceRoot),
-      [],
-      "disabled observation performs no trace IO",
-    );
-    process.env.TTSC_E2E_TRACE = traceRoot;
-    assert.equal(
-      nativeInputPredicateMatches(
-        nativeDirectory,
-        directoryWitness,
-        countedView,
-        identities,
-      ),
-      true,
-    );
-    assert.deepEqual(
-      fs.readdirSync(traceRoot),
-      [],
-      "matching predicates emit no refusal event",
-    );
-    assert.equal(
-      nativeInputPredicateMatches(
-        nativeDirectory,
-        refusedDirectory,
-        countedView,
-        identities,
-      ),
-      false,
-    );
-    assert.equal(
-      directoryQueries,
-      3,
-      "enabled tracing does not repeat a directory query",
-    );
-    const rows: unknown[] = fs
+  const events = (): { event?: unknown; data?: unknown }[] =>
+    fs
       .readdirSync(traceRoot)
       .filter((name) => name.endsWith(".jsonl"))
       .flatMap((name) =>
@@ -921,114 +887,84 @@ export async function test_graph_observation_merge_preserves_predicates_and_lega
           .split(/\r?\n/)
           .map((line) => JSON.parse(line)),
       );
-    assert.equal(rows.length, 1);
-    const row = rows[0];
-    assert.ok(
-      typeof row === "object" &&
-        row !== null &&
-        "event" in row &&
-        "data" in row,
-    );
-    assert.equal(row.event, "native-directory-replay-refused");
-    assert.deepEqual(row.data, {
-      file: nativeDirectory,
-      version: 1,
-      kind: "directory",
-      identityStable: true,
-      expectedDigest: refusedDirectory.digest,
-      currentDigest: directoryWitness.digest,
-      expectedRealpath: nativeDirectory,
-      currentRealpath: nativeDirectory,
-      stage: "digest-mismatch",
-      error: null,
-      writerRuntime: process.version,
-    });
-    process.env.TTSC_E2E_TRACE = nativeFile;
-    assert.equal(
-      nativeInputPredicateMatches(
-        nativeDirectory,
-        refusedDirectory,
-        countedView,
-        identities,
-      ),
-      false,
-      "an unwritable sink cannot turn refusal into success or an exception",
-    );
-    assert.equal(directoryQueries, 4);
-    const queryError = Object.assign(new Error("directory query denied"), {
+  assert.equal(replay(refusedDirectory, countedView), false);
+  assert.equal(directoryQueries, 1);
+  assert.deepEqual(
+    fs.readdirSync(traceRoot),
+    [],
+    "disabled observation performs no trace IO",
+  );
+  assert.equal(replay(directoryWitness, countedView, traceRoot), true);
+  assert.deepEqual(
+    fs.readdirSync(traceRoot),
+    [],
+    "matching predicates emit no refusal event",
+  );
+  assert.equal(replay(refusedDirectory, countedView, traceRoot), false);
+  assert.equal(
+    directoryQueries,
+    3,
+    "enabled tracing does not repeat a directory query",
+  );
+  const rows = events();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.event, "native-directory-replay-refused");
+  assert.deepEqual(rows[0]!.data, {
+    file: nativeDirectory,
+    version: 1,
+    kind: "directory",
+    identityStable: true,
+    expectedDigest: refusedDirectory.digest,
+    currentDigest: directoryWitness.digest,
+    expectedRealpath: nativeDirectory,
+    currentRealpath: nativeDirectory,
+    stage: "digest-mismatch",
+    error: null,
+    writerRuntime: process.version,
+  });
+  assert.equal(
+    replay(refusedDirectory, countedView, nativeFile),
+    false,
+    "an unwritable sink cannot turn refusal into success or an exception",
+  );
+  assert.equal(directoryQueries, 4);
+  const queryError = Object.assign(new Error("directory query denied"), {
+    code: "EACCES",
+  });
+  const deniedView = {
+    ...nativeView,
+    readdir() {
+      throw queryError;
+    },
+    readdirRaw() {
+      throw queryError;
+    },
+  };
+  assert.equal(replay(directoryWitness, deniedView), false);
+  assert.equal(replay(directoryWitness, deniedView, traceRoot), false);
+  const deniedRows = events();
+  assert.equal(
+    deniedRows.length,
+    2,
+    "the disabled failure did not write another event",
+  );
+  assert.deepEqual(deniedRows[1]!.data, {
+    file: nativeDirectory,
+    version: 1,
+    kind: "directory",
+    identityStable: true,
+    expectedDigest: directoryWitness.digest,
+    currentDigest: null,
+    expectedRealpath: nativeDirectory,
+    currentRealpath: nativeDirectory,
+    stage: "directory-read",
+    error: {
+      name: "Error",
+      message: "directory query denied",
       code: "EACCES",
-    });
-    const deniedView = {
-      ...nativeView,
-      readdir() {
-        throw queryError;
-      },
-      readdirRaw() {
-        throw queryError;
-      },
-    };
-    delete process.env.TTSC_E2E_TRACE;
-    assert.equal(
-      nativeInputPredicateMatches(
-        nativeDirectory,
-        directoryWitness,
-        deniedView,
-        identities,
-      ),
-      false,
-    );
-    process.env.TTSC_E2E_TRACE = traceRoot;
-    assert.equal(
-      nativeInputPredicateMatches(
-        nativeDirectory,
-        directoryWitness,
-        deniedView,
-        identities,
-      ),
-      false,
-    );
-    const deniedRows: unknown[] = fs
-      .readdirSync(traceRoot)
-      .filter((name) => name.endsWith(".jsonl"))
-      .flatMap((name) =>
-        fs
-          .readFileSync(path.join(traceRoot, name), "utf8")
-          .trim()
-          .split(/\r?\n/)
-          .map((line) => JSON.parse(line)),
-      );
-    assert.equal(
-      deniedRows.length,
-      2,
-      "the disabled failure did not write another event",
-    );
-    const deniedRow = deniedRows[1];
-    assert.ok(
-      typeof deniedRow === "object" &&
-        deniedRow !== null &&
-        "data" in deniedRow,
-    );
-    assert.deepEqual(deniedRow.data, {
-      file: nativeDirectory,
-      version: 1,
-      kind: "directory",
-      identityStable: true,
-      expectedDigest: directoryWitness.digest,
-      currentDigest: null,
-      expectedRealpath: nativeDirectory,
-      currentRealpath: nativeDirectory,
-      stage: "directory-read",
-      error: {
-        name: "Error",
-        message: "directory query denied",
-        code: "EACCES",
-      },
-      writerRuntime: process.version,
-    });
-  } finally {
-    if (previousTrace === undefined) delete process.env.TTSC_E2E_TRACE;
-    else process.env.TTSC_E2E_TRACE = previousTrace;
-  }
+    },
+    writerRuntime: process.version,
+  });
 
   const linkDirectory = path.join(nativeRoot, "links");
   const linkTarget = path.join(nativeDirectory, "z");

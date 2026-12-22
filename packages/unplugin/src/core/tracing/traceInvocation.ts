@@ -36,10 +36,11 @@ import path from "node:path";
  *   its handle; output is capped at 64MiB/event and 256MiB/writer. Caller-held sink
  *   closures retain their root/correlation until their actual operation releases them.
  */
-export function traceInvocation():
-  | ((event: string, fields?: Record<string, unknown>) => void)
-  | undefined {
-  const root = process.env.TTSC_E2E_TRACE;
+export function traceInvocation(
+  /** Names the trace root; this process's environment by default. */
+  environment: NodeJS.ProcessEnv = process.env,
+): ((event: string, fields?: Record<string, unknown>) => void) | undefined {
+  const root = environment.TTSC_E2E_TRACE;
   if (!root || !path.isAbsolute(root)) return undefined;
   try {
     instance ??= randomUUID();
