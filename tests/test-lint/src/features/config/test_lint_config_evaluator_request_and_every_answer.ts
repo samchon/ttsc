@@ -163,20 +163,24 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
     const directory = String(options.cwd);
     assert.equal(path.dirname(directory), path.join(record, "identities"));
     assert.equal(command, node);
-    assert.deepEqual(args, [
-      launcher,
-      "--binary",
-      "pinned-tsgo",
-      "--project",
-      path.join(directory, "tsconfig.json"),
-      "--cwd",
-      directory,
-      "--cache-dir",
-      path.join(directory, "cache"),
-      "--no-plugins",
-      "--no-cache",
-      path.join(directory, "loader.mts"),
-    ]);
+    assert.deepEqual(
+      args,
+      [
+        launcher,
+        "--binary",
+        "pinned-tsgo",
+        "--project",
+        path.join(directory, "tsconfig.json"),
+        "--cwd",
+        directory,
+        "--cache-dir",
+        path.join(directory, "cache"),
+        "--no-plugins",
+        "--no-cache",
+        path.join(directory, "loader.mts"),
+      ],
+      name,
+    );
     assert.deepEqual(options, {
       cwd: directory,
       env: {

@@ -1717,23 +1717,28 @@ function resolveTtsxLauncher(
 }
 
 function ttsxLauncherFrom(anchor: string): string | undefined {
-  try {
-    // Only the manifest is exported, so the launcher is derived from where the
-    // manifest resolved rather than requested as a subpath. Resolution is
-    // anchored on the config being evaluated, which is how every other
-    // resolution in this descriptor is anchored and picks the ttsc the project
-    // actually installed.
-    const manifest = createRequire(anchor).resolve("ttsc/package.json");
-    const launcher = path.join(
-      path.dirname(manifest),
-      "lib",
-      "launcher",
-      "ttsx.js",
-    );
-    if (fs.existsSync(launcher)) return launcher;
-  } catch {
-    // This anchor cannot see ttsc; the caller tries the next one.
-  }
+  // Node reads the package scope of the asking module first, and refuses to
+  // answer below a manifest that does not parse. A module directly inside
+  // `node_modules` has no scope and sees the same installations.
+  const unscoped = path.join(path.dirname(anchor), "node_modules", "ttsx.js");
+  for (const issuer of [anchor, unscoped])
+    try {
+      // Only the manifest is exported, so the launcher is derived from where the
+      // manifest resolved rather than requested as a subpath. Resolution is
+      // anchored on the config being evaluated, which is how every other
+      // resolution in this descriptor is anchored and picks the ttsc the project
+      // actually installed.
+      const manifest = createRequire(issuer).resolve("ttsc/package.json");
+      const launcher = path.join(
+        path.dirname(manifest),
+        "lib",
+        "launcher",
+        "ttsx.js",
+      );
+      if (fs.existsSync(launcher)) return launcher;
+    } catch {
+      // This anchor cannot see ttsc; the caller tries the next one.
+    }
   return undefined;
 }
 
