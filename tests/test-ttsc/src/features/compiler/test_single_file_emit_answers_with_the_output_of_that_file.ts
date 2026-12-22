@@ -117,7 +117,8 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
   fs.writeFileSync(at("src/b/index.ts"), 'export const second: number = "";\n');
   // The list of a failed build can be cut. It is believed only when it ends
   // like the last whole one (samchon/ttsc#2461). Otherwise one counted listing
-  // answers, and its end proves the next failed build.
+  // answers, and its end proves the next failed build. Neither asks the
+  // compiler about a config whose build wrote nothing.
   const memory = {};
   for (const [name, runs] of [
     ["nothing known", 2],

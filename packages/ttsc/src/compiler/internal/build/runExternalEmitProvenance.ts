@@ -38,7 +38,8 @@ import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
  * come from the caller's own reading of the config. The compiler alone judges
  * whether that config is valid. It fails the emitting run over an invalid one,
  * so only a failed run asks `--showConfig` whether the config was accepted
- * (samchon/ttsc#2203).
+ * (samchon/ttsc#2203). A build whose errors gate its output and that wrote
+ * nothing has no owner to refuse, so it asks nothing.
  *
  * An observed host, which cannot report, is listed and resolved before it runs
  * and inspected again after: its effective options and physical source paths
@@ -235,6 +236,9 @@ export function runExternalEmitProvenance(options: {
   const rejected =
     probe?.readInProcess === true &&
     result.status !== 0 &&
+    (written.length !== 0 ||
+      options.skipDiagnosticsCheck === true ||
+      options.seededEmit !== undefined) &&
     readConfig(options) === undefined;
   if (rejected) refusal = UNSUPPORTED_CONFIGURATION;
   if (probe === undefined || rejected) {
