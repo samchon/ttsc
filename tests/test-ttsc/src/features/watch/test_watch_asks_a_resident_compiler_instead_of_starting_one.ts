@@ -536,6 +536,16 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     await replaced.close();
   }
 
+  // A file that moves between two reads of one selection counts as moved.
+  let state = "first";
+  const inputs = new CompilerInputs(() => state);
+  inputs.record("manifest");
+  assert.equal(inputs.unchanged(), true);
+  state = "second";
+  inputs.record("manifest");
+  assert.equal(inputs.recorded("manifest"), "first");
+  assert.equal(inputs.unchanged(), false);
+
   // 8. Two more for each directory below the installation, and none for a file.
   const modules = path.join("node_modules", "@typescript", platform);
   for (const levels of [["."], [".", "apps"], [".", "apps", "apps/view"]]) {
