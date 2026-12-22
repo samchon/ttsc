@@ -1,6 +1,7 @@
 import { OwnedTempDirectory } from "../../../../../packages/ttsc/src/internal/OwnedTempDirectory";
 import { createProjectTempDirectory } from "../../../../../packages/ttsc/src/internal/createProjectTempDirectory";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { abandonTempDirectory } from "../../../../utils/src/abandonTempDirectory";
 import { assert, fs, path } from "../../internal/script-unit";
 
 /**
@@ -18,10 +19,11 @@ import { assert, fs, path } from "../../internal/script-unit";
  * 3. Collect with a limit of one, then without: one abandoned directory goes at a
  *    time, and only the abandoned ones go.
  * 4. Allocate again: a process that already collected does not search again.
+ * 5. Allocate in another parent: that one is collected too.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production allocator and collector on real directories and compares the listing that remains.
  * @evidence contracts/testing.md#independent-expectations The abandoned names are derived from an allocated one by replacing its pid with one above every system's limit; the expected listing is written out.
- * @evidence contracts/testing.md#distinguishing-cases A dead, live, remote, recent, protected, unnamed, foreign and linked entry differ in one fact each, and the limit and the repeated allocation have their own steps.
+ * @evidence contracts/testing.md#distinguishing-cases A dead, live, remote, recent, protected, unnamed, foreign and linked entry differ in one fact each, and the limit, the repeated allocation and a second parent have their own steps.
  * @evidence contracts/testing.md#execution-ownership The unit runner discovers this export; every directory lies in its own fixture root and the case starts no process.
  */
 export function test_ownedtempdirectory_collects_only_what_an_ended_process_left(): void {
@@ -91,4 +93,10 @@ export function test_ownedtempdirectory_collects_only_what_an_ended_process_left
   place(dead);
   fs.rmdirSync(OwnedTempDirectory.create("ttsc-spawn-", parent));
   assert.deepEqual(listing(), [...expected, dead].sort());
+
+  const other = path.join(parent, "other");
+  fs.mkdirSync(other);
+  abandonTempDirectory("ttsc-spawn-", other);
+  fs.rmdirSync(OwnedTempDirectory.create("ttsc-spawn-", other));
+  assert.deepEqual(fs.readdirSync(other), []);
 }

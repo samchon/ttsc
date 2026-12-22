@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { OwnedTempDirectory } from "ttsc/internal/owned-temp";
 
 import type { CapturedProcessOutput } from "./CapturedProcessOutput";
 import { GraphHost } from "./internal/GraphHost";
@@ -55,10 +56,11 @@ export function ensureExecutable(
  *
  * The files live below the system temp parent the shared selector qualifies
  * against the graphed project (#1888), so a TEMP inside the user's repository
- * never receives them.
+ * never receives them. Their directory names this process, so a later one
+ * collects what a killed launcher left (`OwnedTempDirectory`).
  *
  * @evidence contracts/common.md#principled-implementation Passing file descriptors avoids spawnSync's pipe-buffer limit while later UTF-8 reads preserve each output channel. The storage parent passes the project boundary every owner of private state applies.
- * @evidence contracts/common.md#clear-and-simple-design One factory transfers descriptor and directory ownership through a read/dispose handle; private helpers isolate cleanup, and the shared selector owns placement.
+ * @evidence contracts/common.md#clear-and-simple-design One factory transfers descriptor and directory ownership through a read/dispose handle; private helpers isolate cleanup, the shared selector owns placement and the shared owner allocation.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The capture uses supported spawn descriptors rather than patching child_process or imposing repository-sized output limits.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain file capture, heap materialization, the runtime string-length boundary and placement outside the project; the handle documents caller disposal.
  * @evidence contracts/portability.md#os-neutral-implementation Native fs descriptors and path.join operate on every host; storage is created beneath the physical temp directory the shared selector returns.
@@ -70,8 +72,8 @@ export function captureProcessOutput(
   projectRoot: string,
   temporary: IGraphHost["temporary"] = GraphHost.NATIVE.temporary,
 ): CapturedProcessOutput {
-  const directory = createCanonicalTempDirectory(
-    "ttscgraph-spawn-",
+  const directory = OwnedTempDirectory.create(
+    "ttsc-graph-spawn-",
     temporary(projectRoot),
   );
   const stdoutPath = path.join(directory, "stdout");
@@ -109,83 +111,6 @@ export function captureProcessOutput(
     stderrFd,
     stdoutFd,
   };
-}
-
-/** Create capture storage beneath the physical temp parent outside the project. */
-function createCanonicalTempDirectory(
-  prefix: string,
-  physicalParent: string,
-): string {
-  const parentIdentity = fs.lstatSync(physicalParent);
-  if (!parentIdentity.isDirectory()) {
-    throw new Error(
-      `@ttsc/graph: temporary directory parent is not a directory: ${physicalParent}`,
-    );
-  }
-  const directory = fs.mkdtempSync(path.join(physicalParent, prefix));
-  let childIdentity: fs.Stats | undefined;
-  try {
-    childIdentity = fs.lstatSync(directory);
-    if (!childIdentity.isDirectory() || childIdentity.isSymbolicLink()) {
-      throw new Error(
-        `@ttsc/graph: temporary directory postflight is not a directory: ${directory}`,
-      );
-    }
-    const physicalDirectory = fs.realpathSync.native(directory);
-    if (path.dirname(physicalDirectory) !== physicalParent) {
-      throw new Error(
-        `@ttsc/graph: temporary directory escaped its physical parent: ${physicalDirectory}`,
-      );
-    }
-    return physicalDirectory;
-  } catch (error) {
-    removeUnchangedTempDirectory(
-      directory,
-      physicalParent,
-      prefix,
-      parentIdentity,
-      childIdentity,
-    );
-    throw error;
-  }
-}
-
-/** Roll back only an unchanged direct child whose native ownership was seen. */
-function removeUnchangedTempDirectory(
-  directory: string,
-  parent: string,
-  prefix: string,
-  parentIdentity: fs.Stats,
-  childIdentity: fs.Stats | undefined,
-): void {
-  if (
-    childIdentity === undefined ||
-    !childIdentity.isDirectory() ||
-    childIdentity.isSymbolicLink() ||
-    path.dirname(directory) !== parent ||
-    !path.basename(directory).startsWith(prefix)
-  )
-    return;
-  try {
-    const currentParent = fs.lstatSync(parent);
-    const currentChild = fs.lstatSync(directory);
-    if (
-      fs.realpathSync.native(parent) !== parent ||
-      !currentParent.isDirectory() ||
-      currentParent.isSymbolicLink() ||
-      currentParent.dev !== parentIdentity.dev ||
-      currentParent.ino !== parentIdentity.ino ||
-      !currentChild.isDirectory() ||
-      currentChild.isSymbolicLink() ||
-      currentChild.dev !== childIdentity.dev ||
-      currentChild.ino !== childIdentity.ino
-    )
-      return;
-    removeQuietly(directory);
-  } catch {
-    // Failed ownership checks leave storage untouched rather than delete a
-    // replacement or an unrelated canonical target.
-  }
 }
 
 /** Close a descriptor, ignoring one that is already closed. */

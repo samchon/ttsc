@@ -30,9 +30,9 @@ import { createCanonicalTempDirectory } from "./createCanonicalTempDirectory";
 export namespace OwnedTempDirectory {
   /**
    * Create a directory below `parent` that names this process as its owner. The
-   * first call of a process also collects what killed ones left in the same
-   * parent. A worker thread leaves that to the main thread of this or of
-   * another process, because each thread would otherwise repeat it.
+   * first call of a process for each parent also collects what killed ones left
+   * there. A worker thread leaves that to the main thread of this or of another
+   * process, because each thread would otherwise repeat it.
    *
    * @param prefix A basename that starts with `ttsc-` or `ttsx-` and ends with
    *   a hyphen.
@@ -43,9 +43,9 @@ export namespace OwnedTempDirectory {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Allocation errors reach the caller unchanged.
    * @evidence contracts/common.md#meaningful-documentation The prose states the added collection, its thread and the caller's duty.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The canonical creator and the identity own the platform interfaces.
-   * @evidence contracts/performance.md#efficient-algorithms One allocation, and one collection in a process's lifetime.
+   * @evidence contracts/performance.md#efficient-algorithms One allocation, and one collection of each parent in a process's lifetime.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller needs a directory of its own.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the directory; one flag stays for the process's lifetime.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the directory; the path of each collected parent stays for the process's lifetime, and a process allocates below few of them.
    */
   export function create(prefix: string, parent: string): string {
     const { pid, scope, start } = ProcessIdentity.of();
@@ -55,9 +55,10 @@ export namespace OwnedTempDirectory {
         : `${prefix}p${pid}-${digest(scope)}-${start === undefined ? "" : `${start}-`}`,
       parent,
     );
-    if (!collected && isMainThread) {
-      collected = true;
-      collect(path.dirname(directory));
+    const physicalParent = path.dirname(directory);
+    if (isMainThread && !collected.has(physicalParent)) {
+      collected.add(physicalParent);
+      collect(physicalParent);
     }
     return directory;
   }
@@ -133,7 +134,8 @@ const SETTLED_AGE_MS = 10 * 60 * 1000;
 /** The time after which one collection starts no further removal. */
 const TIME_LIMIT_MS = 1000;
 
-let collected = false;
+/** The physical parents this process has collected. */
+const collected = new Set<string>();
 
 /** A process table's name, short enough for a path. */
 function digest(scope: string): string {

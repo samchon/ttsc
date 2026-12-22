@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { createConfigLoaderTempDirectory } from "../../../../../packages/lint/src/internal/createConfigLoaderTempDirectory";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { abandonTempDirectory } from "../../../../utils/src/abandonTempDirectory";
 
 /**
  * Verifies the scratch of a lint config evaluator never lands among the user's
@@ -13,7 +14,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Author a repository with `.git`, an installation and a project, beside an
  *    unmarked project and two directories that belong to neither.
  * 2. Allocate with each kind of system temp, record root and ambient temp, and
- *    compare the parent of the scratch with the one place that may hold it.
+ *    compare the parent of the scratch with the one place that may hold it. The
+ *    first allocation also removes the scratch of a killed evaluation.
  * 3. Block the last place and require an error that names the variables to set.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the real allocator with every input, its environment included, over real directories and links, and reads the physical parent of each directory it creates.
@@ -81,8 +83,11 @@ export function test_lint_config_scratch_stays_outside_the_users_project(): void
     TMPDIR: path.join(base, "missing"),
   };
 
-  // A temp outside every project is used as it is, whatever was recorded.
+  // A temp outside every project is used as it is, whatever was recorded. What
+  // a killed evaluation left there goes.
+  abandonTempDirectory("ttsc-lint-cfg-", outside);
   assert.equal(allocate({ temp: outside, record: recorded }), outside);
+  assert.deepEqual(fs.readdirSync(outside), []);
   // One inside the repository gives way to the installation's cache.
   assert.equal(allocate({ temp: sibling }), cache);
   assert.equal(allocate({ temp: packages }), cache);

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { ITtscCompilerTransformation } from "ttsc";
+import { OwnedTempDirectory } from "ttsc/internal/owned-temp";
 import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 
 import type { TtscTransformedOutput } from "../envelope/TtscTransformedOutput";
@@ -29,7 +30,7 @@ import type { TtscCachedProjectTransform } from "./TtscCachedProjectTransform";
  * @evidence contracts/portability.md#os-neutral-implementation The qualified installation cache is preferred, with the existing project-safe scratch creator as fallback. Exclusive creation and a held descriptor bind reads to the same file, whether the filesystem allows immediate unlink or needs a live name.
  * @evidence contracts/performance.md#efficient-algorithms Admission sums string lengths and map fields. Spill writes one module at a time, indexed by producer key. One delivery reads and parses only that module's code and map.
  * @evidence contracts/performance.md#reuse-equivalent-work The cached generation keeps its existing proof and output keys. No recompilation or whole-project deserialization is required to deliver a spilled module.
- * @evidence contracts/performance.md#bound-retention-and-release-resources One open descriptor and one range per output survive per spilled generation. An unlinked file is reclaimed when its descriptor closes, including on abrupt process death. Named scratch receives unlink on eviction and normal worker exit. Failed removal or abrupt exit can leave named files. The producer's initial envelope still exists in memory and no module-size cap is imposed.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources One open descriptor and one range per output survive per spilled generation. An unlinked file is reclaimed when its descriptor closes, including on abrupt process death. Named scratch receives unlink on eviction and normal worker exit. What a failed removal or an abrupt exit leaves lies in a directory that names its process, and a later process collects it (`OwnedTempDirectory`). The producer's initial envelope still exists in memory and no module-size cap is imposed.
  */
 export namespace TransformOutputSpill {
   const threshold = 8 * 1024 * 1024;
@@ -343,7 +344,7 @@ export namespace TransformOutputSpill {
     const installation = systemTempOutsideProject.installationTemp(project);
     if (installation !== undefined) {
       try {
-        return fs.mkdtempSync(path.join(installation, "ttsc-transform-"));
+        return OwnedTempDirectory.create("ttsc-transform-", installation);
       } catch {
         // Read-only or exhausted installations can use qualified system temp.
       }

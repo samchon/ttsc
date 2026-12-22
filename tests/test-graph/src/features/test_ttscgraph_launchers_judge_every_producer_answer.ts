@@ -8,6 +8,7 @@ import { TtscGraphSession } from "../../../../packages/graph/src/model/TtscGraph
 import { loadGraph } from "../../../../packages/graph/src/model/loadGraph";
 import { publishArtifactsResident } from "../../../../packages/graph/src/model/publishedArtifacts";
 import { TestProject } from "../../../utils/src/TestProject";
+import { abandonTempDirectory } from "../../../utils/src/abandonTempDirectory";
 import { serveContract } from "./internal/graphContract";
 import {
   type ISuppliedAnswer,
@@ -27,7 +28,7 @@ const PRODUCER = path.resolve("/producer/ttscgraph");
  *
  * 1. Let the producer fail to start, refuse, end by a signal, print half a dump,
  *    nothing, another schema or another shape, and compare what each path
- *    reports.
+ *    reports. A capture a killed launcher left there is gone.
  * 2. Let a publisher answer every way it can, over the one-shot and the resident
  *    path, and compare the requests and the artifacts the producer is given.
  * 3. Run without a producer installed, with a malformed command line and with a
@@ -44,6 +45,8 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
   );
   const cwd = path.join(temporary, "project");
   fs.mkdirSync(cwd);
+  // The first capture removes it, or the counts of the captures below are off.
+  abandonTempDirectory("ttsc-graph-spawn-", temporary);
   const dump = JSON.stringify(serveContract().steps[0]!.dump);
   const machine = (
     run: (program: ISuppliedProgram) => ISuppliedAnswer,

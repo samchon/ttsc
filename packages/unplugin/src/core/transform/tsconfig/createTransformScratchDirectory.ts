@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { OwnedTempDirectory } from "ttsc/internal/owned-temp";
 import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
@@ -16,7 +17,8 @@ import { pathIsWithin } from "../filesystem/pathIsWithin";
  * address is checked again and returned, avoiding reuse of the candidate's
  * known lexical parent alias. These path observations do not pin directory
  * handles or rule out later native replacement. Failed candidates are skipped
- * only after their owned empty child is removed.
+ * only after their owned empty child is removed. The child names this process,
+ * so a later one collects what a killed bundler left (`OwnedTempDirectory`).
  *
  * @evidence contracts/common.md#principled-implementation Preflight and postflight containment reject observed scratch addresses inside the project other than the SDK-verified installation private directory; returning the checked child spelling avoids knowingly reusing an unresolved parent alias, without certifying later topology cannot change.
  * @evidence contracts/common.md#clear-and-simple-design One bounded candidate loop owns creation and immediate rejection cleanup, while the capturing generation owns the lifetime of an accepted directory.
@@ -66,8 +68,9 @@ export function createTransformScratchDirectory(
     canonicalCandidates.add(canonicalCandidate);
     let directory: string;
     try {
-      directory = fs.mkdtempSync(
-        path.join(canonicalCandidate, "ttsc-unplugin-"),
+      directory = OwnedTempDirectory.create(
+        "ttsc-unplugin-",
+        canonicalCandidate,
       );
     } catch (error) {
       failure = error;

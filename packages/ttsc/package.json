@@ -34,6 +34,10 @@
       "types": "./src/internal/systemTempOutsideProject.ts",
       "default": "./lib/internal/systemTempOutsideProject.js"
     },
+    "./internal/owned-temp": {
+      "types": "./src/internal/OwnedTempDirectory.ts",
+      "default": "./lib/internal/OwnedTempDirectory.js"
+    },
     "./internal/compiler-input": {
       "types": "./src/internal/compilerInput.ts",
       "default": "./lib/internal/compilerInput.js"
@@ -75,6 +79,10 @@
       "./internal/system-temp": {
         "types": "./lib/internal/systemTempOutsideProject.d.ts",
         "default": "./lib/internal/systemTempOutsideProject.js"
+      },
+      "./internal/owned-temp": {
+        "types": "./lib/internal/OwnedTempDirectory.d.ts",
+        "default": "./lib/internal/OwnedTempDirectory.js"
       },
       "./internal/compiler-input": {
         "types": "./lib/internal/compilerInput.d.ts",

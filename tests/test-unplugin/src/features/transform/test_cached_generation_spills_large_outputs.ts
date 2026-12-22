@@ -8,11 +8,13 @@ import type { TtscCachedProjectTransform } from "../../../../../packages/unplugi
 import { disposeCachedTransform } from "../../../../../packages/unplugin/src/core/transform/cache/disposeCachedTransform";
 import { selectTransformedSource } from "../../../../../packages/unplugin/src/core/transform/envelope/selectTransformedSource";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { abandonTempDirectory } from "../../../../utils/src/abandonTempDirectory";
 
 /**
  * Verifies cached outputs can leave RAM without changing module delivery.
  *
- * 1. Cancel a spill after its first write, then spill the large result.
+ * 1. Cancel a spill after its first write, which also removes the folder a killed
+ *    process left there, then spill the large result.
  * 2. Deliver an exact and an identity-matched module with their original maps.
  * 3. Dispose the generation and verify that a stale delivery cannot serve it.
  *
@@ -29,7 +31,8 @@ export async function test_cached_generation_spills_large_outputs(): Promise<voi
   const relative = "module.ts";
   const absolute = path.join(root, "empty.ts");
   const file = path.join(root, relative);
-  fs.mkdirSync(installation);
+  fs.mkdirSync(cache, { recursive: true });
+  abandonTempDirectory("ttsc-transform-", cache);
   fs.writeFileSync(tsconfig, "{}");
   fs.writeFileSync(file, "");
   fs.writeFileSync(absolute, "");

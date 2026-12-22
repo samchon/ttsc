@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { OwnedTempDirectory } from "ttsc/internal/owned-temp";
 import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 
 import { findNearestNodeModules } from "./findNearestNodeModules";
@@ -24,7 +25,9 @@ import { findNearestNodeModules } from "./findNearestNodeModules";
  * inside a user's repository never receives evaluator files. The
  * descriptor-load flag and the ambient temps come from `environment`. No safe
  * same-volume directory is an error. `volume` answers for the drives, so the
- * rules of Windows drives can be decided on every system.
+ * rules of Windows drives can be decided on every system. The directory names
+ * this process, so a later one collects what a killed evaluation left
+ * (`OwnedTempDirectory`).
  *
  * @evidence contracts/common.md#principled-implementation Native realpath and the returned canonical child must share the config's lexical volume; a rejected empty child is removed by its physical path. A system temp overlapping a physical project or config ancestor yields to an authoritative identity store, and descriptor-load children retain conservative ancestor handling. Descriptor identities need physical child and config-ancestor checks, and alternate user temp candidates must already exist outside the config tree. System and ambient candidates inside marked project ancestry are refused like the shared selector refuses them.
  * @evidence contracts/common.md#clear-and-simple-design This function owns placement, while the existing canonical creator and nearest-cache selector retain their respective creation and discovery responsibilities.
@@ -304,7 +307,8 @@ const NATIVE: createConfigLoaderTempDirectory.IVolume = {
   create: (location) => {
     fs.mkdirSync(location);
   },
-  createUnique: (prefix) => fs.mkdtempSync(prefix),
+  createUnique: (prefix) =>
+    OwnedTempDirectory.create(path.basename(prefix), path.dirname(prefix)),
   remove: (location) => fs.rmdirSync(location),
   outsideProjectTrees: (directory) =>
     systemTempOutsideProject.outsideProjectTrees(directory),
