@@ -56,6 +56,7 @@ func TestResidentHostsEndWithTheirStreams(t *testing.T) {
     reason             string
   }{
     {name: "serve: malformed requests", run: serve, in: strings.NewReader("{\n\n  \n{"), answers: 2},
+    {name: "serve: broken input", run: serve, in: lost("{\n"), status: 2, answers: 1},
     {name: "serve: broken output", run: serve, in: strings.NewReader("{\n"), noOutput: true, status: 2},
     {name: "check-serve: malformed requests", run: check, in: strings.NewReader("{\n\n  \n{"), answers: 2},
     {name: "check-serve: no request", run: check, in: strings.NewReader("\n")},
