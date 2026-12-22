@@ -412,7 +412,7 @@ export namespace WorkspaceTransformPlan {
         {
           cwd: execution.projectRoot,
           tsconfig: execution.tsconfig,
-          sources: [] as string[],
+          sources: [] as readonly string[],
         },
       ];
       for (const [index, tsconfig] of admission.configs.entries()) {
