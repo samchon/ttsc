@@ -24,9 +24,14 @@ import { skipComments } from "./skipComments";
  *
  * Reuse requires unchanged served text, source anchor, map location and map
  * bytes. The module cache retains at most 128 recent entries; individual map
- * sizes are not capped. Only actual trailing line comments are rewritten.
- * Strings, templates and regular-expression contents cannot supply a directive;
- * unsupported lexical input is left for the runtime loader to diagnose.
+ * sizes are not capped. A CommonJS source that an ES module imports is served
+ * twice, once to link its importer and once to run. Node links a whole graph
+ * before it runs any of it, so all those modules lie between the two. Beyond
+ * the limit a module only pays for its rewrite again.
+ *
+ * Only actual trailing line comments are rewritten. Strings, templates and
+ * regular-expression contents cannot supply a directive; unsupported lexical
+ * input is left for the runtime loader to diagnose.
  *
  * @param source - The emitted JavaScript text served under the source URL.
  * @param emittedFile - On-disk path of the emitted `.js`, used to find its map.
