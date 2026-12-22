@@ -1000,6 +1000,8 @@ function createResolutionInputRecorder(options = {}) {
  * additional callbacks and their recorders.
  *
  * @param {ReturnType<typeof createResolutionInputRecorder>} recorder
+ * @param {Pick<typeof Module, "registerHooks">} [host] Where the hook is
+ *   registered, this runtime by default.
  *
  * @evidence contracts/common.md#principled-implementation Public synchronous resolve hooks bracket actual resolution; an unsuccessful capability probe or registration withdraws completeness while preserving ordinary evaluation.
  * @evidence contracts/common.md#clear-and-simple-design This adapter installs one resolution callback and leaves storage and capability state with the supplied recorder.
@@ -1010,11 +1012,11 @@ function createResolutionInputRecorder(options = {}) {
  * @evidence contracts/performance.md#reuse-equivalent-work All callbacks share the supplied evaluation ledger; probe observations are a capability question, not cached module-resolution answers.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The temporary probe attempts deregistration in finally; successfully installed observation hooks retain the recorder without a returned cleanup handle. Repeated installations are not deduplicated or bounded here, so the caller owns process isolation and eventual hook/ledger lifetime.
  */
-function observeResolutions(recorder) {
-  if (!requireResolveConsultsHooks()) recorder.invalidateObservation();
-  if (typeof Module.registerHooks !== "function") return;
+function observeResolutions(recorder, host = Module) {
+  if (!requireResolveConsultsHooks(host)) recorder.invalidateObservation();
+  if (typeof host.registerHooks !== "function") return;
   try {
-    Module.registerHooks({
+    host.registerHooks({
       resolve(specifier, context, nextResolve) {
         const resolution = recorder.beginResolution(
           specifier,
@@ -1048,6 +1050,10 @@ function observeResolutions(recorder) {
  * that the hook was consulted, not independent successful resolution; cleanup
  * remains the registered hook's supported deregistration operation.
  *
+ * @param {Pick<typeof Module, "registerHooks">} [host] Where the probe hook is
+ *   registered, this runtime by default.
+ * @returns {boolean} Whether the runtime asked the hook.
+ *
  * @evidence contracts/common.md#principled-implementation A sentinel short-circuited exclusively by a temporary public hook tests whether createRequire.resolve actually invokes that hook on this runtime.
  * @evidence contracts/common.md#clear-and-simple-design A boolean capability result separates installation policy from the probe's registration and cleanup.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No Node version list or private resolver replacement substitutes for observing the supported hook; inability to register returns false.
@@ -1057,13 +1063,13 @@ function observeResolutions(recorder) {
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each query observes current hook behavior and retains no answer or equivalent-request coordinator; the caller owns its installation decision.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Finally invokes deregistration on the locally acquired hook after success or refusal; it creates no temporary file and retains no own registry. Supported cleanup errors are not caught or converted into false, and Node owns delegated hook state.
  */
-function requireResolveConsultsHooks() {
-  if (typeof Module.registerHooks !== "function") return false;
+function requireResolveConsultsHooks(host = Module) {
+  if (typeof host.registerHooks !== "function") return false;
   const sentinel = `./.ttsc-require-resolve-probe-${process.pid}`;
   let consulted = false;
   let probe;
   try {
-    probe = Module.registerHooks({
+    probe = host.registerHooks({
       resolve(specifier, context, nextResolve) {
         if (specifier !== sentinel) return nextResolve(specifier, context);
         consulted = true;

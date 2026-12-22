@@ -1,0 +1,461 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import Module, { createRequire } from "node:module";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { RESOLUTION_INPUT_RECORDER_PATH } from "../../../../../packages/ttsc/src/plugin/internal/load/RESOLUTION_INPUT_RECORDER_PATH";
+import type { createResolutionInputRecorder } from "../../../../../packages/ttsc/src/plugin/internal/load/createResolutionInputRecorder";
+import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
+
+type Hooks = Parameters<typeof Module.registerHooks>[0];
+type Resolve = NonNullable<Hooks["resolve"]>;
+interface Host {
+  registerHooks?: (hooks: Hooks) => { deregister: () => void };
+}
+
+const recording = createRequire(import.meta.url)(
+  RESOLUTION_INPUT_RECORDER_PATH,
+) as {
+  createResolutionInputRecorder(options: {
+    extensions: string[];
+  }): createResolutionInputRecorder.Recorder;
+  moduleResolutionBaseSelects(
+    base: string,
+    resolved: string | undefined,
+    extensions: readonly string[],
+  ): boolean;
+  observeResolutions(
+    recorder: createResolutionInputRecorder.Recorder,
+    host?: Host,
+  ): void;
+  requireResolveConsultsHooks(host?: Host): boolean;
+};
+
+interface Row {
+  /** The importer, `entry.cjs` by default. */
+  from?: string;
+
+  /** What the importer asks for; the row's directory replaces `<root>`. */
+  request: string;
+
+  /** The file the resolver chose, or none for a failure. */
+  chosen?: string;
+
+  /** The files beside the importer. */
+  files?: Record<string, string>;
+
+  /** Files that are inputs. */
+  read?: string[];
+
+  /** Files that are none. */
+  unread?: string[];
+}
+
+/**
+ * Verifies the inputs of one resolution are the files the resolver could have
+ * chosen, whatever form the request and the manifests have.
+ *
+ * A file that is missing among the inputs can appear without anybody asking the
+ * descriptor again. One that is no candidate makes every later load prove it.
+ *
+ * 1. Settle one request per form of a map, a manifest, a path, an importer and a
+ *    failure, and look for the files it names.
+ * 2. Refuse the requests that name no file.
+ * 3. Let a file appear beside a request whose resolver chose freely.
+ * 4. Ask which base a selected file belongs to.
+ * 5. Install the hooks on hosts that support, lack and refuse them.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production recorder reads real files between the two calls that bracket a resolution, and its hook is called as Node calls it.
+ * @evidence contracts/testing.md#independent-expectations Each row lists its files by hand from Node's documented resolution of the authored layout.
+ * @evidence contracts/testing.md#distinguishing-cases Every row names files that are inputs beside near ones that are not: another extension, the index a manifest hides, a pattern that does not match, a source beside a JavaScript importer.
+ * @evidence contracts/testing.md#execution-ownership A unit over one private folder that starts nothing. The hook of the running Node is asked once and removed by the product; the others belong to authored hosts.
+ */
+export function test_resolution_inputs_name_every_file_a_resolver_could_choose(): void {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-resolution-inputs-"),
+  );
+  const extensions = [".cjs", ".js"];
+  const open = () => recording.createResolutionInputRecorder({ extensions });
+  const failures: Error[] = [];
+  const check = (name: string, run: (directory: string) => void): void => {
+    try {
+      const directory = path.join(root, name.replace(/\W+/g, "-"));
+      fs.mkdirSync(directory);
+      run(directory);
+    } catch (cause) {
+      failures.push(new Error(name, { cause }));
+    }
+  };
+  const imports = (map: object): Record<string, string> => ({
+    "package.json": JSON.stringify({ imports: map }),
+  });
+  const pkg = (manifest: object): string => JSON.stringify(manifest);
+
+  // 1. One request each.
+  const rows: Record<string, Row> = {
+    "a map without the request": {
+      files: imports({ "#other": "./other.cjs" }),
+      request: "#dep",
+      read: ["package.json"],
+      unread: ["other.cjs"],
+    },
+    "every condition of a map": {
+      files: imports({ "#dep": ["./one.cjs", { node: "./two.cjs" }] }),
+      request: "#dep",
+      read: ["one.cjs", "two.cjs"],
+    },
+    "a pattern beside the exact key": {
+      files: imports({ "#*": "./any/*.cjs", "#dep": "./dep.cjs" }),
+      request: "#dep",
+      read: ["any/dep.cjs", "dep.cjs"],
+    },
+    "a pattern with a suffix": {
+      files: imports({ "#lib/*.cjs": "./src/*.cjs" }),
+      request: "#lib/a/b.cjs",
+      read: ["src/a/b.cjs"],
+    },
+    "a pattern with another suffix": {
+      files: imports({ "#lib/*.cjs": "./src/*.cjs" }),
+      request: "#lib/long.js",
+      read: ["package.json"],
+      unread: ["src/lon.cjs"],
+    },
+    "a request shorter than the pattern": {
+      files: imports({ "#ab*ba": "./src/*.cjs" }),
+      request: "#aba",
+      unread: ["src/.cjs"],
+    },
+    "a key with two stars": {
+      files: imports({ "#x/*/*": "./src/*.cjs" }),
+      request: "#x/1/*",
+      unread: ["src/1.cjs"],
+    },
+    "a main without its extension": {
+      files: {
+        "pkg/lib.cjs": "",
+        "pkg/package.json": pkg({ main: "lib", module: "esm" }),
+      },
+      request: "./pkg",
+      chosen: "pkg/lib.cjs",
+      read: ["pkg/lib", "pkg/lib.cjs", "pkg/package.json"],
+      unread: ["pkg.mts", "pkg/esm", "pkg/index.cjs"],
+    },
+    "a main that is a directory": {
+      files: {
+        "pkg/lib/index.cjs": "",
+        "pkg/package.json": pkg({ main: "lib" }),
+      },
+      request: "./pkg",
+      chosen: "pkg/lib/index.cjs",
+      read: ["pkg/lib", "pkg/lib/index.cjs"],
+      unread: ["pkg.mts", "pkg/index.cjs"],
+    },
+    "a main that is gone": {
+      files: {
+        "pkg/index.cjs": "",
+        "pkg/package.json": pkg({ main: "gone" }),
+      },
+      request: "./pkg",
+      chosen: "pkg/index.cjs",
+      read: ["pkg/gone", "pkg/gone.cjs", "pkg/index.cjs"],
+      unread: ["pkg.mts"],
+    },
+    "exports that are null": {
+      files: {
+        "node_modules/pkg/main.cjs": "",
+        "node_modules/pkg/package.json": pkg({
+          exports: null,
+          main: "main.cjs",
+        }),
+      },
+      request: "pkg",
+      chosen: "node_modules/pkg/main.cjs",
+      read: ["node_modules/pkg/main.cjs"],
+      unread: ["node_modules/pkg.mts"],
+    },
+    "a path with a query": {
+      files: { "data.cjs": "" },
+      request: "./data.cjs?raw",
+      chosen: "data.cjs",
+      read: ["data.cjs"],
+    },
+    "a path with a fragment": {
+      files: { "data.cjs": "" },
+      request: "./data.cjs#part",
+      chosen: "data.cjs",
+      read: ["data.cjs"],
+    },
+    "a file URL": {
+      files: { "data.cjs": "" },
+      request: "<root>/data.cjs?raw",
+      chosen: "data.cjs",
+      read: ["data.cjs", "package.json"],
+      unread: ["data.cjs.mts"],
+    },
+    "a TypeScript importer": {
+      files: { "a.js": "" },
+      from: "entry.mts",
+      request: "./a.js",
+      chosen: "a.js",
+      read: ["a.js", "a.ts", "a.tsx"],
+    },
+    "a JavaScript importer": {
+      files: { "a.js": "" },
+      from: "entry.mjs",
+      request: "./a.js",
+      chosen: "a.js",
+      read: ["a.js"],
+      unread: ["a.ts"],
+    },
+    "a path that names nothing": {
+      files: { "dir/package.json": pkg({ module: "esm" }) },
+      request: "./dir",
+      read: ["dir.cts", "dir.json", "dir.mts", "dir/esm", "dir/index.mts"],
+    },
+    "a file the resolver refused": {
+      files: { "data.cjs": "" },
+      request: "./data",
+      read: ["data.cjs", "data.mts"],
+    },
+    "a path a resolver mapped": {
+      files: { "data.cjs": "", "other/real.cjs": "" },
+      request: "./data",
+      chosen: "other/real.cjs",
+      read: ["data.mts", "other/real.cjs"],
+    },
+    "a package a resolver mapped": {
+      files: {
+        "node_modules/pkg/index.cjs": "",
+        "node_modules/pkg/package.json": "{}",
+        "other/real.cjs": "",
+      },
+      request: "pkg",
+      chosen: "other/real.cjs",
+      read: ["node_modules/pkg.mts", "other/real.cjs"],
+    },
+    "a package a resolver left alone": {
+      files: {
+        "node_modules/pkg/index.cjs": "",
+        "node_modules/pkg/package.json": "{}",
+      },
+      request: "pkg",
+      chosen: "node_modules/pkg/index.cjs",
+      read: ["node_modules/pkg/index.cjs"],
+      unread: ["node_modules/pkg.mts"],
+    },
+  };
+  for (const [name, row] of Object.entries(rows))
+    check(name, (directory) => {
+      const from = row.from ?? "entry.cjs";
+      TestProject.writeFiles(directory, {
+        "package.json": "{}",
+        [from]: "",
+        ...row.files,
+      });
+      const recorder = open();
+      const token = recorder.beginResolution(
+        row.request.replace("<root>", pathToFileURL(directory).href),
+        path.join(directory, from),
+      );
+      recorder.endResolution(
+        token,
+        row.chosen === undefined
+          ? undefined
+          : path.join(directory, ...row.chosen.split("/")),
+      );
+      const inputs = new Set(recorder.finish().inputs);
+      const known = (file: string): boolean =>
+        inputs.has(path.join(directory, ...file.split("/")));
+      assert.deepEqual(
+        {
+          read: (row.read ?? []).filter((file) => !known(file)),
+          unread: (row.unread ?? []).filter(known),
+        },
+        { read: [], unread: [] },
+      );
+    });
+
+  const junction = process.platform === "win32" ? "junction" : "dir";
+  check("a linked package that exports its entry", (directory) => {
+    TestProject.writeFiles(directory, {
+      "app/entry.cjs": "",
+      "store/pkg/index.cjs": "",
+      "store/pkg/package.json": pkg({ exports: { ".": "./index.cjs" } }),
+    });
+    const link = path.join(directory, "app", "node_modules", "pkg");
+    fs.mkdirSync(path.dirname(link));
+    fs.symlinkSync(path.join(directory, "store", "pkg"), link, junction);
+    const recorder = open();
+    recorder.endResolution(
+      recorder.beginResolution("pkg", path.join(directory, "app", "entry.cjs")),
+      path.join(directory, "store", "pkg", "index.cjs"),
+    );
+    const { inputs } = recorder.finish();
+    assert.ok(inputs.includes(link));
+    assert.ok(!inputs.includes(`${link}.mts`), "the map answered");
+  });
+  check("a link above the package", (directory) => {
+    TestProject.writeFiles(directory, {
+      "real/app/a.cjs": "",
+      "real/app/entry.cjs": "",
+      "real/app/package.json": "{}",
+    });
+    const link = path.join(directory, "linked");
+    fs.symlinkSync(path.join(directory, "real"), link, junction);
+    const recorder = open();
+    recorder.endResolution(
+      recorder.beginResolution("./a.cjs", path.join(link, "app", "entry.cjs")),
+      path.join(link, "app", "a.cjs"),
+    );
+    const { inputs, realpaths } = recorder.finish();
+    assert.ok(inputs.includes(link), "another target is another file");
+    assert.equal(realpaths[link], path.join(directory, "real"));
+  });
+
+  // 2. Requests that name no file.
+  check("no file", (directory) => {
+    const importer = path.join(directory, "entry.cjs");
+    for (const [request, parent] of [
+      ["data:text/javascript,1", importer],
+      ["https://example.com/a.js", importer],
+      ["node:fs", importer],
+      ["file:///a%2Fb.cjs", importer],
+      ["./a.cjs", undefined],
+      ["pkg", undefined],
+      ["@scope", importer],
+      ["@scope//pkg", importer],
+    ] as const) {
+      const recorder = open();
+      recorder.endResolution(
+        recorder.beginResolution(request, parent),
+        undefined,
+      );
+      assert.deepEqual(recorder.finish(), {
+        complete: true,
+        hashes: {},
+        inputs: [],
+        realpaths: {},
+      });
+    }
+  });
+
+  // 3. What is read after the choice proves only what did not move.
+  for (const moves of [false, true])
+    check(`a spelling beside a mapped path ${moves}`, (directory) => {
+      TestProject.writeFiles(directory, {
+        "app/data.cjs": "",
+        "app/entry.cjs": "",
+        "other/real.cjs": "",
+      });
+      nextFilesystemTick();
+      const recorder = open();
+      const app = path.join(directory, "app");
+      const token = recorder.beginResolution(
+        "./data",
+        path.join(app, "entry.cjs"),
+      );
+      const later = path.join(app, "data.mts");
+      if (moves) fs.writeFileSync(later, "");
+      recorder.endResolution(token, path.join(directory, "other", "real.cjs"));
+      const { hashes, inputs } = recorder.finish();
+      assert.ok(inputs.includes(later));
+      assert.equal(hashes[later], moves ? undefined : null);
+    });
+
+  // 4. The base of a selected file.
+  check("bases", (directory) => {
+    TestProject.writeFiles(directory, {
+      "a.cjs": "",
+      "ab.cjs": "",
+      "dir/..name.cjs": "",
+      "dir/deep/x.cjs": "",
+      "dir2/x.cjs": "",
+    });
+    for (const [base, selected, expected] of [
+      ["a", "a.cjs", true],
+      ["a", "ab.cjs", false],
+      ["a.cjs", "ab.cjs", false],
+      ["dir", "dir/..name.cjs", true],
+      ["dir", "dir/deep/x.cjs", true],
+      ["dir", "dir2/x.cjs", false],
+      ["dir/deep", "dir/..name.cjs", false],
+      ["gone", "a.cjs", false],
+      ["dir", undefined, false],
+    ] as const)
+      assert.equal(
+        recording.moduleResolutionBaseSelects(
+          path.join(directory, base),
+          selected && path.join(directory, selected),
+          extensions,
+        ),
+        expected,
+        `${base} of ${selected}`,
+      );
+  });
+
+  // 5. The hooks of a runtime.
+  check("hooks", (directory) => {
+    TestProject.writeFiles(directory, { "a.cjs": "", "entry.cjs": "" });
+    const file = path.join(directory, "a.cjs");
+    const parentURL = pathToFileURL(path.join(directory, "entry.cjs")).href;
+    const refused = (): never => {
+      throw new Error("no hooks");
+    };
+    for (const host of [{}, { registerHooks: refused }]) {
+      assert.equal(recording.requireResolveConsultsHooks(host), false);
+      const recorder = open();
+      recording.observeResolutions(recorder, host);
+      assert.equal(recorder.finish().complete, false);
+    }
+    const installed: { hooks: Hooks; removed: boolean }[] = [];
+    const host = {
+      registerHooks: (hooks: Hooks) => {
+        const entry = { hooks, removed: false };
+        installed.push(entry);
+        return { deregister: () => void (entry.removed = true) };
+      },
+    };
+    const recorder = open();
+    recording.observeResolutions(recorder, host);
+    assert.deepEqual(
+      installed.map(({ removed }) => removed),
+      [true, false],
+      "the probe goes, the observer stays",
+    );
+    const resolve = (specifier: string, next: Parameters<Resolve>[2]) =>
+      installed[1]!.hooks.resolve!(
+        specifier,
+        { conditions: [], importAttributes: {}, parentURL },
+        next,
+      );
+    const answer = { shortCircuit: true, url: pathToFileURL(file).href };
+    assert.equal(
+      resolve("./a.cjs", () => answer),
+      answer,
+    );
+    const missing = new Error("not found");
+    assert.throws(
+      () =>
+        resolve("./b.cjs", () => {
+          throw missing;
+        }),
+      (error) => error === missing,
+    );
+    const { complete, hashes } = recorder.finish();
+    assert.equal(complete, false, "this host never asked its probe");
+    assert.equal(typeof hashes[file], "string");
+    assert.equal(hashes[path.join(directory, "b.cjs")], null);
+
+    // The running Node decides for itself, and keeps no probe.
+    recording.requireResolveConsultsHooks();
+    assert.throws(() =>
+      createRequire(file).resolve(
+        `./.ttsc-require-resolve-probe-${process.pid}`,
+      ),
+    );
+  });
+  if (failures.length !== 0)
+    throw new AggregateError(failures, "Resolution inputs");
+}
