@@ -70,6 +70,7 @@ func TestConfigDiscoveryReportsEveryCandidateItExamined(t *testing.T) {
       }
     }
     text, err := shared.BannerResolveBannerTextWithReporters(
+      shared.ConfigLoaderEdge{},
       map[string]any{}, consumer, filepath.Join(consumer, "tsconfig.json"),
       func(file string) { got.inputs = append(got.inputs, file) },
       capture(got.hashes), capture(got.realpaths),

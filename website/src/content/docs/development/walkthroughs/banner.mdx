@@ -60,7 +60,8 @@ packages/banner/
 │       └── index.ts
 ├── go.mod                    ← Go module declaration for the native source
 ├── driver/
-│   └── banner.go             ← Linked transform logic
+│   ├── banner.go             ← Linked transform logic
+│   └── config_evaluation.cjs ← Program that evaluates a config file in Node.js
 └── plugin/
     ├── main.go               ← Standalone sidecar entrypoint — 36 lines
     └── banner.go             ← Blank-imports the linked driver package
@@ -75,6 +76,7 @@ The Go source ships in the npm tarball thanks to the `files` array in `package.j
   "src",
   "go.mod",
   "driver/banner.go",
+  "driver/config_evaluation.cjs",
   "plugin/banner.go",
   "plugin/main.go"
 ]

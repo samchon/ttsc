@@ -6,6 +6,7 @@ package shared
 
 import (
   "context"
+  "os"
   "os/exec"
   _ "unsafe"
 
@@ -22,42 +23,39 @@ type bannerLoadedConfig struct {
   value     any
 }
 
+// ConfigLoaderEdge mirrors the driver's unexported configLoaderEdge field for
+// field: everything a config load does outside the memory of its process.
+type ConfigLoaderEdge struct {
+  CreateDirectory func(location string) (string, error)
+  LinkModules     func(tempDir, sourceDir string) error
+  Run             func(command *exec.Cmd) ([]byte, error)
+  WriteFile       func(name string, data []byte, mode os.FileMode) error
+}
+
+//go:linkname BannerNativeConfigLoaderEdge github.com/samchon/ttsc/packages/banner/driver.nativeConfigLoaderEdge
+func BannerNativeConfigLoaderEdge() ConfigLoaderEdge
+
 //go:linkname BannerResolveBannerTextWithReporters github.com/samchon/ttsc/packages/banner/driver.resolveBannerTextWithReporters
-func BannerResolveBannerTextWithReporters(config map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter func(string, *string), realpathReporter func(string, *string), incompleteReporters ...func()) (string, error)
+func BannerResolveBannerTextWithReporters(edge ConfigLoaderEdge, config map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter func(string, *string), realpathReporter func(string, *string), incompleteReporters ...func()) (string, error)
 
 //go:linkname bannerParseBannerWithReporters github.com/samchon/ttsc/packages/banner/driver.parseBannerWithReporters
 func bannerParseBannerWithReporters(config map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter func(string, *string), realpathReporter func(string, *string), incompleteReporters ...func()) (string, error)
 
-//go:linkname bannerLoadConfigFileWithInputs github.com/samchon/ttsc/packages/banner/driver.loadBannerConfigFileWithInputs
-func bannerLoadConfigFileWithInputs(location, resolutionRoot string) (bannerLoadedConfig, error)
-
-//go:linkname bannerDecodeConfigLoaderOutput github.com/samchon/ttsc/packages/banner/driver.decodeBannerConfigLoaderOutput
-func bannerDecodeConfigLoaderOutput(output []byte) (bannerLoadedConfig, error)
+//go:linkname BannerLoadConfigFileWithInputs github.com/samchon/ttsc/packages/banner/driver.loadBannerConfigFileWithInputs
+func BannerLoadConfigFileWithInputs(edge ConfigLoaderEdge, location, resolutionRoot string) (bannerLoadedConfig, error)
 
 //go:linkname bannerTtsxCommandContext github.com/samchon/ttsc/packages/banner/driver.ttsxCommandContext
 func bannerTtsxCommandContext(ctx context.Context, anchors []string, args ...string) *exec.Cmd
 
-// BannerResolveBannerText resolves banner text without observation reporters.
+// BannerResolveBannerText resolves banner text without observation reporters. Its edge is
+// empty, so a config that needs a process or a loader directory fails here.
 func BannerResolveBannerText(config map[string]any, cwd, tsconfigPath string) (string, error) {
-  return BannerResolveBannerTextWithReporters(config, cwd, tsconfigPath, nil, nil, nil)
+  return BannerResolveBannerTextWithReporters(ConfigLoaderEdge{}, config, cwd, tsconfigPath, nil, nil, nil)
 }
 
 // BannerParseBanner formats banner text without observation reporters.
 func BannerParseBanner(config map[string]any, cwd, tsconfigPath string) (string, error) {
   return bannerParseBannerWithReporters(config, cwd, tsconfigPath, nil, nil, nil)
-}
-
-// BannerLoadBannerConfigFile loads a config file through the production
-// dispatcher and returns its exported value.
-func BannerLoadBannerConfigFile(location, resolutionRoot string) (any, error) {
-  loaded, err := bannerLoadConfigFileWithInputs(location, resolutionRoot)
-  return loaded.value, err
-}
-
-// BannerDecodeConfigLoaderOutput decodes a loader payload and returns its value.
-func BannerDecodeConfigLoaderOutput(output []byte) (any, error) {
-  loaded, err := bannerDecodeConfigLoaderOutput(output)
-  return loaded.value, err
 }
 
 //go:linkname BannerTypeScriptConfigLoaderTsconfig github.com/samchon/ttsc/packages/banner/driver.typeScriptConfigLoaderTsconfig
