@@ -24,7 +24,7 @@ import (
  *
  * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs with a reader that counts directory listings, and materializeEntryUnits is asked twice over one loader. One listing serves three references, the units are the same objects, and the selections differ.
  * @evidence contracts/testing.md#independent-expectations The fixture declares one type, one property and one function per population, so each claim owes three units: one per reference. One population needs one listing.
- * @evidence contracts/testing.md#distinguishing-cases Three symbol kinds over the same modules must not leak into each other. Two glob sets below one root stay separate populations with a listing each, and a second loader starts afresh.
+ * @evidence contracts/testing.md#distinguishing-cases Three symbol kinds over the same modules must not leak into each other. Two glob sets below one root stay separate populations with a listing each, packages installed below the package are never listed, and a second loader starts afresh.
  * @evidence contracts/testing.md#execution-ownership TestReferencesAlikeShareOnePopulation is a Go unit entry in the native test process over t.TempDir. It counts work instead of time.
  */
 func TestReferencesAlikeShareOnePopulation(t *testing.T) {
@@ -44,6 +44,7 @@ func TestReferencesAlikeShareOnePopulation(t *testing.T) {
   }
   g.write("node_modules/sdk/package.json", `{"types":"./lib/index.d.ts"}`)
   g.write("node_modules/sdk/lib/index.d.ts", module("Sdk"))
+  g.write("node_modules/sdk/node_modules/nested/index.d.ts", module("Nested"))
   g.write("api/index.ts", module("Api"))
   g.source("local/index.ts", module("Local"))
   g.source("src/run.ts", "export function run(): void {}\n")
@@ -67,15 +68,15 @@ func TestReferencesAlikeShareOnePopulation(t *testing.T) {
       }
     }
   }
-  for _, directory := range []string{"node_modules/sdk/lib", "api"} {
+  for directory, want := range map[string]int{"node_modules/sdk/lib": 1, "api": 1, "node_modules/sdk/node_modules": 0} {
     listed := 0
     for name, count := range inputs.listings {
       if strings.HasSuffix(name, "/"+directory) {
         listed += count
       }
     }
-    if listed != 1 {
-      t.Errorf("'%s' was listed %d times, want 1", directory, listed)
+    if listed != want {
+      t.Errorf("'%s' was listed %d times, want %d", directory, listed, want)
     }
   }
 

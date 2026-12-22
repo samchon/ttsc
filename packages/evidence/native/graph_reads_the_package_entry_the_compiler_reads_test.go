@@ -20,7 +20,7 @@ import (
  *
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a package reference `sdk` once per manifest; the only missing acknowledgement must name the function the expected entry declares.
  * @evidence contracts/testing.md#independent-expectations Each expected file is authored from TypeScript's resolution rules: a skipped byte order mark, declared `types` before a runtime entry, the first `typesVersions` range admitting the compiler, an exact path before a pattern, the longest prefix among patterns, targets in written order, and the unredirected field when none exists. In `exports` a path below `types` is a declaration whatever condition names it, `types@` needs an admitted range, and a subpath takes its exact key before the pattern with the longest prefix.
- * @evidence contracts/testing.md#distinguishing-cases Because each file declares its own name, a wrong range, a pattern taken literally, a skipped fallback or the runtime entry all owe another function or none. The rows separate a range below the compiler from one admitting it, a missing first target from a missing only target, a declared entry from one derived from `main`, and the package entry from a subpath its barrel re-exports. Conditions stand at the root of the map and below a subpath, in every nesting, and an emitted target leaves the answer to a source `main`.
+ * @evidence contracts/testing.md#distinguishing-cases Because each file declares its own name, a wrong range, a pattern taken literally, a skipped fallback or the runtime entry all owe another function or none. The rows separate a range below the compiler from one admitting it, a missing first target from a missing only target, a declared entry from one derived from `main`, and the package entry from a subpath its barrel re-exports. Conditions stand at the root of the map and below a subpath, in every nesting, and an emitted target leaves the answer to a source `main`. A pattern whose prefix and suffix overlap in the name, or that leaves nothing for its `*`, does not match.
  * @evidence contracts/testing.md#execution-ownership TestGraphReadsThePackageEntryTheCompilerReads is a Go unit entry in the native test process; runIndexRule writes each fixture, including the node_modules package, to a temp directory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestGraphReadsThePackageEntryTheCompilerReads(t *testing.T) {
@@ -41,6 +41,8 @@ func TestGraphReadsThePackageEntryTheCompilerReads(t *testing.T) {
     {"no installed target", `{"types":"index.d.ts","typesVersions":{"*":{"*":["absent/*"]}}}`, "current"},
     {"redirected main", `{"main":"./index.js","typesVersions":{"*":{"*":["new/*"]}}}`, "modern"},
     {"redirected subpath", `{"types":"barrel.d.ts","typesVersions":{"*":{"extra":["new/index"]}}}`, "modern"},
+    {"overlapping pattern", `{"types":"index.d.ts","typesVersions":{"*":{"index.d*.d.ts":["old/index.d.ts"],"in*":["new/in*"]}}}`, "modern"},
+    {"redirected index without an entry field", `{"typesVersions":{"*":{"index":["new/index"]}}}`, "modern"},
     {"types condition of the entry", `{"types":"./index.d.ts","exports":{".":{"default":"./source.ts","types":"./new/index.d.ts"}}}`, "modern"},
     {"types condition without a subpath", `{"types":"./index.d.ts","exports":{"types":"./new/index.d.ts","default":"./source.ts"}}`, "modern"},
     {"types below import", `{"exports":{".":{"default":{"types":"./old/index.d.ts"},"import":{"types":"./new/index.d.ts"}}}}`, "modern"},
@@ -60,6 +62,7 @@ func TestGraphReadsThePackageEntryTheCompilerReads(t *testing.T) {
     {"source of a subpath", `{"types":"./barrel.d.ts","exports":{"./extra":"./source.ts"}}`, "source"},
     {"pattern of a subpath", `{"types":"./barrel.d.ts","exports":{"./*":"./deep/*.d.ts"}}`, "deep"},
     {"longest pattern of a subpath", `{"types":"./barrel.d.ts","exports":{"./*.js":{"types":"./old/index.d.ts"},"./*":{"types":"./old/index.d.ts"},"./ex*":{"types":"./deep/ex*.d.ts"},"./*a":{"types":"./old/index.d.ts"}}}`, "deep"},
+    {"patterns the subpath cannot fill", `{"types":"./barrel.d.ts","exports":{"./extra*":{"types":"./old/index.d.ts"},"./ext*tra":{"types":"./old/index.d.ts"},"./*":{"types":"./deep/*.d.ts"}}}`, "deep"},
     {"subpath without a map", `{"types":"./barrel.d.ts"}`, "plain"},
   } {
     t.Run(c.name, func(t *testing.T) {

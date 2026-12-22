@@ -33,10 +33,11 @@ func (c *countingSymlinks) EvalSymlinks(name string) (string, error) {
 //  1. Check a Program of many files in one directory, supplying each physical path.
 //  2. Count EvalSymlinks.
 //  3. Require fewer resolutions than files.
+//  4. Move one physical path, and require another fingerprint of the Program.
 //
 // @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over temporary sources and a reader that counts native symlink resolution.
 // @evidence contracts/testing.md#independent-expectations The file count is the fixture's; the resolution count is the reader's.
-// @evidence contracts/testing.md#distinguishing-cases One directory of many files makes a per-file walk larger than a per-directory walk.
+// @evidence contracts/testing.md#distinguishing-cases One directory of many files makes a per-file walk larger than a per-directory walk. Equal sources with one other physical path differ from the same Program asked twice.
 // @evidence contracts/testing.md#execution-ownership In-process rule over t.TempDir.
 func TestGraphResolvesProgramFilesFromTheHost(t *testing.T) {
   root := linkedPopulationWorkspace(t)
@@ -68,5 +69,19 @@ func TestGraphResolvesProgramFilesFromTheHost(t *testing.T) {
   graphRule{}.Check(context)
   if counter.evals >= count {
     t.Fatalf("resolved %d paths for %d files", counter.evals, count)
+  }
+
+  fingerprint := programModulesFingerprint(sources, context.PhysicalSource)
+  if programModulesFingerprint(sources, context.PhysicalSource) != fingerprint {
+    t.Fatal("one Program has two fingerprints")
+  }
+  moved := func(name string) (string, bool) {
+    if name == string(sources[0].FileName()) {
+      return filepath.Join(root, "elsewhere.ts"), true
+    }
+    return context.PhysicalSource(name)
+  }
+  if programModulesFingerprint(sources, moved) == fingerprint {
+    t.Fatal("a source that became a link to another file left the fingerprint alone")
   }
 }

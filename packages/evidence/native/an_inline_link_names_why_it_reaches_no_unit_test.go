@@ -18,13 +18,13 @@ import (
  *
  * @evidence contracts/testing.md#behavioral-verification resolveInlineLinkDeclaration answers over modules in a temporary directory, without any reference that selects them.
  * @evidence contracts/testing.md#independent-expectations Each row states from its own citation which step cannot succeed.
- * @evidence contracts/testing.md#distinguishing-cases A Markdown host, an unknown citing file, a name without an import, an import without a module, a namespace alone and a name no reference selects each stop at another step. The last one is silent while a TypeScript reference could not be read, and a failed Markdown reference excuses nothing.
+ * @evidence contracts/testing.md#distinguishing-cases A Markdown host, an unknown citing file, a name without an import, an import without a module, a scope that names no package, a namespace alone and a name no reference selects each stop at another step. The last one is silent while a TypeScript reference could not be read, and a failed Markdown reference excuses nothing.
  * @evidence contracts/testing.md#execution-ownership TestAnInlineLinkNamesWhyItReachesNoUnit is a Go unit entry that calls the resolver in process over t.TempDir.
  */
 func TestAnInlineLinkNamesWhyItReachesNoUnit(t *testing.T) {
   root := linkedPopulationWorkspace(t)
   writeMarkdownCaptureFiles(t, root, map[string]string{
-    "src/view.ts": "import type { get } from './api';\nimport type * as api from './api';\nimport type { gone } from './absent';\nexport function view(): void {}\n",
+    "src/view.ts": "import type { get } from './api';\nimport type * as api from './api';\nimport type { gone } from './absent';\nimport type { scoped } from '@scope';\nexport function view(): void {}\n",
     "src/api.ts":  "export function get(): void {}\n",
   })
   failed := func(kind artifactKind) []claimState {
@@ -41,6 +41,7 @@ func TestAnInlineLinkNamesWhyItReachesNoUnit(t *testing.T) {
     {artifactTypeScript, "src/other.ts", "get", nil, "the citing file is not part of the TypeScript program"},
     {artifactTypeScript, "src/view.ts", "put", nil, "Unimported evidence target '{@link put}'"},
     {artifactTypeScript, "src/view.ts", "gone", nil, "Unresolved module './absent'"},
+    {artifactTypeScript, "src/view.ts", "scoped", nil, "Unresolved module '@scope'"},
     {artifactTypeScript, "src/view.ts", "api", nil, "Incomplete evidence target '{@link api}'"},
     {artifactTypeScript, "src/view.ts", "get", nil, "Unreachable evidence target '{@link get}'"},
     {artifactTypeScript, "src/view.ts", "api.get", failed(artifactMarkdown), "Unreachable evidence target '{@link api.get}'"},
