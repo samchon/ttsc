@@ -28,6 +28,8 @@ func TestSyntaxChangeFindsWhatAFormatterMayNotDo(t *testing.T) {
     {name: "comment text", before: "// a\nb", after: "// c\nb"},
     {name: "modifier", before: "export import a, { b } from 'c'", after: "import a, { b } from 'c'"},
     {name: "string", before: "a = 'b'", after: "a = 'c'"},
+    {name: "line end in an attribute", before: "<a b=\"c\nd\" />", after: "<a b=\"c\r\nd\" />;\n", same: true},
+    {name: "line end in a string", before: "a = 'c\\nd'", after: "a = 'c\\r\\nd'"},
     {name: "template", before: "a = `b  c`", after: "a = `b c`"},
     {name: "statement that became a body", before: "global;\n{ a }", after: "global\n{ a }"},
     {name: "grouping", before: "a = (b + c) * d", after: "a = b + c * d"},
@@ -43,7 +45,7 @@ func TestSyntaxChangeFindsWhatAFormatterMayNotDo(t *testing.T) {
     {name: "renamed tag", before: "/** @return a */\nb", after: "/** @returns a */\nb", rule: tags, same: true},
     {name: "lost beside a tag", before: "/** @return a */\nb", after: "/** @returns */\nb", rule: tags},
   } {
-    change := syntaxChange(parseSourceText(t, "/a.ts", row.before), parseSourceText(t, "/a.ts", row.after), map[string]struct{}{row.rule: {}})
+    change := syntaxChange(parseSourceText(t, "/a.tsx", row.before), parseSourceText(t, "/a.tsx", row.after), map[string]struct{}{row.rule: {}})
     if (change == "") != row.same {
       t.Errorf("%s: %q", row.name, change)
     }

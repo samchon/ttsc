@@ -31,6 +31,10 @@ type syntaxNode struct {
   kind  shimast.Kind
 }
 
+func (n syntaxNode) String() string {
+  return fmt.Sprintf("%s at depth %d", n.kind, n.depth)
+}
+
 // jsdocTagName finds what format/jsdoc may rename inside a comment.
 var jsdocTagName = regexp.MustCompile(`@[A-Za-z]+`)
 
@@ -116,6 +120,10 @@ func syntaxUnits(file *shimast.SourceFile) []syntaxUnit {
     case shimast.KindStringLiteral:
       start = shimscanner.GetTokenPosOfNode(node, file, false)
       value = node.Text()
+      if node.Parent.Kind == shimast.KindJsxAttribute {
+        // It has no escapes, so its line ends are those of the file.
+        value = strings.ReplaceAll(value, "\r\n", "\n")
+      }
     case shimast.KindJsxText:
       // Its leading spaces are text, not trivia.
       value = strings.ReplaceAll(text[start:node.End()], "\r\n", "\n")
