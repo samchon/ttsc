@@ -1,97 +1,126 @@
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
-import diagnostics from "node:diagnostics_channel";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
-import type { ResidentTransformServeHost } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHost";
 import { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHosts";
+import { TestProject } from "../../../../utils/src/TestProject";
+import { authorTransformServe } from "../../internal/authorTransformServe";
 
 /**
- * Verifies resident transform hosts start a new host only when the population
- * has room for it.
+ * Verifies the population of resident transform hosts stays bounded without
+ * dropping a host its owner still holds.
  *
- * At most MAX_HOSTS hosts live, busy ones included. A key without a host makes
- * room by retiring the least recently used idle host; when every host is busy
- * it must run one-shot without starting a process that would only be killed.
+ * At most MAX_HOSTS unleased hosts live, busy ones included. A host that is
+ * dropped too early costs a dev server its warm Program on the next edit
+ * (samchon/ttsc#2168), and one that is kept or started too much costs memory.
  *
- * 1. Answer one key, then hold MAX_HOSTS - 1 other keys busy.
- * 2. Answer a new key from a new host that takes the idle host's place.
- * 3. Hold that key busy too, then resolve undefined for another new key without
- *    starting a process.
+ * 1. Fill the population and require the least recently used idle host to make
+ *    room, a busy one never, and no start at all when every host is busy.
+ * 2. Hold one host by two owners, and retire idle hosts after each release.
+ * 3. Move an owner to another invocation, and to one no host can answer.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the production ResidentTransformServeHosts.run against real Node `transform-serve` peers and counts the host processes it starts through Node's `child_process` diagnostics channel, which publishes every ChildProcess.
- * @evidence contracts/testing.md#independent-expectations Expected answers come from the peer authored here and the expected process count from MAX_HOSTS and the number of distinct keys, not from registry internals.
- * @evidence contracts/testing.md#distinguishing-cases A full population of busy hosts declines a new key without a start, while a population with an idle host admits one; a registry that starts the host before checking room starts one process more.
- * @evidence contracts/testing.md#execution-ownership The case starts MAX_HOSTS + 1 Node peer processes with no Go build or native compiler; dispose stops every host and the scratch directory is removed afterward.
+ * @evidence contracts/testing.md#behavioral-verification Calls the production registry's run, lease, release, retireIdle and dispose with hosts that live in this process, and observes which are started and which are ended.
+ * @evidence contracts/testing.md#independent-expectations MAX_HOSTS and the authored order of calls fix the hosts that must run after each step.
+ * @evidence contracts/testing.md#distinguishing-cases An idle population admits a host and a busy one starts none; a release by one of two owners keeps the host and the last one drops it; a leased host survives a full population.
+ * @evidence contracts/testing.md#execution-ownership The case starts no process, and dispose ends every host.
  */
 export async function test_resident_transform_serve_hosts_admit_a_new_host_only_with_room(): Promise<void> {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-transform-serve-"));
+  const root = TestProject.tmpdir("ttsc-transform-population-");
   const binary = path.join(root, "host.cjs");
-  fs.writeFileSync(binary, HOST);
-  const started: ChildProcess[] = [];
-  const observe = (message: unknown): void => {
-    started.push((message as { process: ChildProcess }).process);
-  };
-  const hosts = (): number =>
-    started.filter((child) => child.spawnargs.includes(binary)).length;
+  fs.writeFileSync(binary, "host");
+  const program: ReturnType<typeof authorTransformServe> = authorTransformServe(
+    (request, host) =>
+      request.args[0] === "hold"
+        ? undefined
+        : {
+            reply: {
+              generation: String(program.hosts.indexOf(host)),
+              status: 0,
+            },
+          },
+  );
   const call = (
-    args: string[],
     key: string,
+    verb = "echo",
   ): ResidentTransformServeHosts.ICall => ({
-    args,
+    args: [verb],
     binary,
-    cwd: os.tmpdir(),
-    env: { ...process.env, TTSC_TRANSFORM_SERVE_TEST: key },
+    cwd: root,
+    env: { KEY: key },
   });
-  diagnostics.subscribe("child_process", observe);
-  const held: Promise<ResidentTransformServeHost.IAnswer | undefined>[] = [];
+  const run = (input: ResidentTransformServeHosts.ICall) =>
+    ResidentTransformServeHosts.run(input, program.start);
+  /** The host that answers `key`, by the order it was started in. */
+  const host = async (key: string): Promise<number> =>
+    Number((await run(call(key)))?.generation);
+  const running = (): number[] =>
+    program.hosts.flatMap((item, index) => (item.running ? [index] : []));
+  const limit = ResidentTransformServeHosts.MAX_HOSTS;
+  const range = (from: number, to: number): number[] =>
+    Array.from({ length: to - from }, (_, index) => from + index);
+
+  ResidentTransformServeHosts.dispose();
   try {
-    const first = await ResidentTransformServeHosts.run(
-      call(["echo"], "first"),
+    // 1. A full population of idle hosts retires the least recently used.
+    for (const index of range(0, limit))
+      assert.equal(await host(`idle-${index}`), index);
+    assert.equal(await host("idle-0"), 0, "using a host makes it recent");
+    assert.equal(await host("new"), limit);
+    const retired = limit === 1 ? 0 : 1;
+    assert.deepEqual(
+      running(),
+      range(0, limit + 1).filter((index) => index !== retired),
     );
-    assert.equal(first?.status, 0);
-    for (let index = 1; index < ResidentTransformServeHosts.MAX_HOSTS; ++index)
-      held.push(
-        ResidentTransformServeHosts.run(call(["hold"], `held-${index}`)),
-      );
-    assert.equal(hosts(), ResidentTransformServeHosts.MAX_HOSTS);
-
-    const admitted = await ResidentTransformServeHosts.run(
-      call(["echo"], "admitted"),
-    );
-    assert.equal(admitted?.status, 0);
-    assert.notEqual(admitted!.stdout, first!.stdout);
-    assert.equal(hosts(), ResidentTransformServeHosts.MAX_HOSTS + 1);
-
-    held.push(ResidentTransformServeHosts.run(call(["hold"], "admitted")));
-    assert.equal(
-      await ResidentTransformServeHosts.run(call(["echo"], "declined")),
-      undefined,
-    );
-    assert.equal(hosts(), ResidentTransformServeHosts.MAX_HOSTS + 1);
-  } finally {
-    diagnostics.unsubscribe("child_process", observe);
+    // One of busy hosts starts nothing, and its hosts all stay.
+    ResidentTransformServeHosts.retireIdle();
+    assert.deepEqual(running(), []);
+    const start = program.hosts.length;
+    const held = range(0, limit).map((index) => run(call(`busy-${index}`, "hold")));
+    assert.equal(await run(call("declined")), undefined);
+    ResidentTransformServeHosts.retireIdle();
+    assert.deepEqual(running(), range(start, start + limit));
     ResidentTransformServeHosts.dispose();
-    await Promise.all(held);
-    fs.rmSync(root, { force: true, maxRetries: 10, recursive: true });
+    assert.deepEqual(
+      await Promise.all(held),
+      held.map(() => undefined),
+      "disposal settles every pending generation",
+    );
+    assert.deepEqual(running(), []);
+
+    // 2. Two owners of one host, which also outlives a full population.
+    const owners = [{}, {}] as const;
+    const leased = await host("leased");
+    for (const owner of owners)
+      ResidentTransformServeHosts.lease(call("leased"), owner);
+    for (const index of range(0, limit + 1)) await host(`pressure-${index}`);
+    assert.equal(running().length, limit + 1);
+    ResidentTransformServeHosts.release(owners[0]);
+    ResidentTransformServeHosts.release(owners[0]);
+    ResidentTransformServeHosts.retireIdle();
+    assert.deepEqual(running(), [leased]);
+
+    // 3. The second owner moves, then reaches no host at all.
+    const moved = await host("moved");
+    ResidentTransformServeHosts.lease(call("moved"), owners[1]);
+    ResidentTransformServeHosts.retireIdle();
+    assert.deepEqual(running(), [moved]);
+    assert.equal(await host("moved"), moved);
+    ResidentTransformServeHosts.lease(
+      { ...call("moved"), binary: path.join(root, "missing") },
+      owners[1],
+    );
+    ResidentTransformServeHosts.retireIdle();
+    assert.deepEqual(running(), []);
+
+    // An owner can hold an invocation before its host starts.
+    ResidentTransformServeHosts.lease(call("early"), owners[1]);
+    const early = await host("early");
+    ResidentTransformServeHosts.retireIdle();
+    assert.deepEqual(running(), [early]);
+    ResidentTransformServeHosts.release(owners[1]);
+    ResidentTransformServeHosts.retireIdle();
+    assert.deepEqual(running(), []);
+  } finally {
+    ResidentTransformServeHosts.dispose();
   }
 }
-
-/**
- * A `transform-serve` peer: `echo` answers at once with its process id as the
- * envelope, and `hold` never answers.
- */
-const HOST = `
-const readline = require("node:readline");
-if (process.argv[2] !== "transform-serve") process.exit(2);
-readline.createInterface({ input: process.stdin }).on("line", (line) => {
-  const request = JSON.parse(line);
-  if (request.args[0] !== "echo") return;
-  process.stderr.write("ttsc-transform-serve:" + request.nonce + "\\n");
-  process.stdout.write(
-    JSON.stringify({ ttscTransformServe: request.nonce, status: 0, stdout: String(process.pid) }) + "\\n",
-  );
-});
-`;

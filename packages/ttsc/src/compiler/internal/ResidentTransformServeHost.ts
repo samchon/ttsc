@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import crypto from "node:crypto";
 
+import type { StartHostProcess } from "./StartHostProcess";
 import { StreamSequenceSearch } from "./StreamSequenceSearch";
 import { ensureExecutable } from "./ensureExecutable";
 
@@ -37,19 +38,22 @@ export class ResidentTransformServeHost {
   private pending: Pending | undefined;
   private dead = false;
 
-  public constructor(props: {
-    /** The plugin host executable, or a script run under Node. */
-    binary: string;
+  public constructor(
+    props: {
+      /** The plugin host executable, or a script run under Node. */
+      binary: string;
 
-    /** Working directory of the host process. */
-    cwd: string;
+      /** Working directory of the host process. */
+      cwd: string;
 
-    /** Environment of the host process, without per-invocation variables. */
-    env: NodeJS.ProcessEnv;
-  }) {
+      /** Environment of the host process, without per-invocation variables. */
+      env: NodeJS.ProcessEnv;
+    },
+    start: StartHostProcess = spawn,
+  ) {
     const viaNode = /\.(?:[cm]?js|ts)$/i.test(props.binary);
     if (!viaNode) ensureExecutable(props.binary);
-    this.child = spawn(
+    this.child = start(
       viaNode ? process.execPath : props.binary,
       viaNode ? [props.binary, "transform-serve"] : ["transform-serve"],
       {

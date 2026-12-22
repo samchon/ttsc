@@ -1,0 +1,221 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+
+import { ResidentCheckProcessHost } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessHost";
+import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
+
+/**
+ * Verifies the owner of a `check-serve` host pairs every reply with its request
+ * and reports a host's end only when the stop did not cause it.
+ *
+ * A host in the middle of a check cannot read the end of its input, so the
+ * owner kills it after a grace period. That kill, and a Ctrl+C that reached the
+ * host first, once made an ordinary `ttsc --watch` stop end with exit code 2
+ * (samchon/ttsc#2311). Hiding any other end would lose the user's crash.
+ *
+ * 1. Read what the owner starts and writes, and the optional reply fields.
+ * 2. Send every malformed reply, and require the owner to retire the host.
+ * 3. End a host in each way it can end, before and after the stop, on Windows
+ *    and elsewhere.
+ * 4. Leave a host that survives even the forced end, and require the owner to
+ *    say so instead of authorizing a replacement.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production owner runs against a host that lives in this process behind the start function the owner takes; its start request, written lines, results, signals and closing outcome are observed.
+ * @evidence contracts/testing.md#independent-expectations Each row authors one end or one reply line, and the issue decides which ends are an ordinary stop.
+ * @evidence contracts/testing.md#distinguishing-cases The same forced end succeeds for a busy host and fails for an idle one. The interrupt code of Windows is an ordinary status elsewhere, and a natural exit during the grace period stays graceful.
+ * @evidence contracts/testing.md#execution-ownership The case starts no process; its shortened grace periods run concurrently.
+ */
+export async function test_resident_check_process_reports_only_an_end_the_stop_did_not_cause(): Promise<void> {
+  const open = (
+    program: AuthoredHostProcess.IProgram,
+    platform: NodeJS.Platform = "linux",
+  ) => {
+    const starter = AuthoredHostProcess.starter(program);
+    const owner = new ResidentCheckProcessHost(
+      { args: ["check-serve"], binary: "/host", cwd: "/x", env: { A: "1" } },
+      starter.start,
+      5,
+      platform,
+    );
+    return { owner, host: starter.hosts[0]! };
+  };
+  const reply = {
+    status: 0,
+    stdout: "out",
+    stderr: "err",
+    telemetry: { pid: 7, programLoads: 1, programUpdates: 2, reused: true },
+  };
+  const answering = (value: unknown) => ({
+    line: (_: string, host: AuthoredHostProcess) =>
+      void host.stdout.write(
+        `${typeof value === "string" ? value : JSON.stringify(value)}\n`,
+      ),
+  });
+
+  // 1. One request, and what the owner makes of the reply.
+  const lines: string[] = [];
+  const program = path.resolve("a.ts");
+  const healthy = open({
+    line: (line, host) => {
+      lines.push(line);
+      host.stdout.write(
+        `${JSON.stringify(
+          line === "first"
+            ? reply
+            : {
+                ...reply,
+                membership: "moved",
+                programFiles: [program, "bundled:///libs/lib.d.ts"],
+                typeScriptDiagnosticsReported: true,
+                unknown: 1,
+              },
+        )}\n`,
+      );
+    },
+  });
+  assert.deepEqual(healthy.host.command, {
+    args: ["check-serve"],
+    binary: "/host",
+    options: { cwd: "/x", env: { A: "1" }, windowsHide: true },
+  });
+  assert.deepEqual(
+    await Promise.all([
+      healthy.owner.request("first\n"),
+      healthy.owner.request("second\n"),
+    ]),
+    [
+      { ...reply, diagnostics: [] },
+      {
+        ...reply,
+        diagnostics: [],
+        membership: "moved",
+        programFiles: [program, "bundled:///libs/lib.d.ts"],
+        typeScriptDiagnosticsReported: true,
+      },
+    ],
+  );
+  assert.deepEqual(lines, ["first", "second"]);
+  for (const [name, optional] of Object.entries({
+    "relative Program file": { programFiles: ["a.ts"] },
+    "empty Program": { programFiles: [] },
+    "unknown membership": { membership: "other" },
+    "unproven diagnostics": { typeScriptDiagnosticsReported: 1 },
+  })) {
+    const { owner } = open(answering({ ...reply, ...optional }));
+    assert.deepEqual(
+      await owner.request("x\n"),
+      { ...reply, diagnostics: [] },
+      name,
+    );
+    await owner.close();
+  }
+
+  // 2. Replies no request can take.
+  const { telemetry } = reply;
+  for (const malformed of [
+    "not-json",
+    [],
+    null,
+    { ...reply, status: "0" },
+    { ...reply, status: 0.5 },
+    { ...reply, stdout: null },
+    { ...reply, stderr: undefined },
+    { ...reply, telemetry: undefined },
+    { ...reply, telemetry: { ...telemetry, pid: "7" } },
+    { ...reply, telemetry: { ...telemetry, programLoads: 0.5 } },
+    { ...reply, telemetry: { ...telemetry, programUpdates: undefined } },
+    { ...reply, telemetry: { ...telemetry, reused: 1 } },
+  ]) {
+    const { owner, host } = open(answering(malformed));
+    const waiting = [owner.request("x\n"), owner.request("y\n")];
+    for (const request of waiting)
+      await assert.rejects(request, /malformed reply/, JSON.stringify(malformed));
+    await assert.rejects(owner.request("z\n"), /malformed reply/);
+    await owner.waitForExit();
+    assert.equal(host.running, false);
+  }
+  const chatty = open({});
+  chatty.host.stdout.write(`${JSON.stringify(reply)}\n`);
+  await chatty.owner.waitForExit();
+  await assert.rejects(chatty.owner.request("x\n"), /unsolicited reply/);
+
+  // 3. The ends of a host.
+  /** Stop a host that ends by `end` once it is asked, or before. */
+  const stop = async (props: {
+    busy?: boolean;
+    end: number | NodeJS.Signals;
+    platform?: NodeJS.Platform;
+    when: "before" | "asked";
+    text?: string;
+  }): Promise<void> => {
+    const { owner, host } = open({ deaf: true }, props.platform);
+    const owed = props.busy
+      ? assert.rejects(owner.request("x\n"), /disposed|exited|boom/)
+      : undefined;
+    if (props.text !== undefined) host.stderr.write(props.text);
+    if (props.when === "before") {
+      host.exit(props.end);
+      await owner.waitForExit();
+    }
+    const closing = owner.close();
+    if (props.when === "asked") host.exit(props.end);
+    await Promise.all([closing, owed]);
+  };
+  const forced = async (busy: boolean): Promise<NodeJS.Signals[]> => {
+    const { owner, host } = open({ deaf: true });
+    const owed = busy
+      ? assert.rejects(owner.request("x\n"), /disposed/)
+      : undefined;
+    const closing = Promise.all([owner.close(), owner.close(), owed]);
+    await closing;
+    return host.signals;
+  };
+  await Promise.all([
+    healthy.owner.close(),
+    stop({ when: "asked", end: 0 }),
+    stop({ when: "asked", end: 0, busy: true }),
+    stop({ when: "before", end: 0 }),
+    stop({ when: "before", end: "SIGINT" }),
+    stop({ when: "before", end: "SIGINT", busy: true }),
+    stop({ when: "asked", end: "SIGINT", busy: true }),
+    stop({ when: "before", end: 0xc000013a, platform: "win32" }),
+    assert.rejects(
+      stop({ when: "before", end: 0xc000013a }),
+      /exited \(code 3221225786\)/,
+    ),
+    assert.rejects(stop({ when: "before", end: 3 }), /exited \(code 3\)/),
+    assert.rejects(stop({ when: "asked", end: 3 }), /exited \(code 3\)/),
+    assert.rejects(
+      stop({ when: "before", end: "SIGTERM" }),
+      /exited \(code null, signal SIGTERM\)/,
+    ),
+    assert.rejects(
+      stop({ when: "before", end: "SIGKILL", busy: true }),
+      /signal SIGKILL/,
+    ),
+    assert.rejects(
+      stop({ when: "before", end: 2, busy: true, text: "panic: boom\n" }),
+      /^Error: panic: boom$/,
+    ),
+    forced(true).then((signals) => assert.deepEqual(signals, ["SIGKILL"])),
+    assert.rejects(forced(false), /required forced termination/),
+  ]);
+  const broken = open({
+    line: (_, host) => host.stdin.destroy(new Error("write EPIPE")),
+  });
+  await assert.rejects(broken.owner.request("x\n"), /EPIPE/);
+  const missing = open({
+    line: (_, host) => host.emit("error", new Error("spawn ENOENT")),
+  });
+  await assert.rejects(missing.owner.request("x\n"), /ENOENT/);
+
+  // 4. A host that nothing ends is never reported as closed.
+  const immortal = open({ deaf: true, ignores: ["SIGKILL"] });
+  const unclosed = /did not close after termination/;
+  await Promise.all([
+    assert.rejects(immortal.owner.close(), unclosed),
+    assert.rejects(immortal.owner.waitForExit(), unclosed),
+  ]);
+  assert.equal(immortal.host.held, false, "and keeps no process alive");
+  assert.equal(immortal.host.stdout.destroyed, true);
+}

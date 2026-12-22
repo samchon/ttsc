@@ -1,102 +1,148 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { Worker } from "node:worker_threads";
 
 import { ResidentTransformChannel } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformChannel";
 import type { ResidentTransformServeHost } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHost";
 import { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHosts";
-import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { workerModuleUrl } from "../../../../../packages/ttsc/src/internal/workerModuleUrl";
+import { TestProject } from "../../../../utils/src/TestProject";
+import { authorTransformServe } from "../../internal/authorTransformServe";
 
 /**
- * Verifies resident transform hosts answer repeated invocations from one
- * process with the one-shot command's output.
+ * Verifies resident transform hosts answer repeated invocations from one host,
+ * and only the invocations that host can stand in for.
  *
- * A transform generation's own temporary directories and snapshot document
- * travel with its request, so generations that differ only there must reach one
- * `transform-serve` process, see their own values, and read back what the
- * command wrote, plugin output included. Anything else must fall back to the
- * one-shot command or get its own host.
+ * A generation's own temporary directories and snapshot document travel with
+ * its request, so generations that differ only there must reach one host.
+ * Anything else in the invocation must reach another host: an answer from the
+ * wrong one is another project's or another environment's output.
  *
- * 1. Answer two generations that differ in request-scoped variables from one
- *    process, with plugin output in place and batch tuning withheld.
- * 2. Resolve undefined for a busy host and for a host that dies, then replace the
- *    dead host.
- * 3. Reach the same host synchronously from a worker through the channel.
- * 4. Start a separate host for a changed variable that is not request-scoped, and
- *    share one host across worker processes through a pool opened in a
- *    directory too deep for a Unix socket path.
+ * 1. Answer invocations that differ in one part each, and compare the hosts.
+ * 2. Yield for a busy host, a dead host, a host that cannot start and a binary
+ *    that is gone, and replace the dead one.
+ * 3. Keep the host of one project while another one is busy.
+ * 4. Reach the same host from a worker thread through the channel, and from
+ *    another session through the pool.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the production ResidentTransformServeHosts.run and ResidentTransformChannel open/call against a real Node `transform-serve` peer over stdin, stdout and stderr pipes, and asserts the reconstructed status, standard output and standard error, the request environment the peer saw, its process id and its own environment.
- * @evidence contracts/testing.md#independent-expectations The peer is authored here: its literal plugin output, status 3 and echoed request define the expected answer without reading registry internals; process ids come from the peer itself.
- * @evidence contracts/testing.md#distinguishing-cases Request-scoped changes keep the process while a non-scoped change replaces it; a busy host and a dead host each yield undefined, and a dead host's next call starts a new process rather than reusing it. A pool opened below a directory too deep for a socket path still shares one host across three worker processes, and disposal removes the private socket directory it made.
- * @evidence contracts/testing.md#execution-ownership The case starts Node peer processes and one worker thread with no Go build or native compiler; dispose stops every host and the scratch directory is removed afterward.
+ * @evidence contracts/testing.md#behavioral-verification The production registry, channel and pool run against hosts that live in this process behind the start function they take; host identities, start environments and requests are observed.
+ * @evidence contracts/testing.md#independent-expectations Each host answers with its own ordinal, and each row states which part of the invocation it changes.
+ * @evidence contracts/testing.md#distinguishing-cases Request-scoped variables, batch tuning and the pool address keep the host, while another variable, directory or binary content replaces it. Busy, crashed, unstartable and missing hosts yield separately, and a pool with a wrong key or no listener falls back to this process.
+ * @evidence contracts/testing.md#execution-ownership The case starts one worker thread and no process; dispose ends every host and closes the pool.
  */
 export async function test_resident_transform_serve_hosts_answer_repeated_invocations_from_one_process(): Promise<void> {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-transform-serve-"));
+  const root = TestProject.tmpdir("ttsc-transform-hosts-");
   const binary = path.join(root, "host.cjs");
-  fs.writeFileSync(binary, HOST);
-  const base: NodeJS.ProcessEnv = { ...process.env };
-  for (const name of [...ResidentTransformServeHosts.REQUEST_SCOPED, BATCH])
-    SidecarEnvironment.write(base, name, undefined);
-  const call = (
-    args: string[],
-    scoped: Record<string, string>,
-    extra: NodeJS.ProcessEnv = {},
-  ): ResidentTransformServeHosts.ICall => ({
-    args,
-    binary,
-    cwd: os.tmpdir(),
-    env: SidecarEnvironment.merge(base, extra, scoped, { [BATCH]: "1" }),
+  fs.writeFileSync(binary, "first");
+  const alpha = path.join(root, "alpha");
+  const beta = path.join(root, "beta");
+  let release: () => void = () => {};
+  const program: ReturnType<typeof authorTransformServe> = authorTransformServe((request, host) => {
+    const reply = {
+      reply: {
+        generation: String(program.hosts.indexOf(host)),
+        status: 0,
+        stdout: JSON.stringify(request),
+      },
+    };
+    if (request.args[0] === "crash") host.exit(9);
+    else if (request.args[0] === "hold")
+      release = () => {
+        const frames = authorTransformServe.frames(request.nonce, reply);
+        host.stderr.write(frames.stderr);
+        host.stdout.write(frames.stdout);
+      };
+    else return reply;
+    return undefined;
   });
+  const call = (
+    env: NodeJS.ProcessEnv = {},
+    changed: Partial<ResidentTransformServeHosts.ICall> = {},
+  ): ResidentTransformServeHosts.ICall => ({
+    args: ["echo"],
+    binary,
+    cwd: alpha,
+    env: { MODE: "test", ...env },
+    ...changed,
+  });
+  const run = (input: ResidentTransformServeHosts.ICall = call()) => {
+    // A leased host is outside the population limit, which depends on the CPU.
+    ResidentTransformServeHosts.lease(input, {});
+    return ResidentTransformServeHosts.run(input, program.start);
+  };
+  /** The ordinal of the host that answered. */
+  const by = async (
+    answer: Promise<ResidentTransformServeHost.IAnswer | undefined>,
+  ): Promise<number> => Number((await answer)?.generation);
+
+  ResidentTransformServeHosts.dispose();
   try {
-    const first = parse(
-      await ResidentTransformServeHosts.run(
-        call(["echo"], { TEMP: "first-temp", TTSC_COMPILATION_SNAPSHOT: "a" }),
-      ),
+    // 1. Which invocations share a host.
+    const first = await run(
+      call({
+        TEMP: "one",
+        TTSC_BATCH: "1",
+        TTSC_COMPILATION_SNAPSHOT: "a",
+        TTSC_TRANSFORM_POOL: "outer",
+      }),
     );
-    assert.deepEqual(first.reply.args, ["echo"]);
-    assert.deepEqual(first.reply.environment, {
-      TEMP: "first-temp",
+    assert.equal(first?.generation, "0");
+    const request = JSON.parse(first!.stdout) as authorTransformServe.IRequest;
+    assert.deepEqual(request.args, ["echo"]);
+    assert.deepEqual(request.environment, {
+      TEMP: "one",
       TMP: null,
       TMPDIR: null,
       TTSC_COMPILATION_SNAPSHOT: "a",
     });
-    assert.equal(first.reply.batch, null);
-    const second = parse(
-      await ResidentTransformServeHosts.run(
-        call(["echo"], { TEMP: "second-temp", TMP: "second-tmp" }),
-      ),
-    );
-    assert.equal(second.reply.pid, first.reply.pid);
-    assert.deepEqual(second.reply.environment, {
-      TEMP: "second-temp",
-      TMP: "second-tmp",
-      TMPDIR: null,
-      TTSC_COMPILATION_SNAPSHOT: null,
-    });
+    const started = program.hosts[0]!.command.options;
+    assert.equal(started.cwd, alpha);
+    assert.equal(started.env!.MODE, "test");
+    for (const name of [
+      ...Object.keys(request.environment),
+      "TTSC_BATCH",
+      "TTSC_TRANSFORM_POOL",
+    ])
+      assert.equal(started.env![name], undefined, `${name} starts no host`);
+    assert.equal(await by(run(call({ TEMP: "two", TMP: "tmp" }))), 0);
+    assert.equal(await by(run(call({}, { args: ["other"] }))), 0);
+    assert.equal(await by(run(call({ MODE: "production" }))), 1);
+    assert.equal(await by(run(call({}, { cwd: beta }))), 2);
+    assert.equal(await by(run()), 0, "the first host is still warm");
+    fs.writeFileSync(binary, "other");
+    assert.equal(await by(run()), 3, "a rebuilt binary of the same size");
 
-    const slow = ResidentTransformServeHosts.run(call(["slow"], {}));
+    // 2. Invocations no host answers.
+    const held = run(call({}, { args: ["hold"] }));
+    await turn();
+    assert.equal(await run(), undefined, "a busy host");
+    // 3. The other project keeps its own host during that overlap.
+    const other = await by(run(call({}, { cwd: beta })));
+    assert.equal(await by(run(call({}, { cwd: beta }))), other);
+    release();
+    assert.equal(await by(held), 3);
+    assert.equal(await run(call({}, { args: ["crash"] })), undefined);
+    const population = program.hosts.length;
+    assert.equal(await by(run()), population, "a dead host is replaced");
     assert.equal(
-      await ResidentTransformServeHosts.run(call(["echo"], {})),
+      await ResidentTransformServeHosts.run(call({ MODE: "refused" }), () => {
+        throw new Error("spawn EACCES");
+      }),
       undefined,
+      "a host that cannot start",
     );
-    assert.equal(parse(await slow).reply.pid, first.reply.pid);
     assert.equal(
-      await ResidentTransformServeHosts.run(call(["crash"], {})),
+      await run(call({}, { binary: path.join(root, "missing") })),
       undefined,
+      "a binary that is gone",
     );
-    const replaced = parse(
-      await ResidentTransformServeHosts.run(call(["echo"], {})),
-    );
-    assert.notEqual(replaced.reply.pid, first.reply.pid);
+    assert.equal(program.hosts.length, population + 1);
 
-    const line = ResidentTransformChannel.open();
+    // 4. The same host from a worker thread.
+    const line = ResidentTransformChannel.open(undefined, program.start);
     let answers: (ResidentTransformServeHost.IAnswer | null)[];
     try {
       answers = await new Promise((resolve, reject) => {
@@ -113,8 +159,10 @@ export async function test_resident_transform_serve_hosts_answer_repeated_invoca
             transferList: [line.end.port],
             workerData: {
               calls: [
-                call(["echo"], { TEMP: "worker-temp" }),
-                call(["echo"], { TEMP: "worker-temp-again" }),
+                call({ TEMP: "worker" }),
+                call({}, { binary: path.join(root, "missing") }),
+                call({}, { args: ["crash"] }),
+                call(),
               ],
               end: line.end,
             },
@@ -129,136 +177,68 @@ export async function test_resident_transform_serve_hosts_answer_repeated_invoca
     } finally {
       line.close();
     }
-    assert.equal(answers.length, 2);
-    for (const [index, temp] of [
-      "worker-temp",
-      "worker-temp-again",
-    ].entries()) {
-      const answer = parse(answers[index] ?? undefined);
-      assert.equal(answer.reply.pid, replaced.reply.pid);
-      assert.equal(answer.reply.environment.TEMP, temp);
-    }
-
-    const other = parse(
-      await ResidentTransformServeHosts.run(
-        call(["echo"], {}, { TTSC_TRANSFORM_SERVE_TEST: "other" }),
-      ),
+    assert.deepEqual(
+      answers.map((answer) => answer?.generation ?? null),
+      [String(population), null, null, String(population + 1)],
     );
-    assert.notEqual(other.reply.pid, replaced.reply.pid);
+    assert.equal(
+      JSON.parse(answers[0]!.stdout).environment.TEMP,
+      "worker",
+      "a request keeps its own variables through the channel",
+    );
 
-    // Each worker starts with no local Program. The session process alone
-    // owns the native host that receives all three invocations.
-    const worker = async (
-      mode: string,
-      endpoint = process.env.TTSC_TRANSFORM_POOL,
-    ) => {
-      const script = `
-        const {ResidentTransformServeHosts: hosts}=require(process.argv[1]);
-        hosts.run(JSON.parse(process.argv[2])).then(answer=>{
-          console.log(JSON.stringify(answer));
-          hosts.dispose();
-        });
-      `;
-      const { stdout } = await promisify(execFile)(
-        process.execPath,
-        [
-          "-e",
-          script,
-          fileURLToPath(
-            new URL(
-              "../../../../../packages/ttsc/lib/compiler/internal/ResidentTransformServeHosts.js",
-              import.meta.url,
-            ),
-          ),
-          JSON.stringify({
-            args: ["echo"],
-            binary,
-            cwd: os.tmpdir(),
-            env: { TTSC_TRANSFORM_SERVE_TEST: mode },
-          }),
-        ],
-        { env: { ...process.env, TTSC_TRANSFORM_POOL: endpoint } },
-      );
-      return parse(JSON.parse(stdout)).reply.pid;
-    };
-    // A socket path below this directory is longer than macOS or Linux
-    // admits, as below a deep temporary directory, so the pool must place its
-    // socket elsewhere rather than not open.
+    // And from another session. A socket path below this directory is longer
+    // than macOS or Linux admits, so the pool must place its socket elsewhere.
     const deep = path.join(root, "d".repeat(120));
     fs.mkdirSync(deep);
-    ResidentTransformServeHosts.openPool(deep);
-    const endpoint = process.env.TTSC_TRANSFORM_POOL;
-    assert.ok(endpoint, "the pool opens below a deep directory");
-    const [address] = JSON.parse(endpoint) as [string, string];
-    const owners = new Set<number>();
-    for (let i = 0; i < 3; i++) owners.add(await worker("pooled"));
-    assert.equal(owners.size, 1);
-    assert.ok(!owners.has(await worker("isolated")));
+    const inherited = process.env.TTSC_TRANSFORM_POOL;
+    assert.equal(inherited, undefined, "no session owns this process");
+    ResidentTransformServeHosts.openPool(deep, program.start);
+    const pool = process.env.TTSC_TRANSFORM_POOL;
+    assert.ok(pool, "the pool opens below a deep directory");
+    const [address, key] = JSON.parse(pool) as [string, string];
+    const own = () => {
+      throw new Error("the session owner starts the hosts");
+    };
+    for (let session = 0; session < 3; ++session)
+      assert.equal(
+        await by(ResidentTransformServeHosts.run(call(), own, pool)),
+        population + 1,
+      );
+    const strange = JSON.stringify([address, "0".repeat(key.length)]);
+    const fallback = await by(
+      ResidentTransformServeHosts.run(
+        call({ MODE: "fallback" }),
+        program.start,
+        strange,
+      ),
+    );
+    assert.equal(fallback, population + 2, "a wrong key starts an own host");
+    // A peer without the key is told nothing and changes nothing.
+    await new Promise<void>((resolve) => {
+      const socket = net.createConnection({ path: address });
+      socket.on("error", () => {});
+      socket.once("data", () => socket.write(Buffer.alloc(64)));
+      socket.once("close", () => resolve());
+    });
     ResidentTransformServeHosts.dispose();
+    assert.equal(process.env.TTSC_TRANSFORM_POOL, undefined);
     if (process.platform !== "win32")
       assert.equal(
         fs.existsSync(path.dirname(address)),
         false,
         "disposal removes the socket directory the pool made",
       );
-    assert.ok(
-      !owners.has(await worker("pooled", endpoint)),
-      "a lost owner falls back locally",
+    assert.equal(
+      await by(ResidentTransformServeHosts.run(call(), program.start, pool)),
+      population + 3,
+      "a session whose owner is gone starts its own host",
     );
   } finally {
     ResidentTransformServeHosts.dispose();
-    fs.rmSync(root, { force: true, maxRetries: 10, recursive: true });
   }
 }
 
-const BATCH = "TTSC_BATCH";
-
-/** Check the plugin output around the peer's reply and return that reply. */
-function parse(answer: ResidentTransformServeHost.IAnswer | undefined): {
-  reply: {
-    args: string[];
-    batch: string | null;
-    environment: Record<string, string | null>;
-    pid: number;
-  };
-} {
-  assert.notEqual(answer, undefined);
-  assert.equal(answer!.status, 3);
-  assert.equal(answer!.stderr, "plugin-err\n");
-  assert.ok(answer!.stdout.startsWith("plugin-out\n"), answer!.stdout);
-  assert.ok(answer!.stdout.endsWith("\n"), answer!.stdout);
-  return {
-    reply: JSON.parse(answer!.stdout.slice("plugin-out\n".length)),
-  };
+function turn(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
 }
-
-/**
- * A `transform-serve` peer: it writes plugin output on both streams, then the
- * stderr frame and the reply line, echoing the request, its own process id and
- * whether it inherited batch tuning. `slow` answers late and `crash` exits
- * without answering.
- */
-const HOST = `
-const readline = require("node:readline");
-if (process.argv[2] !== "transform-serve") process.exit(2);
-readline.createInterface({ input: process.stdin }).on("line", (line) => {
-  const request = JSON.parse(line);
-  if (request.args[0] === "crash") process.exit(9);
-  const answer = () => {
-    process.stdout.write("plugin-out\\n");
-    process.stderr.write("plugin-err\\n");
-    process.stderr.write("ttsc-transform-serve:" + request.nonce + "\\n");
-    const stdout = JSON.stringify({
-      args: request.args,
-      batch: process.env.TTSC_BATCH ?? null,
-      environment: request.environment,
-      pid: process.pid,
-    }) + "\\n";
-    process.stdout.write(
-      JSON.stringify({ ttscTransformServe: request.nonce, status: 3, stdout }) + "\\n",
-    );
-  };
-  if (request.args[0] === "slow") setTimeout(answer, 300);
-  else answer();
-});
-`;

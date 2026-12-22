@@ -6,6 +6,7 @@ import type { ResidentReplyKind } from "./ResidentReplyKind";
 import type { ResidentTransformProcessOptions } from "./ResidentTransformProcessOptions";
 import type { ResidentTransformRequestOptions } from "./ResidentTransformRequestOptions";
 import { ResidentTransformRequests } from "./ResidentTransformRequests";
+import type { StartHostProcess } from "./StartHostProcess";
 
 /**
  * Async client for the long-lived `utility-host serve` process.
@@ -39,7 +40,11 @@ export class ResidentTransformProcess {
   private readonly requests = new ResidentTransformRequests();
   private stderr = "";
 
-  public constructor(options: ResidentTransformProcessOptions) {
+  public constructor(
+    options: ResidentTransformProcessOptions,
+    start: StartHostProcess = spawn,
+    private readonly grace: number = TERMINATION_GRACE_MS,
+  ) {
     // Default stdio is "pipe" for stdin/stdout/stderr, which is exactly what the
     // line protocol needs; spelling it out as a string[] would not narrow to
     // StdioOptions, so it is left implicit.
@@ -50,7 +55,7 @@ export class ResidentTransformProcess {
       options,
       "resident-transform",
     );
-    this.child = spawn(options.binary, nativeArgs, {
+    this.child = start(options.binary, nativeArgs, {
       cwd: options.cwd,
       env: options.env,
       windowsHide: true,
@@ -242,7 +247,7 @@ export class ResidentTransformProcess {
       } catch {
         // The host exited between the liveness check and the forced signal.
       }
-    }, TERMINATION_GRACE_MS);
+    }, this.grace);
     force.unref();
     this.child.once("exit", () => clearTimeout(force));
   }

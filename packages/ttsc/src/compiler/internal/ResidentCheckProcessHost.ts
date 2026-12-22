@@ -7,6 +7,7 @@ import { E2ETrace } from "../../internal/E2ETrace";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
 import type { ResidentCheckResult } from "./ResidentCheckResult";
+import type { StartHostProcess } from "./StartHostProcess";
 import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
 
 /**
@@ -60,7 +61,12 @@ export class ResidentCheckProcessHost {
   private terminationDeadline: NodeJS.Timeout | undefined;
   private releaseTransport: (() => void) | undefined;
 
-  public constructor(options: ResidentCheckProcessOptions) {
+  public constructor(
+    options: ResidentCheckProcessOptions,
+    start: StartHostProcess = spawn,
+    private readonly grace: number = TERMINATION_GRACE_MS,
+    private readonly platform: NodeJS.Platform = process.platform,
+  ) {
     const nativeArgs = [...options.args];
     const trace = E2ETrace.begin(
       options.binary,
@@ -68,7 +74,7 @@ export class ResidentCheckProcessHost {
       options,
       "resident-check",
     );
-    this.child = spawn(options.binary, nativeArgs, {
+    this.child = start(options.binary, nativeArgs, {
       cwd: options.cwd,
       env: options.env,
       windowsHide: true,
@@ -236,7 +242,7 @@ export class ResidentCheckProcessHost {
     }
     if (
       this.child.signalCode === "SIGINT" ||
-      (process.platform === "win32" &&
+      (this.platform === "win32" &&
         this.child.exitCode === STATUS_CONTROL_C_EXIT)
     )
       return;
@@ -333,7 +339,7 @@ export class ResidentCheckProcessHost {
           if (this.didClose || this.terminationTimer !== undefined) return;
           this.flushDeadline = setTimeout(
             () => this.forceTerminationAndJoin(),
-            TERMINATION_GRACE_MS,
+            this.grace,
           );
         });
         return;
@@ -356,7 +362,7 @@ export class ResidentCheckProcessHost {
       return;
     this.terminationTimer = setTimeout(
       () => this.forceTerminationAndJoin(),
-      TERMINATION_GRACE_MS,
+      this.grace,
     );
   }
 
@@ -378,7 +384,7 @@ export class ResidentCheckProcessHost {
       // but releasing our handles cannot prove a graceful physical join.
       this.releaseTransport?.();
       this.releaseTransport = undefined;
-    }, TERMINATION_GRACE_MS);
+    }, this.grace);
   }
 
   private static ignoreTransportError(): void {}
