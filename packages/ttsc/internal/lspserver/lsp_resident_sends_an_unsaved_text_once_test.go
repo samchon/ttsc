@@ -20,9 +20,9 @@ import (
 //     new host after the first one broke.
 //  3. Require every text on every request to a host that never says so.
 //  4. Format an unsaved document and require its text in the request once: by
-//     name after the host said that it keeps texts, also when a request without
-//     unsaved documents came between, and in full before that, to a new host,
-//     and for a text that is not the document's.
+//     name after any reply that says the host keeps texts, also to the host
+//     that replaces a broken one, and in full before that, after a reply that
+//     does not say so, and for a text that is not the document's.
 //
 // @evidence contracts/testing.md#behavioral-verification The real source writes to the pipe of a supplied process, and the received request lines are read.
 // @evidence contracts/testing.md#independent-expectations The request lines are literals of the serve protocol that @ttsc/lint implements.
@@ -92,10 +92,10 @@ func TestResidentSendsAnUnsavedTextOnce(t *testing.T) {
     {"a held text", []DocumentOverlay{text("a", "a1")}, "a1", named + held, keeps},
     {"a changed text", []DocumentOverlay{text("a", "a2")}, "a2", named + sent("a2"), keeps},
     {"a text the document no longer has", []DocumentOverlay{text("a", "a3")}, "a2", format + `,"content":"a2","hasContent":true` + sent("a3"), keeps},
-    {"a saved document", nil, "a3", format + `,"content":"a3","hasContent":true}`, plain},
+    {"a saved document", nil, "a3", format + `,"content":"a3","hasContent":true}`, keeps},
     {"an empty document after it", []DocumentOverlay{text("b", ""), text("a", "")}, "", named + `,"overlays":[{"uri":"file:///b.ts","text":""},{"uri":"file:///a.ts","text":""}]}`, keeps},
     {"a host that breaks", []DocumentOverlay{text("a", "a4")}, "a4", named + sent("a4"), "broken\n"},
-    {"a new host", []DocumentOverlay{text("a", "a4")}, "a4", format + `,"content":"a4","hasContent":true` + sent("a4"), plain},
+    {"a new host", []DocumentOverlay{text("a", "a4")}, "a4", named + sent("a4"), plain},
     {"a host that keeps no text", []DocumentOverlay{text("a", "a4")}, "a4", format + `,"content":"a4","hasContent":true` + sent("a4"), plain},
   }
   hosts, source = newAuthoredResidents(t)

@@ -226,7 +226,8 @@ type serveLSPResponse struct {
   PendingSources json.RawMessage `json:"pendingSources,omitempty"`
   // KeepsOverlays says that the daemon now holds the text of every buffer the
   // request named, so the next one may name an unchanged buffer alone. The
-  // reply to a request that named none leaves the member out.
+  // reply to a request that named none carries it too, so a client knows what
+  // it may do before the first buffer changes.
   KeepsOverlays bool `json:"keepsOverlays,omitempty"`
 }
 
@@ -401,7 +402,7 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
     // Drop buffers the editor no longer marks dirty before a disk update, so
     // the update reads the saved text rather than the buffer it replaced.
     kept := editorLint.syncOverlays(req.Overlays, req.HeldOverlays...)
-    reply.keepsOverlays = kept && len(req.Overlays)+len(req.HeldOverlays) > 0
+    reply.keepsOverlays = kept
   }
   if len(req.Changed) > 0 {
     paths := make([]string, 0, len(req.Changed))

@@ -54,8 +54,8 @@ func TestLSPServeKeepsAnUnchangedBuffer(t *testing.T) {
     }
     step.request.Verb = "lsp-diagnostics"
     response := sendEditorRequest(t, base, step.request)
-    named := len(step.request.Overlays)+len(step.request.HeldOverlays) > 0
-    if response.KeepsOverlays != (named && !step.failed) {
+    // Also a request without unsaved documents tells the client what it may do.
+    if response.KeepsOverlays == step.failed {
       t.Fatalf("%s: keepsOverlays = %v", step.name, response.KeepsOverlays)
     }
     if step.failed {

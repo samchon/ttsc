@@ -90,7 +90,8 @@ type DocumentOverlay struct {
 // result verbatim, the exit code the one-shot verb would have returned, and
 // the stderr text of a failed verb, which a daemon before it omits.
 // KeepsOverlays says that the daemon holds the text of every overlay the request
-// named; a daemon that cannot be told of an unchanged one by name omits it.
+// named, if any; a daemon that cannot be told of an unchanged one by name omits
+// it.
 type serveClientResponse struct {
   Result        json.RawMessage `json:"result"`
   Code          int             `json:"code"`
@@ -113,9 +114,10 @@ type residentSidecar struct {
   // while the child has not said that it keeps them. mu guards it.
   overlays map[string]string
 
-  // keepsOverlays is what the running child last said about a request that named
-  // unsaved documents: it holds their texts and can be told of one by name.
-  // mu guards it.
+  // keepsOverlays is what the plugin's child last said: it holds the texts of
+  // unsaved documents and can be told of one by name. That is a property of the
+  // plugin binary, so it outlives the child, and the first request to the next
+  // one relies on it for a text the same request carries. mu guards it.
   keepsOverlays bool
 
   // invalidate piggybacks a full "drop the warm Program" onto the next request,
@@ -279,9 +281,7 @@ func (sc *residentSidecar) call(request context.Context, s *NativePluginSource, 
   }
   sc.everServed.Store(true)
   sc.overlays = nil
-  if len(buffers) > 0 {
-    sc.keepsOverlays = response.KeepsOverlays
-  }
+  sc.keepsOverlays = response.KeepsOverlays
   if response.KeepsOverlays {
     sc.overlays = make(map[string]string, len(buffers))
     for _, buffer := range buffers {
@@ -355,7 +355,6 @@ func (sc *residentSidecar) kill() {
   sc.process = nil
   sc.stdout = nil
   sc.overlays = nil
-  sc.keepsOverlays = false
 }
 
 // InvalidateResidentPrograms queues supplied changed URIs for existing residents,
