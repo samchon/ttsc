@@ -106,9 +106,6 @@ export class ResidentCheckWatchSession {
   /** False once a compiler host declined, or ended before its first answer. */
   private compilerHostServes = true;
 
-  /** The files of the Program the compiler host holds, as it last named them. */
-  private compilerHostFiles: ResidentCheckResult["programFiles"];
-
   /** What decided the selected execution's compiler. */
   private compilerInputs = new CompilerInputs();
 
@@ -1284,14 +1281,7 @@ export class ResidentCheckWatchSession {
       this.retireCompilerHost();
       return undefined;
     }
-    // An update in place keeps the Program's files, so the host names them only
-    // when it loaded one, which its first answer always did.
-    this.compilerHostFiles =
-      reply.programFiles ??
-      (reply.telemetry.reused ? this.compilerHostFiles : undefined);
-    return this.compilerHostFiles === undefined
-      ? reply
-      : { ...reply, programFiles: this.compilerHostFiles };
+    return reply;
   }
 
   /** End the compiler host, whose state no longer describes the outputs. */

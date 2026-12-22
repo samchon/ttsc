@@ -24,8 +24,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Emit and check without a plugin: one host, started with the compiler's own
  *    arguments, hears every edit. Its errors, files and emitted files are
- *    reported as the compiler's, and a delegated change asks nothing. The list
- *    of a load stands for the updates after it (samchon/ttsc#2766).
+ *    reported as the compiler's, and a delegated change asks nothing.
  * 2. Emit behind a check plugin: the host also hears the edits of a cycle whose
  *    check failed.
  * 3. Emit a workspace project without transforms: the host answers until a source
@@ -336,25 +335,6 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
         edited,
       ]);
       assert.deepEqual(await plain.steps({ delegated: true }, { emit }), []);
-
-      // The host names its files only after a load, and an update keeps them.
-      const telemetry = (reused: boolean) => ({
-        pid: 1,
-        programLoads: 1,
-        programUpdates: 0,
-        reused,
-      });
-      for (const [reply, files] of [
-        [{ programFiles: undefined }, [index, other]],
-        [{ programFiles: [index], telemetry: telemetry(false) }, [index]],
-        [{ programFiles: undefined }, [index]],
-        [{ programFiles: undefined, telemetry: telemetry(false) }, undefined],
-        [{ programFiles: undefined }, undefined],
-      ] satisfies [Reply, string[] | undefined][]) {
-        plain.answer("tsc", reply);
-        const kept = await plain.run({ changed: [index] }, { emit });
-        assert.deepEqual(kept.programFiles, files);
-      }
     } finally {
       await plain.close();
     }

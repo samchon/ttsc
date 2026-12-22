@@ -47,8 +47,9 @@ type response struct {
   Stderr    string    `json:"stderr"`
   Telemetry telemetry `json:"telemetry"`
   // ProgramFiles names the files of a Program that was loaded. An update keeps
-  // them, so its answer has none.
-  ProgramFiles []string `json:"programFiles,omitempty"`
+  // them, so its answer has ProgramFilesUnchanged instead.
+  ProgramFiles          []string `json:"programFiles,omitempty"`
+  ProgramFilesUnchanged bool     `json:"programFilesUnchanged,omitempty"`
 }
 
 // state holds the compilation and counts how it was served.
@@ -59,6 +60,8 @@ type state struct {
   compilation *shimcompiler.ResidentCompilation
   loads       int
   updates     int
+  // named is true when the answer to the last load named files.
+  named bool
 }
 
 // Run serves the command until in ends. args are the installed compiler's
@@ -200,13 +203,15 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
   }
   if result.Loaded {
     s.loads++
+    s.named = len(result.ProgramFiles) != 0
   } else {
     s.updates++
   }
   return response{
-    Status:       result.Status,
-    Stdout:       result.Output,
-    ProgramFiles: result.ProgramFiles,
+    Status:                result.Status,
+    Stdout:                result.Output,
+    ProgramFiles:          result.ProgramFiles,
+    ProgramFilesUnchanged: !result.Loaded && s.named,
     Telemetry: telemetry{
       Reused:       !result.Loaded,
       ParsedFiles:  result.Parsed,
