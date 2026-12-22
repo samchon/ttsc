@@ -153,10 +153,12 @@ func noDupeElseIfEqual(file *shimast.SourceFile, left, right *shimast.Node) bool
         noDupeElseIfEqual(file, leftExpression.Right, rightExpression.Left)
   }
 
-  return noDupeElseIfEqualTokens(file, left, right)
+  return equalTokens(file, left, right)
 }
 
-func noDupeElseIfEqualTokens(file *shimast.SourceFile, left, right *shimast.Node) bool {
+// equalTokens reports whether two nodes are written with the same tokens, with
+// any trivia between them.
+func equalTokens(file *shimast.SourceFile, left, right *shimast.Node) bool {
   leftText := nodeText(file, left)
   rightText := nodeText(file, right)
   if leftText == "" || rightText == "" {
@@ -167,7 +169,7 @@ func noDupeElseIfEqualTokens(file *shimast.SourceFile, left, right *shimast.Node
   }
   // The scanner alone reads the text after a substitution and the body of a
   // regular expression as code, so `//` there would hide a difference.
-  if noDupeElseIfHoldsRawText(left) || noDupeElseIfHoldsRawText(right) {
+  if holdsRawText(left) || holdsRawText(right) {
     return false
   }
 
@@ -190,7 +192,7 @@ func noDupeElseIfEqualTokens(file *shimast.SourceFile, left, right *shimast.Node
   }
 }
 
-func noDupeElseIfHoldsRawText(node *shimast.Node) bool {
+func holdsRawText(node *shimast.Node) bool {
   found := false
   walkDescendants(node, func(child *shimast.Node) {
     switch child.Kind {

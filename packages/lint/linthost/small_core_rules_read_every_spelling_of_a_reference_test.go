@@ -130,7 +130,9 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
 
     {"grouped-accessor-pairs", "class A { get #a() { return 1; } b; set #a(v) {} get ['c']() { return 1; } d; set c(v) {} }", []string{"set #a(v) {}", "set c(v) {}"}},
     {"grouped-accessor-pairs", "f({ get [`a`]() { return 1; }, b: 1, set 'a'(v) {}, get 1() { return 1; }, c: 1, set [1](v) {} });", []string{"set 'a'(v) {}", "set [1](v) {}"}},
-    {"grouped-accessor-pairs", "class A { get #a() { return 1; } b; set '#a'(v) {} static get c() { return 1; } d; set c(v) {} get [e]() { return 1; } f; set [e](v) {} get #g() { return 1; } set #g(v) {} }", nil},
+    {"grouped-accessor-pairs", "class A { get #a() { return 1; } b; set '#a'(v) {} static get c() { return 1; } d; set c(v) {} static get [e]() { return 1; } f; set [e](v) {} get #g() { return 1; } set #g(v) {} }", nil},
+    {"grouped-accessor-pairs", "class A { get [a.b]() { return 1; } c; set [ a . b ](v) {} } f({ get [d]() { return 1; }, e: 1, set [(d)](v) {} });", []string{"set [ a . b ](v) {}", "set [(d)](v) {}"}},
+    {"grouped-accessor-pairs", "f({ get [a]() { return 1; }, b: 1, set [c](v) {}, set a(v) {}, set ['a'](v) {} }); class D { get e() { return 1; } get e() { return 2; } f; set e(v) {} }", nil},
   } {
     engine, err := newRuleSnapshotEngine(row.rule, nil)
     if err != nil {
