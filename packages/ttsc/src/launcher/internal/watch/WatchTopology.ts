@@ -225,10 +225,9 @@ export class WatchTopology {
 
   /**
    * Notifications the current poll iteration delivered, decided together in the
-   * check phase (`deferNotification`).
+   * check phase (`deferNotification`). The first one schedules the decision.
    */
   private pendingNotifications = new Map<string, PendingNotification>();
-  private notificationsScheduled = false;
   private files = new Map<string, string>();
 
   /**
@@ -765,8 +764,7 @@ export class WatchTopology {
       ]);
     } while (
       !this.closed &&
-      (this.notificationsScheduled ||
-        this.lostNamesScan !== undefined ||
+      (this.lostNamesScan !== undefined ||
         this.membershipSettlement !== undefined ||
         this.unresolvedImports.pending !== undefined ||
         this.pluginNotificationsScheduled ||
@@ -2236,9 +2234,8 @@ export class WatchTopology {
       return;
     }
     this.pendingNotifications.set(key, { ...notification });
-    if (this.notificationsScheduled) return;
-    this.notificationsScheduled = true;
-    setImmediate(() => this.decideNotifications());
+    if (this.pendingNotifications.size === 1)
+      setImmediate(() => this.decideNotifications());
   }
 
   /**
@@ -2345,7 +2342,6 @@ export class WatchTopology {
   }
 
   private decideNotifications(): void {
-    this.notificationsScheduled = false;
     const arrived = [...this.pendingNotifications.values()];
     this.pendingNotifications.clear();
     if (this.closed) return;

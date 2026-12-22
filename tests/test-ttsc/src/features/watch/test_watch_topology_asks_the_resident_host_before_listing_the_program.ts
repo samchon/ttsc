@@ -31,6 +31,8 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  * 5. Create a file no host can judge: the compiler lists in the background, a
  *    member's edit is reported meanwhile, and the listing's new member is a
  *    Program change.
+ * 6. Create a file in a project the watched one references: the host's "same" is
+ *    about its own Program, so both are listed.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications over real files; its questions, its listings and the changes it reports are counted.
  * @evidence contracts/testing.md#independent-expectations The test authors each answer and the membership behind it, so the expected counts follow from the authored answer alone.
@@ -195,6 +197,77 @@ export async function test_watch_topology_asks_the_resident_host_before_listing_
     topology.close();
   }
   assert.ok(recorder.watchers.every((watcher) => !watcher.active));
+  await verifyReferences();
+}
+
+/** 6. */
+async function verifyReferences(): Promise<void> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-watch-candidates-references-"),
+  );
+  const app = path.join(root, "app");
+  const lib = path.join(root, "lib");
+  const members = new Map(
+    [app, lib].map((project) => [project, path.join(project, "main.ts")]),
+  );
+  for (const [project, main] of members) {
+    fs.mkdirSync(project);
+    fs.writeFileSync(main, "export {};\n");
+    fs.writeFileSync(
+      path.join(project, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { composite: true },
+        files: ["main.ts"],
+        ...(project === app ? { references: [{ path: "../lib" }] } : {}),
+      }),
+    );
+  }
+  const questions: (readonly string[])[] = [];
+  const listed: string[] = [];
+  const changes: WatchInputChange[] = [];
+  const recorder = recordWatchers(watchDirectoryThroughFsWatch);
+  const topology = new WatchTopology(
+    {
+      cwd: app,
+      files: [],
+      projectRoot: app,
+      tsconfig: path.join(app, "tsconfig.json"),
+    },
+    {
+      onError: (_location, error) => {
+        throw error;
+      },
+      onInputChange: (change) => changes.push(change),
+      onMembershipCandidates: async (paths) => {
+        questions.push(paths);
+        return "same";
+      },
+      onTopologyChange: () => undefined,
+    },
+    recorder.openDirectoryWatch,
+    recorder.openFileWatch,
+    fs.readdirSync,
+    (project) => [members.get(project.root)!],
+    undefined,
+    undefined,
+    async (project) => {
+      listed.push(project.root);
+      return [members.get(project.root)!];
+    },
+  );
+  try {
+    topology.refresh(false);
+    await topology.whenIdle();
+    const added = path.join(lib, "added.ts");
+    fs.writeFileSync(added, "export {};\n");
+    deliverWatchEvent(recorder.watchers, added, "rename");
+    await topology.whenIdle();
+    assert.deepEqual(questions, [[added]]);
+    assert.deepEqual(listed.sort(), [app, lib], "the host knows app alone");
+    assert.deepEqual(changes, []);
+  } finally {
+    topology.close();
+  }
 }
 
 /** Fail an observation the topology never answers instead of waiting forever. */

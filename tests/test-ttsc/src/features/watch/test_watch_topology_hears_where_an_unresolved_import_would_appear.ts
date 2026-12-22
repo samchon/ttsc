@@ -32,13 +32,18 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    directory beside the project, one whose directories are missing too, and a
  *    package. One question to the compiler yields one watcher for each, none
  *    recursive, and an unrelated file beside a place starts nothing.
- * 3. Report the same imports again: nothing is asked and no watcher moves.
+ * 3. Report the same imports again: nothing is asked and no watcher moves, except
+ *    that of a directory another one has replaced.
  * 4. Create the first missing directory: the watch moves into it without a build.
  *    Create the second: a build starts, whose report asks again.
  * 5. Create one file right after that answer and install the package before the
  *    next one, both without an event: each starts one build.
  * 6. Create the last file: its event starts a build under its path.
- * 7. Remove the imports: every watcher of the places closes.
+ * 7. Remove its directories, and create them while the watch above them opens: a
+ *    build starts without an event.
+ * 8. Name a place that exists already, twice: one build starts, not one for every
+ *    report.
+ * 9. Remove the imports: every watcher of the places closes.
  *
  * @evidence contracts/testing.md#behavioral-verification The production trace reader, places and topology act on real files; the compiler's trace and the watch events are authored, and the events reach the topology through a watcher it holds.
  * @evidence contracts/testing.md#independent-expectations The authored tree fixes the nearest existing directory of each import and the file that resolves it, and the trace's sentences are the compiler's own diagnostic texts. The diagnostics carry a localized text with no path in it.
@@ -139,6 +144,8 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
         ],
       ],
     ];
+    // A file that stands there, though the compiler makes nothing of it.
+    let ignored: string | undefined;
     const compile = (): ReturnType<typeof locateUnresolvedImports> => {
       const files = [main];
       const lines = [
@@ -158,6 +165,12 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
             `======== Module name '${specifier}' was not resolved. ========`,
           );
       }
+      if (ignored !== undefined)
+        lines.push(
+          `======== Resolving module '../../shared/ignored' from '${main}'. ========`,
+          `File '${ignored}' does not exist.`,
+          "======== Module name '../../shared/ignored' was not resolved. ========",
+        );
       return { files, places: unresolvedImportPlaces(lines, root, Date.now()) };
     };
 
@@ -187,6 +200,7 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
     const changes: WatchInputChange[] = [];
     let asked = 0;
     let afterAnswer: (() => void) | undefined;
+    let afterOpening: ((location: string) => void) | undefined;
     const topology = new WatchTopology(
       {
         cwd: root,
@@ -201,7 +215,11 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
         onInputChange: (change) => changes.push(change),
         onTopologyChange: () => undefined,
       },
-      openDirectoryWatch,
+      (location, recursive, listener) => {
+        const watcher = openDirectoryWatch(location, recursive, listener);
+        afterOpening?.(location);
+        return watcher;
+      },
       openFileWatch,
       fs.readdirSync,
       () => [main],
@@ -266,6 +284,18 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
       assert.equal(watchers.length, opened);
       assert.deepEqual(outside(), places);
 
+      // A watch stays with the directory it was opened on.
+      const replaced = watchers.filter(
+        ({ active, location }) => active && location === at("shared"),
+      );
+      assert.equal(replaced.length, 1);
+      fs.renameSync(at("shared"), at("shared-gone"));
+      fs.mkdirSync(at("shared"));
+      assert.deepEqual(await report(unresolved(40)), []);
+      assert.equal(replaced[0]!.active, false);
+      assert.deepEqual(outside(), places, "the new directory is watched");
+      assert.equal(asked, 1);
+
       fs.mkdirSync(at("generated"));
       assert.deepEqual(await event(at("generated")), []);
       assert.deepEqual(
@@ -303,11 +333,40 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
       );
       assert.deepEqual(await event(generated), build(generated));
 
+      fs.rmSync(at("generated"), { recursive: true });
+      const member = async (...files: string[]): Promise<void> => {
+        topology.refresh(true, files, undefined, Date.now() + 5_000);
+        assert.deepEqual(await settled(), []);
+      };
+      await member(main, shared, installed);
+      afterOpening = (location) => {
+        if (location !== base) return;
+        afterOpening = undefined;
+        write(generated, "export {};\n");
+      };
+      assert.deepEqual(
+        await report(unresolved(0)),
+        build(),
+        "what appears before the watch opens needs no event",
+      );
+      assert.equal(asked, 4);
+
+      await member(main, shared, installed, generated);
+      ignored = write(at("shared", "ignored.ts"), "");
+      assert.deepEqual(await report(unresolved(0)), build(ignored));
+      assert.equal(asked, 5);
+      assert.deepEqual(
+        await report(unresolved(0)),
+        [],
+        "a place the compiler makes nothing of builds once",
+      );
+      assert.equal(asked, 6);
+
       write(main, "export {};\n");
       topology.refresh(false, [main], undefined, Date.now() + 5_000);
       assert.deepEqual(await report(""), []);
       assert.deepEqual(outside(), [], "nothing is left to wait for");
-      assert.equal(asked, 3);
+      assert.equal(asked, 6);
     } finally {
       topology.close();
       assert.ok(watchers.every(({ active }) => !active));

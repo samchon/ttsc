@@ -7,6 +7,7 @@ import type { WatchMembershipAnswer } from "../../../../../packages/ttsc/src/lau
 import type { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import type { WatchTopologyWorkerProtocol } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopologyWorkerProtocol";
 import { serveWatchTopologyWorker } from "../../../../../packages/ttsc/src/launcher/internal/watch/serveWatchTopologyWorker";
+import type { ITtscCompilerDiagnostic } from "../../../../../packages/ttsc/src/structures/ITtscCompilerDiagnostic";
 
 /**
  * Verifies the launcher's answer about changed paths reaches the topology on
@@ -20,6 +21,8 @@ import { serveWatchTopologyWorker } from "../../../../../packages/ttsc/src/launc
  * 1. Ask with a launcher that answers, one whose host fails and one that has no
  *    host: the first answer arrives unchanged, and the others are `unknown`.
  * 2. Let a barrier wait until the question is answered: both complete.
+ * 3. Report builds without, with and again without an unresolved import: nothing
+ *    crosses to the worker while there is none and was none (#2231).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual client and the actual worker server exchange messages over a real channel; the delivered answer and the barrier's completion are observed.
  * @evidence contracts/testing.md#independent-expectations The test authors each launcher's answer, and a missing or failing one has only `unknown` to say.
@@ -35,8 +38,12 @@ export async function test_watch_topology_worker_carries_membership_questions():
       answer: WatchMembershipAnswer;
       question: number;
     }>();
+    const followed: string[] = [];
     const topology = {
       close: () => undefined,
+      followUnresolvedImports: (imports: string) => {
+        followed.push(imports);
+      },
       whenIdle: async () => {
         await answered.promise;
       },
@@ -61,6 +68,19 @@ export async function test_watch_topology_worker_carries_membership_questions():
         onTopologyChange: () => {},
       },
       () => new ChannelWorker(channel.port2) as unknown as Worker,
+    );
+    const missing: ITtscCompilerDiagnostic = {
+      category: "error",
+      code: 2307,
+      file: "/project/src/main.ts",
+      messageText: "Cannot find module 'absent'.",
+    };
+    for (const reported of [[], [missing], [missing], [], []])
+      await client.followUnresolvedImports(reported);
+    assert.deepEqual(
+      followed.map((imports) => imports !== ""),
+      [true, true, false],
+      "only a build that has or had an unresolved import is told",
     );
     const idle = client.whenIdle();
     channel.port1.postMessage({

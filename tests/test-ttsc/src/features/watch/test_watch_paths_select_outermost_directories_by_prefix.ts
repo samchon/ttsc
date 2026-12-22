@@ -25,7 +25,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    require exactly the first directory behind each link.
  * 5. Repeat the selection, name entries, retarget a link and require that the link
  *    index lists each parent once and asks again only about what was named.
- * 6. Ask about a non-ASCII name and about two names that differ only in case.
+ * 6. Doubt a directory above a listed one, then release both: each time the
+ *    listed one is listed again.
+ * 7. Ask about a non-ASCII name and about two names that differ only in case.
  *
  * @evidence contracts/testing.md#behavioral-verification The case calls outermostDirectories and the link index on real native directories and links and asserts the exact selected key sets and filesystem questions.
  * @evidence contracts/testing.md#independent-expectations The expected spellings are listed by hand from the created layout, and the pairwise reference uses the separate isPathWithin predicate the selection previously ran.
@@ -140,6 +142,26 @@ export function test_watch_paths_select_outermost_directories_by_prefix(): void 
   links.doubt(at("x/y"));
   assert.deepEqual(links.settle(), [at("x/y")]);
   assert.deepEqual(select(), [...outermost, at("x/linked"), at("x/y")].sort());
+
+  // A doubted directory takes the listings below it along, and one no watched
+  // directory needs is listed again when it is asked about.
+  const deep = at("x/linked/deep");
+  links.settle();
+  assert.equal(links.has(deep), false);
+  listed.length = 0;
+  const leaf = path.join(deep, "leaf");
+  assert.deepEqual([links.has(leaf), links.has(leaf)], [false, false]);
+  assert.deepEqual(listed, [deep]);
+  links.doubt(at("x/linked"));
+  assert.equal(links.settle(), undefined);
+  assert.equal(links.has(leaf), false);
+  assert.deepEqual(listed, [deep, deep]);
+  links.retain([deep]);
+  links.has(leaf);
+  assert.deepEqual(listed, [deep, deep], "a watched directory is kept");
+  links.retain([]);
+  links.has(leaf);
+  assert.deepEqual(listed, [deep, deep, deep]);
 
   // A name the listing can spell differently is asked about itself, once.
   asked.length = 0;
