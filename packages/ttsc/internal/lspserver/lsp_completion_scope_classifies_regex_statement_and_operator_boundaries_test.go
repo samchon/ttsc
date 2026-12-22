@@ -31,6 +31,7 @@ func TestLSPCompletionScopeClassifiesRegexStatementAndOperatorBoundaries(t *test
     {"class heritage object argument", "class C extends mixin({}) {} /[/** @tag]/.test(value)", lexicalScopeCode},
     {"member named class", "const member = object.class; const value = {} / /[/** @tag]/.source", lexicalScopeCode},
     {"object property named class", "const { class: member } = object; const value = {} / /[/** @tag]/.source", lexicalScopeCode},
+    {"object returned after a property named class", "const { class: member } = object; return {} / 2; /** @tag", lexicalScopeJSDoc},
     {"member named like a control keyword", "const value = object.if() / 2; /** @tag", lexicalScopeJSDoc},
     {"division after regex", "const value = /ok/ / 2; /** @tag", lexicalScopeJSDoc},
     {"comment after expression", "const value = 1; /** @tag", lexicalScopeJSDoc},

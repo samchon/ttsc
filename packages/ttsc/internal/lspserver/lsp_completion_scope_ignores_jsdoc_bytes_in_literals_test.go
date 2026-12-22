@@ -94,6 +94,10 @@ func TestLSPCompletionScopeIgnoresJSDocBytesInLiterals(t *testing.T) {
   if got := lexicalScopeAt("/** @par", 0); got != lexicalScopeCode {
     t.Errorf("a cursor before the opener is in %s, want code", got)
   }
+  // The second `*` of an empty comment is part of its terminator.
+  if got := lexicalScopeAt("/**/", 3); got != lexicalScopeBlockComment {
+    t.Errorf("a cursor inside an empty comment is in %s, want block comment", got)
+  }
   // A cursor inside a terminated regex literal is inside the literal, not in
   // the comment its bytes spell. Offset 15 is the second `*` of the character
   // class, the byte a backward search reads as an open doc comment.
