@@ -17,7 +17,8 @@ import { UnitWorkerPool } from "../../../../utils/src/internal/UnitWorkerPool";
  *    output, the workers it took and the exact start of each.
  * 2. Refuse the start itself, and let a worker end before its first case.
  * 3. Let two cases wait for each other in a package that has more work than its
- *    neighbor, so only two overlapping workers of it finish.
+ *    neighbor, so only two overlapping workers of it finish. The folder above
+ *    both workers' folders holds the same entries at every start.
  * 4. Interrupt a run with two hanging workers.
  *
  * @evidence contracts/testing.md#behavioral-verification The real pool drives workers of the case's own over its pipe, log and process events, and outcomes arrive through its callbacks.
@@ -39,6 +40,8 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
     const outputs = new Map<string, string>();
     const broken: string[] = [];
     const noticed = new Set<string>();
+    /** What the run's folder holds at each start of a worker. */
+    const lanes: string[][] = [];
     await UnitWorkerPool.run({
       cases: names.map((name) => ({
         file: path.join(root, "cases", `${name}.ts`),
@@ -58,6 +61,7 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
       spawn: ((...request: Request) => {
         const worker = new FakeWorker(request, behaviors);
         workers.push(worker);
+        lanes.push(fs.readdirSync(root).sort());
         if (options.refused) {
           worker.behave = () => undefined;
           setImmediate(() =>
@@ -75,7 +79,7 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
       onNotice: (unit) => noticed.add(path.basename(unit.file, ".ts")),
       onBroken: (message) => broken.push(message),
     });
-    return { workers, outcomes, outputs, broken, noticed };
+    return { workers, outcomes, outputs, broken, noticed, lanes };
   };
 
   const ends = await run(
@@ -181,7 +185,7 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
       TMPDIR: folder,
       USERPROFILE: folder,
     });
-    assert.equal(path.dirname(folder), root);
+    assert.equal(path.dirname(folder), path.join(root, "0"));
     assert.equal(fs.statSync(folder).isDirectory(), true);
     folders.add(folder);
     const [input, output, error, channel] = stdio as unknown[];
@@ -215,6 +219,11 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
   assert.deepEqual(
     overlap.workers.map(({ request }) => path.basename(String(request[2].cwd))),
     ["many", "many", "few"],
+  );
+  // No start adds to the folder above the folders in use.
+  assert.deepEqual(
+    overlap.lanes,
+    overlap.workers.map(() => ["0", "1"]),
   );
 
   const codes: number[] = [];

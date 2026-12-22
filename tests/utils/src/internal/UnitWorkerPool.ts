@@ -200,6 +200,16 @@ export namespace UnitWorkerPool {
       return chosen;
     };
 
+    // ttsc refuses to record a build when a folder and its parent both gained an
+    // entry meanwhile. A worker allocates in its folder at any time, so nothing
+    // may be added above it while cases run: every lane has its folder before
+    // the first worker starts.
+    const lanes = Array.from(
+      { length: Math.min(props.size, props.cases.length) },
+      (_, index) => path.join(props.root, String(index)),
+    );
+    for (const folder of lanes) fs.mkdirSync(folder, { recursive: true });
+
     const workers = new Set<Worker>();
     const interrupt = (): void => {
       for (const worker of workers) worker.kill();
@@ -211,14 +221,14 @@ export namespace UnitWorkerPool {
     owner.once("SIGINT", stop);
     owner.once("SIGTERM", stop);
     const retirements: Promise<void>[] = [];
-    const lane = async (): Promise<void> => {
+    const lane = async (folder: string): Promise<void> => {
       for (
         let directory = choose();
         directory !== undefined;
         directory = choose()
       ) {
         const queue = queues.get(directory)!;
-        const worker = new Worker(props, directory);
+        const worker = new Worker(props, directory, folder);
         workers.add(worker);
         active.set(directory, (active.get(directory) ?? 0) + 1);
         while (worker.alive && queue.length) {
@@ -232,9 +242,7 @@ export namespace UnitWorkerPool {
       }
     };
     try {
-      await Promise.all(
-        Array.from({ length: Math.min(props.size, props.cases.length) }, lane),
-      );
+      await Promise.all(lanes.map(lane));
       await Promise.all(retirements);
     } finally {
       owner.removeListener("exit", interrupt);
@@ -275,8 +283,10 @@ export namespace UnitWorkerPool {
     public constructor(
       private readonly props: IProps,
       private readonly directory: string,
+      /** The lane's folder, for the worker's temporary folder and log. */
+      folder: string,
     ) {
-      const temporary = fs.mkdtempSync(path.join(props.root, "w"));
+      const temporary = fs.mkdtempSync(path.join(folder, "w"));
       // A file keeps both streams in order, and unlike a pipe it cannot be held
       // open by a process that outlives the worker.
       this.log = fs.openSync(`${temporary}.log`, "a+");
