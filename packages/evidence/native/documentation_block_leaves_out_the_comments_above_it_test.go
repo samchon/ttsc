@@ -37,7 +37,7 @@ func TestDocumentationBlockLeavesOutTheCommentsAboveIt(t *testing.T) {
   }{
     {"/** @evidence docs/rules.md#one The reason. */", reading{Cited: []string{"docs/rules.md#one The reason."}, Lines: []int{1}, Content: 1, Hosted: 1}},
     {"/**\n * @evidence docs/rules.md#one The reason.\n * @param none Another tag.\n */", reading{Cited: []string{"docs/rules.md#one The reason."}, Lines: []int{2}, Content: 1, Hosted: 1}},
-    {"/** @evidenceReview docs/rules.md#one #0123456789ab Read. */", reading{Reviewed: []string{"docs/rules.md#one Read."}, Lines: []int{1}, Content: 1, Hosted: 1}},
+    {"/** @evidenceReview docs/rules.md#one #0123456 Read. */", reading{Reviewed: []string{"docs/rules.md#one Read."}, Lines: []int{1}, Content: 1, Hosted: 1}},
     {"/** @internal */", reading{Hidden: true}},
     {"/** */", reading{Empty: 1}},
     {"/** @todo Finish it. */", reading{Content: 1, Todos: 1}},
@@ -49,7 +49,7 @@ func TestDocumentationBlockLeavesOutTheCommentsAboveIt(t *testing.T) {
       "// A note.\u2028",
       "/* A note. */ /**/ ",
       "/* @evidence docs/rules.md#two Plain. */\n",
-      "/*\n * @evidenceReview docs/rules.md#two #0123456789ab Plain.\n */\n",
+      "/*\n * @evidenceReview docs/rules.md#two #0123456 Plain.\n */\n",
       "/// @internal\n",
       "/* @internal */\n",
       "/* @todo Plain. */\n// @todo Plain.\n",

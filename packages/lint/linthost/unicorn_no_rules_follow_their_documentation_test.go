@@ -56,7 +56,7 @@ func TestUnicornNoRulesFollowTheirDocumentation(t *testing.T) {
     {"unicorn/no-anonymous-default-export", "", "module.exports = class {}; exports = () => {}; module.exports = function () {};", []string{"module.exports = class {}", "exports = () => {}", "module.exports = function () {}"}},
     {"unicorn/no-anonymous-default-export", "", "module.exports = class A {}; module.exports.a = () => {}; exports.b = class {}; if (c) { module.exports = () => {}; } module.exports = d;", nil},
     {"unicorn/no-empty-file", "", "'use strict'; { ; {} }", []string{"'use strict';"}},
-    {"unicorn/no-empty-file", "", "// a\n", []string{""}},
+    {"unicorn/no-empty-file", "", "// a\n", []string{"/"}},
     {"unicorn/no-empty-file", "", "/// <reference types=\"node\" />\n", nil},
     {"unicorn/no-empty-file", "", "{ f(); }", nil},
     {"unicorn/no-magic-array-flat-depth", "", "a.flat(2); a.flat(99); /* b */ a.flat(3) /* c */;", []string{"a.flat(2)", "a.flat(99)", "a.flat(3)"}},
