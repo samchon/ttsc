@@ -98,12 +98,13 @@ func unicornIsArrayMethodLookalike(receiver *shimast.Node) bool {
 
 // unicornIsUnaryCallback reports whether callback is a global function that
 // reads one argument, so that the index and the array never reach it. A test
-// takes `Boolean`, and `map` every conversion. `forEach` drops the result, so a
-// conversion there is a mistake of its own.
+// takes `Boolean`, and `map` every conversion. `forEach` drops the result, and a
+// reducer's first argument is the accumulator, so a conversion there is a
+// mistake of its own.
 func unicornIsUnaryCallback(ctx *Context, method string, callback *shimast.Node) bool {
   switch identifierText(callback) {
   case "Boolean":
-    return method != "forEach" && namesGlobal(ctx, callback)
+    return method != "forEach" && method != "reduce" && method != "reduceRight" && namesGlobal(ctx, callback)
   case "String", "Number", "BigInt", "Symbol":
     return method == "map" && namesGlobal(ctx, callback)
   }
