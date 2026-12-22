@@ -59,8 +59,9 @@ export interface IPlaygroundShellProps {
   /**
    * Optional execute hook. When provided, the shell renders an "Execute"
    * button; on click it calls `service.bundle(...)` to get the JS and passes it
-   * here. Calls the hook makes on `sandbox.console` are appended to the Console
-   * pane in order; its returned promise carries no messages.
+   * here. Calls on `sandbox.console` are appended to the Console pane in order,
+   * also after the returned promise settled, until `sandbox.signal` aborts. The
+   * promise itself carries no messages.
    *
    * `sandbox.runtimeFiles` is the current runtime-file map produced by
    * dependency installation in this session (package-rooted keys like

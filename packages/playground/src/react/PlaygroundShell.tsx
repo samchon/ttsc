@@ -30,6 +30,7 @@ import {
   type IPlaygroundCompilerGeneration,
   PlaygroundCompilerLifecycle,
 } from "./internal/PlaygroundCompilerLifecycle";
+import { PlaygroundConsole } from "./internal/PlaygroundConsole";
 import { PlaygroundExecutionLifecycle } from "./internal/PlaygroundExecutionLifecycle";
 import { copyToClipboard } from "./internal/copyToClipboard";
 import { describeBundleFailure } from "./internal/describeBundleFailure";
@@ -597,16 +598,14 @@ export function PlaygroundShell({
     setBundleError(null);
     // Clear the previous run's console output up front. Without this the
     // pane keeps showing the old logs labeled as the new run until the
-    // first push fires — and an early-return bundle-error path (or an
-    // install rejection) might never push at all, leaving stale output
+    // first batch arrives — and an early-return bundle-error path (or an
+    // install rejection) might never print at all, leaving stale output
     // attributed to the in-flight Execute.
     setConsoleMessages([]);
-    const messages: IConsoleMessage[] = [];
-    const push = (type: IConsoleMessage["type"], args: unknown[]) => {
-      if (!attempt.isCurrent() || !generation.isCurrent()) return;
-      messages.push({ type, value: args });
-      setConsoleMessages([...messages]);
-    };
+    const output = new PlaygroundConsole(attempt, (messages) =>
+      setConsoleMessages((shown) => [...shown, ...messages]),
+    );
+    const push = output.push.bind(output);
     try {
       // Snapshot source + version atomically from the always-fresh refs.
       // Reading `source` (React state) here can be stale within a batch
@@ -669,7 +668,8 @@ export function PlaygroundShell({
       if (await recoverTerminalWorker(error, generation)) return;
       push("error", [error]);
     } finally {
-      if (attempt.finish()) setExecuting(false);
+      // The attempt stays current: the program's timers still print.
+      if (attempt.isCurrent()) setExecuting(false);
     }
     // `source` is intentionally NOT a dep: the body snapshots
     // `latestSource.current` (always fresh ref) rather than reading the

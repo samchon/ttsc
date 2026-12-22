@@ -8,7 +8,7 @@ While package files are being resolved, downloaded, unpacked, and installed, the
 
 Errors and warnings always describe the source in the editor, also when typia rewrites it before the emit. A finding elsewhere appears at the first line, and its message starts with the real location. A location that starts with `typia output` lies in the generated code.
 
-Execute runs the emitted JavaScript even when the source has type errors, as `tsc` does without `noEmitOnError`. When typia rejects a type there is no JavaScript to run, and the console shows its errors. The console prints the content of maps, sets, dates and other built-in values. It limits the depth and size of one value.
+Execute runs the emitted JavaScript even when the source has type errors, as `tsc` does without `noEmitOnError`. When typia rejects a type there is no JavaScript to run, and the console shows its errors. The console prints the content of maps, sets, dates and other built-in values. It limits the depth and size of one value. Timers and promises of the program keep printing after its body returned, until the source or an option changes or Execute starts again.
 
 ## Package Support
 
