@@ -24,6 +24,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Create directories that arrive holding a nested source, a manifest, a link or
  *    a type directive name, and assert each lists.
  *
+ * The configuration changes while the first listing runs. What it admits comes
+ * from the one reading before that, and from the next one afterwards.
+ *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded directory notifications over real directories; listings counted through its supplied compiler operation are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The compiler reads sources, manifests and what links reach, and nothing in an empty or log directory, so the listing counts are authored from those facts.
  * @evidence contracts/testing.md#distinguishing-cases Empty, log-only and installed directories contrast with ones holding a nested source, a manifest, a link, a first mapped file and a name below @types; a source created later contrasts with one that arrived inside.
@@ -41,12 +44,11 @@ export async function test_watch_topology_lists_only_for_directories_that_can_ho
     path.join(root, "tsconfig.json"),
     JSON.stringify({ compilerOptions: { noEmit: true }, extends: "./base" }),
   );
-  fs.writeFileSync(
-    path.join(root, "base.json"),
-    JSON.stringify({
-      contentMappers: [{ extensions: [".data", "view.html"], package: "m" }],
-    }),
-  );
+  const base = path.join(root, "base.json");
+  const mapping = JSON.stringify({
+    contentMappers: [{ extensions: [".data", "view.html"], package: "m" }],
+  });
+  fs.writeFileSync(base, mapping);
   const declared = path.join(root, "node_modules", "index.d.ts");
   const typed = path.join(root, "node_modules", "@types", "index.d.ts");
   for (const file of [declared, typed]) fs.writeFileSync(file, "export {};\n");
@@ -71,7 +73,8 @@ export async function test_watch_topology_lists_only_for_directories_that_can_ho
     recorder.openFileWatch,
     fs.readdirSync,
     () => {
-      listings++;
+      // The mappers come from the reading that found the project.
+      if (++listings === 1) fs.writeFileSync(base, "{}");
       return [source, declared, typed];
     },
   );
@@ -98,6 +101,17 @@ export async function test_watch_topology_lists_only_for_directories_that_can_ho
   try {
     topology.refresh(false);
     await topology.whenIdle();
+    await expectListing(
+      "a file mapped by the configuration read once",
+      create("early", { "first.data": "x" }),
+      true,
+    );
+    await expectListing(
+      "a file no mapper of the next reading admits",
+      create("unmapped", { "first.data": "x" }),
+      false,
+    );
+    fs.writeFileSync(base, mapping);
 
     // 1. Directories that can hold no input.
     const empty = create("empty");

@@ -5963,13 +5963,17 @@ function readReferencedProjects(
   const projects: ITtscParsedProjectConfig[] = [];
   const queue = [root];
   const seen = new Set<string>();
+  // Projects of a workspace refer to the same few others.
+  const read = new Set<string>();
   for (let cursor = 0; cursor < queue.length; cursor++) {
     const project = queue[cursor]!;
     const key = WatchPaths.pathKey(project.path, identities);
     if (seen.has(key)) continue;
     seen.add(key);
     projects.push(project);
-    for (const reference of readProjectReferences(project.path)) {
+    for (const reference of readProjectReferences(project)) {
+      if (read.has(reference)) continue;
+      read.add(reference);
       queue.push(
         readProjectConfig({
           cwd: path.dirname(project.path),
@@ -5983,19 +5987,21 @@ function readReferencedProjects(
 
 /**
  * The suffixes the projects' content mappers admit, over every config in their
- * chains: an overridden declaration only costs a listing more.
+ * chains: an overridden declaration only costs a listing more. They come from
+ * the bytes each project was read from, since every build's report resolves the
+ * projects again and one reading of a config serves it (samchon/ttsc#2484).
  */
 function contentMapperSuffixes(
   projects: readonly ITtscParsedProjectConfig[],
 ): string[] {
   const suffixes = new Set<string>();
-  for (const config of new Set(projects.flatMap((p) => p.configPaths))) {
-    let mappers: unknown;
-    try {
-      mappers = readJsoncFile(config).contentMappers;
-    } catch {
-      // An unreadable config fails the listing, which reports it.
+  const configs = new Map<string, Readonly<Record<string, unknown>>>();
+  for (const project of projects)
+    for (const config of project.configPaths) {
+      const parsed = project.configFiles?.get(config);
+      if (parsed !== undefined) configs.set(config, parsed);
     }
+  for (const { contentMappers: mappers } of configs.values()) {
     for (const mapper of Array.isArray(mappers) ? mappers : [])
       if (isRecord(mapper) && Array.isArray(mapper.extensions))
         for (const suffix of mapper.extensions)
@@ -6005,8 +6011,9 @@ function contentMapperSuffixes(
   return [...suffixes].sort();
 }
 
-function readProjectReferences(tsconfig: string): string[] {
-  const parsed = readJsoncFile(tsconfig);
+function readProjectReferences(project: ITtscParsedProjectConfig): string[] {
+  const tsconfig = project.path;
+  const parsed = project.configFiles?.get(tsconfig) ?? readJsoncFile(tsconfig);
   if (
     isRecord(parsed) === false ||
     Array.isArray(parsed.references) === false
