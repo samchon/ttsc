@@ -77,6 +77,13 @@ func (formatJSDoc) Check(ctx *Context, node *shimast.Node) {
       }
       synonyms[k] = v
     }
+    // The project's choice of a name also drops the built-in synonym that
+    // would rename it back.
+    for k, v := range jsdocTagSynonyms {
+      if synonyms[k] == v && jsdocTagLeadsTo(v, k, synonyms) {
+        delete(synonyms, k)
+      }
+    }
   }
   src := ctx.File.Text()
   for _, block := range jsdocBlocksOf(ctx) {
@@ -162,20 +169,50 @@ func rewriteJSDocTags(ctx *Context, src string, block jsdocBlock, synonyms map[s
       continue
     }
     tag := src[tagStart:tagEnd]
-    example = tag == "example"
-    canonical, ok := synonyms[tag]
-    if !ok || canonical == tag || (tagEnd < block.bodyEnd && !strings.ContainsRune(" \t\r\n{", rune(src[tagEnd]))) {
-      i = tagEnd - 1
-      continue
+    canonical := tag
+    if tagEnd == block.bodyEnd || strings.ContainsRune(" \t\r\n{", rune(src[tagEnd])) {
+      canonical = canonicalJSDocTag(tag, synonyms)
     }
-    ctx.ReportRangeFix(
-      tagStart-1,
-      tagEnd,
-      "JSDoc tag should use the canonical name.",
-      TextEdit{Pos: tagStart, End: tagEnd, Text: canonical},
-    )
+    example = canonical == "example"
+    if canonical != tag {
+      ctx.ReportRangeFix(
+        tagStart-1,
+        tagEnd,
+        "JSDoc tag should use the canonical name.",
+        TextEdit{Pos: tagStart, End: tagEnd, Text: canonical},
+      )
+    }
     i = tagEnd - 1
   }
+}
+
+// canonicalJSDocTag follows the synonyms of `tag` to the last name. Names that
+// lead in a circle have no last one, so such a tag stays as it is.
+func canonicalJSDocTag(tag string, synonyms map[string]string) string {
+  name := tag
+  for range len(synonyms) + 1 {
+    next, ok := synonyms[name]
+    if !ok || next == name {
+      return name
+    }
+    name = next
+  }
+  return tag
+}
+
+// jsdocTagLeadsTo reports whether the synonyms of `from` arrive at `to`.
+func jsdocTagLeadsTo(from, to string, synonyms map[string]string) bool {
+  for range len(synonyms) {
+    next, ok := synonyms[from]
+    if !ok || next == from {
+      return false
+    }
+    if next == to {
+      return true
+    }
+    from = next
+  }
+  return false
 }
 
 // leadsJSDocLine reports whether only white space and `*` stand between `pos`

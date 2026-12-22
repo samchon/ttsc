@@ -11,7 +11,8 @@ import (
 // Built-in and configured synonyms become one name. Text that only looks like
 // a tag stays: an address, a longer name, the body of an example, code between
 // backticks or tildes and a string literal. A configured name that is no tag name is
-// ignored, so the built-in one applies.
+// ignored, so the built-in one applies. A configured name wins over a built-in
+// one that would rename it back, and names that lead in a circle change nothing.
 //
 //  1. Write synonyms, canonical tags and lookalikes, with a synonym beside
 //     each lookalike.
@@ -52,6 +53,30 @@ func TestFormatJsdocRenamesOnlyTags(t *testing.T) {
     },
     {name: "method", src: "/** @method run */\n", want: "/** @function run */\n"},
     {name: "configured as itself", options: `{"tagSynonyms":{"return":"return"}}`, src: "/** @return one */\n"},
+    {
+      name:    "configured against a built-in name",
+      options: `{"tagSynonyms":{"returns":"return","param":"arg"}}`,
+      src:     "/**\n * @returns one\n * @return two\n * @param a\n * @arg b\n * @argument c\n * @desc text\n */\n",
+      want:    "/**\n * @return one\n * @return two\n * @arg a\n * @arg b\n * @arg c\n * @description text\n */\n",
+    },
+    {
+      name:    "configured chain",
+      options: `{"tagSynonyms":{"one":"two","two":"three","three":"return"}}`,
+      src:     "/**\n * @one a\n * @three b\n */\n",
+      want:    "/**\n * @returns a\n * @returns b\n */\n",
+    },
+    {
+      name:    "configured circle",
+      options: `{"tagSynonyms":{"one":"two","two":"one","three":"one"}}`,
+      src:     "/**\n * @one a\n * @two b\n * @three c\n * @return d\n */\n",
+      want:    "/**\n * @one a\n * @two b\n * @three c\n * @returns d\n */\n",
+    },
+    {
+      name:    "configured example",
+      options: `{"tagSynonyms":{"sample":"example"}}`,
+      src:     "/**\n * @sample run( @arg one )\n * @arg two\n */\n",
+      want:    "/**\n * @example run( @arg one )\n * @param two\n */\n",
+    },
     {
       name: "canonical tags",
       src:  "/**\n * @param name The name.\n * @returns The greeting.\n * @description Builds a greeting.\n */\nexport function greet(name: string): string { return name; }\n",
