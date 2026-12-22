@@ -85,6 +85,29 @@ function createBuildArguments(stamp) {
     "./cmd/ttsc-wasm",
   ];
 }
+
+// Fail unless the artifact holds every linked value. The Go linker ignores an
+// assignment to a variable that does not exist, so a renamed one would publish
+// a binary that reports the defaults.
+//
+// A value counts only where it ends: Go's own build record holds the full
+// commit, which starts with the short one.
+function assertStamped(artifact, stamp) {
+  for (const [name, value] of Object.entries(stamp)) {
+    let at = artifact.indexOf(value);
+    while (at !== -1 && isWordByte(artifact[at + Buffer.byteLength(value)]))
+      at = artifact.indexOf(value, at + 1);
+    if (at === -1)
+      throw new Error(
+        `build/build-wasm.cjs: ${hostPackage}.${name}=${value} was not linked`,
+      );
+  }
+}
+
+function isWordByte(byte) {
+  return byte !== undefined && /[0-9A-Za-z]/.test(String.fromCharCode(byte));
+}
+
 const buildEnvironment = { GOOS: "js", GOARCH: "wasm" };
 
 function locateWasmExec() {
@@ -208,7 +231,8 @@ function main() {
       "build/build-wasm.cjs: wasm_exec.js not located. Install Go 1.24+.",
     );
   }
-  const buildArguments = createBuildArguments(buildStamp());
+  const stamp = buildStamp();
+  const buildArguments = createBuildArguments(stamp);
   const cache = createGoBuildCache(
     createCacheOptions({
       buildArguments,
@@ -230,6 +254,7 @@ function main() {
   vendorShim();
   rewritePublishedGoMod();
   buildWasm(buildArguments);
+  assertStamped(fs.readFileSync(wasmOut), stamp);
   stageWasmExec(wasmExecSrc, wasmExecOut);
   cache.write();
   console.log(
@@ -266,6 +291,7 @@ function stageWasmExec(source, destination) {
 if (require.main === module) main();
 
 module.exports = {
+  assertStamped,
   buildStamp,
   createBuildArguments,
   createCacheOptions,
