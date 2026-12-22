@@ -62,8 +62,6 @@ export class AsyncWatchTopology {
     | undefined;
   /** The last build during which each file was rewritten with equal bytes. */
   private readonly rewrites = new Map<string, number>();
-  /** The unresolved imports reported last. */
-  private unresolved = "";
   private failure: unknown;
   private failed = false;
   private terminating = false;
@@ -328,17 +326,17 @@ export class AsyncWatchTopology {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The core still asks the compiler where it looked.
    * @evidence contracts/common.md#meaningful-documentation Prose states when to call it and what the reply does not wait for.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The text crosses as data.
-   * @evidence contracts/performance.md#efficient-algorithms One pass over the diagnostics; builds without an unresolved import send nothing after the first such one.
-   * @evidence contracts/performance.md#reuse-equivalent-work A second report of nothing is not sent.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One text and one pending correlation are kept.
+   * @evidence contracts/performance.md#efficient-algorithms One pass over the diagnostics and one message per completed build, empty or not, since the core also looks for imports no diagnostic names.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The core compares equal reports.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One pending correlation is kept.
    */
   public followUnresolvedImports(
     diagnostics: readonly ITtscCompilerDiagnostic[],
   ): Promise<void> {
-    const imports = unresolvedImportsOf(diagnostics);
-    if (imports === "" && this.unresolved === "") return Promise.resolve();
-    this.unresolved = imports;
-    return this.request({ method: "followUnresolvedImports", imports });
+    return this.request({
+      method: "followUnresolvedImports",
+      imports: unresolvedImportsOf(diagnostics),
+    });
   }
 
   /**

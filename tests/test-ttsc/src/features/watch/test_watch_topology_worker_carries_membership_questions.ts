@@ -21,8 +21,9 @@ import type { ITtscCompilerDiagnostic } from "../../../../../packages/ttsc/src/s
  * 1. Ask with a launcher that answers, one whose host fails and one that has no
  *    host: the first answer arrives unchanged, and the others are `unknown`.
  * 2. Let a barrier wait until the question is answered: both complete.
- * 3. Report builds without, with and again without an unresolved import: nothing
- *    crosses to the worker while there is none and was none (#2231).
+ * 3. Report builds without, with and again without an unresolved import: each
+ *    crosses to the worker, which also looks for the imports no diagnostic names
+ *    (#2231, #2449).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual client and the actual worker server exchange messages over a real channel; the delivered answer and the barrier's completion are observed.
  * @evidence contracts/testing.md#independent-expectations The test authors each launcher's answer, and a missing or failing one has only `unknown` to say.
@@ -79,8 +80,8 @@ export async function test_watch_topology_worker_carries_membership_questions():
       await client.followUnresolvedImports(reported);
     assert.deepEqual(
       followed.map((imports) => imports !== ""),
-      [true, true, false],
-      "only a build that has or had an unresolved import is told",
+      [false, true, true, false, false],
+      "every build is told, since the core looks for silent imports too",
     );
     const idle = client.whenIdle();
     channel.port1.postMessage({

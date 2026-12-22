@@ -34,6 +34,7 @@ import { FseventsStreams } from "./FseventsStreams";
 import { MemberLinkWatch } from "./MemberLinkWatch";
 import { ProjectInputDeclarationIndex } from "./ProjectInputDeclarationIndex";
 import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
+import { SilentImportScan } from "./SilentImportScan";
 import { UnresolvedImportWatch } from "./UnresolvedImportWatch";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import type { WatchInputChange } from "./WatchInputChange";
@@ -428,6 +429,9 @@ export class WatchTopology {
   /** The places where the last build's unresolved imports would appear. */
   private readonly unresolvedImports: UnresolvedImportWatch;
 
+  /** The imports without declarations that no diagnostic names. */
+  private readonly silentImports = new SilentImportScan();
+
   /** The links the Program's members were found through. */
   private readonly memberLinks: MemberLinkWatch;
 
@@ -524,7 +528,8 @@ export class WatchTopology {
   /**
    * Take the imports the last build could not resolve, after its report was
    * applied. Their places are watched where no watcher of this topology hears
-   * them (samchon/ttsc#2231).
+   * them (samchon/ttsc#2231). Imports the build left without declarations and
+   * without a word are added from the sources (samchon/ttsc#2449).
    *
    * @param imports Equal texts stand for equal imports (`unresolvedImportsOf`);
    *   empty for none.
@@ -533,16 +538,26 @@ export class WatchTopology {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The places come from the compiler, never from the text.
    * @evidence contracts/common.md#meaningful-documentation The prose states when to call it and the parameter what equality means.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The method passes text on.
-   * @evidence contracts/performance.md#efficient-algorithms One comparison, and one background question when it differs.
+   * @evidence contracts/performance.md#efficient-algorithms One visit per member, one comparison, and one background question when it differs.
    * @evidence contracts/performance.md#reuse-equivalent-work Unchanged imports under an unchanged config ask nothing.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Their watchers close once no import is unresolved, or with the topology.
    */
   public followUnresolvedImports(imports: string): void {
     if (this.closed) return;
+    const silent = this.silentImports.read(
+      this.files,
+      (key) => this.compilerFileSnapshots.get(key)?.fingerprint,
+      (file) => this.resolved?.imports.unchecked(file) === true,
+      this.resolved?.imports.jsx,
+    );
     this.unresolvedImports.follow(
-      imports === ""
+      imports === "" && silent === ""
         ? ""
-        : `${imports}\0${this.compilerListings.values().next().value?.selection ?? ""}`,
+        : [
+            imports,
+            silent,
+            this.compilerListings.values().next().value?.selection ?? "",
+          ].join("\0"),
     );
   }
 
@@ -5278,6 +5293,8 @@ type ResolvedWatchTopology = {
   analysisOnly: boolean;
   /** Selection and options, with ordered input snapshots compared separately. */
   basis: string;
+  /** Which sources of the root project import without a word. */
+  imports: UnspokenImports;
   inputs: readonly string[][];
   /** Suffixes the selected configs' content mappers admit, in lower case. */
   mapped: string[];
@@ -5639,6 +5656,7 @@ function resolveWatchTopology(
   return {
     analysisOnly,
     basis,
+    imports: unspokenImports(inspected.options, projects[0]!),
     inputs,
     mapped,
     directories,
@@ -5801,6 +5819,51 @@ function watchTopologyAnalysisOnly(
       ? project.compilerOptions.noEmit === true
       : options.emit === false);
   return noEmit;
+}
+
+type UnspokenImports = {
+  /** The package whose runtime JSX imports, when the options name one. */
+  jsx: string | undefined;
+  /** Whether the compiler reports no import of a source without declarations. */
+  unchecked: (file: string) => boolean;
+};
+
+/**
+ * Tell which sources the compiler lets import an untyped module silently.
+ *
+ * `noImplicitAny` follows `strict`, which is on unless it is turned off. A
+ * JavaScript source counts as unchecked without `checkJs`; one that asks for
+ * the check itself only costs the scan of its imports.
+ */
+function unspokenImports(
+  options: WatchTopologyOptions,
+  project: ITtscParsedProjectConfig,
+): UnspokenImports {
+  const { values } = readCompilerOptionValues(options.passthrough);
+  const option = (name: string): unknown =>
+    values.has(name) ? values.get(name) : project.compilerOptions[name];
+  const implicitAny = option("noImplicitAny");
+  const loose =
+    option("noCheck") === true ||
+    (typeof implicitAny === "boolean"
+      ? !implicitAny
+      : option("strict") === false);
+  const scripts = option("checkJs") !== true;
+  const declarations = option("skipLibCheck") === true;
+  const jsx = option("jsx");
+  const source = option("jsxImportSource");
+  return {
+    jsx:
+      typeof jsx === "string" && /^react-jsx/i.test(jsx)
+        ? typeof source === "string"
+          ? source
+          : "react"
+        : undefined,
+    unchecked: (file) =>
+      loose ||
+      (scripts && /\.[cm]?jsx?$/i.test(file)) ||
+      (declarations && /\.d\.(?:[^.]+\.)?[cm]?ts$/i.test(file)),
+  };
 }
 
 function readReferencedProjects(

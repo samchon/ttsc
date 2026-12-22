@@ -100,6 +100,8 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
       );
     assert.equal(unresolved(0), unresolved(40), "an edit above moves nothing");
     for (const [code, name] of [
+      [2664, "an augmentation of a missing module"],
+      [2665, "an augmentation of an untyped module"],
       [7016, "a module without declarations"],
       [6053, "a missing referenced file"],
       [6231, "a missing reference without an extension"],
