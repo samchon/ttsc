@@ -128,10 +128,10 @@ export namespace SingleRootTypeSearch {
     };
     const local = run.includes("\0") ? undefined : create(run);
     if (local !== undefined) return local;
-    for (const { directory } of systemTempOutsideProject.candidates(projectRoot, [
-      configDir,
-      ...systemTempOutsideProject.invocationRoot(process.cwd()),
-    ])) {
+    for (const { directory } of systemTempOutsideProject.candidates(
+      projectRoot,
+      [configDir, ...systemTempOutsideProject.invocationRoot(process.cwd())],
+    )) {
       if (directory === run) continue;
       const fallback = create(directory);
       if (fallback !== undefined) return fallback;

@@ -25,9 +25,7 @@ import type { buildSingleRootProject } from "./buildSingleRootProject";
  * @evidence contracts/performance.md#bound-retention-and-release-resources The wrapped publication lives as long as the caller steps it, and nothing else is held.
  */
 export function keptConfigBuild(
-  runtime: NonNullable<
-    Parameters<typeof buildSingleRootProject>[0]["runtime"]
-  >,
+  runtime: NonNullable<Parameters<typeof buildSingleRootProject>[0]["runtime"]>,
   use: () => void,
 ): { options: Partial<RunBuildOptions>; completed: (status: number) => void } {
   let deferred = false;

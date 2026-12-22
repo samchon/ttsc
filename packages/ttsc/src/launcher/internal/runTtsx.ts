@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -9,10 +8,11 @@ import { packagedLauncherPath } from "../../compiler/internal/packagedLauncherPa
 import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../internal/E2ETrace";
-import { HeldTerminationSignals } from "../../internal/HeldTerminationSignals";
 import { RuntimeTrash } from "../../internal/RuntimeTrash";
 import { TtsxNodeOptions } from "../../internal/TtsxNodeOptions";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
+import { LauncherSignals } from "./LauncherSignals";
+import { LauncherSystem } from "./LauncherSystem";
 import { TtsxEntryOptions } from "./TtsxEntryOptions";
 import { getCompilerVersionText } from "./getCompilerVersionText";
 import { parseTtsxCLI } from "./parseTtsxCLI";
@@ -48,6 +48,7 @@ import { writeRuntimeManifest } from "./runtime/writeRuntimeManifest";
  * recursive process-tree termination or a descendant-close receipt.
  *
  * @param argv - Command-line arguments (defaults to `process.argv.slice(2)`).
+ * @param system - The operating system the run is asked of.
  * @returns The program's reported exit code, or `2` on a launcher-level error.
  *   A reported asynchronous spawn error returns `1`. A child signal initiates
  *   self-signalling instead of certifying a normally settled promise or
@@ -65,12 +66,13 @@ import { writeRuntimeManifest } from "./runtime/writeRuntimeManifest";
  */
 export async function runTtsx(
   argv: readonly string[] = process.argv.slice(2),
+  system: LauncherSystem = LauncherSystem.NATIVE,
 ): Promise<number> {
-  const signals = new LauncherSignals();
+  const signals = new LauncherSignals(system);
   try {
-    return await run(argv, signals);
+    return await run(argv, signals, system);
   } catch (error) {
-    process.stderr.write(`${formatError(error)}\n`);
+    system.print("stderr", `${formatError(error)}\n`);
     // A signal that interrupted the synchronous preparation is still pending:
     // its listener runs once the event loop turns.
     await settleSignals();
@@ -84,14 +86,16 @@ export async function runTtsx(
 async function run(
   argv: readonly string[],
   signals: LauncherSignals,
+  system: LauncherSystem,
 ): Promise<number> {
   const parsed = parseTtsxCLI(argv);
   if (parsed === "help") {
-    printHelp();
+    system.print("stdout", `${HELP}\n`);
     return 0;
   }
   if (parsed === "version") {
-    process.stdout.write(
+    system.print(
+      "stdout",
       `${getCompilerVersionText().replace(/^ttsc\b/, "ttsx")}\n`,
     );
     return 0;
@@ -104,18 +108,18 @@ async function run(
   // `--version` are handled above so they still print on any Node.
   const nodeSupport = checkNodeRuntimeSupport(process.versions.node);
   if (nodeSupport !== null) {
-    process.stderr.write(`ttsx: ${nodeSupport}\n`);
+    system.print("stderr", `ttsx: ${nodeSupport}\n`);
     return 2;
   }
 
   const cwd = path.resolve(parsed.cwd ?? process.cwd());
   const entry = path.resolve(cwd, parsed.entry);
   if (!fs.existsSync(entry)) {
-    process.stderr.write(`ttsx: entry not found: ${entry}\n`);
+    system.print("stderr", `ttsx: entry not found: ${entry}\n`);
     return 2;
   }
   if (!isTypeScriptEntry(entry)) {
-    return runJavaScriptEntry(parsed, cwd, entry, signals);
+    return runJavaScriptEntry(parsed, cwd, entry, signals, system);
   }
 
   // Dependency projects the last run of this entry served are built beside the
@@ -155,6 +159,7 @@ async function run(
       systemProjectRoots: run.systemProjectRoots,
       canChange: run.canChangeRuntimeRun,
       plugins,
+      system,
       environment: (manifest) =>
         runtimeEnvironment(parsed, {
           projectRoot: run.projectRoot,
@@ -230,8 +235,18 @@ async function run(
       prepared.systemProjectRoots,
     );
     signals.raiseReceived();
+    // The run directory is gone, whether or not the signal ended this process.
+    return 1;
   }
-  return runPreparedEntry(parsed, prepared, cwd, entry, signals, dependencies);
+  return runPreparedEntry(
+    parsed,
+    prepared,
+    cwd,
+    entry,
+    signals,
+    system,
+    dependencies,
+  );
 }
 
 /**
@@ -300,42 +315,37 @@ function isTypeScriptEntry(entry: string): boolean {
   );
 }
 
-function printHelp(): void {
-  process.stdout.write(
-    [
-      "ttsx — TypeScript runner provided by ttsc.",
-      "",
-      "Usage:",
-      "  ttsx [options] <entry> [argv...]",
-      "",
-      "Options:",
-      "  -P, --project <file>   Use an explicit tsconfig.json",
-      "  --cwd <dir>            Resolve entry/project relative to this directory",
-      "  --cache-dir <dir>      Override the runner and source-plugin cache root",
-      "  --no-cache             Disable persistent runtime project emit reuse",
-      "  --binary <path>        Use an explicit tsgo binary",
-      "  --no-plugins           Build the project without ttsc plugins",
-      "  -r, --require <module> Preload a module before the entrypoint",
-      "  --singleThreaded       Run TypeScript-Go single-threaded (one checker)",
-      "  --checkers <n>         Type-checker pool size (default: TypeScript-Go's)",
-      "  -h, --help             Show this help",
-      "  -v, --version          Print the runner version",
-      "",
-      "  Any other flag before the entry is forwarded to tsgo, so options like",
-      "  --strict apply to the type-check (e.g. ttsx --strict src/index.ts).",
-      "  Everything after the entry is the program's own argv, --help and",
-      "  --version included. --watch is not supported before the entry.",
-      "  A JavaScript entry runs under the same runtime as node --require",
-      "  ttsc/register: each TypeScript file it reaches is checked and built",
-      "  through its own project.",
-      "",
-      "Examples:",
-      "  ttsx src/index.ts",
-      "  ttsx --project tsconfig.json src/index.ts -- --port 3000",
-    ].join("\n"),
-  );
-  process.stdout.write("\n");
-}
+const HELP = [
+  "ttsx — TypeScript runner provided by ttsc.",
+  "",
+  "Usage:",
+  "  ttsx [options] <entry> [argv...]",
+  "",
+  "Options:",
+  "  -P, --project <file>   Use an explicit tsconfig.json",
+  "  --cwd <dir>            Resolve entry/project relative to this directory",
+  "  --cache-dir <dir>      Override the runner and source-plugin cache root",
+  "  --no-cache             Disable persistent runtime project emit reuse",
+  "  --binary <path>        Use an explicit tsgo binary",
+  "  --no-plugins           Build the project without ttsc plugins",
+  "  -r, --require <module> Preload a module before the entrypoint",
+  "  --singleThreaded       Run TypeScript-Go single-threaded (one checker)",
+  "  --checkers <n>         Type-checker pool size (default: TypeScript-Go's)",
+  "  -h, --help             Show this help",
+  "  -v, --version          Print the runner version",
+  "",
+  "  Any other flag before the entry is forwarded to tsgo, so options like",
+  "  --strict apply to the type-check (e.g. ttsx --strict src/index.ts).",
+  "  Everything after the entry is the program's own argv, --help and",
+  "  --version included. --watch is not supported before the entry.",
+  "  A JavaScript entry runs under the same runtime as node --require",
+  "  ttsc/register: each TypeScript file it reaches is checked and built",
+  "  through its own project.",
+  "",
+  "Examples:",
+  "  ttsx src/index.ts",
+  "  ttsx --project tsconfig.json src/index.ts -- --port 3000",
+].join("\n");
 
 /**
  * Append a Node flag to an existing `NODE_OPTIONS` value (or start one). Used
@@ -378,11 +388,13 @@ async function runJavaScriptEntry(
   cwd: string,
   entry: string,
   signals: LauncherSignals,
+  system: LauncherSystem,
 ): Promise<number> {
   const unsupported =
     TtsxEntryOptions.unsupportedJavaScriptBuildOptions(parsed);
   if (unsupported.length !== 0) {
-    process.stderr.write(
+    system.print(
+      "stderr",
       `ttsx: ${unsupported.join(", ")} configure${unsupported.length === 1 ? "s" : ""} the up-front build of a TypeScript entry, and ${path.basename(entry)} is JavaScript; set compiler options in the tsconfig.json that owns the TypeScript it loads\n`,
     );
     return 2;
@@ -411,7 +423,7 @@ async function runJavaScriptEntry(
       ? { TTSC_TSGO_BINARY: path.resolve(cwd, parsed.binary) }
       : {}),
   };
-  return runProgram(args, env, cwd, signals);
+  return runProgram(args, env, cwd, signals, system);
 }
 
 /**
@@ -435,6 +447,7 @@ async function runPreparedEntry(
   cwd: string,
   sourceEntry: string,
   signals: LauncherSignals,
+  system: LauncherSystem,
   dependencies: {
     prebuild?: RuntimeDependencyPrebuild.Deferred;
     remember?: (completed: boolean) => void;
@@ -525,7 +538,7 @@ async function runPreparedEntry(
     // The entry was stored, so the first dependency the program compiles
     // starts the workers for the others.
     dependencies.prebuild?.listen();
-    return await runProgram(args, runtimeEnv, cwd, signals, {
+    return await runProgram(args, runtimeEnv, cwd, signals, system, {
       afterClose: async (completed) => {
         publishing = false;
         await published;
@@ -556,13 +569,14 @@ async function runProgram(
   env: NodeJS.ProcessEnv,
   cwd: string,
   signals: LauncherSignals,
+  system: LauncherSystem,
   hooks: {
     /** Told whether the program started and ended by itself. */
     afterClose?: (completed: boolean) => void | Promise<void>;
   } = {},
 ): Promise<number> {
   const trace = E2ETrace.begin(process.execPath, args, { cwd }, "ttsx-runtime");
-  const child = spawn(process.execPath, args, {
+  const child = system.spawn(process.execPath, args, {
     cwd,
     env,
     stdio: "inherit",
@@ -586,7 +600,7 @@ async function runProgram(
       RuntimeDependencyPrebuild.completed(outcome.code, outcome.signal),
   );
   if (outcome.error !== undefined) {
-    process.stderr.write(`${outcome.error.message}\n`);
+    system.print("stderr", `${outcome.error.message}\n`);
     return 1;
   }
   if (outcome.signal !== null) {
@@ -603,102 +617,6 @@ async function runProgram(
 function settleSignals(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
-
-/** The part of a spawned child the signal forwarding needs. */
-interface ForwardTarget {
-  /** Send `signal` to the child. */
-  kill(signal: NodeJS.Signals): boolean;
-
-  /** The child's exit code, or `null` while it runs or after a signal. */
-  exitCode: number | null;
-
-  /** The signal that ended the child, or `null` while it runs. */
-  signalCode: string | null;
-}
-
-/**
- * The launcher's hold on the termination signals for the life of one run.
- *
- * Listening at all is what keeps an unhandled `SIGINT` or `SIGTERM` from
- * killing the launcher mid-way, before `finally` blocks remove what it wrote. A
- * signal is recorded, forwarded to the program when one is running and the
- * signal is one only the launcher received, and re-raised on the launcher once
- * everything is cleaned up, with the listeners removed so the default action
- * ends the process with that signal.
- */
-class LauncherSignals {
-  /** The first termination signal received, if any. */
-  public received: NodeJS.Signals | undefined;
-
-  private child: ForwardTarget | undefined;
-  private readonly releases: (() => void)[] = [];
-
-  /**
-   * Start holding every termination signal of this platform. A synchronous wait
-   * for another process sets the hold aside until the event loop turns again
-   * (HeldTerminationSignals), so a signal then ends the launcher at once.
-   */
-  public constructor() {
-    for (const signal of TERMINATION_SIGNALS)
-      this.releases.push(
-        HeldTerminationSignals.hold(signal, () => {
-          this.received ??= signal;
-          if (signal !== "SIGINT") this.deliver(signal);
-        }),
-      );
-  }
-
-  /** Forward the signals only the launcher receives to the running program. */
-  public forwardTo(child: ForwardTarget): void {
-    this.child = child;
-    if (this.received !== undefined && this.received !== "SIGINT") {
-      this.deliver(this.received);
-    }
-  }
-
-  /** Re-raise the signal received so far, if any. */
-  public raiseReceived(): void {
-    if (this.received !== undefined) this.raise(this.received);
-  }
-
-  /** End the launcher with `signal`, as the program it ran ended. */
-  public raise(signal: NodeJS.Signals): void {
-    this.dispose();
-    try {
-      process.kill(process.pid, signal);
-    } catch {
-      // A signal this platform cannot send to itself (Windows emulates only a
-      // few) still has to end the run as a failure.
-      process.exit(1);
-    }
-  }
-
-  /** Stop listening, restoring each signal's default action. */
-  public dispose(): void {
-    for (const release of this.releases.splice(0)) release();
-  }
-
-  private deliver(signal: NodeJS.Signals): void {
-    const child = this.child;
-    if (
-      child !== undefined &&
-      child.exitCode === null &&
-      child.signalCode === null
-    ) {
-      child.kill(signal);
-    }
-  }
-}
-
-/**
- * Signals that end a process by default and that ttsx holds for cleanup.
- * Windows has no `SIGHUP`, and Node emulates only `SIGINT` and `SIGBREAK` there
- * as signals a process can listen to.
- */
-const TERMINATION_SIGNALS: readonly NodeJS.Signals[] =
-  process.platform === "win32"
-    ? ["SIGINT", "SIGBREAK"]
-    : ["SIGINT", "SIGTERM", "SIGHUP"];
 
 function removeRuntimeOutput(
   directory: string,

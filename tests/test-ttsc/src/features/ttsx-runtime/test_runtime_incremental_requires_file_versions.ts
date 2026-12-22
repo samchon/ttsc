@@ -112,7 +112,11 @@ export function test_runtime_incremental_requires_file_versions(): void {
       fs.writeFileSync(file(name), name);
     fs.writeFileSync(
       buildInfoFile,
-      JSON.stringify({ fileNames: ["./a.ts"], fileInfos: ["v1"] }),
+      JSON.stringify({
+        version: "7.1.2",
+        fileNames: ["./a.ts"],
+        fileInfos: ["v1"],
+      }),
     );
     const verdict = RuntimeIncrementalState.verifyCarriedOutputs({
       emitDir: dir,
@@ -143,5 +147,9 @@ export function test_runtime_incremental_requires_file_versions(): void {
   const kept = [[output], ["a.js", "a.js.map"], true];
   assert.deepEqual(carry(0, false), kept);
   assert.deepEqual(carry(2, true), kept, "an emit-only build keeps outputs");
-  assert.deepEqual(carry(2, false), [[], [], true], "a failed check keeps none");
+  assert.deepEqual(
+    carry(2, false),
+    [[], [], true],
+    "a failed check keeps none",
+  );
 }

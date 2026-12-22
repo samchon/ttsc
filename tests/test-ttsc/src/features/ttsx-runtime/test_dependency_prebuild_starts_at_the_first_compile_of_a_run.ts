@@ -18,8 +18,8 @@ import { RuntimeDependencyPrebuild } from "../../../../../packages/ttsc/src/laun
  * 2. Report a compile of the entry, twice, and one after the stop.
  * 3. Report a compile of an unlisted project, of a listed one whose sibling the
  *    run already served, and of a listed one with its sibling still to build.
- * 4. Request that last one through the run directory, as a program's process
- *    does, while the launcher listens.
+ * 4. Request that last one through the run directory, as a program's process does,
+ *    while the launcher listens.
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder, deferral, request and watch run on real files. A start is counted by its request for the workers' environment, which it makes once and only with projects to build.
  * @evidence contracts/testing.md#independent-expectations The recorded list has two projects, so what is left after the reported and the served ones follows from the fixture.

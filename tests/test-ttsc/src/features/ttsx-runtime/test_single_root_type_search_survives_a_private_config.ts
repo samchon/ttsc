@@ -4,8 +4,8 @@ import path from "node:path";
 
 import { SingleRootConfigPlacement } from "../../../../../packages/ttsc/src/launcher/internal/SingleRootConfigPlacement";
 import { SingleRootTypeSearch } from "../../../../../packages/ttsc/src/launcher/internal/SingleRootTypeSearch";
-import { isPathWithin } from "../../../../../packages/ttsc/src/plugin/internal/source/isPathWithin";
 import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
+import { isPathWithin } from "../../../../../packages/ttsc/src/plugin/internal/source/isPathWithin";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -16,8 +16,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * A config in a cache or temp directory with other dependencies above it type
  * checks an entry against types the project does not have.
  *
- * 1. Accept a cache directory below the owner, and refuse one outside it, one
- *    with dependencies in between and one behind a linked cache.
+ * 1. Accept a cache directory below the owner, and refuse one outside it, one with
+ *    dependencies in between and one behind a linked cache.
  * 2. Mirror a workspace member's search in a private directory: the same
  *    dependency directories follow in the same order.
  * 3. Allocate the private directory in the run, and elsewhere once the run has
@@ -30,14 +30,20 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership This source unit owns one temporary tree, removes the directories it allocated elsewhere and starts no process.
  */
 export function test_single_root_type_search_survives_a_private_config(): void {
-  const root = TestProject.physicalPath(TestProject.tmpdir("ttsx-type-search-"));
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsx-type-search-"),
+  );
   const directory = (...names: string[]): string => {
     const made = path.join(root, ...names);
     fs.mkdirSync(made, { recursive: true });
     return made;
   };
   const link = (target: string | Buffer, file: string): void =>
-    fs.symlinkSync(target, file, process.platform === "win32" ? "junction" : "dir");
+    fs.symlinkSync(
+      target,
+      file,
+      process.platform === "win32" ? "junction" : "dir",
+    );
   /** The dependency directories a compiler meets from `from`, nearest first. */
   const search = (from: string): string[] => {
     const found: string[] = [];
@@ -53,7 +59,10 @@ export function test_single_root_type_search_survives_a_private_config(): void {
   const cache = directory("owner", "node_modules", ".cache", "ttsc");
   assert.equal(SingleRootConfigPlacement.checkedDirectory(owner), cache);
   assert.equal(SingleRootTypeSearch.preserves(cache, owner), true);
-  assert.equal(SingleRootTypeSearch.preserves(directory("other"), owner), false);
+  assert.equal(
+    SingleRootTypeSearch.preserves(directory("other"), owner),
+    false,
+  );
   directory("owner", "node_modules", ".cache", "ttsc", "node_modules");
   assert.equal(SingleRootTypeSearch.preserves(cache, owner), false);
   const linked = directory("linked");

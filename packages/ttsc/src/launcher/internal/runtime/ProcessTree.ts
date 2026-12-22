@@ -3,7 +3,7 @@ import {
   type SpawnOptions,
   spawn as spawnChild,
 } from "node:child_process";
-import { Worker } from "node:worker_threads";
+import { Worker, type WorkerOptions } from "node:worker_threads";
 
 /**
  * A background child whose own children end when it is stopped.
@@ -36,12 +36,61 @@ import { Worker } from "node:worker_threads";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The namespace holds nothing; its entries document their handles.
  */
 export namespace ProcessTree {
+  /** What the namespace asks of the operating system. */
+  export interface System {
+    /** The platform whose grouping applies. */
+    platform: NodeJS.Platform;
+
+    /**
+     * Start one child.
+     *
+     * @evidenceExclude contracts/common.md#principled-implementation A signature; Node owns the start.
+     * @evidence contracts/common.md#clear-and-simple-design The shape of Node's own spawn with every argument given.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts It stands for the native call in the product and is passed by a test that checks the request.
+     * @evidence contracts/common.md#meaningful-documentation States what one call does.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The caller decides the platform options.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms A signature.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work A signature.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller of the namespace owns the child.
+     */
+    spawn(
+      command: string,
+      args: readonly string[],
+      options: SpawnOptions,
+    ): ChildProcess;
+
+    /**
+     * Signal a process, or a POSIX group by its negated leader. Throws when it
+     * cannot be signalled.
+     *
+     * @evidenceExclude contracts/common.md#principled-implementation A signature; the kernel owns the delivery.
+     * @evidence contracts/common.md#clear-and-simple-design The shape of Node's own `process.kill`.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts A refusal is thrown, never reported as delivered.
+     * @evidence contracts/common.md#meaningful-documentation States the group form and the failure.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The caller decides which form a platform has.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms A signature.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work A signature.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources It holds nothing.
+     */
+    kill(pid: number, signal: NodeJS.Signals): void;
+  }
+
+  /** This process's own operating system. */
+  const NATIVE: System = {
+    platform: process.platform,
+    spawn: (command, args, options) => spawnChild(command, args, options),
+    kill: (pid, signal) => {
+      process.kill(pid, signal);
+    },
+  };
+
   /**
    * Start `command` as a child that {@link stop} ends with its descendants.
    *
    * @param command The executable.
    * @param args Its arguments.
    * @param options Spawn options, except grouping, which this owns.
+   * @param system The operating system to ask.
    * @returns The child.
    * @evidence contracts/common.md#principled-implementation A POSIX child leads a new process group, the unit `stop` signals; Windows children are already grouped by libuv's job object.
    * @evidence contracts/common.md#clear-and-simple-design The caller's options pass through with only grouping set.
@@ -56,8 +105,12 @@ export namespace ProcessTree {
     command: string,
     args: readonly string[],
     options: Omit<SpawnOptions, "detached">,
+    system: System = NATIVE,
   ): ChildProcess {
-    return spawnChild(command, args, { ...options, detached: GROUPED });
+    return system.spawn(command, args, {
+      ...options,
+      detached: grouped(system.platform),
+    });
   }
 
   /**
@@ -65,6 +118,7 @@ export namespace ProcessTree {
    * has closed. A child that already ended resolves at once.
    *
    * @param child The child.
+   * @param system The operating system to ask.
    * @returns A promise settled when the child has closed.
    * @evidence contracts/common.md#principled-implementation A POSIX group is signalled while its leader still runs, so its pid still names that group; Windows ends the child and its job ends the rest.
    * @evidence contracts/common.md#clear-and-simple-design One stop for every platform; the caller waits on one promise.
@@ -75,12 +129,15 @@ export namespace ProcessTree {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Stopping is an effect on one child.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Resolves only after the child closed, so its handle can be dropped.
    */
-  export function stop(child: ChildProcess): Promise<void> {
+  export function stop(
+    child: ChildProcess,
+    system: System = NATIVE,
+  ): Promise<void> {
     return new Promise((resolve) => {
       if (child.exitCode !== null || child.signalCode !== null)
         return resolve();
       child.once("close", () => resolve());
-      killSync(child);
+      killSync(child, system);
     });
   }
 
@@ -90,6 +147,7 @@ export namespace ProcessTree {
    * `ttsc/register` where awaiting close is impossible.
    *
    * @param child The child.
+   * @param system The operating system to ask.
    * @evidence contracts/common.md#principled-implementation Signals the POSIX process group leader or falls back to the child, matching stop's platform termination semantics.
    * @evidence contracts/common.md#clear-and-simple-design Shared by stop and synchronous exit cleanup so termination logic lives in one place.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No process enumeration or name matching; only the spawned child or its group is signalled.
@@ -99,11 +157,11 @@ export namespace ProcessTree {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Signalling is an effect on one child.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains no handle or listener.
    */
-  export function killSync(child: ChildProcess): void {
+  export function killSync(child: ChildProcess, system: System = NATIVE): void {
     if (child.exitCode !== null || child.signalCode !== null) return;
-    if (GROUPED && child.pid !== undefined)
+    if (grouped(system.platform) && child.pid !== undefined)
       try {
-        process.kill(-child.pid, "SIGTERM");
+        system.kill(-child.pid, "SIGTERM");
         return;
       } catch {
         // The group is gone or refuses the signal; end the child itself.
@@ -126,6 +184,8 @@ export namespace ProcessTree {
    * child's own job ends its descendants.
    *
    * @param owner The process id of the owner that spawned this child.
+   * @param platform The platform this child runs on.
+   * @param watch Starts the watcher thread.
    * @evidence contracts/common.md#principled-implementation The kernel's reparenting of an orphan is the owner's end whatever ended it, a signal's default action, SIGKILL or a crash, so no cleanup path of the owner is relied on.
    * @evidence contracts/common.md#clear-and-simple-design One call at the child's start; the watcher needs nothing from the owner but its id.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only the group this child leads is killed, or the child alone when the group cannot be signalled; an owner already gone ends the child at once.
@@ -135,12 +195,20 @@ export namespace ProcessTree {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Watching computes nothing.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The unreferenced watcher keeps no process alive and ends with it.
    */
-  export function followOwner(owner: number): void {
-    if (!GROUPED) return;
+  export function followOwner(
+    owner: number,
+    platform: NodeJS.Platform = process.platform,
+    watch: (
+      script: string,
+      options: WorkerOptions,
+    ) => Pick<Worker, "on" | "unref"> = (script, options) =>
+      new Worker(script, options),
+  ): void {
+    if (!grouped(platform)) return;
     try {
       // No preload of the child's, its runtime hooks or a program's, runs in
       // the watcher.
-      const watcher = new Worker(FOLLOW_OWNER, {
+      const watcher = watch(FOLLOW_OWNER, {
         env: {},
         eval: true,
         execArgv: [],
@@ -154,7 +222,7 @@ export namespace ProcessTree {
   }
 
   /** Whether children lead process groups of their own (POSIX). */
-  const GROUPED = process.platform !== "win32";
+  const grouped = (platform: NodeJS.Platform): boolean => platform !== "win32";
 
   /** How often a child reads its parent id while it follows its owner. */
   const FOLLOW_OWNER_INTERVAL_MS = 100;

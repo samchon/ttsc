@@ -16,8 +16,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Persist a build info without its outputs and seed it in another directory:
  *    sources are named from there and outputs where they were written.
  * 2. Seed for another identity, a missing key and a damaged file: nothing.
- * 3. Open two check sessions at once: separate directories, and the next
- *    session of the identity starts with the persisted state.
+ * 3. Open two check sessions at once: separate directories, and the next session
+ *    of the identity starts with the persisted state.
  *
  * @evidence contracts/testing.md#behavioral-verification The production store writes, reads and relocates real files, and the test reads the seeded documents.
  * @evidence contracts/testing.md#independent-expectations The relocated paths are resolved from the new directory and compared with the authored files; library names are bare by upstream's grammar.
@@ -25,7 +25,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership This source unit owns one temporary tree and starts no process.
  */
 export function test_runtime_check_state_reaches_only_its_own_next_check(): void {
-  const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-check-state-"));
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-check-state-"),
+  );
   const directory = path.join(root, "store");
   const from = path.join(root, "run-1", "emit");
   const to = path.join(root, "elsewhere", "run-2", "emit");

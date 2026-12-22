@@ -20,11 +20,11 @@ import { writeRuntimeManifest } from "./writeRuntimeManifest";
  * is known after its first run: every process of the run notes each dependency
  * project it served in the run directory, and the launcher keeps that list in
  * the runtime build store, keyed by the entry, its project and its plugin
- * policy. The next run starts parallel worker processes (four on up to four-core
- * hosts, scaling up to eight on wider hosts) for the listed projects as soon as
- * it compiles; when no prior list exists yet, the first run seeds from
- * transitive workspace `references` whose packages expose TypeScript under the
- * active Node export conditions (samchon/ttsc#2122). Each worker builds or
+ * policy. The next run starts parallel worker processes (four on up to
+ * four-core hosts, scaling up to eight on wider hosts) for the listed projects
+ * as soon as it compiles; when no prior list exists yet, the first run seeds
+ * from transitive workspace `references` whose packages expose TypeScript under
+ * the active Node export conditions (samchon/ttsc#2122). Each worker builds or
  * adopts its projects through the same per-run dependency cache, lock and store
  * as the program, which then finds each ready or waits for the worker holding
  * its lock. Starting them only after the entry build was measured to double the
@@ -37,8 +37,8 @@ import { writeRuntimeManifest } from "./writeRuntimeManifest";
  * worker. Up to eight Node processes that only restore what the program would
  * restore itself cost more processor time than the program's whole start. So
  * {@link defer} starts them at the first compile: the entry project's, or that
- * of a listed dependency, which the program's process reports
- * ({@link request}) before it compiles.
+ * of a listed dependency, which the program's process reports ({@link request})
+ * before it compiles.
  *
  * No worker starts when `NODE_OPTIONS` selects an inspector, since a worker
  * runs under the program's options and would open, or wait for, a debugger of
@@ -491,6 +491,10 @@ export namespace RuntimeDependencyPrebuild {
    *   for first-run reference seeding (defaults to `process.execArgv`).
    * @param props.unref When true, unref spawned workers so in-process hosts
    *   like `ttsc/register` do not hang awaiting background workers at exit.
+   * @param props.processors Processors of the host (defaults to what Node
+   *   reports).
+   * @param props.system The operating system the workers are asked of
+   *   (`ProcessTree`).
    * @param props.environment The environment the program will run under, for
    *   the worker manifest named.
    * @returns A function that stops every worker still running and resolves once
@@ -517,6 +521,8 @@ export namespace RuntimeDependencyPrebuild {
     plugins: false | undefined;
     execArgv?: readonly string[];
     unref?: boolean;
+    processors?: number;
+    system?: ProcessTree.System;
     environment: (manifest: string) => NodeJS.ProcessEnv;
   }): StopHandle {
     const projects = props.projects ?? selectProjects(props);
@@ -547,7 +553,10 @@ export namespace RuntimeDependencyPrebuild {
     if (/--(?:inspect|debug)/.test(environment.NODE_OPTIONS ?? ""))
       return idle();
     const workers: ChildProcess[] = [];
-    const maxWorkers = Math.min(8, Math.max(4, os.availableParallelism()));
+    const maxWorkers = Math.min(
+      8,
+      Math.max(4, props.processors ?? os.availableParallelism()),
+    );
     const count = Math.min(maxWorkers, projects.length);
     for (let index = 0; index < count; ++index) {
       const assigned = projects.filter(
@@ -566,12 +575,17 @@ export namespace RuntimeDependencyPrebuild {
           { cwd: props.projectRoot },
           "ttsx-dependency-prebuild",
         );
-        const worker = ProcessTree.spawn(process.execPath, args, {
-          cwd: props.projectRoot,
-          env: { ...environment, TTSX_RUNTIME_PREBUILD: "1" },
-          stdio: "ignore",
-          windowsHide: true,
-        });
+        const worker = ProcessTree.spawn(
+          process.execPath,
+          args,
+          {
+            cwd: props.projectRoot,
+            env: { ...environment, TTSX_RUNTIME_PREBUILD: "1" },
+            stdio: "ignore",
+            windowsHide: true,
+          },
+          props.system,
+        );
         if (props.unref === true) worker.unref();
         E2ETrace.asynchronous(trace, worker);
         worker.on("error", () => undefined);
@@ -582,11 +596,14 @@ export namespace RuntimeDependencyPrebuild {
     }
     return Object.assign(
       async () => {
-        await Promise.all(workers.map(ProcessTree.stop));
+        await Promise.all(
+          workers.map((worker) => ProcessTree.stop(worker, props.system)),
+        );
       },
       {
         sync: () => {
-          for (const worker of workers) ProcessTree.killSync(worker);
+          for (const worker of workers)
+            ProcessTree.killSync(worker, props.system);
         },
       },
     );

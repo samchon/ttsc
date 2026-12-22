@@ -17,9 +17,10 @@ import { PluginDescriptorInputObserver } from "../../../../../packages/ttsc/src/
  * 1. Observe a missing path under a symlink ancestor; assert `lstatSync` runs once
  *    for it, `statSync` and `realpathSync.native` run only for the link, and
  *    both records carry a signature.
- * 2. Observe an existing regular file; assert it is read once and `statSync` is not
- *    repeated for a non-symlink file, then mutate it during the read and expect
- *    `unstable: true`. Contradict it with a caller's earlier observation.
+ * 2. Observe an existing regular file; assert it is read once and `statSync` is
+ *    not repeated for a non-symlink file, then mutate it during the read and
+ *    expect `unstable: true`. Contradict it with a caller's earlier
+ *    observation.
  * 3. Create the missing file and retarget the symlink; assert the next observation
  *    reports both afresh.
  *

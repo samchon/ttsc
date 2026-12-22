@@ -18,8 +18,8 @@ import { systemRuntimeRunTree } from "../../../../../packages/ttsc/src/launcher/
  * 1. Classify an absent run, a run without markers and a run without a guard.
  * 2. Emit a reformatted marker in the entry's output and in a dependency
  *    generation, and record its provenance.
- * 3. Change the output, the source or the record, or add another marker: the
- *    tree is protected, and restoring it accepts the tree again.
+ * 3. Change the output, the source or the record, or add another marker: the tree
+ *    is protected, and restoring it accepts the tree again.
  *
  * @evidence contracts/testing.md#behavioral-verification The production classification reads real runs, records and marker bytes under the production guard.
  * @evidence contracts/testing.md#independent-expectations Each authored change breaks one part of the recorded pair, so exactly the untouched tree is removable.
@@ -57,7 +57,10 @@ export function test_system_runtime_run_tree_accepts_only_proved_markers(): void
     // The compiler prints JSON its own way, so the bytes differ.
     const printed = '{\n    "private": true,\n    "name": "copied"\n}\n';
     const record = (directory: string, file: string, fields: object) => {
-      const output = write(path.join(directory, "data", "package.json"), printed);
+      const output = write(
+        path.join(directory, "data", "package.json"),
+        printed,
+      );
       const emittedSources = { [output]: [source] };
       const text = JSON.stringify({
         ...fields,
