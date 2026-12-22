@@ -123,7 +123,7 @@ const module = {};
 
 Reject `async` function bodies on React Client Components.
 
-The client-side React runtime can't await a component's render, so an `async` `"use client"` component returns a pending promise that crashes hydration; do data fetching in a Server Component or in `useEffect` instead.
+The client-side React runtime can't await a component's render, so an `async` `"use client"` component returns a pending promise that crashes hydration; do data fetching in a Server Component or in `useEffect` instead. The rule reads the default export of the file.
 
 Example:
 
@@ -131,7 +131,7 @@ Example:
 "use client";
 
 // reports: nextjs/no-async-client-component (error)
-export async function Page() {
+export default async function Page() {
   return <div>hi</div>;
 }
 ```
@@ -140,7 +140,7 @@ export async function Page() {
 
 ### `nextjs/no-before-interactive-script-outside-document`
 
-Restrict the `next/script` `strategy="beforeInteractive"` option to `pages/_document.tsx`, anywhere else, the strategy is downgraded silently.
+Restrict the `next/script` `strategy="beforeInteractive"` option to `pages/_document.tsx`, anywhere else in the pages router, the strategy is downgraded silently. The rule does not apply under `app/`, whose root layout takes the strategy.
 
 Example:
 
@@ -157,7 +157,7 @@ const a = <Script src="/x.js" strategy="beforeInteractive" />;
 
 Reject raw `<link rel="stylesheet">` tags.
 
-Next.js handles CSS through its bundler, imported stylesheets, CSS Modules, or `next/font`, and manual stylesheet links skip the runtime's critical-CSS extraction and render-blocking heuristics.
+Next.js handles CSS through its bundler, imported stylesheets, CSS Modules, or `next/font`, and manual stylesheet links skip the runtime's critical-CSS extraction and render-blocking heuristics. A stylesheet that another host serves is not reported.
 
 Example:
 
@@ -233,7 +233,7 @@ import Head from "next/head";
 
 ### `nextjs/no-html-link-for-pages`
 
-Prefer `next/link` for internal anchors with a static `href`, since `Link` performs client-side routing.
+Prefer `next/link` for internal anchors with a static `href`, since `Link` performs client-side routing. An anchor with `target="_blank"` or `download` is not reported.
 
 Example:
 
@@ -373,13 +373,13 @@ const a = (
 
 Catch near-miss typos in Next.js data-fetching export names (`getStaticProps`, `getStaticPaths`, `getServerSideProps`).
 
-A misspelled export is treated as ordinary module state, so the page silently falls back to client-side rendering with no build-time warning.
+A misspelled export is treated as ordinary module state, so the page silently falls back to client-side rendering with no build-time warning. A name one edit away from the right one is reported.
 
 Example:
 
 ```ts
 // reports: nextjs/no-typos (error)
-export function getstaticprops() {
+export function getStaticProp() {
   return { props: {} };
 }
 ```
