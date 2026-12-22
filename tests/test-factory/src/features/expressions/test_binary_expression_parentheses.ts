@@ -4,7 +4,7 @@ import factory, {
   type Expression,
   SyntaxKind,
 } from "../../../../../packages/factory/src/index";
-import { id, print } from "../../internal/helpers";
+import { id, print, str } from "../../internal/helpers";
 
 const bin = (
   left: Expression,
@@ -62,6 +62,18 @@ export const test_binary_expression_parentheses = (): void => {
       ),
     ),
     "a - (b - c)",
+  );
+  const big = (): Expression => factory.createBigIntLiteral("1");
+  TestValidator.equals(
+    "right sum of another literal kind",
+    print(
+      bin(
+        str("a"),
+        SyntaxKind.PlusToken,
+        bin(big(), SyntaxKind.PlusToken, big()),
+      ),
+    ),
+    '"a" + (1n + 1n)',
   );
   TestValidator.equals(
     "left exponentiation",
