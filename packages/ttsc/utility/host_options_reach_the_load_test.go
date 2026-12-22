@@ -3,6 +3,7 @@ package utility
 import (
   "bytes"
   "path/filepath"
+  "slices"
   "strings"
   "testing"
 )
@@ -14,7 +15,8 @@ import (
 // that is taken as relative writes beside whatever directory the host stands
 // in, and an option of another command would change a result silently.
 //
-//  1. Parse the private options of every command, its own and the others'.
+//  1. Parse the private options of every command, its own and the others', and
+//     the common ones with a value of their own each.
 //  2. Parse the summary and thread options and load batch checks with the latter.
 //  3. Load a project that turns its emit off, with and without the override.
 //  4. Ask for verbatim sources with manifests that are not one check.
@@ -61,6 +63,21 @@ func TestHostOptionsReachTheLoad(t *testing.T) {
     if opts.provenanceJSON != c.provenance || opts.checkObservationsJSON != c.checked ||
       opts.emitObservationsJSON != c.emitted || opts.sourceOnly != c.sourceOnly {
       t.Errorf("%s %q: %+v", c.command, c.args, opts)
+    }
+  }
+
+  for _, command := range []string{"build", "check", "transform", "serve"} {
+    opts, ok := parseHostOptions(command, []string{
+      "--cwd", filepath.Join(root, "child") + string(filepath.Separator) + "..", "--tsconfig=app.json", "--outDir", "products", "--emit",
+      "--plugins-json", "[]", `--tsgo-args=["--strict"]`, "--strict", "x",
+    }, nil, nil)
+    if !ok || opts.cwd != root || opts.tsconfig != "app.json" || opts.outDir != "products" || !opts.emit || opts.noEmit ||
+      opts.pluginsJSON != "[]" || !slices.Equal(opts.tsgoArgs, []string{"--strict"}) {
+      t.Errorf("%s: accepted=%t, %+v", command, ok, opts)
+    }
+    if opts, ok := parseHostOptions(command, []string{"--cwd", root, "--noEmit"}, nil, nil); !ok || opts.emit || !opts.noEmit ||
+      opts.tsconfig != "tsconfig.json" || opts.outDir != "" || opts.pluginsJSON != "" || opts.tsgoArgs != nil {
+      t.Errorf("%s without options: accepted=%t, %+v", command, ok, opts)
     }
   }
 
