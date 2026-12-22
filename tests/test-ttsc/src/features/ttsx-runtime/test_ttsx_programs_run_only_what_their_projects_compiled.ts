@@ -99,6 +99,15 @@ for (const [name, text] of JSON.parse(process.argv[2])) {
   write("src/value.js", 'export const value = "stale";\n');
   write("src/twin.ts", 'export const twin = "ts";\n');
   write("src/twin.tsx", 'export const twin = "tsx";\n');
+  // Node finds none of these under the name the program gives.
+  for (const [file, text] of [
+    ["esm.mts", "mts"],
+    ["common.cts", "cts"],
+    ["view.tsx", "view"],
+    ["folder/index.ts", "index"],
+    ["dotted.name.ts", "dotted"],
+  ] as const)
+    write(`src/${file}`, `export const found = "${text}";\n`);
   write("tools/plain.ts", "export const under = COMPILED_UNDER;\n");
   const wrong = 'report("ran"); export const wrong: number = "text";\n';
   write("tools/wrong.ts", wrong);
@@ -166,6 +175,12 @@ export const under = COMPILED_UNDER;
     ["./value.js"],
     ["./twin.ts"],
     ["./twin.tsx"],
+    ["./esm.mjs"],
+    ["./esm.mjs?again"],
+    ["./common.cjs"],
+    ["./view.jsx"],
+    ["./folder"],
+    ["./dotted.name"],
     ["../tools/plain"],
     ["../tools/made.ts", 'export const made = "first";\n'],
     ["../tools/made.ts?again", 'export const made = "second";\n'],
@@ -197,6 +212,12 @@ export const under = COMPILED_UNDER;
     ["./value.js", { value: "source" }],
     ["./twin.ts", { twin: "ts" }],
     ["./twin.tsx", { twin: "tsx" }],
+    ["./esm.mjs", { found: "mts" }],
+    ["./esm.mjs?again", { found: "mts" }],
+    ["./common.cjs", { found: "cts" }],
+    ["./view.jsx", { found: "view" }],
+    ["./folder", { found: "index" }],
+    ["./dotted.name", { found: "dotted" }],
     ["../tools/plain", { under: ["es2022", true] }],
     ["../tools/made.ts", { made: "first" }],
     ["../tools/made.ts?again", { made: "second" }],
