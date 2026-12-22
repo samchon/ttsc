@@ -194,7 +194,7 @@ export function test_low_descriptor_broker_passes_every_result_through(): void {
       { ...result.error },
       expected.error === undefined
         ? {}
-        : { name: expected.error.name, ...expected.error },
+        : Object.assign({ name: expected.error.name }, expected.error),
       name,
     );
   }

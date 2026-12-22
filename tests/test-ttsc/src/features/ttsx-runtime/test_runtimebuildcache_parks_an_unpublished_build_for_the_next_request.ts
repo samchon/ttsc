@@ -198,7 +198,7 @@ export async function test_runtimebuildcache_parks_an_unpublished_build_for_the_
     // so its build is not there when the request changes back.
     disk = 5;
     for (snapshots of [false, true]) {
-      const before = builds;
+      const before: number = builds;
       named = "build";
       renaming = true;
       request("park");

@@ -168,7 +168,7 @@ export async function test_ttscservice_asks_its_one_host_for_exactly_what_it_was
         { cwd: root },
         {
           plugins: (() => ({
-            ...(plugins as () => object)(),
+            ...(plugins as unknown as () => object)(),
             nativePlugins: [],
           })) as never,
           start: starter.start,

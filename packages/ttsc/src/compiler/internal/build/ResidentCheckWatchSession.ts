@@ -862,14 +862,7 @@ export class ResidentCheckWatchSession {
     if (transformHost !== undefined)
       bufferResidentCheckEntryRequests(
         this.pendingChanges,
-        [
-          {
-            args: transformHost.args,
-            entryIndex: TRANSFORM_HOST_ENTRY,
-            key: transformHost.key,
-            plugin: transformHost.host,
-          },
-        ],
+        [{ entryIndex: TRANSFORM_HOST_ENTRY, key: transformHost.key }],
         request,
       );
 
