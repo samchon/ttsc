@@ -251,6 +251,10 @@ type Proxy struct {
   // document closes. See rememberSave.
   savedDocuments map[string]savedDocument
 
+  // starting is true from `initialized` until the editor says something that
+  // can follow a change. See statesStartConfiguration.
+  starting bool
+
   projectRefreshMu                   sync.Mutex
   projectRefreshTimer                *time.Timer
   projectDiagnosticsRefresh          coalescingRefresh
@@ -529,6 +533,7 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
   if env.IsResponse() && p.handleClientRequestResponse(env) {
     return true, nil
   }
+  startConfiguration := p.statesStartConfiguration(env)
   switch env.Method {
   case methodInitialize:
     if env.IsRequest() {
@@ -560,7 +565,7 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
       p.resumePendingProjectDiagnosticRefresh()
     }
   case methodDidChangeConfiguration:
-    if env.IsNotification() {
+    if env.IsNotification() && !startConfiguration {
       // A rule can be enabled from editor settings, so the corpus may have gone
       // stale. Watched-file changes schedule the same refresh, but from inside
       // invalidateForWatchedFileChanges, which knows whether anything actually
