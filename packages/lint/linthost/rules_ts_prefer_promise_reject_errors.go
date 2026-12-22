@@ -88,15 +88,20 @@ func preferPromiseRejectErrorsIsRejectCall(ctx *Context, call *shimast.CallExpre
   if name == "" {
     return false
   }
-  return preferPromiseRejectErrorsIsExecutorReject(node, name)
+  return preferPromiseRejectErrorsIsExecutorReject(ctx, node, stripParens(call.Expression), name)
 }
 
 // preferPromiseRejectErrorsIsExecutorReject walks parent function-like
 // scopes from `node` and reports true when one of those scopes is the
-// executor parameter of `new Promise(...)` and the executor's second
-// parameter is named `name`. Mirrors the param walking used by
-// `promiseNoMultipleResolved`.
-func preferPromiseRejectErrorsIsExecutorReject(node *shimast.Node, name string) bool {
+// executor parameter of `new Promise(...)` and `callee` names the
+// executor's second parameter. A nearer declaration of the same name
+// shadows it.
+func preferPromiseRejectErrorsIsExecutorReject(ctx *Context, node, callee *shimast.Node, name string) bool {
+  symbol := ctx.Checker.GetSymbolAtLocation(callee)
+  if symbol == nil {
+    return false
+  }
+  declaration := shimast.SymbolValueDeclarationOf(symbol)
   for fn := nearestFunctionLike(node); fn != nil; fn = nearestFunctionLike(fn) {
     if !preferPromiseRejectErrorsIsPromiseExecutorFn(fn) {
       continue
@@ -105,7 +110,7 @@ func preferPromiseRejectErrorsIsExecutorReject(node *shimast.Node, name string) 
     if len(params) < 2 {
       continue
     }
-    if parameterIdentifierName(params[1]) == name {
+    if parameterIdentifierName(params[1]) == name && params[1] == declaration {
       return true
     }
   }

@@ -19,12 +19,8 @@ import (
 //     of the source expression and to compare it against the asserted
 //     type. The shim re-exports the unexported `GetNonNullableType` and
 //     `GetTypeFromTypeNode` methods directly.
-//   - Symmetric assignability is used instead of literal type identity
-//     because the Checker may widen literal types differently between
-//     the two sides (e.g. the source `string | undefined` becomes
-//     `string` after non-null stripping, and the asserted node `string`
-//     resolves to the same primitive — both directions of assignability
-//     hold and identity is unnecessary).
+//   - The two types have to be the same one, not only assignable to each
+//     other, because `any` is assignable both ways to everything.
 //   - The rule only fires when the source type was actually nullable;
 //     `42 as number` is left alone because removing nothing from
 //     `number` still yields `number` and the assertion is not
@@ -65,15 +61,9 @@ func (nonNullableTypeAssertionStyle) Check(ctx *Context, node *shimast.Node) {
   if assertedType == nil {
     return
   }
-  // Bidirectional assignability stands in for type identity: the
-  // stripped source type must coincide with the asserted type up to
-  // structural equivalence. Both sides have to hold so that
-  // `x as SomeSupertype` or `x as SomeSubtype` does not get rewritten
-  // to `x!` and silently lose information.
-  if !ctx.Checker.IsTypeAssignableTo(nonNullable, assertedType) {
-    return
-  }
-  if !ctx.Checker.IsTypeAssignableTo(assertedType, nonNullable) {
+  // `x as SomeSupertype`, `x as SomeSubtype` and `x as any` change more
+  // than the nullability, and `x!` would lose that.
+  if !typesAreSame(ctx.Checker, nonNullable, assertedType) {
     return
   }
   ctx.Report(node, "Use a `!` assertion to more succinctly remove `null` and `undefined` from the type.")

@@ -167,6 +167,47 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "unbound-method", source: greeter + "for (; g.greet;) {} while (g.greet) {} do {} while (g.greet); switch (g.greet) { default: } if (g.n || g.greet) {} if (g.n && g.greet) {}\ng.greet['name']; delete g.greet; g.greet`a`; (g.greet as any)(); (g.greet satisfies unknown)();\ng.greet != null; g.greet !== null; g.greet instanceof Function; 'a' in g.greet; g.greet ?? 1;"},
     {rule: "unbound-method", source: greeter + "const x = g.n && g.greet;\nclass H extends G { other = new G(); constructor() { super(); this.other.greet = super.greet; this.greet = g.greet; } }\nconst { 'greet': h } = g;\nconst y = g.n ?? g.greet;\nconst z = g.greet as unknown;", lines: []int{3, 4, 4, 5, 6, 7}, texts: []string{"g.greet", "super.greet", "g.greet", "'greet'", "g.greet", "g.greet"}},
 
+    // A type parameter is its constraint, and one part of an intersection is enough.
+    {rule: "restrict-plus-operands", source: "declare const id: string & { brand: 1 }, n: number & { unit: 1 };\n'#' + id; 1 + n; let s = ''; s += id; let k = 1; k += n; k -= 1;\nfunction f<T extends string, U, V extends bigint>(t: T, u: U, v: V) { t + 'a'; u + 'a'; v + 1n; }"},
+    {rule: "restrict-plus-operands", source: "declare const id: string & { brand: 1 };\n1 + id;\nfunction f<T extends string>(t: T) { return t + 1; }\nlet s = ''; s += 1;", lines: []int{2, 3, 4}, texts: []string{"1 + id", "t + 1", "s += 1"}},
+    {rule: "restrict-template-expressions", source: "declare const id: string & { brand: 1 }; declare function tag(...a: unknown[]): void;\n`${id}`; tag`${{}}`;\nfunction f<T extends string | number, U>(t: T, u: U) { return `${t}${u}`; }"},
+    {rule: "restrict-template-expressions", source: "declare const o: { a: 1 } & { b: 1 }; declare function tag(...a: unknown[]): void;\n`${o}`;\nfunction f<T extends object>(t: T) { return `${t}`; }\ntag`${`${o}`}`;", lines: []int{2, 3, 4}, texts: []string{"o", "t", "o"}},
+    {rule: "no-unsafe-unary-minus", source: "declare const n: number & { unit: 1 };\n-n;\nfunction f<T extends number, U extends bigint, V>(t: T, u: U, v: V) { -t; -u; -v; }"},
+    {rule: "no-unsafe-unary-minus", source: "function f<T extends string>(t: T) { return -t; }", lines: []int{1}},
+    {rule: "no-unnecessary-boolean-literal-compare", source: "function f<T extends boolean>(t: T) { return t === true; }", lines: []int{1}},
+    {rule: "no-unnecessary-boolean-literal-compare", source: "declare const b: boolean | undefined;\nb === true;"},
+    {rule: "prefer-includes", source: "declare const id: string & { brand: 1 };\nid.indexOf('a') !== -1;\nfunction f<T extends string[]>(t: T) { return t.indexOf('a') < 0; }", lines: []int{2, 3}},
+    {rule: "prefer-includes", source: "declare const a: { indexOf(x: 1): number }, b: string[] | undefined;\na.indexOf(1) !== -1; b?.indexOf('a') !== -1;\nfunction f<T extends { indexOf(x: 1): number }>(t: T) { return t.indexOf(1) < 0; }"},
+    {rule: "prefer-regexp-exec", source: "function f<T extends string>(t: T) { return t.match(/a/); }", lines: []int{1}},
+    {rule: "require-array-sort-compare", source: "declare const xs: number[] | undefined;\nxs?.sort();\nfunction f<T extends number[]>(t: T) { t.toSorted(); }", lines: []int{2, 3}},
+
+    // The advice has to fit: `find` gives no entry to write, a sticky regex
+    // starts at index 0, and `reduce<T>` checks what an assertion claims.
+    {rule: "prefer-find", source: "declare const xs: string[] | undefined;\nxs?.filter((x) => x)[0];\nfunction f<T extends string[]>(t: T) { return t.filter((x) => x).at(0); }", lines: []int{2, 3}},
+    {rule: "prefer-find", source: "declare const xs: string[], ys: { filter(f: unknown): string[] };\nxs.filter((x) => x)[0] = 'a'; delete xs.filter((x) => x)[0]; (xs.filter((x) => x)[0]) = 'a'; [xs.filter((x) => x)[0]] = ['a'];\nys.filter(1)[0];"},
+    {rule: "prefer-string-starts-ends-with", source: "declare const id: string & { brand: 1 };\nid.indexOf('a') === 0;\n/^a/y.test(id);\n/a$/.test(id);", lines: []int{2, 3, 4}},
+    {rule: "prefer-string-starts-ends-with", source: "declare const text: string;\n/a$/y.test(text); /a$/i.test(text);"},
+    {rule: "prefer-reduce-type-parameter", source: "declare const xs: string[] | undefined;\nxs?.reduce((s, x) => s, {} as Record<string, number>);", lines: []int{2}},
+    {rule: "prefer-reduce-type-parameter", source: "interface S { a: number }\ndeclare const xs: string[];\nxs.reduce((s, x) => s, {} as S); xs.reduce((s, x) => s, 'a' as const);"},
+    {rule: "promise-function-async", source: promise + "function a(x: boolean) {\n  return x ? p() : 1;\n}\nconst b = () => p();", lines: []int{2, 5}},
+    {rule: "promise-function-async", source: promise + "declare function q(): PromiseLike<number>;\nfunction a(): PromiseLike<number> { return q(); } function b() { return q(); }\nfunction c(x: boolean): Promise<number> | number { return x ? p() : 1; }"},
+    {rule: "non-nullable-type-assertion-style", source: "declare const a: 'x' | 'y' | null;\na as 'x' | 'y';", lines: []int{2}},
+    {rule: "non-nullable-type-assertion-style", source: "declare const a: string | undefined, b: any[] | undefined, c: { x?: 1 } | null;\na as any; b as string[]; c as {}; a as string | number;"},
+    {rule: "no-unsafe-enum-comparison", source: "enum F { A, B }\ndeclare const g: F | string;\ng === 1;\nfunction f<T extends F>(t: T) { return t === 1; }", lines: []int{3, 4}},
+    {rule: "no-unsafe-enum-comparison", source: "enum F { A, B } enum C { R = 'r' }\ndeclare const f: F | 0, g: F | string, c: C | 'r';\nf === 0; g === 'x'; c === 'r'; c === C.R;"},
+    {rule: "prefer-promise-reject-errors", source: "new Promise((_, reject) => {\n  (() => reject('a'))();\n});", lines: []int{2}},
+    {rule: "prefer-promise-reject-errors", source: "new Promise((_, reject) => { { const reject = (x: string) => x; reject('a'); } reject(new Error('a')); });"},
+    {rule: "related-getter-setter-pairs", source: "class C {\n  static get v(): string { return ''; }\n  set v(x: string) {}\n  static set v(x: number) {}\n}", lines: []int{2}},
+    {rule: "related-getter-setter-pairs", source: "class C { static get v(): string { return ''; } set v(x: number) {} }"},
+
+    // `??` replaces `||` only where the left side can be missing and the value counts.
+    {rule: "prefer-nullish-coalescing", source: "declare const a: string | undefined, u: unknown; let b: number | null = null as number | null;\nconst x = a || 'b';\nb ||= 1;\nconst y = a ? a : 'b';\nconst z = u || 1;\nfunction f<T extends string | null>(t: T) { return t || 'a'; }\nconst w = (a || 'b') && 1;", lines: []int{2, 3, 4, 5, 6, 7}, texts: []string{"||", "||=", "a ? a : 'b'", "||", "||", "||"}},
+    {rule: "prefer-nullish-coalescing", source: "declare const a: string | undefined, n: number, s: string;\nconst x = n > 1 || n < 0, y = s || 'a', z = s ? s : 'a'; let t = s; t ||= 'a';\nif (a || n || s) {} while (!(n && (a || s))) { break; } const w = (a || n) ? 1 : 2;"},
+
+    // Each operand of a tested chain is judged once.
+    {rule: "strict-boolean-expressions", source: "declare const n: number, f: boolean;\nif (n && f) {}\nif (f || (f && n)) {}\nconst x = f && n;\nconst y = n && f && n;\nwhile (!(n || f)) {}", lines: []int{2, 3, 5, 6}, texts: []string{"n", "n", "n", "n"}},
+    {rule: "strict-boolean-expressions", source: "function f<T extends boolean, U extends string>(t: T, u: U) {\n  if (t) {}\n  if (u) {}\n}", lines: []int{3}, texts: []string{"u"}},
+
     {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((err) => {});", lines: []int{2}},
     {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((err: unknown) => {});"},
     {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((...args: [any]) => {});\np().then(() => {}, (...args: any[]) => {});", lines: []int{2, 3}, texts: []string{"[any]", "any[]"}},

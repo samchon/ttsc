@@ -54,7 +54,7 @@ func (relatedGetterSetterPairs) Check(ctx *Context, node *shimast.Node) {
   if name == "" {
     return
   }
-  setter := findClassSetterFor(parent, name)
+  setter := findClassSetterFor(parent, name, hasModifier(node, shimast.KindStaticKeyword))
   if setter == nil {
     return
   }
@@ -79,13 +79,14 @@ func (relatedGetterSetterPairs) Check(ctx *Context, node *shimast.Node) {
 }
 
 // findClassSetterFor returns the `set` accessor declared on `class`
-// whose name matches `name`, or nil when no such setter exists.
-func findClassSetterFor(class *shimast.Node, name string) *shimast.Node {
+// whose name matches `name`, or nil when no such setter exists. A static
+// accessor and one of the instances are two fields.
+func findClassSetterFor(class *shimast.Node, name string, static bool) *shimast.Node {
   for _, member := range classMembers(class) {
     if member == nil || member.Kind != shimast.KindSetAccessor {
       continue
     }
-    if classMemberName(member) == name {
+    if classMemberName(member) == name && hasModifier(member, shimast.KindStaticKeyword) == static {
       return member
     }
   }

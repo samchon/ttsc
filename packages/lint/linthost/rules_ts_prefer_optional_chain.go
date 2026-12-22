@@ -32,27 +32,28 @@ func (preferOptionalChain) Check(ctx *Context, node *shimast.Node) {
   if expr.OperatorToken.Kind != shimast.KindAmpersandAmpersandToken {
     return
   }
-  // Skip when the binary expression is itself the left side of an
-  // outer `&&` — the outer node will be visited and report the full
-  // chain. Reporting at every inner conjunct would flood `a && a.b
-  // && a.b.c` with two diagnostics on the same chain.
-  if parent := node.Parent; parent != nil && parent.Kind == shimast.KindBinaryExpression {
-    pe := parent.AsBinaryExpression()
-    if pe != nil && pe.OperatorToken != nil &&
-      pe.OperatorToken.Kind == shimast.KindAmpersandAmpersandToken &&
-      pe.Left == node {
+  if !preferOptionalChainGuardsRight(ctx, expr) {
+    return
+  }
+  // An outer `&&` that continues the chain reports all of it. Reporting
+  // every inner conjunct as well would flood `a && a.b && a.b.c` with two
+  // diagnostics on the same chain. In `a && a.b && c` the outer one guards
+  // nothing, so the inner one reports.
+  if outer := skipParents(node); outer.Parent != nil && outer.Parent.Kind == shimast.KindBinaryExpression {
+    parent := outer.Parent.AsBinaryExpression()
+    if parent.OperatorToken.Kind == shimast.KindAmpersandAmpersandToken && parent.Left == outer &&
+      preferOptionalChainGuardsRight(ctx, parent) {
       return
     }
   }
-  guardText, ok := preferOptionalChainGuardText(ctx, expr.Left)
-  if !ok {
-    return
-  }
-  right := stripParens(expr.Right)
-  if !preferOptionalChainRightMatches(ctx, right, guardText) {
-    return
-  }
   ctx.Report(node, "Prefer an optional chain (`a?.b`) over `a && a.b` — shorter and short-circuits to `undefined` instead of the leftmost falsy value.")
+}
+
+// preferOptionalChainGuardsRight reports whether the left operand of an `&&`
+// guards the object that its right operand reads.
+func preferOptionalChainGuardsRight(ctx *Context, expr *shimast.BinaryExpression) bool {
+  guardText, ok := preferOptionalChainGuardText(ctx, expr.Left)
+  return ok && preferOptionalChainRightMatches(ctx, stripParens(expr.Right), guardText)
 }
 
 // preferOptionalChainRightmostConjunct returns the rightmost operand
@@ -160,8 +161,8 @@ func preferOptionalChainIsNullOrUndefined(node *shimast.Node) bool {
   return false
 }
 
-// preferOptionalChainRightMatches reports whether `right` is a
-// property access or call expression whose receiver textually starts
+// preferOptionalChainRightMatches reports whether `right` is a property
+// or element access or a call expression whose receiver textually starts
 // with `guardText` followed by `.` or `[`. Calls with arguments are
 // rejected — the `?.` rewrite would not preserve side-effect ordering
 // when the arguments themselves can have side effects.
@@ -174,11 +175,7 @@ func preferOptionalChainRightMatches(
     return false
   }
   switch right.Kind {
-  case shimast.KindPropertyAccessExpression:
-    access := right.AsPropertyAccessExpression()
-    if access == nil || access.Expression == nil {
-      return false
-    }
+  case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
     return preferOptionalChainHasPrefix(ctx, right, guardText)
   case shimast.KindCallExpression:
     call := right.AsCallExpression()

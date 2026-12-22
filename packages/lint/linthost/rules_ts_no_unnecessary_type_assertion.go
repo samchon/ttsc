@@ -98,17 +98,7 @@ func noUnnecessaryTypeAssertionCheckAssertion(ctx *Context, node, expr, typeNode
   if assertedType == nil {
     return
   }
-  // The assertion is redundant only when both sides describe the same set
-  // of values.
-  if !ctx.Checker.IsTypeAssignableTo(sourceType, assertedType) {
-    return
-  }
-  if !ctx.Checker.IsTypeAssignableTo(assertedType, sourceType) {
-    return
-  }
-  // Assignability both ways holds for different types as well: `any` and
-  // everything, `{}` and `{ a?: string }`. The printed type tells them apart.
-  if sourceType != assertedType && ctx.Checker.TypeToString(sourceType) != ctx.Checker.TypeToString(assertedType) {
+  if !typesAreSame(ctx.Checker, sourceType, assertedType) {
     return
   }
   if takesTypeFromContext(ctx, expr) || holdsLiteralType(assertedType) && !keepsLiteralType(node) {

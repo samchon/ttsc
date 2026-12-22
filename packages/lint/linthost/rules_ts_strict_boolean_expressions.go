@@ -80,10 +80,37 @@ func (strictBooleanExpressions) Check(ctx *Context, node *shimast.Node) {
     // Only `&&` / `||` test their left operand for truthiness.
     // `??` short-circuits on nullish, not on falsy, so a non-boolean
     // left operand is exactly the point of `??` and is not flagged.
+    //
+    // The test around a chain has already descended into its operands.
     switch bin.OperatorToken.Kind {
     case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken:
-      strictBooleanExpressionsReport(ctx, bin.Left)
+      if !strictBooleanExpressionsIsTested(node) {
+        strictBooleanExpressionsReport(ctx, bin.Left)
+      }
     }
+  }
+}
+
+// strictBooleanExpressionsIsTested reports whether another node this rule
+// visits tests the logical expression at node: a condition, `!`, or a further
+// `&&` / `||` that has it on the left or is itself tested.
+func strictBooleanExpressionsIsTested(node *shimast.Node) bool {
+  for {
+    if isInBooleanContext(node) {
+      return true
+    }
+    outer := skipParents(node)
+    if outer.Parent == nil || outer.Parent.Kind != shimast.KindBinaryExpression {
+      return false
+    }
+    bin := outer.Parent.AsBinaryExpression()
+    if bin.OperatorToken.Kind != shimast.KindAmpersandAmpersandToken && bin.OperatorToken.Kind != shimast.KindBarBarToken {
+      return false
+    }
+    if bin.Left == outer {
+      return true
+    }
+    node = outer.Parent
   }
 }
 
@@ -118,38 +145,12 @@ func strictBooleanExpressionsReport(ctx *Context, expr *shimast.Node) {
   if t == nil {
     return
   }
-  if strictBooleanExpressionsIsBoolean(t) {
+  // `any`, `unknown` and `never` do not count as boolean. They would
+  // suppress the rule wherever a value of unknown origin is tested.
+  if typeIsAlwaysOf(ctx.Checker, t, shimchecker.TypeFlagsBooleanLike) {
     return
   }
   ctx.Report(expr, "Unexpected non-boolean value in a boolean conditional position. Use an explicit comparison (`!== 0`, `.length > 0`, `!= null`) to name the intent.")
-}
-
-// strictBooleanExpressionsIsBoolean reports whether t is pure
-// boolean-like. `any` / `unknown` / `never` are intentionally NOT
-// considered boolean — they leak through generic helpers and would
-// suppress the rule everywhere a value of unknown origin lands in a
-// conditional. Union and intersection types must have every
-// constituent boolean for the whole type to count.
-func strictBooleanExpressionsIsBoolean(t *shimchecker.Type) bool {
-  if t == nil {
-    return false
-  }
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return false
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      if !strictBooleanExpressionsIsBoolean(part) {
-        return false
-      }
-    }
-    return true
-  }
-  return flags&shimchecker.TypeFlagsBooleanLike != 0
 }
 
 func init() {

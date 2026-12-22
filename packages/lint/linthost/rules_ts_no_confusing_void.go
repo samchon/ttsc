@@ -11,6 +11,10 @@
 //   - operand of an enclosing `void`: `void void x` — only the outer
 //     `void` is checked; the inner one is acceptable as the `void`
 //     operand of another `void`.
+//   - the initializer or incrementor of a `for`, and any operand of a
+//     comma but the last;
+//   - a branch of a ternary or the right operand of `&&`, `||` and `??`
+//     that itself stands in one of these places: `ready && void run();`
 //
 // This rule is AST-only — it does not consult the Checker for the
 // surrounding function's return type, so `return void X` from a
@@ -40,29 +44,45 @@ func (noConfusingVoidExpression) Check(ctx *Context, node *shimast.Node) {
   ctx.Report(node, "Placing `void` operator in a value position is confusing — use it only as a statement, an arrow concise body, or inside another `void`.")
 }
 
-// isValidVoidExpressionPosition reports whether the `void X`
-// expression at `node` sits in one of the three permitted positions.
-// Parenthesized expressions are transparent — `(void x)` keeps the
-// same effective context as `void x` for the surrounding code.
+// isValidVoidExpressionPosition reports whether the `void X` expression
+// at `node` sits where nothing reads its value. The right operand of a
+// logical operator, a branch of a ternary, the last operand of a comma and
+// a parenthesized expression pass the question on to the place they stand
+// in, because their value is the value of the whole.
 func isValidVoidExpressionPosition(node *shimast.Node) bool {
-  parent := node.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
+  for node.Parent != nil {
+    parent := node.Parent
+    switch parent.Kind {
+    case shimast.KindParenthesizedExpression:
+    case shimast.KindExpressionStatement, shimast.KindVoidExpression:
+      return true
+    case shimast.KindArrowFunction:
+      return parent.AsArrowFunction().Body == node
+    case shimast.KindForStatement:
+      loop := parent.AsForStatement()
+      return loop.Initializer == node || loop.Incrementor == node
+    case shimast.KindConditionalExpression:
+      if parent.AsConditionalExpression().Condition == node {
+        return false
+      }
+    case shimast.KindBinaryExpression:
+      binary := parent.AsBinaryExpression()
+      switch binary.OperatorToken.Kind {
+      case shimast.KindCommaToken:
+        if binary.Left == node {
+          return true
+        }
+      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+        if binary.Left == node {
+          return false
+        }
+      default:
+        return false
+      }
+    default:
+      return false
+    }
     node = parent
-    parent = parent.Parent
-  }
-  if parent == nil {
-    return false
-  }
-  switch parent.Kind {
-  case shimast.KindExpressionStatement:
-    return true
-  case shimast.KindVoidExpression:
-    // `void void x` — the inner `void` is the operand of another
-    // `void`, which discards the result anyway.
-    return true
-  case shimast.KindArrowFunction:
-    arrow := parent.AsArrowFunction()
-    return arrow != nil && arrow.Body == node
   }
   return false
 }

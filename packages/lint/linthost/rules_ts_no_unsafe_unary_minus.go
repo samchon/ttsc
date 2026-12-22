@@ -40,40 +40,12 @@ func (noUnsafeUnaryMinus) Check(ctx *Context, node *shimast.Node) {
   if t == nil {
     return
   }
-  if noUnsafeUnaryMinusIsNumeric(t) {
+  // The open types pass, which keeps the rule silent in generic helpers and at
+  // untyped boundaries.
+  if typeIsAlwaysOf(ctx.Checker, t, typeFlagsOpen|shimchecker.TypeFlagsNumberLike|shimchecker.TypeFlagsBigIntLike) {
     return
   }
   ctx.Report(node, "Unary `-` requires a number-like or bigint-like operand. Other shapes are silently coerced via `Number(x)` and almost always indicate a bug.")
-}
-
-// noUnsafeUnaryMinusIsNumeric reports whether t is provably number-like
-// or bigint-like. `any` / `unknown` / `never` are treated as numeric to
-// keep the rule silent on generic helpers and untyped boundaries —
-// matching the upstream `allowAny` posture. Unions and intersections
-// must have every constituent numeric for the whole type to count.
-func noUnsafeUnaryMinusIsNumeric(t *shimchecker.Type) bool {
-  if t == nil {
-    return true
-  }
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return true
-  }
-  if flags&(shimchecker.TypeFlagsNumberLike|shimchecker.TypeFlagsBigIntLike) != 0 {
-    return true
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      if !noUnsafeUnaryMinusIsNumeric(part) {
-        return false
-      }
-    }
-    return true
-  }
-  return false
 }
 
 func init() {

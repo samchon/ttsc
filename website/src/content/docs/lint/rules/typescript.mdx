@@ -120,7 +120,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/non-nullable-type-assertion-style`](#rule-typescript-non-nullable-type-assertion-style): Reject `x as Foo` assertions whose target type is the non-nullable version of `x`'s static type.
 - [`typescript/only-throw-error`](#rule-typescript-only-throw-error): Reject `throw X` where `X` is statically known not to derive from `Error`, string literals.
 - [`typescript/parameter-properties`](#rule-typescript-parameter-properties): Reject TypeScript parameter-property constructors (`constructor(public foo: T)`).
-- [`typescript/promise-function-async`](#rule-typescript-promise-function-async): Require functions whose return type is `Promise<T>` (or a Promise-like thenable).
+- [`typescript/promise-function-async`](#rule-typescript-promise-function-async): Require functions whose return type is `Promise<T>` to be `async`.
 - [`typescript/related-getter-setter-pairs`](#rule-typescript-related-getter-setter-pairs): Reject a `get` accessor whose declared return type does not match the parameter type of its companion `set` accessor.
 - [`typescript/restrict-plus-operands`](#rule-typescript-restrict-plus-operands): Reject `+` expressions whose operands are not both `number`, both `string`, or both `bigint`.
 - [`typescript/restrict-template-expressions`](#rule-typescript-restrict-template-expressions): Reject template-literal interpolations.
@@ -504,7 +504,9 @@ function f(x: number | null, y: number) {
 
 Reject `void X` expressions used in any position where the surrounding context expects a value, initializer, call argument, `return` operand, conditional, binary, or ternary subexpression.
 
-The only acceptable positions are an expression statement (`void x;`), an arrow function's concise body (`() => void x`), and the operand of an enclosing `void` operator (`void void x`).
+The acceptable positions discard the value: an expression statement (`void x;`), an arrow function's concise body (`() => void x`), the operand of an enclosing `void` operator (`void void x`), the initializer or incrementor of a `for`, and an operand of a comma before the last.
+
+A ternary branch and the right operand of `&&`, `||` or `??` are accepted when the whole expression stands in such a position (`ready && void run();`).
 
 Example:
 
@@ -1289,7 +1291,7 @@ The comparison silently accepts unrelated enums and raw literals that happen to 
 
 Type-aware via the Checker. The rule fires when one side carries an enum type and the other is the widened primitive without naming the same enum.
 
-Comparisons against members of the same enum, and against `any` / `unknown` / `never` (to keep generic helpers quiet), pass through.
+Comparisons against members of the same enum, and against `any` / `unknown` / `never` (to keep generic helpers quiet), pass through. So does a value that both sides declare, such as `0` for `value: Fruit | 0`.
 
 Example:
 
@@ -1544,7 +1546,7 @@ Type-aware via the Checker. Fires only when the receiver of `filter` is provably
 
 `find` short-circuits on the first match instead of materializing the whole filtered array, so it expresses the "get me the first match" intent more directly and is strictly faster on large inputs.
 
-Non-zero index accesses (`[1]`, `.at(1)`, ...) are intentionally skipped because `find` cannot express them.
+Non-zero index accesses (`[1]`, `.at(1)`, ...) and writes (`filter(f)[0] = x`) are intentionally skipped because `find` cannot express them. So is a project whose `lib` declares no `find`.
 
 Example:
 
@@ -1574,7 +1576,7 @@ interface F {
 
 Prefer `array.includes(x)` over `array.indexOf(x) !== -1` (and the matching `=== -1`, `>= 0`, `< 0`, `> -1` shapes).
 
-Type-aware via the Checker. Fires only when the receiver of `indexOf` is provably an array, tuple, or string.
+Type-aware via the Checker. Fires only when the receiver of `indexOf` is provably an array, tuple, or string, and only when the `lib` of the project declares `includes` for it.
 
 The `includes`-style call states the intent directly and avoids the sentinel-vs-position confusion that comes with comparing an `indexOf` return value against `-1`.
 
@@ -1633,7 +1635,9 @@ Prefer `??` over `||` (and `??=` over `||=`, and `??` over the ternary `x ? x : 
 
 `||` short-circuits on every falsy value (0, "", false, NaN), so "default this if missing" silently coerces legitimate zeros and empty strings.
 
-The AST-only baseline skips operands the surrounding context already coerces to boolean (`if (a || b)`, `!(a || b)`, ternary condition, etc.).
+Type-aware via the Checker. Fires only when the tested value may be `null` or `undefined`, so `a > 1 || b > 1` passes. A project without `strictNullChecks` gets no findings, because its types do not tell.
+
+A chain whose result only counts as true or false (`if (a || b)`, `!(a || b)`, ternary condition, etc.) is skipped.
 
 Example:
 
@@ -1651,7 +1655,7 @@ const a = maybe || other;
 
 Prefer an optional chain (`a?.b?.c`) over chained boolean guards such as `a && a.b && a.b.c` or `a != null && a.b`.
 
-The optional-chain form is shorter and short-circuits to `undefined` instead of the leftmost falsy value, which is almost always the intent when guarding a property access against a nullish base.
+The optional-chain form is shorter and short-circuits to `undefined` instead of the leftmost falsy value, which is almost always the intent when guarding a property or element access against a nullish base.
 
 AST-only: the rule matches by the textual identity of the guard against the receiver of the right-hand access, and skips chains that cross a call expression with arguments.
 
@@ -1720,7 +1724,7 @@ Type-aware via the Checker. The accumulator type bound through a call-site type 
 
 An `as` on the seed only widens the runtime value and lets the callback infer the accumulator's parameter type from the seed's widened literal shape instead.
 
-The rule fires only when the `.reduce` receiver is provably an array or tuple, the call has no existing type arguments, and the second argument is an `as` or angle-bracket type assertion.
+The rule fires only when the `.reduce` receiver is provably an array or tuple, the call has no existing type arguments, and the second argument is an `as` or angle-bracket type assertion. An assertion that the seed needs, such as `{} as Settings` with required properties, passes.
 
 Example:
 
@@ -1790,7 +1794,7 @@ Prefer `str.startsWith(prefix)` / `str.endsWith(suffix)` over the `indexOf` / `l
 
 `str.indexOf(p, str.length - p.length) !== -1`, `str.lastIndexOf(p) === str.length - p.length`, `/^prefix/.test(str)`, and `/suffix$/.test(str)`.
 
-Type-aware via the Checker. Fires only when the string-position subject is provably a `string`-like type.
+Type-aware via the Checker. Fires only when the string-position subject is provably a `string`-like type, and only when the `lib` of the project declares the methods.
 
 The dedicated methods state the intent directly and avoid the off-by-one arithmetic and regex-anchor pitfalls of the older shapes.
 
@@ -1808,13 +1812,13 @@ const a = text.indexOf(needle) === 0;
 
 ### `typescript/promise-function-async`
 
-Require functions whose return type is `Promise<T>` (or a Promise-like thenable) to be declared with the `async` keyword.
+Require functions whose return type is `Promise<T>` to be declared with the `async` keyword.
 
 Type-aware via the Checker. An `async` function wraps a synchronous `throw` into a rejected Promise so the caller's `await` / `.catch(...)` observes it.
 
 The non-async equivalent throws synchronously and bypasses every Promise-aware handler downstream. Marking the function `async` keeps the rejection channel consistent with the declared return type.
 
-Overload signatures, abstract methods, and declaration-merging hosts (functions with no body) are skipped, there is no body to wrap.
+Overload signatures, abstract methods, and declaration-merging hosts (functions with no body) are skipped, there is no body to wrap. So are functions that declare another return type, such as `PromiseLike<T>` or `Promise<T> | T`, which the compiler rejects on an `async` function.
 
 Example:
 
@@ -1898,7 +1902,7 @@ async function noAwait(): Promise<number> {
 
 ### `typescript/restrict-plus-operands`
 
-Reject `+` expressions whose operands are not both `number`, both `string`, or both `bigint`.
+Reject `+` and `+=` expressions whose operands are not both `number`, both `string`, or both `bigint`.
 
 Type-aware via the Checker. `1 + "a"`, `null + 5`, and `obj + 1` are silently coerced by the runtime, almost always a bug.
 
@@ -1919,7 +1923,7 @@ Reject template-literal interpolations whose expression carries a type that does
 
 Type-aware via the Checker. Each `${...}` span's type must be string-like, number-like, bigint-like, or boolean-like.
 
-`any`, `unknown`, and `never` pass through to avoid false positives on generic helpers, matching upstream `allowAny` / `allowNever` defaults. Union and intersection types must have every constituent stringify cleanly.
+`any`, `unknown`, and `never` pass through to avoid false positives on generic helpers, matching upstream `allowAny` / `allowNever` defaults. Every member of a union must stringify cleanly, and one part of an intersection is enough, so a branded string passes. The values of a tagged template are not converted and pass too.
 
 Example:
 

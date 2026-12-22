@@ -142,6 +142,12 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/no-unsafe-function-type", "class B extends Function {} let a: b.Function; f(Function);", nil},
     {"typescript/no-wrapper-object-types", "let a: String; interface B extends Number {} class C implements Object {}", []string{"String", "Number", "Object"}},
     {"typescript/no-wrapper-object-types", "class B extends String {} let a: b.Number; String(c);", nil},
+
+    // Only the longest chain is reported, and a further `&&` need not continue it.
+    {"typescript/prefer-optional-chain", "a && a.b && c; a && a.b && a.b.c; a && a[0]; a && a.b && a.b.c && d && e;", []string{"a && a.b", "a && a.b && a.b.c", "a && a[0]", "a && a.b && a.b.c"}},
+    {"typescript/prefer-optional-chain", "a && b.c; a && ab.c; a || a.b; a && a.b(1); a && b[0];", nil},
+    {"typescript/no-confusing-void-expression", "a = b && void c; f(void a, 1); void a && b; for (; void a;) {} b = (1, void c); void a ? 1 : 2;", []string{"void c", "void a", "void a", "void a", "void c", "void a"}},
+    {"typescript/no-confusing-void-expression", "a && void b; a ? void b : void c; for (void a; ; void b) {} void a, void b; f(() => a && void b); b = (void a, 1);", nil},
   } {
     engine, err := newRuleSnapshotEngine(row.rule, nil)
     if err != nil {

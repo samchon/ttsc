@@ -260,9 +260,12 @@ export interface ITtscLintTypeScriptRules {
    * context expects a value — initializer, call argument, `return` operand,
    * conditional, binary, or ternary subexpression.
    *
-   * The only acceptable positions are an expression statement (`void x;`), an
-   * arrow function's concise body (`() => void x`), and the operand of an
-   * enclosing `void` operator (`void void x`).
+   * The acceptable positions discard the value: an expression statement (`void
+   * x;`), an arrow function's concise body (`() => void x`), the operand of an
+   * enclosing `void` operator (`void void x`), the initializer or incrementor
+   * of a `for`, and an operand of a comma before the last. A ternary branch and
+   * the right operand of `&&`, `||` or `??` are accepted when the whole
+   * expression stands in such a position (`ready && void run();`).
    *
    * @reference https://typescript-eslint.io/rules/no-confusing-void-expression
    */
@@ -723,7 +726,8 @@ export interface ITtscLintTypeScriptRules {
    * Type-aware via the Checker. The rule fires when one side carries an enum
    * type and the other is the widened primitive without naming the same enum;
    * comparisons against members of the same enum, and against `any` / `unknown`
-   * / `never` (to keep generic helpers quiet), pass through.
+   * / `never` (to keep generic helpers quiet), pass through. So does a value
+   * that both sides declare, such as `0` for `value: Fruit | 0`.
    *
    * @reference https://typescript-eslint.io/rules/no-unsafe-enum-comparison
    */
@@ -876,8 +880,9 @@ export interface ITtscLintTypeScriptRules {
    * provably an array or tuple. `find` short-circuits on the first match
    * instead of materializing the whole filtered array, so it expresses the "get
    * me the first match" intent more directly. This rule does not measure
-   * runtime performance. Non-zero index accesses (`[1]`, `.at(1)`, ...) are
-   * intentionally skipped because `find` cannot express them.
+   * runtime performance. Non-zero index accesses (`[1]`, `.at(1)`, ...) and
+   * writes (`filter(f)[0] = x`) are intentionally skipped because `find` cannot
+   * express them. So is a project whose `lib` declares no `find`.
    *
    * @reference https://typescript-eslint.io/rules/prefer-find
    */
@@ -896,7 +901,8 @@ export interface ITtscLintTypeScriptRules {
    * `=== -1`, `>= 0`, `< 0`, `> -1` shapes).
    *
    * Type-aware via the Checker. Fires only when the receiver of `indexOf` is
-   * provably an array, tuple, or string. The `includes`-style call states the
+   * provably an array, tuple, or string, and only when the `lib` of the project
+   * declares `includes` for it. The `includes`-style call states the
    * intent directly and avoids the sentinel-vs-position confusion that comes
    * with comparing an `indexOf` return value against `-1`.
    *
@@ -925,9 +931,13 @@ export interface ITtscLintTypeScriptRules {
    * x : y`) when the intent is to default `null` / `undefined`.
    *
    * `||` short-circuits on every falsy value (0, "", false, NaN), so "default
-   * this if missing" silently coerces legitimate zeros and empty strings. The
-   * AST-only baseline skips operands the surrounding context already coerces to
-   * boolean (`if (a || b)`, `!(a || b)`, ternary condition, etc.).
+   * this if missing" silently coerces legitimate zeros and empty strings.
+   *
+   * Type-aware via the Checker. Fires only when the tested value may be `null`
+   * or `undefined`, so `a > 1 || b > 1` passes. A project without
+   * `strictNullChecks` gets no findings, because its types do not tell. A chain
+   * whose result only counts as true or false (`if (a || b)`, `!(a || b)`,
+   * ternary condition, etc.) is skipped.
    *
    * @reference https://typescript-eslint.io/rules/prefer-nullish-coalescing
    */
@@ -939,9 +949,9 @@ export interface ITtscLintTypeScriptRules {
    *
    * The optional-chain form is shorter and short-circuits to `undefined`
    * instead of the leftmost falsy value, which is almost always the intent when
-   * guarding a property access against a nullish base. AST-only: the rule
-   * matches by the textual identity of the guard against the receiver of the
-   * right-hand access, and skips chains that cross a call expression with
+   * guarding a property or element access against a nullish base. AST-only: the
+   * rule matches by the textual identity of the guard against the receiver of
+   * the right-hand access, and skips chains that cross a call expression with
    * arguments.
    *
    * @reference https://typescript-eslint.io/rules/prefer-optional-chain
@@ -993,7 +1003,8 @@ export interface ITtscLintTypeScriptRules {
    * the accumulator's parameter type from the seed's widened literal shape
    * instead. The rule fires only when the `.reduce` receiver is provably an
    * array or tuple, the call has no existing type arguments, and the second
-   * argument is an `as` or angle-bracket type assertion.
+   * argument is an `as` or angle-bracket type assertion. An assertion that the
+   * seed needs, such as `{} as Settings` with required properties, passes.
    *
    * @reference https://typescript-eslint.io/rules/prefer-reduce-type-parameter
    */
@@ -1040,7 +1051,8 @@ export interface ITtscLintTypeScriptRules {
    * str.length - p.length`, `/^prefix/.test(str)`, and `/suffix$/.test(str)`.
    *
    * Type-aware via the Checker. Fires only when the string-position subject is
-   * provably a `string`-like type. The dedicated methods state the intent
+   * provably a `string`-like type, and only when the `lib` of the project
+   * declares the methods. The dedicated methods state the intent
    * directly and avoid the off-by-one arithmetic and regex-anchor pitfalls of
    * the older shapes.
    *
@@ -1049,8 +1061,8 @@ export interface ITtscLintTypeScriptRules {
   "typescript/prefer-string-starts-ends-with"?: TtscLintRuleSetting;
 
   /**
-   * Require functions whose return type is `Promise<T>` (or a Promise-like
-   * thenable) to be declared with the `async` keyword.
+   * Require functions whose return type is `Promise<T>` to be declared with the
+   * `async` keyword.
    *
    * Type-aware via the Checker. An `async` function wraps a synchronous `throw`
    * into a rejected Promise so the caller's `await` / `.catch(...)` observes
@@ -1058,7 +1070,9 @@ export interface ITtscLintTypeScriptRules {
    * Promise-aware handler downstream. Marking the function `async` keeps the
    * rejection channel consistent with the declared return type. Overload
    * signatures, abstract methods, and declaration-merging hosts (functions with
-   * no body) are skipped — there is no body to wrap.
+   * no body) are skipped — there is no body to wrap. So are functions that
+   * declare another return type, such as `PromiseLike<T>` or `Promise<T> | T`,
+   * which the compiler rejects on an `async` function.
    *
    * @reference https://typescript-eslint.io/rules/promise-function-async
    */
@@ -1112,8 +1126,8 @@ export interface ITtscLintTypeScriptRules {
   "typescript/require-await"?: TtscLintRuleSetting;
 
   /**
-   * Reject `+` expressions whose operands are not both `number`, both `string`,
-   * or both `bigint`.
+   * Reject `+` and `+=` expressions whose operands are not both `number`, both
+   * `string`, or both `bigint`.
    *
    * Type-aware via the Checker. `1 + "a"`, `null + 5`, and `obj + 1` are
    * silently coerced by the runtime — almost always a bug. Mixed
@@ -1132,8 +1146,9 @@ export interface ITtscLintTypeScriptRules {
    * Type-aware via the Checker. Each `${...}` span's type must be string-like,
    * number-like, bigint-like, or boolean-like; `any`, `unknown`, and `never`
    * pass through to avoid false positives on generic helpers, matching upstream
-   * `allowAny` / `allowNever` defaults. Union and intersection types must have
-   * every constituent stringify cleanly.
+   * `allowAny` / `allowNever` defaults. Every member of a union must stringify
+   * cleanly, and one part of an intersection is enough, so a branded string
+   * passes. The values of a tagged template are not converted and pass too.
    *
    * @reference https://typescript-eslint.io/rules/restrict-template-expressions
    */

@@ -17,7 +17,6 @@ package linthost
 
 import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
 type preferFind struct{}
@@ -46,7 +45,8 @@ func (preferFind) Check(ctx *Context, node *shimast.Node) {
     if !preferFindIsZeroLiteral(access.ArgumentExpression) {
       return
     }
-    if !preferFindIsArrayFilterCall(ctx, access.Expression) {
+    // A write replaces an entry of the filtered array, which `find` has not.
+    if !preferFindIsArrayFilterCall(ctx, access.Expression) || isWrittenReference(skipParents(node)) {
       return
     }
     ctx.Report(node, preferFindMessage)
@@ -129,48 +129,9 @@ func preferFindIsArrayFilterCall(ctx *Context, node *shimast.Node) bool {
   if call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
     return false
   }
+  // `list?.filter(f)[0]` becomes `list?.find(f)`, so a missing list is fine.
   t := ctx.Checker.GetTypeAtLocation(receiver)
-  if t == nil {
-    return false
-  }
-  return preferFindIsArrayLike(ctx.Checker, t)
-}
-
-// preferFindIsArrayLike reports whether t is provably an array or
-// tuple. The constituent-recursion shape mirrors
-// `preferIncludesIsArrayOrString`: a union like `T[] | T[]` is still
-// accepted because every constituent is rewritable. `any` / `unknown` /
-// `never` are intentionally NOT treated as matching — they leak from
-// generic helpers and would explode the false-positive volume on
-// user-defined `filter` methods. Strings are NOT included here even
-// though they expose a `.filter`-shaped method via lib polyfills,
-// because the upstream rule only fires on the genuine `Array#filter`.
-func preferFindIsArrayLike(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  if checker == nil || t == nil {
-    return false
-  }
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return false
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      if !preferFindIsArrayLike(checker, part) {
-        return false
-      }
-    }
-    return true
-  }
-  if shimchecker.Checker_isArrayType(checker, t) {
-    return true
-  }
-  if shimchecker.IsTupleType(t) {
-    return true
-  }
-  return false
+  return noForInArrayIsArrayLike(ctx.Checker, t) && typeDeclares(ctx.Checker, t, "find")
 }
 
 func init() {

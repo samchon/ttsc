@@ -26,7 +26,6 @@ import (
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
 type preferStringStartsEndsWith struct{}
@@ -125,8 +124,7 @@ func preferStringStartsEndsWithBinary(
   if receiver == nil {
     return false
   }
-  t := ctx.Checker.GetTypeAtLocation(receiver)
-  if !preferStringStartsEndsWithIsString(t) {
+  if !preferStringStartsEndsWithHasMethods(ctx, receiver) {
     return false
   }
   args := call.Arguments
@@ -201,7 +199,7 @@ func preferStringStartsEndsWithRegexTest(
   if arg == nil {
     return false
   }
-  return preferStringStartsEndsWithIsString(ctx.Checker.GetTypeAtLocation(arg))
+  return preferStringStartsEndsWithHasMethods(ctx, arg)
 }
 
 // preferStringStartsEndsWithIsAnchoredStaticRegex reports whether
@@ -236,7 +234,8 @@ func preferStringStartsEndsWithIsAnchoredStaticRegex(raw string) bool {
   if pattern[0] == '^' {
     return preferStringStartsEndsWithIsStaticString(pattern[1:])
   }
-  if pattern[len(pattern)-1] == '$' {
+  // A sticky regex matches at index 0 only, so `/x$/y` asks for equality.
+  if pattern[len(pattern)-1] == '$' && !strings.Contains(flags, "y") {
     return preferStringStartsEndsWithIsStaticString(pattern[:len(pattern)-1])
   }
   return false
@@ -326,33 +325,12 @@ func preferStringStartsEndsWithIsMinusOne(text string) bool {
   return preferStringStartsEndsWithStripSpaces(text) == "-1"
 }
 
-// preferStringStartsEndsWithIsString reports whether t is provably
-// string-like. Mirrors `isStringLikeType` in no-base-to-string but
-// rejects `any` / `unknown` / `never` so generic helpers don't fire.
-// Union and intersection types must have every constituent string-like.
-func preferStringStartsEndsWithIsString(t *shimchecker.Type) bool {
-  if t == nil {
-    return false
-  }
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return false
-  }
-  if flags&shimchecker.TypeFlagsStringLike != 0 {
-    return true
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      if !preferStringStartsEndsWithIsString(part) {
-        return false
-      }
-    }
-    return true
-  }
-  return false
+// preferStringStartsEndsWithHasMethods reports whether node is provably a
+// string and the `lib` of the project declares the advised methods. They came
+// together, so one of them answers for both.
+func preferStringStartsEndsWithHasMethods(ctx *Context, node *shimast.Node) bool {
+  t := ctx.Checker.GetTypeAtLocation(node)
+  return typeIsString(ctx.Checker, t) && typeDeclares(ctx.Checker, t, "startsWith")
 }
 
 func init() {

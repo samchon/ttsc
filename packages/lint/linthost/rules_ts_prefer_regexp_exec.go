@@ -22,7 +22,6 @@ import (
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
 type preferRegexpExec struct{}
@@ -62,7 +61,7 @@ func (preferRegexpExec) Check(ctx *Context, node *shimast.Node) {
   if preferRegexpExecHasGlobalFlag(ctx.File, arg) {
     return
   }
-  if !preferRegexpExecIsString(ctx.Checker.GetTypeAtLocation(receiver)) {
+  if !typeIsString(ctx.Checker, ctx.Checker.GetTypeAtLocation(receiver)) {
     return
   }
   ctx.Report(node, preferRegexpExecMessage)
@@ -86,35 +85,6 @@ func preferRegexpExecHasGlobalFlag(file *shimast.SourceFile, node *shimast.Node)
   }
   flags := raw[closing+1:]
   return strings.Contains(flags, "g")
-}
-
-// preferRegexpExecIsString reports whether t is provably string-like.
-// Mirrors `preferStringStartsEndsWithIsString`: `any` / `unknown` /
-// `never` are rejected so generic helpers don't fire. Union and
-// intersection types must have every constituent string-like.
-func preferRegexpExecIsString(t *shimchecker.Type) bool {
-  if t == nil {
-    return false
-  }
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return false
-  }
-  if flags&shimchecker.TypeFlagsStringLike != 0 {
-    return true
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      if !preferRegexpExecIsString(part) {
-        return false
-      }
-    }
-    return true
-  }
-  return false
 }
 
 func init() {

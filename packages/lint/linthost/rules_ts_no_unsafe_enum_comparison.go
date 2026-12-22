@@ -17,10 +17,10 @@
 //
 //   - one side must carry an enum type (TypeFlagsEnumLike — covers
 //     both the enum union and its literal members);
-//   - the other side must be the widened primitive (string-/number-/
-//     bigint-like) WITHOUT carrying the same enum;
-//   - `any`, `unknown`, `never`, and identical enums on both sides
-//     pass through.
+//   - the other side must be the primitive that the enum holds, a string
+//     or a number, WITHOUT carrying the same enum;
+//   - `any`, `unknown`, `never`, identical enums on both sides, and a
+//     value that both sides declare pass through.
 package linthost
 
 import (
@@ -58,6 +58,10 @@ func (noUnsafeEnumComparison) Check(ctx *Context, node *shimast.Node) {
   if left == nil || right == nil {
     return
   }
+  left, right = typeBehindParameter(ctx.Checker, left), typeBehindParameter(ctx.Checker, right)
+  if noUnsafeEnumComparisonSharesValue(left, right) {
+    return
+  }
   if noUnsafeEnumComparisonMismatch(left, right) || noUnsafeEnumComparisonMismatch(right, left) {
     ctx.Report(node, "Unsafe comparison between an enum-typed value and a plain primitive of the same widened type. Compare against one of the enum's own members so a typo surfaces at compile time.")
   }
@@ -88,10 +92,47 @@ func noUnsafeEnumComparisonMismatch(enumSide, otherSide *shimchecker.Type) bool 
   // primitive that the enum widens to. A `Color === Status.Active`
   // comparison (two unrelated enums of the same widened number) also
   // trips this branch via the other call ordering.
-  if !noUnsafeEnumComparisonIsBareLiteralLike(otherSide) && !noUnsafeEnumComparisonHasEnum(otherSide) {
-    return false
+  if noUnsafeEnumComparisonHasEnum(otherSide) {
+    return true
   }
-  return true
+  return noUnsafeEnumComparisonIsBareLiteralLike(otherSide, noUnsafeEnumComparisonValueKinds(enumSide))
+}
+
+// noUnsafeEnumComparisonSharesValue reports whether both sides declare one
+// member type that is neither null nor undefined. `value: Fruit | 0` says that
+// `value === 0` is meant.
+func noUnsafeEnumComparisonSharesValue(a, b *shimchecker.Type) bool {
+  for _, left := range promiseUnionParts(a) {
+    if left.Flags()&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined) != 0 {
+      continue
+    }
+    for _, right := range promiseUnionParts(b) {
+      if left == right {
+        return true
+      }
+    }
+  }
+  return false
+}
+
+// noUnsafeEnumComparisonValueKinds returns the flags of the primitives that
+// the enum members of t hold. A numeric enum never equals a string.
+func noUnsafeEnumComparisonValueKinds(t *shimchecker.Type) shimchecker.TypeFlags {
+  flags := t.Flags()
+  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
+    var kinds shimchecker.TypeFlags
+    for _, part := range t.Types() {
+      kinds |= noUnsafeEnumComparisonValueKinds(part)
+    }
+    return kinds
+  }
+  switch {
+  case flags&shimchecker.TypeFlagsEnumLike == 0:
+    return 0
+  case flags&shimchecker.TypeFlagsStringLike != 0:
+    return shimchecker.TypeFlagsStringLike
+  }
+  return shimchecker.TypeFlagsNumberLike
 }
 
 // noUnsafeEnumComparisonHasEnum reports whether t (or any constituent of
@@ -193,12 +234,12 @@ func noUnsafeEnumComparisonEnumDeclaration(t *shimchecker.Type) *shimast.Node {
 }
 
 // noUnsafeEnumComparisonIsBareLiteralLike reports whether t is a plain
-// primitive or primitive literal — the widened side of an enum
-// comparison. Unions are considered bare when every constituent is.
+// primitive or primitive literal of the given kinds — the widened side of
+// an enum comparison. Unions are considered bare when every constituent is.
 // Pure `null` / `undefined` operands are exempt because they don't
 // share an enum's primitive widening — `color === null` is a real
 // nullability check, not a same-primitive mistake.
-func noUnsafeEnumComparisonIsBareLiteralLike(t *shimchecker.Type) bool {
+func noUnsafeEnumComparisonIsBareLiteralLike(t *shimchecker.Type, kinds shimchecker.TypeFlags) bool {
   if t == nil {
     return false
   }
@@ -206,10 +247,7 @@ func noUnsafeEnumComparisonIsBareLiteralLike(t *shimchecker.Type) bool {
   if flags&shimchecker.TypeFlagsEnumLike != 0 {
     return false
   }
-  const primitiveMask = shimchecker.TypeFlagsStringLike |
-    shimchecker.TypeFlagsNumberLike |
-    shimchecker.TypeFlagsBigIntLike
-  if flags&primitiveMask != 0 {
+  if flags&kinds != 0 {
     return true
   }
   if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
@@ -221,7 +259,7 @@ func noUnsafeEnumComparisonIsBareLiteralLike(t *shimchecker.Type) bool {
       if noUnsafeEnumComparisonHasEnum(part) {
         return false
       }
-      if noUnsafeEnumComparisonIsBareLiteralLike(part) {
+      if noUnsafeEnumComparisonIsBareLiteralLike(part, kinds) {
         anyMatch = true
       }
     }

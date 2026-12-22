@@ -74,7 +74,7 @@ func (noUnnecessaryBooleanLiteralCompare) Check(ctx *Context, node *shimast.Node
   // operand uses the literal compare to strip nullability — leaving
   // that intact is the explicit carve-out the rule documentation calls
   // out, so we refuse to flag it.
-  if !noUnnecessaryBooleanLiteralCompareIsPureBoolean(t) {
+  if !typeIsAlwaysOf(ctx.Checker, t, shimchecker.TypeFlagsBooleanLike) {
     return
   }
   ctx.Report(node, "This comparison against a boolean literal is unnecessary; use the value (or its negation) directly.")
@@ -87,41 +87,6 @@ func noUnnecessaryBooleanLiteralCompareIsBoolLiteral(node *shimast.Node) bool {
     return false
   }
   return node.Kind == shimast.KindTrueKeyword || node.Kind == shimast.KindFalseKeyword
-}
-
-// noUnnecessaryBooleanLiteralCompareIsPureBoolean reports whether t is a
-// pure boolean type — `boolean`, `true`, `false`, or a union strictly of
-// these. `boolean | null`, `boolean | undefined`, and `any` / `unknown`
-// are explicitly excluded so the literal compare stays in place when it
-// is also stripping nullability or escaping an opaque value.
-func noUnnecessaryBooleanLiteralCompareIsPureBoolean(t *shimchecker.Type) bool {
-  if t == nil {
-    return false
-  }
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return false
-  }
-  if flags&shimchecker.TypeFlagsUnion != 0 {
-    parts := t.Types()
-    if len(parts) == 0 {
-      return false
-    }
-    for _, part := range parts {
-      if part == nil {
-        return false
-      }
-      pf := part.Flags()
-      if pf&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined) != 0 {
-        return false
-      }
-      if pf&shimchecker.TypeFlagsBooleanLike == 0 {
-        return false
-      }
-    }
-    return true
-  }
-  return flags&shimchecker.TypeFlagsBooleanLike != 0
 }
 
 func init() {
