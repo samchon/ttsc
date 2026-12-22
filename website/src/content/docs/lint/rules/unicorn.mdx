@@ -1277,6 +1277,8 @@ Example:
 const xs = [1, 2, 3];
 // reports: unicorn/no-useless-length-check (error)
 const hasPositive = xs.length > 0 && xs.some((x) => x > 0);
+// reports: unicorn/no-useless-length-check (error)
+const allPositive = xs.length === 0 || xs.every((x) => x > 0);
 ```
 
 <a id="rule-unicorn-no-useless-promise-resolve-reject"></a>

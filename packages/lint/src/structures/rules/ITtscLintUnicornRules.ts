@@ -610,8 +610,9 @@ export interface ITtscLintUnicornRules {
    * Reject `arr.length` checks that the iteration method itself already
    * handles.
    *
-   * Reports guards before some, and before forEach only when the result is
-   * discarded or consumed for truthiness, preserving false versus undefined.
+   * Reports `a.length > 0 && a.some(f)` and `a.length === 0 || a.every(f)`, in
+   * either order. A check before `a.forEach(f)` is reported only where nothing
+   * reads more than its truth, because the call returns undefined.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-length-check.md
    */
