@@ -25,10 +25,12 @@ import {
  * 3. End the input: the native session is asked to end and joined.
  * 4. Repeat with a session that ends by a signal, one that refuses the project and
  *    an installation without a producer.
+ * 5. Ping and list the tool while a question waits for a plugin's cold build, then
+ *    finish the build, or end the input before it finished.
  *
  * @evidence contracts/testing.md#behavioral-verification The default launcher command serves the real MCP SDK transport and tool over supplied streams; the JSON-RPC answers, started programs, status and diagnostics are read.
  * @evidence contracts/testing.md#independent-expectations The requests follow the MCP specification, and the declaration asked for is written in the shared contract's project and present in the server's recorded answer.
- * @evidence contracts/testing.md#distinguishing-cases Requests that need no graph contrast with ones that do; a clean end leaves no status, a failed one leaves 1, and a refused or uninstalled producer fails the call and not the server.
+ * @evidence contracts/testing.md#distinguishing-cases Requests that need no graph contrast with ones that do; a clean end leaves no status, a failed one leaves 1, and a refused or uninstalled producer fails the call and not the server. A build that finishes answers its question, and one the end of the input stops starts no session.
  * @evidence contracts/testing.md#execution-ownership Streams and programs are supplied, so nothing is started; each server's input is ended and its session joined.
  */
 export async function test_ttscgraph_server_answers_over_supplied_streams(): Promise<void> {
@@ -45,9 +47,11 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
     env: NodeJS.ProcessEnv = {
       TTSC_GRAPH_BINARY: path.resolve("/producer/ttscgraph"),
     },
+    building?: (signal: AbortSignal | undefined) => Promise<void>,
   ) => {
     const supplied = suppliedGraphHost({
       temporary,
+      building,
       arch: "unknown",
       env,
       spawn: () => {
@@ -64,14 +68,21 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
     let printed = "";
     output.on("data", (chunk: Buffer) => (printed += chunk.toString("utf8")));
     let id = 0;
+    const answered = () =>
+      printed
+        .split("\n")
+        .slice(0, -1)
+        .map((line) => JSON.parse(line));
     const request = async (method: string, params: object) => {
+      const own = ++id;
       input.write(
-        `${JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params })}\n`,
+        `${JSON.stringify({ jsonrpc: "2.0", id: own, method, params })}\n`,
       );
-      while (printed.split("\n").length <= id) await settle(1);
-      const answer = JSON.parse(printed.split("\n")[id - 1]!);
-      assert.equal(answer.id, id);
-      return answer.result;
+      for (;;) {
+        const answer = answered().find((line) => line.id === own);
+        if (answer !== undefined) return answer.result;
+        await settle(1);
+      }
     };
     const call = (type: string, detail: object) =>
       request("tools/call", {
@@ -160,6 +171,53 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
       failing.input.end();
       await settle();
       assert.deepEqual(failing.supplied.statuses, []);
+    }
+
+    // 5. A question that waits for a plugin's build holds nothing else up, and
+    // the end of the input ends the build instead of the wait.
+    for (const outcome of ["built", "ended"] as const) {
+      const builds: { signal: AbortSignal; finish: () => void }[] = [];
+      const cold = serve(
+        [initial],
+        undefined,
+        undefined,
+        (signal) =>
+          new Promise<void>((resolve, reject) => {
+            assert.ok(signal);
+            builds.push({ signal, finish: resolve });
+            signal.addEventListener("abort", () => reject(signal.reason), {
+              once: true,
+            });
+          }),
+      );
+      const asked: { isError?: boolean }[] = [];
+      void cold.call("details", model).then((answer) => asked.push(answer));
+      while (builds.length === 0) await settle(1);
+      assert.deepEqual(await cold.request("ping", {}), {});
+      assert.equal((await cold.request("tools/list", {})).tools.length, 1);
+      assert.deepEqual([asked, cold.supplied.started], [[], []]);
+      if (outcome === "built") {
+        builds[0]!.finish();
+        while (asked.length === 0) await settle(1);
+        assert.match(JSON.stringify(asked), /src\/model\.ts#Model:class/u);
+      }
+      cold.input.end();
+      await settle();
+      assert.equal(builds[0]!.signal.aborted, true, outcome);
+      assert.deepEqual(
+        asked.map((answer) => answer.isError === true),
+        [outcome === "ended"],
+      );
+      assert.deepEqual(
+        [
+          builds.length,
+          cold.supplied.started.length,
+          cold.supplied.released.resolvers,
+          cold.supplied.statuses,
+        ],
+        [1, outcome === "built" ? 1 : 0, 1, []],
+        outcome,
+      );
     }
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });

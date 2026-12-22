@@ -6,30 +6,42 @@ import (
   "path/filepath"
   "reflect"
   "sort"
+  "strings"
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
 
-// TestServeShardsMatchFullDumpOracle proves the initial transaction and one
-// accepted edit reconstruct exactly the facts the complete builder produces.
-// This keeps shard ownership and base-node reuse as an optimization boundary,
-// never a second semantic contract.
+// TestServeShardsMatchFullDumpOracle proves every generation of a resident
+// session holds exactly the facts the complete builder produces. This keeps
+// shard ownership and base-node reuse as an optimization boundary, never a
+// second semantic contract.
 //
-// 1. Load Base, Impl and a consumer, then publish an initial shard generation.
-// 2. Change a private implementation body and publish incrementally.
-// 3. Require canonical node, edge and diagnostic rows to equal a fresh full projection over the same compiler state; the two projection algorithms share the compiler.
+//  1. Load Base, Impl, a consumer and the user of a linked package, then publish
+//     an initial shard generation.
+//  2. Change a private implementation body and publish incrementally. Compare both
+//     with a full projection of the same session.
+//  3. Add a file, remove and restore the linked package's folder, delete the file
+//     and change a compiler option. Compare each with a session opened afterwards.
 //
-// @evidence contracts/testing.md#behavioral-verification Require canonical node, edge and diagnostic rows to equal a fresh full projection over the same compiler state; the two projection algorithms share the compiler.
-// @evidence contracts/testing.md#independent-expectations The oracle is differential: after the initial publication and after a private-body edit (mode incremental), the committed shards' node, edge and diagnostic rows, canonicalized by sorted JSON, must equal a fresh complete projection of the same session. The fixture's Base/Impl/consumer sources are literal. The full-projection comparison runs another lane over the same compiler and extraction helpers, so it cannot independently detect a shared checker or extraction defect.
-// @evidence contracts/testing.md#distinguishing-cases Load Base, Impl and a consumer, then publish an initial shard generation. Change a private implementation body and publish incrementally. Require canonical node, edge and diagnostic rows to equal a fresh full projection over the same compiler state; the two projection algorithms share the compiler.
+// @evidence contracts/testing.md#behavioral-verification The committed shards' node, edge and diagnostic rows must equal a full projection of the same session, and after each structural change the full projection of a session that never saw the earlier states.
+// @evidence contracts/testing.md#independent-expectations The oracle is differential. The projection of the same session shares its compiler; the later session shares only the disk, so it exposes a stale Program too. Neither can detect a defect of the shared checker or extraction. The linked declaration's node count is a literal: one, and none while its folder is gone.
+// @evidence contracts/testing.md#distinguishing-cases An initial generation, a body edit, an added and a deleted root, a package folder that goes and returns behind an unmoved link, and a reloaded configuration are separate stages of one session.
 // @evidence contracts/testing.md#execution-ownership TestServeShardsMatchFullDumpOracle is a Go source-unit entry. snapshotGraphShardState calls the actual prepareShardSnapshot transaction and completes each prepared projection, including fallback, with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   root := t.TempDir()
-  writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
+  config := `{
   "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "target": "ES2022", "module": "commonjs", "strict": true },
   "include": ["src"]
-}`)
+}`
+  writeGraphFile(t, filepath.Join(root, "tsconfig.json"), config)
+  writeGraphFile(t, filepath.Join(root, "packages", "dep", "package.json"), `{ "name": "dep", "version": "1.0.0", "main": "index.ts" }`)
+  writeGraphFile(t, filepath.Join(root, "packages", "dep", "index.ts"), "export function dependencyValue(): number { return 1; }\n")
+  if err := os.Mkdir(filepath.Join(root, "node_modules"), 0o755); err != nil {
+    t.Fatal(err)
+  }
+  createAuxiliaryDirectoryLink(t, filepath.Join(root, "packages", "dep"), filepath.Join(root, "node_modules", "dep"))
+  writeGraphFile(t, filepath.Join(root, "src", "linked.ts"), "import { dependencyValue } from 'dep';\nexport function useLinked(): number { return dependencyValue(); }\n")
   writeGraphFile(t, filepath.Join(root, "src", "base.ts"), "export interface Base { run(): void; }\n")
   writeGraphFile(t, filepath.Join(root, "src", "impl.ts"), "import { Base } from './base';\nexport class Impl implements Base { run(): void {} }\n")
   writeGraphFile(t, filepath.Join(root, "src", "consumer.ts"), "import { Impl } from './impl';\nexport function consume(): void { new Impl().run(); }\n")
@@ -56,6 +68,56 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
     t.Fatalf("edited shard snapshot = snapshot:%v mode:%q changed:%v", snapshot != nil, mode, changed)
   }
   assertServeShardFactsMatchFullDump(t, session)
+
+  // A session opened on the same disk owes nothing to the resident one.
+  dependency := filepath.Join(root, "packages", "dep")
+  parked := filepath.Join(root, "parked")
+  added := filepath.Join(root, "src", "added.ts")
+  for _, stage := range []struct {
+    name string
+    move func() error
+  }{
+    {"a new file", func() error {
+      return os.WriteFile(added, []byte("import { consume } from './consumer';\nexport const added = consume;\n"), 0o644)
+    }},
+    {"a removed linked package", func() error { return os.Rename(dependency, parked) }},
+    {"a restored linked package", func() error { return os.Rename(parked, dependency) }},
+    {"a deleted file", func() error { return os.Remove(added) }},
+    {"another compiler option", func() error {
+      return os.WriteFile(filepath.Join(root, "tsconfig.json"), []byte(strings.Replace(config, `"strict": true`, `"strict": false`, 1)), 0o644)
+    }},
+  } {
+    if err := stage.move(); err != nil {
+      t.Fatal(err)
+    }
+    if snapshot, _, changed, err := snapshotGraphShardState(session); err != nil || snapshot == nil || !changed {
+      t.Fatalf("%s: snapshot:%v changed:%v error:%v", stage.name, snapshot != nil, changed, err)
+    }
+    fresh, err := newGraphSession(root, "tsconfig.json")
+    if err != nil {
+      t.Fatal(err)
+    }
+    complete, err := projectGraphDump(fresh)
+    _ = fresh.Close()
+    if err != nil {
+      t.Fatal(err)
+    }
+    t.Log(stage.name)
+    assertServeShardFactsMatchDump(t, session, complete)
+    linked := 0
+    for _, node := range complete.Nodes {
+      if node.Name == "dependencyValue" {
+        linked++
+      }
+    }
+    want := 1
+    if stage.name == "a removed linked package" {
+      want = 0
+    }
+    if linked != want {
+      t.Fatalf("%s: the linked declaration has %d nodes, want %d", stage.name, linked, want)
+    }
+  }
 }
 
 func assertServeShardFactsMatchFullDump(t *testing.T, session *graphSession) {
@@ -64,6 +126,11 @@ func assertServeShardFactsMatchFullDump(t *testing.T, session *graphSession) {
   if err != nil {
     t.Fatal(err)
   }
+  assertServeShardFactsMatchDump(t, session, complete)
+}
+
+func assertServeShardFactsMatchDump(t *testing.T, session *graphSession, complete graph.Dump) {
+  t.Helper()
   var nodes []graph.DumpNode
   var edges []graph.DumpEdge
   var diagnostics []graph.Diagnostic

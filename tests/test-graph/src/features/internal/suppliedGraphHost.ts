@@ -109,6 +109,8 @@ export function suppliedGraphHost(supplied: {
   spawn?: (program: ISuppliedProgram) => SuppliedChild;
   run?: (program: ISuppliedProgram) => ISuppliedAnswer;
   plugins?: () => readonly ITtscCapabilityPlugin[];
+  /** Work a resident discovery waits for, such as a plugin's cold build. */
+  building?: (signal: AbortSignal | undefined) => Promise<void>;
 }) {
   const started: ISuppliedProgram[] = [];
   const ran: ISuppliedProgram[] = [];
@@ -164,14 +166,17 @@ export function suppliedGraphHost(supplied: {
     }),
     // Discovery is asked again by every request, so the supplied set can move.
     resolver: () => ({
-      resolve: async () => ({
-        status: "resolved",
-        plugins: plugins(),
-        isCurrent: async () => false,
-        release: async () => {
-          released.proofs++;
-        },
-      }),
+      resolve: async (_options, request) => {
+        await supplied.building?.(request?.signal);
+        return {
+          status: "resolved",
+          plugins: plugins(),
+          isCurrent: async () => false,
+          release: async () => {
+            released.proofs++;
+          },
+        };
+      },
       runCommand: async (command, args, options) => {
         const answer = host.spawnSync(command, args, options ?? {});
         return {

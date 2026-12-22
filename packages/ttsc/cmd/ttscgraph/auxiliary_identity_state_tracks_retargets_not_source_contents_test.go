@@ -24,7 +24,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual captureDiskStates and diskStatesChanged observe a lexical directory alias before and after a source-byte edit and a physical retarget; compactAuxiliaryInputs checks duplicate ownership.
 // @evidence contracts/testing.md#independent-expectations Literal equal target bytes define the retarget control, while the first target's changed bytes must not invalidate identity-only state. Explicit duplicate inputs require the content-sensitive entry to win.
 // @evidence contracts/testing.md#distinguishing-cases Source-content edit versus same-byte physical retarget distinguishes content from identity ownership; a duplicate identity-only/content-sensitive path verifies compaction priority.
-// @evidence contracts/testing.md#execution-ownership This Go unit invokes actual disk-state and compaction owners with a native directory alias: POSIX symlink creation, or the windowsjunction helper's actual cmd.exe child for a Windows junction. It does not launch a compiler product host. Only a permission-denied POSIX symlink creation is skipped; other creation errors fail. TempDir owns all fixtures and aliases.
+// @evidence contracts/testing.md#execution-ownership This Go unit invokes actual disk-state and compaction owners with a native directory alias: POSIX symlink creation, or the windowsjunction helper's system call for a Windows junction. Nothing is started. Only a permission-denied POSIX symlink creation is skipped; other creation errors fail. TempDir owns all fixtures and aliases.
 func TestAuxiliaryIdentityStateTracksRetargetsNotSourceContents(t *testing.T) {
   root := t.TempDir()
   first := filepath.Join(root, "first")
