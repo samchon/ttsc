@@ -104,7 +104,7 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
     Object.assign(shared, {
       ran,
       state,
-      start: (command: string) => refusals.push(command),
+      start: (command: string) => refusals.push(`start ${command}`),
       advance: (milliseconds: number) => void (clock += milliseconds),
     });
     let commands: Buffer = Buffer.from(
@@ -203,13 +203,10 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
     ["Missing callable export test_misnamed in"],
     ["Missing callable export test_noncallable in"],
     ["Test import failed", "AUTHORED_IMPORT", "AUTHORED_ROOT"],
-    ["Test import failed", "The case started a process: go version"],
+    ["Test import failed", "The case tried to start go version"],
     [`test_healthy took ${(1_500).toLocaleString()} ms to import`],
     ["Test failed: test_throws", "AUTHORED_FAILURE", "AUTHORED_CAUSE"],
-    [
-      "Test failed: test_swallows",
-      "The case started a process: go env, git",
-    ],
+    ["Test failed: test_swallows", "The case tried to start go env, start git"],
     ["Test left process.exitCode 3"],
   ];
   assert.equal(all.printed.length, expected.length, all.printed.join("\n"));

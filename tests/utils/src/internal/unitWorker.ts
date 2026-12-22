@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 
 import { E2eProcessTrace } from "../E2eProcessTrace";
-import type { guardUnitProcesses } from "./guardUnitProcesses";
+import type { createUnitRefusals } from "./createUnitRefusals";
 import { serveUnitCases } from "./serveUnitCases";
 
 // Cases may replace functions of the builtin modules. The protocol keeps its own.
@@ -18,7 +18,7 @@ const require = createRequire(import.meta.url);
 const traceRuntime = require(E2eProcessTrace.runtimePath);
 // The pool preloaded this very module.
 const { enterCase } = require("./installUnitProcessGuard.cjs") as {
-  enterCase: ReturnType<typeof guardUnitProcesses>;
+  enterCase: ReturnType<typeof createUnitRefusals>["enter"];
 };
 await serveUnitCases({
   read: (buffer) => readSync(CHANNEL, buffer, 0, buffer.length, null),

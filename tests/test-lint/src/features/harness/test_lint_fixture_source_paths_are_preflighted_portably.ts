@@ -273,11 +273,17 @@ export function test_lint_fixture_source_paths_are_preflighted_portably(): void 
       /projectRoot.*disposable directory strictly under/,
     );
 
+    // Narrow the temporary folder, so a folder beside it is an external one.
     const externalRoot = fs.mkdtempSync(
-      path.join(os.homedir(), ".ttsc-lint-source-preflight-external-"),
+      path.join(os.tmpdir(), "ttsc-lint-source-preflight-external-"),
     );
+    const temporary = path.join(invalidRoot, "temporary");
+    fs.mkdirSync(temporary);
+    const variables = ["TEMP", "TMP", "TMPDIR"];
+    const previous = variables.map((name) => process.env[name]);
+    for (const name of variables) process.env[name] = temporary;
     const externalSentinel = path.join(externalRoot, "sentinel.txt");
-    const escapedRoot = path.join(invalidRoot, "escaped-root");
+    const escapedRoot = path.join(temporary, "escaped-root");
     let nestedRoot: string | undefined;
     let nestedSourceRoot: string | undefined;
     try {
@@ -320,6 +326,9 @@ export function test_lint_fixture_source_paths_are_preflighted_portably(): void 
       assert.deepEqual(fs.readdirSync(externalRoot), ["sentinel.txt"]);
       assert.equal(fs.readFileSync(externalSentinel, "utf8"), "untouched");
     } finally {
+      for (const [index, name] of variables.entries())
+        if (previous[index] === undefined) delete process.env[name];
+        else process.env[name] = previous[index];
       if (fs.existsSync(escapedRoot)) fs.unlinkSync(escapedRoot);
       if (nestedSourceRoot !== undefined && fs.existsSync(nestedSourceRoot))
         fs.unlinkSync(nestedSourceRoot);

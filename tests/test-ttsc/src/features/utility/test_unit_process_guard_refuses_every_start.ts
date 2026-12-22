@@ -7,6 +7,7 @@ import { Worker } from "node:worker_threads";
 
 import { createCaseSensitivityObservations } from "../../../../../packages/ttsc/src/internal/pathIdentity/createCaseSensitivityObservations";
 import { answerDirectoryCaseQuery } from "../../../../utils/src/internal/answerDirectoryCaseQuery";
+import { createUnitRefusals } from "../../../../utils/src/internal/createUnitRefusals";
 import { guardUnitProcesses } from "../../../../utils/src/internal/guardUnitProcesses";
 
 /**
@@ -44,15 +45,17 @@ export async function test_unit_process_guard_refuses_every_start(): Promise<voi
     execSync: start,
     spawnSync: start,
   };
-  const enter = guardUnitProcesses(
+  const { enter, refuse } = createUnitRefusals();
+  guardUnitProcesses(
     target as unknown as typeof childProcess,
     answerDirectoryCaseQuery,
+    refuse,
   );
 
   const first = enter("test_first");
   const refuses = (run: () => unknown, command: string): void =>
     assert.throws(run, {
-      message: `A unit case must not start a process: test_first ran ${command}`,
+      message: `A unit case must not start ${command}: test_first`,
     });
   refuses(() => target.spawnSync("go", ["env", "-json"]), "go env -json");
   refuses(() => target.execFileSync("git", { cwd: "." }), "git");
@@ -72,13 +75,13 @@ export async function test_unit_process_guard_refuses_every_start(): Promise<voi
     "tsc -p .",
     `${process.execPath} -e `,
     "ttsc",
-  ];
+  ].map((command) => `start ${command}`);
   assert.deepEqual(first(), commands);
 
   const second = enter("test_second");
   assert.deepEqual(second(), []);
-  assert.throws(() => target.spawnSync("go"), /test_second ran go$/);
-  assert.deepEqual(second(), ["go"]);
+  assert.throws(() => target.spawnSync("go"), /start go: test_second$/);
+  assert.deepEqual(second(), ["start go"]);
   assert.deepEqual(first(), commands);
 
   const source = `(async () => {
@@ -88,7 +91,7 @@ export async function test_unit_process_guard_refuses_every_start(): Promise<voi
           try {
             owner[start]("ttsc-unit-guard");
           } catch (error) {
-            refusals.push(error.message.startsWith("A unit case must not start a process"));
+            refusals.push(error.message.startsWith("A unit case must not start "));
           }
       require("node:worker_threads").parentPort.postMessage(refusals);
     })()`;
@@ -127,9 +130,9 @@ export async function test_unit_process_guard_refuses_every_start(): Promise<voi
     ["fsutil.exe", [...query, "enable"]],
   ];
   for (const [file, args] of others)
-    assert.throws(() => target.spawnSync(file, args), /test_third ran fsutil/);
+    assert.throws(() => target.spawnSync(file, args), /start fsutil.*: test_third$/);
   assert.deepEqual(
     third(),
-    others.map(([file, args]) => [file, ...args].join(" ")),
+    others.map(([file, args]) => ["start", file, ...args].join(" ")),
   );
 }

@@ -12,10 +12,10 @@ import type { UnitWorkerPool } from "./UnitWorkerPool";
  * whose promise never settles drains the event loop and ends the process, which
  * the pool reports as that case's failure.
  *
- * @param host The worker's pipe, process and process guard.
+ * @param host The worker's pipe, process and unit guard.
  * @evidence contracts/common.md#principled-implementation Each command yields one entry report before the import and one settlement after the case, a turn of the event loop and the restored state, so an early end belongs to exactly one file.
  * @evidence contracts/common.md#clear-and-simple-design The loop, framing and outcome of a case live here; reaching the real process belongs to unitWorker, and scheduling to UnitWorkerPool.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts An import failure, a missing callable, a left exit code and a refused process are failures of their own, and no outcome is replaced or retried.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts An import failure, a missing callable, a left exit code and a refused deed are failures of their own, and no outcome is replaced or retried.
  * @evidence contracts/common.md#meaningful-documentation The paragraph states the protocol and why the read blocks.
  * @evidence contracts/portability.md#os-neutral-implementation A closed pipe is an empty read on POSIX and an error on Windows, and both end the loop. Case files keep native paths until they become module URLs.
  * @evidence contracts/performance.md#efficient-algorithms Work is linear in the received bytes, the cases and the environment names.
@@ -77,7 +77,7 @@ async function runFile(
   const imported = host.now();
   try {
     exports = await import(moduleUrl);
-    requireNoProcess(refusals());
+    requireNoRefusal(refusals());
   } catch (error) {
     recordImport("threw", error ?? "undefined");
     return [fail(host, expected, `Test import failed: ${file}`, error)];
@@ -107,7 +107,7 @@ async function runFile(
     const started = Date.now();
     try {
       const skipped = (await run()) === false;
-      requireNoProcess(refusals());
+      requireNoRefusal(refusals());
       recordResult(skipped ? "skipped" : "returned");
       results.push({
         name,
@@ -126,9 +126,9 @@ async function runFile(
 }
 
 /** The product may have caught the refusal; the case still fails. */
-function requireNoProcess(refusals: readonly string[]): void {
+function requireNoRefusal(refusals: readonly string[]): void {
   if (refusals.length)
-    throw new Error(`The case started a process: ${refusals.join(", ")}`);
+    throw new Error(`The case tried to ${refusals.join(", ")}`);
 }
 
 /** Print a failure with every nested cause, and return its result. */
@@ -198,7 +198,7 @@ interface IHost {
   print(text: string): void;
   /** Milliseconds of a clock, to measure imports. */
   now(): number;
-  /** Open a case for the process guard; the result lists what it started. */
+  /** Open a case for the unit guard; the result lists what it refused. */
   enterCase(name: string): () => readonly string[];
   /** Process state that cases may change. */
   state: Pick<NodeJS.Process, "chdir" | "cwd" | "env" | "exitCode">;
