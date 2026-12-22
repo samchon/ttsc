@@ -810,7 +810,7 @@ export namespace PluginContentIdentities {
    * Record format tag. Move it whenever the record shape or the meaning of a
    * family's digest changes; the ttsc version already separates releases.
    */
-  const FORMAT = "ttsc-content-identity-v1";
+  const FORMAT = "ttsc-content-identity-v2";
 
   /** Directory below the system temporary directory that holds its probes. */
   const TEMPORARY_REFERENCE_DIRNAME = "ttsc-clock-references";

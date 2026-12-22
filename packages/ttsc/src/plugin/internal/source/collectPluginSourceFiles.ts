@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { GoSourceInputs } from "./GoSourceInputs";
 import { readPluginSourceDirectory } from "./readPluginSourceDirectory";
+import { takesTtscModuleEntry } from "./takesTtscModuleEntry";
 
 /**
  * The files of one plugin source directory that a plugin build keys its binary
@@ -10,10 +11,12 @@ import { readPluginSourceDirectory } from "./readPluginSourceDirectory";
  * Every regular file below the directory counts, except those in a directory
  * excluded by the snapshot policy (`node_modules`, `.git`, `.ttsc`), files with
  * excluded workspace, archive or sidecar names, and editor backups ending in
- * `~`. The one reading of that rule: the cache key hashes these files
- * (`computeCacheKey`), and the transform envelope reports their digest
- * (`pluginSourceDigest`) within each directory's state (`pluginSourceState`),
- * so the two cannot disagree about what a plugin's source is. A consumer that
+ * `~`. Of ttsc's own package root only its Go module counts
+ * (`takesTtscModuleEntry`). The one reading of that rule: the cache key hashes
+ * these files (`computeCacheKey`), and the transform envelope reports their
+ * digest (`pluginSourceDigest`) within each directory's state
+ * (`pluginSourceState`), so the two cannot disagree about what a plugin's
+ * source is. A consumer that
  * keeps a digest while the metadata of these files holds still, rather than
  * reading their bytes on every proof, stats exactly this list, through the
  * `ttsc/plugin-source` entry.
@@ -80,6 +83,7 @@ function walk(
   })();
   for (const { entry, name } of entries) {
     const full = path.join(dir, name);
+    if (!takesTtscModuleEntry(root, path.relative(root, full))) continue;
     if (entry.isSymbolicLink()) {
       // A link where the build passes over anyway stays irrelevant. Any other
       // is refused: the build would compile what it names, which neither this

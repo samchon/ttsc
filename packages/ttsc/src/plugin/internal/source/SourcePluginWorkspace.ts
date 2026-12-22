@@ -22,6 +22,7 @@ import { projectWorkspaceGoEnvironmentFile } from "./projectWorkspaceGoEnvironme
 import { readPluginSourceDirectory } from "./readPluginSourceDirectory";
 import { shippedGoModSyntax } from "./shippedGoModSyntax";
 import { spawnGoTool } from "./spawnGoTool";
+import { takesTtscModuleEntry } from "./takesTtscModuleEntry";
 
 /**
  * Share generated Go workspace policy between package selection and building.
@@ -93,7 +94,7 @@ export namespace SourcePluginWorkspace {
           throw new Error(
             `ttsc: cannot copy plugin source into itself: ${source}`,
           );
-        copyPosixDirectory(source, scratch);
+        copyPosixDirectory(source, "", scratch);
         if (
           linkedTarget !== undefined &&
           RuntimeFilesystem.realpathWitness(source) !== linkedTarget
@@ -110,7 +111,10 @@ export namespace SourcePluginWorkspace {
           recursive: true,
           filter: (input) => {
             OwnedSynchronousProcess.checkpoint();
-            return copiesPluginSourceEntry(root, input);
+            return (
+              takesTtscModuleEntry(source, path.relative(root, input)) &&
+              copiesPluginSourceEntry(root, input)
+            );
           },
         });
         if (
@@ -129,9 +133,16 @@ export namespace SourcePluginWorkspace {
   }
 
   /** Copy admitted entries using the exact names qualified by enumeration. */
-  function copyPosixDirectory(source: string, target: string): void {
+  function copyPosixDirectory(
+    root: string,
+    directory: string,
+    target: string,
+  ): void {
+    const source = path.join(root, directory);
     for (const { entry, name } of readPluginSourceDirectory(source)) {
       OwnedSynchronousProcess.checkpoint();
+      const relative = path.join(directory, name);
+      if (!takesTtscModuleEntry(root, relative)) continue;
       const input = path.join(source, name);
       const output = path.join(target, name);
       if (entry.isDirectory()) {
@@ -144,7 +155,7 @@ export namespace SourcePluginWorkspace {
             `ttsc: plugin source copy expected a directory at ${output}`,
           );
         if (destination === undefined) fs.mkdirSync(output);
-        copyPosixDirectory(input, output);
+        copyPosixDirectory(root, relative, output);
         if (destination === undefined)
           fs.chmodSync(output, (current.mode & 0o7777) | 0o700);
       } else if (entry.isFile() && !GoSourceInputs.shouldOmitSourceFile(name)) {
