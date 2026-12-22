@@ -19,7 +19,9 @@ import { CapabilityResolutionFormat } from "./internal/CapabilityResolutionForma
 import type { ITtscCapabilityResolutionEntry } from "./internal/ITtscCapabilityResolutionEntry";
 import { loadProjectPlugins } from "./internal/load/loadProjectPlugins";
 import { readCapabilityResolution } from "./internal/readCapabilityResolution";
+import { PluginBuildEnvironmentReadings } from "./internal/source/PluginBuildEnvironmentReadings";
 import { PluginContentIdentities } from "./internal/source/PluginContentIdentities";
+import type { processPluginBuildEnvironment } from "./internal/source/processPluginBuildEnvironment";
 import { ttscBuildLabel } from "./internal/source/ttscBuildLabel";
 import { writeCapabilityResolution } from "./internal/writeCapabilityResolution";
 
@@ -185,6 +187,7 @@ function resolveWithinProject(
           version,
           env,
           identities: identities(),
+          readEnvironment: buildEnvironmentReader(cwd, env),
         })
       : null;
   E2ETrace.capabilityResolution("lookup", {
@@ -284,6 +287,7 @@ function resolveWithinProject(
               expectedAuthority: authority,
               env,
               identities: identities(),
+              readEnvironment: buildEnvironmentReader(cwd, env),
             },
             answer,
           )
@@ -350,6 +354,21 @@ function capabilityRecordStore(
     }
     return store;
   };
+}
+
+/**
+ * The reader of the Go environment a build of this resolution is keyed on,
+ * which is the resolution's own environment, like that of the load it proves.
+ */
+function buildEnvironmentReader(
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): typeof processPluginBuildEnvironment {
+  return (directory, refresh, projectRoot) =>
+    PluginBuildEnvironmentReadings.read(directory, refresh, projectRoot, {
+      cwd: () => cwd,
+      env,
+    });
 }
 
 /**
@@ -469,6 +488,7 @@ function resolved(
             version: ttscBuildLabel(),
             env,
             identities: identities(),
+            readEnvironment: buildEnvironmentReader(cwd, env),
           });
           return current !== null && JSON.stringify(current) === proof;
         });
