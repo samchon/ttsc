@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 
 import type { ITtscGraphSnapshot } from "../../../../../../packages/graph/src/structures/ITtscGraphSnapshot";
 import { FixtureFiles } from "../../../internal/FixtureFiles";
@@ -37,14 +38,16 @@ const { TtscGraphProtocol } = require_(
  *    unchanged facts, then apply body and public API edits.
  * 2. Delete, rename and change config/root membership, comparing every fact and
  *    query with a fresh full load while retaining old immutable answers.
- * 3. Join the original resident owner before restoring any shared source bytes.
+ * 3. Start a second server on the unchanged project. Require the full graph from
+ *    the answer the first one stored, and a later edit to reach it.
+ * 4. Join the resident owner before restoring any shared source bytes.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual resident-state graph and public loadGraph calls compare complete nodes/edges, every exact id/name/symbol/relation/citation query, exported facts and source authority. Native validated frames establish initial/unchanged/incremental/reload and the shard set their upserts and deletes build, without a repeated manifest; unchanged file facts/buckets retain identity during small edits. The native query of a real Git worktree marks exactly the ignored source.
  * @evidence contracts/testing.md#independent-expectations Literal authored class/member, cross-file barrel/import, deletion/rename and independent-root controls define expected presence and signatures. A separately executed native dump and cold model provide the complete semantic oracle; explicit reference assertions distinguish allocation without timing thresholds.
  * @evidence contracts/testing.md#distinguishing-cases Initial/no-op, body versus API edit, deleted source, renamed source with barrel update, config reload, root membership change, retained old models and independently adjudicated current source bytes. The ignored source and an unignored one are told apart in the initial and every incremental frame.
  * @evidence contracts/testing.md#execution-ownership The Graph batch explicitly calls this scene. Workspace-built resident state, LinePeer, argv builder and generated decoder use the installed target's actual unmodified binary through the existing Host injection boundary. Its decoder callback retains each actual validated frame without replacing foreign exports or internals or fabricating producer responses. The no-publisher Host owns no SDK sidecars; the existing batch covers facade discovery separately.
  * @evidence contracts/e2e.md#necessary-boundary Only real serve/dump processes connect native shard deltas, generated decoding, resident projection and cold full construction, and only a real worktree connects the producer to git check-ignore; native units own the decision over a given membership. Authored source units separately own malformed transactions and artifact-only dependency cases.
- * @evidence contracts/e2e.md#shared-execution One upfront small fixture population borrows the existing installed target and binary. One resident producer spans all phases; one fresh dump per phase is necessary for the independent full oracle, with no additional install, Go build, packed SDK or compiler modification.
+ * @evidence contracts/e2e.md#shared-execution One upfront small fixture population borrows the existing installed target and binary. One resident producer spans the edits and a second one the restart, which only another process can show; one fresh dump per phase is necessary for the independent full oracle, with no additional install, Go build, packed SDK or compiler modification.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity A dedicated config selects only upfront fixture sources, independent of the target's original profile. Each mutation follows the preceding completed graph/full observations. Finally awaits session close and verifies its original peer is no longer alive before restoring original bytes and removing the worktree it made; unknown closure retains inputs and withdraws target reuse. Assertion, close and restoration failures remain aggregate members.
  * @evidence contracts/e2e.md#preserved-coverage Adds the actual native oracle for four resident-projection source units without removing any existing Graph batch assertions. No-op identity, old frozen snapshots, real source authority and wider reload distinctions remain explicit here.
  */
@@ -78,26 +81,30 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
     "projection-oracle-receipt.jsonl",
   );
   let peer: ReturnType<typeof TtscGraphLinePeer.open> | undefined;
-  const session = new TtscGraphSessionState({
-    open(events) {
-      assert.equal(peer, undefined, "one native resident must span the oracle");
-      return (peer = TtscGraphLinePeer.open(
-        target.binary,
-        TtscGraphNativeArguments.serve(target.root, tsconfig, null),
-        events,
-        { stderr: "capture" },
-      ));
-    },
-    decode(line) {
-      const frame = TtscGraphProtocol.decode(line);
-      frames.push(frame);
-      return frame;
-    },
-    beforeRequest: async () => {},
-    afterChange: async () => false,
-    artifacts: () => "",
-    close: async () => {},
-  });
+  const open = () => {
+    peer = undefined;
+    return new TtscGraphSessionState({
+      open(events) {
+        assert.equal(peer, undefined, "one native resident must span a session");
+        return (peer = TtscGraphLinePeer.open(
+          target.binary,
+          TtscGraphNativeArguments.serve(target.root, tsconfig, null),
+          events,
+          { stderr: "capture" },
+        ));
+      },
+      decode(line) {
+        const frame = TtscGraphProtocol.decode(line);
+        frames.push(frame);
+        return frame;
+      },
+      beforeRequest: async () => {},
+      afterChange: async () => false,
+      artifacts: () => "",
+      close: async () => {},
+    });
+  };
+  let session = open();
   const retained: Array<{
     model: Model;
     facts: string;
@@ -169,7 +176,10 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
     }
     if (mode === "initial" || mode === "incremental") {
       assert.deepEqual(ignoredStates(graph, "stable.ts"), [true], phase);
-      assert.deepEqual(ignoredStates(graph, "model.ts"), [false], phase);
+      const model = config.files.includes("model.ts")
+        ? "model.ts"
+        : "renamed.ts";
+      assert.deepEqual(ignoredStates(graph, model), [false], phase);
     }
     if (phase === "initial") {
       stableId = graph.named("UnrelatedStableControl")[0]!.id;
@@ -334,6 +344,32 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
         assert.equal(roots.named("IndependentRootControl").length, 1);
       },
     ],
+    [
+      "restart",
+      async () => {
+        blocked = true;
+        await session.close();
+        assert.equal(peer?.alive() ?? false, false);
+        blocked = false;
+        const stored = storedAnswers(target.root);
+        assert.notEqual(stored.length, 0, "the first server stored its answer");
+        session = open();
+        shards.clear();
+        previous = undefined;
+        await observe("restart", "initial");
+        // A server that loaded the project would have put a new file in place.
+        assert.deepEqual(storedAnswers(target.root), stored);
+      },
+    ],
+    [
+      "edit after restart",
+      async () => {
+        write("independent.ts", "export const EditedAfterRestart = 3;\n");
+        const edited = await observe("edit after restart", "reload");
+        assert.equal(edited.named("EditedAfterRestart").length, 1);
+        assert.equal(edited.named("IndependentRootControl").length, 0);
+      },
+    ],
   ];
   try {
     for (const [phase, run] of phases) {
@@ -402,6 +438,22 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
       failures,
       "Resident projection/full native oracle failed",
     );
+}
+
+/** The identity and size of each graph the installation keeps for a server. */
+function storedAnswers(root: string) {
+  const temporary = systemTempOutsideProject.presentInstallationTemp(root);
+  const directory = temporary && path.join(temporary, "ttsc-graphs");
+  if (!directory || !fs.existsSync(directory)) return [];
+  return fs
+    .readdirSync(directory)
+    .sort()
+    .map((name) => {
+      const { ino, size } = fs.statSync(path.join(directory, name), {
+        bigint: true,
+      });
+      return { ino, name, size };
+    });
 }
 
 /**
