@@ -99,9 +99,10 @@ export function notifyWatchInputs(
     state.project.physical === state.project.spelling &&
     hooks.watchGeneration(
       cached.scratchDirectory,
+      cached.tsconfig,
       generationWatchInputs(cached),
       local,
-      bindWatchMatcher(groupedWatchMatcher(cached, cached.result, state), file),
+      groupedWatchMatcher(cached, cached.result, state),
     )
   )
     return;
@@ -243,10 +244,3 @@ type MatcherSource =
   Parameters<typeof selectAffectedFiles> extends [...infer Source, unknown]
     ? Source
     : never;
-
-function bindWatchMatcher(
-  match: WatchMatcher,
-  file: string,
-): (changed: ReadonlySet<string>) => boolean {
-  return (changed) => match(file, changed);
-}

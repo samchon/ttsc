@@ -3,6 +3,7 @@ import path from "node:path";
 import type { InputObserverOperations } from "../observer/InputObserverOperations";
 import { createInputObserver } from "../observer/createInputObserver";
 import { hostDeclaresPolling } from "../transform/tracker/hostDeclaresPolling";
+import type { TtscTransformHooks } from "../transform/watch/TtscTransformHooks";
 import type { TtscWatchInput } from "../transform/watch/TtscWatchInput";
 import type { ViteDevServerLike } from "./ViteDevServerLike";
 import type { ViteServeInputWatch } from "./ViteServeInputWatch";
@@ -26,7 +27,10 @@ import { reloadImporters } from "./reloadImporters";
  * Each compiler generation can share one set of recorded inputs. Changed input
  * spellings are matched against the joined importers' dependency selections.
  * Each importer independently registers routing and membership, and the last
- * one to leave releases the generation registration.
+ * one to leave releases the generation registration. A new generation takes over
+ * the importers whose inputs it recorded unchanged, so a server keeps the
+ * generations of its last edits and not one per module ever edited
+ * (samchon/ttsc#2651).
  *
  * A watching server opens the observer on its root before compilation begins. A
  * watcherless server (`server.watch: null`) registers no notification inputs
@@ -59,6 +63,8 @@ import { reloadImporters } from "./reloadImporters";
  *   with native identity comparisons; selected nodes create reload promises.
  *   Registration and polling delegate input indexing, evidence serialization,
  *   native metadata/content checks and per-tick probe limits to the observer.
+ *   The first delivery of a generation compares its recorded inputs once with
+ *   those of each earlier group of its project.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   One observer shares compiler-input subscriptions across served modules using
  *   their generation evidence; replace supplies the capture token so stale
@@ -67,7 +73,9 @@ import { reloadImporters } from "./reloadImporters";
  *   Watcherless attachment clears preceding registrations and releases their
  *   scopes and poller; it acquires none. Watching attachment retains
  *   precompilation observation. The observer retains input/evidence/owner indexes
- *   and bounded scope/history populations, without a total input-byte bound. Forget removes that owner's
+ *   and bounded scope/history populations, without a total input-byte bound. An
+ *   earlier generation's group ends when its importers were taken over; one with
+ *   a changed input not yet reported keeps it. Forget removes that owner's
  *   claims; dispose clears entries/timers and attempts independent handle closes,
  *   suppressing close errors. Server/root association survives for re-registration
  *   during overlap; reload tasks already handed to Vite are not cancelled here.
@@ -80,14 +88,7 @@ export function createViteServeInputWatch(
   let server: ViteDevServerLike | undefined;
   let watching = false;
   const groupByImporter = new Map<string, string>();
-  const groups = new Map<
-    string,
-    {
-      inputs: readonly TtscWatchInput[];
-      importers: Map<string, (changed: ReadonlySet<string>) => boolean>;
-      needsRegistration: boolean;
-    }
-  >();
+  const groups = new Map<string, InputGroup>();
   const observer = createInputObserver(
     ({ invalidate, reload, reloadInputs }) => {
       if (server === undefined) return;
@@ -100,14 +101,11 @@ export function createViteServeInputWatch(
         }
         group.needsRegistration = true;
         const files = reloadInputs?.get(owner);
-        for (const [importer, dependsOn] of group.importers) {
-          try {
-            if (files === undefined || dependsOn(files)) affected.add(importer);
-          } catch {
-            // Dependency selection could not rule out this importer after a change.
+        for (const importer of group.importers.keys())
+          if (files === undefined || dependsOn(group, importer, files)) {
             affected.add(importer);
+            group.importers.set(importer, true);
           }
-        }
       }
       if (affected.size !== 0) reloadImporters(server, affected);
       if (invalidate.size !== 0)
@@ -129,6 +127,43 @@ export function createViteServeInputWatch(
       groups.delete(key);
       observer.forget(key);
     }
+  };
+  /**
+   * Move the importers of the project's earlier generations into `next`, and
+   * return the owners of the groups that emptied.
+   *
+   * An edit delivers only the modules it reached, so every other importer would
+   * keep the generation that delivered it, with a whole project's graph and
+   * input list, for as long as the server runs. An importer moves when `next`
+   * recorded the same state for each input it depends on: its output is current
+   * there too. One whose reload was already requested moves as well, since the
+   * server holds no output of it until its next delivery registers it again. An
+   * importer with a changed input nobody reported yet stays, and is reported.
+   */
+  const takeOver = (key: string, next: InputGroup): string[] => {
+    const emptied: string[] = [];
+    let states: Map<string, string> | undefined;
+    for (const [owner, group] of groups) {
+      if (group === next || group.project !== next.project) continue;
+      const held = (states ??= new Map(
+        next.inputs.map((input) => [input.file, inputState(input)]),
+      ));
+      const moved = new Set(
+        group.inputs
+          .filter((input) => held.get(input.file) !== inputState(input))
+          .map((input) => input.file),
+      );
+      for (const [importer, reported] of group.importers) {
+        if (!reported && dependsOn(group, importer, moved)) continue;
+        group.importers.delete(importer);
+        groupByImporter.set(importer, key);
+        next.importers.set(importer, reported);
+      }
+      if (group.importers.size !== 0) continue;
+      groups.delete(owner);
+      emptied.push(owner);
+    }
+    return emptied;
   };
   const dispose = () => {
     groupByImporter.clear();
@@ -165,7 +200,15 @@ export function createViteServeInputWatch(
       if (!failed) forgetGroup(path.resolve(importer));
       observer.replace(importer, inputs, failed, startedAt);
     },
-    replaceGeneration(importer, startedAt, owner, inputs, local, affected) {
+    replaceGeneration(
+      importer,
+      startedAt,
+      owner,
+      project,
+      inputs,
+      local,
+      affected,
+    ) {
       if (!watching) return false;
       importer = path.resolve(importer);
       owner = path.resolve(owner);
@@ -177,18 +220,62 @@ export function createViteServeInputWatch(
       )
         return false;
       if (groupByImporter.get(importer) !== owner) forgetGroup(importer);
+      let emptied: string[] = [];
       if (group === undefined) {
-        group = { inputs, importers: new Map(), needsRegistration: true };
+        group = {
+          affected,
+          importers: new Map(),
+          inputs,
+          needsRegistration: true,
+          project,
+        };
         groups.set(owner, group);
+        emptied = takeOver(owner, group);
       }
       groupByImporter.set(importer, owner);
-      group.importers.set(importer, affected);
+      group.importers.set(importer, false);
       if (group.needsRegistration) {
         group.needsRegistration = false;
+        // After the take-over, so a change this proof finds reaches the
+        // importers that joined, and before the release of the groups they
+        // left, so the inputs both hold stay observed.
         observer.replace(owner, inputs, false, startedAt);
       }
+      for (const released of emptied) observer.forget(released);
       observer.replace(importer, local, false, startedAt);
       return true;
     },
   };
+}
+
+/** The importers that share one generation's recorded inputs. */
+interface InputGroup {
+  affected: Parameters<NonNullable<TtscTransformHooks["watchGeneration"]>>[4];
+
+  /** Each importer, with whether its reload was requested since it joined. */
+  importers: Map<string, boolean>;
+
+  inputs: readonly TtscWatchInput[];
+  needsRegistration: boolean;
+
+  /** The project the generation compiled. */
+  project: string;
+}
+
+/** Whether `importer` depends on a changed input, or cannot rule it out. */
+function dependsOn(
+  group: InputGroup,
+  importer: string,
+  changed: ReadonlySet<string>,
+): boolean {
+  try {
+    return group.affected(importer, changed);
+  } catch {
+    return true;
+  }
+}
+
+/** The recorded state of an input, as one comparable text. */
+function inputState(input: TtscWatchInput): string {
+  return JSON.stringify(input.evidence ?? null);
 }

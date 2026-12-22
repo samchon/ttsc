@@ -33,10 +33,12 @@ import type { TtscWatchInputEvidence } from "./TtscWatchInputEvidence";
 export interface TtscTransformHooks {
   /**
    * Join a shared compiler generation with this module's routing and membership
-   * inputs. The callback can use `affected` to decide if changed paths reach
-   * the module. Returning false requests ordinary per-module registration.
+   * inputs. `owner` names the generation and `project` the project it compiled,
+   * which its later generations share. The callback can use `affected` to decide
+   * if changed paths reach a module of the generation. Returning false requests
+   * ordinary per-module registration.
    *
-   * @evidence contracts/common.md#principled-implementation The callback receives the generation owner and its input set, the module's input set, and the module's own invalidation predicate.
+   * @evidence contracts/common.md#principled-implementation The callback receives the generation owner, its project and its input set, the module's input set, and the generation's invalidation predicate over its modules.
    * @evidence contracts/common.md#clear-and-simple-design The callback separates group registration from module dependency selection and reports whether it accepted the handoff.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Refusal keeps the flat dependency handoff. Joining a group still supplies module-local inputs and the affected predicate.
    * @evidence contracts/common.md#meaningful-documentation The comment explains the two input sets, the predicate and the return value.
@@ -47,9 +49,10 @@ export interface TtscTransformHooks {
    */
   watchGeneration?: (
     owner: string,
+    project: string,
     inputs: readonly TtscWatchInput[],
     local: readonly TtscWatchInput[],
-    affected: (changed: ReadonlySet<string>) => boolean,
+    affected: (file: string, changed: ReadonlySet<string>) => boolean,
   ) => boolean;
 
   /**
