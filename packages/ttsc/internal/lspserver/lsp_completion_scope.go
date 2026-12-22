@@ -420,6 +420,10 @@ func lexicalScopeAt(text string, offset int) lexicalScope {
       index++
     case lexicalScopeBlockComment, lexicalScopeJSDoc:
       if symbol == '*' && index+1 < len(text) && text[index+1] == '/' {
+        if offset == index+1 {
+          // The comment ends behind its slash.
+          return scope
+        }
         scope = lexicalScopeCode
         index += 2
         break
