@@ -22,6 +22,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * 2. Remember a local answer, delete the workspace and recall it.
  * 3. Observe a delegated answer: it refines the binary key and is not remembered.
  * 4. Replace a compiler while no clock can date it.
+ * 5. Edit the workspace between its answer and the attempt to remember it.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls GoWorkspaceEnvironment.canUseOrigin, observe, binaryKey, remember and recall over a workspace on disk and a real record store.
  * @evidence contracts/testing.md#independent-expectations Each verdict is a literal; the origin key is an authored string that a binary key either repeats or must not.
@@ -100,6 +101,17 @@ export function test_go_workspace_answer_is_replayed_only_when_the_launcher_gave
   );
   assert.equal(GoWorkspaceEnvironment.recall(identities, "local"), undefined);
   GoWorkspaceEnvironment.remember(identities, "local", workspace, answered);
+  // Another workspace gives a relative GOENV another settings file.
+  const relative = observe({ ...local, GOENV: "settings" });
+  assert.equal(relative.local, true);
+  assert.equal(relative.qualified, true);
+  for (const [name, observed] of [
+    ["relative", relative],
+    ["unproved", { ...answered, qualified: false }],
+  ] as const) {
+    GoWorkspaceEnvironment.remember(identities, name, workspace, observed);
+    assert.equal(GoWorkspaceEnvironment.recall(identities, name), undefined);
+  }
 
   // 3. A delegated answer is another environment, and only for this build.
   go.defaults.GOROOT = other;
@@ -126,6 +138,10 @@ export function test_go_workspace_answer_is_replayed_only_when_the_launcher_gave
   assert.equal(values[1], values[0]);
   assert.notEqual(values[2], values[0]);
 
+  // 5. A workspace edited after its answer is not the one that was asked.
+  fs.appendFileSync(path.join(workspace, "go.mod"), "\ngo 1.28\n");
+  GoWorkspaceEnvironment.remember(identities, "edited", workspace, answered);
+  assert.equal(GoWorkspaceEnvironment.recall(identities, "edited"), undefined);
   fs.rmSync(workspace, { recursive: true });
   assert.equal(
     GoWorkspaceEnvironment.recall(identities, "local")?.value,
