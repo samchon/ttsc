@@ -87,8 +87,9 @@ func (preferReturnThisType) Check(ctx *Context, node *shimast.Node) {
   }
   // The bound compiler's reachability flag owns fallthrough, including
   // conditional and try/finally paths. Finding a return is not proof that
-  // every normal completion returns a value.
-  if !union && function.Flags&shimast.NodeFlagsHasImplicitReturn != 0 {
+  // every normal completion returns a value. The compiler also flags an arrow
+  // function whose body is an expression, although that body is its result.
+  if !union && body.Kind == shimast.KindBlock && function.Flags&shimast.NodeFlagsHasImplicitReturn != 0 {
     return
   }
   if preferReturnThisTypeReturnsThis(ctx, body, named, union) {

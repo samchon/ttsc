@@ -46,6 +46,7 @@ func TestDocumentationBlockLeavesOutTheCommentsAboveIt(t *testing.T) {
       "",
       "// A note.\n",
       "#!/usr/bin/env node\n",
+      "#!/bin/*\n",
       "// A note.\u2028",
       "/* A note. */ /**/ ",
       "/* @evidence docs/rules.md#two Plain. */\n",

@@ -199,6 +199,7 @@ func TestPreambleCommentsAreRestoredOnce(t *testing.T) {
 //  2. Write the script, and require both with the map moved by one line.
 //  3. Write a declaration and then its map, and require the same.
 //  4. Write a script that carries its map inline, and require that map moved.
+//  5. Write a JSON output, which can hold no comment, and require its own text.
 //
 // @evidence contracts/testing.md#behavioral-verification The production writer pairs the outputs the compiler names for a loaded project and writes them.
 // @evidence contracts/testing.md#independent-expectations The preamble has one line, so each authored map moves by one generated line.
@@ -258,5 +259,9 @@ func TestPreambleMapsWaitForTheirCarriers(t *testing.T) {
   emit("main.js", trailer("AAAA"))
   if text, err := os.ReadFile(output("main.js")); err != nil || string(text) != "// banner\n"+trailer(";AAAA") {
     t.Errorf("a script with an inline map holds %q, %v", text, err)
+  }
+  emit("data.json", "{}\n")
+  if text, err := os.ReadFile(output("data.json")); err != nil || string(text) != "{}\n" {
+    t.Errorf("a JSON output holds %q, %v", text, err)
   }
 }
