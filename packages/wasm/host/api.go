@@ -32,9 +32,13 @@ import (
 // @evidence contracts/portability.md#os-neutral-implementation LoadProgram owns filesystem access through the driver's supported host. Native filepath.Rel identifies inside/outside destinations, including volume differences, and ToSlash changes JSON spelling without lowercasing identity.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Build closes its Program before returning and transfers the output to the caller, so it retains nothing.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Build delegates parsing, checking and emit to the driver and adds one pass over the diagnostics and the emitted output map.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work Build loads a fresh Program per call because the virtual filesystem may have changed; sharing a loaded Program is the snapshot verbs' purpose.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A direct call stands alone. The build endpoint of an API runs the same code over the API's parsed files.
 func Build(cwd, tsconfigPath string) ([]byte, int, error) {
-  prog, diags, err := driver.LoadProgram(cwd, tsconfigPath, driver.LoadProgramOptions{
+  return build(nil, cwd, tsconfigPath)
+}
+
+func build(files *ParsedFiles, cwd, tsconfigPath string) ([]byte, int, error) {
+  prog, diags, err := files.LoadProgram(cwd, tsconfigPath, driver.LoadProgramOptions{
     ForceEmit: true,
   })
   if err != nil {
@@ -87,9 +91,13 @@ func Build(cwd, tsconfigPath string) ([]byte, int, error) {
 // @evidence contracts/portability.md#os-neutral-implementation The driver resolves cwd/config through its filesystem host; diagnostic paths use filepath.ToSlash only for wire spelling. The adapter neither guesses case policy nor constructs a shell command.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Check closes its Program before returning and transfers the diagnostics to the caller, so it retains nothing.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Check delegates loading and checking to the driver and adds one pass over the diagnostics.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work Check loads a fresh Program per call because the virtual filesystem may have changed; sharing a loaded Program is the snapshot verbs' purpose.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A direct call stands alone. The check endpoint of an API runs the same code over the API's parsed files.
 func Check(cwd, tsconfigPath string) ([]byte, int, error) {
-  prog, diags, err := driver.LoadProgram(cwd, tsconfigPath, driver.LoadProgramOptions{
+  return check(nil, cwd, tsconfigPath)
+}
+
+func check(files *ParsedFiles, cwd, tsconfigPath string) ([]byte, int, error) {
+  prog, diags, err := files.LoadProgram(cwd, tsconfigPath, driver.LoadProgramOptions{
     ForceNoEmit: true,
   })
   if err != nil {
@@ -131,9 +139,13 @@ func Check(cwd, tsconfigPath string) ([]byte, int, error) {
 // @evidence contracts/portability.md#os-neutral-implementation Source identities come from LoadProgram, then the shared filepath relative/absolute mapping preserves native case and handles outside/other-volume paths before slash serialization.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Transform closes its Program after copying the source text, so it retains nothing.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Transform delegates loading to the driver and adds one pass over the source files and diagnostics.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work Transform loads a fresh Program per call because the virtual filesystem may have changed; sharing a loaded Program is the snapshot verbs' purpose.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A direct call stands alone. The transform endpoint of an API runs the same code over the API's parsed files.
 func Transform(cwd, tsconfigPath string) ([]byte, int, error) {
-  prog, diags, err := driver.LoadProgram(cwd, tsconfigPath, driver.LoadProgramOptions{
+  return transform(nil, cwd, tsconfigPath)
+}
+
+func transform(files *ParsedFiles, cwd, tsconfigPath string) ([]byte, int, error) {
+  prog, diags, err := files.LoadProgram(cwd, tsconfigPath, driver.LoadProgramOptions{
     ForceNoEmit: true,
   })
   if err != nil {

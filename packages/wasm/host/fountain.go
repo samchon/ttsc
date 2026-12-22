@@ -287,7 +287,7 @@ func (api *API) snapshot(options Options) Response {
   if cwd == "" {
     return failure(2, "host.snapshot: \"cwd\" is required")
   }
-  prog, diags, err := driver.LoadProgram(cwd, tsconfigOption(options), driver.LoadProgramOptions{
+  prog, diags, err := api.files.LoadProgram(cwd, tsconfigOption(options), driver.LoadProgramOptions{
     ForceNoEmit: true,
   })
   if err != nil {

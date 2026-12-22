@@ -48,7 +48,7 @@ func (typiaPlugin) Run(invocation *host.PluginInvocation) int {
     fmt.Fprintf(invocation.Stderr, "typia: unknown command %q\n", invocation.Command)
     return 2
   }
-  return runTypiaTransform(invocation.Args, invocation.Stdout, invocation.Stderr)
+  return runTypiaTransform(invocation.Files, invocation.Args, invocation.Stdout, invocation.Stderr)
 }
 
 // typiaTransformDiag mirrors `cmd/ttsc-typia/build.go::typiaTransformDiagnostic`
@@ -121,7 +121,7 @@ func buildTypiaTransform(prog *driver.Program, cwd, tsconfigPath string) (driver
 }
 
 // runTypiaTransform rewrites every source of the project to TypeScript.
-func runTypiaTransform(args []string, stdout, stderr io.Writer) int {
+func runTypiaTransform(files *host.ParsedFiles, args []string, stdout, stderr io.Writer) int {
   fs := flag.NewFlagSet("transform", flag.ContinueOnError)
   fs.SetOutput(stderr)
   tsconfigPath := fs.String("tsconfig", "tsconfig.json", "path to tsconfig.json")
@@ -145,7 +145,7 @@ func runTypiaTransform(args []string, stdout, stderr io.Writer) int {
     }
   }
 
-  prog, diags, err := driver.LoadProgram(cwd, *tsconfigPath, driver.LoadProgramOptions{
+  prog, diags, err := files.LoadProgram(cwd, *tsconfigPath, driver.LoadProgramOptions{
     ForceEmit: true,
   })
   if err != nil {

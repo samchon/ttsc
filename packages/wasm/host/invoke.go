@@ -38,7 +38,11 @@ type PluginInvocation struct {
   // Stderr has the same ownership boundary as Stdout.
   Stderr io.Writer
 
-  childrenMu     sync.Mutex
+  // Files loads a Program over the files that earlier requests of the same API
+  // parsed. It is nil for a direct InvokePlugin, and can be used either way.
+  Files *ParsedFiles
+
+  childrenMu    sync.Mutex
   children       sync.WaitGroup
   acceptingChild bool
 }
@@ -93,7 +97,11 @@ func (invocation *PluginInvocation) Go(task func(context.Context)) bool {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each command owns effects and output; this executor does not coordinate equivalent request computations, and equal argument strings do not make calls shareable.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The call owns context, argument copy, G child tasks and B captured bytes. Deferred finalization closes registration, waits for registered work, closes both writers and cancels the context on every return/panic path. G and B have no fixed bound, and a noncooperative task can keep finalization waiting; the returned strings transfer captured output to the caller.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation InvokePlugin runs an in-process Plugin against in-memory buffers and starts no operating-system process and reads no native path.
-func InvokePlugin(ctx context.Context, plugin Plugin, command string, args []string) (result APIResult) {
+func InvokePlugin(ctx context.Context, plugin Plugin, command string, args []string) APIResult {
+  return invoke(ctx, plugin, command, args, nil)
+}
+
+func invoke(ctx context.Context, plugin Plugin, command string, args []string, files *ParsedFiles) (result APIResult) {
   if ctx == nil {
     ctx = context.Background()
   }
@@ -106,6 +114,7 @@ func InvokePlugin(ctx context.Context, plugin Plugin, command string, args []str
     Args:           append([]string(nil), args...),
     Stdout:         stdout,
     Stderr:         stderr,
+    Files:          files,
     acceptingChild: true,
   }
   code := 0

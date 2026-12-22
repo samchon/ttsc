@@ -115,13 +115,14 @@ type Response struct {
 // @evidence contracts/common.md#clear-and-simple-design One value owns the plugins and the snapshots; the JavaScript binding only converts values and settles promises.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The browser and a native caller run the same endpoint code, with no test-only path.
 // @evidence contracts/common.md#meaningful-documentation The comment names both users of the type.
-// @evidence contracts/performance.md#bound-retention-and-release-resources An API retains the Program of each snapshot until releaseSnapshot; their number has no fixed bound.
+// @evidence contracts/performance.md#bound-retention-and-release-resources An API retains the Program of each snapshot until releaseSnapshot, whose number has no fixed bound, and the parsed files of its last loaded Program.
 // @evidenceExclude contracts/performance.md#efficient-algorithms API groups state; its endpoints choose the processing strategy.
-// @evidence contracts/performance.md#reuse-equivalent-work A snapshot keeps one loaded Program for every later query of its handle.
+// @evidence contracts/performance.md#reuse-equivalent-work A snapshot keeps one loaded Program for every later query of its handle, and all requests share the files that did not change.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation API holds in-memory state; the driver owns filesystem access.
 type API struct {
   plugins map[string]Plugin
   names   []string
+  files   *ParsedFiles
 
   snapshotsMu sync.RWMutex
   snapshots   map[string]*snapshotEntry
@@ -130,9 +131,9 @@ type API struct {
 
 // endpoints maps each endpoint name to its implementation.
 var endpoints = map[string]func(*API, Options) Response{
-  "build":               projectEndpoint(Build),
-  "check":               projectEndpoint(Check),
-  "transform":           projectEndpoint(Transform),
+  "build":               projectEndpoint(build),
+  "check":               projectEndpoint(check),
+  "transform":           projectEndpoint(transform),
   "plugin":              (*API).plugin,
   "snapshot":            (*API).snapshot,
   "releaseSnapshot":     (*API).releaseSnapshot,
@@ -160,6 +161,7 @@ func NewAPI(cfg Config) (*API, error) {
   api := &API{
     plugins:   map[string]Plugin{},
     names:     []string{},
+    files:     newParsedFiles(),
     snapshots: map[string]*snapshotEntry{},
   }
   for _, plugin := range cfg.Plugins {
@@ -215,14 +217,14 @@ func (api *API) Call(endpoint string, options Options) Response {
   return run(api, options)
 }
 
-// projectEndpoint wraps Build, Check or Transform into the envelope.
-func projectEndpoint(run func(cwd, tsconfig string) ([]byte, int, error)) func(*API, Options) Response {
-  return func(_ *API, options Options) Response {
+// projectEndpoint wraps build, check or transform into the envelope.
+func projectEndpoint(run func(files *ParsedFiles, cwd, tsconfig string) ([]byte, int, error)) func(*API, Options) Response {
+  return func(api *API, options Options) Response {
     cwd := options.text("cwd")
     if cwd == "" {
       return failure(2, "host: \"cwd\" is required")
     }
-    data, code, err := run(cwd, tsconfigOption(options))
+    data, code, err := run(api.files, cwd, tsconfigOption(options))
     if err != nil {
       return failure(code, err.Error())
     }
@@ -237,11 +239,12 @@ func (api *API) plugin(options Options) Response {
   if !ok {
     return failure(2, fmt.Sprintf("host: unknown plugin %q", name))
   }
-  return Response{APIResult: InvokePlugin(
+  return Response{APIResult: invoke(
     context.Background(),
     plugin,
     options.text("command"),
     options.argv(),
+    api.files,
   )}
 }
 
