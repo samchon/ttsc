@@ -5,6 +5,7 @@ import path from "node:path";
 import { RuntimeBuildAdmission } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildAdmission";
 import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildCache";
 import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /** One request's edges, each of which a row can replace. */
@@ -30,11 +31,14 @@ interface Edges {
  * nothing refuses, and that request must build.
  *
  * 1. Refuse or move one fact while a build is published; ask again.
- * 2. Rewrite the outputs between two reads of a deferred publication, and let one
+ * 2. Ask for another request's build, for a build whose input moved and for one
+ *    without a store: each builds, and only the moved one is replaced.
+ * 3. Rewrite the outputs between two reads of a deferred publication, and let one
  *    fail: both report it, finish and free the request.
- * 3. Follow the order in which moved inputs are asked first.
- * 4. Restore and adopt a build and compare each path with the new folder.
- * 5. Park a build whose outputs are gone: nothing stays in the store.
+ * 4. Follow the order in which moved inputs are asked first.
+ * 5. Restore and adopt a build, compare each path with the new folder, and
+ *    rewrite the restored output: the store keeps its own.
+ * 6. Park a build whose outputs are gone: nothing stays in the store.
  *
  * @evidence contracts/testing.md#behavioral-verification The production store publishes, restores and parks real files; the count of builds, the reported reason and the store's folders show each outcome.
  * @evidence contracts/testing.md#independent-expectations The test names every folder, output and moved input, so each expected path and order follows from the scenario.
@@ -43,9 +47,10 @@ interface Edges {
  */
 export async function test_runtimebuildcache_publishes_only_a_proven_and_still_build(): Promise<void> {
   const root = TestProject.tmpdir("ttsx-publication-");
+  const ledger = new TestFailureLedger();
   let sequence = 0;
   const request = (
-    directory: string,
+    directory: string | undefined,
     change: Partial<Edges> = {},
   ): {
     built: boolean;
@@ -123,6 +128,11 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       { admitted: false },
     ],
     [
+      "a failed producer",
+      "not-recorded producer-failed",
+      { change: (result) => ({ ...result, status: 1 }) },
+    ],
+    [
       "a request that changed during the build",
       "not-recorded inputs-changed",
       { after: (_emitDir, edges) => (edges.name = "changed") },
@@ -144,21 +154,76 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       },
     ],
   ];
+  const replayed: typeof rows = [
+    [
+      "a build without observations",
+      "not-recorded compiler-observations-unavailable",
+      {
+        change: (result) => ({ ...result, compilerObservations: undefined }),
+      },
+    ],
+    [
+      "an input that moved during the build",
+      "not-recorded inputs-changed",
+      { answers: ["main.ts"] },
+    ],
+  ];
   for (const proof of ["snapshot", "replay"] as const)
-    for (const [name, reason, change] of rows) {
-      const directory = store();
-      const first = request(directory, { proof, ...change });
-      assert.deepEqual(
-        [first.built, first.decisions.at(-1)],
-        [true, reason],
-        `${name}, ${proof}`,
-      );
-      const second = request(directory, { proof });
-      assert.equal(second.built, name !== "nothing", `${name}, ${proof}`);
-      assert.equal(second.result.status, 0);
-    }
+    for (const [name, reason, change] of proof === "replay"
+      ? [...rows, ...replayed]
+      : rows)
+      ledger.row(`${name}, ${proof}`, () => {
+        const directory = store();
+        const first = request(directory, { proof, ...change });
+        assert.deepEqual([first.built, first.decisions.at(-1)], [true, reason]);
+        const second = request(directory, { proof });
+        assert.equal(second.built, name !== "nothing");
+        assert.equal(second.result.status, 0);
+      });
 
-  // 2. A deferred publication that cannot finish still ends the request.
+  // 2. A stored build answers its own request alone.
+  for (const proof of ["snapshot", "replay"] as const)
+    ledger.row(`requests apart, ${proof}`, () => {
+      const directory = store();
+      const built = (change: Partial<Edges>): boolean =>
+        request(directory, { proof, ...change }).built;
+      assert.equal(built({ name: "one" }), true);
+      assert.equal(built({ name: "two" }), true, "another request builds");
+      assert.equal(built({ name: "one" }), false, "and evicts nothing");
+      assert.equal(
+        built({ name: "one", admitted: false }),
+        true,
+        "a refused producer proof",
+      );
+    });
+  ledger.row("a moved input replaces the stored build", () => {
+    const directory = store();
+    request(directory, { proof: "replay" });
+    const moved = request(directory, {
+      proof: "replay",
+      answers: ["main.ts"],
+      after: (emitDir) =>
+        fs.writeFileSync(path.join(emitDir, "main.js"), "rebuilt"),
+    });
+    assert.equal(moved.built, true);
+    const next = request(directory, { proof: "replay" });
+    assert.equal(next.built, false);
+    assert.equal(
+      fs.readFileSync(path.join(next.emitDir, "main.js"), "utf8"),
+      "rebuilt",
+    );
+  });
+  ledger.row("no store", () => {
+    for (let index = 0; index < 2; ++index) {
+      const { built, decisions } = request(undefined);
+      assert.deepEqual(
+        [built, decisions],
+        [true, ["bypassed persistence-disabled"]],
+      );
+    }
+  });
+
+  // 3. A deferred publication that cannot finish still ends the request.
   const failure = "not-recorded cache-publication-io-or-output-failure";
   const many = 513;
   const unfinished: [string, Partial<Edges>][] = [
@@ -180,60 +245,64 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       },
     ],
   ];
-  for (const [name, change] of unfinished) {
-    const directory = store();
-    const first = request(directory, { ...change, defer: true });
-    const lock = path.join(
-      directory,
-      fs.readdirSync(directory).find((entry) => entry.endsWith(".lock"))!,
-    );
-    assert.equal(
-      RuntimeBuildAdmission.tryEnter(lock),
-      undefined,
-      "an unfinished publication holds its request",
-    );
-    for (;;) {
-      const step = first.publication!.step();
-      if (step === true) break;
-      if (step === false) continue;
-      await step;
-      // The first batch is read; the last one still has to be.
-      for (const entry of fs.readdirSync(first.emitDir))
-        fs.writeFileSync(path.join(first.emitDir, entry), "rewritten");
-    }
-    assert.equal(first.decisions.at(-1), failure, name);
-    const held = RuntimeBuildAdmission.tryEnter(lock);
-    assert.ok(held, `${name}: the request is free`);
-    held.release();
-    first.publication!.park();
-    assert.equal(request(directory).built, true, name);
-  }
+  for (const [name, change] of unfinished)
+    await ledger.rowAsync(name, async () => {
+      const directory = store();
+      const first = request(directory, { ...change, defer: true });
+      const lock = path.join(
+        directory,
+        fs.readdirSync(directory).find((entry) => entry.endsWith(".lock"))!,
+      );
+      assert.equal(
+        RuntimeBuildAdmission.tryEnter(lock),
+        undefined,
+        "an unfinished publication holds its request",
+      );
+      for (;;) {
+        const step = first.publication!.step();
+        if (step === true) break;
+        if (step === false) continue;
+        await step;
+        // The first batch is read; the last one still has to be.
+        for (const entry of fs.readdirSync(first.emitDir))
+          fs.writeFileSync(path.join(first.emitDir, entry), "rewritten");
+      }
+      assert.equal(first.decisions.at(-1), failure);
+      const held = RuntimeBuildAdmission.tryEnter(lock);
+      assert.ok(held, "the request is free");
+      held.release();
+      first.publication!.park();
+      assert.equal(request(directory).built, true);
+    });
 
-  // 3. The inputs that moved last are asked first, by any later request.
-  const ordered = store();
-  const asks = (...answers: (string | undefined)[]): string[][] =>
-    request(ordered, { proof: "replay", answers }).asked;
-  assert.deepEqual(asks(), [[]]);
-  assert.deepEqual(asks("a"), [[], ["a"]]);
-  assert.deepEqual(asks("b"), [["a"], ["b", "a"]]);
-  assert.deepEqual(asks("a"), [
-    ["b", "a"],
-    ["a", "b"],
-  ]);
-  assert.deepEqual(asks(), [["a", "b"]]);
-  const names = Array.from({ length: 16 }, (_, index) => `moved-${index}`);
-  for (const name of names) asks(name);
-  assert.deepEqual(asks(), [[...names].reverse()], "the latest sixteen stay");
-  const order = path.join(
-    ordered,
-    fs.readdirSync(ordered).find((entry) => entry.endsWith(".moved.json"))!,
-  );
-  for (const torn of ["{", '{"0":"a"}', '["a",1]']) {
-    fs.writeFileSync(order, torn);
-    assert.deepEqual(asks(), [[]], torn);
-  }
+  // 4. The inputs that moved last are asked first, by any later request.
+  ledger.row("the order of moved inputs", () => {
+    const ordered = store();
+    const asks = (...answers: (string | undefined)[]): string[][] =>
+      request(ordered, { proof: "replay", answers }).asked;
+    assert.deepEqual(asks(), [[]]);
+    assert.deepEqual(asks("a"), [[], ["a"]]);
+    assert.deepEqual(asks("b"), [["a"], ["b", "a"]]);
+    assert.deepEqual(asks("a"), [
+      ["b", "a"],
+      ["a", "b"],
+    ]);
+    assert.deepEqual(asks(), [["a", "b"]]);
+    const names = Array.from({ length: 16 }, (_, index) => `moved-${index}`);
+    for (const name of names) asks(name);
+    assert.deepEqual(asks(), [[...names].reverse()], "the latest sixteen stay");
+    const order = path.join(
+      ordered,
+      fs.readdirSync(ordered).find((entry) => entry.endsWith(".moved.json"))!,
+    );
+    for (const torn of ["{", '{"0":"a"}', '["a",1]'])
+      ledger.row(`a torn order ${torn}`, () => {
+        fs.writeFileSync(order, torn);
+        assert.deepEqual(asks(), [[]]);
+      });
+  });
 
-  // 4. A build carries its folder's paths to the run that takes it.
+  // 5. A build carries its folder's paths to the run that takes it.
   const carries: Partial<Edges> = {
     change: (result, emitDir) => ({
       ...result,
@@ -246,54 +315,69 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
     }),
   };
   for (const defer of [false, true]) {
-    const directory = store();
-    const producer = request(directory, { ...carries, defer });
-    producer.publication?.park();
-    const consumer = request(directory, { defer });
-    const { result, emitDir } = consumer;
-    assert.equal(consumer.built, false);
-    assert.deepEqual(
-      {
-        stdout: result.stdout,
-        stderr: result.stderr,
-        emittedFiles: result.emittedFiles,
-        emittedSources: result.emittedSources,
-        failures: result.emittedSourceProofFailures,
-        text: fs.readFileSync(path.join(emitDir, "main.js"), "utf8"),
-      },
-      {
-        stdout: `wrote ${emitDir}, then ${emitDir}`,
-        stderr: `warned in ${emitDir}`,
-        // A record does not list the files its bundle already names.
-        emittedFiles: defer ? [path.join(emitDir, "main.js")] : undefined,
-        emittedSources: {
-          [path.join(emitDir, "main.js")]: [path.join(root, "main.ts")],
+    ledger.row(defer ? "adopted" : "restored", () => {
+      const directory = store();
+      const producer = request(directory, { ...carries, defer });
+      producer.publication?.park();
+      const consumer = request(directory, { defer });
+      const { result, emitDir } = consumer;
+      assert.equal(consumer.built, false);
+      assert.deepEqual(
+        {
+          stdout: result.stdout,
+          stderr: result.stderr,
+          emittedFiles: result.emittedFiles,
+          emittedSources: result.emittedSources,
+          failures: result.emittedSourceProofFailures,
+          text: fs.readFileSync(path.join(emitDir, "main.js"), "utf8"),
         },
-        failures: { [path.join(emitDir, "main.js.map")]: "no source" },
-        text: "built",
-      },
-      defer ? "adopted" : "restored",
-    );
-    const escaping = store();
-    request(escaping, {
-      defer,
-      change: (fresh) => ({
-        ...fresh,
-        emittedSourceProofFailures: { [path.join(outside, "a.js")]: "moved" },
-      }),
-    }).publication?.park();
-    assert.equal(request(escaping, { defer }).built, true, "an outside path");
+        {
+          stdout: `wrote ${emitDir}, then ${emitDir}`,
+          stderr: `warned in ${emitDir}`,
+          // A record does not list the files its bundle already names.
+          emittedFiles: defer ? [path.join(emitDir, "main.js")] : undefined,
+          emittedSources: {
+            [path.join(emitDir, "main.js")]: [path.join(root, "main.ts")],
+          },
+          failures: { [path.join(emitDir, "main.js.map")]: "no source" },
+          text: "built",
+        },
+      );
+      if (defer) return;
+      // The run owns its copy, so its program cannot change the store.
+      fs.writeFileSync(path.join(emitDir, "main.js"), "rewritten");
+      const next = request(directory);
+      assert.equal(next.built, false);
+      assert.equal(
+        fs.readFileSync(path.join(next.emitDir, "main.js"), "utf8"),
+        "built",
+      );
+    });
+    ledger.row(`an outside path, ${defer ? "parked" : "stored"}`, () => {
+      const directory = store();
+      request(directory, {
+        defer,
+        change: (fresh) => ({
+          ...fresh,
+          emittedSourceProofFailures: { [path.join(outside, "a.js")]: "moved" },
+        }),
+      }).publication?.park();
+      assert.equal(request(directory, { defer }).built, true);
+    });
   }
 
-  // 5. A build whose outputs are gone leaves no parked folder.
-  const parked = path.join(root, "parked", "build");
-  assert.equal(
-    RuntimeBuildCache.park({
-      outputs: path.join(root, "absent"),
-      parked,
-      job: { format: "ttsx-runtime-parked-v1" },
-    }),
-    false,
-  );
-  assert.equal(fs.existsSync(parked), false);
+  // 6. A build whose outputs are gone leaves no parked folder.
+  ledger.row("a parked build without outputs", () => {
+    const parked = path.join(root, "parked", "build");
+    assert.equal(
+      RuntimeBuildCache.park({
+        outputs: path.join(root, "absent"),
+        parked,
+        job: { format: "ttsx-runtime-parked-v1" },
+      }),
+      false,
+    );
+    assert.equal(fs.existsSync(parked), false);
+  });
+  ledger.throwIfFailed("The store kept or refused the wrong builds");
 }
