@@ -197,7 +197,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
   // 2. How the program ends is how ttsx ends.
   const held =
     process.platform === "win32"
-      ? ["SIGINT", "SIGBREAK"]
+      ? ["SIGINT", "SIGBREAK", "SIGHUP"]
       : ["SIGINT", "SIGTERM", "SIGHUP"];
   const holds = held.map((signal) => `hold ${signal}`);
   const releases = held.map((signal) => `release ${signal}`);
@@ -346,7 +346,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
   for (const platform of ["linux", "win32"] as const) {
     const names = (
       platform === "win32"
-        ? ["SIGINT", "SIGBREAK"]
+        ? ["SIGINT", "SIGBREAK", "SIGHUP"]
         : ["SIGINT", "SIGTERM", "SIGHUP"]
     ) as NodeJS.Signals[];
     const order = [
@@ -368,7 +368,8 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
         assert.deepEqual(early.events, [...order, `kill ${signal}`]);
         assert.deepEqual(early.programs, []);
       }
-      // The terminal already sent SIGINT to the program itself.
+      // The terminal already sent SIGINT to the program itself, as a Windows
+      // console does with each of its events (samchon/ttsc#2723).
       let received: NodeJS.Signals[] = [];
       const late = new AuthoredLauncherSystem((_, child) => {
         late.receive(signal);
@@ -376,7 +377,10 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
         return { code: 3 };
       }, platform);
       assert.equal((await run(late)).code, 3);
-      assert.deepEqual(received, signal === "SIGINT" ? [] : [signal]);
+      assert.deepEqual(
+        received,
+        signal === "SIGINT" || platform === "win32" ? [] : [signal],
+      );
       assert.deepEqual(late.events, order);
     }
   }

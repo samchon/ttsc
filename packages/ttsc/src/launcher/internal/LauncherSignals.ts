@@ -10,12 +10,16 @@ import type { LauncherSystem } from "./LauncherSystem";
  * everything is cleaned up, with the listeners removed so the default action
  * ends the process with that signal.
  *
+ * WARNING (samchon/ttsc#2723): Windows forwards none. Closing the console
+ * (`SIGHUP`) and Ctrl+Break (`SIGBREAK`) reach every process of the console, and
+ * Node throws when it is asked to send either there.
+ *
  * @evidence contracts/common.md#principled-implementation A terminal delivers SIGINT to the whole process group, while a supervisor sends the other signals to one pid, so only those are forwarded.
  * @evidence contracts/common.md#clear-and-simple-design One object owns the listeners, the first signal and the child it forwards to.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The launcher ends by the signal itself, not by a status that imitates one, unless the platform cannot send it.
  * @evidence contracts/common.md#meaningful-documentation States why the launcher listens, what it forwards and how it ends.
- * @evidence contracts/portability.md#os-neutral-implementation Windows has no SIGHUP, and Node emulates only SIGINT and SIGBREAK there as signals a process can listen to.
- * @evidence contracts/performance.md#efficient-algorithms Two or three listeners per run.
+ * @evidence contracts/portability.md#os-neutral-implementation Windows delivers no SIGTERM, and Node reports its console events as SIGINT, SIGBREAK and SIGHUP, each of which the program receives itself.
+ * @evidence contracts/performance.md#efficient-algorithms Three listeners per run.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each run holds its own signals.
  * @evidence contracts/performance.md#bound-retention-and-release-resources `dispose` removes every listener, and `raise` calls it first.
  */
@@ -36,13 +40,13 @@ export class LauncherSignals {
   public constructor(private readonly system: LauncherSystem) {
     const signals: readonly NodeJS.Signals[] =
       system.platform === "win32"
-        ? ["SIGINT", "SIGBREAK"]
+        ? ["SIGINT", "SIGBREAK", "SIGHUP"]
         : ["SIGINT", "SIGTERM", "SIGHUP"];
     for (const signal of signals)
       this.releases.push(
         system.hold(signal, () => {
           this.received ??= signal;
-          if (signal !== "SIGINT") this.deliver(signal);
+          this.deliver(signal);
         }),
       );
   }
@@ -55,16 +59,14 @@ export class LauncherSignals {
    * @evidence contracts/common.md#clear-and-simple-design The program is remembered once; every later signal takes the same delivery.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An interrupt is left to the terminal, which already sent it to the program.
    * @evidence contracts/common.md#meaningful-documentation The summary states which signals are forwarded.
-   * @evidence contracts/portability.md#os-neutral-implementation Only signals the constructor listens to on this platform can be forwarded.
+   * @evidence contracts/portability.md#os-neutral-implementation Every signal the launcher hears on Windows is a console event, which the program received too, so none is sent there.
    * @evidenceExclude contracts/performance.md#efficient-algorithms One assignment and at most one signal.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A signal is an effect and is not shared.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One child is held for the life of the run.
    */
   public forwardTo(child: LauncherSignals.ForwardTarget): void {
     this.child = child;
-    if (this.received !== undefined && this.received !== "SIGINT") {
-      this.deliver(this.received);
-    }
+    if (this.received !== undefined) this.deliver(this.received);
   }
 
   /**
@@ -123,9 +125,12 @@ export class LauncherSignals {
     for (const release of this.releases.splice(0)) release();
   }
 
+  /** Send the program a signal that only the launcher received. */
   private deliver(signal: NodeJS.Signals): void {
     const child = this.child;
     if (
+      signal !== "SIGINT" &&
+      this.system.platform !== "win32" &&
       child !== undefined &&
       child.exitCode === null &&
       child.signalCode === null
