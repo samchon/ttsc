@@ -6,6 +6,7 @@ import (
   "maps"
   "os"
   "path/filepath"
+  "reflect"
   "slices"
   "testing"
 
@@ -20,7 +21,8 @@ import (
 // provider changes the types of files that import nothing.
 //
 //  1. Load two modules, a global provider and the declaration files they import,
-//     and graph them: every importer is replayed and nothing failed.
+//     and graph them: every importer is replayed and nothing failed. An update
+//     without an edit is the same graph, and one that lacks a file replays it.
 //  2. Put a source file before the declaration file of one module's import and
 //     update the graph for the other module, then for this one: only the named
 //     file is replayed, and only its own failure appears.
@@ -98,6 +100,15 @@ func TestTransformGraphReplaysOnlyWhatAnEditCanMove(t *testing.T) {
   graph, replayed := newTransformGraph(program, root, nil, nil)
   if replayed != 3 || len(graph.InputProofFailures) != 0 {
     t.Fatalf("the first graph replayed %d files with the failures %v", replayed, graph.InputProofFailures)
+  }
+  if again, replayed := UpdateTransformGraph(program, root, nil, graph); replayed != 0 || !reflect.DeepEqual(again, graph) {
+    t.Errorf("an update without an edit replayed %d files and moved the graph from %+v to %+v", replayed, graph, again)
+  }
+  unheld := *graph
+  unheld.Edges = maps.Clone(graph.Edges)
+  delete(unheld.Edges, "src/two.ts")
+  if again, replayed := UpdateTransformGraph(program, root, nil, &unheld); replayed != 1 || !reflect.DeepEqual(again.Candidates, graph.Candidates) {
+    t.Errorf("a file the last graph lacks was replayed %d times and gave %v", replayed, again.Candidates)
   }
   everyone := slices.Sorted(maps.Keys(graph.Edges))
   for _, step := range []struct {
