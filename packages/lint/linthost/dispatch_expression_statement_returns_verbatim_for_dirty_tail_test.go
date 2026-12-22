@@ -10,12 +10,12 @@ import (
 // printExpressionStatement falls back to verbatim when the gap between the
 // inner expression's end and the statement's end holds a comment.
 //
-// tailIsCleanTerminator guards against comments in the trailing gap: re-
-// minting the semicolon would silently drop any token other than `;` in that
-// position. An expression statement like `foo() /* note */;` has a comment
-// between `foo()` and `;`, so the printer cannot safely reconstruct the tail
-// and must emit the whole statement verbatim instead. This test checks the
-// direct printer output, not a `ttsc format` pass.
+// Writing the semicolon anew would silently drop a comment in that gap, the
+// only thing the grammar allows there beside the `;`. An expression statement
+// like `foo() /* note */;` has a comment between `foo()` and `;`, so the
+// printer cannot safely reconstruct the tail and must emit the whole
+// statement verbatim instead. This test checks the direct printer output, not
+// a `ttsc format` pass.
 //
 //  1. Parse `foo() /* note */;` as an expression statement.
 //  2. Dispatch the ExpressionStatement through PrintNode.
