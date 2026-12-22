@@ -19,7 +19,9 @@ import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult"
 import { CompilationSnapshot } from "./CompilationSnapshot";
 import { ResidentTransformChannel } from "./ResidentTransformChannel";
 import type { ResidentTransformDelta } from "./ResidentTransformDelta";
+import type { BuildEdges } from "./build/BuildEdges";
 import { NativePluginArguments } from "./build/NativePluginArguments";
+import { WatchInputPublication } from "./build/WatchInputPublication";
 import { appendBuildOutput, mergeCheckGraphs } from "./build/appendBuildOutput";
 import { mergeEnvironmentInputs } from "./build/mergeEnvironmentInputs";
 import { normalizeBuildOutput } from "./build/normalizeBuildOutput";
@@ -79,6 +81,7 @@ import { spawnNative } from "./spawnNative";
  *
  * @param options Compiler context of the transform.
  * @param resident Line to the resident hosts, from a transform worker.
+ * @param edges Answers in place of the programs this transform would start.
  * @returns A `{ result, typescript }` pair where `typescript` maps output paths
  *   to their transformed TypeScript source text, and `pluginSources` the state
  *   of every Go source directory the plugins supplied to their binaries.
@@ -96,6 +99,7 @@ import { spawnNative } from "./spawnNative";
 export function transformProjectInMemory(
   options: ITtscCompilerContext,
   resident?: ResidentTransformChannel.IEnd,
+  edges: BuildEdges = {},
 ): {
   /** Optional plugin-reported per-file dependencies used as advisory inputs. */
   dependencies?: Record<string, string[]>;
@@ -154,29 +158,32 @@ export function transformProjectInMemory(
   delta?: ResidentTransformDelta;
 } {
   const cwd = path.resolve(options.cwd ?? process.cwd());
-  const loaded = loadProjectPlugins({
-    binary:
-      resolveBinary({
-        env: SidecarEnvironment.merge(process.env, options.env),
-      }) ?? "",
-    cacheDir:
-      options.cacheDir ??
-      SidecarEnvironment.read(options.env, "TTSC_CACHE_DIR"),
-    cwd,
-    entries: options.plugins,
-    env: inheritedSidecarEnv(options.env, options.binary),
-    pluginConfigDir: options.pluginConfigDir,
-    projectRoot: options.projectRoot,
-    sourceTransform: resident !== undefined,
-    skipStandaloneCheck: (plugins) =>
-      selectNativeTransform(plugins).linkedCheck !== undefined,
-    tsconfig: options.tsconfig,
-  });
+  const loaded = WatchInputPublication.run(
+    (edges.plugins ?? loadProjectPlugins.steps)({
+      binary:
+        resolveBinary({
+          env: SidecarEnvironment.merge(process.env, options.env),
+        }) ?? "",
+      cacheDir:
+        options.cacheDir ??
+        SidecarEnvironment.read(options.env, "TTSC_CACHE_DIR"),
+      cwd,
+      entries: options.plugins,
+      env: inheritedSidecarEnv(options.env, options.binary),
+      pluginConfigDir: options.pluginConfigDir,
+      projectRoot: options.projectRoot,
+      sourceTransform: resident !== undefined,
+      skipStandaloneCheck: (plugins) =>
+        selectNativeTransform(plugins).linkedCheck !== undefined,
+      tsconfig: options.tsconfig,
+    }),
+  );
   return CompilationSnapshot.run(
     options.env,
     loaded.project.root,
     [cwd, path.dirname(loaded.project.path)],
-    (env) => transformWithSnapshot({ ...options, env }, loaded, resident),
+    (env) =>
+      transformWithSnapshot({ ...options, env }, loaded, resident, edges),
   );
 }
 
@@ -185,12 +192,14 @@ function transformWithSnapshot(
   options: ITtscCompilerContext,
   loaded: ReturnType<typeof loadProjectPlugins>,
   resident: ResidentTransformChannel.IEnd | undefined,
+  edges: BuildEdges,
 ): ReturnType<typeof transformProjectInMemory> {
   if (loaded.nativePlugins.length !== 0) {
     const { nativeHostInputs, ...transformed } = transformProjectWithPlugins(
       options,
       loaded,
       resident,
+      edges,
     );
     // Every step below runs binaries built from these sources, so the output
     // is a function of their state, which the envelope carries for a consumer
@@ -215,6 +224,7 @@ function transformWithSnapshot(
       loaded.project,
       resident,
       loaded.identities,
+      edges,
       loaded,
     );
   return {
@@ -271,6 +281,7 @@ function transformProjectWithNativeHost(
   project: ITtscParsedProjectConfig,
   resident: ResidentTransformChannel.IEnd | undefined,
   identities: PluginContentIdentities.Store | undefined,
+  edges: BuildEdges,
   baseline?: {
     hostInputHashes: Readonly<Record<string, string | null>>;
     hostInputRealpaths: Readonly<Record<string, string | null>>;
@@ -332,7 +343,7 @@ function transformProjectWithNativeHost(
     project.root,
     SidecarEnvironment.merge(env),
   );
-  const binary = buildNativeCompiler({
+  const binary = (edges.compiler ?? buildNativeCompiler)({
     cacheBaseDir: project.root,
     cacheDir:
       options.cacheDir ??
@@ -361,7 +372,7 @@ function transformProjectWithNativeHost(
         );
   const res =
     answer ??
-    spawnNative(binary, ["api-transform", ...args], {
+    (edges.spawn ?? spawnNative)(binary, ["api-transform", ...args], {
       additionalProjectRoots: [path.dirname(project.path)],
       cwd: project.root,
       env: CompilationSnapshot.lastStage(environment),
@@ -418,6 +429,7 @@ function transformProjectWithPlugins(
   options: ITtscCompilerContext,
   loaded: ReturnType<typeof loadProjectPlugins>,
   resident: ResidentTransformChannel.IEnd | undefined,
+  edges: BuildEdges,
 ): {
   dependencies?: Record<string, string[]>;
   dependenciesComplete?: string[];
@@ -454,6 +466,7 @@ function transformProjectWithPlugins(
     loaded.nativePlugins,
     standaloneChecks,
     loaded.identities,
+    edges,
   );
   // A linked check runs inside the transform. With no intervening invocation
   // the discovery witnesses can go straight to that single boundary.
@@ -502,6 +515,7 @@ function transformProjectWithPlugins(
       project,
       resident,
       loaded.identities,
+      edges,
     );
     const { hostInputs, hostInputHashes, hostInputRealpaths } = mergeHostInputs(
       checkProof,
@@ -580,9 +594,11 @@ function transformProjectWithPlugins(
       manifest.linked,
       configOrigin,
       loaded.identities,
+      edges,
     ),
     resident,
     loaded.identities,
+    edges,
   );
   if (res.error) {
     throw new Error(
@@ -651,6 +667,7 @@ function runNativeTransform(
   env: NodeJS.ProcessEnv,
   resident: ResidentTransformChannel.IEnd | undefined,
   identities: PluginContentIdentities.Store | undefined,
+  edges: BuildEdges,
 ): {
   error?: Error;
   status: number | null;
@@ -679,7 +696,7 @@ function runNativeTransform(
     );
     if (answer !== undefined) return answer;
   }
-  return spawnNative(plugin.binary, args, {
+  return (edges.spawn ?? spawnNative)(plugin.binary, args, {
     additionalProjectRoots: [path.dirname(project.path)],
     cwd: project.root,
     // The transform is the last stage (samchon/ttsc#2165).
@@ -794,6 +811,7 @@ function runNativeChecks(
   nativePlugins: readonly ITtscLoadedNativePlugin[],
   checks: readonly ITtscLoadedNativePlugin[],
   identities: PluginContentIdentities.Store | undefined,
+  edges: BuildEdges,
 ): TtscBuildResult {
   let result: TtscBuildResult = {
     diagnostics: [],
@@ -815,6 +833,7 @@ function runNativeChecks(
       [],
       configOrigin,
       identities,
+      edges,
     ),
   };
   const roots = [
@@ -833,7 +852,11 @@ function runNativeChecks(
     const checked = runNativeCheckWithObservations(
       plugin,
       (extraArgs) => {
-        const res = spawnNative(plugin.binary, [...args, ...extraArgs], launch);
+        const res = (edges.spawn ?? spawnNative)(
+          plugin.binary,
+          [...args, ...extraArgs],
+          launch,
+        );
         if (res.error) {
           throw new Error(
             `ttsc.transform.check: failed to spawn ${plugin.binary}: ${res.error.message}`,
@@ -907,7 +930,8 @@ function nativePluginEnv(
   tsgoBinary: string,
   linked: readonly ITtscLoadedNativePlugin[] | string,
   pluginConfigDir: string | undefined,
-  identities?: PluginContentIdentities.Store,
+  identities: PluginContentIdentities.Store | undefined,
+  edges: BuildEdges,
 ): NodeJS.ProcessEnv {
   const env = SidecarEnvironment.merge(
     process.env,
@@ -921,7 +945,7 @@ function nativePluginEnv(
     options.env,
     { TTSC_TSGO_BINARY: tsgoBinary },
   );
-  const node = resolveNodeBinary(env, projectRoot, identities);
+  const node = (edges.node ?? resolveNodeBinary)(env, projectRoot, identities);
   SidecarEnvironment.write(env, BATCH_ENV, "1");
   SidecarEnvironment.write(env, "TTSC_NODE_BINARY", node);
   SidecarEnvironment.write(
