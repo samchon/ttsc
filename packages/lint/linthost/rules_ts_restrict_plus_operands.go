@@ -66,8 +66,10 @@ func (restrictPlusOperands) Check(ctx *Context, node *shimast.Node) {
 // rule cares about. A union is accepted only when every constituent
 // lands in the same primitive bucket — `string | number` is
 // deliberately rejected because each branch would coerce the other
-// side differently at runtime. One part of an intersection is enough, so a
-// branded string is a string.
+// side differently at runtime. A constituent whose type says nothing does not
+// count, so for an unconstrained `T` the union `string | T` is judged as
+// `string`. One part of an intersection is enough, so a branded string is a
+// string.
 type restrictPlusOperandsBucket int
 
 const (
@@ -79,15 +81,23 @@ const (
 )
 
 func restrictPlusOperandsKind(checker *shimchecker.Checker, t *shimchecker.Type) restrictPlusOperandsBucket {
+  is := func(flags shimchecker.TypeFlags) bool { return typeIsAlwaysOf(checker, t, flags) }
   switch {
-  case typeIsString(checker, t):
+  case is(shimchecker.TypeFlagsStringLike):
     return restrictPlusOperandsString
-  case typeIsAlwaysOf(checker, t, shimchecker.TypeFlagsNumberLike):
+  case is(shimchecker.TypeFlagsNumberLike):
     return restrictPlusOperandsNumber
-  case typeIsAlwaysOf(checker, t, shimchecker.TypeFlagsBigIntLike):
+  case is(shimchecker.TypeFlagsBigIntLike):
     return restrictPlusOperandsBigInt
-  case typeIsAlwaysOf(checker, t, typeFlagsOpen):
+  case is(typeFlagsOpen):
     return restrictPlusOperandsAny
+  // From here on t is a union, and its open members leave the others to decide.
+  case is(shimchecker.TypeFlagsStringLike | typeFlagsOpen):
+    return restrictPlusOperandsString
+  case is(shimchecker.TypeFlagsNumberLike | typeFlagsOpen):
+    return restrictPlusOperandsNumber
+  case is(shimchecker.TypeFlagsBigIntLike | typeFlagsOpen):
+    return restrictPlusOperandsBigInt
   }
   return restrictPlusOperandsOther
 }
