@@ -624,9 +624,10 @@ func (r *rewriter) rewriteFromDir(fromDir string, specifier string, importer *sh
 // it before anything else. Otherwise the compiler's answer comes first: only it
 // knows whether an earlier target is a directory and which file the
 // package.json there names. The layout rules answer what it leaves unresolved.
-// A name it resolves to a file without an output stays as authored, a
-// declaration included: a later target is a module the type checker never read
-// (samchon/ttsc#2830).
+// A source of an installed package has no output, so its name stays as authored
+// instead of naming a later target, which is another module. A declaration file
+// only describes a module, so `["./types/*", "./src/*"]` goes on to the target
+// that implements it (samchon/ttsc#2830).
 func (r *rewriter) resolveSource(specifier string, importer *shimast.SourceFile) (string, bool) {
   if r.resolvedSpecs != nil {
     if cached, ok := r.resolvedSpecs[specifier]; ok {
@@ -666,19 +667,19 @@ func (r *rewriter) resolveSourceUncached(specifier string, importer *shimast.Sou
   return "", false
 }
 
-// compilerSource reports whether the compiler resolves specifier and returns the
-// Program source it names. The source is "" for a declaration, a source of an
-// installed package and a file outside the Program, which have no output.
+// compilerSource reports whether the compiler resolves specifier to a module and
+// returns the Program source it names. The source is "" for an installed package
+// and a file outside the Program, which have no output. A project's declaration
+// file settles nothing: the layout rules look for the source it describes.
 func (r *rewriter) compilerSource(specifier string, importer *shimast.SourceFile) (source string, resolved bool) {
   if r.resolveModule == nil {
     return "", false
   }
   file, resolved := r.resolveModule(importer, specifier)
-  source = r.sourceFiles[r.sourceKey(file)]
-  if isDeclarationSource(source) {
-    source = ""
+  if isDeclarationSource(file) {
+    return "", false
   }
-  return source, resolved
+  return r.sourceFiles[r.sourceKey(file)], resolved
 }
 
 // lookupSource checks whether candidate corresponds to a Program source that
