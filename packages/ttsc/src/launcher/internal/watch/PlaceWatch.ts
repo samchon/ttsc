@@ -73,7 +73,7 @@ export class PlaceWatch<Place extends { readonly path: string }> {
    * others. A directory is looked at again once its watch is open, since what
    * appeared before announced nothing.
    *
-   * @evidence contracts/common.md#principled-implementation The loop ends only when no watch was opened since the places were last asked, so nothing falls between the question and the watch.
+   * @evidence contracts/common.md#principled-implementation The loop ends only when no watch was opened and no place came since the places were last asked, so nothing falls between the question and the watch.
    * @evidence contracts/common.md#clear-and-simple-design One loop asks, reports, renews and opens.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A watch opened on a directory another one replaced is closed instead of trusted.
    * @evidence contracts/common.md#meaningful-documentation The summary states why a directory is looked at twice.
@@ -91,7 +91,11 @@ export class PlaceWatch<Place extends { readonly path: string }> {
         const gone = new Set(moved);
         this.held = this.held.filter((place) => !gone.has(place));
         const kept = this.owner.onMoved(moved);
-        if (kept.length !== 0) this.held = [...this.held, ...kept];
+        if (kept.length !== 0) {
+          this.held = [...this.held, ...kept];
+          // They were not asked yet.
+          opened = true;
+        }
       }
       const directories = this.nearestDirectories();
       for (const [directory, watcher] of this.watchers)

@@ -26,6 +26,10 @@ import type { watchDirectory } from "./watchDirectory";
  * A link that disappeared is waited for further, since an install removes it
  * before it creates it anew.
  *
+ * So is a package that would stand nearer to a source than the one the Program
+ * found: resolution then prefers it, and no member lies there to tell
+ * (samchon/ttsc#2418).
+ *
  * @evidence contracts/common.md#principled-implementation Where a link leads is asked of the filesystem and compared with where it led; one that moved while the build read is told by its own change time.
  * @evidence contracts/common.md#clear-and-simple-design This owner knows which links matter; `PlaceWatch` hears them, and the topology only hands over its members.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package manager's layout is assumed; any link that leads to a member counts.
@@ -40,6 +44,8 @@ export class MemberLinkWatch {
   /** The links read from each `node_modules` or scope directory. */
   private holders = new Map<string, Holder>();
   private members = new Set<string>();
+  /** The names of the packages the members belong to. */
+  private names: ReadonlySet<string> = new Set();
   private readonly places: PlaceWatch<Link>;
   /** Whether a link moved since the members were handed over. */
   private stale = false;
@@ -51,12 +57,31 @@ export class MemberLinkWatch {
       moved: ({ path: link, target }) => targetOf(link) !== target,
       onError: topology.onError,
       onMoved: (moved) => {
-        this.stale = true;
-        topology.onMoved(moved.map(({ path: link }) => link));
-        return moved.map(({ path: link }) => ({
-          path: link,
-          target: targetOf(link),
-        }));
+        // A nearer `node_modules` can hold no more than ttsc's own cache, so
+        // its appearance only brings the packages within reach.
+        const appeared = moved.filter(
+          (place) =>
+            place.nearer === true &&
+            path.basename(place.path) === "node_modules",
+        );
+        const led = moved.filter((place) => !appeared.includes(place));
+        if (led.length !== 0) {
+          this.stale = true;
+          topology.onMoved(led.map(({ path: link }) => link));
+        }
+        return [
+          ...led.map(({ path: link }) => ({
+            path: link,
+            target: targetOf(link),
+          })),
+          ...appeared.flatMap(({ path: holder }) =>
+            [...this.names].map((name) => ({
+              nearer: true,
+              path: path.join(holder, name),
+              target: "",
+            })),
+          ),
+        ];
       },
       openDirectoryWatch: topology.openDirectoryWatch,
     });
@@ -110,12 +135,12 @@ export class MemberLinkWatch {
       }
     const links = new Map<string, string>();
     const heard = new Set<string>();
-    for (const { path: link, target } of this.places.places) {
+    for (const { nearer, path: link, target } of this.places.places) {
       heard.add(link);
-      if (target === "") links.set(link, target);
+      if (target === "" && nearer !== true) links.set(link, target);
     }
     const visited = new Set<string>();
-    const doubtful: string[] = [];
+    const fresh: Holder[] = [];
     for (const directory of directories) {
       addLinks(directory, links, visited);
       if (path.basename(directory) === "node_modules") continue;
@@ -134,11 +159,27 @@ export class MemberLinkWatch {
           holder !== previous.get(location) &&
           !changedBeforeRead(holder.changedAt, since)
         )
-          doubtful.push(...holder.links.keys());
+          fresh.push(holder);
       }
     }
-    this.places.expect(
-      [...links].map(([link, target]) => ({ path: link, target })),
+    this.names = new Set(
+      [...directories, ...links.keys()].flatMap(
+        (location) => packageNameOf(location) ?? [],
+      ),
+    );
+    const nearer = this.nearerPlaces(directories);
+    this.places.expect([
+      ...[...links].map(([link, target]) => ({ path: link, target })),
+      ...nearer.absent.map((place) => ({
+        nearer: true,
+        path: place,
+        target: "",
+      })),
+    ]);
+    const doubtful = fresh.flatMap((holder) =>
+      [...holder.entries].filter(
+        (entry) => holder.links.has(entry) || nearer.present.has(entry),
+      ),
     );
     if (
       since !== undefined &&
@@ -167,7 +208,11 @@ export class MemberLinkWatch {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
    */
   public hear(location?: string): boolean {
-    return this.places.hear(location);
+    return (
+      this.places.hear(location) &&
+      // What a new one holds beside packages is the topology's to decide.
+      path.basename(location!) !== "node_modules"
+    );
   }
 
   /**
@@ -186,14 +231,68 @@ export class MemberLinkWatch {
     this.places.close();
     this.holders.clear();
   }
+
+  /**
+   * Where a package of a member can stand nearer to a source than the
+   * `node_modules` that supplies it. Only directories below such a one count,
+   * and none inside a package: a copy nested there comes with a change of the
+   * package itself.
+   */
+  private nearerPlaces(directories: ReadonlySet<string>): {
+    absent: string[];
+    present: Set<string>;
+  } {
+    const absent: string[] = [];
+    const present = new Set<string>();
+    if (this.names.size === 0) return { absent, present };
+    const answers = new Map<string, boolean>();
+    const supplied = (directory: string): boolean => {
+      const known = answers.get(directory);
+      if (known !== undefined) return known;
+      const parent = path.dirname(directory);
+      const answer =
+        parent !== directory &&
+        (this.holders.has(path.join(parent, "node_modules")) ||
+          supplied(parent));
+      answers.set(directory, answer);
+      return answer;
+    };
+    for (const directory of directories) {
+      if (
+        directory.split(path.sep).includes("node_modules") ||
+        !supplied(directory)
+      )
+        continue;
+      const holder = path.join(directory, "node_modules");
+      if (!this.holders.has(holder)) {
+        absent.push(holder);
+        continue;
+      }
+      for (const name of this.names) {
+        const place = path.join(holder, name);
+        if (this.holders.get(path.dirname(place))?.entries.has(place))
+          present.add(place);
+        else absent.push(place);
+      }
+    }
+    return { absent, present };
+  }
 }
 
-/** A link and the physical path it leads to, empty while it leads nowhere. */
-type Link = { path: string; target: string };
+/** A link, or a place none stands at yet, and where it leads. */
+type Link = {
+  /** Whether a package found farther up would be found here instead. */
+  nearer?: boolean;
+  path: string;
+  /** The physical path, empty while it leads nowhere. */
+  target: string;
+};
 
 /** What one directory of packages holds. */
 type Holder = {
   changedAt: number | undefined;
+  /** The paths of all its entries. */
+  entries: ReadonlySet<string>;
   /** Its links, each with the physical path it leads to. */
   links: ReadonlyMap<string, string>;
   /** Its scopes, which hold packages of their own. */
@@ -228,11 +327,13 @@ function readHolder(
   );
   if (changedAt === undefined) return undefined;
   if (last?.changedAt === changedAt) return last;
+  const entries = new Set<string>();
   const links = new Map<string, string>();
   const scopes: string[] = [];
   try {
     for (const entry of fs.readdirSync(location, { withFileTypes: true })) {
       const child = path.join(location, entry.name);
+      entries.add(child);
       if (entry.isSymbolicLink()) links.set(child, targetOf(child));
       else if (!entry.isDirectory()) continue;
       if (entry.name.startsWith("@")) scopes.push(child);
@@ -243,9 +344,22 @@ function readHolder(
   }
   return {
     changedAt: changedBeforeRead(changedAt, readAt) ? changedAt : undefined,
+    entries,
     links,
     scopes,
   };
+}
+
+/** The package an entry of `node_modules`, or of a scope in it, stands for. */
+function packageNameOf(location: string): string | undefined {
+  const name = path.basename(location);
+  const parent = path.dirname(location);
+  const holder = path.basename(parent);
+  if (holder === "node_modules") return /^[@.]/.test(name) ? undefined : name;
+  return holder.startsWith("@") &&
+    path.basename(path.dirname(parent)) === "node_modules"
+    ? path.join(holder, name)
+    : undefined;
 }
 
 /**
