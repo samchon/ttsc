@@ -24,7 +24,8 @@ func TestDumpPathMapperRejectsUnportableRootsAndCollisions(t *testing.T) {
     file    string
   }{
     {"windows-drive", "C:/checkout/app", "D:/shared/value.ts"},
-    {"unc-share", "//server/share-a/app", "//server/share-b/value.ts"},
+    // Windows looks for the server. The name of another one waits for the network.
+    {"unc-share", "//localhost/ttsc-absent-a/app", "//localhost/ttsc-absent-b/value.ts"},
   } {
     t.Run(test.name, func(t *testing.T) {
       mapper := newDumpPathMapper(test.project)

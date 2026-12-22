@@ -38,9 +38,11 @@ func TestAPathWithNoLinkResolvesToItsOwnSpelling(t *testing.T) {
       `C:\`,
       `C:\ttsc-evidence-sales`,
       `C:\ttsc-evidence-sales\schema`,
-      `\\ttsc-evidence-server\share`,
-      `\\ttsc-evidence-server\share\sales`,
-      `//ttsc-evidence-server/share`,
+      // Windows looks for the server. The name of another one waits for the
+      // network.
+      `\\localhost\ttsc-evidence-share`,
+      `\\localhost\ttsc-evidence-share\sales`,
+      `//localhost/ttsc-evidence-share`,
       `\\?\C:\ttsc-evidence-sales`,
     )
   } else {
