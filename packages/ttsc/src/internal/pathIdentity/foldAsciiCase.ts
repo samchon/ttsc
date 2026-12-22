@@ -3,8 +3,8 @@
  * probes of a directory observe.
  *
  * Native tables decide the case of other letters and differ between volumes, so
- * those keep their spelling. Call this only for a directory whose
- * insensitivity was observed or reported.
+ * those keep their spelling. Call this only for a directory whose insensitivity
+ * was observed or reported.
  *
  * @param value A name, or a path whose directories all ignore case.
  * @evidence contracts/common.md#principled-implementation The probes compare ASCII letters, so only their equivalence is known; other letters are left distinct.
