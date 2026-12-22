@@ -257,7 +257,8 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
     link("other", linked);
     assert.deepEqual(
       await reported(path.dirname(linked), "rename"),
-      edited(linked),
+      // A member was named through the link, so the Program is loaded again.
+      [...edited(linked), { invalidate: true, kind: "compiler" }],
       named("a retargeted link brings the file behind it"),
     );
     assert.deepEqual(

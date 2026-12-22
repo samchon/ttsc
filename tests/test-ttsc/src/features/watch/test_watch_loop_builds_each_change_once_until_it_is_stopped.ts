@@ -47,7 +47,9 @@ type Build = (
  *    not lost: the next build selects everything again.
  * 5. An edited, a deleted and a recreated config each select everything again.
  * 6. A delegated project's change alone is told as such.
- * 7. A lost watcher is reported, and later changes no longer count as complete.
+ * 7. A watcher the system ends is reported and opened again: what was written
+ *    meanwhile and what follows start a build, which is not told its changes are
+ *    complete. One that ends again at once is opened with the next build.
  * 8. Every way to stop closes each owner once, waits for the running build, prints
  *    no marker for it, hears no more events, and reports the status of the last
  *    completed build.
@@ -205,6 +207,31 @@ async function verifyBuilds(): Promise<void> {
     watch.edit("main.ts");
     assert.equal(await watch.settle(), 14);
     assert.deepEqual(builds.splice(0), [{ changed: [at("main.ts")] }]);
+    // Written while nothing listened, and then heard by the watcher opened again.
+    watch.fail(new Error("ended"));
+    fs.writeFileSync(at("peer.ts"), "export const silent = 1;\n");
+    assert.equal(await watch.settle(), 15);
+    assert.deepEqual(builds.splice(0), [{ changed: [at("peer.ts")] }]);
+    watch.edit("peer.ts");
+    assert.equal(await watch.settle(), 16);
+    assert.deepEqual(builds.splice(0), [
+      { changed: [at("peer.ts")], complete: true },
+    ]);
+    // One that ends again without an event waits for the next build.
+    for (const _ of [1, 2]) {
+      watch.fail(new Error("ended"));
+      assert.equal(await watch.settle(), 16);
+    }
+    assert.throws(() => watch.deliver(at("main.ts"), "change"), /observes/);
+    watch.delegate.onChange();
+    assert.equal(await watch.settle(), 17);
+    watch.edit("main.ts");
+    assert.equal(await watch.settle(), 18);
+    assert.deepEqual(builds.splice(0).at(-1), {
+      changed: [at("main.ts")],
+      complete: true,
+    });
+    assert.equal(watch.errors.splice(0).length, 3);
   } finally {
     await watch.stop();
   }
@@ -491,7 +518,7 @@ function open(argv: string[] = [], checkOnly = false) {
 
   // The topology, on this thread and over recorded watchers.
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
-  const failing = new Set<(error: Error) => void>();
+  const failing = new Map<(error: Error) => void, () => boolean>();
   let listings = 0;
   let located = 0;
   const create = (
@@ -507,9 +534,16 @@ function open(argv: string[] = [], checkOnly = false) {
           recursive,
           listener,
         );
+        const recorded = recorder.watchers.at(-1)!;
         return {
           close: () => watcher.close(),
-          on: (_event, handler) => failing.add(handler),
+          on: (_event, handler) =>
+            failing.set(
+              handler,
+              () =>
+                recorded.active &&
+                (location === source || (recursive && location === root)),
+            ),
         };
       },
       recorder.openFileWatch,
@@ -631,7 +665,9 @@ function open(argv: string[] = [], checkOnly = false) {
     errors,
     /** Report an error on the watcher of the sources. */
     fail: (error: Error) => {
-      for (const handler of [...failing].slice(-1)) handler(error);
+      const ended = [...failing].filter(([, hears]) => hears());
+      assert.equal(ended.length, 1, "one watcher hears the sources");
+      for (const [handler] of ended) handler(error);
     },
     files,
     held: () => [...signals.keys()],
