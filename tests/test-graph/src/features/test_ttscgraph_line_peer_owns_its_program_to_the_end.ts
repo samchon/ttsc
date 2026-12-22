@@ -88,6 +88,17 @@ export async function test_ttscgraph_line_peer_owns_its_program_to_the_end(): Pr
     ]);
   }
   {
+    // The reader is still open, and emits the error of its input again.
+    const { child, peer, events } = open();
+    child.stdout.destroy(new Error("read ECONNRESET"));
+    await settle();
+    assert.deepEqual(events, ["error: read ECONNRESET"]);
+    child.close(1);
+    await assert.rejects(async () => peer.close(true), {
+      message: "read ECONNRESET",
+    });
+  }
+  {
     const { child, peer } = open(new SuppliedChild(), { stderr: "drain" });
     child.stderr.write("ignored");
     await settle();

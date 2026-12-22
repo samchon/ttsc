@@ -216,6 +216,9 @@ export namespace TtscGraphLinePeer {
       child.stderr.on("data", captureStderr);
     } else child.stderr.resume();
     lines.on("line", events.line);
+    // The interface emits its input's error again, and an unheard one ends this
+    // process. The stream's own listener above has reported it.
+    lines.on("error", () => undefined);
     child.on("error", events.error);
     child.on("exit", events.exit);
     const forceTerminationAndJoin = () => {
