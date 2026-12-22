@@ -39,9 +39,8 @@ export async function test_runtimebuildcache_parks_an_unpublished_build_for_the_
     let recorded = 0;
     let sequence = 0;
     let failing = false;
-    // What names the request, by which proof, and whether a build changes it.
+    // What names the request, and whether a build changes it.
     let named = "build";
-    let snapshots = false;
     let renaming = false;
     const request = (
       after: "park" | "defer" | "inline",
@@ -57,9 +56,8 @@ export async function test_runtimebuildcache_parks_an_unpublished_build_for_the_
       const result = RuntimeBuildCache.run({
         directory,
         emitDir,
-        capture: () => (snapshots ? named : undefined),
         admit: () => true,
-        identity: () => (snapshots ? undefined : named),
+        identity: () => named,
         replay: (stored) =>
           Object.keys(stored.compilerObservations ?? {})[0] === `state-${disk}`
             ? undefined
@@ -197,18 +195,15 @@ export async function test_runtimebuildcache_parks_an_unpublished_build_for_the_
     // A request that changed while it compiled does not name what was built,
     // so its build is not there when the request changes back.
     disk = 5;
-    for (snapshots of [false, true]) {
-      const before: number = builds;
-      named = "build";
-      renaming = true;
-      request("park");
-      named = "build";
-      renaming = false;
-      request("park");
-      assert.equal(builds, before + 2, `snapshots: ${snapshots}`);
-      request("park");
-      assert.equal(builds, before + 2, "an unchanged request parks its build");
-    }
+    const before = builds;
+    renaming = true;
+    request("park");
+    named = "build";
+    renaming = false;
+    request("park");
+    assert.equal(builds, before + 2, "a changed request parks no build");
+    request("park");
+    assert.equal(builds, before + 2, "an unchanged request parks its build");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

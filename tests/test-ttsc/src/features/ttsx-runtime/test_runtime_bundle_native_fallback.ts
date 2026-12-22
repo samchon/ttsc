@@ -90,7 +90,8 @@ export function test_runtime_bundle_native_fallback(): void {
             directory: path.join(root, name, "cache"),
             emitDir,
             bundle: true,
-            capture: () => "stable",
+            identity: () => "stable",
+            replay: () => undefined,
             admit: () => true,
             build: () => {
               builds++;
@@ -105,6 +106,7 @@ export function test_runtime_bundle_native_fallback(): void {
                 stderr: "",
                 diagnostics: [],
                 emittedSources: { [emitted]: [fs.realpathSync.native(source)] },
+                compilerObservations: {},
               };
             },
           });

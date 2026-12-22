@@ -40,7 +40,8 @@ export async function test_runtimebuildcache_prefers_published_launcher_adoption
       canChange,
       runDir: run,
       emitDir,
-      capture: () => "fixed snapshot",
+      identity: () => "fixed request",
+      replay: () => undefined,
       admit: () => true,
       recordParked: (value) => value,
       defer: (value) => {
@@ -55,6 +56,7 @@ export async function test_runtimebuildcache_prefers_published_launcher_adoption
           stdout: "",
           stderr: "",
           emittedSources: { [output]: [source] },
+          compilerObservations: {},
         };
       },
     });
@@ -145,7 +147,8 @@ export function test_runtimebuildcache_archives_proved_project_markers(): void {
           canChange,
           runDir: run,
           emitDir,
-          capture: () => "fixed snapshot",
+          identity: () => "fixed request",
+          replay: () => undefined,
           admit: () => true,
           recordParked: (value) => value,
           defer: (value) => {
@@ -161,6 +164,7 @@ export function test_runtimebuildcache_archives_proved_project_markers(): void {
               stdout: "",
               stderr: "",
               emittedSources: mode === "unproved" ? {} : { [marker]: [source] },
+              compilerObservations: {},
             };
           },
         });

@@ -60,7 +60,8 @@ export function test_runtimebuildcache_keeps_an_emit_only_build_with_diagnostics
       return RuntimeBuildCache.run({
         directory: path.join(root, "cache"),
         emitDir,
-        capture: () => props.input,
+        identity: () => props.input,
+        replay: () => undefined,
         ...(props.storable === undefined ? {} : { storable: props.storable }),
         admit: () => true,
         build: () => {
@@ -77,6 +78,7 @@ export function test_runtimebuildcache_keeps_an_emit_only_build_with_diagnostics
               props.writes === false
                 ? {}
                 : { [output]: [path.join(root, "main.ts")] },
+            compilerObservations: {},
           };
         },
       });
@@ -120,7 +122,8 @@ export function test_runtimebuildcache_keeps_an_emit_only_build_with_diagnostics
         directory: path.join(root, "cache"),
         emitDir,
         bundle: true,
-        capture: () => input,
+        identity: () => input,
+        replay: () => undefined,
         admit: () => true,
         storable: (result) => result.checkFailed === true,
         defer: () => assert.fail("no program runs after a rejected check"),
@@ -133,6 +136,7 @@ export function test_runtimebuildcache_keeps_an_emit_only_build_with_diagnostics
             diagnostics: [],
             stdout: "",
             stderr: "dependency rejected",
+            compilerObservations: {},
           };
         },
       });

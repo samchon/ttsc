@@ -47,7 +47,6 @@ export async function test_runtimebuildcache_replays_only_changed_source_bytes()
     writeSource(original);
 
     let builds = 0;
-    let captures = 0;
     let sequence = 0;
     const request = async () => {
       // A real record can only be reused after the filesystem proves that the
@@ -81,10 +80,6 @@ export async function test_runtimebuildcache_replays_only_changed_source_bytes()
       const result = RuntimeBuildCache.run({
         directory,
         emitDir,
-        capture: () => {
-          ++captures;
-          return undefined;
-        },
         identity: () => "selected-main",
         admit: () => true,
         replay: (recorded, excluded, first) => {
@@ -140,7 +135,6 @@ export async function test_runtimebuildcache_replays_only_changed_source_bytes()
           };
         },
       });
-      assert.equal(captures, 0, "a replayable identity needs no snapshot");
       const bytes = fs.existsSync(output)
         ? fs.readFileSync(output, "utf8")
         : undefined;

@@ -10,8 +10,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 
 /** One request's edges, each of which a row can replace. */
 interface Edges {
-  proof: "snapshot" | "replay";
-  name: string;
+  /** What names the request; without it the request has no name. */
+  name: string | undefined;
   admitted: boolean;
   /** Answers of the replays, in order; an exhausted list answers "holds". */
   answers: (string | undefined)[];
@@ -31,8 +31,8 @@ interface Edges {
  * build again.
  *
  * 1. Refuse or move one fact after another while a build is published, then none.
- * 2. Ask for another request's build, for a build whose input moved and for one
- *    without a store: each builds, and only the moved one is replaced.
+ * 2. Ask for another request's build, for a build whose input moved, without a name
+ *    and without a store: each builds, and only the moved one is replaced.
  * 3. Rewrite the outputs between two reads of a deferred publication, and let one
  *    fail: both report it, finish and free the request.
  * 4. Follow the order in which moved inputs are asked first.
@@ -42,7 +42,7 @@ interface Edges {
  *
  * @evidence contracts/testing.md#behavioral-verification The production store publishes, restores and parks real files; the count of builds, the reported reason and the store's folders show each outcome.
  * @evidence contracts/testing.md#independent-expectations The test names every folder, output and moved input, so each expected path and order follows from the scenario.
- * @evidence contracts/testing.md#distinguishing-cases An admitted build is stored and reused under either proof; each other row changes one fact and must build again.
+ * @evidence contracts/testing.md#distinguishing-cases An admitted build is stored and reused; each other row changes one fact and must build again.
  * @evidence contracts/testing.md#execution-ownership This source unit owns one temporary tree and starts no process.
  */
 export async function test_runtimebuildcache_publishes_only_a_proven_and_still_build(): Promise<void> {
@@ -62,7 +62,6 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
     publication: RuntimeBuildCache.Publication | undefined;
   } => {
     const edges: Edges = {
-      proof: "snapshot",
       name: "request",
       admitted: true,
       answers: [],
@@ -81,8 +80,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
     const result = RuntimeBuildCache.run({
       directory,
       emitDir,
-      capture: () => (edges.proof === "snapshot" ? edges.name : undefined),
-      identity: () => (edges.proof === "replay" ? edges.name : undefined),
+      identity: () => edges.name,
       replay: (_result, _emitDir, first) => {
         asked.push([...(first ?? [])]);
         return edges.answers.shift();
@@ -117,7 +115,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
   };
   const store = (): string => path.join(root, `store-${++sequence}`);
 
-  // 1. What refuses a publication, under either proof.
+  // 1. What refuses a publication.
   const outside = path.join(root, "outside");
   fs.mkdirSync(outside);
   const rows: [name: string, reason: string, change: Partial<Edges>][] = [
@@ -153,8 +151,6 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
         change: (result) => ({ ...result, emittedSources: undefined }),
       },
     ],
-  ];
-  const replayed: typeof rows = [
     [
       "a build without observations",
       "not-recorded compiler-observations-unavailable",
@@ -167,55 +163,59 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       "not-recorded inputs-changed",
       { answers: ["main.ts"] },
     ],
+    ["nothing", "recorded", {}],
   ];
-  // The rows of a proof ask one store the same request, so a build it kept in
-  // spite of its refusal answers the next row.
-  for (const proof of ["snapshot", "replay"] as const) {
-    const directory = store();
-    let before = "an empty store";
-    for (const [name, reason, change] of [
-      ...rows,
-      ...(proof === "replay" ? replayed : []),
-      ["nothing", "recorded", {}] satisfies (typeof rows)[number],
-    ]) {
-      ledger.row(`${name}, ${proof}, after ${before}`, () => {
-        const { built, decisions } = request(directory, { proof, ...change });
-        assert.deepEqual([built, decisions.at(-1)], [true, reason]);
-      });
-      before = name;
-    }
-    ledger.row(`the admitted build, ${proof}`, () => {
-      const { built, result } = request(directory, { proof });
-      assert.deepEqual([built, result.status], [false, 0]);
+  // The rows ask one store the same request, so a build it kept in spite of its
+  // refusal answers the next row.
+  const kept = store();
+  let before = "an empty store";
+  for (const [name, reason, change] of rows) {
+    ledger.row(`${name}, after ${before}`, () => {
+      const { built, decisions } = request(kept, change);
+      assert.deepEqual([built, decisions.at(-1)], [true, reason]);
     });
+    before = name;
   }
+  ledger.row("the admitted build", () => {
+    const { built, result } = request(kept);
+    assert.deepEqual([built, result.status], [false, 0]);
+  });
 
   // 2. A stored build answers its own request alone.
-  for (const proof of ["snapshot", "replay"] as const)
-    ledger.row(`requests apart, ${proof}`, () => {
-      const directory = store();
-      const built = (change: Partial<Edges>): boolean =>
-        request(directory, { proof, ...change }).built;
-      assert.equal(built({ name: "one" }), true);
-      assert.equal(built({ name: "two" }), true, "another request builds");
-      assert.equal(built({ name: "one" }), false, "and evicts nothing");
-      assert.equal(
-        built({ name: "one", admitted: false }),
-        true,
-        "a refused producer proof",
+  ledger.row("requests apart", () => {
+    const directory = store();
+    const built = (change: Partial<Edges>): boolean =>
+      request(directory, change).built;
+    assert.equal(built({ name: "one" }), true);
+    assert.equal(built({ name: "two" }), true, "another request builds");
+    assert.equal(built({ name: "one" }), false, "and evicts nothing");
+    assert.equal(
+      built({ name: "one", admitted: false }),
+      true,
+      "a refused producer proof",
+    );
+  });
+  ledger.row("a request without a name", () => {
+    const directory = store();
+    for (let index = 0; index < 2; ++index) {
+      const { built, decisions } = request(directory, { name: undefined });
+      assert.deepEqual(
+        [built, decisions],
+        [true, ["ineligible build-identity-unavailable"]],
       );
-    });
+    }
+    assert.equal(fs.existsSync(directory), false, "it stores nothing");
+  });
   ledger.row("a moved input replaces the stored build", () => {
     const directory = store();
-    request(directory, { proof: "replay" });
+    request(directory);
     const moved = request(directory, {
-      proof: "replay",
       answers: ["main.ts"],
       after: (emitDir) =>
         fs.writeFileSync(path.join(emitDir, "main.js"), "rebuilt"),
     });
     assert.equal(moved.built, true);
-    const next = request(directory, { proof: "replay" });
+    const next = request(directory);
     assert.equal(next.built, false);
     assert.equal(
       fs.readFileSync(path.join(next.emitDir, "main.js"), "utf8"),
@@ -288,7 +288,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
   ledger.row("the order of moved inputs", () => {
     const ordered = store();
     const asks = (...answers: (string | undefined)[]): string[][] =>
-      request(ordered, { proof: "replay", answers }).asked;
+      request(ordered, { answers }).asked;
     assert.deepEqual(asks(), [[]]);
     assert.deepEqual(asks("a"), [[], ["a"]]);
     assert.deepEqual(asks("b"), [["a"], ["b", "a"]]);

@@ -23,8 +23,9 @@ import type { answerCommands } from "../../internal/answerCommands";
  * 2. Change each kind of input alone, those read and those not read.
  * 3. Fail the check, and require no compile, no stored result and its state in the
  *    next check.
- * 4. Withhold or break each part of a report, and require every later run to build,
- *    or an error where the check host broke its protocol.
+ * 4. Withhold or break each part of a report, and require every later run to build
+ *    without another compiler process (samchon/ttsc#2858), or an error where the
+ *    check host broke its protocol.
  *
  * @evidence contracts/testing.md#behavioral-verification The production build finds, proves, runs, stores and restores over real files; the two hosts and the plugin load alone are answered.
  * @evidence contracts/testing.md#independent-expectations The authored output names the source, the rule and the variable it was built from, so a stale build shows as another text and a needless one as a started host.
@@ -97,6 +98,9 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
     /** Replaces the plugins the project loads. */
     plugins?: ITtscLoadedNativePlugin[];
 
+    /** Changes what the plugin load says it read. */
+    loaded?: Report;
+
     /** Changes what the check host reports; a string is written as it is. */
     lint?: (report: Report) => Report | string | undefined;
     compile?: (report: Report) => Report | string | undefined;
@@ -118,6 +122,7 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
           discoveryInputsComplete: true,
           nativePlugins: loaded,
           pluginSources: {},
+          ...variant.loaded,
         } as unknown as ReturnType<typeof loadProjectPlugins>;
       },
     };
@@ -346,11 +351,15 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
           : plugin,
       ),
     },
+    // Such a request has no name, and nothing asks the compiler for another.
+    "a descriptor that moved after its load": {
+      loaded: { hostInputHashes: { [at("descriptor.cjs")]: sha("older") } },
+    },
   };
   // The inputs stay as they are, so a build kept from one row serves the next.
   // Other plugins can name another build, so those rows follow themselves.
   const rows = Object.entries(unproved);
-  assert.equal(rows.length, 14);
+  assert.equal(rows.length, 15);
   edit();
   let before = "the edit";
   for (const [name, variant] of [
@@ -362,6 +371,7 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
     const { result, started } = run({}, variant);
     assert.equal(result.status, 0, `${name}: ${result.stderr}`);
     assert.deepEqual(started, both, `${name}, after ${before}`);
+    assert.deepEqual(compiler.taken(), [], `${name}: no compiler starts`);
     before = name;
   }
 

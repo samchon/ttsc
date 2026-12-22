@@ -72,7 +72,6 @@ export async function test_runtimebuildcache_records_each_output_path_once(): Pr
       const result = RuntimeBuildCache.run({
         directory,
         emitDir,
-        capture: () => undefined,
         identity: () => "selected-main",
         admit: () => true,
         replay: (recorded, excluded, first) => {

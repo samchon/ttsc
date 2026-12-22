@@ -98,7 +98,7 @@ export function test_runtimebuildinputs_keys_undeclared_plugin_hosts_by_the_comp
             runtimeCacheDir: path.join(root, "cache/runtime-builds"),
           },
           { ...selected, nativePlugins: plugins },
-        )?.identity?.(),
+        )?.identity(),
       (command) => AuthoredDescriptorEvaluator.runtime(command.binary),
     );
     assert.equal(typeof text, "string", "the build has a replayable identity");

@@ -46,10 +46,19 @@ export function test_runtimebuildinputs_requires_packaged_compiler_authority(): 
   assert.notEqual(selected.tsgo.packageJson, "");
   const options = {
     emit: true,
+    forceEmitProvenance: true,
     isolateOutputsTo: path.join(root, "private-emit"),
     runtimeCacheDir: path.join(root, "cache/runtime-builds"),
   };
   assert.notEqual(RuntimeBuildInputs.create(options, selected), undefined);
+  // Without provenance no output names its source, so nothing can be proven.
+  assert.equal(
+    RuntimeBuildInputs.create(
+      { ...options, forceEmitProvenance: undefined },
+      selected,
+    ),
+    undefined,
+  );
   assert.notEqual(
     RuntimeBuildInputs.create(options, {
       ...selected,

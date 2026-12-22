@@ -123,7 +123,7 @@ export function test_runtimebuildcache_recovers_adoption_after_a_worker_stops():
           ],
           [
             "a job of other inputs",
-            { job: { ...(plan.job as object), snapshot: "other" } },
+            { job: { ...(plan.job as object), identity: "other" } },
           ],
           ["a directory no adoption names", { carried: renamed }],
         ] as [string, Partial<RuntimeBuildCache.ParkRequest>][]) {
@@ -218,7 +218,8 @@ function requestRuntimeEmit(
             publication = pending;
           },
         }),
-    capture: () => "fixed source snapshot",
+    identity: () => "fixed request",
+    replay: () => undefined,
     admit: (candidate) => candidate.status === 0,
     recordParked: (candidate) => candidate,
     build: () => {
@@ -230,6 +231,7 @@ function requestRuntimeEmit(
         stdout: "",
         stderr: "",
         emittedSources: { [output]: [] },
+        compilerObservations: {},
       };
     },
   });

@@ -52,7 +52,6 @@ export async function test_runtimebuildcache_keeps_a_build_per_value_of_a_record
       const result = RuntimeBuildCache.run({
         directory,
         emitDir,
-        capture: () => undefined,
         identity: () => props.identity,
         // Every recorded read must still hold, as RuntimeInputProof replays it.
         admit: (stored) =>

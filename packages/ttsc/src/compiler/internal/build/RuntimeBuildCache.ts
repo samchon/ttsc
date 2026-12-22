@@ -21,16 +21,15 @@ import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
  * runtime bundle, so collection cannot remove an executing emit. Input
  * discovery and producer-proof admission belong to the supplied owners.
  *
- * A stored result is proven in one of two ways. A producer that reports every
- * input observation it made lets the request name its document by everything
- * except the filesystem's state and prove it by replaying those observations,
- * so a hit observes no input to find it and keeps one document per build
- * configuration. Either name is further split by the environment variables the
- * build's plugins recorded reading: a build is stored and parked under the
- * values of exactly the variables it read, and the variable sets builds of a
- * name read are registered beside its documents, so every value keeps its own
- * build. Any other producer is named by a complete input snapshot, which is
- * then the proof.
+ * A producer reports every input observation it made. A request names its
+ * document by everything except the filesystem's state and proves it by
+ * replaying those observations, so a hit observes no input to find it and keeps
+ * one document per build configuration. The name is further split by the
+ * environment variables the build's plugins recorded reading: a build is stored
+ * and parked under the values of exactly the variables it read, and the variable
+ * sets builds of a name read are registered beside its documents, so every value
+ * keeps its own build. A request that cannot be named builds at once and stores
+ * nothing (samchon/ttsc#2858).
  *
  * Storing a fresh build reads every output back and replays its proof, which
  * cost more than the build when it ran before the program started
@@ -44,14 +43,14 @@ import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
  * parked build is always newer than the stored record of the same request, so
  * it is tried first.
  *
- * @evidence contracts/common.md#principled-implementation Content-addressed snapshots select a checksummed JSON record of the proof and result, with its outputs beside it in the run bundle's own raw layout (RuntimeEmitBundle.archive) and bound to the record by its checksum. A parked build is the same result and outputs, moved whole, with the job the proof needs; adopting one proves it as a record is proven. SHA-256 consumes exact UTF-8 text and exact output bytes; native normalization rejects absolute, dot, parent and Windows drive-relative output coordinates. Relocation changes producer output coordinates and private-root stream text while retaining source paths.
- * @evidence contracts/common.md#clear-and-simple-design One operation coordinates lookup, proof, restore, adoption and publication, and one Publication hands the deferred part to its caller; RuntimeEmitBundle owns lazy byte representation, while input capture and producer validation remain separate callbacks.
+ * @evidence contracts/common.md#principled-implementation Hashed identities select a checksummed JSON record of the proof and result, with its outputs beside it in the run bundle's own raw layout (RuntimeEmitBundle.archive) and bound to the record by its checksum. A parked build is the same result and outputs, moved whole, with the job the proof needs; adopting one proves it as a record is proven. SHA-256 consumes exact UTF-8 text and exact output bytes; native normalization rejects absolute, dot, parent and Windows drive-relative output coordinates. Relocation changes producer output coordinates and private-root stream text while retaining source paths.
+ * @evidence contracts/common.md#clear-and-simple-design One operation coordinates lookup, proof, restore, adoption and publication, and one Publication hands the deferred part to its caller; RuntimeEmitBundle owns lazy byte representation, while the identity, the replay and producer validation remain separate callbacks.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Misses execute the original build exactly once; failed or absent proofs never manufacture successful output. Every transported output must be a normalized private descendant, without filename or consumer-name exceptions.
  * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes persistent storage, run-owned copies and proof ownership; run states callback stability and failure behavior, and private helper comments identify byte, path and relocation domains.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths, lstat, relative/join and rename own storage and containment, including Windows drive-relative rejection. Source coordinates remain unchanged; transported symlinks are refused rather than followed.
- * @evidence contracts/performance.md#efficient-algorithms Lookup hashes snapshot text, lists the identity's registered variable sets and probes one document per set, parses the found record and reads only the bundle's index. Runtime restoration copies the bundle as the run's own, verifies its bodies once and reserves each distinct output directory; ordinary SDK restoration writes each verified output. Parking and adoption are renames independent of output count. Publication scales with output bytes and entries, read eight at a time on the thread pool when deferred; relocation scans producer paths and streams.
- * @evidence contracts/performance.md#reuse-equivalent-work Equal snapshots reuse completed emits only after independent producer admission; a hit proves its inputs once, a publication brackets its build with a second proof, and an adopted parked build, proven by its adoption, is stored without a third. A restored run owns its copied bytes and rebased output ledger; an adopting run owns the moved outputs; one run at a time produces a request (RuntimeBuildAdmission) and the others wait once for its build to be stored or parked and reuse it, or build at once when it was not, publishers cannot expose partial documents, and only one adopter can take a parked build.
- * @evidence contracts/performance.md#bound-retention-and-release-resources A record and its bundle are each capped at 128 MiB, and both join the existing collected single-file cache population; a collected half makes the pair a miss. Each variable set an identity registered is one immutable file of variable names in the same population, touched by every hit it selects; collecting a set leaves its builds unreachable until a build of those values registers it again. Parked builds are discarded by the next request that cannot adopt them and otherwise age out with the collection policy. Snapshots, documents held for the seed search and output buffers are invocation-owned, the documents only until the build returns; staging removal is attempted in finally and run owners release output. Cleanup or collector failures can retain files; helpers retain no handles or history.
+ * @evidence contracts/performance.md#efficient-algorithms Lookup hashes the identity's text, lists the identity's registered variable sets and probes one document per set, parses the found record and reads only the bundle's index. Runtime restoration copies the bundle as the run's own, verifies its bodies once and reserves each distinct output directory; ordinary SDK restoration writes each verified output. Parking and adoption are renames independent of output count. Publication scales with output bytes and entries, read eight at a time on the thread pool when deferred; relocation scans producer paths and streams.
+ * @evidence contracts/performance.md#reuse-equivalent-work Equal identities reuse completed emits only after producer admission and a replay that holds; a hit proves its inputs once, a publication brackets its build with a second proof, and an adopted parked build, proven by its adoption, is stored without a third. A restored run owns its copied bytes and rebased output ledger; an adopting run owns the moved outputs; one run at a time produces a request (RuntimeBuildAdmission) and the others wait once for its build to be stored or parked and reuse it, or build at once when it was not, publishers cannot expose partial documents, and only one adopter can take a parked build.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources A record and its bundle are each capped at 128 MiB, and both join the existing collected single-file cache population; a collected half makes the pair a miss. Each variable set an identity registered is one immutable file of variable names in the same population, touched by every hit it selects; collecting a set leaves its builds unreachable until a build of those values registers it again. Parked builds are discarded by the next request that cannot adopt them and otherwise age out with the collection policy. Identities, documents held for the seed search and output buffers are invocation-owned, the documents only until the build returns; staging removal is attempted in finally and run owners release output. Cleanup or collector failures can retain files; helpers retain no handles or history.
  */
 export namespace RuntimeBuildCache {
   const FORMAT = "ttsx-runtime-build-v3";
@@ -77,20 +76,18 @@ export namespace RuntimeBuildCache {
     additionalProjectRoots?: readonly string[];
     /** Enable cross-process incremental check/lint/emit reuse on misses. */
     incremental?: boolean;
-    /** Fresh complete input snapshot; undefined preserves ordinary execution. */
-    capture: () => string | undefined;
     /**
      * Everything that selects the build except the state of the filesystem, or
-     * undefined to use `capture`. With it a stored result is found without
-     * observing any input and proven by `replay`.
+     * undefined to build without the store. A stored result is found by it
+     * without observing any input and proven by `replay`.
      */
-    identity?: () => string | undefined;
+    identity: () => string | undefined;
     /**
      * Replay the stored result's own input observations against the disk:
      * undefined when every one holds, otherwise the path that moved, or an
      * empty string when the result carries no replayable observations.
      */
-    replay?: (
+    replay: (
       result: TtscBuildResult,
       emitDir: string,
       first?: readonly string[],
@@ -169,13 +166,12 @@ export namespace RuntimeBuildCache {
   };
 
   /**
-   * Reuse a proven private emit, or invoke the original producer once. Capture
-   * returns a deterministic complete input snapshot, or undefined to decline
-   * caching. With an identity and a replay, the snapshot is not captured: the
-   * identity names the request and the replay proves the stored result, and
-   * only a result carrying replayable observations is published under it.
-   * Either name holds one document per value of the environment variables a
-   * build recorded reading, read through `environmentValue`. Admission must
+   * Reuse a proven private emit, or invoke the original producer once. The
+   * identity names the request, or is undefined to decline caching. The replay
+   * proves the stored result, and only a result carrying replayable
+   * observations is published. A name holds one document per value of the
+   * environment variables a build recorded reading, read through
+   * `environmentValue`. Admission must
    * validate the producer's extra input observations; the second argument is
    * the output root that producer actually used. Cache IO or cache-admission
    * failure costs reuse only. Errors thrown by the original build retain their
@@ -196,13 +192,13 @@ export namespace RuntimeBuildCache {
    * alone. A run that adopts a parked build holds the admission, when free,
    * until it is stored or parked again.
    *
-   * @evidence contracts/common.md#principled-implementation Lookup proves the stored result once, by an equal input snapshot or by replaying the observations it carries, and publication brackets its build with a second proof, preserving the actual producer result and require explicit extra-input admission; files or a run-owned checksummed bundle are established before the result is rebased.
-   * @evidence contracts/common.md#clear-and-simple-design Snapshot, proof and build callbacks expose their independent responsibilities while the operation alone owns storage and restore cleanup.
+   * @evidence contracts/common.md#principled-implementation Lookup proves the stored result once, by replaying the observations it carries, and publication brackets its build with a second proof, preserving the actual producer result and require explicit extra-input admission; files or a run-owned checksummed bundle are established before the result is rebased.
+   * @evidence contracts/common.md#clear-and-simple-design Identity, proof and build callbacks expose their independent responsibilities while the operation alone owns storage and restore cleanup.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only successful complete emits are published; malformed, oversized, damaged or unproved documents fall through to the caller's real producer without changing compiler selection.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states complete-snapshot meaning, producer-root coordinates, callback error policy and recoverable cache IO.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states what names and what proves a build, producer-root coordinates, callback error policy and recoverable cache IO.
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses aliases, path.relative checks containment and native mkdir/write/rename preserve byte payloads and host path semantics.
-   * @evidence contracts/performance.md#efficient-algorithms Snapshot owners govern input work; a hit parses the record and the bundle's index, copies the bundle once and hashes its bodies once, with no text encoding of output bytes. Runtime hits place one bundle plus distinct directories instead of all output files; publication walks private fresh output and writes it once.
-   * @evidence contracts/performance.md#reuse-equivalent-work A format-and-snapshot digest, or a format-and-identity digest for a replayed proof, names the request, and each variable set its builds registered, with the current values, names one candidate document; checksum, output grammar, producer admission and, where used, the replay of the result's own observations are independent reuse gates, and a restore reads no input that a second capture could protect. A miss calls build once; a run that missed while another produced the request waits for that build and looks again instead, and builds only when it still misses, then without waiting a second time.
+   * @evidence contracts/performance.md#efficient-algorithms The replay's owner governs input work; a hit parses the record and the bundle's index, copies the bundle once and hashes its bodies once, with no text encoding of output bytes. Runtime hits place one bundle plus distinct directories instead of all output files; publication walks private fresh output and writes it once.
+   * @evidence contracts/performance.md#reuse-equivalent-work A format-and-identity digest names the request, and each variable set its builds registered, with the current values, names one candidate document; checksum, output grammar, producer admission and the replay of the result's own observations are independent reuse gates, and a restore reads no input that a second replay could protect. A miss calls build once; a run that missed while another produced the request waits for that build and looks again instead, and builds only when it still misses, then without waiting a second time.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Call-local output buffers and the written document are bounded by the 128 MiB admission ceiling; partial restores are unlinked and staging removal is attempted in finally. Collector failures can retain files under the existing cache policy.
    */
   export function run(props: RunRequest): TtscBuildResult {
@@ -263,10 +259,6 @@ export namespace RuntimeBuildCache {
       report("bypassed", "persistence-disabled");
       return props.build();
     }
-    // A replayed proof needs no input observation to find its document; a
-    // snapshot proof is the document's name. Either states what the stored
-    // entry must say, how it is proven, and how a fresh build is bracketed.
-    let proof: Proof | undefined;
     // Inputs that moved in earlier proofs of this request, asked first by the
     // next replay; the record that keeps them is named once the key is known.
     let moved: string[] = [];
@@ -298,75 +290,57 @@ export namespace RuntimeBuildCache {
           /* Only the order of a later replay depends on it. */
         }
     };
+    let request: string | undefined;
     try {
-      const identity =
-        props.replay === undefined ? undefined : props.identity?.();
-      if (identity !== undefined) {
-        const replay = props.replay!;
-        const current = (): boolean => props.identity!() === identity;
-        proof = {
-          text: "replay\0" + identity,
-          field: "identity",
-          value: identity,
-          current,
-          restores: (result, emitDir) => {
-            if (!props.admit(result, emitDir))
-              return "unproved runtime cache document";
-            const changed = replay(result, emitDir, moved);
-            if (changed) noteMoved(changed);
-            return changed === undefined
-              ? undefined
-              : "runtime input moved: " + changed;
-          },
-          publishes: function* (result, emitDir) {
-            if (result.compilerObservations === undefined)
-              return ["compiler-observations-unavailable"];
-            if (!current())
-              return ["inputs-changed", "build identity changed"];
-            if (!props.admit(result, emitDir))
-              return ["producer-proof-refused"];
-            // Nothing moved since the compiler read it, so the observations
-            // describe the disk the next lookup will be compared with.
-            yield;
-            const changed =
-              props.replaySteps === undefined
-                ? replay(result, emitDir, moved)
-                : yield* props.replaySteps(result, emitDir, moved);
-            if (changed) noteMoved(changed);
-            return changed === undefined
-              ? undefined
-              : ["inputs-changed", "runtime input moved: " + changed];
-          },
-        };
-      } else {
-        const snapshot = props.capture();
-        const current = (): boolean => props.capture() === snapshot;
-        if (snapshot !== undefined)
-          proof = {
-            text: snapshot,
-            field: "snapshot",
-            value: snapshot,
-            current,
-            restores: (result, emitDir) =>
-              props.admit(result, emitDir)
-                ? undefined
-                : "unproved runtime cache document",
-            publishes: (result, emitDir) =>
-              lift(
-                !current()
-                  ? (["inputs-changed", "input snapshot changed"] as const)
-                  : props.admit(result, emitDir)
-                    ? undefined
-                    : (["producer-proof-refused"] as const),
-              ),
-          };
-      }
+      request = props.identity();
     } catch {
-      /* An unavailable proof is a miss. */
+      /* A request that cannot be named builds. */
     }
-    if (proof === undefined) {
-      report("ineligible", "input-snapshot-unavailable");
+    if (request === undefined) {
+      report("ineligible", "build-identity-unavailable");
       return props.build();
+    }
+    /**
+     * Whether the request still has its name. What changed since may have
+     * reached the compiler, and the outputs then belong to another request.
+     */
+    const current = (): boolean => props.identity() === request;
+    /** Why a stored result may not be restored now, or undefined. */
+    const unrestorable = (
+      result: TtscBuildResult,
+      emitDir: string,
+    ): string | undefined => {
+      if (!props.admit(result, emitDir))
+        return "unproved runtime cache document";
+      const changed = props.replay(result, emitDir, moved);
+      if (changed) noteMoved(changed);
+      return changed === undefined
+        ? undefined
+        : "runtime input moved: " + changed;
+    };
+    /**
+     * Why a fresh result may not be published, as a reason and an optional
+     * detail naming what moved, or undefined.
+     */
+    function* unpublishable(
+      result: TtscBuildResult,
+      emitDir: string,
+    ): Generator<void, readonly [reason: string, detail?: string] | undefined> {
+      if (result.compilerObservations === undefined)
+        return ["compiler-observations-unavailable"];
+      if (!current()) return ["inputs-changed", "build identity changed"];
+      if (!props.admit(result, emitDir)) return ["producer-proof-refused"];
+      // Nothing moved since the compiler read it, so the observations describe
+      // the disk the next lookup will be compared with.
+      yield;
+      const changed =
+        props.replaySteps === undefined
+          ? props.replay(result, emitDir, moved)
+          : yield* props.replaySteps(result, emitDir, moved);
+      if (changed) noteMoved(changed);
+      return changed === undefined
+        ? undefined
+        : ["inputs-changed", "runtime input moved: " + changed];
     }
     const directory = props.directory;
     if (props.canChange?.(directory) === false) return props.build();
@@ -393,7 +367,7 @@ export namespace RuntimeBuildCache {
     // builds of other sets reachable, and concurrent runs cannot unregister one
     // another's sets (samchon/ttsc#1870). A build that read no declared
     // variable is stored under the identity itself.
-    const identity = digest(FORMAT + "\0" + proof.text);
+    const identity = identityKey(request);
     const lockDir = path.join(directory, identity + ".lock");
     const sets = path.join(directory, identity + ".environment");
     const keyOf = (names: readonly string[]): string =>
@@ -522,14 +496,14 @@ export namespace RuntimeBuildCache {
         if (document.annex !== record.hash)
           throw new Error("runtime cache outputs belong to another record");
         if (
-          entry[proof!.field] !== proof!.value ||
+          entry.identity !== request ||
           typeof entry.emitDir !== "string" ||
           !path.isAbsolute(entry.emitDir) ||
           !storable(entry.result)
         )
           throw new Error("unproved runtime cache document");
         operation = "input-proof";
-        const refused = proof!.restores(entry.result, entry.emitDir);
+        const refused = unrestorable(entry.result, entry.emitDir);
         if (refused !== undefined) throw new Error(refused);
         operation = "document-validation";
         const names = new Set(document.names);
@@ -640,18 +614,18 @@ export namespace RuntimeBuildCache {
       const key = keyOf(reads);
       const { file: targetFile, bodies: targetBodies } = documentOf(key);
       yield;
-      const unpublishable =
+      const refused =
         options.proven === true
           ? undefined
-          : yield* proof!.publishes(result, emitDir);
-      if (unpublishable !== undefined) {
+          : yield* unpublishable(result, emitDir);
+      if (refused !== undefined) {
         report(
           "not-recorded",
-          unpublishable[0],
+          refused[0],
           key,
           undefined,
           undefined,
-          unpublishable[1],
+          refused[1],
         );
         return false;
       }
@@ -697,7 +671,7 @@ export namespace RuntimeBuildCache {
         ...recorded
       } = result;
       const payload = JSON.stringify({
-        [proof!.field]: proof!.value,
+        identity: request,
         emitDir,
         result: recorded,
       });
@@ -991,13 +965,13 @@ export namespace RuntimeBuildCache {
        */
       function belongs(): boolean {
         if (carried !== undefined) return true;
-        let current = false;
+        let named = false;
         try {
-          current = proof!.current();
+          named = current();
         } catch {
           /* A request that cannot be named again owns no build. */
         }
-        if (!current)
+        if (!named)
           report(
             "not-recorded",
             "inputs-changed",
@@ -1006,7 +980,7 @@ export namespace RuntimeBuildCache {
             undefined,
             "build request changed",
           );
-        return current;
+        return named;
       }
       /** What parking this build moves, as it stands now. */
       function plan(parking: boolean): ParkRequest {
@@ -1039,7 +1013,7 @@ export namespace RuntimeBuildCache {
                   : { outputIdentity, prior: sameVariant },
               job: {
                 format: PARKED_FORMAT,
-                [proof!.field]: proof!.value,
+                identity: request,
                 emitDir: props.emitDir,
                 result,
                 recorded,
@@ -1209,7 +1183,7 @@ export namespace RuntimeBuildCache {
           })();
           if (
             job?.format !== PARKED_FORMAT ||
-            job[proof.field] !== proof.value ||
+            job.identity !== request ||
             typeof job.emitDir !== "string" ||
             !path.isAbsolute(job.emitDir) ||
             !storable(job.result)
@@ -1250,7 +1224,7 @@ export namespace RuntimeBuildCache {
               job.recorded === true
                 ? job.result
                 : props.recordParked(job.result, job.state);
-            const refused = proof.restores(result, job.emitDir);
+            const refused = unrestorable(result, job.emitDir);
             if (refused !== undefined) {
               report(
                 "miss",
@@ -1434,7 +1408,7 @@ export namespace RuntimeBuildCache {
               const job = readDocument(jobFile, stat, JSON.parse);
               if (
                 job?.format !== PARKED_FORMAT ||
-                job[proof!.field] !== proof!.value ||
+                job.identity !== request ||
                 typeof job.emitDir !== "string" ||
                 !path.isAbsolute(job.emitDir) ||
                 !storable(job.result) ||
@@ -1473,7 +1447,7 @@ export namespace RuntimeBuildCache {
             if (props.canChange !== undefined && !fs.lstatSync(bodies).isFile())
               continue;
             if (
-              entry[proof!.field] !== proof!.value ||
+              entry.identity !== request ||
               typeof entry.emitDir !== "string" ||
               !path.isAbsolute(entry.emitDir) ||
               !storable(entry.result) ||
@@ -1499,8 +1473,7 @@ export namespace RuntimeBuildCache {
         }
         return undefined;
       };
-      const useIncremental =
-        props.incremental === true && proof!.field === "identity";
+      const useIncremental = props.incremental === true;
       const candidateKeys = candidates.map((entry) => entry.key);
       let checkSession: RuntimeIncrementalState.CheckSession | undefined;
       let seededEmit: RuntimeIncrementalState.EmitSeed | undefined;
@@ -2129,7 +2102,6 @@ export namespace RuntimeBuildCache {
     const job = value as Partial<{
       format: string;
       identity: string;
-      snapshot: string;
       result: TtscBuildResult;
     }>;
     // Only a storable result is parked, and the key names whether the request
@@ -2140,11 +2112,7 @@ export namespace RuntimeBuildCache {
         job.result?.processCompletedNormally !== true)
     )
       return undefined;
-    const proof =
-      typeof job.identity === "string"
-        ? "replay\0" + job.identity
-        : job.snapshot;
-    if (typeof proof !== "string") return undefined;
+    if (typeof job.identity !== "string") return undefined;
     const inputs = job.result.environmentInputs;
     if (
       inputs !== undefined &&
@@ -2157,7 +2125,12 @@ export namespace RuntimeBuildCache {
       if (typeof part !== "string" && part !== null) return undefined;
       entries.push([name, part]);
     }
-    return environmentKey(digest(FORMAT + "\0" + proof), entries);
+    return environmentKey(identityKey(job.identity), entries);
+  }
+
+  /** The name a request's identity gives its documents. */
+  function identityKey(identity: string): string {
+    return digest(FORMAT + "\0replay\0" + identity);
   }
 
   /** Bind one build identity to its ordered observations of the environment. */
@@ -2317,41 +2290,6 @@ export namespace RuntimeBuildCache {
   // eslint-disable-next-line require-yield
   function* lift<T>(value: T): Generator<void, T> {
     return value;
-  }
-
-  /**
-   * How one request finds and proves a stored result. A replayed proof names
-   * its document by everything but the filesystem's state and proves it from
-   * the result's own recorded observations; a snapshot proof names it by a
-   * complete input snapshot, which is then its whole proof beside admission.
-   */
-  interface Proof {
-    /** Text hashed, with the format, into the document's name. */
-    text: string;
-
-    /** Record member that must equal `value` for the document to be this one. */
-    field: "identity" | "snapshot";
-
-    /** The identity or snapshot the document was stored under. */
-    value: string;
-
-    /**
-     * Whether the request still has `value`. What changed since may have
-     * reached the compiler, and the outputs then belong to another request.
-     */
-    current(): boolean;
-
-    /** Why a stored result may not be restored now, or undefined. */
-    restores(result: TtscBuildResult, emitDir: string): string | undefined;
-
-    /**
-     * Why a fresh result may not be published, as a reason and an optional
-     * detail naming what moved, or undefined.
-     */
-    publishes(
-      result: TtscBuildResult,
-      emitDir: string,
-    ): Generator<void, readonly [reason: string, detail?: string] | undefined>;
   }
 
   /** Hash encoded input or document bytes with SHA-256. */

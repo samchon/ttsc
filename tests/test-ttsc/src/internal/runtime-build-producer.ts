@@ -56,7 +56,6 @@ async function perform(job: IRuntimeBuildJob): Promise<IRuntimeBuildReport> {
     directory: path.join(job.root, "store"),
     emitDir,
     maxBytes: job.maxBytes,
-    capture: () => undefined,
     admit: () => true,
     identity: () => "shared",
     replay: (stored) =>

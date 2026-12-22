@@ -40,12 +40,13 @@ export function test_runtimebuildcache_bundles_outputs_with_run_owned_bytes_and_
     const run = (name: string, moving = false) => {
       const emitDir = path.join(root, name);
       fs.mkdirSync(emitDir);
-      let captures = 0;
+      let replays = 0;
       const result = RuntimeBuildCache.run({
         directory,
         emitDir,
         bundle: true,
-        capture: () => (moving && ++captures > 1 ? "changed" : "stable"),
+        identity: () => "stable",
+        replay: () => (moving && ++replays > 1 ? source : undefined),
         admit: () => true,
         build: () => {
           builds++;
@@ -66,6 +67,7 @@ export function test_runtimebuildcache_bundles_outputs_with_run_owned_bytes_and_
                 fs.realpathSync.native(source),
               ],
             },
+            compilerObservations: {},
           };
         },
       });

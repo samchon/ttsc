@@ -55,7 +55,6 @@ export function test_runtimebuildcache_opens_incremental_state_inside_the_run_on
         emitDir,
         projectRoot: root,
         incremental: true,
-        capture: () => undefined,
         admit: () => true,
         identity: () => "build",
         replay: (stored) =>

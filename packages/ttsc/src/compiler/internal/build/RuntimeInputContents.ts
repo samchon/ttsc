@@ -427,32 +427,6 @@ export namespace RuntimeInputContents {
   }
 
   /**
-   * Witness one complete population in a single batch and publish its record.
-   *
-   * @param inputs Selected paths, in the order the rows are returned.
-   * @param subject Absolute config path naming the record.
-   * @param store The run's opened identity store, if any.
-   * @evidence contracts/common.md#principled-implementation One session witnesses the whole vector and closes, so the rows and the published record describe the same observations.
-   * @evidence contracts/common.md#clear-and-simple-design A caller with one batch needs no session handling.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed witness propagates and publishes nothing.
-   * @evidence contracts/common.md#meaningful-documentation The prose states the single-batch scope and publication.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation Native observation belongs to open.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms The work is open's.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Reuse is decided per row by open.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The session is dropped on return.
-   */
-  export function capture(
-    inputs: readonly string[],
-    subject: string,
-    store: PluginContentIdentities.Store | undefined,
-  ): Row[] {
-    const session = open(subject, store);
-    const rows = session.observe(inputs);
-    session.close(true);
-    return rows;
-  }
-
-  /**
    * A named rule turning a file's bytes into the hash its rows carry. Records
    * of different codecs never mix.
    *

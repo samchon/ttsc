@@ -58,7 +58,6 @@ export async function test_runtimebuildcache_parks_a_build_over_the_document_lim
         emitDir,
         maxBytes: 64,
         onDecision: (decision) => decisions.push(decision),
-        capture: () => undefined,
         admit: () => true,
         identity: () => "build",
         replay: (stored) =>
@@ -173,7 +172,6 @@ export async function test_runtimebuildcache_parks_a_build_over_the_document_lim
             : undefined,
         emitDir,
         maxBytes: 64,
-        capture: () => undefined,
         admit: () => true,
         identity: () => `system-${mode}`,
         replay: () => undefined,

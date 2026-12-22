@@ -55,7 +55,8 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
       directory,
       emitDir,
       bundle: mode === "bundle",
-      capture: () => "inputs",
+      identity: () => "request",
+      replay: () => undefined,
       admit: () => true,
       recordParked: (parked) => parked,
       defer: mode === "park" ? (value) => (publication = value) : undefined,
@@ -73,6 +74,7 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
           emittedSources: {
             [path.join(emitDir, "main.js")]: [path.join(root, "main.ts")],
           },
+          compilerObservations: {},
         };
       },
     });
@@ -166,8 +168,8 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
       document,
     ],
     [
-      "a record of other inputs",
-      () => forge((entry) => ({ ...entry, snapshot: "other" })),
+      "a record of another request",
+      () => forge((entry) => ({ ...entry, identity: "other" })),
       document,
     ],
     [
@@ -230,7 +232,7 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
   const parkedRows: [name: string, damage: (parked: string) => void][] = [
     ["an intact job", job((entry) => entry)],
     ["another format", job((entry) => ({ ...entry, format: "other" }))],
-    ["other inputs", job((entry) => ({ ...entry, snapshot: "other" }))],
+    ["another request", job((entry) => ({ ...entry, identity: "other" }))],
     ["no output folder", job((entry) => ({ ...entry, emitDir: undefined }))],
     ["a relative folder", job((entry) => ({ ...entry, emitDir: "emit" }))],
     ["a failed build", job(withResult({ status: 1 }))],
