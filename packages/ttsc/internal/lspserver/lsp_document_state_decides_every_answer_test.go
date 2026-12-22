@@ -7,6 +7,8 @@ import (
   "errors"
   "fmt"
   "io"
+  "os"
+  "path/filepath"
   "slices"
   "strings"
   "testing"
@@ -33,7 +35,8 @@ const (
 //  1. Format buffers after edits, and require the text the formatter received.
 //  2. Edit or close the document while the formatter works: no edits return.
 //  3. Ask for code actions over valid and invalid ranges, clean and edited.
-//  4. Write late findings, code actions and project findings after each change.
+//  4. Write late findings, code actions and project findings after each change,
+//     and after the document closed and opened again.
 //  5. Close and edit the document, and require what is forgotten and kept.
 //  6. Report watched files, and require which plugin work each one starts.
 //  7. End the editor's stream, and require the end of the upstream's input.
@@ -41,7 +44,7 @@ const (
 // @evidence contracts/testing.md#behavioral-verification The real proxy handles the envelopes; the frames it writes and the calls its plugin source receives are compared.
 // @evidence contracts/testing.md#independent-expectations Patched texts, forwarded answers and plugin calls are literals of LSP's position rule and of which state is newer.
 // @evidence contracts/testing.md#distinguishing-cases Every state that revokes a result stands beside the one that lets it through: edited and closed beside current, an inverted range beside an empty one, a source input beside a data input.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit with a recording source value. Its documents name a folder that does not exist, and no process starts.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit with a recording source value. Its documents name a folder that does not exist, except the one that opens clean, and no process starts.
 func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
   session := func(t *testing.T, source *stateSource) (*Proxy, *bytes.Buffer, func(string)) {
     output := &bytes.Buffer{}
@@ -208,6 +211,51 @@ func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
     if output.Len() != 0 {
       t.Errorf("findings of the disk were written over an edited document: %s", output)
     }
+  })
+
+  // A document that opens again is clean, so only the generation tells a result
+  // of its first session from one of the second.
+  t.Run("late/reopened", func(t *testing.T) {
+    synctest.Test(t, func(t *testing.T) {
+      file := filepath.Join(t.TempDir(), "a.ts")
+      uri := testFileURI(file)
+      proxy, output, send := session(t, &stateSource{})
+      open := func(text string) {
+        t.Helper()
+        if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+          t.Fatal(err)
+        }
+        if _, err := proxy.handleEditorEnvelope(didOpenEnvelope(uri, text), nil); err != nil {
+          t.Fatal(err)
+        }
+        synctest.Wait()
+        if proxy.isDocumentDirty(uri) {
+          t.Fatal("a document with the text of its file is dirty")
+        }
+      }
+      open("export const first = 1;\n")
+      document, project := proxy.diagnosticGeneration[uri], proxy.projectDiagnosticGeneration
+      pending := pendingCodeActionRequest{uri: uri, generation: proxy.documentGenerationFor(uri)}
+      send(fmt.Sprintf(`{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":%q}}}`, uri))
+      open("export const second = 2;\n")
+
+      output.Reset()
+      if err := proxy.writePublishDiagnosticsIfCurrent(uri, nil, nil, document); err != nil {
+        t.Fatal(err)
+      }
+      if result, err := proxy.writeProjectDiagnosticsIfCurrent(&LSPProjectDiagnostics{URI: stateConfig}, project, true); err != nil || result.accepted {
+        t.Errorf("project findings of the first session were accepted: %t, %v", result.accepted, err)
+      }
+      if output.Len() != 0 {
+        t.Errorf("findings of the first session were written: %s", output)
+      }
+      if err := proxy.writeAugmentedCodeActionFrameIfCurrent(pending, []byte(`{"jsonrpc":"2.0","id":7,"result":["augmented"]}`), []byte(`{"jsonrpc":"2.0","id":7,"result":["upstream"]}`)); err != nil {
+        t.Fatal(err)
+      }
+      if frames := stateFrames(t, output); len(frames) != 1 || string(frames[0].Result) != `["upstream"]` {
+        t.Errorf("code actions of the first session were written as %q", output)
+      }
+    })
   })
 
   t.Run("project findings", func(t *testing.T) {

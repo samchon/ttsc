@@ -16,7 +16,8 @@ import (
 //  1. Print a tree and deliver it, then ask for the same tree again: it is
 //     neither printed nor sent.
 //  2. Ask for another tree of the same text: it is printed and not sent.
-//  3. Drop the first tree: the record does not hold it.
+//  3. Drop the first tree: the record does not hold it, and takes no later tree
+//     for it.
 //
 // @evidence contracts/testing.md#behavioral-verification The production print step runs over records of two answers.
 // @evidence contracts/testing.md#independent-expectations The print count follows from the trees asked for, and reachability is the collector's own answer.
@@ -47,6 +48,9 @@ func TestTransformAnswersKeepNoPrintedTree(t *testing.T) {
   runtime.GC()
   if first.next.prints["main.ts"].file.Value() != nil {
     t.Error("the record of an answer keeps its tree")
+  }
+  if later := answer(&first.next); ask(later, &shimast.SourceFile{}) || later.telemetry.Prints != 1 {
+    t.Errorf("a tree made after the record's was collected was sent, or printed %d times", later.telemetry.Prints)
   }
   runtime.KeepAlive(first)
 }

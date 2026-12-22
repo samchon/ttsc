@@ -36,7 +36,7 @@ func (p treeProjection) SourceTransform(ctx PluginContext) (func(*shimast.Source
 //
 //  1. Project two files with a plugin that declares its dependencies complete and
 //     with one that does not, then retire the answer: the first keeps both trees
-//     and the second none.
+//     and the second none. Ask again without an edit: only the second projects.
 //  2. Edit one file: the previous Program is gone before anything is checked.
 //  3. Project again: the first projects the edited file and the second both.
 //
@@ -83,6 +83,12 @@ func TestSourceProjectionKeepsOnlyWhatTheNextOneTakes(t *testing.T) {
     if retained != c.retained {
       t.Errorf("%s: an idle Program keeps %d trees, want %d", c.name, retained, c.retained)
     }
+
+    trees = nil
+    if files := program.SourceFiles(); len(files) != 2 || len(trees) != 2-c.retained {
+      t.Errorf("%s: without an edit %d files gave %d new trees, want %d", c.name, len(files), len(trees), 2-c.retained)
+    }
+    program.ResetSourceProjection()
 
     previous := weak.Make(program.TSProgram)
     const text = "export const edited = 2;\n"

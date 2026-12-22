@@ -23,8 +23,9 @@ import (
 //     each part of it. Only the valid one may move the Program. Name the first
 //     answer to another host, which must answer in full.
 //  2. Edit a source so that only its source map changes, and require the entry
-//     in the difference. Then fail with a moved import, and require the edit
-//     after it to load.
+//     in the difference. Fail several edits, and require one record of the file
+//     they moved. Then fail with a moved import, and require the edit after it
+//     to load.
 //  3. Release the project and require its next certified request to load.
 //  4. Link a plugin that changes trees, and require answers without a name and
 //     no Program kept: the difference from the last named answer, then the whole.
@@ -120,6 +121,18 @@ func TestTransformServeLoadsWithoutACertificate(t *testing.T) {
   if !maps.Equal(before.TypeScript, after.TypeScript) || len(after.SourceMaps) != 1 ||
     slices.EqualFunc(slices.Collect(maps.Values(before.SourceMaps)), slices.Collect(maps.Values(after.SourceMaps)), func(left, right json.RawMessage) bool { return bytes.Equal(left, right) }) {
     t.Errorf("a changed map was left out: %s", mapped.Stdout)
+  }
+
+  // The client keeps its answer while edits fail, and the host names each file
+  // it moved by since that answer once, however long that lasts.
+  for _, text := range []string{"1", "2", "3"} {
+    writeCheckServeFile(t, source, "export const value: string = "+text+";\n")
+    failed, stderr := askTransformServe(t, state, transformServeRequest{
+      Nonce: "failed " + text, Args: args, Generation: mapped.Generation, Complete: true, Changed: []string{source},
+    })
+    if moved := state.sessions[""].moved; failed.Status != 2 || failed.Telemetry.ProgramLoads != 0 || len(moved) != 1 {
+      t.Errorf("a failed edit to %s: %+v, moved by %q %s", text, failed, moved, stderr)
+    }
   }
 
   // A failed edit that moves an import rebuilds the Program from inputs the

@@ -1,6 +1,7 @@
 package utility
 
 import (
+  "os"
   "path/filepath"
   "testing"
 )
@@ -20,6 +21,7 @@ import (
 //     not say it is unchanged, and the list sent before it still counts.
 //  4. Add a source: the longer list is sent although the client holds one, and
 //     the next edit leaves that one out.
+//  5. Rename it: the list is as long as the held one and is sent.
 //
 // @evidence contracts/testing.md#behavioral-verification The real check-serve state answers each request over a temporary project.
 // @evidence contracts/testing.md#independent-expectations The authored writes decide when the set of files moves.
@@ -28,6 +30,7 @@ import (
 func TestCheckServeNamesItsFilesOnce(t *testing.T) {
   root := writeCheckServeProject(t, "export const value: number = 1;\n")
   config, main, other := filepath.Join(root, "tsconfig.json"), filepath.Join(root, "src", "main.ts"), filepath.Join(root, "src", "other.ts")
+  renamed := filepath.Join(root, "src", "renamed.ts")
   base, ok := parseHostOptions("check-serve", []string{"--cwd", root}, nil, nil)
   if !ok {
     t.Fatal("check-serve options rejected")
@@ -40,9 +43,9 @@ func TestCheckServeNamesItsFilesOnce(t *testing.T) {
   writeCheckServeFile(t, config, project)
   files := 0
   for _, step := range []struct {
-    name, file, text  string
-    request           checkServeRequest
-    listed, unchanged bool
+    name, file, text, removed string
+    request                   checkServeRequest
+    listed, unchanged         bool
     // grown is how many more files than before the answer lists.
     grown int
   }{
@@ -53,7 +56,14 @@ func TestCheckServeNamesItsFilesOnce(t *testing.T) {
     {name: "a repaired config", file: config, text: project, request: checkServeRequest{Invalidate: true, ProgramFilesHeld: true}, unchanged: true},
     {name: "a new source", file: other, text: "export const other = 1;\n", request: checkServeRequest{Invalidate: true, ProgramFilesHeld: true}, listed: true, grown: 1},
     {name: "an edit after it", file: main, text: "export const value: number = 4;\n", request: checkServeRequest{Changed: []string{main}, Complete: true, ProgramFilesHeld: true}, unchanged: true},
+    {name: "a renamed source", removed: other, file: renamed, text: "export const other = 1;\n", request: checkServeRequest{Invalidate: true, ProgramFilesHeld: true}, listed: true},
+    {name: "an edit after the rename", file: main, text: "export const value: number = 5;\n", request: checkServeRequest{Changed: []string{main}, Complete: true, ProgramFilesHeld: true}, unchanged: true},
   } {
+    if step.removed != "" {
+      if err := os.Remove(step.removed); err != nil {
+        t.Fatal(err)
+      }
+    }
     if step.file != "" {
       writeCheckServeFile(t, step.file, step.text)
     }

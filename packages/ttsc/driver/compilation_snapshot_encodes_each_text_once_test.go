@@ -1,6 +1,7 @@
 package driver
 
 import (
+  "maps"
   "os"
   "path/filepath"
   "runtime"
@@ -19,7 +20,8 @@ import (
 //  1. Save a large text several times: the cheapest save allocates less than
 //     one copy of it.
 //  2. Open the document of that text and of one that is not UTF-8: both texts
-//     arrive unchanged, and the stage that wrote them still holds them.
+//     arrive unchanged, the stage that wrote them still holds them, and a longer
+//     unfinished document beside it adds nothing.
 //  3. Open a document with an unknown encoding and with a damaged text: both
 //     are refused.
 //
@@ -54,12 +56,21 @@ func TestCompilationSnapshotEncodesEachTextOnce(t *testing.T) {
 
   view.data.Reads["/broken.ts"] = compilationSnapshotRead{Text: broken, OK: true}
   view.dirty = true
+  // A stage that ended while it wrote left a longer file behind.
+  if err := os.WriteFile(document+".next", []byte(strings.Repeat("]", size+1<<10)), 0o600); err != nil {
+    t.Fatal(err)
+  }
   if err := view.save(); err != nil {
     t.Fatal(err)
   }
   next, err := openCompilationSnapshot(disk, document)
   if err != nil {
     t.Fatal(err)
+  }
+  // Stages compare their recorded reads, so a trace of the encoding would part
+  // two that read the same text.
+  if !maps.Equal(view.data.Reads, next.data.Reads) {
+    t.Error("the reader records other reads than the stage that wrote them")
   }
   for _, stage := range []*compilationSnapshotFS{view, next} {
     for file, want := range map[string]string{"/large.ts": large, "/broken.ts": broken} {
