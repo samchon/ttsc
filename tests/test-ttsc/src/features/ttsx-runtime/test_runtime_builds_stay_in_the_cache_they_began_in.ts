@@ -17,9 +17,9 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  * removes a run of the same name (samchon/ttsc#2350).
  *
  * 1. Name the cache and its run index through links, and move both just before
- *    the compile.
- * 2. Finish the build, keep it for the next run and remove the run.
- * 3. Let another build fail after the same move, and require its cleanup.
+ *    a compile that fails, and require the cleanup of that run alone.
+ * 2. Move both before a compile that succeeds.
+ * 3. Finish that build, keep it for the next run and remove the run.
  * 4. Restore the links and require the kept build without a compile.
  *
  * @evidence contracts/testing.md#behavioral-verification The production preparation pins, claims, compiles, parks, adopts and cleans over real links; only the compiler's answers are authored.
@@ -83,12 +83,23 @@ export function test_runtime_builds_stay_in_the_cache_they_began_in(): void {
       }),
     );
 
-  // 1. Everything the caller goes on with is named by its physical path.
-  own();
-  compiler.settle();
-  const execution = prepare();
+  // 1. A failed build removes its own run, not the one the links lead to.
   const run = at("caches/own/index/run");
-  assert.equal(moves, 1, "the links moved before the compile");
+  own();
+  write("src/main.ts", 'export const main: number = "text";\n');
+  compiler.settle();
+  assert.throws(prepare, /ttsx: project check failed/);
+  assert.equal(moves, 1, "the links moved before the failure");
+  assert.equal(fs.existsSync(run), false);
+  untouched();
+
+  // 2. Everything the caller goes on with is named by its physical path.
+  own();
+  write("src/main.ts", "export const main = 1;\n");
+  compiler.settle();
+  compiler.taken();
+  const execution = prepare();
+  assert.equal(moves, 2, "the links moved before the compile");
   assert.notEqual(compiler.taken().length, 0);
   assert.equal(execution.runtimeCacheDir, at("caches/own"));
   assert.equal(execution.runtimeRunsDir, at("caches/own/index"));
@@ -102,24 +113,15 @@ export function test_runtime_builds_stay_in_the_cache_they_began_in(): void {
   assert.match(fs.readFileSync(execution.entryFile, "utf8"), /main = 1/);
   untouched();
 
-  // 2. The build is kept in the cache it began in.
+  // 3. The build is kept in the cache it began in.
   assert.equal(execution.publications.length, 1);
   execution.publications[0]!.park();
   fs.rmSync(execution.cleanupDir, { recursive: true });
   untouched();
 
-  // 3. A failed build removes its own run, not the one the links lead to.
+  // 4. The next run finds what this one kept. No source is written in between:
+  // a kept build does not vouch for a source that moved after it.
   own();
-  write("src/main.ts", 'export const main: number = "text";\n');
-  compiler.settle();
-  assert.throws(prepare, /ttsx: project check failed/);
-  assert.equal(moves, 2, "the links moved before the failure");
-  assert.equal(fs.existsSync(run), false);
-  untouched();
-
-  // 4. The next run finds what the first one kept.
-  own();
-  write("src/main.ts", "export const main = 1;\n");
   compiler.settle();
   compiler.taken();
   const again = prepare();
