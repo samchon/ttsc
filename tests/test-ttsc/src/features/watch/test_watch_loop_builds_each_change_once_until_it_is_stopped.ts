@@ -69,7 +69,7 @@ export async function test_watch_loop_builds_each_change_once_until_it_is_stoppe
   // A source written within the file-time slack of a build's start may have
   // moved after the build read it, and rightly requests another build. The
   // projects therefore age together before the first of them is watched.
-  projects.push(...Array.from({ length: 36 }, prepare));
+  projects.push(...Array.from({ length: 32 }, prepare));
   for (const root of projects) await waitPastFileTimeSlack(root);
   await verifyBuilds();
   await verifyFirstBuild();
@@ -348,8 +348,11 @@ async function verifyEnds(): Promise<void> {
     );
     assert.deepEqual(idle.errors, []);
 
-    // During a build, whose host the stop ends, or which still completes.
-    for (const outcome of ["refused", "completed"]) {
+    // During a build, whose host the stop ends, or which still completes. How it
+    // ends matters to a signal and to the parent's request, not to which signal.
+    for (const outcome of name === "SIGINT" || name === "stop"
+      ? ["refused", "completed"]
+      : ["refused"]) {
       const busy = open();
       let release!: () => void;
       const running = new Promise<void>((resolve) => (release = resolve));

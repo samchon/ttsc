@@ -25,7 +25,8 @@ interface Entry {
  * 1. Store one build and serve an intact forgery of it without building.
  * 2. Break one part of the record or the bundle, with outputs restored as files
  *    and as one bundle: the request builds and keeps no restored file.
- * 3. Park one build, break one part of it, and build again.
+ * 3. Park a build and serve it, then break one part after another of the build
+ *    parked last: each request builds, and parks its own in place of the old.
  *
  * @evidence contracts/testing.md#behavioral-verification The production store reads real records, bundles and parked jobs; the count of builds and the text in the run's folder show what was served.
  * @evidence contracts/testing.md#independent-expectations The test writes each forgery with its own SHA-256 and the store's archive writer, and a build creates its files exclusively, so a leftover fails it.
@@ -249,15 +250,17 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
       (parked) => fs.rmSync(path.join(parked, "outputs"), { recursive: true }),
     ],
   ];
+  // The request that answers a row parks what the next row breaks.
+  const directory = path.join(root, "parked");
+  assert.equal(request(directory, "park").built, true);
+  const pending = path.join(
+    directory,
+    fs.readdirSync(directory).find((entry) => entry.endsWith(".pending"))!,
+  );
   for (const [name, damage] of parkedRows) {
-    const directory = path.join(root, `parked-${++sequence}`);
-    assert.equal(request(directory, "park").built, true);
-    const pending = path.join(
-      directory,
-      fs.readdirSync(directory).find((entry) => entry.endsWith(".pending"))!,
-    );
-    const [parked] = fs.readdirSync(pending);
-    damage(path.join(pending, parked!));
+    const parked = fs.readdirSync(pending);
+    assert.equal(parked.length, 1, `one parked build before ${name}`);
+    damage(path.join(pending, parked[0]!));
     assert.equal(
       request(directory, "park").built,
       name !== "an intact job",
