@@ -16,9 +16,12 @@
  * `turns`. Each inspection follows a turn of this process, so a stalled runner
  * uses none of them up, as it would a time limit. 300 turns wait half a minute.
  *
+ * `delay` replaces the timer of the later inspections and returns how to cancel
+ * one, so the unit of this operation decides when time passes.
+ *
  * @evidence contracts/common.md#principled-implementation Only the real predicate result, its actual exception, an owning terminal check, a used up number of unmet inspections or AbortSignal settles observation; clock age supplies no result.
  * @evidence contracts/common.md#clear-and-simple-design One predicate loop owns its polling handle and abort listener; callers retain their concrete producer and restoration operations.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Calls original callbacks and the supported AbortSignal without duration overrides, synthetic progress or foreign-method replacement.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Calls original callbacks and the supported AbortSignal without synthetic progress or foreign-method replacement; `delay` is an explicit parameter, so no test replaces the global timer.
  * @evidence contracts/common.md#meaningful-documentation Explains terminal checks, the inspection limit, original causes and the distinction between cancelling observation and retiring its producer.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation The operation schedules JavaScript callbacks and observes AbortSignal; caller predicates own native paths, process generations and platform capabilities.
  * @evidence contracts/performance.md#efficient-algorithms Serial predicate calls retain one scheduled turn or timer and one abort listener per observation, and after 32 turns the interval doubles from 5 to 100 ms; predicate cost remains with the concrete caller.
@@ -28,8 +31,14 @@
 export function waitFor(
   predicate: () => boolean | Promise<boolean>,
   what: string,
-  owner: { check?: () => void; signal?: AbortSignal; turns?: number } = {},
+  owner: {
+    check?: () => void;
+    delay?: (inspect: () => void, milliseconds: number) => () => void;
+    signal?: AbortSignal;
+    turns?: number;
+  } = {},
 ): Promise<void> {
+  const delay = owner.delay ?? timeout;
   return new Promise<void>((resolve, reject) => {
     let settled = false;
     let cancel: (() => void) | undefined;
@@ -50,8 +59,7 @@ export function waitFor(
         cancel = () => clearImmediate(turn);
         return;
       }
-      const timer = setTimeout(() => void inspect(), interval);
-      cancel = () => clearTimeout(timer);
+      cancel = delay(() => void inspect(), interval);
       interval = Math.min(interval * 2, 100);
     };
     const inspect = async (): Promise<void> => {
@@ -72,6 +80,11 @@ export function waitFor(
     owner.signal?.addEventListener("abort", abort, { once: true });
     void inspect();
   });
+}
+
+function timeout(inspect: () => void, milliseconds: number): () => void {
+  const timer = setTimeout(inspect, milliseconds);
+  return () => clearTimeout(timer);
 }
 
 /** Inspections that follow each other by a turn of the event loop alone. */
