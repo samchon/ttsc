@@ -37,13 +37,10 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The real request handler answers each question line after real checks over files on disk; the answers and the telemetry of the next check are the observed behavior.
 // @evidence contracts/testing.md#independent-expectations TypeScript's documented resolution order fixes which authored path precedes another: `.ts` before `.d.ts`, the nearest node_modules first, every entry of node_modules/@types, and `include` for roots.
 // @evidence contracts/testing.md#distinguishing-cases The same directory holds a path that answers `same` and one that answers `moved`, creation and deletion are separate rows, a manifest that was read is separated from one that was not, and the missing import of an edit separates the first Program's lookups from the next one's.
-// @evidence contracts/testing.md#execution-ownership The Go test owns its temporary project, restores the working directory through t.Chdir and closes the projects; no launcher or watcher starts.
+// @evidence contracts/testing.md#execution-ownership The Go test owns its temporary project, leaves the working directory alone and closes the projects; no launcher or watcher starts.
 func TestCheckServeAnswersMembershipCandidates(t *testing.T) {
-  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
-  t.Setenv(pluginConfigDirEnv, "")
-  root := t.TempDir()
-  t.Chdir(root)
-  project := filepath.Join(root, "project")
+  runBesideOthers(t)
+  project := filepath.Join(t.TempDir(), "project")
   at := func(names ...string) string {
     return filepath.Join(append([]string{project}, names...)...)
   }
@@ -80,16 +77,16 @@ func TestCheckServeAnswersMembershipCandidates(t *testing.T) {
   }
   write(main, source)
 
-  base, err := parseSubcommandFlagsWithIO("check-serve", nil, &bytes.Buffer{}, &bytes.Buffer{})
+  // The base project runs where the process started, so no request moves the
+  // working directory other tests share.
+  base, err := parseSubcommandFlagsWithIO("check-serve", []string{"--cwd", project, "--tsconfig", at("tsconfig.json")}, &bytes.Buffer{}, &bytes.Buffer{})
   if err != nil {
     t.Fatal(err)
   }
-  projects := newCheckServeProjects(base, root)
+  projects := newCheckServeProjects(base, project)
   defer projects.close()
-  argv := []string{"--cwd", project, "--tsconfig", at("tsconfig.json")}
   request := func(req serveCheckRequest) serveCheckResponse {
     t.Helper()
-    req.Project = argv
     line, err := json.Marshal(req)
     if err != nil {
       t.Fatal(err)
