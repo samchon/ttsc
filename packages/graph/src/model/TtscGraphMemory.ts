@@ -119,14 +119,8 @@ export class TtscGraphMemory {
   /**
    * Every post-fold node, including refined properties and file containers.
    *
-   * @evidence contracts/common.md#principled-implementation The rows are those of this generation, in the order full construction gives them.
-   * @evidence contracts/common.md#clear-and-simple-design The population is read like a field; its rows decide when it is written out.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The complete frozen population is returned, however few of its nodes an edit moved.
-   * @evidence contracts/common.md#meaningful-documentation The headline states which nodes belong to the population.
-   * @evidence contracts/performance.md#efficient-algorithms The first read after edits passes over the nodes once; a question that never asks for all of them does not pay for it.
-   * @evidence contracts/performance.md#reuse-equivalent-work Every later read returns the same array.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The array belongs to this model's rows, which the model releases.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation reads facts in memory.
+   * The first read after edits passes over the nodes once; every later read
+   * returns the same array.
    */
   get nodes(): readonly SnapshotNode[] {
     return this.nodeRows.all;
@@ -135,14 +129,8 @@ export class TtscGraphMemory {
   /**
    * Every edge, raw plus synthesized containment.
    *
-   * @evidence contracts/common.md#principled-implementation The rows are those of this generation, in the order full construction gives them.
-   * @evidence contracts/common.md#clear-and-simple-design The population is read like a field; its rows decide when it is written out.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The complete frozen population is returned, however few of its edges an edit moved.
-   * @evidence contracts/common.md#meaningful-documentation The headline states which edges belong to the population.
-   * @evidence contracts/performance.md#efficient-algorithms The first read after edits passes over the edges once; a question that never asks for all of them does not pay for it.
-   * @evidence contracts/performance.md#reuse-equivalent-work Every later read returns the same array.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The array belongs to this model's rows, which the model releases.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation reads facts in memory.
+   * The first read after edits passes over the edges once; every later read
+   * returns the same array.
    */
   get edges(): readonly SnapshotEdge[] {
     return this.edgeRows.all;

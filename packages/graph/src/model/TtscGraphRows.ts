@@ -6,13 +6,13 @@
  * while many questions never read it. So a successor holds the list it came
  * from and the rows that moved since, and merges them on the first read.
  *
- * @evidence contracts/common.md#principled-implementation A written list and the later differences determine the current rows, and the comparison determines their places.
+ * @evidence contracts/common.md#principled-implementation A written list and the later differences determine the current rows; rows that keep their place are copied in it, and each new row is placed after those it does not precede.
  * @evidence contracts/common.md#clear-and-simple-design Succession and reading are the two operations; whether a list is written out is known to this class alone.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A reader gets one complete frozen array, never a view that later edits could move.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A reader gets one complete frozen array, never a view that later edits could move, and a row that left and came back is counted once, by its identity.
  * @evidence contracts/common.md#meaningful-documentation Native prose states what is deferred and why.
- * @evidenceExclude contracts/performance.md#efficient-algorithms advance and all own the work; the declaration groups their state.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work all keeps the written list.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources advance bounds the differences a list may hold.
+ * @evidence contracts/performance.md#efficient-algorithms A read compares only the new rows, by their own sort and one binary search each, and copies the others once, however many edits preceded it.
+ * @evidence contracts/performance.md#reuse-equivalent-work The written array serves every later read of this list and is what its successors start from.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Writing the list out releases its differences and the array they applied to; advance bounds the differences a list may hold.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation holds arrays in memory.
  */
 export class TtscGraphRows<T extends object> {
@@ -43,18 +43,7 @@ export class TtscGraphRows<T extends object> {
     return new TtscGraphRows(rows, undefined, compare, rows.length);
   }
 
-  /**
-   * Every row in order. A second read returns the same array.
-   *
-   * @evidence contracts/common.md#principled-implementation Rows that keep their place are copied in it, and each new row is placed after those it does not precede.
-   * @evidence contracts/common.md#clear-and-simple-design Reading is the only place that merges.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A row that left and came back is counted once, by its identity.
-   * @evidence contracts/common.md#meaningful-documentation The headline states the identity of repeated answers.
-   * @evidence contracts/performance.md#efficient-algorithms Only the new rows are compared, by their own sort and one binary search each; the others are copied once, however many edits preceded the read.
-   * @evidence contracts/performance.md#reuse-equivalent-work The written array serves every later read of this list and is what its successors start from.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Writing the list out releases its differences and the array they applied to.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation merges arrays in memory.
-   */
+  /** Every row in order. A second read returns the same array. */
   get all(): readonly T[] {
     if (this.pending !== undefined) {
       this.written = merge(this.written, this.pending, this.compare);
