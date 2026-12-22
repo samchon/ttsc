@@ -43,10 +43,13 @@ func (storybookContextInPlayFunction) Check(ctx *Context, node *shimast.Node) {
     if call == nil || !storybookIsPlayCall(call.Expression) {
       return
     }
-    contextName := storybookEnclosingFunctionContextName(child)
-    if contextName == "" || !storybookCallPassesContext(call, contextName) {
-      ctx.Report(child, "Pass a context when invoking play function of another story.")
+    // The context stays in reach inside a step, whose function has no parameter.
+    for owner := nearestFunction(child); owner != nil; owner = nearestFunction(owner) {
+      if contextName := storybookFunctionContextName(owner); contextName != "" && storybookCallPassesContext(call, contextName) {
+        return
+      }
     }
+    ctx.Report(child, "Pass a context when invoking play function of another story.")
   })
 }
 
@@ -886,7 +889,7 @@ func storybookNamedExports(file *shimast.SourceFile) []storybookNamedExport {
       }
     case shimast.KindExportDeclaration:
       decl := stmt.AsExportDeclaration()
-      if decl == nil || decl.ModuleSpecifier != nil || decl.ExportClause == nil || decl.ExportClause.Kind != shimast.KindNamedExports {
+      if decl == nil || decl.IsTypeOnly || decl.ModuleSpecifier != nil || decl.ExportClause == nil || decl.ExportClause.Kind != shimast.KindNamedExports {
         continue
       }
       named := decl.ExportClause.AsNamedExports()
@@ -1151,22 +1154,14 @@ func storybookIsPlayCall(node *shimast.Node) bool {
   return false
 }
 
-func storybookEnclosingFunctionContextName(node *shimast.Node) string {
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    if !isFunctionLikeKind(cur) {
-      continue
-    }
-    params := cur.Parameters()
-    if len(params) == 0 {
-      return ""
-    }
-    param := params[0].AsParameterDeclaration()
-    if param == nil {
-      return ""
-    }
-    return storybookContextNameFromBinding(param.Name())
+// storybookFunctionContextName returns the variable that holds the story context
+// a function takes as its first parameter, or "" without one.
+func storybookFunctionContextName(fn *shimast.Node) string {
+  params := fn.Parameters()
+  if len(params) == 0 {
+    return ""
   }
-  return ""
+  return storybookContextNameFromBinding(params[0].Name())
 }
 
 func storybookContextNameFromBinding(node *shimast.Node) string {
@@ -1188,10 +1183,11 @@ func storybookContextNameFromBinding(node *shimast.Node) string {
     if binding == nil {
       continue
     }
-    if identifierText(binding.Name()) == "context" || storybookPropertyName(binding.PropertyName) == "context" {
-      return "context"
+    property := binding.PropertyName
+    if property == nil {
+      property = binding.Name()
     }
-    if binding.DotDotDotToken != nil {
+    if binding.DotDotDotToken != nil || storybookPropertyName(property) == "context" {
       return identifierText(binding.Name())
     }
   }
@@ -1257,20 +1253,24 @@ func storybookShouldAwaitName(name string) bool {
   return false
 }
 
+// storybookNameFromExport returns the name that Storybook shows for a story
+// without one: `someName1234` is `Some Name 1234` and `HTMLPage` is `HTML Page`.
 func storybookNameFromExport(name string) string {
-  if name == "" {
-    return ""
-  }
   name = strings.ReplaceAll(name, "_", " ")
   name = strings.ReplaceAll(name, "-", " ")
   var out []rune
-  prev := rune(0)
-  for i, r := range name {
-    if i > 0 && unicode.IsUpper(r) && (unicode.IsLower(prev) || unicode.IsDigit(prev)) {
-      out = append(out, ' ')
+  letters := []rune(name)
+  for i, r := range letters {
+    if i > 0 {
+      prev := letters[i-1]
+      if unicode.IsLower(prev) && unicode.IsUpper(r) ||
+        unicode.IsLetter(prev) && unicode.IsDigit(r) ||
+        unicode.IsDigit(prev) && unicode.IsLetter(r) ||
+        unicode.IsUpper(prev) && unicode.IsUpper(r) && i+1 < len(letters) && unicode.IsLower(letters[i+1]) {
+        out = append(out, ' ')
+      }
     }
     out = append(out, r)
-    prev = r
   }
   fields := strings.Fields(string(out))
   for i, field := range fields {
