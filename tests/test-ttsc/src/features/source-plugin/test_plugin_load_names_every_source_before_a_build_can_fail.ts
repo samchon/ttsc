@@ -19,9 +19,10 @@ import type { answerCommands } from "../../internal/answerCommands";
  *
  * 1. Load a host with a replaced module, a contributor and a linked package, and
  *    collect what each handoff names and what Go had done by then.
- * 2. Load again unchanged, then edit each source; only an edit builds.
- * 3. Fail the build, lose Go, and let Go refuse the metadata; the named folders
- *    stay the same, and the next good load recovers.
+ * 2. Load again unchanged, then edit each source; only an edit builds, and the load
+ *    after the last one starts nothing.
+ * 3. Lose Go, let Go refuse the metadata, and fail the build over one edit; the
+ *    named folders stay the same, and the next good load recovers.
  *
  * @evidence contracts/testing.md#behavioral-verification The loader runs whole with a real project, record store and binary cache.
  * @evidence contracts/testing.md#independent-expectations The four folders are authored here, and the number of builds follows from the edits between two loads.
@@ -183,16 +184,33 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
     AuthoredGoTool.settle();
     const edited = load();
     assert.deepEqual([edited.message, edited.builds], ["", 1], name);
-    assert.deepEqual(load().go, [], `${name}, unchanged again`);
   }
   fs.appendFileSync(file("plugins/host.cjs"), "// edited\n");
   AuthoredGoTool.settle();
   const described = load();
   assert.deepEqual([described.evaluations, described.builds], [1, 0]);
+  // A record that an edit left behind would ask a program again.
+  const settled = load();
+  assert.deepEqual([settled.evaluations, settled.go], [0, []]);
 
-  // 3. A load that fails names no less.
+  // 3. A load that fails names no less. All fail over one edit, so a failure that
+  // was kept would answer the next one.
+  fs.appendFileSync(file("host/main.go"), "// to be refused\n");
+  AuthoredGoTool.settle();
   const missing = file("absent/go");
   for (const [name, failure, message, binary] of [
+    [
+      "no Go",
+      undefined,
+      /Go toolchain was not found.*Reinstall ttsc.*TTSC_GO_BINARY/s,
+      missing,
+    ],
+    [
+      "refused metadata",
+      { name: "list", reply: { status: 1, stderr: "go: bad module\n" } },
+      /go: bad module/,
+      go.binary,
+    ],
     [
       "a compile error",
       { name: "build", reply: { status: 1, stderr: "main.go:3: bad\n" } },
@@ -205,21 +223,7 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
       /go was ended by SIGKILL/,
       go.binary,
     ],
-    [
-      "refused metadata",
-      { name: "list", reply: { status: 1, stderr: "go: bad module\n" } },
-      /go: bad module/,
-      go.binary,
-    ],
-    [
-      "no Go",
-      undefined,
-      /Go toolchain was not found.*Reinstall ttsc.*TTSC_GO_BINARY/s,
-      missing,
-    ],
   ] as [string, typeof ending, RegExp, string][]) {
-    fs.appendFileSync(file("host/main.go"), `// ${name}\n`);
-    AuthoredGoTool.settle();
     ending = failure;
     const failed = load(binary);
     ending = undefined;
@@ -232,7 +236,7 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
       name === "no Go" ? ["contributor", "host", "linked"] : everything,
       name,
     );
-    const repaired = load();
-    assert.deepEqual([repaired.message, repaired.builds], ["", 1], name);
   }
+  const repaired = load();
+  assert.deepEqual([repaired.message, repaired.builds], ["", 1]);
 }

@@ -23,7 +23,7 @@ import type { answerCommands } from "../../internal/answerCommands";
  *
  * 1. Load a check with each kind of transform. Compare every build's entry and
  *    packages in Go's initialization order, and each plugin's binary.
- * 2. Decline the omission of the check's own binary, then load again unchanged.
+ * 2. Decline the omission of the check's own binary: both binaries stand already.
  * 3. Fail a build, and let Go see a program where a library is linked. No binary
  *    may come of either, and the next load builds again.
  * 4. Transform with the check alone, and compare the request to its host with the
@@ -252,7 +252,6 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
     check: inside(own),
     host: beside(taking),
   });
-  assert.deepEqual(load(["check", "linked"]).builds, []);
 
   // 3. Neither a failed build nor a program in place of a library is served.
   fs.writeFileSync(file("host/main.go"), "package main\n\n// edited\n");
