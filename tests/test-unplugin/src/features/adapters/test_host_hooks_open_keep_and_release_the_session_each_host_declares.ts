@@ -24,7 +24,8 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  * 1. Build once and again with Rollup, Rolldown and Vite, without a watcher.
  * 2. Run two passes of each watching build, and close its watcher.
  * 3. Serve with Vite, with and without a watcher, over an overlapping restart.
- * 4. Run a webpack, an Rspack and a Farm session.
+ * 4. Run a webpack, an Rspack and a Farm session, and count how often a Farm
+ *    pass qualifies its fallback storage (samchon/ttsc#2444).
  * 5. Deliver a module whose output no cache may hold.
  * 6. Start webpack passes over records that cannot be proven, and then can.
  *
@@ -53,6 +54,7 @@ function createSession(
 ) {
   const project = createSuppliedCompilerProject();
   const calls: string[] = [];
+  const qualified: string[] = [];
   const state = { owed: false };
   let sequence = 0;
   const begin = (owner: string) => (): number => {
@@ -93,6 +95,10 @@ function createSession(
       createServeInputs: () => serve,
       cwd: () => project.root,
       environment,
+      farmFallback: (root) => {
+        qualified.push(root);
+        return undefined;
+      },
       openBridge: (root, _operations, polling, announce) => {
         assert.equal(root, project.root);
         calls.push(
@@ -113,6 +119,8 @@ function createSession(
       meta,
     }),
     project,
+    /** Farm roots whose fallback storage was qualified since the last look. */
+    qualified: () => qualified.splice(0),
     raw,
     record,
     state,
@@ -537,10 +545,18 @@ async function assertFarm(): Promise<void> {
       await session.transform(context, "a.ts");
       assert.deepEqual(session.calls(), only("bridge register 1"));
       assert.deepEqual(handed, [[session.project.file("a.ts"), session.record]]);
+      await session.transform(context, "b.ts");
+      assert.deepEqual(session.calls(), only("bridge register 1"));
+      assert.deepEqual(
+        session.qualified(),
+        [session.project.root],
+        "a pass qualifies the fallback once",
+      );
 
       session.project.write("b.ts", "export const b = 22;\n");
       farm.updateModules.executor();
       await session.transform(context, "b.ts");
+      assert.deepEqual(session.qualified(), [session.project.root]);
       assert.deepEqual(
         session.calls(),
         only("bridge begin 2", "bridge register 2"),

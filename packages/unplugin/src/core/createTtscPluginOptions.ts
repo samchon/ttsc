@@ -82,7 +82,7 @@ const name = "ttsc-unplugin";
  * @evidence contracts/common.md#meaningful-documentation The paragraphs state cache, pass and bridge ownership, and the comments at each hook state the host behavior that decides it.
  * @evidence contracts/portability.md#os-neutral-implementation Roots, records and module paths keep their native spelling; polling follows the host's declaration rather than an operating system name.
  * @evidence contracts/performance.md#efficient-algorithms A hook does a fixed number of steps of its own; a build start visits the records of the tool directory only for a host whose cache it cannot answer.
- * @evidence contracts/performance.md#reuse-equivalent-work One generation serves every module of a pass and stays across passes and equal webpack or Rspack compilers until its inputs move.
+ * @evidence contracts/performance.md#reuse-equivalent-work One generation serves every module of a pass and stays across passes and equal webpack or Rspack compilers until its inputs move. A Farm pass qualifies its fallback storage once.
  * @evidence contracts/performance.md#bound-retention-and-release-resources A one-shot build resets its cache at its end, a watching one at watcher close or shutdown, and a shared one through its lease. Each of these ends closes the open bridge. Farm publishes no end, so its session lasts as long as its process.
  */
 export function createTtscPluginOptions(
@@ -97,12 +97,15 @@ export function createTtscPluginOptions(
     cwd: () => string;
     /** Where the polling overrides of the hosts are read from. */
     environment: NodeJS.ProcessEnv;
+    /** Qualifies the fallback record storage of a Farm root. */
+    farmFallback: typeof farmRecordFallback;
     openBridge: typeof openHostWatchBridge;
   } = {
     createCache: createTtscTransformCache,
     createServeInputs: createViteServeInputWatch,
     cwd: process.cwd,
     environment: process.env,
+    farmFallback: farmRecordFallback,
     openBridge: openHostWatchBridge,
   },
 ): UnpluginOptions {
@@ -151,11 +154,14 @@ export function createTtscPluginOptions(
   // Where a host that cannot write below its root keeps its records
   // (samchon/ttsc#1480): below this user's temporary directory, which every
   // host this factory serves accepts but Farm on another drive, which Farm 1
-  // cannot relate to its root.
+  // cannot relate to its root. Farm's answer reads the storage itself, so one
+  // pass asks once (samchon/ttsc#2444), and each write checks it again.
+  let farmFallback: { directory: string | undefined } | undefined;
   const recordFallback = (): string | undefined =>
     farmRoot === undefined
       ? fallbackToolDirectoryLocation(hostRoot())
-      : farmRecordFallback(farmRoot);
+      : (farmFallback ??= { directory: system.farmFallback(farmRoot) })
+          .directory;
   // The session's bridge: a Farm one tells Farm of each record it moves.
   const openBridge = (
     context: Parameters<typeof buildHostDeclaresPolling>[0],
@@ -502,6 +508,7 @@ export function createTtscPluginOptions(
       // successful generation remains reusable across its module deliveries.
       updateModules: {
         executor() {
+          farmFallback = undefined;
           beginTtscTransformBuild(transformCache);
           passStartedAt = bridge?.begin();
         },
@@ -512,6 +519,7 @@ export function createTtscPluginOptions(
       ...farmUpdates.hooks,
     },
     buildStart() {
+      farmFallback = undefined;
       cachedModules.begin();
       viteLifecycle.start(this);
       if (viteLifecycle.command !== undefined) {
