@@ -212,7 +212,8 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //     of tsc, but for the config that an update does not read. Turn
 //     `incremental` on and off between two compiles.
 //  5. Edit in place and load again: the previous Program is garbage afterwards.
-//  6. Name an edited file as somebody else's input: the Program does not move.
+//  6. Name an edited file as somebody else's input: the Program does not move,
+//     unless the file is a manifest.
 //     Leave an edit untold in an incomplete change: it is found. Edit a file
 //     again right after a compile read it: the next compile answers for that.
 //  7. Edit a config, a package.json and a JSX pragma of files in the Program:
@@ -442,14 +443,16 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
   t.Run("foreign input", func(t *testing.T) {
     project := open(t, nil, `"strict":true`)
     project.compile("first", ResidentChange{})
-    note := "/project/note.txt"
+    // Nobody but the compiler can say what a manifest decides.
+    note, manifest := "/project/note.txt", "/project/package.json"
     project.disk.write(note, "text\n")
+    project.disk.write(manifest, `{"name":"project","type":"module"}`)
     for _, c := range []struct {
-      name     string
-      external []string
-      loaded   bool
-    }{{"declared", []string{note}, false}, {"unknown", nil, true}} {
-      result := project.compile(c.name, ResidentChange{Complete: true, Paths: []string{note}, External: c.external})
+      name, file string
+      external   []string
+      loaded     bool
+    }{{"declared", note, []string{note}, false}, {"unknown", note, nil, true}, {"manifest", manifest, []string{manifest}, true}} {
+      result := project.compile(c.name, ResidentChange{Complete: true, Paths: []string{c.file}, External: c.external})
       if result.Loaded != c.loaded || result.Parsed != 0 {
         t.Errorf("%s: loaded=%v parsed=%d", c.name, result.Loaded, result.Parsed)
       }
