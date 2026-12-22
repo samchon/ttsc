@@ -11,6 +11,7 @@ import (
   "testing"
 
   shared "github.com/samchon/ttsc/packages/banner/test/internal/shared"
+  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
   "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
@@ -43,8 +44,17 @@ func seedProjectTtsc(t *testing.T, root string) string {
   return launcher
 }
 
-type transformResult struct {
-  TypeScript map[string]string `json:"typescript"`
+// linkDirectory makes link name the directory target: a junction on Windows,
+// where a symbolic link needs a privilege, and a symbolic link elsewhere.
+func linkDirectory(t *testing.T, target, link string) {
+  t.Helper()
+  create := os.Symlink
+  if runtime.GOOS == "windows" {
+    create = func(target, link string) error { return windowsjunction.Create(link, target) }
+  }
+  if err := create(target, link); err != nil {
+    t.Fatal(err)
+  }
 }
 
 // runPlugin runs the sidecar command dispatch in this process and captures its
@@ -145,16 +155,12 @@ func writeDirectLauncher(t *testing.T, file, stdout, stderr string, exitCode int
 }
 
 // bannerManifest builds the plugin manifest shape that ttsc passes to native
-// plugins through --plugins-json. It writes a temporary banner.config.cjs file
-// in dir exporting an object with a "text" string and returns a manifest that
-// references it via "configFile".
+// plugins through --plugins-json. It writes banner.config.json into dir, the
+// format that needs no Node process, and names it as "configFile".
 func bannerManifest(t *testing.T, dir, text string) string {
   t.Helper()
-  configFile := filepath.Join(dir, "banner.config.cjs")
-  body := "module.exports = { text: " + mustJSON(t, text) + " };\n"
-  if err := os.WriteFile(configFile, []byte(body), 0o644); err != nil {
-    t.Fatal(err)
-  }
+  configFile := filepath.Join(dir, "banner.config.json")
+  shared.WriteFile(t, configFile, mustJSON(t, map[string]string{"text": text}))
   return mustJSON(t, []map[string]any{{
     "name":  "@ttsc/banner",
     "stage": "transform",

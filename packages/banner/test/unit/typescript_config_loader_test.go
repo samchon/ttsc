@@ -1,7 +1,6 @@
 package banner_test
 
 import (
-  "encoding/json"
   "path/filepath"
   "runtime"
   "strings"
@@ -10,141 +9,83 @@ import (
   shared "github.com/samchon/ttsc/packages/banner/test/internal/shared"
 )
 
-// TestTypeScriptConfigLoader verifies TypeScript banner.config loading branches.
+// TestTypeScriptConfigLoader verifies the process a TypeScript banner.config is
+// evaluated in: which launcher runs, what it is given and how its end is read.
 //
-// TypeScript config files run through ttsx, with JavaScript launcher files
-// routed through node and executable binaries run directly. Fake launchers keep
-// this test focused on the command construction and JSON contract instead of
-// recompiling a real config fixture for every error branch.
+// Fake launchers keep the case at the command and its payload.
+// TestTypeScriptConfigLoaderPrecedence evaluates the generated loader itself.
 //
-//  1. Load .ts and .mts configs through node-routed and direct ttsx launchers.
-//  2. Assert generated tsconfig, relative imports and launcher argument routing.
-//  3. Cover invalid stdout, stderr exits, silent exits, a broken TEMP that leaves
-//     the platform temp, and on Windows a tempdir failure once every base is
-//     refused.
+//  1. Install a launcher and a compiler in the project, set neither tool variable, and require the launcher to report the compiler as its --binary.
+//  2. Pin an executable launcher and load its payload.
+//  3. Reject malformed output, then a failing process under a broken TEMP.
+//  4. Reject a relative config path and, on Windows, a disk with no place for the loader.
 //
-// @evidence contracts/testing.md#behavioral-verification The actual native file preparation and TypeScript config loader must route JavaScript and direct fixture launchers, decode dependency-observation envelopes and report malformed output, nonzero or silent exit, relative-import failure and, once every loader base is refused, tempdir failure with their original context; a broken TEMP alone reaches the launcher.
-// @evidence contracts/testing.md#independent-expectations Authored child programs emit distinct literal from-ts/from-direct values or intentional invalid bytes/statuses; config path and supported diagnostic labels determine expectations independently, and these launchers do not evaluate the authored TypeScript config.
-// @evidence contracts/testing.md#distinguishing-cases Node-routed versus direct launchers, dispatcher versus direct loading, environment-pinned versus bare command arguments, same/parent/invalid imports, malformed payload, stderr versus silent exit, a non-directory TEMP with the platform temp available and, on Windows, with every base refused remain; injected preparation failures belong to the direct preparation unit.
-// @evidence contracts/testing.md#execution-ownership The function runs the real loader's filesystem preparation and spawns fixture launchers as child processes (a node-routed .mjs and direct executables); it also calls pure helpers directly (launcher extension classification, ttsxCommand arguments, loader tsconfig files, relative import specifiers). TestTypeScriptConfigLoaderPrecedence runs the generated loader source.
+// @evidence contracts/testing.md#behavioral-verification The config-file dispatcher prepares the loader on disk, starts the project's launcher through Node or the pinned executable directly, and returns the text of its envelope. Malformed output is a parse error. A process that ends with status 8 is named with its config and status but without the child's stderr. A relative path and an unavailable temporary directory fail before any process.
+// @evidence contracts/testing.md#independent-expectations The project launcher echoes the argument after --binary and fails without one, so the authored compiler path is the only passing text. The other launchers print fixed bytes. None evaluates the config, whose own text would be wrong.
+// @evidence contracts/testing.md#distinguishing-cases A launcher found through node_modules and one named by the environment take the two command shapes. A TEMP that is a file leaves the platform's own directory, so the load still reaches its launcher. Only with every Windows base refused does the directory error appear.
+// @evidence contracts/testing.md#execution-ownership The owning loader performs its real file preparation and starts four fake launcher processes, one of them through Node. No TypeScript compiler or native sidecar runs.
 func TestTypeScriptConfigLoader(t *testing.T) {
-  root := t.TempDir()
-  config := filepath.Join(root, "banner.config.ts")
-  shared.WriteFile(t, config, `export default { text: "ignored by fake ttsx" };`)
-
-  nodeLauncher := writeExecutable(t, filepath.Join(root, "fake-ttsx.mjs"), `process.stdout.write(JSON.stringify({ complete: true, inputs: [], hashes: {}, realpaths: {}, value: { text: "from ts" } }));`+"\n")
-  t.Setenv("TTSC_TTSX_BINARY", nodeLauncher)
-  t.Setenv("TTSC_TSGO_BINARY", filepath.Join(root, "tsgo"))
-  raw, err := shared.BannerLoadBannerTypeScriptConfigFile(config, root)
-  if err != nil {
-    t.Fatal(err)
-  }
-  object, ok := raw.(map[string]any)
-  if !ok || object["text"] != "from ts" {
-    t.Fatalf("node-routed ts config mismatch: %#v", raw)
-  }
-  raw, err = shared.BannerLoadBannerConfigFile(config, root)
-  if err != nil {
-    t.Fatal(err)
-  }
-  object, ok = raw.(map[string]any)
-  if !ok || object["text"] != "from ts" {
-    t.Fatalf("dispatcher ts config mismatch: %#v", raw)
+  shared.ShedConfigToolEnvironment(t)
+  root := shared.BannerRealpathIfPossible(t.TempDir())
+  text := func(config string) string {
+    t.Helper()
+    raw, err := shared.BannerLoadBannerConfigFile(config, filepath.Dir(config))
+    if err != nil {
+      t.Fatal(err)
+    }
+    object, _ := raw.(map[string]any)
+    value, _ := object["text"].(string)
+    return value
   }
 
-  directLauncher := writeDirectLauncher(t, filepath.Join(root, "fake-ttsx"), `{"complete":true,"inputs":[],"hashes":{},"realpaths":{},"value":{"text":"from direct"}}`, "", 0)
-  t.Setenv("TTSC_TTSX_BINARY", directLauncher)
-  raw, err = shared.BannerLoadBannerTypeScriptConfigFile(filepath.Join(root, "banner.config.mts"), root)
-  if err != nil {
-    t.Fatal(err)
-  }
-  object, ok = raw.(map[string]any)
-  if !ok || object["text"] != "from direct" {
-    t.Fatalf("direct ts config mismatch: %#v", raw)
-  }
-
-  if !bannerShouldRunTtsxThroughNode("loader.ts") || !bannerShouldRunTtsxThroughNode("loader.cjs") || bannerShouldRunTtsxThroughNode("ttsx") {
-    t.Fatal("ttsx launcher extension classification mismatch")
-  }
-  t.Setenv("TTSC_TTSX_BINARY", nodeLauncher)
-  cmd := shared.BannerTtsxCommand(nil, "--project", "tsconfig.json")
-  if len(cmd.Args) < 3 || cmd.Args[1] != nodeLauncher || cmd.Args[2] != "--project" {
-    t.Fatalf("node-routed ttsx command mismatch: %#v", cmd.Args)
-  }
-  t.Setenv("TTSC_TTSX_BINARY", directLauncher)
-  cmd = shared.BannerTtsxCommand(nil, "--project", "tsconfig.json")
-  if len(cmd.Args) < 2 || cmd.Args[0] != directLauncher || cmd.Args[1] != "--project" {
-    t.Fatalf("direct ttsx command mismatch: %#v", cmd.Args)
-  }
-  t.Setenv("TTSC_TTSX_BINARY", "")
-  cmd = shared.BannerTtsxCommand(nil, "--project", "tsconfig.json")
-  if len(cmd.Args) < 2 || cmd.Args[0] != "ttsx" || cmd.Args[1] != "--project" {
-    t.Fatalf("default ttsx command mismatch: %#v", cmd.Args)
+  project := filepath.Join(root, "project")
+  compiler := shared.SeedProjectTypeScript(t, project)
+  shared.WriteFile(t, shared.SeedProjectTtscWithoutLauncher(t, project), `const args = process.argv.slice(2);
+const index = args.indexOf("--binary");
+if (index < 0 || index + 1 >= args.length) {
+  process.stderr.write("the loader spawned this launcher without --binary\n");
+  process.exit(3);
+}
+process.stdout.write(JSON.stringify({ complete: true, inputs: [], hashes: {}, realpaths: {}, value: { text: args[index + 1] } }));
+`)
+  installed := filepath.Join(project, "banner.config.ts")
+  shared.WriteFile(t, installed, "export default { text: \"never read, the launcher is fake\" };\n")
+  if got := text(installed); got != compiler {
+    t.Fatalf("the loader passed --binary %q, want the project compiler %q", got, compiler)
   }
 
-  tsconfigText := shared.BannerTypeScriptConfigLoaderTsconfig("/loader.mts", "/banner.config.ts", root)
-  var tsconfig map[string]any
-  if err := json.Unmarshal([]byte(tsconfigText), &tsconfig); err != nil {
-    t.Fatal(err)
+  config := filepath.Join(root, "plain", "banner.config.mts")
+  shared.WriteFile(t, config, "export default { text: \"never read, the launcher is fake\" };\n")
+  t.Setenv("TTSC_TTSX_BINARY", writeDirectLauncher(t, filepath.Join(root, "fake-ttsx"), `{"complete":true,"inputs":[],"hashes":{},"realpaths":{},"value":{"text":"from direct"}}`, "", 0))
+  if got := text(config); got != "from direct" {
+    t.Fatalf("direct launcher text = %q", got)
   }
-  files, ok := tsconfig["files"].([]any)
-  if !ok || len(files) != 2 || files[0] != "/loader.mts" || files[1] != "/banner.config.ts" {
-    t.Fatalf("loader tsconfig files mismatch: %#v", tsconfig["files"])
-  }
-  if specifier, err := bannerRelativeImportSpecifier(root, filepath.Join(root, "banner.config.ts")); err != nil || specifier != "./banner.config.ts" {
-    t.Fatalf("same-dir import mismatch: specifier=%q err=%v", specifier, err)
-  }
-  if specifier, err := bannerRelativeImportSpecifier(filepath.Join(root, "nested"), filepath.Join(root, "banner.config.ts")); err != nil || specifier != "../banner.config.ts" {
-    t.Fatalf("parent import mismatch: specifier=%q err=%v", specifier, err)
-  }
-  if _, err := bannerRelativeImportSpecifier("", filepath.Join(root, "banner.config.ts")); err == nil {
-    t.Fatal("expected invalid relative import base to fail")
-  }
-  if _, err := shared.BannerLoadBannerTypeScriptConfigFile("banner.config.ts", root); err == nil || !strings.Contains(err.Error(), "resolve relative config import") {
-    t.Fatalf("expected relative import error, got %v", err)
+  t.Setenv("TTSC_TTSX_BINARY", writeDirectLauncher(t, filepath.Join(root, "fake-ttsx-invalid"), "not-json", "", 0))
+  if _, err := shared.BannerLoadBannerConfigFile(config, root); err == nil || !strings.Contains(err.Error(), "parse TypeScript config file") {
+    t.Fatalf("malformed output: %v", err)
   }
 
-  invalidJSONLauncher := writeDirectLauncher(t, filepath.Join(root, "fake-ttsx-invalid"), "not-json", "", 0)
-  t.Setenv("TTSC_TTSX_BINARY", invalidJSONLauncher)
-  if _, err := shared.BannerLoadBannerTypeScriptConfigFile(config, root); err == nil || !strings.Contains(err.Error(), "parse TypeScript config file") {
-    t.Fatalf("expected invalid stdout error, got %v", err)
-  }
-  // A loader that writes to stderr sends that text straight to this process's
-  // stderr as it runs, so it is never collected and cannot be repeated in the
-  // error. What the error owes the caller is which config failed and how the
-  // process ended.
-  stderrLauncher := writeDirectLauncher(t, filepath.Join(root, "fake-ttsx-stderr"), "", "ts failed", 8)
-  t.Setenv("TTSC_TTSX_BINARY", stderrLauncher)
-  err = nil
-  if _, err = shared.BannerLoadBannerTypeScriptConfigFile(config, root); err == nil ||
-    !strings.Contains(err.Error(), "load TypeScript config file") ||
-    !strings.Contains(err.Error(), config) ||
-    !strings.Contains(err.Error(), "exit status 8") {
-    t.Fatalf("expected a named non-zero exit, got %v", err)
-  }
-  if strings.Contains(err.Error(), "ts failed") {
-    t.Fatalf("loader stderr must reach the user directly, not the error: %v", err)
-  }
-  silentLauncher := writeDirectLauncher(t, filepath.Join(root, "fake-ttsx-silent"), "", "", 8)
-  t.Setenv("TTSC_TTSX_BINARY", silentLauncher)
-  if _, err := shared.BannerLoadBannerTypeScriptConfigFile(config, root); err == nil || !strings.Contains(err.Error(), "exit status") {
-    t.Fatalf("expected silent exit error, got %v", err)
-  }
+  // A broken TEMP leaves the platform's own temporary directory, so the load
+  // reaches the launcher. os.TempDir reads TMP/TEMP on Windows and TMPDIR
+  // elsewhere.
   badTmp := filepath.Join(root, "not-a-directory")
   shared.WriteFile(t, badTmp, "file")
-  // os.TempDir reads TMP/TEMP on Windows and TMPDIR elsewhere.
-  if runtime.GOOS == "windows" {
-    t.Setenv("TMP", badTmp)
-    t.Setenv("TEMP", badTmp)
-  } else {
-    t.Setenv("TMPDIR", badTmp)
+  for _, name := range []string{"TMP", "TEMP", "TMPDIR"} {
+    t.Setenv(name, badTmp)
   }
-  // A broken TEMP leaves the platform's own temporary directory, so the load
-  // reaches the launcher, whose silent exit is the reported failure.
-  if _, err := shared.BannerLoadBannerTypeScriptConfigFile(config, root); err == nil ||
-    strings.Contains(err.Error(), "create config loader tempdir") ||
-    !strings.Contains(err.Error(), "exit status") {
-    t.Fatalf("expected the platform temp to hold the loader, got %v", err)
+  // The launcher's stderr goes straight to this process's stderr as it runs. The
+  // error owes the caller which config failed and how the process ended.
+  t.Setenv("TTSC_TTSX_BINARY", writeDirectLauncher(t, filepath.Join(root, "fake-ttsx-stderr"), "", "ts failed", 8))
+  if _, err := shared.BannerLoadBannerConfigFile(config, root); err == nil ||
+    !strings.Contains(err.Error(), "load TypeScript config file") ||
+    !strings.Contains(err.Error(), config) ||
+    !strings.Contains(err.Error(), "exit status 8") ||
+    strings.Contains(err.Error(), "ts failed") {
+    t.Fatalf("a failing process: %v", err)
+  }
+
+  if _, err := shared.BannerLoadBannerConfigFile("banner.config.ts", root); err == nil || !strings.Contains(err.Error(), "resolve relative config import") {
+    t.Fatalf("a relative config path: %v", err)
   }
   if runtime.GOOS != "windows" {
     return
@@ -154,8 +95,8 @@ func TestTypeScriptConfigLoader(t *testing.T) {
   // remains.
   t.Setenv("USERPROFILE", filepath.Join(root, "profile-without-temp"))
   t.Setenv("TTSC_NATIVE_PLUGIN_RECORD_ROOT", "")
-  shared.WriteFile(t, filepath.Join(root, "node_modules", ".cache"), "file")
-  if _, err := shared.BannerLoadBannerTypeScriptConfigFile(config, root); err == nil || !strings.Contains(err.Error(), "create config loader tempdir") {
-    t.Fatalf("expected tempdir error, got %v", err)
+  shared.WriteFile(t, filepath.Join(filepath.Dir(config), "node_modules", ".cache"), "file")
+  if _, err := shared.BannerLoadBannerConfigFile(config, root); err == nil || !strings.Contains(err.Error(), "create config loader tempdir") {
+    t.Fatalf("no place for the loader: %v", err)
   }
 }

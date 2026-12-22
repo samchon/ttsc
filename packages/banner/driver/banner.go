@@ -444,7 +444,7 @@ const { pathToFileURL } = require("node:url");
 // Which inputs a resolution read is the one rule ttsc owns
 // (resolutioninputs.Recorder), evaluated before any hook is installed.
 const { createResolutionInputRecorder, observeResolutions } = RESOLUTION_INPUT_RECORDER;
-const recorder = createResolutionInputRecorder({ extensions: [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".json", ".node"] });
+const recorder = createResolutionInputRecorder();
 
 recorder.recordFile(process.argv[1]);
 // Every resolution the config makes is recorded: through a resolve hook, and
@@ -679,7 +679,7 @@ import { createRequire } from "node:module";
 // any hook is installed, so the recorder itself is no input.
 const recorderFile: string = %[2]s;
 const { createResolutionInputRecorder, observeResolutions } = createRequire(recorderFile)(recorderFile);
-const recorder = createResolutionInputRecorder({ extensions: [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".json", ".node"] });
+const recorder = createResolutionInputRecorder();
 
 // Every resolution the config makes is recorded: through a resolve hook, and
 // on a runtime whose require.resolve bypasses the hooks, through the one

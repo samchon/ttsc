@@ -1,4 +1,4 @@
-package shared
+package banner_test
 
 import (
   "crypto/sha256"
@@ -7,10 +7,12 @@ import (
   "path/filepath"
   "reflect"
   "testing"
+
+  shared "github.com/samchon/ttsc/packages/banner/test/internal/shared"
 )
 
-// TestConfigDiscoveryPreservesDirectoryCandidateObservations verifies native
-// banner lookup preserves candidate proofs and selects appearing/replaced configs.
+// TestConfigDiscoveryReportsEveryCandidateItExamined verifies native banner
+// lookup preserves candidate proofs and selects appearing/replaced configs.
 //
 // A nearer directory named banner.config.json is not a config file. Its kind
 // digest and physical path must still be reported while the outer JSON config
@@ -27,11 +29,11 @@ import (
 //  4. Remove that consumer config, replace the directory with NEARER BANNER and
 //     assert new text/file proofs and unchanged replacement observations.
 //
-// @evidence contracts/testing.md#behavioral-verification Calls the actual native resolveBannerTextWithReporters through the existing shared test bridge. OUTER BANNER survives a nearer directory candidate with its kind/physical proofs. The same initially missing consumer path appearing as a regular JSON config selects NEARER BANNER with exact content/physical proofs and withdraws ancestor observations. After removing that consumer config, replacing the directory also selects NEARER BANNER with file proofs. Unchanged repetitions preserve each state's observations.
+// @evidence contracts/testing.md#behavioral-verification Calls the actual native resolveBannerTextWithReporters through the shared test bridge. OUTER BANNER survives a nearer directory candidate with its kind/physical proofs. The same initially missing consumer path appearing as a regular JSON config selects NEARER BANNER with exact content/physical proofs and withdraws ancestor observations. After removing that consumer config, replacing the directory also selects NEARER BANNER with file proofs. Unchanged repetitions preserve each state's observations.
 // @evidence contracts/testing.md#independent-expectations Authored OUTER BANNER and NEARER BANNER literals define selection. SHA-256 over the documented ttsc:host-input:directory NUL marker and literal replacement bytes defines hashes independently; filepath.EvalSymlinks observes physical identity. No expected observation comes from the prior product result, except the separate unchanged-state equality assertions.
 // @evidence contracts/testing.md#distinguishing-cases The same nearer missing path reports nil proofs before appearing as a selected file; this is distinct from the retained directory-to-file transition. Ancestor observations disappear once the nearer file wins. Repeated unchanged-directory and unchanged-file calls contrast with mutations. Hash/realpath callback keys identify rejected candidates; the selected-input callback only reports the loaded config, so no synthetic hostInputs envelope is asserted.
-// @evidence contracts/testing.md#execution-ownership The discoverable Go Test entry lives under test/internal/shared and uses its already existing native bridge in the test process. JSON parsing, native discovery and proof callbacks need no installation, native producer, Program, watcher, IPC or child. t.TempDir owns fixture cleanup and t.Setenv restores the discovery anchor. Transform-cache generation identity and native envelope assembly retain separate owners.
-func TestConfigDiscoveryPreservesDirectoryCandidateObservations(t *testing.T) {
+// @evidence contracts/testing.md#execution-ownership JSON parsing, native discovery and proof callbacks run in the Go test process and need no installation, native producer, Program, watcher, IPC or child. t.TempDir owns fixture cleanup and t.Setenv restores the discovery anchor. Transform-cache generation identity and native envelope assembly retain separate owners.
+func TestConfigDiscoveryReportsEveryCandidateItExamined(t *testing.T) {
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
   root, err := filepath.EvalSymlinks(t.TempDir())
   if err != nil {
@@ -40,14 +42,13 @@ func TestConfigDiscoveryPreservesDirectoryCandidateObservations(t *testing.T) {
   middle := filepath.Join(root, "middle")
   consumer := filepath.Join(middle, "consumer")
   directory := filepath.Join(middle, "banner.config.json")
-  if err := os.MkdirAll(consumer, 0o755); err != nil {
-    t.Fatal(err)
-  }
-  if err := os.Mkdir(directory, 0o755); err != nil {
-    t.Fatal(err)
+  for _, folder := range []string{consumer, directory} {
+    if err := os.MkdirAll(folder, 0o755); err != nil {
+      t.Fatal(err)
+    }
   }
   outer := filepath.Join(root, "banner.config.json")
-  WriteFile(t, outer, `{"text":"OUTER BANNER"}`)
+  shared.WriteFile(t, outer, `{"text":"OUTER BANNER"}`)
   missing := filepath.Join(consumer, "banner.config.json")
   type observation struct {
     text      string
@@ -68,7 +69,7 @@ func TestConfigDiscoveryPreservesDirectoryCandidateObservations(t *testing.T) {
         target[file] = &copied
       }
     }
-    text, err := bannerResolveBannerTextWithReporters(
+    text, err := shared.BannerResolveBannerTextWithReporters(
       map[string]any{}, consumer, filepath.Join(consumer, "tsconfig.json"),
       func(file string) { got.inputs = append(got.inputs, file) },
       capture(got.hashes), capture(got.realpaths),
@@ -90,12 +91,11 @@ func TestConfigDiscoveryPreservesDirectoryCandidateObservations(t *testing.T) {
   if first.text != "OUTER BANNER" || !reflect.DeepEqual(first.inputs, []string{outer}) {
     t.Fatalf("directory selection = %q, inputs=%v", first.text, first.inputs)
   }
-  directoryDigest := fmt.Sprintf("%x", sha256.Sum256([]byte("ttsc:host-input:directory\x00")))
   physical, err := filepath.EvalSymlinks(directory)
   if err != nil {
     t.Fatal(err)
   }
-  requireProof(first.hashes, directory, directoryDigest)
+  requireProof(first.hashes, directory, fmt.Sprintf("%x", sha256.Sum256([]byte("ttsc:host-input:directory\x00"))))
   requireProof(first.realpaths, directory, filepath.Clean(physical))
   for _, values := range []map[string]*string{first.hashes, first.realpaths} {
     value, exists := values[missing]
@@ -106,13 +106,15 @@ func TestConfigDiscoveryPreservesDirectoryCandidateObservations(t *testing.T) {
   if repeated := resolve(); !reflect.DeepEqual(repeated, first) {
     t.Fatalf("unchanged directory observations differ: %#v != %#v", repeated, first)
   }
+
   replacement := `{"text":"NEARER BANNER"}`
-  WriteFile(t, missing, replacement)
+  replacementDigest := fmt.Sprintf("%x", sha256.Sum256([]byte(replacement)))
+  shared.WriteFile(t, missing, replacement)
   appeared := resolve()
   if appeared.text != "NEARER BANNER" || !reflect.DeepEqual(appeared.inputs, []string{missing}) {
     t.Fatalf("appeared candidate selection = %q, inputs=%v", appeared.text, appeared.inputs)
   }
-  requireProof(appeared.hashes, missing, fmt.Sprintf("%x", sha256.Sum256([]byte(replacement))))
+  requireProof(appeared.hashes, missing, replacementDigest)
   appearedPhysical, err := filepath.EvalSymlinks(missing)
   if err != nil {
     t.Fatal(err)
@@ -128,18 +130,18 @@ func TestConfigDiscoveryPreservesDirectoryCandidateObservations(t *testing.T) {
   if repeated := resolve(); !reflect.DeepEqual(repeated, appeared) {
     t.Fatalf("unchanged appeared-file observations differ: %#v != %#v", repeated, appeared)
   }
-  if err := os.Remove(missing); err != nil {
-    t.Fatal(err)
+
+  for _, file := range []string{missing, directory} {
+    if err := os.Remove(file); err != nil {
+      t.Fatal(err)
+    }
   }
-  if err := os.Remove(directory); err != nil {
-    t.Fatal(err)
-  }
-  WriteFile(t, directory, replacement)
+  shared.WriteFile(t, directory, replacement)
   replaced := resolve()
   if replaced.text != "NEARER BANNER" || !reflect.DeepEqual(replaced.inputs, []string{directory}) {
     t.Fatalf("replacement selection = %q, inputs=%v", replaced.text, replaced.inputs)
   }
-  requireProof(replaced.hashes, directory, fmt.Sprintf("%x", sha256.Sum256([]byte(replacement))))
+  requireProof(replaced.hashes, directory, replacementDigest)
   requireProof(replaced.realpaths, directory, filepath.Clean(physical))
   if _, exists := replaced.hashes[outer]; exists {
     t.Fatal("superseded outer config remained in discovery observations")

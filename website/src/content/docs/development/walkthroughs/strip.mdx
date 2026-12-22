@@ -520,7 +520,7 @@ The call name is segmented once and reused across candidate patterns.
 
 The `stripRewriter` is exercised two ways:
 
-- **Package-local Go tests** in [`packages/strip/test`](https://github.com/samchon/ttsc/tree/master/packages/strip/test/): run the binary through `go run ./plugin` against fixture projects, one assertion per file in the AGENTS.md §2.2 shape.
+- **Package-local Go tests** in [`packages/strip/test`](https://github.com/samchon/ttsc/tree/master/packages/strip/test/): run the command and the linked plugin in the test process against fixture projects, one decision per file.
 - **End-to-end TypeScript fixtures** under [`tests/test-ttsc/src/features/`](https://github.com/samchon/ttsc/tree/master/tests/test-ttsc/src/features/): spawn the real `ttsc` launcher and assert on emitted `dist/` files.
 
 Pick the strip tests as your template when you write your own. They cover the structural-mutation shape your plugin probably also has.

@@ -13,7 +13,7 @@ import (
 )
 
 // bannerLoadedConfig mirrors the driver's unexported result of one config load
-// field for field; the linknamed loaders below return it by value.
+// field for field; the linknamed functions below return it by value.
 type bannerLoadedConfig struct {
   complete  bool
   hashes    map[string]*string
@@ -22,8 +22,8 @@ type bannerLoadedConfig struct {
   value     any
 }
 
-//go:linkname bannerResolveBannerTextWithReporters github.com/samchon/ttsc/packages/banner/driver.resolveBannerTextWithReporters
-func bannerResolveBannerTextWithReporters(config map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter func(string, *string), realpathReporter func(string, *string), incompleteReporters ...func()) (string, error)
+//go:linkname BannerResolveBannerTextWithReporters github.com/samchon/ttsc/packages/banner/driver.resolveBannerTextWithReporters
+func BannerResolveBannerTextWithReporters(config map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter func(string, *string), realpathReporter func(string, *string), incompleteReporters ...func()) (string, error)
 
 //go:linkname bannerParseBannerWithReporters github.com/samchon/ttsc/packages/banner/driver.parseBannerWithReporters
 func bannerParseBannerWithReporters(config map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter func(string, *string), realpathReporter func(string, *string), incompleteReporters ...func()) (string, error)
@@ -31,18 +31,15 @@ func bannerParseBannerWithReporters(config map[string]any, cwd, tsconfigPath str
 //go:linkname bannerLoadConfigFileWithInputs github.com/samchon/ttsc/packages/banner/driver.loadBannerConfigFileWithInputs
 func bannerLoadConfigFileWithInputs(location, resolutionRoot string) (bannerLoadedConfig, error)
 
-//go:linkname bannerLoadScriptConfigFileWithInputs github.com/samchon/ttsc/packages/banner/driver.loadBannerScriptConfigFileWithInputs
-func bannerLoadScriptConfigFileWithInputs(location string) (bannerLoadedConfig, error)
-
-//go:linkname bannerLoadTypeScriptConfigFileWithInputs github.com/samchon/ttsc/packages/banner/driver.loadBannerTypeScriptConfigFileWithInputs
-func bannerLoadTypeScriptConfigFileWithInputs(location, resolutionRoot string) (bannerLoadedConfig, error)
+//go:linkname bannerDecodeConfigLoaderOutput github.com/samchon/ttsc/packages/banner/driver.decodeBannerConfigLoaderOutput
+func bannerDecodeConfigLoaderOutput(output []byte) (bannerLoadedConfig, error)
 
 //go:linkname bannerTtsxCommandContext github.com/samchon/ttsc/packages/banner/driver.ttsxCommandContext
 func bannerTtsxCommandContext(ctx context.Context, anchors []string, args ...string) *exec.Cmd
 
 // BannerResolveBannerText resolves banner text without observation reporters.
 func BannerResolveBannerText(config map[string]any, cwd, tsconfigPath string) (string, error) {
-  return bannerResolveBannerTextWithReporters(config, cwd, tsconfigPath, nil, nil, nil)
+  return BannerResolveBannerTextWithReporters(config, cwd, tsconfigPath, nil, nil, nil)
 }
 
 // BannerParseBanner formats banner text without observation reporters.
@@ -57,15 +54,9 @@ func BannerLoadBannerConfigFile(location, resolutionRoot string) (any, error) {
   return loaded.value, err
 }
 
-// BannerLoadBannerScriptConfigFile loads a JS/CJS/MJS config and returns its value.
-func BannerLoadBannerScriptConfigFile(location string) (any, error) {
-  loaded, err := bannerLoadScriptConfigFileWithInputs(location)
-  return loaded.value, err
-}
-
-// BannerLoadBannerTypeScriptConfigFile loads a TypeScript config and returns its value.
-func BannerLoadBannerTypeScriptConfigFile(location, resolutionRoot string) (any, error) {
-  loaded, err := bannerLoadTypeScriptConfigFileWithInputs(location, resolutionRoot)
+// BannerDecodeConfigLoaderOutput decodes a loader payload and returns its value.
+func BannerDecodeConfigLoaderOutput(output []byte) (any, error) {
+  loaded, err := bannerDecodeConfigLoaderOutput(output)
   return loaded.value, err
 }
 

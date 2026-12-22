@@ -22,12 +22,12 @@ import (
 // The JSON banner deliberately supplies the original four authored text lines
 // directly to the native plugin. The fixture tsconfigs declare no plugins: the
 // registration and its configFile arrive through --plugins-json, so a tsconfig
-// entry would be dead data naming a config the fixture does not contain. Main and
-// shebang source bytes come from the original utilities/workspace/banner/shared
-// fixtures. Installed CJS discovery remains in the shared E2E boundary; these
-// units do not evaluate CJS or start Node.
+// entry would be dead data naming a config the fixture does not contain. The
+// sources need only the ES5 library, so shebang.ts declares its own console.
+// Installed CJS discovery remains in the shared E2E boundary; these units do not
+// evaluate CJS or start Node.
 //
-//  1. Copy the static original source/base/mode inputs and JSON text equivalent.
+//  1. Copy the static source/base/mode inputs and JSON text equivalent.
 //  2. Emit the three compiler profiles with the actual banner registration.
 //  3. Inspect original mapping bounds, embedded source bytes, JS/DTS banner
 //     presence, shebang order and removeComments banner absence.

@@ -1,6 +1,8 @@
 package banner_test
 
 import (
+  "crypto/sha256"
+  "fmt"
   "path/filepath"
   "strings"
   "testing"
@@ -8,100 +10,122 @@ import (
   shared "github.com/samchon/ttsc/packages/banner/test/internal/shared"
 )
 
-// TestScriptConfigLoader verifies JavaScript banner.config loading success and failures.
+// TestScriptConfigLoader verifies how a JavaScript banner.config becomes a
+// value, which files it depends on and what a failing evaluation reports.
 //
-// The script loader is the runtime path for js, cjs, and mjs config files. The
-// test uses real Node for valid exports, then swaps in small fake node binaries
-// to pin process-output parsing and exit-error diagnostics without depending on
-// a particular JavaScript stack trace.
+// Real Node evaluates one config per decision of the loader script. Each names
+// the text it must yield, and competing texts show a wrong selection. Two fake
+// Node binaries fix the process outcomes a script cannot choose. The remaining
+// payloads are given to the decoder itself, which needs no process.
 //
-// 1. Load cjs and mjs configs through the public config-file dispatcher.
-// 2. Reject an invalid file name and an invalid JavaScript export.
-// 3. Assert bad loader stdout, stderr, and silent exits produce loader errors.
+//  1. Evaluate a function below a transpiled default, a default export beside a named text, and a banner object with a nested default.
+//  2. Require the inputs of the last one: the config and its helper with their content hashes, and no name Node does not probe.
+//  3. Reject an export without text with the loader's own reason.
+//  4. Reject unreadable output and a failing process, then every payload without its observations.
 //
-// @evidence contracts/testing.md#behavioral-verification The actual banner loader imports async CJS and MJS values, rejects an invalid name/export, then fixture Node binaries supply invalid JSON and status-7 failures; errors must name failure without replaying child stderr.
-// @evidence contracts/testing.md#independent-expectations Authored from cjs/from mjs literals establish actual export evaluation; fixed malformed stdout and status-7 fixture programs independently establish protocol failure inputs.
-// @evidence contracts/testing.md#distinguishing-cases Actual valid CJS/MJS contrast with numeric export and wrong basename. Fake child invalid JSON, loud exit and silent exit exercise different parent decoding/error paths.
-// @evidence contracts/testing.md#execution-ownership TestScriptConfigLoader calls the owning loader and real child programs: Node for valid imports, authored direct launchers for failure protocol. Fake failures do not execute the loader script.
+// @evidence contracts/testing.md#behavioral-verification The config-file dispatcher runs the real loader script in Node for .cjs, .mjs and .js files and returns their texts. The recorded inputs hold the config and its helper with their SHA-256 hashes, and no .tsx candidate. A bad export reports the script's reason, malformed output a parse error, and a process that ends with status 7 its status without the child's stderr. The decoder refuses each payload that lacks a value or an observation.
+// @evidence contracts/testing.md#independent-expectations Authored texts, fixed fake output and status 7 define the results. Hashes are computed from the authored bytes. Node's CommonJS resolver tries the bare name and then the extensions it has registered, and .tsx is none of them.
+// @evidence contracts/testing.md#distinguishing-cases One config needs both the default unwrapping and the call, one has a losing named export, and one has a losing nested default. TTSC_TSGO_BINARY and TTSC_TTSX_BINARY name absent files, so a script routed through the TypeScript branch fails. Payload rows differ from the accepted one in a single member.
+// @evidence contracts/testing.md#execution-ownership The owning loader starts four Node processes on authored configs and two direct launchers for the process protocol. No ttsx, compiler or native sidecar runs.
 func TestScriptConfigLoader(t *testing.T) {
-  root := t.TempDir()
-  cjs := filepath.Join(root, "banner.config.cjs")
-  mjs := filepath.Join(root, "banner.config.mjs")
-  shared.WriteFile(t, cjs, `module.exports = async () => ({ text: "from cjs" });`)
-  shared.WriteFile(t, mjs, `export default { text: "from mjs" };`)
-
-  raw, err := shared.BannerLoadBannerConfigFile(cjs, root)
-  if err != nil {
-    t.Fatal(err)
-  }
-  object, ok := raw.(map[string]any)
-  if !ok || object["text"] != "from cjs" {
-    t.Fatalf("cjs config mismatch: %#v", raw)
-  }
-  raw, err = shared.BannerLoadBannerScriptConfigFile(mjs)
-  if err != nil {
-    t.Fatal(err)
-  }
-  object, ok = raw.(map[string]any)
-  if !ok || object["text"] != "from mjs" {
-    t.Fatalf("mjs config mismatch: %#v", raw)
-  }
-  if _, err := shared.BannerLoadBannerConfigFile(filepath.Join(root, "other.cjs"), root); err == nil || !strings.Contains(err.Error(), "config file must be named") {
-    t.Fatalf("expected invalid name error, got %v", err)
+  t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
+  root := shared.BannerRealpathIfPossible(t.TempDir())
+  t.Setenv("TTSC_TSGO_BINARY", filepath.Join(root, "absent", "tsc"))
+  t.Setenv("TTSC_TTSX_BINARY", filepath.Join(root, "absent", "ttsx.js"))
+  write := func(name, body string) string {
+    t.Helper()
+    file := filepath.Join(root, filepath.FromSlash(name))
+    shared.WriteFile(t, file, body)
+    return file
   }
 
-  badExport := filepath.Join(root, "bad", "banner.config.cjs")
-  shared.WriteFile(t, badExport, `module.exports = 1;`)
-  if _, err := shared.BannerLoadBannerScriptConfigFile(badExport); err == nil || !strings.Contains(err.Error(), "config file must export") {
-    t.Fatalf("expected invalid export error, got %v", err)
+  for file, want := range map[string]string{
+    write("called/banner.config.cjs", `module.exports = { default: async () => ({ text: "called" }) };`):             "called",
+    write("default/banner.config.mjs", `export const text = "named"; export default { text: "default" };`): "default",
+  } {
+    raw, err := shared.BannerLoadBannerConfigFile(file, root)
+    if err != nil {
+      t.Fatal(err)
+    }
+    if object, ok := raw.(map[string]any); !ok || object["text"] != want {
+      t.Errorf("%s: value = %#v, want the text %q", file, raw, want)
+    }
   }
 
-  invalidJSONNode := writeDirectLauncher(t, filepath.Join(root, "fake-node-invalid-json"), "not-json", "", 0)
-  t.Setenv("TTSC_NODE_BINARY", invalidJSONNode)
-  if _, err := shared.BannerLoadBannerScriptConfigFile(cjs); err == nil || !strings.Contains(err.Error(), "parse config file") {
-    t.Fatalf("expected invalid stdout error, got %v", err)
+  authored := map[string]string{
+    "banner.config.js": `module.exports = { text: require("./helper").text, default: { text: "inner" } };`,
+    "helper.js":        `exports.text = "outer";`,
+  }
+  for name, body := range authored {
+    write("outer/"+name, body)
+  }
+  hashes := map[string]string{}
+  text, err := shared.BannerResolveBannerTextWithReporters(
+    map[string]any{"configFile": filepath.Join(root, "outer", "banner.config.js")}, root, "",
+    func(file string) {
+      if filepath.Ext(file) == ".tsx" {
+        t.Errorf("%s is an input, but Node never probes it", file)
+      }
+    },
+    func(file string, hash *string) {
+      if hash != nil {
+        hashes[filepath.Base(file)] = *hash
+      }
+    },
+    func(string, *string) {},
+  )
+  if err != nil || text != "outer" {
+    t.Fatalf("banner object with a nested default: text=%q err=%v", text, err)
+  }
+  for name, body := range authored {
+    if want := fmt.Sprintf("%x", sha256.Sum256([]byte(body))); hashes[name] != want {
+      t.Errorf("input %s has the hash %q, want %q in %v", name, hashes[name], want, hashes)
+    }
   }
 
+  bad := write("bad/banner.config.cjs", `module.exports = { other: true };`)
+  if _, err := shared.BannerLoadBannerConfigFile(bad, root); err == nil ||
+    !strings.Contains(err.Error(), "load config file") ||
+    !strings.Contains(err.Error(), `config file must export an object with a non-empty "text" string`) {
+    t.Fatalf("an export without text: %v", err)
+  }
+
+  t.Setenv("TTSC_NODE_BINARY", writeDirectLauncher(t, filepath.Join(root, "fake-node-invalid-json"), "not-json", "", 0))
+  if _, err := shared.BannerLoadBannerConfigFile(bad, root); err == nil || !strings.Contains(err.Error(), "parse config file") {
+    t.Fatalf("malformed output: %v", err)
+  }
   // A loader that writes to stderr sends that text straight to this process's
   // stderr as it runs, so it is never collected and cannot be repeated in the
   // error. What the error owes the caller is which config failed and how the
   // process ended.
-  stderrNode := writeDirectLauncher(t, filepath.Join(root, "fake-node-stderr"), "", "loader failed", 7)
-  t.Setenv("TTSC_NODE_BINARY", stderrNode)
-  stderrErr := error(nil)
-  if _, stderrErr = shared.BannerLoadBannerScriptConfigFile(cjs); stderrErr == nil ||
-    !strings.Contains(stderrErr.Error(), "load config file") ||
-    !strings.Contains(stderrErr.Error(), "exit status 7") {
-    t.Fatalf("expected a named non-zero exit, got %v", stderrErr)
-  }
-  if strings.Contains(stderrErr.Error(), "loader failed") {
-    t.Fatalf("loader stderr must reach the user directly, not the error: %v", stderrErr)
+  t.Setenv("TTSC_NODE_BINARY", writeDirectLauncher(t, filepath.Join(root, "fake-node-stderr"), "", "loader failed", 7))
+  if _, err := shared.BannerLoadBannerConfigFile(bad, root); err == nil ||
+    !strings.Contains(err.Error(), "load config file") ||
+    !strings.Contains(err.Error(), "exit status 7") ||
+    strings.Contains(err.Error(), "loader failed") {
+    t.Fatalf("a failing process: %v", err)
   }
 
   // A value without the dependency observations is refused: accepting it would
   // claim complete observations that were never returned.
-  for name, payload := range map[string]string{
-    "bare-value":   `{"value":{"text":"x"}}`,
-    "no-realpaths": `{"complete":true,"inputs":[],"hashes":{},"value":{"text":"x"}}`,
+  const observations = "dependency observations"
+  for payload, failure := range map[string]string{
+    `{"complete":true,"inputs":[],"hashes":{},"realpaths":{},"value":{"text":"x"}}`: "",
+    `{"complete":true,"inputs":[],"hashes":{},"realpaths":{}}`:                      observations,
+    `{"inputs":[],"hashes":{},"realpaths":{},"value":{"text":"x"}}`:                 observations,
+    `{"complete":true,"hashes":{},"realpaths":{},"value":{"text":"x"}}`:             observations,
+    `{"complete":true,"inputs":[],"realpaths":{},"value":{"text":"x"}}`:             observations,
+    `{"complete":true,"inputs":[],"hashes":{},"value":{"text":"x"}}`:                observations,
+    `{"value":{"text":"x"}}`:                                                        observations,
+    `{"__ttscLoaderError":"custom reason"}`:                                         "custom reason",
   } {
-    bareNode := writeDirectLauncher(t, filepath.Join(root, "fake-node-"+name), payload, "", 0)
-    t.Setenv("TTSC_NODE_BINARY", bareNode)
-    if _, err := shared.BannerLoadBannerScriptConfigFile(cjs); err == nil || !strings.Contains(err.Error(), "dependency observations") {
-      t.Fatalf("%s: expected missing observations error, got %v", name, err)
+    raw, err := shared.BannerDecodeConfigLoaderOutput([]byte(payload))
+    if failure == "" {
+      if object, ok := raw.(map[string]any); err != nil || !ok || object["text"] != "x" {
+        t.Errorf("%s: value=%#v err=%v", payload, raw, err)
+      }
+    } else if err == nil || !strings.Contains(err.Error(), failure) {
+      t.Errorf("%s: err=%v, want %q", payload, err, failure)
     }
-  }
-
-  // A failure envelope on stdout names the reason in the returned error even
-  // though the process exits non-zero.
-  reasonNode := writeDirectLauncher(t, filepath.Join(root, "fake-node-reason"), `{"__ttscLoaderError":"custom reason"}`, "", 1)
-  t.Setenv("TTSC_NODE_BINARY", reasonNode)
-  if _, err := shared.BannerLoadBannerScriptConfigFile(cjs); err == nil || !strings.Contains(err.Error(), "load config file") || !strings.Contains(err.Error(), "custom reason") {
-    t.Fatalf("expected the envelope reason in the error, got %v", err)
-  }
-
-  silentNode := writeDirectLauncher(t, filepath.Join(root, "fake-node-silent"), "", "", 7)
-  t.Setenv("TTSC_NODE_BINARY", silentNode)
-  if _, err := shared.BannerLoadBannerScriptConfigFile(cjs); err == nil || !strings.Contains(err.Error(), "exit status") {
-    t.Fatalf("expected silent exit error, got %v", err)
   }
 }
