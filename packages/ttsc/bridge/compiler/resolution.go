@@ -106,8 +106,37 @@ type ProgramResolutionTask struct {
 // @evidence contracts/performance.md#reuse-equivalent-work Cached resident resolutions and one shared project-reference context are reused across tasks from the same Program, preserving their option and redirect identity rather than sharing across changed programs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned task slice retains option, expected-result strings and redirect metadata, plus a shared context's directory set and output-to-reference map when present. These pointers can keep parsed project/config/source graphs reachable beyond the shallow map size. First-use input/output maps remain owned by referenced configs; invocation-local traversal/snapshot containers add no independent historical registry or running task, and callers bound how long they retain the result.
 func ProgramResolutionTasks(program *Program) []ProgramResolutionTask {
+  return programResolutionTasks(program, nil)
+}
+
+// SourceResolutionTasks returns the tasks of ProgramResolutionTasks whose
+// SourceFile is one of sources, which are files of program. Automatic type
+// directives have no source and are left out.
+//
+// @evidence contracts/common.md#principled-implementation The selection asks which loaded source each cache entry belongs to, as the task itself records.
+// @evidence contracts/common.md#clear-and-simple-design Both entry points share one traversal and differ in the entries they keep.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A redirected package's entries are matched through its loaded source, never dropped for their path.
+// @evidence contracts/common.md#meaningful-documentation Native prose defines the selection and what it leaves out.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Sources are compared by identity; the shared traversal owns path handling.
+// @evidence contracts/performance.md#efficient-algorithms One source lookup per cache entry; only the entries of sources become tasks.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The shared traversal owns the reuse of resident resolutions.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources ProgramResolutionTasks states what the tasks retain.
+func SourceResolutionTasks(program *Program, sources map[*ast.SourceFile]struct{}) []ProgramResolutionTask {
+  if len(sources) == 0 {
+    return nil
+  }
+  return programResolutionTasks(program, sources)
+}
+
+// programResolutionTasks builds the tasks of sources, or every task when
+// sources is nil.
+func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct{}) []ProgramResolutionTask {
   if program == nil {
     return nil
+  }
+  leavesOut := func(source *ast.SourceFile) bool {
+    _, selected := sources[source]
+    return sources != nil && !selected
   }
   projectReferences := newProjectReferenceResolutionContext(program)
   contentMappers := programContentMapperResolution(program)
@@ -161,12 +190,16 @@ func ProgramResolutionTasks(program *Program) []ProgramResolutionTask {
   program.ForEachResolvedModule(func(resolution *module.ResolvedModule, name string, mode core.ResolutionMode, filePath tspath.PathKey) {
     // fileLoader records local ambient names as empty cache sentinels without
     // asking the filesystem resolver. Their source content owns the proof.
-    if source := program.GetSourceFileByPath(filePath); source != nil && slices.Contains(source.AmbientModuleNames, name) {
+    source := program.GetSourceFileByPath(filePath)
+    if leavesOut(source) || source != nil && slices.Contains(source.AmbientModuleNames, name) {
       return
     }
     appendTask(ProgramResolutionKindModule, name, mode, filePath, moduleResolutionResult(resolution), resolution)
   }, nil)
   program.ForEachResolvedTypeReferenceDirective(func(resolution *module.ResolvedTypeReferenceDirective, name string, mode core.ResolutionMode, filePath tspath.PathKey) {
+    if leavesOut(program.GetSourceFileByPath(filePath)) {
+      return
+    }
     var target *module.ResolvedModule
     if resolution != nil {
       // GetSourceFileForResolvedModule reads only the resolved name and key,

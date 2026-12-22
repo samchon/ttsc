@@ -253,6 +253,10 @@ type SourceMapEmitResult = tsccompiler.SourceMapEmitResult
 
 type SourceMapHost = tsccompiler.SourceMapHost
 
+func SourceResolutionTasks(p0 *tsccompiler.Program, p1 map[*tscast.SourceFile]struct{}) []tsccompiler.ProgramResolutionTask {
+  return tsccompiler.SourceResolutionTasks(p0, p1)
+}
+
 func TargetedEmitOptions(p0 *tscast.SourceFile, p1 tsccompiler.WriteFile) tsccompiler.EmitOptions {
   return tsccompiler.TargetedEmitOptions(p0, p1)
 }

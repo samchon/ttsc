@@ -172,6 +172,33 @@ func (s *ResidentDiagnostics) CheckedWholeProgram() bool { return s.whole }
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The slice is replaced on the next Diagnostics call and borrows no Program.
 func (s *ResidentDiagnostics) CheckedPaths() []tspath.PathKey { return s.checkedPaths }
 
+// ReferencedFilePaths returns GetReferencedFilePaths's answer from the
+// reference sets upstream computed for the latest queried generation, and
+// whether it could. It cannot when program is not that generation or when
+// upstream kept no state for file; the caller then asks a checker.
+//
+// @evidence contracts/common.md#principled-implementation Upstream builds its set with the same function GetReferencedFilePaths calls, over the same Program, and both sets pass one adaptation.
+// @evidence contracts/common.md#clear-and-simple-design One query beside the state that owns the sets keeps their layout out of the hosts.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Another generation's set is never returned, and a file without a record is unknown rather than without references.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the source of the answer, both unknown cases and what the caller does then.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys come from the compiler; no native operation runs here.
+// @evidence contracts/performance.md#efficient-algorithms Two map lookups replace one symbol lookup per import and one visit of every ambient module per file.
+// @evidence contracts/performance.md#reuse-equivalent-work The diagnostic query already paid for the sets of its generation.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The state owned the sets before; the returned slice belongs to the caller.
+func (s *ResidentDiagnostics) ReferencedFilePaths(program *Program, file *innerast.SourceFile) ([]tspath.PathKey, bool) {
+  if s.wrapper == nil || s.fromBuildInfo || s.wrapper.GetProgram() != program {
+    return nil, false
+  }
+  snapshot := snapshotOf(s.wrapper)
+  // Upstream records every file it computed a set for, and stores no set for a
+  // file without references.
+  if _, computed := snapshot.fileInfos.Load(file.PathKey()); !computed {
+    return nil, false
+  }
+  set, _ := incrementalGetReferences(snapshot.references(), file.PathKey())
+  return referencedPaths(program, file, set), true
+}
+
 // Settled reports whether the latest Diagnostics call compared its generation
 // with the one before. A call that stopped at a syntax error, or that ran under
 // noCheck, did not: Checked and CheckedPaths then say nothing about which files

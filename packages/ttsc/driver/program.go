@@ -380,7 +380,10 @@ type Program struct {
   // checkedFiles counts the files the latest whole-Program answer type-checked
   // under incrementalDiagnostics; a repeated answer checks none.
   checkedFiles int
-  parses       *atomic.Int64
+  // referenceLookups counts the files whose references a graph asked a checker
+  // for because no diagnostic answer had found them.
+  referenceLookups int
+  parses           *atomic.Int64
   // wholeDiagnostics is the compiler's whole-Program report for the
   // generation wholeDiagnosticsOf names. Upstream skips the semantic stage
   // when asked again after its checking found a global diagnostic, so a

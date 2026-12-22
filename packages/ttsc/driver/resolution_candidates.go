@@ -92,10 +92,10 @@ func ObserveProgramResolutions(prog *Program, cwd string) ProgramResolutionObser
   return observed
 }
 
-// observeProgramResolutions replays the resolutions of the files sources names,
-// or with nil sources of every file and of the project as a whole. The count is
-// the number of files replayed.
-func observeProgramResolutions(prog *Program, cwd string, sources map[string]struct{}) (ProgramResolutionObservation, int) {
+// observeProgramResolutions replays the resolutions of sources, or with nil
+// sources of every file and of the project as a whole. The count is the number
+// of files replayed.
+func observeProgramResolutions(prog *Program, cwd string, sources map[*ast.SourceFile]struct{}) (ProgramResolutionObservation, int) {
   output := ProgramResolutionObservation{
     Candidates: map[string][]string{},
     Failures:   map[string]string{},
@@ -105,7 +105,12 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[string]str
     return output, 0
   }
   caseSensitivity := shimvfs.CaseSensitivityOf(prog.FS)
-  tasks := shimcompiler.ProgramResolutionTasks(prog.TSProgram)
+  var tasks []shimcompiler.ProgramResolutionTask
+  if sources == nil {
+    tasks = shimcompiler.ProgramResolutionTasks(prog.TSProgram)
+  } else {
+    tasks = shimcompiler.SourceResolutionTasks(prog.TSProgram, sources)
+  }
   sort.Slice(tasks, func(left, right int) bool {
     a, b := tasks[left], tasks[right]
     if a.Universal != b.Universal {
@@ -148,18 +153,6 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[string]str
     }
     group := tasks[first:last]
     owner := group[0]
-    // A universal owner has no source file.
-    if sources != nil && owner.SourceFile == "" {
-      first = last
-      continue
-    }
-    if sources != nil {
-      sourceKey := TransformOutputKey(cwd, string(owner.SourceFile))
-      if _, wanted := sources[sourceKey]; !wanted {
-        first = last
-        continue
-      }
-    }
     if owner.SourceFile != "" && !owner.Universal {
       owners[string(owner.SourceFile)] = struct{}{}
     }
@@ -212,19 +205,17 @@ func sameResolutionTaskOwner(left, right shimcompiler.ProgramResolutionTask) boo
 // observeProgramPathReferences replays the file predicates for triple-slash
 // path references. These use the compiler's supported-extension list directly
 // rather than the module resolver cache covered by ProgramResolutionTasks.
-func observeProgramPathReferences(prog *Program, cwd string, caseSensitivity shimtspath.CaseSensitivity, output *ProgramResolutionObservation, sources map[string]struct{}) {
+func observeProgramPathReferences(prog *Program, cwd string, caseSensitivity shimtspath.CaseSensitivity, output *ProgramResolutionObservation, sources map[*ast.SourceFile]struct{}) {
   supported := shimtsoptions.GetSupportedExtensions(prog.TSProgram.Options(), nil)
   supported = shimtsoptions.GetSupportedExtensionsWithJsonIfResolveJsonModule(prog.TSProgram.Options(), supported)
   for _, source := range prog.TSProgram.SourceFiles() {
-    if source == nil || source.FileName() == "" || strings.HasPrefix(string(source.FileName()), bundledScheme) {
+    if source == nil || len(source.ReferencedFiles) == 0 || source.FileName() == "" || strings.HasPrefix(string(source.FileName()), bundledScheme) {
+      continue
+    }
+    if _, wanted := sources[source]; sources != nil && !wanted {
       continue
     }
     sourceKey := TransformOutputKey(cwd, string(source.FileName()))
-    if sources != nil {
-      if _, wanted := sources[sourceKey]; !wanted {
-        continue
-      }
-    }
     for _, reference := range source.ReferencedFiles {
       replay := newInputObservationFS(prog.FS)
       selected := []string(nil)

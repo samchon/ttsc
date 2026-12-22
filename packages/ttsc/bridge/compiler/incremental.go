@@ -231,7 +231,12 @@ func incrementalFileAffectsGlobalScope(file *innerast.SourceFile) bool
 // @evidence contracts/performance.md#reuse-equivalent-work Loaded Program resolutions, sources and checker state are reused, while the reference set and adaptation maps are rebuilt per invocation. Upstream checker queries may populate semantic caches; this adapter coordinates no cross-Program cache or separate resolver producer.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Upstream acquires a file checker with a deferred release callback and may retain semantic state under its Program/checker owner. Reference, replacement and deduplication sets are invocation-local; returned slice/string ownership transfers to the caller and may share existing path backing storage. The bridge keeps no historical result registry.
 func GetReferencedFilePaths(program *Program, file *innerast.SourceFile) []tspath.PathKey {
-  set := incrementalGetReferencedFiles(program, file)
+  return referencedPaths(program, file, incrementalGetReferencedFiles(program, file))
+}
+
+// referencedPaths adapts set, upstream's reference set of file in program, as
+// GetReferencedFilePaths describes.
+func referencedPaths(program *Program, file *innerast.SourceFile, set *collections.Set[tspath.PathKey]) []tspath.PathKey {
   if set == nil {
     return nil
   }

@@ -185,8 +185,8 @@ func NewTransformGraph(prog *Program, cwd string) *TransformGraph {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A file previous does not hold is replayed even if the caller did not name it.
 // @evidence contracts/common.md#meaningful-documentation The premise, its owner and the changes that break it are stated.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The shared builder owns path keys and case policy.
-// @evidence contracts/performance.md#efficient-algorithms Replays follow the edited and new files; edges and proof records are still assembled for every file.
-// @evidence contracts/performance.md#reuse-equivalent-work Candidates, universal inputs and failures of unedited files are carried over.
+// @evidence contracts/performance.md#efficient-algorithms Replays follow the edited and new files. Edges and proof records are still assembled for every file, because an edited augmentation or ambient module can move the edges of files that did not change.
+// @evidence contracts/performance.md#reuse-equivalent-work Candidates, universal inputs and failures of unedited files are carried over, and the reference sets are the ones the generation's diagnostics computed.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The new graph shares the previous candidate lists and drops everything else of it.
 func UpdateTransformGraph(prog *Program, cwd string, keys map[string]struct{}, previous *TransformGraph) (*TransformGraph, int) {
   return newTransformGraph(prog, cwd, keys, previous)
@@ -196,21 +196,28 @@ func newTransformGraph(prog *Program, cwd string, keys map[string]struct{}, prev
   if prog == nil || prog.TSProgram == nil {
     return nil, 0
   }
+  // A file is the target of many edges, an ambient module's of one per file, so
+  // each path is converted once.
+  names := map[*ast.SourceFile]string{}
+  files := map[string]*ast.SourceFile{}
+  for _, file := range prog.TSProgram.SourceFiles() {
+    if !strings.HasPrefix(string(file.FileName()), bundledScheme) {
+      key := TransformOutputKey(cwd, string(file.FileName()))
+      names[file], files[key] = key, file
+    }
+  }
   var resolution ProgramResolutionObservation
   replayed := 0
   if previous == nil {
     resolution, replayed = observeProgramResolutions(prog, cwd, nil)
   } else {
-    sources := maps.Clone(keys)
-    if sources == nil {
-      sources = map[string]struct{}{}
-    }
+    sources := map[*ast.SourceFile]struct{}{}
     var kept []string
-    for _, file := range prog.TSProgram.SourceFiles() {
-      key := TransformOutputKey(cwd, string(file.FileName()))
-      if _, held := previous.Edges[key]; !held {
-        sources[key] = struct{}{}
-      } else if _, replay := sources[key]; !replay {
+    for file, key := range names {
+      _, held := previous.Edges[key]
+      if _, named := keys[key]; named || !held {
+        sources[file] = struct{}{}
+      } else {
         kept = append(kept, key)
       }
     }
@@ -255,11 +262,10 @@ func newTransformGraph(prog *Program, cwd string, keys map[string]struct{}, prev
     graph.ResolutionInputs = append(graph.ResolutionInputs, TransformOutputKey(cwd, input))
   }
   for _, file := range prog.TSProgram.SourceFiles() {
-    fileName := file.FileName()
-    if strings.HasPrefix(string(fileName), bundledScheme) {
+    key, reported := names[file]
+    if !reported {
       continue
     }
-    key := TransformOutputKey(cwd, string(fileName))
     if globalinputs.Provides(file) {
       graph.Globals = append(graph.Globals, key)
     }
@@ -268,9 +274,10 @@ func newTransformGraph(prog *Program, cwd string, keys map[string]struct{}, prev
     // source file to the bytes TypeScript-Go actually read. Omitting a leaf
     // would let an A-B-A edit during compilation pair B's output with identical
     // pre/post project snapshots for A.
-    graph.Edges[key] = referenceTargets(prog, cwd, file)
+    graph.Edges[key] = referenceTargets(prog, cwd, names, file)
   }
-  graph.Globals = globalInputs(prog, graph.Globals, graph.Edges, cwd)
+  // The files the providers' declared types come from (samchon/ttsc#2167).
+  graph.Globals = globalinputs.Narrow(graph.Globals, graph.Edges, files, prog.Checker)
   // A new resolution winner can change a global without changing its owner.
   for _, owner := range graph.Globals {
     graph.ResolutionInputs = append(graph.ResolutionInputs, graph.Candidates[owner]...)
@@ -408,9 +415,15 @@ func (graph *TransformGraph) attachObservedInputProof(observer *inputObservation
 }
 
 // referenceTargets resolves one file's direct reference set to sorted envelope
-// keys, dropping bundled library files and the file itself.
-func referenceTargets(prog *Program, cwd string, file *ast.SourceFile) []string {
-  paths := shimcompiler.GetReferencedFilePaths(prog.TSProgram, file)
+// keys, dropping bundled library files and the file itself. names holds the keys
+// of the Program's files. The diagnostics of a resident generation have already
+// found its references; any other Program asks a checker (samchon/ttsc#2763).
+func referenceTargets(prog *Program, cwd string, names map[*ast.SourceFile]string, file *ast.SourceFile) []string {
+  paths, found := prog.incremental.ReferencedFilePaths(prog.TSProgram, file)
+  if !found {
+    prog.referenceLookups++
+    paths = shimcompiler.GetReferencedFilePaths(prog.TSProgram, file)
+  }
   targets := make([]string, 0, len(paths))
   for _, referencedPath := range paths {
     // Referenced paths are case-canonicalized tspath.PathKey values; recover the
@@ -423,22 +436,14 @@ func referenceTargets(prog *Program, cwd string, file *ast.SourceFile) []string 
     if resolved == nil || resolved == file || strings.HasPrefix(string(resolved.FileName()), bundledScheme) {
       continue
     }
-    targets = append(targets, TransformOutputKey(cwd, string(resolved.FileName())))
+    target, named := names[resolved]
+    if !named {
+      target = TransformOutputKey(cwd, string(resolved.FileName()))
+    }
+    targets = append(targets, target)
   }
   sort.Strings(targets)
   return targets
-}
-
-// globalInputs lists the global providers with the files their declared types
-// come from (samchon/ttsc#2167).
-func globalInputs(prog *Program, providers []string, edges map[string][]string, cwd string) []string {
-  files := make(map[string]*ast.SourceFile, len(edges))
-  for _, file := range prog.TSProgram.SourceFiles() {
-    if !strings.HasPrefix(string(file.FileName()), bundledScheme) {
-      files[TransformOutputKey(cwd, string(file.FileName()))] = file
-    }
-  }
-  return globalinputs.Narrow(providers, edges, files, prog.Checker)
 }
 
 // configChain returns the project tsconfig followed by its `extends` ancestry
