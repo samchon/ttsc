@@ -73,6 +73,13 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
     "folder/index.mts": "",
     "plain.js": "",
   });
+  // The lines that do not run below. Every other one is parsed as it is emitted,
+  // so an escape its template consumed ends each evaluation.
+  assert.deepEqual(PLUGIN_DESCRIPTOR_SHIM_SOURCE.match(/^import .*$/gm), [
+    'import { writeFileSync } from "node:fs";',
+    'import { createRequire } from "node:module";',
+    'import { pathToFileURL } from "node:url";',
+  ]);
   const file = (name: string): string => path.join(root, ...name.split("/"));
   const request = file("descriptor.mjs");
   const out = file("out.json");
