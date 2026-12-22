@@ -48,7 +48,7 @@ export function test_lint_config_scratch_stays_outside_the_users_project(): void
   const packages = directory("repository", "packages");
   const project = directory("repository", "packages", "app");
   const installation = directory("repository", "node_modules");
-  const cache = path.join(installation, ".cache");
+  const cache = path.join(installation, ".cache", "ttsc", "temp");
   const recorded = directory("recorded");
   const identities = directory("recorded", "identities");
   const linked = directory("linked");
@@ -88,7 +88,7 @@ export function test_lint_config_scratch_stays_outside_the_users_project(): void
   abandonTempDirectory("ttsc-lint-cfg-", outside);
   assert.equal(allocate({ temp: outside, record: recorded }), outside);
   assert.deepEqual(fs.readdirSync(outside), []);
-  // One inside the repository gives way to the installation's cache.
+  // One inside the repository gives way to the installation's private directory.
   assert.equal(allocate({ temp: sibling }), cache);
   assert.equal(allocate({ temp: packages }), cache);
   assert.equal(

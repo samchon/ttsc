@@ -15,7 +15,7 @@ import { AuthoredVolumes } from "../../internal/AuthoredVolumes";
  * 2. Allocate with each temp, record root and account, and require the one parent
  *    on the drive of the config's spelling, or an error that names that drive.
  * 3. Offer places above and inside the config, its project and the identity store,
- *    and an installation that is a link. No marker excludes them.
+ *    and an installation that is a link or holds one. No marker excludes them.
  * 4. Refuse the first place with each code of an unusable directory and require
  *    the next one, then with a broken disk and require its error.
  *
@@ -146,7 +146,13 @@ export function test_lint_config_scratch_keeps_the_drive_of_the_config(): void {
       name: "installation linked to another installation",
       owner: "C:\\linked\\shared",
       temp: "C:\\work\\temp-alias",
-      parent: "C:\\shared\\node_modules\\.cache",
+      parent: "C:\\shared\\node_modules\\.cache\\ttsc\\temp",
+    },
+    {
+      name: "installation whose private directory is linked away",
+      owner: "C:\\diverted",
+      temp: "C:\\work\\temp-alias",
+      parent: /no writable temporary directory on C:\\ for config/,
     },
     // A place that cannot be written gives way, a broken disk does not.
     ...["EACCES", "EPERM", "ENOENT", "ENOTDIR", "EROFS"].map((code) => ({
@@ -181,7 +187,8 @@ export function test_lint_config_scratch_keeps_the_drive_of_the_config(): void {
         "C:\\linked\\store",
         "C:\\linked\\shared",
         "C:\\store",
-        "C:\\shared\\node_modules\\.cache",
+        "C:\\shared\\node_modules\\.cache\\ttsc\\temp",
+        "C:\\diverted\\node_modules\\.cache",
       ],
       // The nearest installation is blocked, so it cannot hide a wrong choice.
       files: [`${project}\\node_modules\\.cache`],
@@ -190,6 +197,7 @@ export function test_lint_config_scratch_keeps_the_drive_of_the_config(): void {
         [alias]: project,
         "C:\\linked\\store\\node_modules": "C:\\store",
         "C:\\linked\\shared\\node_modules": "C:\\shared\\node_modules",
+        "C:\\diverted\\node_modules\\.cache\\ttsc": "C:\\store",
       },
     });
     if (row.refused !== undefined) volumes.refuse(...row.refused);

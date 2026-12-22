@@ -22,7 +22,8 @@ import { findNearestNodeModules } from "./findNearestNodeModules";
  * input capture may retain a strict external ancestor as its historical system
  * temp. Every system and ambient temp candidate must also lie outside marked
  * project trees, the boundary the shared selector applies (#1888), so a TEMP
- * inside a user's repository never receives evaluator files. The
+ * inside a user's repository never receives evaluator files. The last place is
+ * the installation's private `node_modules/.cache/ttsc/temp`. The
  * descriptor-load flag and the ambient temps come from `environment`. No safe
  * same-volume directory is an error. `volume` answers for the drives, so the
  * rules of Windows drives can be decided on every system. The directory names
@@ -215,7 +216,13 @@ export function createConfigLoaderTempDirectory(
   );
 }
 
-/** Admit a same-volume cache only inside the physical node_modules directory. */
+/**
+ * The private `node_modules/.cache/ttsc/temp` of the nearest installation on
+ * the config's volume, created where it is missing. It is the directory
+ * `systemTempOutsideProject.installationTemp` and the Go host select, so any of
+ * their creators collects what a killed evaluation left. A linked, misnamed or
+ * non-directory component refuses the installation.
+ */
 function loaderTempBase(
   configPath: string,
   volume: createConfigLoaderTempDirectory.IVolume,
@@ -234,14 +241,17 @@ function loaderTempBase(
         configRoot.toLowerCase()
     )
       return undefined;
-    const base = volume.path.join(physical, ".cache");
-    try {
-      volume.create(base);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    let base = physical;
+    for (const name of [".cache", "ttsc", "temp"]) {
+      base = volume.path.join(base, name);
+      try {
+        volume.create(base, name === "temp" ? 0o700 : 0o755);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      if (!volume.isDirectory(base) || volume.realpath(base) !== base)
+        return undefined;
     }
-    if (!volume.isDirectory(base) || volume.realpath(base) !== base)
-      return undefined;
     return base;
   } catch {
     return undefined;
@@ -297,7 +307,7 @@ export namespace createConfigLoaderTempDirectory {
     /** Whether the location leads to a directory. A missing one does not. */
     leadsToDirectory: (location: string) => boolean;
     /** Create one directory. Throws `EEXIST` for an existing entry. */
-    create: (location: string) => void;
+    create: (location: string, mode: number) => void;
     /** Create a directory under a name of its own and return its path. */
     createUnique: (prefix: string) => string;
     /** Remove an empty directory. */
@@ -312,8 +322,8 @@ const NATIVE: createConfigLoaderTempDirectory.IVolume = {
   realpath: (location) => fs.realpathSync.native(location),
   isDirectory: (location) => fs.lstatSync(location).isDirectory(),
   leadsToDirectory: findNearestNodeModules.leadsToDirectory,
-  create: (location) => {
-    fs.mkdirSync(location);
+  create: (location, mode) => {
+    fs.mkdirSync(location, { mode });
   },
   createUnique: (prefix) =>
     OwnedTempDirectory.create(path.basename(prefix), path.dirname(prefix)),
