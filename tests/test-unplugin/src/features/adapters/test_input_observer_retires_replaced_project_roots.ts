@@ -39,6 +39,8 @@ export async function test_input_observer_retires_replaced_project_roots(): Prom
     const base = fs.realpathSync.native(
       TestProject.tmpdir("ttsc-root-authority-"),
     );
+    // A name of its own answers the directory's case policy without a process.
+    fs.writeFileSync(path.join(base, "kept.txt"), "");
     const parent = path.join(base, "parent");
     const root = path.join(parent, "project");
     const file = path.join(root, "input.d.ts");

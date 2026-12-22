@@ -419,6 +419,9 @@ export async function test_graph_observation_merge_preserves_predicates_and_lega
           );
           assert.equal(candidateReads, 0);
           fs.mkdirSync(path.dirname(absent), { recursive: true });
+          // A name of its own answers the directory's case policy without a
+          // process.
+          fs.writeFileSync(path.join(path.dirname(absent), "kept.txt"), "");
           fs.writeFileSync(absent, "export {};\n");
           assert.deepEqual(compilerGraphInputProofFailures(cached).entries, [
             { domain: "graph", kind: "file-exists-changed", path: absent },

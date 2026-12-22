@@ -1390,6 +1390,8 @@ export async function assertMetroAsksTheAdaptersPolicy(): Promise<void> {
   fs.writeFileSync(leaf, JSON.stringify(rootConfig), "utf8");
   fs.mkdirSync(sourceDirectory, { recursive: true });
   fs.mkdirSync(path.join(app, "tsconfig.json"));
+  // A name of its own answers the directory's case policy without a process.
+  fs.writeFileSync(path.join(app, "tsconfig.json", "kept.txt"), "");
   const adapterProject = unplugin.findNearestProjectTsconfig(sourceDirectory);
   const metroProject = fingerprint.resolveProjectView({ projectRoot: app });
   assert.equal(adapterProject, leaf);
@@ -1563,6 +1565,7 @@ export async function assertMetroAsksTheAdaptersPolicy(): Promise<void> {
   );
   fs.rmSync(nestedConfig);
   fs.mkdirSync(nestedConfig);
+  fs.writeFileSync(path.join(nestedConfig, "kept.txt"), "");
   const directoryConfigKey = fingerprint.computeProjectFingerprint({
     projectRoot: root,
   });
@@ -1950,6 +1953,8 @@ export async function assertCacheKeyCoversOverlayAdmittedSources(): Promise<void
 
   const admitted = path.join(root, "src", "inherited-declarations", "late.ts");
   fs.mkdirSync(path.dirname(admitted), { recursive: true });
+  // A name of its own answers the directory's case policy without a process.
+  fs.writeFileSync(path.join(path.dirname(admitted), "kept.txt"), "");
   fs.writeFileSync(admitted, "export const late: number = 1;\n", "utf8");
   const afterCreation = await cacheKeyForRun(root, overlay);
   assert.notEqual(

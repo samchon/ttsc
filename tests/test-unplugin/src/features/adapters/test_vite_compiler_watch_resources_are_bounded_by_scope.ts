@@ -31,6 +31,8 @@ export async function test_vite_compiler_watch_resources_are_bounded_by_scope():
   const root = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-vite-watch-cardinality-"),
   );
+  // A name of its own answers the directory's case policy without a process.
+  fs.writeFileSync(path.join(root, "kept.txt"), "");
   const opened: string[] = [];
   let active = 0;
   let closed = 0;

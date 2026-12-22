@@ -210,8 +210,11 @@ export async function test_cached_delivery_shares_one_owner_and_repeats_watch_ha
     const candidates = [0, 1, 2].map((index) =>
       path.join(root, "node_modules", "candidate-" + index, "index.ts"),
     );
-    for (const candidate of candidates)
+    for (const candidate of candidates) {
       fs.mkdirSync(path.dirname(candidate), { recursive: true });
+      // A name of its own answers the directory's case policy without a process.
+      fs.writeFileSync(path.join(path.dirname(candidate), "kept.txt"), "");
+    }
     assert.equal(fs.existsSync(candidates[0]!), false);
     const candidateNames = candidates.map((file) =>
       path.relative(root, file).split(path.sep).join("/"),

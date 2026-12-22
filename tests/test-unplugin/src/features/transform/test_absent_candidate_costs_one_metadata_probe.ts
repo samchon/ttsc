@@ -41,6 +41,8 @@ export function test_absent_candidate_costs_one_metadata_probe(): void {
   const absentAll = path.join(root, "node_modules", "dep", "index.d.ts");
   const candidates = [absentFile, absentDirectory, absentAll];
   fs.mkdirSync(path.join(root, "node_modules", "dep"), { recursive: true });
+  // A name of its own answers the directory's case policy without a process.
+  fs.writeFileSync(path.join(root, "node_modules", "dep", "kept.txt"), "");
   let probes = 0;
   const counted = (file: string) => {
     if (candidates.includes(file)) ++probes;

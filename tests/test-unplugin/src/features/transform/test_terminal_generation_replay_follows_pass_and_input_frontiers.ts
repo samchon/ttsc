@@ -314,6 +314,8 @@ export async function test_terminal_generation_replay_follows_pass_and_input_fro
       fs.writeFileSync(file, "export const external = 1;\n");
     const candidate = path.join(root, "node_modules", "candidate", "index.ts");
     fs.mkdirSync(path.dirname(candidate), { recursive: true });
+    // A name of its own answers the directory's case policy without a process.
+    fs.writeFileSync(path.join(path.dirname(candidate), "kept.txt"), "");
     assert.equal(fs.existsSync(candidate), false);
     const relative = (file: string) =>
       path.relative(root, file).split(path.sep).join("/");

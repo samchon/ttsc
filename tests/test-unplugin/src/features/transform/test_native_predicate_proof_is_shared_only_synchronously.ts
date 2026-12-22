@@ -90,10 +90,10 @@ export function test_native_predicate_proof_is_shared_only_synchronously(): void
     assert.equal(reads, 5);
 
     fs.writeFileSync(file, original);
-    const external = path.join(
-      TestProject.tmpdir("ttsc-direct-external-input-"),
-      "node_modules",
-    );
+    const outside = TestProject.tmpdir("ttsc-direct-external-input-");
+    // A name of its own answers the directory's case policy without a process.
+    fs.writeFileSync(path.join(outside, "kept.txt"), "");
+    const external = path.join(outside, "node_modules");
     fixture.good.directExternalInputs = [external];
     fixture.good.externalInputObservations = {
       [external]: { directoryExists: false },
