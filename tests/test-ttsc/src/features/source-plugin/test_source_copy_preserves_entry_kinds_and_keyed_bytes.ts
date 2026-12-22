@@ -21,10 +21,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Copy the tree and compare literal paths and file bytes.
  * 4. Remove the refused link, then compare the collected files and the digest the
  *    copy returned with a reading of both trees.
+ * 5. Give the copy a regular file as its source, which it refuses.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual SourcePluginWorkspace.materialize copies vendor/lib/dist/build source, the worktree .git file and notes~/notes.txt while leaving out repository/cache directories, backup/archive files and a directory link. The digest it returns equals the source's and the copy's.
  * @evidence contracts/testing.md#independent-expectations Authored literal relative paths and file contents define the expected copy independently of the filter and digest. Digest equality supplements these byte assertions and does not generate their expectations.
- * @evidence contracts/testing.md#distinguishing-cases The same .git spelling appears as an accepted file and a rejected nested directory; notes~ is an accepted directory while notes.txt~ is rejected as a file. Ordinary generated Go directories remain selected, named exclusions stay absent and a link cannot import unkeyed bytes; a contributing link is refused by both readers while one named node_modules is passed over; the test checks ttsc snapshot policy, not Go dependency membership.
+ * @evidence contracts/testing.md#distinguishing-cases The same .git spelling appears as an accepted file and a rejected nested directory; notes~ is an accepted directory while notes.txt~ is rejected as a file. Ordinary generated Go directories remain selected, named exclusions stay absent and a link cannot import unkeyed bytes; a contributing link is refused by both readers while one named node_modules is passed over; a source that names a file fails with ENOTDIR; the test checks ttsc snapshot policy, not Go dependency membership.
  * @evidence contracts/testing.md#execution-ownership The source unit calls actual copy and digest operations on one owned temporary filesystem. It starts no compiler, metadata child, installed consumer or native subscription.
  */
 export function test_source_copy_preserves_entry_kinds_and_keyed_bytes(): void {
@@ -155,4 +156,13 @@ export function test_source_copy_preserves_entry_kinds_and_keyed_bytes(): void {
     );
   assert.equal(digest, pluginSourceDigest(source));
   assert.equal(digest, pluginSourceDigest(copied));
+  // A source that names a file is refused by its kind, not copied as nothing.
+  assert.throws(
+    () =>
+      SourcePluginWorkspace.materialize(
+        path.join(source, "main.go"),
+        path.join(root, "refused"),
+      ),
+    { code: "ENOTDIR" },
+  );
 }
