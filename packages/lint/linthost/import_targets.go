@@ -81,8 +81,11 @@ func newImportTargets() *importTargets {
 var importTargetSeed = maphash.MakeSeed()
 
 func readDirectoryListing(directory string) *directoryListing {
+  return newDirectoryListing(os.ReadDir(directory))
+}
+
+func newDirectoryListing(entries []fs.DirEntry, err error) *directoryListing {
   listing := &directoryListing{entries: map[string]entryKind{}, folded: map[string]struct{}{}}
-  entries, err := os.ReadDir(directory)
   if err != nil {
     listing.failed = !os.IsNotExist(err)
     return listing

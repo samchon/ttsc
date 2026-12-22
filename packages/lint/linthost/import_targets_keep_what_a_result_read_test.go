@@ -1,0 +1,234 @@
+package linthost
+
+import (
+  "io/fs"
+  "os"
+  "path/filepath"
+  "strconv"
+  "testing"
+
+  publicrule "github.com/samchon/ttsc/packages/lint/rule"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
+)
+
+// listedEntry is one authored entry of a directory listing.
+type listedEntry struct {
+  fs.DirEntry
+  name string
+  mode fs.FileMode
+}
+
+func (e listedEntry) Name() string      { return e.name }
+func (e listedEntry) Type() fs.FileMode { return e.mode }
+
+// TestImportTargetsKeepWhatAResultRead verifies which names a directory listing
+// decides alone, and which targets the index of a resident host drops.
+//
+//  1. Ask authored listings for a name they hold, one they lack and one the
+//     filesystem may map to another entry.
+//  2. Sweep two targets of which one is live. Remove the live one's file and
+//     refresh. It becomes stale, and the other one's directory is gone.
+//  3. Require a sweep only once the targets have doubled.
+//
+// @evidence contracts/testing.md#behavioral-verification The listing answers names, and the index resolves, sweeps and refreshes over real directories.
+// @evidence contracts/testing.md#independent-expectations Windows drops a trailing dot or space and offers short names, and some filesystems ignore case or normal form, so such a name needs a question of its own.
+// @evidence contracts/testing.md#distinguishing-cases An unreadable directory differs from an absent one, a live target from a dead one in another directory, and the last allowed count from the next.
+// @evidence contracts/testing.md#execution-ownership Listings are authored in memory, so every system decides every name. Two directories on disk serve the index.
+func TestImportTargetsKeepWhatAResultRead(t *testing.T) {
+  entries := []fs.DirEntry{
+    listedEntry{name: "Main.ts"},
+    listedEntry{name: "folder", mode: fs.ModeDir},
+    listedEntry{name: "link", mode: fs.ModeSymlink},
+    listedEntry{name: "junction", mode: fs.ModeIrregular},
+  }
+  read := newDirectoryListing(entries, nil)
+  for want, names := range map[entryKind][]string{
+    entryFile:      {"Main.ts"},
+    entryDirectory: {"folder"},
+    entryMissing:   {"other.ts"},
+    entryFollowed:  {"link", "junction", "main.ts", "other.", "other ", "OTHER~1", "a:b", "a/b", "a\\b", "\u00e9.ts"},
+  } {
+    for _, name := range names {
+      if got := read.kind(name); got != want {
+        t.Errorf("%q is %d in the listing, want %d", name, got, want)
+      }
+    }
+  }
+  for _, row := range []struct {
+    name string
+    err  error
+    want entryKind
+  }{
+    {name: "empty", want: entryMissing},
+    {name: "absent", err: fs.ErrNotExist, want: entryMissing},
+    {name: "unreadable", err: fs.ErrPermission, want: entryFollowed},
+  } {
+    if got := newDirectoryListing(nil, row.err).kind("other."); got != row.want {
+      t.Errorf("a name in an %s directory is %d, want %d", row.name, got, row.want)
+    }
+  }
+  moved := append([]fs.DirEntry{listedEntry{name: "Main.ts", mode: fs.ModeDir}}, entries[1:]...)
+  if newDirectoryListing(entries, nil).digest != read.digest || newDirectoryListing(moved, nil).digest == read.digest || newDirectoryListing(entries[1:], nil).digest == read.digest {
+    t.Error("the digest must follow the names and kinds of the entries alone")
+  }
+
+  root := t.TempDir()
+  live, dead := filepath.Join(root, "live", "one"), filepath.Join(root, "dead", "one")
+  writeFile(t, live+".ts", "export {};\n")
+  writeFile(t, dead+".ts", "export {};\n")
+  index := newImportTargets()
+  kept, dropped := index.resolve(live), index.resolve(dead)
+  if !kept.ok || !dropped.ok {
+    t.Fatalf("targets = %+v and %+v, want two files", kept, dropped)
+  }
+  index.sweep(map[*importTarget]struct{}{kept: {}})
+  if len(index.targets) != 1 || len(index.directories) != 1 || index.directories[filepath.Dir(live)] == nil {
+    t.Fatalf("a sweep left %d targets and the directories %v", len(index.targets), index.directories)
+  }
+  if err := os.Remove(live + ".ts"); err != nil {
+    t.Fatal(err)
+  }
+  index.refresh(1)
+  if !kept.stale || index.version != 1 || index.resolve(live).ok {
+    t.Errorf("a target that survived the sweep did not follow its file: %+v at version %d", kept, index.version)
+  }
+
+  for _, retained := range []int{0, 10} {
+    crowd := newImportTargets()
+    crowd.retained = retained
+    for i := range 2*retained + 256 {
+      crowd.targets[strconv.Itoa(i)] = &importTarget{}
+    }
+    if crowd.crowded() {
+      t.Errorf("%d targets after %d retained ones ask for a sweep", len(crowd.targets), retained)
+    }
+    crowd.targets["one more"] = &importTarget{}
+    if !crowd.crowded() {
+      t.Errorf("%d targets after %d retained ones ask for no sweep", len(crowd.targets), retained)
+    }
+  }
+}
+
+// TestProjectSourceChangesFollowPhysicalPaths verifies what a kept project
+// result learns about its sources between two cycles.
+//
+// A folder link can move to another place with the same text. The rule read the
+// old physical path, so its result cannot stand although no source changed.
+//
+//  1. Compare two source lists and their physical paths, row by row.
+//  2. Require the replaced, entered and left files, or no comparison at all.
+//
+// @evidence contracts/testing.md#behavioral-verification The comparison decides over parsed source files.
+// @evidence contracts/testing.md#independent-expectations Each row moves one file or one link by hand.
+// @evidence contracts/testing.md#distinguishing-cases A moved link beside equal and beside changed sources, a replaced, an entered and a left file each differ from the unchanged list.
+// @evidence contracts/testing.md#execution-ownership Sources exist in memory. A resident rule that keeps its results belongs to TestResidentProjectRulesKeepTheirResults.
+func TestProjectSourceChangesFollowPhysicalPaths(t *testing.T) {
+  parse := func(name string) *shimast.SourceFile {
+    return parseTSFile(t, "/project/"+name, "export {};\n")
+  }
+  a, b, c, next := parse("a.ts"), parse("b.ts"), parse("c.ts"), parse("a.ts")
+  name := func(file *shimast.SourceFile) string { return string(file.FileName()) }
+  at := func(directory string) map[string]string {
+    return map[string]string{name(b): directory + "/b.ts"}
+  }
+  source := func(file *shimast.SourceFile, physical string) []publicrule.ProjectSource {
+    if physical == "" {
+      physical = absoluteProjectPath("", name(file))
+    }
+    return []publicrule.ProjectSource{{FileName: name(file), PhysicalName: physical}}
+  }
+  for _, row := range []struct {
+    name                      string
+    before, after             []*shimast.SourceFile
+    linkedBefore, linkedAfter map[string]string
+    want                      publicrule.ProjectSourceChanges
+    incomparable              bool
+  }{
+    {name: "nothing", before: []*shimast.SourceFile{a, b}, after: []*shimast.SourceFile{a, b}, linkedBefore: at("/one"), linkedAfter: at("/one")},
+    {name: "a moved link", before: []*shimast.SourceFile{a, b}, after: []*shimast.SourceFile{a, b}, linkedBefore: at("/one"), linkedAfter: at("/two"), incomparable: true},
+    {name: "a moved link beside an edit", before: []*shimast.SourceFile{a, b}, after: []*shimast.SourceFile{next, b}, linkedBefore: at("/one"), linkedAfter: at("/two"), incomparable: true},
+    {name: "a link that became a folder", before: []*shimast.SourceFile{a, b}, after: []*shimast.SourceFile{next, b}, linkedBefore: at("/one"), incomparable: true},
+    {name: "an edit", before: []*shimast.SourceFile{a, b}, after: []*shimast.SourceFile{next, b}, linkedBefore: at("/one"), linkedAfter: at("/one"),
+      want: publicrule.ProjectSourceChanges{Replaced: source(a, "")}},
+    {name: "a new linked file", before: []*shimast.SourceFile{a}, after: []*shimast.SourceFile{a, b}, linkedAfter: at("/two"),
+      want: publicrule.ProjectSourceChanges{Entered: source(b, "/two/b.ts")}},
+    {name: "a linked file that left", before: []*shimast.SourceFile{a, b}, after: []*shimast.SourceFile{a, c}, linkedBefore: at("/one"),
+      want: publicrule.ProjectSourceChanges{Entered: source(c, ""), Left: source(b, "/one/b.ts")}},
+  } {
+    changes, comparable := sourceChanges(row.before, row.after, row.linkedBefore, row.linkedAfter)
+    if comparable == row.incomparable {
+      t.Errorf("%s: comparable = %t", row.name, comparable)
+    }
+    if comparable && !(equalProjectSources(changes.Replaced, row.want.Replaced) && equalProjectSources(changes.Entered, row.want.Entered) && equalProjectSources(changes.Left, row.want.Left)) {
+      t.Errorf("%s: changes = %+v, want %+v", row.name, changes, row.want)
+    }
+  }
+}
+
+func equalProjectSources(left, right []publicrule.ProjectSource) bool {
+  if len(left) != len(right) {
+    return false
+  }
+  for i := range left {
+    if left[i] != right[i] {
+      return false
+    }
+  }
+  return true
+}
+
+// TestProjectInputReaderMergesWithoutHidingAConflict verifies that a check
+// publishes the reads of a kept result only while both saw the same inputs.
+//
+//  1. Record one input in two readers and merge them, once per kind of record.
+//  2. Require a complete proof for equal records and a withdrawn one for
+//     another digest, another physical path or a reader already withdrawn.
+//
+// @evidence contracts/testing.md#behavioral-verification Two readers merge as a cycle merges the proof of a kept result.
+// @evidence contracts/testing.md#independent-expectations A row changes one property of one record by hand.
+// @evidence contracts/testing.md#distinguishing-cases File bytes, directory listings and link entries each differ by digest and by physical path, and equal records in separate allocations do not conflict.
+// @evidence contracts/testing.md#execution-ownership Records are authored in memory, and no input is read.
+func TestProjectInputReaderMergesWithoutHidingAConflict(t *testing.T) {
+  input := filepath.Join(t.TempDir(), "input")
+  records := map[string]func(r *projectInputReader, digest, physical string){
+    "file": func(r *projectInputReader, digest, physical string) { r.record(input, &digest, &physical) },
+    "directory": func(r *projectInputReader, digest, physical string) {
+      r.directoryInputs[input] = nativeInputPredicate{Digest: digest, Realpath: &physical}
+    },
+    "link": func(r *projectInputReader, digest, physical string) {
+      r.nativeInputs[input] = nativeInputPredicate{Digest: digest, Realpath: &physical}
+    },
+  }
+  reader := func() *projectInputReader { return newProjectInputReader(newInputObservationFS(osvfs.FS())) }
+  for kind, record := range records {
+    for _, row := range []struct {
+      name, digest, physical string
+      withdrawn, conflict    bool
+    }{
+      {name: "the same input", digest: "one", physical: "/one"},
+      {name: "other content", digest: "two", physical: "/one", conflict: true},
+      {name: "another physical path", digest: "one", physical: "/two", conflict: true},
+      {name: "a withdrawn proof", digest: "one", physical: "/one", withdrawn: true, conflict: true},
+    } {
+      into, from := reader(), reader()
+      record(into, "one", "/one")
+      record(from, row.digest, row.physical)
+      if row.withdrawn {
+        from.Unavailable()
+      }
+      into.mergeFrom(from)
+      if into.incomplete != row.conflict {
+        t.Errorf("%s of a %s: withdrawn = %t, want %t", row.name, kind, into.incomplete, row.conflict)
+      }
+    }
+    into, from := reader(), reader()
+    record(from, "one", "/one")
+    into.mergeFrom(from)
+    into.mergeFrom(nil)
+    if into.incomplete || len(into.inputs)+len(into.directoryInputs)+len(into.nativeInputs) != 1 {
+      t.Errorf("a new %s: withdrawn = %t with %d records, want one", kind, into.incomplete, len(into.inputs)+len(into.directoryInputs)+len(into.nativeInputs))
+    }
+  }
+}

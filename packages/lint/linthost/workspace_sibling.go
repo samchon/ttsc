@@ -141,7 +141,7 @@ func loadSiblings(
     if len(siblings[config]) == 0 {
       continue
     }
-    entry, enabled, err := resolveSiblingLintPluginWithCache(config, consulted, tsconfigCache)
+    entry, enabled, err := resolveSiblingLintPlugin(config, consulted, tsconfigCache)
     if err != nil {
       entryErr = err
       break
@@ -430,14 +430,9 @@ func recordRuleConfigWorkspaceInputs(consulted *consultedWorkspaceInputs, resolv
 //     and configFile).
 //  2. Otherwise inspect sibling's nearest package.json (dependencies,
 //     devDependencies, optionalDependencies, peerDependencies) for @ttsc/lint.
+//
+// Siblings often extend one base, so completed keeps what every config declared.
 func resolveSiblingLintPlugin(
-  siblingConfig string,
-  consulted *consultedWorkspaceInputs,
-) (*PluginEntry, bool, error) {
-  return resolveSiblingLintPluginWithCache(siblingConfig, consulted, make(map[string]tsconfigPluginsResult))
-}
-
-func resolveSiblingLintPluginWithCache(
   siblingConfig string,
   consulted *consultedWorkspaceInputs,
   completed map[string]tsconfigPluginsResult,
