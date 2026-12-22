@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { buildSourcePlugin } from "../../../../../packages/ttsc/src/plugin/internal/source/buildSourcePlugin";
 import { resolvePluginGoModule } from "../../../../../packages/ttsc/src/plugin/internal/source/resolvePluginGoModule";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -19,10 +20,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    entry, then one four parents below and require the exact rejection.
  * 3. Add a nearer go.mod and require the nearest manifest to win, then resolve a
  *    plain source file and require the exact rejection.
+ * 4. Build a file and an absent source, both named relative to the descriptor, and
+ *    require the exact rejection of each.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the authored resolvePluginGoModule against real manifests and directories; verifies exact moduleRoot, packageDir and Go entry, and the complete rejected-depth diagnostic.
+ * @evidence contracts/testing.md#behavioral-verification Calls the authored resolvePluginGoModule against real manifests and directories, and buildSourcePlugin where it refuses its source; verifies exact moduleRoot, packageDir and Go entry, and the complete rejected-depth diagnostic.
  * @evidence contracts/testing.md#independent-expectations Literal entries dot, ./a/b/c and ./b/c/d and the independently assembled diagnostic define the expected identities; no production resolver constructs the oracle.
- * @evidence contracts/testing.md#distinguishing-cases Owns a direct manifest, module directory, exactly three parents, rejected fourth parent, nearer nested manifest and a non-manifest source file.
+ * @evidence contracts/testing.md#distinguishing-cases Owns a direct manifest, module directory, exactly three parents, rejected fourth parent, nearer nested manifest, a non-manifest source file and an absent source.
  * @evidence contracts/testing.md#execution-ownership This named exported test is selected from unit/compiler and exercises source selection without native builds, descriptor evaluators or product CLI processes; finally removes its owned temporary tree.
  */
 export function test_source_plugin_module_resolution_preserves_manifest_and_bounded_package_identity(): void {
@@ -78,6 +81,26 @@ export function test_source_plugin_module_resolution_preserves_manifest_and_boun
     assert.throws(() => resolvePluginGoModule(sourceFile, "file"), {
       message: `ttsc: plugin "file" source must be a Go package directory or go.mod file: ${sourceFile}`,
     });
+    // A build asks before it looks for Go, and reads a relative source from
+    // the folder of its descriptor.
+    for (const [source, problem] of [
+      ["main.go", "must be a Go package directory or go.mod file"],
+      ["absent", "does not exist"],
+    ] as const)
+      assert.throws(
+        () =>
+          buildSourcePlugin({
+            baseDir: root,
+            env: {},
+            pluginName: "built",
+            source,
+            tsgoVersion: "7.1.0",
+            ttscVersion: "1.0.0",
+          }),
+        {
+          message: `ttsc: plugin "built" source ${problem}: ${path.join(root, source)}`,
+        },
+      );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

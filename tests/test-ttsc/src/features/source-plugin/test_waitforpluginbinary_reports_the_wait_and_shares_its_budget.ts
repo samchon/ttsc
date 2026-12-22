@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { SourceNativeRetirement } from "../../../../../packages/ttsc/src/internal/SourceNativeRetirement";
+import { PluginBuildLockProtocol } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockProtocol";
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
 import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
@@ -18,19 +19,21 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * good.
  *
  * 1. Wait 100 seconds for a live holder: a line at 30, 60 and 90 seconds, then the
- *    timeout. A quiet wait writes none.
- * 2. Begin a wait whose budget has run for 40 seconds, and change the holder at
- *    50: it still ends at 100. A wait with 20 milliseconds left sleeps no
- *    longer.
- * 3. Publish the binary and release the lock between the wait's look at the binary
+ *    timeout. A quiet wait writes none, and the holder keeps its lock.
+ * 2. Write output of the holder's build at 50 and 90 seconds: the wait ends 100
+ *    seconds after the last of it.
+ * 3. Begin a wait whose budget has run for 40 seconds, with earlier output, and
+ *    change the holder at 50: it still ends at 100. A wait with 20 milliseconds
+ *    left sleeps no longer.
+ * 4. Publish the binary and release the lock between the wait's look at the binary
  *    and its look at the lock: the wait returns the binary, also when a native
  *    reader still protected it at the first look.
- * 4. Wait without a lock: a published binary is returned, and without one the key
+ * 5. Wait without a lock: a published binary is returned, and without one the key
  *    is released at once (samchon/ttsc#421).
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped wait runs against real leases; the case records each status line with the instant it was written and the instant of the timeout.
  * @evidence contracts/testing.md#independent-expectations The documented half minute and the supplied budget give every instant by hand.
- * @evidence contracts/testing.md#distinguishing-cases A quiet twin, instants before the first line and between two, a budget that began before the call and a second generation separate the rules.
+ * @evidence contracts/testing.md#distinguishing-cases A quiet twin, instants before the first line and between two, a budget that began before the call, output from before and during the wait, and a second generation separate the rules.
  * @evidence contracts/testing.md#execution-ownership The clock, the sleep and the receiver of the lines are parameters, so no time passes. The case releases its leases and starts nothing.
  */
 export function test_waitforpluginbinary_reports_the_wait_and_shares_its_budget(): void {
@@ -102,6 +105,29 @@ export function test_waitforpluginbinary_reports_the_wait_and_shares_its_budget(
     written.length = 0;
     assert.throws(() => wait({ quiet: true }), /timed out/);
     assert.deepEqual(written, []);
+    const held = inspectPluginBuildLock(lockDir);
+    assert.ok(held.state === "active", "a timeout retires no live holder");
+    assert.equal(held.fence.generation, lease.generation);
+
+    // Go's output is written below the generation that runs it.
+    const output = path.join(
+      PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir),
+      PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CURRENT_DIR,
+      PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CAPTURE_DIR,
+      "stderr",
+    );
+    fs.mkdirSync(path.dirname(output));
+    fs.writeFileSync(output, "example.com/first\n");
+    clock = 0;
+    assert.throws(
+      () =>
+        wait({ quiet: true }, () => {
+          if (clock === 50_000 || clock === 90_000)
+            fs.appendFileSync(output, "example.com/next\n");
+        }),
+      /timed out after 1m 40s/,
+    );
+    assert.equal(clock, 190_000, "new output starts the budget anew");
 
     clock = 40_000;
     const idle: { lastProgressAt: number; generation?: string } = {
@@ -155,7 +181,7 @@ export function test_waitforpluginbinary_reports_the_wait_and_shares_its_budget(
       { outcome: "published" },
     );
 
-    // 4. No lock is left.
+    // 5. No lock is left.
     asked.length = 0;
     assert.deepEqual(wait({ quiet: true }), { outcome: "published" });
     fs.unlinkSync(binary);
