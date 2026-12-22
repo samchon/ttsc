@@ -9,8 +9,8 @@ import (
 // AdvanceContent moves the resident Program to the current disk text of paths,
 // under the compilation-snapshot document of a new invocation. An empty
 // document means the invocation has none. It returns the Program's own names
-// of the files it moved, in the order of paths, the edits' Program updates and
-// reconstructions, and how many files it read.
+// of the files it moved, each once and in the order of paths, the edits' Program
+// updates and reconstructions, and how many files it read.
 //
 // The caller certifies that nothing else the Program read has changed since
 // its last load or advance: no other file, directory entry, link, config,

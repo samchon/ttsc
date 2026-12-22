@@ -224,12 +224,9 @@ func (s *transformServeState) advance(generation *transformGeneration, request t
   if !ok {
     return nil
   }
-  run := &transformRun{program: prog, changed: map[string]struct{}{}, graph: generation.graph}
+  run := &transformRun{program: prog, changed: map[string]struct{}{}, moved: moved, graph: generation.graph}
   for _, name := range moved {
-    if _, seen := run.changed[apiOutputKey(opts.cwd, name)]; !seen {
-      run.changed[apiOutputKey(opts.cwd, name)] = struct{}{}
-      run.moved = append(run.moved, name)
-    }
+    run.changed[apiOutputKey(opts.cwd, name)] = struct{}{}
   }
   run.telemetry = transformServeTelemetry{
     ProgramLoads: loads, ProgramUpdates: updates, SourceReads: reads,
