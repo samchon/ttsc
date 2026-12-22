@@ -103,10 +103,25 @@ export namespace RuntimeLoaderCapabilities {
     return hookedCommonJsRequire;
   }
 
-  /** Answers kept from one process to the next. */
+  /**
+   * Answers kept from one process to the next, each under everything it depends
+   * on.
+   *
+   * @evidence contracts/common.md#principled-implementation Both operations take the full identity, so an answer cannot be read under other facts than it was written under.
+   * @evidence contracts/common.md#clear-and-simple-design One reader and one writer; where the answers lie is the supplier's.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A read value stays unknown, so a caller has to check what it got.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what an answer is kept under and each member says what it does.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The declaration performs no native operation.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The declaration runs nothing.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work `recall` owns the reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The supplier owns the stored answers.
+   */
   export interface IAnswers {
-    read(identity: unknown): unknown;
-    write(identity: unknown, value: boolean): void;
+    /** The kept answer, or undefined without one. */
+    read: (identity: unknown) => unknown;
+
+    /** Keep an answer. */
+    write: (identity: unknown, value: boolean) => void;
   }
 
   /**
