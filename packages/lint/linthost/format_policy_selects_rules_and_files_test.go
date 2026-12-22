@@ -84,6 +84,23 @@ func TestFormatPolicySelectsRulesAndFiles(t *testing.T) {
       },
     },
     {
+      name:    "ignores beside files",
+      configs: []map[string]any{{"files": []any{"src/**"}, "ignores": []any{"src/generated/**"}, "format": semi}},
+      files: []file{
+        {name: "src/generated/model.ts", outOfScope: true, format: source, fix: source},
+        {name: "src/main.ts", format: formatted, fix: formatted},
+      },
+    },
+    {
+      // Another entry that covers the file does not lend it the block.
+      name:    "scoped format block beside rules for every file",
+      configs: []map[string]any{{"rules": noVar}, {"files": []any{"tests/**"}, "format": semi}},
+      files: []file{
+        {name: "src/main.ts", format: source, fix: linted},
+        {name: "tests/unit.ts", format: formatted, fix: both},
+      },
+    },
+    {
       name: "global child of a base that ignores the file",
       configs: []map[string]any{
         {"files": []any{"src/**"}, "ignores": []any{"src/generated/**"}, "format": semi},
