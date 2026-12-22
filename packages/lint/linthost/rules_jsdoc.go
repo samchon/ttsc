@@ -539,11 +539,32 @@ func jsdocTypeHasWildcard(typ string) bool {
 // jsdocTypeIsVoid reports whether typ stands for no value: `void`, `undefined`,
 // a promise of one, or a union of them.
 func jsdocTypeIsVoid(typ string) bool {
-  for _, part := range strings.Split(strings.Join(strings.Fields(typ), ""), "|") {
-    if inner, ok := strings.CutPrefix(part, "Promise<"); ok {
-      part = strings.TrimSuffix(inner, ">")
+  typ = strings.Join(strings.Fields(typ), "")
+  start, depth := 0, 0
+  for i := 0; i <= len(typ); i++ {
+    if i < len(typ) {
+      switch typ[i] {
+      case '<', '(':
+        depth++
+      case '>', ')':
+        depth--
+      }
+      if typ[i] != '|' || depth != 0 {
+        continue
+      }
     }
-    if part != "void" && part != "undefined" {
+    part := typ[start:i]
+    start = i + 1
+    if part == "void" || part == "undefined" {
+      continue
+    }
+    inner, wrapped := strings.CutPrefix(part, "Promise<")
+    closing := ">"
+    if !wrapped {
+      inner, wrapped = strings.CutPrefix(part, "(")
+      closing = ")"
+    }
+    if !wrapped || !strings.HasSuffix(inner, closing) || !jsdocTypeIsVoid(strings.TrimSuffix(inner, closing)) {
       return false
     }
   }

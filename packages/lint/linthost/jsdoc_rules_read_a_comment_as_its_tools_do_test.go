@@ -72,7 +72,8 @@ func TestJSDocRulesReadACommentAsItsToolsDo(t *testing.T) {
     {"require-description", "@description", []string{"/**"}},
     {"require-description", "@internal\na", []string{"/**"}},
     {"require-description", "*", []string{"/**"}},
-    {"require-returns-description", "@returns {void}\n@returns {undefined}\n@returns {Promise<void>}\n@return { void | Promise<undefined> }", nil},
+    {"require-returns-description", "@returns {void}\n@returns {undefined}\n@returns {Promise<void>}\n@return { void | Promise<undefined> }\n@returns {Promise<void | undefined>}\n@returns {(void | Promise<(undefined | void)>)}", nil},
+    {"require-returns-description", "@returns {Promise<void | A>}\n@returns {(void | A)}\n@returns {Promise<void>[]}\n@returns {A<void>}", []string{"@returns", "@returns", "@returns", "@returns"}},
     {"require-returns-description", "@returns {void | A}\n@returns {Promise<A>}\n@returns\n@returns {A} -\n@returns {A} b", []string{"@returns", "@returns", "@returns", "@returns"}},
 
     // Inline tags of TSDoc.
