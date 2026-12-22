@@ -29,39 +29,20 @@ const { spawn, spawnSync } = E2eProcessTrace;
  * @evidence contracts/testing.md#behavioral-verification The actual ResidentCheckProcess sends EOF and joins real child processes; literal success, exit-two, forced and unjoined assertions distinguish its retirement outcomes. A separate process importing that selected owner exits after unknown joining fails while its external pipe holder survives naturally. Actual owner-thread startup exit and exception must leave repeated close and wait rejected without a child-close receipt.
  * @evidence contracts/testing.md#independent-expectations Authored children use Node exit statuses and inherited OS pipes, not check results; a living pipe owner cannot establish completed close merely because its parent exited.
  * @evidence contracts/testing.md#distinguishing-cases Zero EOF succeeds, exit two permits known-failure joining but rejects strict close, ignored EOF forces rejection, and short versus long inherited pipe holds distinguish actual join from its deadline. Unread input exceeds pipe capacity and requires pending rejection, a successful close although the busy child had to be killed, and actual PID absence, in contrast with the idle child that ignores EOF. One three-second parent block covers the original same-stack ordering and later grace, forced-join and inherited-pipe phases; EOF markers, actual parent absence and living children observed immediately before the block establish those phases independently. A busy setImmediate chain must not postpone ignored-EOF retirement indefinitely. The separate owner process exits before its five-second external descendant while repeated close and wait remain failures. Worker startup exit and exception contrast with the terminal receipts required by successful joins.
- * @evidence contracts/testing.md#execution-ownership The existing installation caller supplies the candidate SDK constructor/module URL; direct invocation without options imports maintained source and is not installed certification. Ordinary generic feature discovery does not repeat this case_ entry. Historical target matrix size is not actual executed coverage.
+ * @evidence contracts/testing.md#execution-ownership The existing installation caller supplies the candidate SDK constructor/module URL, without which the case does not run. Ordinary generic feature discovery does not repeat this case_ entry. Historical target matrix size is not actual executed coverage.
  * @evidence contracts/e2e.md#necessary-boundary Actual child exit, EOF and inherited stdout closure cannot be established by a simulated event emitter or direct state assertions.
  * @evidence contracts/e2e.md#shared-execution Eleven direct child roles, four pipe holders, one blocker, one observer process and its child/pipe holder, plus two owner-failure observers imply twenty-one nominal process starts plus one worker thread per selected resident client. The selected installation supplies constructor/module URL; scripts are shared without merging independent lifetime transitions or emulating compiler replies.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Distinct markers identify children, so roles overlap without sharing state. The blocked roles start only after every role that needs a responsive parent has settled. Fixture preparation and disposal errors join the failure aggregate; known-failure wait outcomes are not strict-close success. Only observed ESRCH for every recorded PID permits confined root deletion; unknown absence leaves inputs. Numeric PID files are not incarnation certificates, so reuse is an acknowledged cleanup limitation.
  * @evidence contracts/e2e.md#preserved-coverage This adds OS closure distinctions without replacing actual Go EOF, launcher IPC, diagnostic status or active watch shutdown assertions.
  */
 export const case_resident_check_process_joins_actual_child_lifetimes =
-  async (options?: {
+  async ({
+    ResidentCheckProcess: Owner,
+    moduleURL,
+  }: {
     ResidentCheckProcess: ProcessConstructor;
     moduleURL: string;
   }): Promise<void> => {
-    const Owner =
-      options === undefined
-        ? ((
-            await import(
-              new URL(
-                "../../../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcess.ts",
-                import.meta.url,
-              ).href
-            )
-          ).ResidentCheckProcess as ProcessConstructor)
-        : options.ResidentCheckProcess;
-    const moduleURL =
-      options?.moduleURL ??
-      new URL(
-        "../../../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcess.ts",
-        import.meta.url,
-      ).href;
-    assert.equal(
-      typeof Owner,
-      "function",
-      "The selected process lifetime owner must be a constructor",
-    );
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-resident-close-"));
     const failures: unknown[] = [];
     const pids = new Set<number>();
