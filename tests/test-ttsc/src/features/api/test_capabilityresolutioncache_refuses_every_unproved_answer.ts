@@ -20,8 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * A stale answer looks like a correct one: the old binary still exists after
  * its source, build environment or project changed (samchon/ttsc#1492). Every
  * refusal starts from a freshly recorded answer that hits, so it proves its own
- * change. The key names the Node runtime by its bytes, so a small file stands for
- * that runtime here. A variable that names one `ttsx` run must not hide the
+ * change. The key names the Node runtime by its bytes, so a small file stands
+ * for that runtime here. A variable that names one `ttsx` run must not hide the
  * answer, or every run resolves again (#2296).
  *
  * 1. Record an answer over host inputs; require its declarations back, also under

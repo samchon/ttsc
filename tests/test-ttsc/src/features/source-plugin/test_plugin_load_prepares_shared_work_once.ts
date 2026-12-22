@@ -26,9 +26,9 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * 1. Build three check plugins into the default cache, then load one and all of
  *    them unchanged, each time as a process that holds no binary yet.
  * 2. Compare V8's call counts of the shared preparations.
- * 3. Prepare a cache root directly: a Go command, `forget` and a build that
- *    waits for another builder end the sharing, a refused root is not shared,
- *    and a root the caller named is left alone.
+ * 3. Prepare a cache root directly: a Go command, `forget` and a build that waits
+ *    for another builder end the sharing, a refused root is not shared, and a
+ *    root the caller named is left alone.
  * 4. Move the toolchain while Go selects one plugin: the recorded selection of
  *    another, checked before that, is asked again.
  *

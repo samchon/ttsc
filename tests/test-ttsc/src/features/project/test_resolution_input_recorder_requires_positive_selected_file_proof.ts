@@ -48,8 +48,8 @@ const { createResolutionInputRecorder } = createRequire(import.meta.url)(
  *    files are absent or removed.
  * 2. Compare a present selected file, a failed lookup and a non-file URL.
  * 3. Assert only the absent selected files lose reusable proof in both caches.
- * 4. On POSIX, check candidates that are devices and physical proofs for byte paths that
- *    cannot be represented as UTF-8.
+ * 4. On POSIX, check candidates that are devices and physical proofs for byte
+ *    paths that cannot be represented as UTF-8.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises the production recorder's begin/end/finish seam with a custom resolver's possible selected values, then passes its exact observations to the real descriptor and capability cache writers/readers: vanished selections never replay while stable selections do.
  * @evidence contracts/testing.md#independent-expectations Literal selected paths outside the ordinary package candidates and native file existence define the oracle; SHA-256 over authored bytes and native realpath define the healthy proof independently of the recorder.

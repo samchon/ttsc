@@ -12,9 +12,9 @@ import { answerCommands } from "./answerCommands";
  * Answer the Go queries of a source plugin load without starting a process.
  *
  * The product hands every Go command to the launch owner of its synchronous
- * task (`answerCommands`). A case installs this owner to prove what
- * the product decides from an answer: what it keeps, what it asks again and
- * what it refuses. The tool file and its SDK exist on disk, because the product
+ * task (`answerCommands`). A case installs this owner to prove what the product
+ * decides from an answer: what it keeps, what it asks again and what it
+ * refuses. The tool file and its SDK exist on disk, because the product
  * identifies both by their bytes and metadata, but nothing executes them.
  *
  * This is the one place that holds how Go words its answers, so a change of its
@@ -198,7 +198,9 @@ export class AuthoredGoTool {
 
 export namespace AuthoredGoTool {
   /** Where the user settings file lies, as Go locates it, and its values. */
-  export function settings(query: Pick<answerCommands.ICommand, "cwd" | "env">): {
+  export function settings(
+    query: Pick<answerCommands.ICommand, "cwd" | "env">,
+  ): {
     file: string;
     values: Record<string, string>;
   } {
@@ -245,7 +247,10 @@ export namespace AuthoredGoTool {
       Replace?: { Old: { Path: string }; New: { Path: string } }[];
     } = {};
     for (const line of bytes.toString("utf8").split(/\r?\n/)) {
-      const words = line.replace(/\/\/.*$/, "").trim().split(/\s+/);
+      const words = line
+        .replace(/\/\/.*$/, "")
+        .trim()
+        .split(/\s+/);
       const module = (path: string, version?: string) => ({
         Path: path,
         ...(version === undefined ? {} : { Version: version }),

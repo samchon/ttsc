@@ -20,7 +20,8 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *
  * 1. Refuse each malformed declaration, and a linked package in the check stage.
  * 2. Declare inputs that agree with the loader's reading, contradict it, lack a
- *    fingerprint or did not hold still, and that two of three plugins agree on.
+ *    fingerprint or did not hold still, and that two of three plugins agree
+ *    on.
  * 3. Give a plugin a config file, and let discovery read the project manifest.
  * 4. Edit the config during the load, and make one manifest candidate a link to
  *    nowhere.
