@@ -298,6 +298,8 @@ A check-stage sidecar with `capabilities.residentCheck: true` must implement `ch
 
 `programFiles` is optional. When present, it lists every file of the resident Program after the request, as absolute paths, the same population `tsc --listFilesOnly` prints. A default library read from the compiler's embedded bundle may keep its `bundled:///libs/<name>` name; the launcher maps it to the selected compiler's own file of that name. The watch then takes the project's membership from the list instead of starting the compiler again after the cycle. A host that omits it, or reports an empty or malformed list, leaves membership to that listing.
 
+Once the launcher holds a list, each request for the same project carries `"programFilesHeld": true`. A host may then answer `"programFilesUnchanged": true` in place of `programFiles` when its Program has the files of the last list it sent for that project, in the same order. The field is optional: a host that does not know it sends the list again.
+
 A host that declares `residentCheckCandidates` also tells whether a path outside its Program can move that population. When an entry appears, leaves or is renamed, the watch sends its absolute path in place of a check:
 
 ```json
