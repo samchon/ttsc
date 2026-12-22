@@ -33,6 +33,14 @@ const LINEAGE = new WeakMap<
   ResidentTransformLineage.IHeld
 >();
 
+/** The operations a compiler hands its context to. */
+const LANES = {
+  compile: compileProjectInMemory,
+  load: loadProjectPlugins,
+  transform: transformProjectInMemory,
+  transformAsync: transformProjectInWorker,
+};
+
 /**
  * Programmatic compiler host for the `ttsc` TypeScript-Go pipeline.
  *
@@ -73,6 +81,7 @@ const LINEAGE = new WeakMap<
  */
 export class TtscCompiler {
   private readonly context: ITtscCompilerContext;
+  private readonly lanes: typeof LANES;
 
   /**
    * Create a new compiler instance bound to the given project context.
@@ -84,9 +93,16 @@ export class TtscCompiler {
    * Plugin JSON conversion, including custom `toJSON`, is captured once here.
    * Later operations preserve the original host selectors and use that captured
    * payload. Non-JSON-serializable plugin input fails during construction.
+   *
+   * @param context The project and how to compile it.
+   * @param lanes Stand-ins for the operations below this class, for ttsc itself.
    */
-  public constructor(context: ITtscCompilerContext = {}) {
+  public constructor(
+    context: ITtscCompilerContext = {},
+    lanes: Partial<typeof LANES> = {},
+  ) {
     this.context = CompilerContextSnapshot.clone(context);
+    this.lanes = { ...LANES, ...lanes };
   }
 
   /**
@@ -116,7 +132,7 @@ export class TtscCompiler {
     const context = this.compilerContext();
     // The descriptors and the builds see the compiler a compile would give them.
     const env = inheritedSidecarEnv(this.context.env, this.context.binary);
-    const loaded = loadProjectPlugins({
+    const loaded = this.lanes.load({
       binary: resolveBinary({ env }) ?? "",
       cacheDir: this.resolvePluginCacheDir(),
       cwd: execution.cwd,
@@ -201,7 +217,7 @@ export class TtscCompiler {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The synchronous pipeline owns child captures and temporary output cleanup; returned output bytes and diagnostics transfer to the caller, and this method retains no historical results.
    */
   public compile(): ITtscCompilerResult {
-    return runProject(() => compileProjectInMemory(this.compilerContext()));
+    return runProject(() => this.lanes.compile(this.compilerContext()));
   }
 
   /**
@@ -232,7 +248,7 @@ export class TtscCompiler {
    */
   public transform(): ITtscCompilerTransformation {
     return runTransformation(() =>
-      transformProjectInMemory(this.compilerContext()),
+      this.lanes.transform(this.compilerContext()),
     );
   }
 
@@ -283,7 +299,7 @@ export class TtscCompiler {
     try {
       const held =
         reuse === undefined ? undefined : LINEAGE.get(reuse.previous);
-      const { generation, ...output } = await transformProjectInWorker(
+      const { generation, ...output } = await this.lanes.transformAsync(
         this.compilerContext(),
         reuse === undefined
           ? undefined
