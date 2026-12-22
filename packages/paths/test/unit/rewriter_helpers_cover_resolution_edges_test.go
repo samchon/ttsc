@@ -32,7 +32,7 @@ func TestRewriterHelpersCoverResolutionEdges(t *testing.T) {
   pathsVisitModuleSpecifiers(nil, nil, func(*shimast.Node) {
     t.Fatal("nil node should not be visited")
   })
-  if pathsIsModuleSpecifierCall(nil, nil) {
+  if _, ok := pathsModuleSpecifierCall(nil); ok {
     t.Fatal("nil call should not be a module specifier call")
   }
 

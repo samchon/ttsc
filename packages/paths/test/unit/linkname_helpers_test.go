@@ -47,8 +47,8 @@ func pathsApply(r *pathsRewriter, file *shimast.SourceFile)
 //go:linkname pathsVisitModuleSpecifiers github.com/samchon/ttsc/packages/paths/driver.visitModuleSpecifiers
 func pathsVisitModuleSpecifiers(file *shimast.SourceFile, checker *shimchecker.Checker, visit func(*shimast.Node))
 
-//go:linkname pathsIsModuleSpecifierCall github.com/samchon/ttsc/packages/paths/driver.isModuleSpecifierCall
-func pathsIsModuleSpecifierCall(checker *shimchecker.Checker, call *shimast.CallExpression) bool
+//go:linkname pathsModuleSpecifierCall github.com/samchon/ttsc/packages/paths/driver.moduleSpecifierCall
+func pathsModuleSpecifierCall(call *shimast.CallExpression) (loader *shimast.Node, ok bool)
 
 //go:linkname pathsRewriteFromDir github.com/samchon/ttsc/packages/paths/driver.(*rewriter).rewriteFromDir
 func pathsRewriteFromDir(r *pathsRewriter, fromDir string, specifier string, importer *shimast.SourceFile) (string, bool)

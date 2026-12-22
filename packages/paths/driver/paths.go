@@ -2,6 +2,7 @@ package paths
 
 import (
   "path"
+  "slices"
   "sort"
   "strings"
 
@@ -102,8 +103,8 @@ type plugin struct{}
 //  All file walks share the source index, ordered paths, specifier/output-path
 //  caches and Checker of the same Program. Their validity is restricted to
 //  that invocation's source membership, options and semantic snapshot. A later
-//  Program constructs a new rewriter; the plugin does not reuse results across
-//  changed snapshots.
+//  Program constructs a new rewriter. ResumeSourceTransform reuses a tree only
+//  after that rewriter gave each of its specifiers the same text.
 //
 // Bound retention and release resources:
 //
@@ -163,18 +164,71 @@ func (plugin) CheckProgram(*driver.Program, driver.PluginContext) error {
 // SourceTransform projects path aliases onto new trees. The parsed Program
 // stays unchanged, so a later generation can reuse it (samchon/ttsc#2161).
 // An unchanged file is returned as itself. The checker is only read.
-func (plugin) SourceTransform(ctx driver.PluginContext) (func(*shimast.SourceFile) *shimast.SourceFile, error) {
+func (hook plugin) SourceTransform(ctx driver.PluginContext) (func(*shimast.SourceFile) *shimast.SourceFile, error) {
+  project, _, err := hook.ResumeSourceTransform(ctx, nil)
+  return project, err
+}
+
+// ResumeSourceTransform is SourceTransform for a later generation of one
+// Program. An edit elsewhere can move an alias of an unchanged file, so every
+// alias is resolved again. A file whose aliases lead where they did keeps its
+// tree, and its consumer has nothing to print (samchon/ttsc#2805).
+func (plugin) ResumeSourceTransform(ctx driver.PluginContext, previous any) (func(*shimast.SourceFile) *shimast.SourceFile, any, error) {
   prog := ctx.Program()
   if prog == nil {
-    return nil, nil
+    return nil, nil, nil
   }
   rewriter := newRewriter(prog)
   if len(rewriter.patterns) == 0 || rewriter.outDir == "" || rewriter.rootDir == "" {
-    return nil, nil
+    return nil, nil, nil
   }
+  before, _ := previous.(map[*shimast.SourceFile]projection)
+  // Only the files of this generation stay in the state.
+  after := map[*shimast.SourceFile]projection{}
   return func(file *shimast.SourceFile) *shimast.SourceFile {
-    return rewriter.project(file)
-  }, nil
+    held, known := before[file]
+    if !known {
+      held = projection{specifiers: moduleSpecifiers(file), tree: file}
+    }
+    after[file] = rewriter.project(file, held)
+    return after[file].tree
+  }, after, nil
+}
+
+// projection is what one source file became.
+type projection struct {
+  // specifiers are the file's module references that an alias can spell. They
+  // are a fact of its syntax, so one walk serves every generation.
+  specifiers []moduleSpecifier
+
+  // rewrites holds the new text of each specifier, or "" for one that stays. It
+  // is nil while none was rewritten.
+  rewrites []string
+
+  // tree is the file with these rewrites, or the file itself without any.
+  tree *shimast.SourceFile
+}
+
+// moduleSpecifier is a literal that names a module where its syntax stands.
+type moduleSpecifier struct {
+  // literal is the string or the template without substitutions.
+  literal *shimast.Node
+
+  // loader is the called name of a require call, whose meaning only the checker
+  // of a generation knows. It is nil for every other reference.
+  loader *shimast.Node
+}
+
+// moduleSpecifiers lists the module references of file outside its own
+// directory tree, which is where an alias can lead.
+func moduleSpecifiers(file *shimast.SourceFile) []moduleSpecifier {
+  var out []moduleSpecifier
+  walkModuleSpecifiers(file, func(literal, loader *shimast.Node) {
+    if isStringLiteralLike(literal) && literal.Text() != "" && !shimtspath.PathIsRelative(literal.Text()) {
+      out = append(out, moduleSpecifier{literal: literal, loader: loader})
+    }
+  })
+  return out
 }
 
 // rewriter holds the resolved tsconfig paths configuration used to rewrite
@@ -332,31 +386,44 @@ func resolvedModuleFile(program *shimcompiler.Program, importer *shimast.SourceF
   return string(resolved.ResolvedFileName)
 }
 
-// project returns file, or a new tree whose module specifiers were rewritten.
-// The parsed nodes are not modified.
-func (r *rewriter) project(file *shimast.SourceFile) *shimast.SourceFile {
-  if r == nil || file == nil || len(r.patterns) == 0 || r.outDir == "" || r.rootDir == "" {
-    return file
-  }
-  fromOut := r.outputPathForSource(string(file.FileName()))
-  if fromOut == "" {
-    return file
-  }
-  fromDir := shimtspath.GetDirectoryPath(fromOut)
-  replacements := map[*shimast.Node]string{}
-  visitModuleSpecifiers(file, r.checker, func(lit *shimast.Node) {
-    if !isStringLiteralLike(lit) {
-      return
+// project returns held for this generation: held itself while every specifier
+// gets the text it got, and else file or a new tree with the new texts. The
+// parsed nodes are not modified.
+func (r *rewriter) project(file *shimast.SourceFile, held projection) projection {
+  var rewrites []string
+  if fromOut := r.outputPathForSource(string(file.FileName())); fromOut != "" {
+    fromDir := shimtspath.GetDirectoryPath(fromOut)
+    for index, specifier := range held.specifiers {
+      text := specifier.literal.Text()
+      rewritten, ok := r.rewriteFromDir(fromDir, text, file)
+      if !ok || rewritten == text || specifier.loader != nil && !isModuleLoader(r.checker, specifier.loader) {
+        continue
+      }
+      if rewrites == nil {
+        rewrites = make([]string, len(held.specifiers))
+      }
+      rewrites[index] = rewritten
     }
-    spec := lit.Text()
-    rewritten, ok := r.rewriteFromDir(fromDir, spec, file)
-    if ok && rewritten != spec {
-      replacements[lit] = rewritten
-    }
-  })
-  if len(replacements) == 0 {
-    return file
   }
+  if slices.Equal(rewrites, held.rewrites) {
+    return held
+  }
+  held.rewrites, held.tree = rewrites, file
+  if rewrites != nil {
+    replacements := map[*shimast.Node]string{}
+    for index, rewritten := range rewrites {
+      if rewritten != "" {
+        replacements[held.specifiers[index].literal] = rewritten
+      }
+    }
+    held.tree = replaceLiterals(file, replacements)
+  }
+  return held
+}
+
+// replaceLiterals returns a copy of file with new texts for some literals. It
+// shares every node that holds none of them.
+func replaceLiterals(file *shimast.SourceFile, replacements map[*shimast.Node]string) *shimast.SourceFile {
   factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
   var visitor *shimast.NodeVisitor
   visitor = shimast.NewNodeVisitor(func(node *shimast.Node) *shimast.Node {
@@ -412,15 +479,26 @@ func isStringLiteralLike(node *shimast.Node) bool {
   return node != nil && (node.Kind == shimast.KindStringLiteral || node.Kind == shimast.KindNoSubstitutionTemplateLiteral)
 }
 
-// visitModuleSpecifiers recursively walks file, calling visit for every
-// literal module reference it finds. Syntax identifies candidates, then
-// SourceFile and Checker facts exclude declarations and calls whose literal is
-// not actually a module reference in the containing file.
+// visitModuleSpecifiers calls visit for every literal module reference of file.
+// The checker excludes the calls of a require that is not the module loader.
+func visitModuleSpecifiers(file *shimast.SourceFile, checker *shimchecker.Checker, visit func(*shimast.Node)) {
+  walkModuleSpecifiers(file, func(literal, loader *shimast.Node) {
+    if loader == nil || isModuleLoader(checker, loader) {
+      visit(literal)
+    }
+  })
+}
+
+// walkModuleSpecifiers recursively walks file, calling report for every module
+// reference its syntax shows. Declarations whose literal is not a reference in
+// the containing file are left out. The argument of a require call comes with
+// the called name, because syntax does not tell what that name is.
 //
 // The recursion runs through one closure created per walk, not one per node:
 // handing ForEachChild a fresh closure at every node would allocate once per
 // AST node across the whole program on every apply pass.
-func visitModuleSpecifiers(file *shimast.SourceFile, checker *shimchecker.Checker, visit func(*shimast.Node)) {
+func walkModuleSpecifiers(file *shimast.SourceFile, report func(literal, loader *shimast.Node)) {
+  visit := func(literal *shimast.Node) { report(literal, nil) }
   if file == nil {
     return
   }
@@ -453,8 +531,8 @@ func visitModuleSpecifiers(file *shimast.SourceFile, checker *shimchecker.Checke
       }
     case shimast.KindCallExpression:
       call := node.AsCallExpression()
-      if isModuleSpecifierCall(checker, call) && call.Arguments != nil && len(call.Arguments.Nodes) > 0 {
-        visit(call.Arguments.Nodes[0])
+      if loader, ok := moduleSpecifierCall(call); ok && call.Arguments != nil && len(call.Arguments.Nodes) > 0 {
+        report(call.Arguments.Nodes[0], loader)
       }
     }
     node.ForEachChild(walk)
@@ -463,19 +541,19 @@ func visitModuleSpecifiers(file *shimast.SourceFile, checker *shimchecker.Checke
   walk(file.AsNode())
 }
 
-// isModuleSpecifierCall reports whether call is a dynamic import() or a
-// CommonJS require() expression that resolves to the module loader.
-func isModuleSpecifierCall(checker *shimchecker.Checker, call *shimast.CallExpression) bool {
+// moduleSpecifierCall reports whether call is a dynamic import() or calls a name
+// require, which it returns for isModuleLoader to judge.
+func moduleSpecifierCall(call *shimast.CallExpression) (loader *shimast.Node, ok bool) {
   if call == nil || call.Expression == nil {
-    return false
+    return nil, false
   }
   switch call.Expression.Kind {
   case shimast.KindImportKeyword:
-    return true
+    return nil, true
   case shimast.KindIdentifier:
-    return call.Expression.Text() == "require" && isModuleLoader(checker, call.Expression)
+    return call.Expression, call.Expression.Text() == "require"
   default:
-    return false
+    return nil, false
   }
 }
 
