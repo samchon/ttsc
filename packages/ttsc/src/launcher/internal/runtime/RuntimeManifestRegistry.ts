@@ -369,12 +369,8 @@ export namespace RuntimeManifestRegistry {
       ) {
         return false;
       }
-      const options = manifest.moduleOptions as Record<string, unknown>;
-      for (const key of ["module", "target"]) {
-        if (options[key] !== undefined && typeof options[key] !== "string") {
-          return false;
-        }
-      }
+      const { module } = manifest.moduleOptions as Record<string, unknown>;
+      if (module !== undefined && typeof module !== "string") return false;
     }
     return manifest.plugins === undefined || manifest.plugins === false;
   }

@@ -48,7 +48,7 @@ export function test_dependency_marker_is_reused_only_when_every_field_holds(): 
 
   const complete = {
     generation: published,
-    moduleOptions: { module: "commonjs", target: "es2022" },
+    moduleOptions: { module: "commonjs" },
     emittedSources: { [output]: [source] },
     emittedSourceProofFailures: { [output]: "why" },
     outputs: ["lib/index.js"],
@@ -73,10 +73,9 @@ export function test_dependency_marker_is_reused_only_when_every_field_holds(): 
 
   // 1. The complete marker, and each field broken alone.
   assert.deepEqual(read(complete), hit);
-  const { target: _, ...module } = complete.moduleOptions;
-  assert.deepEqual(read({ ...complete, moduleOptions: module }), {
+  assert.deepEqual(read({ ...complete, moduleOptions: {} }), {
     ...hit,
-    moduleOptions: module,
+    moduleOptions: {},
   });
   for (const change of [
     { generation: undefined },
@@ -91,7 +90,6 @@ export function test_dependency_marker_is_reused_only_when_every_field_holds(): 
     { moduleOptions: [] },
     { moduleOptions: "commonjs" },
     { moduleOptions: { module: 1 } },
-    { moduleOptions: { target: 1 } },
     { outputs: undefined },
     { outputs: "lib/index.js" },
     { outputs: ["lib/index.js", 1] },

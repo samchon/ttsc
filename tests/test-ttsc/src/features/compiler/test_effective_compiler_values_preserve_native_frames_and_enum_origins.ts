@@ -444,6 +444,12 @@ export function test_effective_compiler_values_preserve_native_frames_and_enum_o
       args: [],
       expected: "external",
     },
+    {
+      name: "forwarded empty map root",
+      options: { mapRoot: "maps" },
+      args: ["--mapRoot", ""],
+      expected: "inline",
+    },
   ];
   for (const [index, policy] of mapPolicies.entries()) {
     const mapConfig = path.join(root, `map-policy-${index}.json`);
@@ -493,6 +499,13 @@ export function test_effective_compiler_values_preserve_native_frames_and_enum_o
         );
       });
   }
+  observe("a short option decides the module as its full name does", () => {
+    for (const flag of ["-m", "--module"])
+      assert.deepEqual(
+        runtimeEmitProfile(project, [flag, "ESNext"]).moduleOptions,
+        { module: "esnext" },
+      );
+  });
   // A response file may hold `inlineSourceMap`, which would follow a forced one.
   observe("runtime map policy of a response file", () => {
     assert.equal(

@@ -35,6 +35,11 @@ export function test_version_text_names_the_wrapper_and_its_compiler(): void {
     compiler.run(() => getCompilerVersionText({ cwd: root })),
     `ttsc ${version} (Version 7.1.0)`,
   );
+  // A relative library path of the compiler starts at the named directory.
+  assert.deepEqual(
+    compiler.taken().map((command) => command.cwd),
+    [root],
+  );
 
   const other = path.join(root, "other");
   fs.writeFileSync(other, "another compiler\n");

@@ -26,7 +26,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    absolute source, in either encoding and for whichever source it serves.
  * 4. Assert a two-source map uses the sibling fallback directory, then move the
  *    unchanged map to its referenced subdirectory and check both URLs.
- * 5. Replace that map under the same text with ones whose sources are URLs.
+ * 5. Replace that map under the same text with ones whose sources are URLs, then
+ *    with an index map, and at last the text under the same map.
  * 6. Assert a template that ends like a trailer is returned unchanged.
  * 7. Put comments behind the trailer: it is rewritten all the same.
  * 8. Rewrite 129 files and count which of them are rewritten again.
@@ -205,6 +206,33 @@ export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_
         expected,
       );
     }
+
+    // A bundler's index holds a map per part, whose source is not the file that
+    // serves them all.
+    const section = (source: string) => ({
+      offset: { line: 0, column: 0 },
+      map: { version: 3, sources: [source], names: [], mappings: "AAAA" },
+    });
+    fs.writeFileSync(
+      referencedMap,
+      JSON.stringify({ version: 3, sections: [section("../src/a.ts")] }),
+    );
+    const { sections } = decodeInlineMap(
+      inlineServedSourceMap(multiServed, multiEmitted, sourceFile),
+    ) as { sections: { map: { sources: string[] } }[] };
+    assert.deepEqual(
+      sections.map(({ map }) => map.sources),
+      [[pathToFileURL(path.join(dir, "src", "a.ts")).href]],
+    );
+    // An emit whose code changed below the same map is served as it is now.
+    assert.equal(
+      inlineServedSourceMap(
+        multiServed.replace("x = 1", "x = 2"),
+        multiEmitted,
+        sourceFile,
+      ).startsWith("exports.x = 2;\n//# sourceMappingURL=data:"),
+      true,
+    );
 
     // 6. A template that ends like a comment is the program's own text.
     const literal =

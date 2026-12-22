@@ -75,8 +75,6 @@ export function readDependencyCache(
     Array.isArray(meta.moduleOptions) ||
     (meta.moduleOptions.module !== undefined &&
       typeof meta.moduleOptions.module !== "string") ||
-    (meta.moduleOptions.target !== undefined &&
-      typeof meta.moduleOptions.target !== "string") ||
     !Array.isArray(meta.outputs) ||
     !meta.outputs.every((output) => typeof output === "string") ||
     !RuntimeEmitProvenance.isRecord(meta.emittedSources)

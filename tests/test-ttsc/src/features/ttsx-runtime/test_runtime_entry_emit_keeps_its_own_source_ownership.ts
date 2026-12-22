@@ -71,7 +71,6 @@ export function test_runtime_entry_emit_keeps_its_own_source_ownership(): void {
         { moduleOptions: null },
         { moduleOptions: [] },
         { moduleOptions: { module: 1 } },
-        { moduleOptions: { target: 1 } },
         { plugins: true },
         { bundledOutputs: false },
         { emittedSources: undefined },
