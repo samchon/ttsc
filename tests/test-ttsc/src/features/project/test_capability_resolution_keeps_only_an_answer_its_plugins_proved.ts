@@ -16,7 +16,8 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * manifest of the asked plugins alone leaves it without one. An answer kept
  * without a proof is served after the unproved part has changed.
  *
- * 1. Ask two configured plugins for the capability of either.
+ * 1. Ask two configured plugins for the capability of either, of both and of
+ *    none.
  * 2. Edit the file only a native plugin reads, then a source of the plugin.
  * 3. Withdraw one proof at a time; each load stands but leaves no record.
  *
@@ -64,8 +65,8 @@ export function test_capability_resolution_keeps_only_an_answer_its_plugins_prov
   const node = file("tools/node");
 
   const capabilities: Record<string, object> = {
-    "one.cjs": { lsp: true, projectContextArgs: true },
-    "two.cjs": { graph: true, lsp: "yes" },
+    "one.cjs": { both: true, lsp: true, projectContextArgs: true },
+    "two.cjs": { both: true, graph: true, lsp: "yes" },
   };
   let declared: object = {};
   const evaluator = new AuthoredDescriptorEvaluator((request) => {
@@ -171,6 +172,11 @@ export function test_capability_resolution_keeps_only_an_answer_its_plugins_prov
       "projectContext" in plugin,
     ]),
     [[one!.manifest, false]],
+  );
+  assert.deepEqual(
+    resolve("both").result.plugins,
+    [one, second.result.plugins[0]],
+    "in configured order, each with the context it asked for",
   );
   assert.deepEqual(resolve("absent").result.plugins, []);
 
