@@ -30,10 +30,12 @@ import { realpathHostInputPaths } from "../../../../../packages/ttsc/src/plugin/
  *    with a counting `isFile` callback; assert each ancestor `package.json` is
  *    probed once (not twice), and a nearer manifest created before a second
  *    call is discovered.
+ * 4. Collect the inputs of a nested project whose dependencies are installed
+ *    beside its manifest, above it or nowhere, one of them named like a builtin.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises realpathHostInputPaths, hashHostInputPaths and PluginPackageResolution.findNearestPackageJson over real files and symlinks with counting observation callbacks, checking exact call counts and updated results after mutations.
  * @evidence contracts/testing.md#independent-expectations Exact distinct path counts, literal file contents and real filesystem symlink targets define expected counts and observations independently of implementation internals.
- * @evidence contracts/testing.md#distinguishing-cases Duplicate inputs and shared same-phase maps contrast with fresh phases after symlink retargeting, file content edits and nearer manifest creation.
+ * @evidence contracts/testing.md#distinguishing-cases Duplicate inputs and shared same-phase maps contrast with fresh phases after symlink retargeting, file content edits and nearer manifest creation; a dependency found at the first search root against one found farther, one found nowhere and one no search by its bare name would place.
  * @evidence contracts/testing.md#execution-ownership Discovered unit calls the maintained source helpers directly over an owned temporary directory removed in finally; no compiler, Go process or host runs.
  */
 export function test_host_input_observations_deduplicate_within_phase(): void {
@@ -265,6 +267,77 @@ export function test_host_input_observations_deduplicate_within_phase(): void {
         );
       },
     );
+
+    verify("every manifest that could redirect discovery is an input", () => {
+      const workspace = path.join(root, "workspace");
+      const app = path.join(workspace, "packages", "app");
+      const manifest = (directory: string, name?: string): string =>
+        path.join(
+          directory,
+          ...(name === undefined ? [] : ["node_modules", name]),
+          "package.json",
+        );
+      const write = (file: string, value: object): void => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify(value));
+      };
+      const config = path.join(app, "tsconfig.json");
+      write(config, {});
+      write(manifest(workspace), {
+        dependencies: { near: "1.0.0", events: "1.0.0" },
+        devDependencies: { far: "1.0.0", gone: "1.0.0", near: "2.0.0" },
+      });
+      write(manifest(workspace, "near"), { name: "near" });
+      write(manifest(root, "far"), { name: "far" });
+      const project = readProjectConfig({ tsconfig: config });
+      const discovered: Parameters<typeof collectProjectHostInputs>[3] = {
+        dependencyManifests: new Map(),
+      };
+      const inputs = collectProjectHostInputs(
+        project,
+        true,
+        undefined,
+        discovered,
+      );
+      assert.deepEqual(inputs, [...new Set(inputs)].sort());
+      assert.deepEqual(
+        inputs.filter(
+          (file) =>
+            file.startsWith(root + path.sep) &&
+            path.basename(file) === "package.json",
+        ),
+        [
+          manifest(app),
+          manifest(path.dirname(app)),
+          manifest(workspace),
+          manifest(workspace, "near"),
+          manifest(workspace, "far"),
+          manifest(root, "far"),
+          // Named like a builtin of Node, and searched for all the same.
+          manifest(workspace, "events"),
+          manifest(root, "events"),
+          manifest(workspace, "gone"),
+          manifest(root, "gone"),
+        ].sort(),
+      );
+      assert.ok(inputs.includes(config));
+      assert.deepEqual(discovered, {
+        dependencyManifests: new Map<string, string | undefined>([
+          ["near", manifest(workspace, "near")],
+          ["events", undefined],
+          ["far", manifest(root, "far")],
+          ["gone", undefined],
+        ]),
+        projectManifest: JSON.parse(
+          fs.readFileSync(manifest(workspace), "utf8"),
+        ),
+        projectManifestInput: manifest(workspace),
+        projectPackageJson: manifest(workspace),
+      });
+      const configured = collectProjectHostInputs(project, false);
+      assert.ok(configured.includes(config));
+      assert.ok(!configured.includes(manifest(workspace)));
+    });
 
     if (failures.length !== 0)
       throw new AggregateError(

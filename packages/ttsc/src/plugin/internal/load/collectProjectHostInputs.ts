@@ -1,4 +1,4 @@
-import { createRequire, isBuiltin } from "node:module";
+import { createRequire } from "node:module";
 import path from "node:path";
 
 import type { ParsedTexts } from "../../../internal/ParsedTexts";
@@ -68,16 +68,20 @@ export function collectProjectHostInputs(
     if (projectManifest !== undefined) {
       const requireFromManifest = createRequire(manifest);
       let bareSearchPaths: readonly string[] | null | undefined;
+      // Discovery asks for the manifest, so a package named like a builtin
+      // (`events`, `buffer`) is searched for as any other: asking for the bare
+      // name would report no path at all, and its later installation would move
+      // no recorded input.
       const searchPathsFor = (packageName: string): readonly string[] => {
+        const request = `${packageName}/package.json`;
         if (
           packageName.startsWith(".") ||
           packageName.startsWith("#") ||
-          path.isAbsolute(packageName) ||
-          isBuiltin(packageName)
+          path.isAbsolute(packageName)
         ) {
-          return requireFromManifest.resolve.paths(packageName) ?? [];
+          return requireFromManifest.resolve.paths(request) ?? [];
         }
-        bareSearchPaths ??= requireFromManifest.resolve.paths(packageName);
+        bareSearchPaths ??= requireFromManifest.resolve.paths(request);
         return bareSearchPaths ?? [];
       };
       for (const dependency of PluginPackageResolution.directDependencyNames(
