@@ -1,34 +1,40 @@
 import { TestProject, TestUnpluginRuntime } from "@ttsc/testing";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import { pathIsWithin } from "../../../../../../packages/unplugin/lib/core/transform/filesystem/pathIsWithin.mjs";
+import type { TtscSharedCompilePublication } from "../../../../../../packages/unplugin/lib/core/transform/session/TtscSharedCompilePublication.mjs";
+import { claimSharedCompile } from "../../../../../../packages/unplugin/lib/core/transform/session/claimSharedCompile.mjs";
 import { E2eProcessTrace } from "../../../../../utils/src/E2eProcessTrace";
 
 const { spawnSync } = E2eProcessTrace;
 
 /**
- * Verifies Next worker inheritance and fresh-process store persistence in one
- * private workspace.
+ * Verifies Next worker inheritance, fresh-process store persistence and real
+ * terminated-owner claim takeover in one private workspace.
  *
- * The Next configuration process starts one worker. After both exit, the
- * worker's actual PID supplies legacy cleanup; a fresh API process proves the
- * persistent store survives and opens under the same user.
+ * The Next configuration process starts one worker. After both exit, their
+ * actual PIDs supply legacy cleanup and lock takeover; a fresh API process
+ * proves the persistent store survives and opens under the same user. Claims
+ * retain the original publication, malformed-envelope, fencing and unusable
+ * store cases in a private sibling store.
  *
  * 1. Open through Next and observe its worker inheriting the store.
  * 2. Reopen through a fresh API process after the original children exit,
  *    retaining the live and foreign directories while reclaiming dead owners.
+ * 3. Exercise publication, takeover and fencing using the exited opener PID.
  *
- * @evidence contracts/testing.md#behavioral-verification The actual Next adapter opens a store inherited by its child worker; two direct API calls in distinct processes report the same persisted store. Literal location, owner-mode and dead/live/foreign directory assertions retain the original entries' meanings.
- * @evidence contracts/testing.md#independent-expectations Actual child exit and ESRCH establish terminated owners independently of product liveness. Authored paths and platform mode bits provide the original independent expectations; no compiled publication is inferred from a directory's existence.
- * @evidence contracts/testing.md#distinguishing-cases Keeps inherited versus freshly opened sessions, outside-project versus owned temp storage and persistent versus dead/live/foreign legacy directories. Independent process and store phases collect failures; unavailable child state explicitly blocks dependent PID assertions.
- * @evidence contracts/testing.md#execution-ownership The unplugin.process-session receipt awaits this function. A Next process, its worker and a later API process exercise the real shared store. Source units own shared-identity, external-input and claim decisions.
- * @evidence contracts/e2e.md#necessary-boundary Real environment inheritance, process termination, cross-process persistence and OS permissions require the actual process/filesystem boundary. Direct option units cannot establish those connections.
- * @evidence contracts/e2e.md#shared-execution Three actual children serve every phase: Next, its worker and the fresh opener. The completed worker's PID is reused as the independent dead-owner witness.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The opener owns a temporary root below the inherited physical system temp, outside the checkout. Its child environment clears inherited session capability and selects that root. Synchronous process completion precedes PID and filesystem checks.
- * @evidence contracts/e2e.md#preserved-coverage Original Next seven location/inheritance/cleanup/lifetime assertions, both API success checks and persistent/dead/live/foreign/mode assertions execute here. The first API call follows Next opening in the same fresh process; the second independently opens with its inherited capability cleared. The claim transitions belong to the shared-compile units: publication, fingerprint and forced compile to test_shared_compile_refutation_excludes_only_the_read_payload, malformed envelopes to test_shared_publication_refuses_every_malformed_field, takeover and fencing to test_shared_compile_former_holder_neither_publishes_nor_touches_its_successor and an unusable store to test_shared_compile_store_survives_refused_operations. unplugin.shared-compile recovers from a holder process that really died.
+ * @evidence contracts/testing.md#behavioral-verification The actual Next adapter opens a store inherited by its child worker; two direct API calls in distinct processes report the same persisted store. Literal location, owner-mode, dead/live/foreign directory and publication/takeover/fencing assertions retain the three original entries' meanings.
+ * @evidence contracts/testing.md#independent-expectations Actual child exit and ESRCH establish terminated owners independently of product liveness. Authored paths, publication fields, successor owner tokens and platform mode bits provide the original independent expectations; no compiled publication is inferred from a directory's existence.
+ * @evidence contracts/testing.md#distinguishing-cases Keeps inherited versus freshly opened sessions, outside-project versus owned temp storage, persistent versus dead/live/foreign legacy directories, publication adoption/refusal/malformed data, dead-lock takeover, displaced release and unusable storage. Independent process, store and claim phases collect failures; unavailable child state explicitly blocks dependent PID assertions.
+ * @evidence contracts/testing.md#execution-ownership The unplugin.process-session receipt awaits this function. A Next process, its worker and a later API process exercise the real shared store. Source units own portable shared-identity and external-input comparisons.
+ * @evidence contracts/e2e.md#necessary-boundary Real environment inheritance, process termination, cross-process persistence, OS permissions and liveness-driven locks require the actual process/filesystem boundary. Direct option units cannot establish those connections.
+ * @evidence contracts/e2e.md#shared-execution Three actual children serve every phase: Next, its worker and the fresh opener. Completed child PIDs are reused as independent dead-owner witnesses.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The opener owns a temporary root below the inherited physical system temp, outside the checkout. Its child environment clears inherited session capability and selects that root. Synchronous process completion precedes PID and filesystem checks. Normal claims release locks while tracked root removal handles failed claims without certifying cancellation of their timers.
+ * @evidence contracts/e2e.md#preserved-coverage Original Next seven location/inheritance/cleanup/lifetime assertions, both API success checks and persistent/dead/live/foreign/mode assertions, and all claim publication/takeover/fencing/unusable assertions execute here. The first API call follows Next opening in the same fresh process; the second independently opens with its inherited capability cleared. Portable identity assertions retain their source-unit owner.
  */
 export async function test_transform_session_store_outlives_its_process(): Promise<void> {
   const inherited = fs.realpathSync.native(
@@ -57,7 +63,17 @@ export async function test_transform_session_store_outlives_its_process(): Promi
       errors.push(new Error(label, { cause: error }));
     }
   };
-  const env: NodeJS.ProcessEnv = {
+  const phase = async (
+    label: string,
+    body: () => Promise<void>,
+  ): Promise<void> => {
+    try {
+      await body();
+    } catch (error) {
+      errors.push(new Error(label, { cause: error }));
+    }
+  };
+  const env:NodeJS.ProcessEnv = {
     ...process.env,
     TEMP: temporary,
     TMP: temporary,
@@ -82,7 +98,7 @@ export async function test_transform_session_store_outlives_its_process(): Promi
     "const inherited = worker.inherited;",
     `const api = await import(${JSON.stringify(TestUnpluginRuntime.libUrl("api"))});`,
     "const reopened = api.openTtscTransformSession();",
-    "process.stdout.write(JSON.stringify({ exists: fs.existsSync(store), inherited, orphan: fs.existsSync(orphan), reopened, store, workerPid: worker.pid }));",
+    "process.stdout.write(JSON.stringify({ exists: fs.existsSync(store), inherited, orphan: fs.existsSync(orphan), pid: process.pid, reopened, store, workerPid: worker.pid }));",
   ].join("\n");
 
   let report:
@@ -90,12 +106,13 @@ export async function test_transform_session_store_outlives_its_process(): Promi
         exists: boolean;
         inherited: string;
         orphan: boolean;
+        pid: number;
         reopened: string;
         store: string;
         workerPid: number;
       }
     | undefined;
-  check("Next opener and inherited worker", () => {
+  await phase("Next opener and inherited worker", async () => {
     const opened = spawnSync(
       process.execPath,
       ["--input-type=module", "-e", script],
@@ -111,6 +128,8 @@ export async function test_transform_session_store_outlives_its_process(): Promi
         typeof received.inherited === "string" &&
         typeof received.exists === "boolean" &&
         typeof received.orphan === "boolean" &&
+        Number.isSafeInteger(received.pid) &&
+        received.pid > 0 &&
         Number.isSafeInteger(received.workerPid) &&
         received.workerPid > 0,
       "Next process returned a complete session and actual child-PID report",
@@ -160,21 +179,19 @@ export async function test_transform_session_store_outlives_its_process(): Promi
   let crashed: string | undefined;
   let unowned: string | undefined;
   if (report !== undefined) {
-    const { workerPid } = report;
+    let workerIsDead = false;
     check("exited worker PID witness", () => {
-      // The completed child, rather than an authored PID value, is the witness.
-      assert.throws(
-        () => process.kill(workerPid, 0),
-        (error: unknown) => (error as NodeJS.ErrnoException).code === "ESRCH",
-        "the completed child is no longer alive",
-      );
-      crashed = path.join(root, `${workerPid}-abc123`);
-      unowned = path.join(root, `${workerPid}-unrecognized`);
+      assertDeadPID(report!.workerPid);
+      workerIsDead = true;
+    });
+    if (workerIsDead) {
+      crashed = path.join(root, `${report.workerPid}-abc123`);
+      unowned = path.join(root, `${report.workerPid}-unrecognized`);
       fs.mkdirSync(crashed);
       fs.mkdirSync(unowned);
-    });
+    }
   }
-  check("fresh API process and persistent store", () => {
+  await phase("fresh API process and persistent store", async () => {
     const opened = spawnSync(
       process.execPath,
       [
@@ -220,6 +237,156 @@ export async function test_transform_session_store_outlives_its_process(): Promi
       ),
     );
   });
+  await phase("publication and real dead-owner claim transitions", async () => {
+    if (report === undefined)
+      throw new Error(
+        "BLOCKED: failed Next process supplies no genuinely exited PID",
+      );
+    assertDeadPID(report.pid);
+    await exerciseSharedClaims(
+      TestProject.tmpdir("ttsc-unplugin-shared-claims-"),
+      report.pid,
+    );
+  });
   if (errors.length !== 0)
-    throw new AggregateError(errors, "session/worker family failures");
+    throw new AggregateError(
+      errors,
+      "session/worker/shared-claim family failures",
+    );
+}
+
+/**
+ * Actual completed children, rather than an authored PID value, witness
+ * takeover.
+ */
+function assertDeadPID(pid: number): void {
+  assert.equal(
+    Number.isSafeInteger(pid) && pid > 0,
+    true,
+    "a real positive child PID",
+  );
+  assert.throws(
+    () => process.kill(pid, 0),
+    (error: unknown) => (error as NodeJS.ErrnoException).code === "ESRCH",
+    "the completed child is no longer alive",
+  );
+}
+
+/**
+ * Original claim transitions; only the dead-PID preparation is shared with the
+ * opener.
+ */
+async function exerciseSharedClaims(
+  store: string,
+  dead: number,
+): Promise<void> {
+  const identity = "a".repeat(32);
+  const state = "b".repeat(64);
+  const lock = path.join(store, `${identity}-${state}.lock`);
+  const publication: TtscSharedCompilePublication = {
+    externalInputHashes: { [path.resolve("/outside/helper.ts")]: "hash" },
+    externalInputRealpaths: {
+      [path.resolve("/outside/helper.ts")]: path.resolve("/real/helper.ts"),
+    },
+    result: {
+      type: "success",
+      typescript: {},
+    } as unknown as TtscSharedCompilePublication["result"],
+    scratchDirectory: path.resolve("/scratch"),
+  };
+
+  const holder = await claimSharedCompile(store, identity, state, {
+    adopt: true,
+    environment: {},
+  });
+  assert.equal(holder?.kind, "compile", "the first worker compiles");
+  assert.equal(fs.existsSync(lock), true);
+  const waiter = claimSharedCompile(store, identity, state, {
+    adopt: true,
+    environment: {},
+  });
+  if (holder?.kind !== "compile") return;
+  await holder.publish(publication);
+  holder.release();
+  const adopted = await waiter;
+  assert.deepEqual(
+    adopted?.kind === "adopt"
+      ? { kind: adopted.kind, publication: adopted.publication }
+      : adopted,
+    { kind: "adopt", publication },
+    "a waiter adopts the holder's publication",
+  );
+  if (adopted?.kind === "adopt")
+    assert.equal(
+      adopted.fingerprint,
+      crypto
+        .createHash("sha256")
+        .update(fs.readFileSync(path.join(store, `${identity}-${state}.json`)))
+        .digest("hex"),
+      "the adoption names the digest of the publication bytes it read",
+    );
+  assert.equal(fs.existsSync(lock), false, "the holder released its lock");
+
+  const replacing = await claimSharedCompile(store, identity, state, {
+    adopt: false,
+  });
+  assert.equal(
+    replacing?.kind,
+    "compile",
+    "a worker that found the publication wanting compiles under the lock",
+  );
+  if (replacing?.kind === "compile") replacing.release();
+
+  const malformed = "c".repeat(64);
+  fs.writeFileSync(
+    path.join(store, `${identity}-${malformed}.json`),
+    JSON.stringify({ ...publication, result: { type: "exception" } }),
+  );
+  const unusable = await claimSharedCompile(store, identity, malformed, {
+    adopt: true,
+    environment: {},
+  });
+  assert.equal(unusable?.kind, "compile", "a failed envelope is never adopted");
+  if (unusable?.kind === "compile") unusable.release();
+
+  fs.mkdirSync(lock);
+  fs.writeFileSync(path.join(lock, "owner"), `${dead}:gone`);
+  const successor = await claimSharedCompile(store, identity, state, {
+    adopt: false,
+  });
+  assert.equal(
+    successor?.kind,
+    "compile",
+    "a lock whose holder died is taken over",
+  );
+  const successorToken = fs.readFileSync(path.join(lock, "owner"), "utf8");
+  assert.match(successorToken, new RegExp(`^${process.pid}-`));
+  const displaced = await claimSharedCompile(store, identity, "d".repeat(64), {
+    adopt: false,
+  });
+  assert.equal(displaced?.kind, "compile");
+  const displacedLock = path.join(store, `${identity}-${"d".repeat(64)}.lock`);
+  fs.writeFileSync(path.join(displacedLock, "owner"), successorToken);
+  if (displaced?.kind === "compile") displaced.release();
+  assert.equal(
+    fs.existsSync(displacedLock),
+    true,
+    "a holder never releases a lock another worker took over",
+  );
+  if (successor?.kind === "compile") {
+    successor.release();
+    successor.release();
+  }
+  assert.equal(fs.existsSync(lock), false);
+
+  const file = path.join(store, "not-a-directory");
+  fs.writeFileSync(file, "");
+  assert.equal(
+    await claimSharedCompile(file, identity, state, {
+      adopt: true,
+      environment: {},
+    }),
+    undefined,
+    "a store that cannot be used leaves the worker to compile for itself",
+  );
 }

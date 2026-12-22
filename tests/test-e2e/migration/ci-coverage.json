@@ -234,6 +234,9 @@
           "id": "test_residenttransformprocess_lifecycle"
         },
         {
+          "id": "test_residenttransformprocess_request_bounds"
+        },
+        {
           "id": "test_ttscserver_exits_on_stdin_close"
         },
         {
