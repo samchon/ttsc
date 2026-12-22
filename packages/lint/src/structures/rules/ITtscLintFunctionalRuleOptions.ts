@@ -61,8 +61,9 @@ export interface ITtscLintFunctionalParametersRuleOptions extends ITtscLintFunct
 export interface ITtscLintFunctionalImmutableDataRuleOptions extends ITtscLintFunctionalPatternOptions {
   /**
    * Skip the collection-style method names `add`, `clear`, `delete`, and `set`
-   * while still checking array-style method names and property assignments. The
-   * check does not verify the receiver is actually a `Map` or `Set`.
+   * while still checking array-style method names, property assignments and
+   * `Object` functions such as `Object.assign`. The check does not verify the
+   * receiver is actually a `Map` or `Set`.
    */
   ignoreMapsAndSets?: boolean;
 }
@@ -135,20 +136,20 @@ export interface ITtscLintFunctionalNoThrowStatementsRuleOptions {
  * `functional/no-mixed-types` rule options.
  *
  * @evidence contracts/common.md#principled-implementation Independent optional booleans select interfaces and type literals, matching the native container-kind gates and their enabled-by-default interpretation.
- * @evidence contracts/common.md#clear-and-simple-design Both supported container gates live in one flat object because the member-kind comparison is the same operation.
+ * @evidence contracts/common.md#clear-and-simple-design Both supported container gates live in one flat object because the comparison of functions with other members is the same operation.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Exemptions use actual TypeScript container kinds, not filename or expected-diagnostic exceptions.
  * @evidence contracts/common.md#meaningful-documentation Separate member comments identify each container kind and its true default; descriptive prose is separated from acknowledgment tags.
  */
 export interface ITtscLintFunctionalNoMixedTypesRuleOptions {
   /**
-   * Check interface member kinds.
+   * Check the members of interfaces.
    *
    * @default true
    */
   checkInterfaces?: boolean;
 
   /**
-   * Check type-literal member kinds.
+   * Check the members of type literals.
    *
    * @default true
    */
@@ -276,7 +277,7 @@ export interface ITtscLintFunctionalPreferReadonlyTypeRuleOptions extends ITtscL
  *
  * @evidence contracts/common.md#principled-implementation The optional boolean selects member-expression callees independently of bare identifiers, matching the native forwarding-arrow analysis.
  * @evidence contracts/common.md#clear-and-simple-design A single field exposes the one choice instead of adding separate wrappers for each callee form.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts The allowance gates dotted callee text in the native forwarding-arrow recognizer; it does not certify the resolved callable or its runtime binding.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The allowance gates member callees in the native forwarding-arrow recognizer; it does not certify the resolved callable or its runtime binding.
  * @evidence contracts/common.md#meaningful-documentation The member supplies a service.map forwarding example, the false behavior and true default in separated native prose.
  */
 export interface ITtscLintFunctionalPreferTacitRuleOptions {

@@ -1,0 +1,109 @@
+package linthost
+
+import (
+  "reflect"
+  "testing"
+)
+
+// TestFunctionalRulesJudgeTheSyntaxTheyDocument verifies that every functional
+// rule reports each form of the construct it names, and leaves alone what only
+// looks like it.
+//
+// The rules once compared text and node kinds: `new Foo(x)` was a call of
+// `newFoo`, `implements` was inheritance, and a function property was no
+// function.
+//
+//  1. Run each rule on the forms it must report and on their nearest twins.
+//  2. Require the exact text of every finding, in order.
+//  3. Repeat with the options that decide between the two.
+//
+// @evidence contracts/testing.md#behavioral-verification The engine runs each registered rule on parsed source and returns its findings.
+// @evidence contracts/testing.md#independent-expectations The documentation of eslint-plugin-functional and the TypeScript grammar decide each authored row.
+// @evidence contracts/testing.md#distinguishing-cases Every silent form stands beside the nearest form that must be reported.
+// @evidence contracts/testing.md#execution-ownership Every row parses one text in the lint Go process without a Program.
+func TestFunctionalRulesJudgeTheSyntaxTheyDocument(t *testing.T) {
+  for _, row := range []struct {
+    rule, options, source string
+    want                  []string
+  }{
+    {"prefer-tacit", "", "f((x) => new Foo(x)); f((x) => typeof g(x)); f((x) => void g(x)); f((x) => !g(x));", nil},
+    {"prefer-tacit", "", "f((x) => x(x)); f((x) => x.g(x)); f((x) => a[x](x)); f((x) => a?.g(x)); f((x) => g?.(x)); f((x) => a().g(x));", nil},
+    {"prefer-tacit", "", "f(async (x) => g(x)); f((...x) => g(x)); f((x = 1) => g(x)); f(({ x }) => g(x)); f((x, y) => g(x)); f(() => g(x));", nil},
+    {"prefer-tacit", "", "f((x) => g(x, 1)); f((x) => g(...x)); f((x) => g(y)); f((x) => { g(x); }); f((x) => { h(); return g(x); });", nil},
+    {"prefer-tacit", "", "f(x => g(x)); f((x: Array<() => void>) => g(x)); f((x) => { return g(x); }); f((x) => g<A>(x)); f((x) => (g)((x))); f((é) => g(é));",
+      []string{"x => g(x)", "(x: Array<() => void>) => g(x)", "(x) => { return g(x); }", "(x) => g<A>(x)", "(x) => (g)((x))", "(é) => g(é)"}},
+    {"prefer-tacit", "", "f((x) => a.b.g(x)); f((x) => this.g(x)); f((x) => a['g'](x));", []string{"(x) => a.b.g(x)", "(x) => this.g(x)", "(x) => a['g'](x)"}},
+    {"prefer-tacit", `{"checkMemberExpressions":false}`, "f((x) => a.g(x)); f((x) => a['g'](x)); f((x) => (g)(x));", []string{"(x) => (g)(x)"}},
+
+    {"no-class-inheritance", "", "class A implements B {} (class implements B {});", nil},
+    {"no-class-inheritance", "", "(class extends B {}); abstract class A implements B {}", []string{"class extends B {}", "abstract class A implements B {}"}},
+    {"no-class-inheritance", "", "abstract class A extends B {}", []string{"abstract class A extends B {}", "abstract class A extends B {}"}},
+
+    {"no-expression-statements", "", "'use strict'; function* f() { yield a; const b = yield a; }", nil},
+    {"no-expression-statements", "", "'use x'.run(); ('use x'); 'user'; function* f() { g(yield a); }", []string{"'use x'.run();", "('use x');", "'user';", "g(yield a);"}},
+
+    {"functional-parameters", "", "a.arguments; f({ arguments: 1 }); type F = (...a: string[]) => void; interface I { f(...a: string[]): void; }", nil},
+    {"functional-parameters", "", "declare function f(...a: string[]): void; abstract class A { abstract f(...a: string[]): void; }", nil},
+    {"functional-parameters", "", "const f = (arguments) => arguments;", nil},
+    {"functional-parameters", "", "function f() { return { arguments }; } function g() { return arguments[0]; }", []string{"arguments", "arguments"}},
+    {"functional-parameters", "", "class A { constructor(...a) {} f(...b) {} } (...c) => 1;", []string{"...a", "...b", "...c"}},
+    {"functional-parameters", `{"enforceParameterCount":true}`, "declare function f(): void; const g = () => 1;", []string{"() => 1"}},
+
+    {"no-return-void", "", "class A { constructor() { return; } set a(b) { return; } } type F = () => string; interface I { f(): string; }", nil},
+    {"no-return-void", "", "class A { constructor() { f(() => { return; }); } get a(): void { return; } }", []string{"return;", "get a(): void { return; }", "return;"}},
+    {"no-return-void", "", "type F = () => void; interface I { f(): void; (): void; new (): void; }", []string{"() => void", "f(): void;", "(): void;", "new (): void;"}},
+
+    {"no-promise-reject", "", "import { Promise } from 'm'; Promise.reject(a);", nil},
+    {"no-promise-reject", "", "declare const Promise: any; Promise.reject(a);", []string{"Promise.reject(a)"}},
+
+    {"no-let", `{"ignoreIdentifierPattern":"^m"}`, "let ma, mb; let { a: mc, b: [md] } = c;", nil},
+    {"no-let", `{"ignoreIdentifierPattern":"^m"}`, "let ma, b; ", []string{"let"}},
+    {"no-let", `{"ignoreIdentifierPattern":"^m"}`, "let { mc: a } = c; let {} = c;", []string{"let", "let"}},
+
+    {"no-mixed-types", "", "type A = { f: () => void; g(): void; (): void; new (): A; [a: string]: (() => void) };", nil},
+    {"no-mixed-types", "", "interface A { [a: string]: number; b: number; c: string[]; }", nil},
+    {"no-mixed-types", "", "interface A { a: number; f: () => void; } type B = { g(): void; b; }", []string{"f: () => void;", "b;"}},
+    {"no-mixed-types", "", "interface A { [a: string]: number; new (): A; }", []string{"new (): A;"}},
+
+    {"immutable-data", "", "[3, 1].sort(); [...a].reverse(); a.slice().sort().reverse(); new Map().set(1, 2).set(3, 4); Array.from(a).push(1); Object.keys(a).sort();", nil},
+    {"immutable-data", "", "a.filter(b).sort(); 'a'.split('').reverse(); (a.concat(b) as A).sort(); a.union(b).add(1);", nil},
+    {"immutable-data", "", "a.sort().reverse(); a.get(b).set(1, 2); f().push(1);", []string{"a.sort().reverse", "a.sort", "a.get(b).set", "f().push"}},
+    {"immutable-data", "", "function f(Array) { Array.from(a).push(1); }", []string{"Array.from(a).push"}},
+    {"immutable-data", "", "Object.assign({}, a); Object.assign(a); Object.freeze(a, b); Object.assign(f(), a);", nil},
+    {"immutable-data", "", "function f(Object) { Object.assign(a, b); }", nil},
+    {"immutable-data", "", "Object.assign(a, b); Object.assign(a.b, c); Object.defineProperty(a, 'b', c); Object.defineProperties(a, b); Object.setPrototypeOf(a, b);",
+      []string{"Object.assign(a, b)", "Object.assign(a.b, c)", "Object.defineProperty(a, 'b', c)", "Object.defineProperties(a, b)", "Object.setPrototypeOf(a, b)"}},
+    {"immutable-data", `{"ignoreIdentifierPattern":"^draft$"}`, "Object.assign(draft, a); Object.assign(a, draft);", []string{"Object.assign(a, draft)"}},
+
+    {"prefer-readonly-type", "", "class A { readonly a = 1; accessor b = 2; constructor(readonly c: string, d: string) {} } type B = { readonly [K in C]: 1 }; type D = { +readonly [K in C]: 1 }; interface E { readonly [a: string]: 1 }", nil},
+    {"prefer-readonly-type", "", "class A { a = 1; static b; constructor(private c: string) {} }", []string{"a = 1;", "static b;", "private c: string"}},
+    {"prefer-readonly-type", "", "type B = { [K in C]: 1 }; type D = { -readonly [K in C]: 1 }; interface E { [a: string]: 1 }", []string{"{ [K in C]: 1 }", "{ -readonly [K in C]: 1 }", "[a: string]: 1"}},
+    {"prefer-readonly-type", "", "type A = readonly\n  string[]; type B = keyof [1];", []string{"[1]"}},
+    {"prefer-readonly-type", `{"ignoreClass":"fieldsOnly"}`, "class A { a = 1; constructor(private b: string) {} }", []string{"private b: string"}},
+    {"prefer-readonly-type", `{"ignoreInterface":true}`, "interface A { [a: string]: 1 } type B = { [a: string]: 1 };", []string{"[a: string]: 1"}},
+
+    {"readonly-type", `{"prefer":"generic"}`, "type A = keyof B; type C = readonly\n  D[];", []string{"readonly\n  D[]"}},
+
+    {"prefer-immutable-types", "", "let a: (b: readonly A[]) => string[]; let c: Readonly<A[]> | undefined; let d: T extends A[] ? 1 : 2; let e: { readonly [a: string]: 1 };", nil},
+    {"prefer-immutable-types", "", "let a: A[] | undefined; let b: (A & Set<B>); let c: T extends 1 ? A[] : 2; let d: { [a: string]: 1 }; let e: { readonly [K in A]: B[] };",
+      []string{"A[] | undefined", "(A & Set<B>)", "T extends 1 ? A[] : 2", "{ [a: string]: 1 }", "{ readonly [K in A]: B[] }"}},
+
+    {"type-declaration-immutability", "", "interface A { readonly a: (b: C[]) => void; b(): C[]; readonly [c: string]: 1; } type B = { readonly a: readonly C[] };", nil},
+    {"type-declaration-immutability", "", "interface A { [a: string]: 1; } type B = { [a: string]: 1 }; interface C { readonly [a: string]: D[]; }",
+      []string{"interface A { [a: string]: 1; }", "type B = { [a: string]: 1 };", "interface C { readonly [a: string]: D[]; }"}},
+  } {
+    var findings []*Finding
+    if row.options == "" {
+      findings = runFunctionalRule(t, "functional/"+row.rule, row.source)
+    } else {
+      findings = runFunctionalRuleWithOptions(t, "functional/"+row.rule, row.source, row.options)
+    }
+    var got []string
+    for _, finding := range findings {
+      got = append(got, row.source[finding.Pos:finding.End])
+    }
+    if !reflect.DeepEqual(got, row.want) {
+      t.Errorf("%s %s on %q reports %q, want %q", row.rule, row.options, row.source, got, row.want)
+    }
+  }
+}
