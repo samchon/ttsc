@@ -129,7 +129,8 @@ const TTSC_SEMANTIC_CONFIG_PATH = "TTSC_SEMANTIC_CONFIG_PATH";
  *   and probe disposal; cleanup failure attempts pending transferred closures
  *   and preserves an earlier capture error. Native deletion is not guaranteed.
  *   Only a returned capture receives retained observer/probe ownership; claim
- *   release stops its heartbeat even when best-effort lock removal fails.
+ *   release stops its heartbeat even when best-effort lock removal fails. A
+ *   background publication owns the claim until it settles, then releases it.
  */
 export async function captureTransformGeneration(props: {
   /** Adapter alias paths translated into the transform config overlay. */
@@ -179,12 +180,19 @@ export async function captureTransformGeneration(props: {
   retainNotifications: boolean;
 
   /**
-   * The pooled host session's shared compile store, when the cache shares its
-   * compiles (samchon/ttsc#1390). The attempt then takes another worker's
-   * compile of the same project state, or compiles under the session's lock and
-   * publishes its compile once proven.
+   * The shared compile store, when the cache shares its compiles
+   * (samchon/ttsc#1390, samchon/ttsc#2666). The attempt then takes the compile
+   * another process published for the same project state, or compiles under the
+   * store's lock and publishes its compile once proven.
    */
   session?: string;
+
+  /**
+   * Whether the capture returns while its publication is still being written.
+   * No worker of a session outside a pool waits for it, so its delivery does
+   * not either; the lock is held until the store has it.
+   */
+  publishInBackground?: boolean;
 
   /**
    * Digest of the exact publication refuted by an earlier attempt. A claim
@@ -1099,14 +1107,21 @@ export async function captureTransformGeneration(props: {
           cwd: projectRoot,
           data: { action: "publish-attempt", state, resultType: result.type },
         });
-        await sharedClaim.publish({
+        const publisher = sharedClaim;
+        // A copy of the envelope, since the generation goes on being used. A
+        // module text its spill file no longer holds ends the publication.
+        const publishing = publisher.publish({
           ...nativeBase,
           externalInputHashes: externalInputSnapshot.hashes,
           externalInputRealpaths: externalInputSnapshot.realpaths,
-          result,
+          result: { ...result },
           scratchDirectory,
           ...(temporaryTsconfig === undefined ? {} : { temporaryTsconfig }),
         });
+        if (props.publishInBackground === true) {
+          sharedClaim = undefined;
+          void publishing.finally(() => publisher.release());
+        } else await publishing;
       } else {
         compileTrace?.("bridge-publication", {
           pid: process.pid,
@@ -1114,7 +1129,7 @@ export async function captureTransformGeneration(props: {
           data: { action: "withheld", state, resultType: result.type },
         });
       }
-      sharedClaim.release();
+      sharedClaim?.release();
     }
     if (!stableProjectSnapshot) {
       TRANSFORM_GENERATION_FAILURES.set(result, failures);

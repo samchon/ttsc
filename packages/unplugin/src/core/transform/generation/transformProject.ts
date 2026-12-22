@@ -139,10 +139,13 @@ export async function transformProject(props: {
   retainNotifications: boolean;
 
   /**
-   * The pooled host session's shared compile store, when the cache shares its
-   * compiles (samchon/ttsc#1390).
+   * The shared compile store, when the cache shares its compiles
+   * (samchon/ttsc#1390, samchon/ttsc#2666).
    */
   session?: string;
+
+  /** Whether the compile is answered before its publication is written. */
+  publishInBackground?: boolean;
 
   /** Whether a pre-compile membership tracker should witness the capture window. */
   trackProjectMembership: boolean;

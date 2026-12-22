@@ -37,6 +37,8 @@ import { createTtscTransformCache } from "./transform/cache/createTtscTransformC
 import { declareTtscTransformPolling } from "./transform/cache/declareTtscTransformPolling";
 import { resetTtscTransformCache } from "./transform/cache/resetTtscTransformCache";
 import { sharedBuildTransformCache } from "./transform/cache/sharedBuildTransformCache";
+import { userStateDirectory } from "./transform/filesystem/userStateDirectory";
+import { SHARED_COMPILE_STORE } from "./transform/session/SHARED_COMPILE_STORE";
 import { readTtscTransformSession } from "./transform/session/readTtscTransformSession";
 import { shareTtscTransformCache } from "./transform/session/shareTtscTransformCache";
 import { hostDeclaresPolling } from "./transform/tracker/hostDeclaresPolling";
@@ -93,7 +95,7 @@ const INHERITED_SESSION = readTtscTransformSession();
  * @evidence contracts/common.md#meaningful-documentation The paragraphs state cache, pass and bridge ownership, and the comments at each hook state the host behavior that decides it.
  * @evidence contracts/portability.md#os-neutral-implementation Roots, records and module paths keep their native spelling; polling follows the host's declaration rather than an operating system name.
  * @evidence contracts/performance.md#efficient-algorithms A hook does a fixed number of steps of its own; a build start visits the records of the tool directory only for a host whose cache it cannot answer.
- * @evidence contracts/performance.md#reuse-equivalent-work One generation serves every module of a pass and stays across passes and builds with equal options until its inputs move. A webpack or Rspack compiler in a worker process takes the compile another worker published. A Farm pass qualifies its fallback storage once.
+ * @evidence contracts/performance.md#reuse-equivalent-work One generation serves every module of a pass and stays across passes and builds with equal options until its inputs move. A webpack or Rspack compiler in a worker process takes the compile another worker published, and a watching session the one an earlier session stored. A Farm pass qualifies its fallback storage once.
  * @evidence contracts/performance.md#bound-retention-and-release-resources A shared cache is held through its lease until the build, watcher or compiler that uses it ends, and a Vite server or watching build resets its own there. Each of these ends closes the open bridge. Farm publishes no end, so its session lasts as long as its process.
  */
 export function createTtscPluginOptions(
@@ -113,6 +115,8 @@ export function createTtscPluginOptions(
     openBridge: typeof openHostWatchBridge;
     /** The session webpack and Rspack share compiles through, if any. */
     session?: string | undefined;
+    /** Opens the store a watching session keeps its compiles in, if any. */
+    store?: () => string | undefined;
   } = {
     createCache: createTtscTransformCache,
     createServeInputs: createViteServeInputWatch,
@@ -121,6 +125,7 @@ export function createTtscPluginOptions(
     farmFallback: farmRecordFallback,
     openBridge: openHostWatchBridge,
     session: INHERITED_SESSION,
+    store: () => userStateDirectory(SHARED_COMPILE_STORE),
   },
 ): UnpluginOptions {
   const options = resolveOptions(rawOptions);
@@ -161,6 +166,17 @@ export function createTtscPluginOptions(
   const transformCache = (): TtscTransformCache => viteLifecycle.cache;
   const serveInputs = system.createServeInputs();
   let aliases: unknown;
+  // A watching session started again serves what the last one compiled
+  // (samchon/ttsc#2666). The store is opened once, by the first delivery that
+  // watches.
+  let store: { directory: string | undefined } | undefined;
+  const watchingStore = (
+    watching: boolean | undefined,
+  ): { store?: string } => {
+    if (watching !== true) return {};
+    const { directory } = (store ??= { directory: system.store?.() });
+    return directory === undefined ? {} : { store: directory };
+  };
   // The observer a watching build gets for the compiler predicates its own
   // channel cannot observe, opened by the session's first watching delivery
   // and closed where the session ends (samchon/ttsc#1388).
@@ -412,6 +428,7 @@ export function createTtscPluginOptions(
               {
                 exactPath: true,
                 watching: viteLifecycle.watching,
+                ...watchingStore(viteLifecycle.watching),
                 ...createViteServeWatchHooks(
                   "serve",
                   viteLifecycle.watching,
@@ -697,6 +714,7 @@ export function createTtscPluginOptions(
         transformCache(),
         {
           watching,
+          ...watchingStore(watching),
           // A dev server keys each importer on its own inputs through its
           // module graph; a watcherless one has no invalidation channel and
           // needs no derivation.

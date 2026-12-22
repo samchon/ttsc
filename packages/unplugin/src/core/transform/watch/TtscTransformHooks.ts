@@ -134,6 +134,16 @@ export interface TtscTransformHooks {
   watching?: boolean;
 
   /**
+   * The compile store a session outside a worker pool keeps its generations in,
+   * so the next process serves an unchanged project without a compile
+   * (samchon/ttsc#2666). Only a watching session names one. Nobody waits for
+   * its compile, so it is stored in the background. A one-shot build leaves it
+   * unset: it would write each module for a process that may never come, and
+   * parallel builds of one project would wait for each other's lock.
+   */
+  store?: string;
+
+  /**
    * A build host's registration: the transform writes the project's record
    * below `toolDirectory` (`projectRecordFile`) to the generation's state and
    * hands it over once per delivery, with the generation's inputs for a

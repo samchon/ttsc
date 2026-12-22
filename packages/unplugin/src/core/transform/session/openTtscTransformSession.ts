@@ -4,6 +4,7 @@ import { TtscCompiler } from "ttsc";
 
 import { userStateDirectory } from "../filesystem/userStateDirectory";
 import { ProcessOwner } from "../utils/ProcessOwner";
+import { SHARED_COMPILE_STORE } from "./SHARED_COMPILE_STORE";
 import { TTSC_TRANSFORM_SESSION_ENV } from "./TTSC_TRANSFORM_SESSION_ENV";
 import { readTtscTransformSession } from "./readTtscTransformSession";
 
@@ -96,7 +97,7 @@ export function openTtscTransformSession(
         }
       }
     }
-    const store = host.stateDirectory(SHARED_STORE);
+    const store = host.stateDirectory(SHARED_COMPILE_STORE);
     if (store === undefined) return undefined;
     // The workers inherit the store only once the whole session is open.
     host.openTransformPool(root);
@@ -106,6 +107,3 @@ export function openTtscTransformSession(
     return undefined;
   }
 }
-
-/** The store's name below the per-user root, which names no process. */
-const SHARED_STORE = "shared";

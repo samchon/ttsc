@@ -349,6 +349,11 @@ async function runTransformTtsc(
     }
 
     if (transformed === undefined) {
+      // A pooled worker compiles through its session (samchon/ttsc#1390), and a
+      // watching session of one process keeps its compiles for the next one
+      // (samchon/ttsc#2666).
+      const pooled =
+        cache === undefined ? undefined : TRANSFORM_CACHE_SESSIONS.get(cache);
       transformed = transformProject({
         aliasPaths,
         compilerOptions: options.compilerOptions,
@@ -375,9 +380,8 @@ async function runTransformTtsc(
         retainProjectMembership: cache !== undefined && epoch === undefined,
         // Under declared polling, silence from a native watcher proves nothing.
         retainNotifications: transformCacheTrustsNotifications(cache),
-        // A pooled worker compiles through its session (samchon/ttsc#1390).
-        session:
-          cache === undefined ? undefined : TRANSFORM_CACHE_SESSIONS.get(cache),
+        session: pooled ?? (cache === undefined ? undefined : hooks?.store),
+        publishInBackground: pooled === undefined,
         trackProjectMembership: cache !== undefined,
         tsconfig,
         useCaseSensitiveFileNames:

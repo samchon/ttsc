@@ -14,6 +14,7 @@ import { shareTtscTransformCache } from "../../../../../packages/unplugin/src/co
 import type { ViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/ViteServeInputWatch";
 import { TTSC_SOURCE_MAP_STASH } from "../../../../../packages/unplugin/src/core/webpack/TTSC_SOURCE_MAP_STASH";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
 import { createSuppliedCompilerProject } from "../../internal/transform-project-cache/createSuppliedCompilerProject";
 
 /**
@@ -34,6 +35,7 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  * 5. Deliver a module whose output no cache may hold.
  * 6. Start webpack passes over records that cannot be proven, and then can.
  * 7. Build one project in two worker processes of a session, and without one.
+ * 8. Start watching and one-shot sessions again on an unchanged project.
  *
  * @evidence contracts/testing.md#behavioral-verification The hooks of the plugin run whole over a real project and cache; the compile, the bridge and the serve observer are supplied and record each call.
  * @evidence contracts/testing.md#independent-expectations Every call list and compile count is written from the host's documented lifecycle, not read from the plugin.
@@ -49,6 +51,7 @@ export async function test_host_hooks_open_keep_and_release_the_session_each_hos
   await assertFarm();
   await assertVolatile();
   await assertBuildWorkers();
+  await assertRestarts();
 }
 
 const ROLLUP = { rollupVersion: "4.0.0" };
@@ -657,6 +660,121 @@ async function assertBuildWorkers(): Promise<void> {
         compiles,
         `${framework} ${shares ? "in" : "outside"} a session`,
       );
+    } finally {
+      project.release();
+    }
+  }
+}
+
+/**
+ * Start a session again on an unchanged project (samchon/ttsc#2666). A watching
+ * one serves what the last one stored, its edits included; a session that hears
+ * no edit stores nothing.
+ */
+async function assertRestarts(): Promise<void> {
+  for (const [framework, watches] of [
+    ["vite", true],
+    ["vite", false],
+    ["rollup", true],
+    ["rollup", false],
+  ] as const) {
+    const project = createSuppliedCompilerProject();
+    const store = TestProject.tmpdir("ttsc-unplugin-restart-");
+    const options = { project: path.join(project.root, "tsconfig.json") };
+    let opened = 0;
+    /** One process: deliver both modules, edit one if asked, and end. */
+    const start = async (edit?: string): Promise<number> => {
+      SHARED_BUILD_TRANSFORM_CACHES.delete(
+        JSON.stringify(resolveOptions(options)),
+      );
+      const raw = createTtscPluginOptions(options, { framework } as never, {
+        createCache: () => {
+          const { cache } = project.worker(store);
+          shareTtscTransformCache(cache, undefined);
+          return cache;
+        },
+        createServeInputs: () => ({
+          attach: () => undefined,
+          begin: () => 1,
+          dispose: async () => undefined,
+          forget: () => undefined,
+          replace: () => undefined,
+        }),
+        cwd: () => project.root,
+        environment: {},
+        farmFallback: () => undefined,
+        openBridge: () => ({
+          begin: () => 1,
+          close: async () => undefined,
+          compiled: () => undefined,
+          owes: () => false,
+          register: () => undefined,
+        }),
+        store: () => {
+          opened += 1;
+          return store;
+        },
+      });
+      const block = raw[framework] as Record<string, unknown>;
+      const context = {
+        addWatchFile: () => undefined,
+        meta: {
+          ...(framework === "vite" ? ROLLDOWN : ROLLUP),
+          watchMode: watches,
+        },
+      };
+      if (framework === "vite")
+        await run(block.configResolved, context, {
+          command: "serve",
+          optimizeDeps: {},
+          resolve: { alias: [] },
+          root: project.root,
+          server: { watch: watches ? {} : null },
+        });
+      const pass = async () => {
+        if (framework === "rollup") await run(raw.buildStart, context);
+        for (const name of ["a.ts", "b.ts"]) {
+          const result = (await run(
+            raw.transform,
+            context,
+            project.read(name),
+            project.file(name),
+          )) as { code: string };
+          assert.equal(result.code, `/* compiled */ ${project.read(name)}`);
+        }
+        // A publication is complete once its lock is gone.
+        await waitFor(
+          () => !fs.readdirSync(store).some((name) => name.endsWith(".lock")),
+          "the background publication",
+        );
+      };
+      if (framework === "vite") await run(raw.buildStart, context);
+      await pass();
+      if (edit !== undefined) {
+        project.write("a.ts", edit);
+        await pass();
+      }
+      await run(block.buildEnd, context);
+      if (watches && framework === "rollup")
+        await run(block.closeWatcher, context);
+      return project.asked().length;
+    };
+    try {
+      const label = `${framework} ${watches ? "with" : "without"} a watcher`;
+      assert.equal(await start(), 1, label);
+      assert.equal(await start(), watches ? 0 : 1, `${label}, restarted`);
+      if (watches) {
+        assert.equal(
+          await start("export const a = 22;\n"),
+          1,
+          `${label}, edited`,
+        );
+        assert.equal(await start(), 0, `${label}, restarted after the edit`);
+        assert.equal(opened, 4, "each session opens the store once");
+      } else {
+        assert.equal(opened, 0);
+        assert.deepEqual(fs.readdirSync(store), [], `${label} stores nothing`);
+      }
     } finally {
       project.release();
     }

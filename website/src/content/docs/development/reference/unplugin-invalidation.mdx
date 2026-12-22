@@ -237,6 +237,13 @@ The bound on attempts counts the failures that say the project moved: every comp
 
 The store is one directory per user below the system temporary directory, or below the SDK's private `node_modules/.cache/ttsc/temp` when no system temporary directory lies outside every project, owned by the user and writable by no one else, and it outlives every process that uses it, so a restarted dev server's workers adopt what the last one compiled (samchon/ttsc#1483).
 
+Outside a pool, a watching session uses the same store (samchon/ttsc#2666): the Vite dev server, and a watching Vite, Rollup, Rolldown, webpack, Rspack or Farm build. Started again on an unchanged project, it adopts the stored compile and starts no compiler. It publishes in the background after its delivery and holds the lock meanwhile. These still compile in each process:
+
+- A one-shot build, a Vite server with `server.watch: null` included. It would write one file per module for a process that may never come, and parallel builds of one project would wait for each other's lock.
+- esbuild and Bun, which do not tell a plugin whether they watch.
+- Any project whose compile is not published: an exception, an incomplete observation, or a generated workspace that must be resolved again.
+- A project whose recorded inputs, environment variables, options or tool versions changed, or whose publication was pruned.
+
 A publication is named by what the compile is down to the compiler that ran it (`session/sharedCompileIdentity.ts`: the tsconfig, the overlays, the plugin list, the ttsc and TypeScript-Go versions by ttsc's own rule, this adapter's version, and the platform); the plugins' Go sources and build environment are proven by their state at adoption instead, and the environment variables the plugins read by their recorded values, which a claim checks before it adopts.
 
 The store bounds itself in `session/claimSharedCompile.ts`: each publication is a manifest naming its module texts and source maps, stored once per content under `payloads/`, so the states of one project share every unchanged module. An adoption or publication marks its state as its process's latest of that identity, and each publish keeps up to four publications per identity, then 32 publications within a 256 MiB budget of manifest and payload bytes among those that are no live process's latest. Those stay, whatever their size, so a running session's next claim adopts instead of compiling. Pruning also removes locks and partial writes whose writer is gone; concurrent publication and failed removal can temporarily leave more than the budgets allow.
