@@ -1,6 +1,9 @@
 package evidence
 
-import "testing"
+import (
+  "encoding/json"
+  "testing"
+)
 
 /**
  * Verifies a package reference starts from the declarations TypeScript reads.
@@ -81,5 +84,13 @@ func TestGraphReadsThePackageEntryTheCompilerReads(t *testing.T) {
         t.Fatalf("one entry owes one function, but %d are owed: %v", owed, messages)
       }
     })
+  }
+  // Patterns with one prefix are decided by their length. A map yields its
+  // keys in a random order, so the question is asked until chance is ruled out.
+  patterns := map[string]json.RawMessage{"./*": nil, "./*a": nil, "./*ra": nil, "./*xtra": json.RawMessage(`"longest"`)}
+  for range 64 {
+    if target, matched := exportsSubpath(patterns, "./extra"); string(target) != `"longest"` || matched != "e" {
+      t.Fatalf("the longest key lost to a shorter one: %q for %q", target, matched)
+    }
   }
 }

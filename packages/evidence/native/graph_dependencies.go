@@ -56,8 +56,7 @@ type graphDependencies struct {
 
 // typeScriptPopulation is one base whose globs select Program sources.
 type typeScriptPopulation struct {
-  config   graphConfig
-  base     populationBase
+  globs    populationGlobs
   resolved string
 }
 
@@ -65,7 +64,7 @@ type typeScriptPopulation struct {
 func (dependencies *graphDependencies) include(config graphConfig, root string, paths *typeScriptSourcePaths) {
   for _, entry := range typeScriptMatchBasesWithPaths(config, root, paths) {
     dependencies.populations = append(dependencies.populations, typeScriptPopulation{
-      config: config, base: entry.base, resolved: entry.resolved,
+      globs: entry.globs, resolved: entry.resolved,
     })
   }
 }
@@ -78,7 +77,7 @@ func (dependencies *graphDependencies) selects(source rule.ProjectSource) bool {
   physical := filepath.ToSlash(source.PhysicalName)
   for _, population := range dependencies.populations {
     relative, inside := relativeProjectPath(population.resolved, physical)
-    if inside && isTypeScriptPath(relative) && matchesConfiguredTypeScriptFile(population.config, population.base, relative) {
+    if inside && isTypeScriptPath(relative) && population.globs.matches(relative) {
       return true
     }
   }

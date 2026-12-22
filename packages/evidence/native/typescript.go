@@ -19,23 +19,6 @@ func loadTypeScriptInventories(
   return inventories
 }
 
-// extendTypeScriptInventories adds only populations the caller has not already
-// scanned.
-//
-// Graph activation first needs each TypeScript claim's own population, before
-// it is allowed to inspect that claim's references. Once active claims are
-// known, this second pass adds their reference bases without rescanning the
-// claim bases already materialized.
-func extendTypeScriptInventories(
-  root string,
-  sources []*shimast.SourceFile,
-  config graphConfig,
-  inventories map[string]*artifactInventory,
-  governed map[string]bool,
-) {
-  extendTypeScriptInventoriesWithPaths(root, sources, config, inventories, governed, nil, false)
-}
-
 // extendTypeScriptInventoriesMatched scans only Program files matched by at
 // least one configured TypeScript glob while sharing the caller's path resolver.
 // Unmatched Program files (such as sibling workspace packages or node_modules
@@ -77,7 +60,7 @@ func extendTypeScriptInventoriesWithPaths(
       }
       matched := false
       if filterByGlobs || governed != nil {
-        matched = matchesConfiguredTypeScriptFile(config, base, relative)
+        matched = entry.globs.matches(relative)
       }
       if filterByGlobs && !matched {
         continue
@@ -185,6 +168,8 @@ type typeScriptMatchBase struct {
   base     populationBase
   resolved string
   paths    *typeScriptSourcePaths
+  // globs are the sets that select Program sources below this base.
+  globs populationGlobs
 }
 
 func newTypeScriptSourcePaths(root string, inputs evidenceInputReader) *typeScriptSourcePaths {
@@ -233,6 +218,7 @@ func typeScriptMatchBasesWithPaths(
       base:     base,
       resolved: paths.resolveDirectory(resolved),
       paths:    paths,
+      globs:    configuredGlobs(config, artifactTypeScript, base),
     })
   }
   return entries
@@ -2142,41 +2128,4 @@ func encodeTypeScriptIdentity(identity []string) string {
     builder.WriteByte(';')
   }
   return builder.String()
-}
-
-// matchesConfiguredTypeScriptFile reports whether a population rooted at this
-// base selects the file.
-//
-// The base is compared before the globs, for the reason the Markdown side
-// states: a walk covers one base at a time, and another base's patterns say
-// nothing about a path inside this one.
-func matchesConfiguredTypeScriptFile(
-  config graphConfig,
-  base populationBase,
-  path string,
-) bool {
-  for _, claim := range config.Claims {
-    if claim.Type == artifactTypeScript &&
-      claim.Base.Absolute == base.Absolute &&
-      claim.Files.matches(path) {
-      return true
-    }
-    for _, reference := range claim.References {
-      // A package reference reads an installed package from disk, and its
-      // globs are written as a consumer thinks of that package, so they
-      // resolve against the package root rather than the project. Matching
-      // them here against a project-relative path made `lib/**` claim a
-      // project's own `lib/`, and `**/*.ts` claim every file it has,
-      // including the `node_modules` this confinement exists to release.
-      if reference.Package != "" {
-        continue
-      }
-      if reference.Type == artifactTypeScript &&
-        reference.Base.Absolute == base.Absolute &&
-        reference.Files.matches(path) {
-        return true
-      }
-    }
-  }
-  return false
 }

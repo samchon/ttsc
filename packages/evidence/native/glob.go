@@ -83,7 +83,10 @@ func hasWindowsDrivePrefix(value string) bool {
 }
 
 func (set globSet) matches(path string) bool {
-  segments := splitProjectPath(path)
+  return set.matchesSegments(splitProjectPath(path))
+}
+
+func (set globSet) matchesSegments(segments []string) bool {
   included := false
   for _, pattern := range set.Patterns {
     if !matchGlobSegments(pattern.Segments, segments) {
@@ -106,7 +109,10 @@ func (set globSet) matches(path string) bool {
 // `!vendor/**` keeps the walk out of vendor while a `!**/*.spec.ts` closes
 // nothing, and a later positive pattern opens the directory again.
 func (set globSet) couldMatchDescendant(directory string) bool {
-  prefix := splitProjectPath(directory)
+  return set.couldMatchBelow(splitProjectPath(directory))
+}
+
+func (set globSet) couldMatchBelow(prefix []string) bool {
   included := false
   for _, pattern := range set.Patterns {
     if pattern.Exclude {

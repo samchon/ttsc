@@ -264,6 +264,7 @@ func configuredPrismaAddressesWithHealth(
       failedBases = append(failedBases, base)
       continue
     }
+    globs := configuredGlobs(config, artifactPrisma, base)
     err := base.inputs.WalkDir(from, func(current string, entry fs.DirEntry, walkErr error) error {
       if walkErr != nil {
         // The walk root belongs to its population by construction, so a
@@ -283,8 +284,7 @@ func configuredPrismaAddressesWithHealth(
           current,
           walkErr,
           func(relative string) bool {
-            return matchesConfiguredPrismaFile(config, base, relative) ||
-              couldContainConfiguredPrisma(config, base, relative)
+            return globs.matches(relative) || globs.couldMatchDescendant(relative)
           },
         )
         if relevant {
@@ -299,13 +299,13 @@ func configuredPrismaAddressesWithHealth(
           return nil
         }
         relative, ok := relativeProjectPath(from, current)
-        if !ok || !couldContainConfiguredPrisma(config, base, relative) {
+        if !ok || !globs.couldMatchDescendant(relative) {
           return filepath.SkipDir
         }
         return nil
       }
       relative, ok := relativeProjectPath(from, current)
-      if !ok || !matchesConfiguredPrismaFile(config, base, relative) {
+      if !ok || !globs.matches(relative) {
         return nil
       }
       addresses = append(addresses, base.addressOf(relative))
@@ -503,50 +503,6 @@ func configuresPrisma(config graphConfig) bool {
     }
     for _, reference := range claim.References {
       if reference.Type == artifactPrisma {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-func matchesConfiguredPrismaFile(
-  config graphConfig,
-  base populationBase,
-  path string,
-) bool {
-  for _, claim := range config.Claims {
-    if claim.Type == artifactPrisma &&
-      claim.Base.Absolute == base.Absolute &&
-      claim.Files.matches(path) {
-      return true
-    }
-    for _, reference := range claim.References {
-      if reference.Type == artifactPrisma &&
-        reference.Base.Absolute == base.Absolute &&
-        reference.Files.matches(path) {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-func couldContainConfiguredPrisma(
-  config graphConfig,
-  base populationBase,
-  directory string,
-) bool {
-  for _, claim := range config.Claims {
-    if claim.Type == artifactPrisma &&
-      claim.Base.Absolute == base.Absolute &&
-      claim.Files.couldMatchDescendant(directory) {
-      return true
-    }
-    for _, reference := range claim.References {
-      if reference.Type == artifactPrisma &&
-        reference.Base.Absolute == base.Absolute &&
-        reference.Files.couldMatchDescendant(directory) {
         return true
       }
     }

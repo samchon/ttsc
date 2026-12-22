@@ -250,22 +250,34 @@ func markdownParserRegions(source string, document ast.Node, comments bool) []ma
   return regions
 }
 
-// scanMarkdownRegions gives every annotation consumer the same original-byte
-// classification. Two parser passes preserve CommonMark ownership before adding
-// the existing permissive MDX carriers through public parser extension APIs.
-// No rendered text or normalized projection participates in source offsets.
-func scanMarkdownRegions(content string, lines []string) ([]markdownLexicalLine, [][2]int) {
-  baseline := parser.New().Parse([]byte(content))
+// markdownHybridDocument parses the document again with its example carriers,
+// and returns the CommonMark parse itself when no carrier opens.
+//
+// The added parsers act only on an owner, and a line acquires one only where
+// this scan of the whole document finds one too. A document without a carrier
+// outside code and comments therefore parses to the same tree a second time.
+func markdownHybridDocument(content string, baseline ast.Node) ast.Node {
   scan := &markdownHybridParser{Source: content, Protected: markdownParserRegions(content, baseline, true), Ends: map[ast.Node]int{}}
+  if scan.findOwners(0, len(content)); len(scan.Owners) == 0 {
+    return baseline
+  }
+  scan.Owners = nil
   // All block entries share one receiver's ownership state. A known owner
   // resumes before new blocks; headings acquire carriers before ATX parsing,
   // and ordinary carriers acquire ownership after code and quote openers.
-  document := parser.New(parser.WithBlockParsers(
+  return parser.New(parser.WithBlockParsers(
     util.Prioritized[parser.BlockParser](&markdownHybridCarry{Scan: scan}, 0),
     util.Prioritized[parser.BlockParser](&markdownHybridHeading{Scan: scan}, 590),
     util.Prioritized[parser.BlockParser](scan, 850),
   ), parser.WithInlineParsers(util.Prioritized[parser.InlineParser](&markdownHybridInline{Scan: scan}, 50))).Parse([]byte(content))
-  regions := markdownParserRegions(content, document, false)
+}
+
+// scanMarkdownRegions gives every annotation consumer the same original-byte
+// classification. A first parse preserves CommonMark ownership, and a second one
+// adds the existing permissive MDX carriers through public parser extension APIs.
+// No rendered text or normalized projection participates in source offsets.
+func scanMarkdownRegions(content string, lines []string) ([]markdownLexicalLine, [][2]int) {
+  regions := markdownParserRegions(content, markdownHybridDocument(content, parser.New().Parse([]byte(content))), false)
   code := make([]byte, len(content))
   for _, region := range regions {
     kind := byte(1)
@@ -515,12 +527,12 @@ func loadMarkdownBase(
     recordPopulationFailure(inventories, artifactMarkdown, base)
     return problems.add(severity, problem)
   }
+  globs := configuredGlobs(config, artifactMarkdown, base)
   project := func(relative string, inventory *artifactInventory, readErr error) {
     address := base.addressOf(relative)
     inventories[address.Key] = inventory
-    severity := populationSeverity(config, artifactMarkdown, base, relative, "*", false)
     if readErr != nil {
-      problems = problems.add(severity,
+      problems = problems.add(populationSeverity(config, artifactMarkdown, base, relative, "*", false),
         "Evidence graph could not read Markdown file '"+address.Display+"': "+causeText(readErr)+". Fix filesystem access or exclude the file from configured globs.",
       )
       return
@@ -532,9 +544,11 @@ func loadMarkdownBase(
     }
     // Unreadable tags concern the selected file, independently of its symbols
     // or health. They retain the same phase-specific file severity.
-    problems = problems.add(severity, inventory.Unreadable...)
+    if len(inventory.Unreadable) != 0 {
+      problems = problems.add(populationSeverity(config, artifactMarkdown, base, relative, "*", false), inventory.Unreadable...)
+    }
   }
-  err := capture.walk(base, from, config, func(current string, entry fs.DirEntry, walkErr error) error {
+  err := capture.walk(base, from, globs, func(current string, entry fs.DirEntry, walkErr error) error {
     if walkErr != nil {
       // The walk root belongs to its population by construction, so a failure
       // to list it is a failure of the population and is never decided by what
@@ -560,8 +574,7 @@ func loadMarkdownBase(
         current,
         walkErr,
         func(relative string) bool {
-          return matchesConfiguredMarkdownFile(config, base, relative) ||
-            couldContainConfiguredMarkdown(config, base, relative)
+          return globs.matches(relative) || globs.couldMatchDescendant(relative)
         },
       )
       if relevant {
@@ -577,7 +590,7 @@ func loadMarkdownBase(
     if entry.IsDir() {
       if current != from {
         relative, ok := relativeProjectPath(from, current)
-        if !ok || !couldContainConfiguredMarkdown(config, base, relative) {
+        if !ok || !globs.couldMatchDescendant(relative) {
           return filepath.SkipDir
         }
       }
@@ -587,7 +600,7 @@ func loadMarkdownBase(
     if !ok {
       return nil
     }
-    if !matchesConfiguredMarkdownFile(config, base, relative) {
+    if !globs.matches(relative) {
       return nil
     }
     address := base.addressOf(relative)
@@ -600,7 +613,7 @@ func loadMarkdownBase(
   // longer sees them. Reproject their original inventory and failures only
   // where this phase selects the same address.
   for relative, captured := range capture.inventories[base.Absolute] {
-    if _, seen := inventories[base.address(relative)]; !seen && matchesConfiguredMarkdownFile(config, base, relative) {
+    if _, seen := inventories[base.address(relative)]; !seen && globs.matches(relative) {
       project(relative, captured.inventory, captured.err)
     }
   }
@@ -976,57 +989,6 @@ func assignMarkdownDigests(
   for _, unit := range inventory.Units {
     unit.Digest = contentDigest(strings.Join(owned[unit.ID], "\n"))
   }
-}
-
-// matchesConfiguredMarkdownFile reports whether a population rooted at this base
-// selects the file.
-//
-// The base is compared before the globs, because a walk covers one base at a
-// time and another base's patterns say nothing about a path inside this one.
-// Without that comparison a project-rooted `docs/**` would sweep in the
-// `docs` directory of every declared root.
-func matchesConfiguredMarkdownFile(
-  config graphConfig,
-  base populationBase,
-  path string,
-) bool {
-  for _, claim := range config.Claims {
-    if claim.Type == artifactMarkdown &&
-      claim.Base.Absolute == base.Absolute &&
-      claim.Files.matches(path) {
-      return true
-    }
-    for _, reference := range claim.References {
-      if reference.Type == artifactMarkdown &&
-        reference.Base.Absolute == base.Absolute &&
-        reference.Files.matches(path) {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-func couldContainConfiguredMarkdown(
-  config graphConfig,
-  base populationBase,
-  directory string,
-) bool {
-  for _, claim := range config.Claims {
-    if claim.Type == artifactMarkdown &&
-      claim.Base.Absolute == base.Absolute &&
-      claim.Files.couldMatchDescendant(directory) {
-      return true
-    }
-    for _, reference := range claim.References {
-      if reference.Type == artifactMarkdown &&
-        reference.Base.Absolute == base.Absolute &&
-        reference.Files.couldMatchDescendant(directory) {
-        return true
-      }
-    }
-  }
-  return false
 }
 
 // selectedByMarkdownPopulation reports whether any configured population reads

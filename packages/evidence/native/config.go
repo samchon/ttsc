@@ -705,13 +705,11 @@ func normalizeSwaggerSource(value string) (string, string) {
     return "", "local Swagger path '" + value + "' is drive-relative, so it resolves against whatever directory that drive currently sits on rather than against a stable base. Write the full path."
   }
   parsed, err := url.Parse(value)
-  if err != nil {
-    if displaySwaggerSource(value) != value || strings.Contains(value, "://") {
-      return "", "invalid Swagger source '" + displaySwaggerSource(value) + "': the URL could not be parsed."
-    }
-    return "", "invalid Swagger source '" + value + "': " + causeText(err) + "."
+  if err != nil && (displaySwaggerSource(value) != value || strings.Contains(value, "://")) {
+    return "", "invalid Swagger source '" + displaySwaggerSource(value) + "': the URL could not be parsed."
   }
-  if !drive && parsed.Scheme != "" {
+  // A local name may hold what no URL can, such as the '%' of `docs/50%.json`.
+  if !drive && err == nil && parsed.Scheme != "" {
     if parsed.Scheme != "http" && parsed.Scheme != "https" {
       return "", "unsupported URL scheme '" + parsed.Scheme + "'; only http: and https: are supported."
     }
