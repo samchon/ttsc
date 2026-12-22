@@ -196,7 +196,10 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //     has the new spelling.
 //  5. Edit in place and load again: the previous Program is garbage afterwards.
 //  6. Name an edited file as somebody else's input: the Program does not move.
-//  7. Give commands that print, trace or name no config. Each is declined and
+//     Leave an edit untold in an incomplete change: it is found.
+//  7. Edit a config, a package.json and a JSX pragma of files in the Program:
+//     each moves more than its own text.
+//  8. Give commands that print, trace or name no config. Each is declined and
 //     writes nothing, and a broken config does not end the host.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual ResidentCompilation meets a disk that moved without it; its answers, files and refusals are observed.
@@ -326,6 +329,47 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
       }
     }
   })
+  t.Run("untold change", func(t *testing.T) {
+    project := open(t, nil, `"strict":true`)
+    project.compile("first", ResidentChange{})
+    project.edit("src/value.ts", 2)
+    project.compile("incomplete", ResidentChange{})
+    if asked := project.compile("invalidated", ResidentChange{Complete: true, Invalidate: true}); !asked.Loaded {
+      t.Errorf("the asked load did not happen: %+v", asked)
+    }
+  })
+  t.Run("imported config", func(t *testing.T) {
+    project := newResidentProject(t, nil)
+    config := func(more string) string {
+      const file = "/project/tsconfig.json"
+      project.disk.write(file, fmt.Sprintf(`{"compilerOptions":{"noLib":true,"types":[],"module":"nodenext","resolveJsonModule":true,"rootDir":".","outDir":"dist"%s},"include":["src"]}`, more))
+      return file
+    }
+    manifest := "/project/package.json"
+    config("")
+    project.disk.write(manifest, `{"name":"project","type":"commonjs"}`)
+    project.disk.write("/project/src/index.ts", "import * as config from \"../tsconfig.json\";\nimport * as manifest from \"../package.json\";\n// Kept.\nexport const both = [config, manifest];\n")
+    project.compile("first", ResidentChange{})
+    if result := project.compile("config", ResidentChange{Complete: true, Paths: []string{config(`,"removeComments":true`)}}); !result.Loaded {
+      t.Errorf("the config was taken as a source alone: %+v", result)
+    }
+    project.disk.write(manifest, `{"name":"project","type":"module"}`)
+    if result := project.compile("manifest", ResidentChange{Complete: true, Paths: []string{manifest}}); !result.Loaded {
+      t.Errorf("the manifest was taken as a source alone: %+v", result)
+    }
+  })
+  t.Run("jsx runtime", func(t *testing.T) {
+    project := newResidentProject(t, nil)
+    project.configure(`"strict":true,"jsx":"react-jsx"`)
+    for name, attribute := range map[string]string{"first": "number", "second": "string"} {
+      project.disk.write("/project/node_modules/"+name+"/jsx-runtime.d.ts", "export declare const jsx: number;\nexport namespace JSX { interface Element {} interface IntrinsicElements { item: { size: "+attribute+" } } }\n")
+    }
+    view := "/project/src/view.tsx"
+    for _, runtime := range []string{"first", "second"} {
+      project.disk.write(view, "/** @jsxImportSource "+runtime+" */\nexport const view = <item size={1} />;\n")
+      project.compile(runtime, ResidentChange{Complete: true, Paths: []string{view}})
+    }
+  })
   t.Run("declined", func(t *testing.T) {
     for _, args := range [][]string{
       {"--showConfig"},
@@ -355,8 +399,12 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     if result := project.host.Compile(ResidentChange{Complete: true, Paths: []string{config}}); !result.Declined {
       t.Errorf("a missing config: %+v", result)
     }
+    edited := project.edit("src/value.ts", 2)
+    if result := project.host.Compile(ResidentChange{Complete: true, Paths: []string{edited}}); !result.Declined {
+      t.Errorf("a config that is still missing: %+v", result)
+    }
     project.disk.write(config, text)
-    project.compile("restored", ResidentChange{Complete: true, Paths: []string{config, project.edit("src/value.ts", 2)}})
+    project.compile("restored", ResidentChange{Complete: true, Paths: []string{config}})
   })
 }
 
