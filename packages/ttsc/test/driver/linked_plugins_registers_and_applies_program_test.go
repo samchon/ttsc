@@ -44,7 +44,8 @@ func (p *linkedPluginProbe) ApplyProgram(_ *driver.Program, ctx driver.PluginCon
 // diagnostics describe.
 //
 //  1. Register two probes and load a Program with two manifest entries.
-//  2. Emit it, with the first program hook writing new text to the source.
+//  2. Emit it, with the first program hook writing new text to the source, then
+//     reset its projection, which it does not have, and apply again.
 //  3. Require both preambles in registration order, one application each, and
 //     in every hook the Program's cwd, the tsconfig name and its own entry.
 //  4. Require the first text in the output and the second one on disk.
@@ -89,6 +90,11 @@ func TestDriverLinkedPluginsRegistersAndAppliesProgram(t *testing.T) {
   })
   if err != nil || len(diags) != 0 {
     t.Fatalf("EmitAllRaw: diagnostics=%#v err=%v", diags, err)
+  }
+  // Hooks that changed the trees in place must not run over them again.
+  prog.ResetSourceProjection()
+  if err := prog.ApplyLinkedPlugins(); err != nil {
+    t.Fatal(err)
   }
   if !strings.Contains(output, "exports.value = 1;") {
     t.Errorf("the emit left the text it had read:\n%s", output)
