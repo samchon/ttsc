@@ -45,7 +45,7 @@ func TestEmitReusesLoadedProgramInputs(t *testing.T) {
   root := t.TempDir()
   entry, dependency := filepath.Join(root, "entry.ts"), filepath.Join(root, "dependency.ts")
   for name, data := range map[string]string{
-    "tsconfig.json": `{"compilerOptions":{"target":"es2020","module":"commonjs","types":[],"outDir":"dist"},"files":["entry.ts"]}`,
+    "tsconfig.json": `{"compilerOptions":{"target":"es2020","module":"commonjs","types":[],"lib":["es5"],"skipDefaultLibCheck":true,"outDir":"dist"},"files":["entry.ts"]}`,
     "entry.ts":      `import { input } from "./dependency"; export const answer = input + 2;`,
     "dependency.ts": `export const input = 3;`,
   } {

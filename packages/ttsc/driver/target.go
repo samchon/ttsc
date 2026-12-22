@@ -102,9 +102,3 @@ func writeDeclarationShapeDiagnosticFile(builder *strings.Builder, source *ast.S
     builder.WriteString(string(diagnosticFile.FileName()))
   }
 }
-
-// fileDiagnostics returns the bind and semantic diagnostics of one file under
-// the compiler's any-program diagnostic rules.
-func fileDiagnostics(ctx context.Context, program *shimcompiler.Program, file *ast.SourceFile) []*ast.Diagnostic {
-  return shimcompiler.GetDiagnosticsOfAnyProgram(ctx, program, []*ast.SourceFile{file}, false, program.GetBindDiagnostics, program.GetSemanticDiagnostics)
-}

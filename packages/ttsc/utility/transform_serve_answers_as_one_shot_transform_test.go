@@ -6,6 +6,8 @@ import (
   "path/filepath"
   "strings"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/internal/libraryfixture"
 )
 
 // TestTransformServeAnswersAsOneShotTransform verifies the resident transform
@@ -36,6 +38,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The type error separates a failing from a passing generation, the moved declaration a reused diagnostic from a recomputed one, the snapshot document a request-scoped variable from inherited state, and the unchanged source and library lending from reparsing.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project; the one-shot oracle runs in the same process, with the request's variables set for its duration.
 func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
+  libraryfixture.ParseOwn(t)
   root := t.TempDir()
   write := func(name, text string) string {
     t.Helper()
@@ -43,7 +46,7 @@ func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
     writeCheckServeFile(t, file, text)
     return file
   }
-  write("tsconfig.json", `{"compilerOptions":{"lib":["es5"],"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist"},"include":["src"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist"},"include":["src"]}`)
   write("src/provider.ts", "export interface Foo {\n  a: number;\n}\n")
   write("src/consumer.ts", "import type { Foo } from \"./provider\";\nexport const f: Foo = { a: 1 };\n")
   other := write("src/other.ts", "export const other = 1;\n")

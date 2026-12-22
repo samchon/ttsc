@@ -8,6 +8,7 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/internal/libraryfixture"
 )
 
 type sharedFilesMutatingProbe struct{}
@@ -49,6 +50,8 @@ func (sharedFilesCheckingProbe) CheckProgram(*driver.Program, driver.PluginConte
 // @evidence contracts/testing.md#distinguishing-cases Programs without plugins share, a Program with a ProgramPlugin parses its own copy, and a later Program takes the clean tree rather than that copy.
 // @evidence contracts/testing.md#execution-ownership External driver test over temporary projects; each load is handed its own plugins.
 func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
+  runAlone(t)
+  libraryfixture.ParseOwn(t)
   root := t.TempDir()
   config := `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler"},"include":["src"]}`
   writeProjectFile(t, root, "alpha/tsconfig.json", config)

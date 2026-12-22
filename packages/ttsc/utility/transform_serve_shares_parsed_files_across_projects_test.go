@@ -8,6 +8,7 @@ import (
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/internal/libraryfixture"
 )
 
 // TestTransformServeSharesParsedFilesAcrossProjects verifies that one resident
@@ -35,6 +36,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The first two projects share, an edit retains the other Program, a missing directory fails without retiring either Program, and release drops one.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary projects; the one-shot oracle runs in this process, and t.Chdir restores the working directory the handler changes.
 func TestTransformServeSharesParsedFilesAcrossProjects(t *testing.T) {
+  libraryfixture.ParseOwn(t)
   root := t.TempDir()
   t.Chdir(root)
   start, err := os.Getwd()

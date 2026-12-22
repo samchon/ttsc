@@ -53,7 +53,7 @@ func TestCompilerArgumentsRetainTheParserObservation(t *testing.T) {
       t.Fatal(err)
     }
   }
-  write(filepath.Join(project, "tsconfig.json"), `{"files":["main.ts"]}`)
+  write(filepath.Join(project, "tsconfig.json"), `{"compilerOptions":{"types":[],"lib":["es5"]},"files":["main.ts"]}`)
   write(filepath.Join(project, "main.ts"), "export const value=1;\n")
   response := filepath.Join(base, "args.rsp")
   write(response, "--strictNullChecks true \n")

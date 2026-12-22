@@ -42,7 +42,7 @@ func TestSessionDiagnosticsReuseUnaffectedFiles(t *testing.T) {
     }
     return file
   }
-  write("tsconfig.json", `{"compilerOptions":{"lib":["es5"],"strict":true,"noEmit":true,"types":[]},"include":["src"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"noEmit":true,"types":[]},"include":["src"]}`)
   write("src/alpha.ts", "export const alpha: number = \"alpha\";\n")
   beta := write("src/beta.ts", "export const beta: number = \"beta\";\n")
   provider := write("src/provider.ts", "export const value: number = 1;\n")

@@ -12,7 +12,7 @@ import "testing"
 //
 // @evidence contracts/testing.md#behavioral-verification A real driver Session runs native diagnostics and a registered checker-backed contributor over each generation. The test observes both findings, callback counts and the current Program and checker pointers. Its contributor requires public source access to leave the apply latch unset.
 // @evidence contracts/testing.md#independent-expectations The literal type mismatch produces TS2322. The authored boolean-to-number edit changes the type queried by the contributor and removes the linked finding.
-// @evidence contracts/testing.md#distinguishing-cases Full diagnostics run a check contributor, a selected-file query reads compiler diagnostics alone, repeat reuses both answers and an updated generation obtains its own answer. Applying afterwards must still work. Without the private opt-in, only compiler diagnostics appear.
+// @evidence contracts/testing.md#distinguishing-cases Full diagnostics run a check contributor, repeat reuses both answers and an updated generation obtains its own answer. Applying afterwards must still work. Without the private opt-in, only compiler diagnostics appear.
 // @evidence contracts/testing.md#execution-ownership The Go driver runner loads real temporary project inputs with the usual linked manifest and releases the Session after assertions.
 func TestProgramLinkedDiagnosticsUseTheCurrentChecker(t *testing.T) {
   registry := pluginRegistry
@@ -35,12 +35,8 @@ func TestProgramLinkedDiagnosticsUseTheCurrentChecker(t *testing.T) {
   if program.HasLinkedProgramPlugins() {
     t.Fatal("a linked diagnostic check must leave the ASTs eligible for reuse")
   }
-  diagnostic := program.DiagnosticsForFiles(program.sourceFilesRaw())
-  if !containsCode(diagnostic, 2322) || probe.calls != 0 {
-    t.Fatalf("selected files: diagnostics=%v calls=%d", diagnostic, probe.calls)
-  }
   for i := 0; i < 2; i++ {
-    diagnostic = program.Diagnostics()
+    diagnostic := program.Diagnostics()
     if !containsCode(diagnostic, 2322) || !containsCode(diagnostic, 910001) || probe.calls != 1 {
       t.Fatalf("full check %d: diagnostics=%v calls=%d", i, diagnostic, probe.calls)
     }
@@ -49,7 +45,7 @@ func TestProgramLinkedDiagnosticsUseTheCurrentChecker(t *testing.T) {
   changed := "export let value = 1;\nexport const checked: number = value;\n"
   write("index.ts", changed)
   session.Apply(file, changed)
-  diagnostic = session.Program().Diagnostics()
+  diagnostic := session.Program().Diagnostics()
   if len(diagnostic) != 0 || probe.calls != 2 {
     t.Fatalf("after edit: diagnostics=%v calls=%d", diagnostic, probe.calls)
   }

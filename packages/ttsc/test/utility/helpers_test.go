@@ -6,6 +6,8 @@ import (
   "path/filepath"
   "strings"
   "testing"
+
+  _ "github.com/samchon/ttsc/packages/ttsc/internal/libraryfixture"
 )
 
 type apiDiagnostic struct {

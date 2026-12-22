@@ -11,6 +11,7 @@ import (
   "github.com/microsoft/typescript-go/shim/ast"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/internal/libraryfixture"
 )
 
 // TestServeRebuildTakesUnchangedFiles verifies the resident serve host builds
@@ -36,6 +37,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A kept versus a re-parsed source separates lending from a cold rebuild, and the failed update separates committing only a successful generation from replacing the lender with a failed one.
 // @evidence contracts/testing.md#execution-ownership The Go test owns its temporary project and closes every state it builds.
 func TestServeRebuildTakesUnchangedFiles(t *testing.T) {
+  libraryfixture.ParseOwn(t)
   root := writeCheckServeProject(t, "export const value: number = 1;\n")
   main := filepath.Join(root, "src", "main.ts")
   other := filepath.Join(root, "src", "other.ts")

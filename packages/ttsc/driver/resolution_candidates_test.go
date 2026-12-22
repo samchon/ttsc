@@ -35,6 +35,7 @@ func TestTransformGraphReplaysCompilerResolutionSemantics(t *testing.T) {
     "tsconfig.json": `{
   "compilerOptions": {
     "allowJs": true,
+    "lib": ["es5"],
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "moduleSuffixes": [".native", ""],
@@ -133,6 +134,7 @@ export const value: Folder = { value: internal + self };
     jsonReferenceFiles := map[string]string{
       "tsconfig.json": fmt.Sprintf(`{
   "compilerOptions": {
+    "lib": ["es5"],
     "module": "commonjs",
     "resolveJsonModule": %t,
     "target": "es2022"
@@ -190,6 +192,7 @@ export const value = true;
     "tsconfig.json": `{
   "compilerOptions": {
     "allowJs": true,
+    "lib": ["es5"],
     "module": "commonjs",
     "noResolve": true,
     "target": "es2022"
@@ -223,6 +226,7 @@ export const value = true;
   projectReferenceFiles := map[string]string{
     "tsconfig.json": `{
   "compilerOptions": {
+    "lib": ["es5"],
     "module": "commonjs",
     "moduleResolution": "node10",
     "target": "es2022"
@@ -238,6 +242,7 @@ export const parent = true;`,
   "compilerOptions": {
     "composite": true,
     "declaration": true,
+    "lib": ["es5"],
     "module": "commonjs",
     "outDir": "lib",
     "rootDir": "src",
@@ -310,7 +315,7 @@ export const parent = true;`,
   semanticRoot := t.TempDir()
   semanticFiles := map[string]string{
     "tsconfig.json": `{
-  "compilerOptions": { "module": "commonjs", "target": "es2022", "types": ["*"] },
+  "compilerOptions": { "lib": ["es5"], "module": "commonjs", "target": "es2022", "types": ["*"] },
   "files": ["src/main.ts"]
 }`,
     "src/main.ts": `export const value = fixtureTypeGlobal;`,

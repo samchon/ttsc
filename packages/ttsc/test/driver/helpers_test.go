@@ -11,6 +11,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  _ "github.com/samchon/ttsc/packages/ttsc/internal/libraryfixture"
 )
 
 // readFileForTest returns one fixture artifact as text.

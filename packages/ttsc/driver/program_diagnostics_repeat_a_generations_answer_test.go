@@ -29,7 +29,7 @@ func TestProgramDiagnosticsRepeatAGenerationsAnswer(t *testing.T) {
     t.Run(fmt.Sprintf("incremental %v", incremental), func(t *testing.T) {
       root := t.TempDir()
       write := residentFixtureWriter(t, root)
-      write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[],"lib":["es2022"],"target":"es2022"},"include":["src"]}`)
+      write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[],"lib":["es2022"],"skipDefaultLibCheck":true,"target":"es2022"},"include":["src"]}`)
       write("src/alpha.ts", "declare const resource: { [Symbol.dispose](): void };\nexport function run(): void {\n  using held = resource;\n}\n")
       write("src/beta.ts", "export const beta: number = \"beta\";\n")
       session, diags, err := NewSession(root, "tsconfig.json", LoadProgramOptions{ForceNoEmit: true, IncrementalDiagnostics: incremental})

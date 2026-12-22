@@ -24,7 +24,7 @@ import (
 func TestLinkedCheckProofDoesNotSurviveInvalidation(t *testing.T) {
   root := t.TempDir()
   write := residentFixtureWriter(t, root)
-  write("tsconfig.json", `{"compilerOptions":{"types":[]},"files":["index.ts"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"types":[],"lib":["es5"],"skipDefaultLibCheck":true},"files":["index.ts"]}`)
   write("index.ts", "export const value = 1;\n")
   file := write("lint.config.json", `{"rules":{"no-var":"warn"}}`)
   registry := pluginRegistry

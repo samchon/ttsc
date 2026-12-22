@@ -13,6 +13,8 @@ import (
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+
+  _ "github.com/samchon/ttsc/packages/ttsc/internal/libraryfixture"
 )
 
 // memoryConfig is the project of a test that asks how a session reuses results.

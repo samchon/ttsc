@@ -1606,27 +1606,6 @@ func (p *Program) PluginObservationsIncomplete() bool {
   return p != nil && p.plugins.inputs.hasIncompleteObservations()
 }
 
-// Diagnostics returns project diagnostics that must block compilation or
-// runtime execution before any JavaScript is emitted or evaluated. Under
-// IncrementalDiagnostics, files upstream proves unaffected since the previous
-// generation keep that generation's semantic diagnostics (#2011). A generation
-// asked again repeats its first answer: upstream skips the semantic stage when
-// asked again after its checking found a global diagnostic.
-// A linked analysis-only check can contribute diagnostics from that same
-// generation without becoming a Program mutation hook.
-//
-// @evidence contracts/common.md#principled-implementation Full diagnostics include latched failures and explicitly linked read-only checks. Program mutation hooks stay outside the diagnostic query.
-// @evidence contracts/common.md#clear-and-simple-design Nil file selection delegates to the shared aggregation owner.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The query neither fabricates success nor retries a plugin transform; native checker queries may populate their normal diagnostic state.
-// @evidence contracts/common.md#meaningful-documentation Native prose identifies the pre-execution boundary following the documentation skill.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation This entry selects resident compiler diagnostics without a native filename or filesystem policy of its own; any plugin-supplied error formatting remains that implementation's responsibility.
-// @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost; the nil selection wrapper does not make delegated work constant-time.
-// @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream wrapper reuses per-file semantic diagnostics under its version, reference and signature proof. Linked diagnostics also require unchanged external rule inputs.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The compiler and linked answers expire on generation changes or Close. External input changes also release the linked answer. The incremental wrapper keeps its per-file state until the next answer or Close. Converted diagnostics transfer to the caller without a result-byte cap.
-func (p *Program) Diagnostics() []Diagnostic {
-  return p.diagnostics(nil)
-}
-
 // InvalidateLinkedDiagnostics discards a linked check's answer after its
 // external inputs change. The caller must still update changed source files
 // through the Session. The next full diagnostic query rechecks the rules.
@@ -1768,27 +1747,24 @@ func (p *Program) MovedDeclarations(base weak.Pointer[shimcompiler.Program]) (ma
   return p.incremental.MovedDeclarations(base)
 }
 
-// DiagnosticsForFiles selects native diagnostic queries for the supplied files,
-// including program/global findings when the native syntax/options stages reach
-// them. Type resolution can still inspect dependencies outside that selection.
-// A nil slice requests the whole program; an empty non-nil slice performs no
-// compiler query but still reports any latched plugin failure. It carries no
-// result between generations; callers that need the complete project use
-// Diagnostics.
+// Diagnostics returns project diagnostics that must block compilation or
+// runtime execution before any JavaScript is emitted or evaluated. Under
+// IncrementalDiagnostics, files upstream proves unaffected since the previous
+// generation keep that generation's semantic diagnostics (#2011). A generation
+// asked again repeats its first answer: upstream skips the semantic stage when
+// asked again after its checking found a global diagnostic.
+// A linked analysis-only check can contribute diagnostics from that same
+// generation without becoming a Program mutation hook.
 //
-// @evidence contracts/common.md#principled-implementation Selected-file queries preserve the native staged global/program qualification when applicable, and nil versus empty selection remains explicit.
-// @evidence contracts/common.md#clear-and-simple-design Selection delegates to the existing aggregation policy.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Global findings and current-generation diagnostics are not replaced by narrower cached success.
-// @evidence contracts/common.md#meaningful-documentation Native prose explains selection and complete-project alternatives following the documentation skill.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation Resident AST selection performs no native path resolution.
-// @evidence contracts/performance.md#efficient-algorithms Each selected file invokes the native staged query, which can repeat global/config work and inspect dependent types; combined findings then undergo AST filtering, sorting/deduplication and message/location conversion. Selected-file count, checker/source work and accumulated finding/text size govern cost.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller owns invalidated-closure selection; this method owns no cache validity decision.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Native checker state remains with Program; copied diagnostics and raw source references transfer to the caller without a byte cap here. This selection entry acquires no separate cache or checker lease.
-func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
-  return p.diagnostics(files)
-}
-
-func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
+// @evidence contracts/common.md#principled-implementation Full diagnostics include latched failures and explicitly linked read-only checks. Program mutation hooks stay outside the diagnostic query.
+// @evidence contracts/common.md#clear-and-simple-design One method gathers the compiler's, the driver's and the linked checks' findings of a generation.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The query neither fabricates success nor retries a plugin transform; native checker queries may populate their normal diagnostic state.
+// @evidence contracts/common.md#meaningful-documentation Native prose identifies the pre-execution boundary following the documentation skill.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation This entry selects resident compiler diagnostics without a native filename or filesystem policy of its own; any plugin-supplied error formatting remains that implementation's responsibility.
+// @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost.
+// @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream wrapper reuses per-file semantic diagnostics under its version, reference and signature proof. Linked diagnostics also require unchanged external rule inputs.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The compiler and linked answers expire on generation changes or Close. External input changes also release the linked answer. The incremental wrapper keeps its per-file state until the next answer or Close. Converted diagnostics transfer to the caller without a result-byte cap.
+func (p *Program) Diagnostics() []Diagnostic {
   if p == nil || p.TSProgram == nil {
     return []Diagnostic{{Message: "driver: nil program"}}
   }
@@ -1830,18 +1806,18 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   }
   ctx := context.Background()
   var raw []*ast.Diagnostic
-  if files == nil && p.wholeDiagnosticsOf == p.TSProgram {
+  if p.wholeDiagnosticsOf == p.TSProgram {
     // Asking upstream again would skip the semantic stage once its checking
     // found a global diagnostic; the generation's answer has not moved.
     raw = slices.Clone(p.wholeDiagnostics)
     p.checkedFiles = 0
-  } else if files == nil && p.IncrementalDiagnostics() {
+  } else if p.IncrementalDiagnostics() {
     // An updated generation re-checks only what upstream marks affected and
     // the files whose stored diagnostics name a replaced file. Text versions
     // are what upstream compares, so ASTs a linked plugin mutated never reuse.
     raw = p.incremental.Diagnostics(ctx, p.TSProgram)
     p.checkedFiles = p.incremental.Checked()
-  } else if files == nil {
+  } else {
     raw = shimcompiler.GetDiagnosticsOfAnyProgram(
       ctx,
       p.TSProgram,
@@ -1850,12 +1826,8 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
       p.TSProgram.GetBindDiagnostics,
       p.TSProgram.GetSemanticDiagnostics,
     )
-  } else {
-    for _, file := range files {
-      raw = append(raw, fileDiagnostics(ctx, p.TSProgram, file)...)
-    }
   }
-  if files == nil && p.wholeDiagnosticsOf != p.TSProgram {
+  if p.wholeDiagnosticsOf != p.TSProgram {
     if p.sourceInputs != nil {
       p.inputObserver.mergeFrom(p.sourceInputs)
     }
@@ -1866,7 +1838,7 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
     }
   }
   out = append(out, p.convertProgramDiagnostics(shimcompiler.SortAndDeduplicateDiagnostics(raw))...)
-  if files == nil && !p.linkedAnalysisActive {
+  if !p.linkedAnalysisActive {
     if !p.linkedDiagnosticsCurrent {
       p.linkedDiagnostics = p.plugins.diagnostics(p)
       p.reportedChanges = reportedChanges{}
