@@ -118,9 +118,9 @@ func TestTransformGraphReplaysOnlyWhatAnEditCanMove(t *testing.T) {
   // An update asks nothing again about the types every file takes, so what the
   // last graph found out about them stays.
   refused := *graph
-  refused.universalFailure = true
-  if again, _ := UpdateTransformGraph(program, root, nil, &refused); !slices.Equal(moved(again), everyone) {
-    t.Errorf("a refused type discovery was forgotten for all but %q", moved(again))
+  refused.universal, refused.universalFailure = []string{"node_modules/@types"}, true
+  if again, _ := UpdateTransformGraph(program, root, nil, &refused); !slices.Equal(moved(again), everyone) || !slices.Contains(again.ResolutionInputs, "node_modules/@types") {
+    t.Errorf("a refused type discovery was forgotten for all but %q, with the inputs %v", moved(again), again.ResolutionInputs)
   }
   for _, step := range []struct {
     name, file, text string

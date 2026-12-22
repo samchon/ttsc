@@ -20,6 +20,8 @@ import (
 //     scheduled.
 //  3. Answer under a short idle period while a release blocks: AfterAnswer
 //     returns at once, and the release runs once the period passes.
+//  4. Fire the timer of an earlier answer and one of a cancelled answer: neither
+//     releases.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual Releaser schedules a supplied release whose calls are counted; the test ends an idle period by resetting the in-package timer instead of sleeping for it.
 // @evidence contracts/testing.md#independent-expectations Counts follow from the contract: one release per burst after idleness, none after a request.
@@ -69,6 +71,22 @@ func TestReleaserWaitsForAnIdleHost(t *testing.T) {
   blocking.Wait()
   if got := calls.Load(); got != 2 {
     t.Fatalf("releases after the short idle period = %d, want 2", got)
+  }
+
+  // 4. A timer that already fired for an earlier answer, or for a cancelled
+  // one, finds its turn gone.
+  late := New(func() { calls.Add(1) }, time.Hour)
+  late.AfterAnswer()
+  earlier := late.generation
+  late.AfterAnswer()
+  late.done.Add(1)
+  late.fire(earlier)
+  late.BeforeRequest()
+  late.done.Add(1)
+  late.fire(late.generation)
+  late.Wait()
+  if got := calls.Load(); got != 2 {
+    t.Fatalf("releases after two late timers = %d, want 2", got)
   }
 }
 

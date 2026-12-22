@@ -47,6 +47,8 @@ func TestRewritePatchesOnlyTheCallsItNames(t *testing.T) {
     {name: "an optional access first", source: ambient, text: "p?.run(1);\np.run(2);\n", replacements: []string{"A"}, want: "p?.run(1);\nA;\n"},
     {name: "a call inside a removed one", source: ambient, text: "p.run(p.run(1));\np.run(2);\n", replacements: []string{"A", "B"}, want: "A;\nB;\n"},
     {name: "JSX around a call", source: ambient, output: "index.jsx", text: "f(<b>{p.run(1)}</b>);\n", replacements: []string{"A"}, want: "f(<b>{A}</b>);\n"},
+    {name: "a CommonJS output", source: ambient, output: "index.cjs", text: "p.run(1);\n", replacements: []string{"A"}, want: "A;\n"},
+    {name: "an ES module output", source: ambient, output: "index.mjs", text: "p.run(1);\n", replacements: []string{"A"}, want: "A;\n"},
     {
       name: "a retained default import", source: "import p from \"m\";\n",
       text: "import p from \"m\";\np.run(1);\n", replacements: []string{"A"}, want: "import p from \"m\";\nA;\n",
