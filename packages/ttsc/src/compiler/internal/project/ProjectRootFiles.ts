@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -12,8 +11,8 @@ import { walkCompilerDirectories } from "../input/walkCompilerDirectories";
 import { outputText } from "../outputText";
 import { resolveTsgo } from "../resolveTsgo";
 import { spawnNative } from "../spawnNative";
+import { configTextPremises } from "./configTextPremises";
 import { readProjectConfig } from "./readProjectConfig";
-import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
 
 /**
  * The root files a config selects, as the compiler itself reports them.
@@ -161,10 +160,7 @@ export namespace ProjectRootFiles {
    * candidate its `extends` could select, and the names in each directory its
    * include patterns reach that its extensions can select.
    *
-   * A chain with a config named through a link anywhere in its path, and one
-   * whose package lookup Node decided, have no such list. A package the
-   * compiler's own rule selected is looked up again by each reading, and stands
-   * by where its files lead (samchon/ttsc#2602).
+   * {@link configTextPremises} says which chains have no such list.
    */
   function premises(
     config: string,
@@ -178,21 +174,11 @@ export namespace ProjectRootFiles {
         cwd: path.dirname(config),
         tsconfig: config,
       });
-      if (project.configInputsComplete !== true) return undefined;
-      const packaged = project.configPackageInputs!;
+      const texts = configTextPremises(config, project);
+      if (texts === undefined) return undefined;
       const read = (file: string) => project.configFiles!.get(file)!;
       const groups = compilerIncludeDirectories(project.configPaths, [], read);
       if (groups === undefined) return undefined;
-      const files: [string, string | null][] = [];
-      for (const file of new Set([
-        config,
-        ...project.configInputs!.filter((file) => !packaged.has(file)),
-        ...project.configPaths,
-      ])) {
-        const text = inputText(file);
-        if (text === undefined) return undefined;
-        files.push([file, text]);
-      }
       const extensions = CompilerRootNames.extensions(
         project.configPaths,
         [],
@@ -217,34 +203,10 @@ export namespace ProjectRootFiles {
                 ],
           );
         }
-      const packages = [...packaged].flatMap(([file, kind]) =>
-        kind === "read"
-          ? [[file, resolvePhysicalProjectPath(file, "extended config")]]
-          : [],
-      );
-      return [compiler, config, files, packages, directories];
+      return [compiler, config, texts.files, texts.packages, directories];
     } catch {
       return undefined;
     }
-  }
-
-  /**
-   * The digest of a config input, `"directory"` for a directory, null when
-   * nothing is there, or undefined for a file reached through a link. A link's
-   * target can move unseen, and below a linked directory the config reader and
-   * the compiler resolve `..` in different trees (samchon/ttsc#2557).
-   */
-  function inputText(file: string): string | null | undefined {
-    const stats = fs.lstatSync(file, { throwIfNoEntry: false });
-    if (stats === undefined) return null;
-    if (stats.isSymbolicLink()) return undefined;
-    if (stats.isDirectory()) return "directory";
-    if (resolvePhysicalProjectPath(file, "extended config") !== file)
-      return undefined;
-    return crypto
-      .createHash("sha256")
-      .update(fs.readFileSync(file))
-      .digest("hex");
   }
 
   /**

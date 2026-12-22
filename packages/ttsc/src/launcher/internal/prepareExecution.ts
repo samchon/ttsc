@@ -59,7 +59,7 @@ import { runtimeEmitProfile } from "./runtimeEmitProfile";
  * @evidence contracts/common.md#meaningful-documentation Separate native paragraphs explain discovery, cleanup and mandatory producer provenance; result members distinguish relative output-list paths from absolute output-to-source records without property acknowledgments.
  * @evidence contracts/portability.md#os-neutral-implementation Native path/identity helpers preserve lexical discovery separately from best-effort native source/cache coordinates. Cooperating directory locks serialize ownership mutations without pinning filesystem objects; the private output layout encodes distinct volume roots through native path operations rather than shell commands, and creates no link to or copy of a user file.
  * @evidence contracts/performance.md#efficient-algorithms Delegated config discovery, effective-options preparation and compilation precede native output inventory and provenance-shape inspection. Each nonempty entry lookup builds an EmitOwnershipIndex with record/path/identity costs; an empty inventory or unowned entry selects the additional checked build. No user file is linked or copied into the private layout, so preparation adds no per-entry work over the project's own directories.
- * @evidence contracts/performance.md#reuse-equivalent-work A context retains the accepted producer record and output inventory for lookup and transfer, without synthesizing ownership or re-reading producer observations. Lookup indexes are constructed per lookup. One original-request reader serves source-root selection, the profile and argument lowering within this context; changed lowered arguments and completed-emit provenance keep their separate observations. Checked fallback shares its own overlay reader within that build and then replaces the generation and recomputes the context profile.
+ * @evidence contracts/performance.md#reuse-equivalent-work A context retains the accepted producer record and output inventory for lookup and transfer, without synthesizing ownership or re-reading producer observations. Lookup indexes are constructed per lookup. One original-request reader serves source-root selection, the profile and argument lowering within this context; changed lowered arguments and completed-emit provenance keep their separate observations. Checked fallback shares its own overlay reader within that build and then replaces the generation; the context keeps the profile of its first reader.
  * @evidence contracts/performance.md#bound-retention-and-release-resources A returned context owns one claimed generation at the resolved cache coordinate. Later failures attempt relinquishment and recursive removal under its cooperative lock; cleanup errors are swallowed to preserve the initiating failure and can retain storage. Success transfers cleanupDir and runtimeCacheDir to the caller, while delegated compilers, identity contexts and construction failures retain their own lifecycle responsibilities.
  */
 export function prepareExecution(
@@ -335,12 +335,7 @@ function buildEntryProject(
   entry: string,
 ): void {
   const request = entryProjectRequest(context, options, entry);
-  useEntryBuild(
-    context,
-    options,
-    request.emitDir,
-    buildSingleRootProject(request),
-  );
+  useEntryBuild(context, request.emitDir, buildSingleRootProject(request));
 }
 
 /** The entry-alone request of this run, stored when the run has a store. */
@@ -381,7 +376,6 @@ function entryProjectRequest(
 /** Point the context at an entry-alone build. */
 function useEntryBuild(
   context: ReturnType<typeof createProjectContext>,
-  options: NonNullable<Parameters<typeof prepareExecution>[1]>,
   emitDir: string,
   built: ReturnType<typeof buildSingleRootProject>,
 ): void {
@@ -396,16 +390,9 @@ function useEntryBuild(
     built.emittedSources,
     context.tsconfig,
   );
+  // The context keeps the project's own module options: the synthesized config
+  // only extends it with overrides that do not touch the module format.
   context.runtimeRootDir = built.rootDir;
-  // Classified by the project itself: the synthesized config only extends it
-  // with overrides that do not touch the module format, and a per-run one is
-  // already removed, so a response file expanded through `--showConfig` could
-  // not read it again.
-  context.moduleOptions = runtimeEmitProfile(
-    context.project,
-    options.passthrough,
-    options.binary,
-  ).moduleOptions;
 }
 
 /**
@@ -497,6 +484,8 @@ function createProjectContext(
     options.passthrough,
     options.binary,
     env,
+    undefined,
+    () => openRunRecords(cwd, root, options, env),
   );
   const privateEmitRootDir = resolveRuntimeSourceRoot(
     project,
@@ -638,18 +627,9 @@ function discoverOwningProject(
     env,
     file,
     parsed: nearest.configFiles,
-    // The root the run's own records go to, so an unchanged solution is
-    // selected without a compiler (samchon/ttsc#2455).
-    records: () =>
-      options.runtimeCache === false ||
-      env.TTSX_DISABLE_CACHE === "1" ||
-      env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1"
-        ? undefined
-        : PluginContentIdentities.open({
-            projectRoot: nearest.root,
-            cacheDir: resolveCacheDir(cwd, options.cacheDir),
-            env,
-          }),
+    // An unchanged solution is selected without a compiler
+    // (samchon/ttsc#2455).
+    records: () => openRunRecords(cwd, nearest.root, options, env),
     tsconfig: nearest.path,
   });
   return owning === path.resolve(nearest.path)
@@ -658,6 +638,27 @@ function discoverOwningProject(
         cwd,
         projectRoot: options.projectRoot,
         tsconfig: owning,
+      });
+}
+
+/**
+ * Open the store of the compiler's answers under the root the run's own records
+ * go to, or nothing for a run without a persistent cache.
+ */
+function openRunRecords(
+  cwd: string,
+  projectRoot: string,
+  options: NonNullable<Parameters<typeof prepareExecution>[1]>,
+  env: NodeJS.ProcessEnv,
+): PluginContentIdentities.Store | undefined {
+  return options.runtimeCache === false ||
+    env.TTSX_DISABLE_CACHE === "1" ||
+    env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1"
+    ? undefined
+    : PluginContentIdentities.open({
+        projectRoot,
+        cacheDir: resolveCacheDir(cwd, options.cacheDir),
+        env,
       });
 }
 

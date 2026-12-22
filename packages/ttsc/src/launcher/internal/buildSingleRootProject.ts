@@ -396,11 +396,22 @@ function compile(
     tsconfig,
   });
   fs.mkdirSync(props.emitDir, { recursive: true });
+  const env = SidecarEnvironment.merge(process.env, options.env);
   const effectiveOptions = readEffectiveCompilerOptions(
     project,
     options.passthrough,
     options.binary,
-    SidecarEnvironment.merge(process.env, options.env),
+    env,
+    undefined,
+    // Only a kept config is asked about again.
+    () =>
+      runtime === undefined
+        ? undefined
+        : PluginContentIdentities.open({
+            projectRoot: original.root,
+            cacheDir: path.dirname(runtime.directory),
+            env,
+          }),
   );
   const kept =
     runtime === undefined

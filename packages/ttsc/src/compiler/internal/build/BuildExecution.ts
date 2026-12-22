@@ -1651,6 +1651,16 @@ export namespace BuildExecution {
       execution.tsgo.binary,
       compilerEnv(options.env),
       compilerArgsCwd,
+      // A runtime build asks again in each run that compiles.
+      () =>
+        options.runtimeCacheDir === undefined
+          ? undefined
+          : (execution.identities ??
+            PluginContentIdentities.open({
+              projectRoot: execution.projectRoot,
+              cacheDir: path.dirname(options.runtimeCacheDir),
+              env: SidecarEnvironment.merge(process.env, options.env),
+            })),
     );
     if (answer !== null)
       shownOptions.set(execution.compilerSelection, { answer, question });
