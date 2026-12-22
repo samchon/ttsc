@@ -1,7 +1,7 @@
 "use strict";
 /**
  * Refuses every process start, every connection off this machine and every
- * write into the checkout, the user's home or the shared temporary folder in
+ * write into the checkout, the user's home or a shared temporary folder in
  * this thread. `UnitWorkerPool` preloads it with `--require`, which also runs
  * in every worker thread; `--import` does not reach a thread that evaluates its
  * source. A thread with flags of its own inherits none, so it gets the preload
@@ -38,9 +38,11 @@ const checkout = path.resolve(__dirname, "../../../..");
 function places() {
   const { TTSC_TEST_RUN_ROOT, TTSC_UNIT_TRACE } = process.env;
   const temporary = [os.tmpdir(), TTSC_TEST_RUN_ROOT].filter(Boolean);
-  // The run root lies in the temporary folder all processes of the user share.
-  // A file left there outlives the run, and on POSIX no other folder covers it.
+  // The temporary folders other processes share: the run root's own, and on
+  // POSIX /tmp, which ttsc tries when the first is unusable and macOS keeps
+  // apart from it. A file left there outlives the run.
   const shared = TTSC_TEST_RUN_ROOT ? [path.dirname(TTSC_TEST_RUN_ROOT)] : [];
+  if (process.platform !== "win32") shared.push("/tmp");
   const spell = (folders) => [
     ...folders,
     ...folders.map((folder) => fs.realpathSync.native(folder)),
@@ -53,6 +55,9 @@ function places() {
       path.join(checkout, "node_modules", ".cache", "ttsc-test-modules"),
       ...(TTSC_UNIT_TRACE ? [TTSC_UNIT_TRACE] : []),
     ],
+    // The path of a Unix socket has a short limit, which macOS's temporary
+    // folder exceeds, so the transform pool places its socket below /tmp.
+    prefixes: spell(shared).map((folder) => path.join(folder, "ttsc-pool-")),
   };
   workerThreads.setEnvironmentData(PLACES, found);
   return found;

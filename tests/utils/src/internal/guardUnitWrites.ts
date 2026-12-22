@@ -11,7 +11,8 @@ import { fileURLToPath } from "node:url";
  * that leads out of it is not followed.
  *
  * @param target Module object whose functions are replaced, with its promises.
- * @param places Absolute folders that are protected, and those open in them.
+ * @param places Absolute folders that are protected, those open in them, and
+ *   the beginnings of names that are open too, for a folder named at random.
  * @param refuse Records the refused deed and throws.
  * @evidence contracts/common.md#principled-implementation Every public function of fs that creates, changes or removes a name is wrapped at the argument that names its target, and open is judged by its flags, which also covers write streams.
  * @evidence contracts/common.md#clear-and-simple-design One table names the functions and arguments, and one check serves the synchronous, callback and promise forms.
@@ -24,13 +25,18 @@ import { fileURLToPath } from "node:url";
  */
 export function guardUnitWrites(
   target: typeof fs,
-  places: { guarded: readonly string[]; open: readonly string[] },
+  places: {
+    guarded: readonly string[];
+    open: readonly string[];
+    prefixes: readonly string[];
+  },
   refuse: (deed: string) => never,
 ): void {
   const normalize = (location: string): string =>
     path.resolve(location).toLowerCase();
   const guarded = places.guarded.map(normalize);
   const open = places.open.map(normalize);
+  const prefixes = places.prefixes.map(normalize);
   const check = (location: unknown): void => {
     const file =
       typeof location === "string"
@@ -45,7 +51,11 @@ export function guardUnitWrites(
     const normalized = normalize(file);
     const lies = (folder: string): boolean =>
       normalized === folder || normalized.startsWith(folder + path.sep);
-    if (guarded.some(lies) && !open.some(lies))
+    if (
+      guarded.some(lies) &&
+      !open.some(lies) &&
+      !prefixes.some((prefix) => normalized.startsWith(prefix))
+    )
       refuse(`write ${path.resolve(file)}`);
   };
   type Functions = Record<string, (...args: unknown[]) => unknown>;

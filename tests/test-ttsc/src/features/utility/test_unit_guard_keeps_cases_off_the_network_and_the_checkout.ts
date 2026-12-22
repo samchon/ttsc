@@ -11,7 +11,7 @@ import { guardUnitConnections } from "../../../../utils/src/internal/guardUnitCo
 import { guardUnitWrites } from "../../../../utils/src/internal/guardUnitWrites";
 
 /**
- * Verifies no unit case can write into the checkout, the user's home or the
+ * Verifies no unit case can write into the checkout, the user's home or a
  * shared temporary folder, or connect to another machine.
  *
  * A file left there changes later cases and the user's work, and a registry
@@ -22,7 +22,7 @@ import { guardUnitWrites } from "../../../../utils/src/internal/guardUnitWrites"
  * 2. Name the protected folder by a relative path, a URL, bytes and another case,
  *    and stay beside it, in the open folder and at reads.
  * 3. Guard a socket class and give it each form of address.
- * 4. Write into the checkout and beside the run root from a thread whose
+ * 4. Write into the checkout and the shared folders from a thread whose
  *    environment names no temporary folder, and write into the case's own there.
  *
  * @evidence contracts/testing.md#behavioral-verification The guards wrap an object and a class the case supplies, whose originals record the calls that reach them. The installed guard is asked in a thread, where a refusal belongs to no case.
@@ -71,7 +71,11 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
       promises,
       constants: fs.constants,
     }) as unknown as typeof fs,
-    { guarded: [root], open: [path.join(root, "open")] },
+    {
+      guarded: [root],
+      open: [path.join(root, "open")],
+      prefixes: [path.join(root, "random-")],
+    },
     refuse,
   );
 
@@ -99,7 +103,12 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
     assert.throws(() => target.openSync!(inside, flags), error);
   assert.deepEqual(reached, []);
   refusals = enter("test_allowed");
-  for (const location of [`${root}-other`, path.join(root, "open", "file"), 7])
+  for (const location of [
+    `${root}-other`,
+    path.join(root, "open", "file"),
+    path.join(root, "random-1", "file"),
+    7,
+  ])
     target.writeFileSync!(location, "");
   for (const flags of [undefined, "r", "rs", fs.constants.O_RDONLY])
     target.openSync!(inside, flags);
@@ -107,7 +116,7 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
   await promises.writeFile!(outside, "");
   assert.deepEqual(refusals(), []);
   assert.deepEqual(reached, [
-    ...Array(3).fill("writeFileSync"),
+    ...Array(4).fill("writeFileSync"),
     ...Array(4).fill("openSync"),
     "copyFileSync",
     "writeFile",
@@ -144,6 +153,11 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
 
   // 4.
   const written = path.join(TestProject.tmpdir("ttsc-unit-guard-"), "file");
+  // Beside the run root, and in the other folder every process writes to.
+  const shared = [
+    path.dirname(process.env.TTSC_TEST_RUN_ROOT!),
+    ...(process.platform === "win32" ? [] : ["/tmp"]),
+  ].map((folder) => path.join(folder, "ttsc-unit-guard", "missing"));
   const thread = new Worker(
     `(async () => {
       const { workerData, parentPort } = require("node:worker_threads");
@@ -155,7 +169,8 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
       const errors = [fetchError];
       try { writeFileSync(workerData.missing, ""); } catch ({ message }) { errors.push(message); }
       await rm(workerData.missing).catch(({ message }) => errors.push(message));
-      await rm(workerData.shared).catch(({ message }) => errors.push(message));
+      for (const name of workerData.shared)
+        await rm(name).catch(({ message }) => errors.push(message));
       parentPort.postMessage(errors);
     })()`,
     {
@@ -168,12 +183,7 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
           "ttsc-unit-guard",
           "missing",
         ),
-        // Beside the run root, where every process of the user writes.
-        shared: path.join(
-          path.dirname(process.env.TTSC_TEST_RUN_ROOT!),
-          "ttsc-unit-guard",
-          "missing",
-        ),
+        shared,
       },
     },
   );
@@ -182,7 +192,7 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
     thread.once("error", reject);
   });
   await thread.terminate();
-  assert.equal(errors.length, 4);
+  assert.equal(errors.length, 3 + shared.length);
   assert.match(errors[0]!, /must not connect to registry\.invalid:80/);
   for (const error of errors.slice(1)) assert.match(error, /must not write/);
   assert.equal(fs.existsSync(written), true);
