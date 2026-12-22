@@ -100,11 +100,17 @@ export async function test_strip_config_evaluation_answers_for_every_export(): P
   const answer = (value: unknown): string =>
     `stdout 0 ${JSON.stringify({ value, ...observations })}`;
 
+  // Unwrapping ends even where every default has another.
+  const endless: { default?: unknown; toJSON: () => unknown } = {
+    toJSON: () => ({ calls: ["endless"] }),
+  };
+  endless.default = endless;
   const accepted: [string, unknown, unknown][] = [
       ["a default beside named keys", { calls: ["named"], default: { calls: ["default"] } }, { calls: ["default"] }],
-      ["a transpiled default", { default: { default: { calls: ["nested"] } } }, { calls: ["nested"] }],
+      ["a default below transpiled defaults", { default: { default: { default: { calls: ["nested"] } } } }, { calls: ["nested"] }],
       ["a module without a default", { calls: ["named"] }, { calls: ["named"] }],
       ["an empty object", { default: {} }, {}],
+      ["a default that leads to itself", endless, { calls: ["endless"] }],
       ["an async function under a default", { default: { default: async () => ({ statements: ["debugger"] }) } }, { statements: ["debugger"] }],
       ["a value JSON writes in its own way", { default: { calls: undefined, toJSON: () => ({ calls: ["json"] }) } }, { calls: ["json"] }],
   ];
@@ -160,6 +166,8 @@ export async function test_strip_config_evaluation_answers_for_every_export(): P
     assert.equal(code, 1);
     const [printed, ...rest] = steps.filter((step) => step !== "observe");
     assert.ok(printed?.startsWith(`stderr ${stack}`), printed);
+    // The reader of an Error gets its stack.
+    assert.equal(/\n +at /.test(printed), /^\w*Error: /.test(stack), printed);
     assert.deepEqual(rest, [
       `stdout 1 ${JSON.stringify({ __ttscLoaderError: reason })}`,
       "exit 1",

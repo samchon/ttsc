@@ -100,10 +100,13 @@ export async function test_banner_config_evaluation_answers_for_every_export(): 
   const answer = (value: unknown): string =>
     `stdout 0 ${JSON.stringify({ value, ...observations })}`;
 
+  // Unwrapping ends even where every default has another.
+  const endless: { default?: unknown } = {};
+  endless.default = endless;
   const accepted: [string, unknown, unknown][] = [
       ["a default beside a named text", { text: "named", default: { text: "default" } }, { text: "default" }],
       ["an outer text over a nested default", { default: { text: "outer", default: { text: "inner" } } }, { text: "outer" }],
-      ["a transpiled default", { default: { default: { text: "nested" } } }, { text: "nested" }],
+      ["a default below transpiled defaults", { default: { default: { default: { text: "nested" } } } }, { text: "nested" }],
       ["a module without a default", { text: "named" }, { text: "named" }],
       ["an async function under a default", { default: { default: async () => ({ text: "called" }) } }, { text: "called" }],
       ["a function over keys the driver does not read", { default: () => ({ text: "kept", other: 1 }) }, { text: "kept" }],
@@ -160,6 +163,8 @@ export async function test_banner_config_evaluation_answers_for_every_export(): 
     assert.equal(code, 1);
     const [printed, ...rest] = steps.filter((step) => step !== "observe");
     assert.ok(printed?.startsWith(`stderr ${stack}`), printed);
+    // The reader of an Error gets its stack.
+    assert.equal(/\n +at /.test(printed), /^\w*Error: /.test(stack), printed);
     assert.deepEqual(rest, [
       `stdout 1 ${JSON.stringify({ __ttscLoaderError: reason })}`,
       "exit 1",
@@ -172,6 +177,7 @@ export async function test_banner_config_evaluation_answers_for_every_export(): 
       { default: null },
       { default: undefined },
       { default: "text" },
+      endless,
       { default: () => null },
       { default: () => () => ({ text: "twice" }) },
   ])

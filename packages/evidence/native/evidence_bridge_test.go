@@ -8,9 +8,12 @@ import (
   "os/exec"
   "path/filepath"
   "reflect"
+  "sort"
   "strings"
   "testing"
   "time"
+
+  "github.com/samchon/ttsc/packages/lint/rule"
 )
 
 /**
@@ -25,7 +28,7 @@ import (
  *  2. Load again and require the answer from memory. Load a graph without either kind and require no process.
  *  3. End the process in every other way, and require the reason, a failed inventory and a new attempt afterwards.
  *  4. Let a process outlive its time and write past its limit, and require the limits both bridges carry.
- *  5. Let the driver's own edge refuse an absent program.
+ *  5. Check one graph with both kinds, and let the registered bridge refuse an absent program.
  *
  * @evidence contracts/testing.md#behavioral-verification Both inventory loaders run the program of bridge.cjs once with the project as directory and argument, their loader's name and the JSON request on standard input. A success is remembered, and nothing else is: a missing Node.js, a silent or explained exit, a signal, unreadable output, a timeout and an overflow each name their reason in one diagnostic.
  * @evidence contracts/testing.md#independent-expectations The command, the request bytes and every message are literals. Only the program text is read from its file.
@@ -191,7 +194,7 @@ func TestEvidenceBridge(t *testing.T) {
   }
 
   t.Setenv("TTSC_NODE_BINARY", "node-of-the-host")
-  small := evidenceBridge{label: "Small loader", loader: "small", timeout: time.Minute, outputLimit: 4, errorLimit: 4}
+  small := evidenceBridge{label: "Small loader", loader: "small", timeout: time.Minute, outputLimit: 4, errorLimit: 5}
   ask := func(bridge evidenceBridge, edge evidenceBridgeEdge) string {
     result := map[string]any{}
     if err := bridge.ask(edge, root, map[string]any{}, &result, nil, nil, nil); err != nil {
@@ -207,8 +210,8 @@ func TestEvidenceBridge(t *testing.T) {
     want   string
   }{
     {small, ending(`{} `, "", nil), ""},
-    {small, ending(`{"a":1}`, "", nil), "process output exceeded its limit"},
-    {small, ending(``, "a long warning", nil), "a lo"},
+    {small, ending(`{}   `, "", nil), "process output exceeded its limit"},
+    {small, ending(``, "a long warning", nil), "a lon"},
     {late, ending(``, "stopped", errors.New("signal: killed")), "Small loader exceeded its 1e-09 second timeout"},
     {late, ending(`{}`, "", nil), ""},
   } {
@@ -217,7 +220,36 @@ func TestEvidenceBridge(t *testing.T) {
     }
   }
 
-  native := nativeEvidenceBridgeEdge()
+  // The rule hands its bridge to both loaders of a check.
+  isolateSwaggerCache(t)
+  prismaSchemas = newPrismaCache()
+  asked := []string{}
+  messages := runRootedGraphThrough(t, t.TempDir(), map[string]string{
+    "project/src/sale.ts":     "export interface ISale {}\n",
+    "project/prisma/a.prisma": "model A {\n  id Int @id\n}\n",
+    "project/a.json":          swaggerCacheDocument,
+  }, `{"claims":[{"type":"typescript","files":["src/**/*.ts"],"symbol":"type","reference":[{"type":"prisma","files":["prisma/*.prisma"],"symbol":"model"},{"type":"swagger","file":"a.json"}]}]}`, nil, graphRule{bridge: evidenceBridgeEdge{
+    lookPath: noProcess.lookPath,
+    run: func(command *exec.Cmd) error {
+      asked = append(asked, command.Args[len(command.Args)-1])
+      return errors.New("no answer")
+    },
+  }})
+  sort.Strings(asked)
+  if !reflect.DeepEqual(asked, []string{"loadPrismaModels", "loadSwaggerOperations"}) || countProblemsContaining(messages, "no answer") != 2 {
+    t.Errorf("one check asked %q and reported %q", asked, messages)
+  }
+
+  // The registered rule starts a process and waits for its end.
+  native := evidenceBridgeEdge{}
+  for _, registered := range rule.RegisteredProjects() {
+    if graph, ok := registered.(graphRule); ok {
+      native = graph.bridge
+    }
+  }
+  if reflect.ValueOf(native.run).Pointer() != reflect.ValueOf((*exec.Cmd).Run).Pointer() {
+    t.Fatal("the registered rule does not run its process to the end")
+  }
   if _, err := native.lookPath("ttsc-absent-program"); !errors.Is(err, exec.ErrNotFound) {
     t.Errorf("an absent program was looked up: %v", err)
   }

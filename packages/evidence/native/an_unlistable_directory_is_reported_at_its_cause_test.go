@@ -109,7 +109,7 @@ func TestAnUnlistableDirectoryIsReportedAtItsCause(t *testing.T) {
         reader = refusingReader{ProjectInputReader: reader, directory: refused}
         expected = 1
       }
-      messages := runRootedGraphThrough(t, workspace, files, scenario.config, reader)
+      messages := runRootedGraphThrough(t, workspace, files, scenario.config, reader, graphRule{})
       if named := countProblemsContaining(messages, scenario.want); named != expected {
         t.Errorf("refused=%v %s: %d messages say %q, want %d:\n%s", denied, scenario.refused, named, scenario.want, expected, strings.Join(messages, "\n"))
       }

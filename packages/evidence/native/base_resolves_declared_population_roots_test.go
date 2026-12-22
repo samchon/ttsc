@@ -47,17 +47,18 @@ func runRootedGraphIn(
   config string,
 ) []string {
   t.Helper()
-  return runRootedGraphThrough(t, workspace, files, config, nil)
+  return runRootedGraphThrough(t, workspace, files, config, nil, graphRule{})
 }
 
 // runRootedGraphThrough is runRootedGraphIn with the rule's reads answered by
-// inputs, or by the native filesystem when it is nil.
+// inputs, or by the native filesystem when it is nil, and graph as the rule.
 func runRootedGraphThrough(
   t *testing.T,
   workspace string,
   files map[string]string,
   config string,
   inputs rule.ProjectInputReader,
+  graph graphRule,
 ) []string {
   t.Helper()
   root := filepath.Join(workspace, "project")
@@ -105,7 +106,7 @@ func runRootedGraphThrough(
   if inputs != nil {
     context.Inputs = inputs
   }
-  graphRule{}.Check(context)
+  graph.Check(context)
   sort.Strings(reporter.messages)
   return reporter.messages
 }
