@@ -68,7 +68,9 @@ func TestLSPProxyAnswersWhatPluginsOwn(t *testing.T) {
   format := func(uri string) string {
     return `?{"jsonrpc":"2.0","id":7,"method":"textDocument/formatting","params":{"textDocument":{"uri":"` + uri + `"}}}`
   }
-  formatted := func(text string) string { return "=" + result("7", `[{`+zero+`,"newText":"`+text+`"}]`) }
+  formatted := func(text string) string {
+    return "=" + result("7", `[{"range":{"start":{"line":0,"character":1},"end":{"line":2,"character":3}},"newText":"`+text+`"}]`)
+  }
   notify := func(method, uri, rest string) string {
     return `>{"jsonrpc":"2.0","method":"textDocument/` + method + `","params":{"textDocument":{"uri":"` + uri + `","version":2` + rest + `}}`
   }
@@ -216,6 +218,10 @@ func TestLSPProxyAnswersWhatPluginsOwn(t *testing.T) {
     {"a late edit of a closed document", plain, []string{"?" + command("ttsc.custom", "[]"), shut(a), "~", null}},
     {"a late edit beside an edited document", plain, []string{"?" + command("ttsc.custom", "[]"), change(b, "x"), "~", edited("ttsc.custom")}},
 
+    {"late formatting of an edited document", plain, []string{open("DISK", "typed"), format("DISK"), change("DISK", "x"), "~", none}},
+    {"late formatting of a closed document", plain, []string{open("DISK", "typed"), format("DISK"), shut("DISK"), "~", none}},
+    {"late formatting beside an edited document", plain, []string{open("DISK", "typed"), format("DISK"), change(b, "x"), "~", formatted("true typed")}},
+
     {"a late failure on an edited document", plain, []string{"?" + command("ttsc.fail", `["file:///a.ts"]`), change(a, "x"), "~", null}},
     {"a late failure beside an edited document", plain, []string{change(b, "x"), "?" + command("ttsc.fail", `["file:///a.ts"]`), change(b, "y"), "~", failed}},
     {"a late failure of a command on any document", plain, []string{open(a, "typed"), "?" + command("ttsc.fail", "[]"), change(a, "x"), save(a), "~", null}},
@@ -280,7 +286,10 @@ func ownedAnswers(t *testing.T, release <-chan struct{}) *stubSource {
         text = "true " + content
       }
       return &driver.LSPWorkspaceEdit{Changes: map[string][]driver.LSPTextEdit{
-        uri:                  {{NewText: text}},
+        uri: {{
+          Range:   driver.LSPRange{Start: driver.LSPPosition{Character: 1}, End: driver.LSPPosition{Line: 2, Character: 3}},
+          NewText: text,
+        }},
         "file:///foreign.ts": {{NewText: "of another document"}},
       }}, nil
     },
