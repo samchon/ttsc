@@ -52,8 +52,8 @@ jobs:
         uses: ./.github/actions/prepare-test-caches
         with:
           go-version: ${{ steps.go.outputs.go-version }}
-      # Everything test.yml compiles: the build of its boundary cells and the
-      # test and race binaries of its unit jobs.
+      # Everything test.yml compiles: the build of its boundary cells, the test
+      # and race binaries of its unit jobs, and the hosts the cells build.
       - run: pnpm install --frozen-lockfile
         if: ${{ steps.go-objects.outputs.hit != 'true' }}
       - run: pnpm run build --host-graph
@@ -64,6 +64,23 @@ jobs:
         if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'ubuntu-latest' }}
         env:
           CGO_ENABLED: "1"
+      # A case of these two cells compiles a published plugin, which no build
+      # above does. A failed case belongs to test.yml and must not cost the
+      # snapshot.
+      - uses: oven-sh/setup-bun@v2
+        if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'ubuntu-latest' }}
+      - run: npm install --global yarn
+        if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.runner == 'ubuntu-latest' }}
+      - uses: ./.github/actions/run-test-boundaries
+        if: ${{ steps.go-objects.outputs.hit != 'true' && (matrix.runner == 'windows-2025' || matrix.runner == 'ubuntu-latest') }}
+        continue-on-error: true
+        with:
+          cell: ${{ matrix.runner == 'windows-2025' && 'win32-x64' || 'linux-x64-typescript-7.1' }}
+          node: 24.x
+        env:
+          TTSC_CI_HEAD: ${{ github.sha }}
+          TTSC_CI_GO_VERSION: ${{ steps.go.outputs.go-version }}
+          TTSC_GO_CACHE_DIR: ${{ steps.go-objects.outputs.objects }}
       - uses: actions/cache/save@v4
         if: ${{ steps.go-objects.outputs.hit != 'true' }}
         with:
