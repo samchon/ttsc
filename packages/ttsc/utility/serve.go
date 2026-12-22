@@ -99,7 +99,12 @@ type serveUpdateResponse struct {
 // @evidence contracts/performance.md#reuse-equivalent-work Repeated file requests share the committed text until an update replaces it, and an update proven to change no input keeps the generation. A rebuild takes the committed Program's parsed files whose text is unchanged, default libraries included, when its plugins left the ASTs clean; equivalent mutable AST work is not presumed safe across edits.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The committed Program stays open, holding its checker lease, until a later rebuild commits or the stream ends, while its content-mapper processes stop once its rebuild commits; a failed rebuild closes its own Program. Only a successful rebuild replaces the prior text cache, while a failed edit restores its overlay entry and retains committed output. Current output and overlay values for all distinct edited paths live until the stream ends, with old/new cache and request/JSON buffers overlapping during updates. There is no line, edited-path or output-byte cap; callers retain stream and any writer-buffer ownership, and lease Close does not immediately destroy all graph memory. A residentmemory.Releaser returns garbage to the OS once the host idles after its first build or an answer, and between answers once its heap outgrew the last release.
 func RunServe(in io.Reader, out io.Writer, args []string) int {
-  opts, ok := parseHostOptions("serve", args, out, os.Stderr)
+  return serveSources(in, out, os.Stderr, args)
+}
+
+// serveSources is RunServe with its error stream as a value.
+func serveSources(in io.Reader, out, errOut io.Writer, args []string) int {
+  opts, ok := parseHostOptions("serve", args, out, errOut)
   if !ok {
     return 2
   }
@@ -128,14 +133,14 @@ func RunServe(in io.Reader, out io.Writer, args []string) int {
     if line := strings.TrimSpace(raw); line != "" {
       memory.BeforeRequest()
       if writeErr := state.handle(line, encoder); writeErr != nil {
-        fmt.Fprintf(os.Stderr, "ttsc utility serve: write error: %v\n", writeErr)
+        fmt.Fprintf(errOut, "ttsc utility serve: write error: %v\n", writeErr)
         return 2
       }
       memory.AfterAnswer()
     }
     if err != nil {
       if err != io.EOF {
-        fmt.Fprintf(os.Stderr, "ttsc utility serve: read error: %v\n", err)
+        fmt.Fprintf(errOut, "ttsc utility serve: read error: %v\n", err)
         return 2
       }
       return 0
@@ -295,7 +300,7 @@ func transformServeProgram(opts hostOptions) (*driver.Program, bool) {
     return nil, false
   }
   if err := prog.ApplyLinkedPlugins(); err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(opts.stderr, err)
     _ = prog.Close()
     return nil, false
   }

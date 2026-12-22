@@ -35,6 +35,7 @@ func TestUtilityBuildDiagnosticsPreserveEmitPolicy(t *testing.T) {
     {name: "semantic-true", source: `export const value: number = "bad";`, policy: `,"noEmitOnError":true`, diagnostic: "TS2322"},
     {name: "forwarded-false", source: `export const value: number = "bad";`, policy: `,"noEmitOnError":true`, forwarded: `["--noEmitOnError","false"]`, diagnostic: "TS2322", writes: true},
     {name: "syntax-false", source: `export const value = ;`, policy: `,"noEmitOnError":false`, diagnostic: "TS1109", writes: true},
+    {name: "syntax-true", source: `export const value = ;`, policy: `,"noEmitOnError":true`, diagnostic: "TS1109"},
     {name: "analysis-only", source: `export const value: number = "bad";`, diagnostic: "TS2322", noEmit: true},
     {name: "invalid-option", source: `export const value = 1;`, policy: `,"module":"invalid-module"`, diagnostic: "TS6046"},
   } {

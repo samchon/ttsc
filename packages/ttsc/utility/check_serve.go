@@ -129,7 +129,7 @@ type checkServeState struct {
 // @evidence contracts/performance.md#reuse-equivalent-work One loaded Program serves every compatible cycle of a watch session.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits, and beside a failing load the dropped one the next load may borrow from; a successful load and stream end close it. Once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137); exit does not wait for it, since exit returns all memory. Request and response buffers are per line, without a byte cap.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
-  return serveChecks("check-serve", in, out, args)
+  return serveChecks("check-serve", in, out, os.Stderr, args)
 }
 
 // newAnswerMemory makes the releaser each resident host keeps for its answers.
@@ -139,13 +139,13 @@ var newAnswerMemory = func() *residentmemory.Releaser {
 }
 
 // serveChecks runs the request loop check-serve and build-serve share.
-func serveChecks(command string, in io.Reader, out io.Writer, args []string) int {
-  base, ok := parseHostOptions(command, args, io.Discard, os.Stderr)
+func serveChecks(command string, in io.Reader, out, errOut io.Writer, args []string) int {
+  base, ok := parseHostOptions(command, args, io.Discard, errOut)
   if !ok {
     return 2
   }
   if command == "build-serve" && base.noEmit {
-    fmt.Fprintln(os.Stderr, "ttsc utility build-serve: --noEmit needs check-serve")
+    fmt.Fprintln(errOut, "ttsc utility build-serve: --noEmit needs check-serve")
     return 2
   }
   base.noEmit = command == "check-serve"
@@ -163,14 +163,14 @@ func serveChecks(command string, in io.Reader, out io.Writer, args []string) int
     if line := strings.TrimSpace(raw); line != "" {
       memory.BeforeRequest()
       if err := encoder.Encode(state.handle(line)); err != nil {
-        fmt.Fprintf(os.Stderr, "ttsc utility %s: write error: %v\n", command, err)
+        fmt.Fprintf(errOut, "ttsc utility %s: write error: %v\n", command, err)
         return 2
       }
       memory.AfterAnswer()
     }
     if readErr != nil {
       if readErr != io.EOF {
-        fmt.Fprintf(os.Stderr, "ttsc utility %s: read error: %v\n", command, readErr)
+        fmt.Fprintf(errOut, "ttsc utility %s: read error: %v\n", command, readErr)
         return 2
       }
       return 0

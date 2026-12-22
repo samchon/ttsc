@@ -52,11 +52,13 @@ func TestLoadProgramRefusesBrokenInputs(t *testing.T) {
     plugin   any
     // want is a part of the error; empty wants diagnostics without one.
     want string
+    // code is the first diagnostic's, where the row names one.
+    code int32
   }{
     {name: "absent config", config: "absent.json", want: "tsconfig not found"},
     {name: "unclosed config", config: "unclosed.json"},
-    {name: "invalid option", config: "invalid.json"},
-    {name: "invalid argument", args: `["--target","invalid"]`},
+    {name: "invalid option", config: "invalid.json", code: 6046},
+    {name: "invalid argument", args: `["--target","invalid"]`, code: 6046},
     {name: "broken arguments", args: "{not json", want: driver.TsgoArgsEnv},
     {name: "broken manifest", manifest: "{", want: driver.LinkedPluginsEnv},
     {name: "entry without a package", manifest: entry, want: "no linked plugin registered"},
@@ -78,7 +80,7 @@ func TestLoadProgramRefusesBrokenInputs(t *testing.T) {
       t.Errorf("%s: a Program was returned", row.name)
     }
     if row.want == "" {
-      if err != nil || driver.CountErrors(diagnostics) == 0 {
+      if err != nil || driver.CountErrors(diagnostics) == 0 || row.code != 0 && diagnostics[0].Code != row.code {
         t.Errorf("%s: want diagnostics alone, got %v and %v", row.name, err, diagnostics)
       }
     } else if err == nil || !strings.Contains(err.Error(), row.want) || len(diagnostics) != 0 {

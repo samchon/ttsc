@@ -69,6 +69,9 @@ func TestTransformFailureRetainsMissingResolutionGraph(t *testing.T) {
   if len(result.Diagnostics) != 1 || result.Diagnostics[0].Code != 2307 || result.Diagnostics[0].Category != "error" || result.Diagnostics[0].File == nil {
     t.Fatalf("missing structured compiler diagnostic: %+v", result.Diagnostics)
   }
+  if !strings.Contains(stderr.String(), "TS2307") {
+    t.Fatalf("the refusal is not reported to the reader: %q", &stderr)
+  }
   // 'typed-dep' with its quotes is 11 characters, after 27 of the first line.
   if at := result.Diagnostics[0]; at.Start == nil || *at.Start != 27 || at.Length == nil || *at.Length != 11 || at.Line != 1 || at.Character != 28 {
     t.Fatalf("the diagnostic does not stand at the module name: %+v", at)
