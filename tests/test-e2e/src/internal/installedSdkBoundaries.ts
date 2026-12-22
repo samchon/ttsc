@@ -55,19 +55,6 @@ export function installedSdkBoundaries(sdk: InstalledSdk.Workspace): readonly {
       },
     },
     {
-      id: "packaging.path-identity",
-      name: "case_project_input_path_identity_defaults_to_platform_case_semantics",
-      run: async () => {
-        const {
-          case_project_input_path_identity_defaults_to_platform_case_semantics,
-        } =
-          await import("../features/ttsc/os-boundaries/watch/case_project_input_path_identity_defaults_to_platform_case_semantics");
-        case_project_input_path_identity_defaults_to_platform_case_semantics(
-          pathIdentity(),
-        );
-      },
-    },
-    {
       id: "packaging.directory-case",
       name: "case_project_input_path_identity_respects_directory_case_semantics",
       run: async () => {

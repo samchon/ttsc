@@ -97,7 +97,7 @@ Other original unplugin transform watcher cardinality/build-pass and fallback en
 
 ## Installed path identity
 
-`packaging.snapshot-merge`, `packaging.path-identity` and `packaging.directory-case` own the three `ttsc/os-boundaries/watch` callbacks across the 7.0 cells. The matching `test-ttsc` source units retain snapshot merge, native directory-case and exact absent/existing authority cases. The installed cases retain the candidate artifact's merge and path identity, including POSIX aliases, Windows junction/available short and namespaced paths, and scope of case-sensitive directories. OS name alone is an obsolete case-folding oracle. The direct observed-authority case instead checks the normal and absent suffixes under the actual resolved authority.
+`packaging.snapshot-merge` and `packaging.directory-case` own the `ttsc/os-boundaries/watch` callbacks across the 7.0 cells. The matching `test-ttsc` source units retain snapshot merge and the case authority of existing and absent directories. The installed cases retain the candidate artifact's merge and path identity, including POSIX aliases, Windows junction/available short and namespaced paths, and scope of case-sensitive directories. A third callback took the OS name for the volume's case behavior. It retired, and `packaging.directory-case` checks its empty and absent directories against the volume itself.
 
 ## Verification and unresolved proofs
 

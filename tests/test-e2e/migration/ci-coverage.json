@@ -44,9 +44,6 @@
           "id": "packaging.snapshot-merge"
         },
         {
-          "id": "packaging.path-identity"
-        },
-        {
           "id": "packaging.directory-case"
         },
         {
@@ -160,9 +157,6 @@
         },
         {
           "id": "packaging.snapshot-merge"
-        },
-        {
-          "id": "packaging.path-identity"
         },
         {
           "id": "packaging.directory-case"
@@ -329,9 +323,6 @@
         },
         {
           "id": "packaging.snapshot-merge"
-        },
-        {
-          "id": "packaging.path-identity"
         },
         {
           "id": "packaging.directory-case"
@@ -617,6 +608,10 @@
         },
         {
           "id": "test_transform_async_shares_the_linked_lint_program",
+          "lane": "companion"
+        },
+        {
+          "id": "test_transform_async_joins_a_certified_edit_to_the_held_result",
           "lane": "companion"
         },
         {
