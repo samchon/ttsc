@@ -49,7 +49,7 @@ const GT_PAREN =
  * 1. Print the pair `a < b` and `c > (d)` as a call argument list, an array, a
  *    comma list, a bitwise operand and a binary operand, and parse each text.
  * 2. Print the neighbors where no later `>` is followed by `(`: a plain right
- *    operand, a call with plain arguments and a logical chain.
+ *    operand, a call with plain arguments, a logical chain, `in` and `instanceof`.
  * 3. Print a `<` or `<<` whose right operand holds the closing `>`, and the arrow
  *    consequent.
  * 4. Compare each text with an authored literal and the legacy parse of that
@@ -57,7 +57,7 @@ const GT_PAREN =
  *
  * @evidence contracts/testing.md#behavioral-verification Prints each tree with TsPrinter and requires the exact authored text, then parses the text with the pinned legacy parser and requires a clean parse whose outline shows a comparison and no call or type-argument node where the tree had none.
  * @evidence contracts/testing.md#independent-expectations The literals follow the TypeScript parser's rule for reading `<` as type arguments (a later `>` followed by `(`, a template or a line break) and ECMAScript operator precedence; the expectation is the legacy parse of the authored text compared with an authored kind outline, not the printer's own output. The `+0 as number,` prefix is a value-neutral comma operand and appears in the outline.
- * @evidence contracts/testing.md#distinguishing-cases The comparison before `c > (d)` is parenthesized in an argument list, array, comma list and bitwise operand, while a plain right operand, plain call arguments and a logical chain print bare; a `<` and a `<<` whose right operand holds the closing `>` take the `+0 as number,` wrapper; the arrow consequent differs from a plain consequent only in its parenthesized body.
+ * @evidence contracts/testing.md#distinguishing-cases The comparison before `c > (d)` is parenthesized in an argument list, array, comma list and bitwise operand, while a plain right operand, plain call arguments, a logical chain and an `in` or `instanceof` operand print bare; a `<` and a `<<` whose right operand holds the closing `>` take the `+0 as number,` wrapper; the arrow consequent differs from a plain consequent only in its parenthesized body.
  * @evidence contracts/testing.md#execution-ownership Factory unit entry that builds nodes with the factories and prints them in process; the legacy parser is only the grammar reference and no compiler or process runs. Line-breaking of `>` and `>>` is owned by test_printer_parenthesizes_in_else_for_of_and_decorator_hazards.
  */
 export const test_printer_keeps_less_than_comparisons_from_reading_as_type_arguments =
@@ -165,6 +165,29 @@ export const test_printer_keeps_less_than_comparisons_from_reading_as_type_argum
           ),
         shape: `ExpressionStatement(BinaryExpression(${LT},[&&],${GT_PAREN}))`,
       },
+      ...(["in", "instanceof"] as const).map((word): Case => {
+        const [operator, kind] =
+          word === "in"
+            ? [SyntaxKind.InKeyword, "InKeyword"]
+            : [SyntaxKind.InstanceOfKeyword, "InstanceOfKeyword"];
+        return {
+          name: `negative: \`${word}\` ends a type list`,
+          text: `a < b ${word} c >> (d);`,
+          tree: () =>
+            statement(
+              f.createBinaryExpression(
+                less("a", "b"),
+                operator,
+                f.createBinaryExpression(
+                  id("c"),
+                  SyntaxKind.GreaterThanGreaterThanToken,
+                  f.createParenthesizedExpression(id("d")),
+                ),
+              ),
+            ),
+          shape: `ExpressionStatement(BinaryExpression(${LT},${kind},BinaryExpression(Identifier,[>>],ParenthesizedExpression(Identifier))))`,
+        };
+      }),
       {
         name: "less-than whose right operand holds the closing greater-than",
         text: "a < (+0 as number, c > (a));",

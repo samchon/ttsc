@@ -3662,16 +3662,14 @@ const isGreaterThanOperator = (operator: SyntaxKind): boolean =>
 
 /**
  * The operators a type list can hold between its entries and operands. `??`
- * belongs here because the type parser reads `?` as a nullable suffix, and `in`
- * because it reads `K in T` as a mapped type key.
+ * belongs here because the type parser reads `?` as a nullable suffix. Any
+ * other operator ends the list without its `>`.
  */
 const isTypeListConnector = (operator: SyntaxKind): boolean =>
   operator === SyntaxKind.BarToken ||
   operator === SyntaxKind.AmpersandToken ||
   operator === SyntaxKind.CommaToken ||
-  operator === SyntaxKind.QuestionQuestionToken ||
-  operator === SyntaxKind.InKeyword ||
-  operator === SyntaxKind.InstanceOfKeyword;
+  operator === SyntaxKind.QuestionQuestionToken;
 
 const ExpressionPrecedence = {
   Comma: 0,
