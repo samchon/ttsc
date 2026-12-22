@@ -287,14 +287,7 @@ function createCanonicalTempDirectory(
   return physicalDirectory;
 }
 
-/**
- * The volumes the allocator chooses between.
- *
- * @evidence contracts/common.md#principled-implementation Placement depends on what the volumes answer, so the answers have a type of their own.
- * @evidence contracts/common.md#clear-and-simple-design One type stands beside the function that takes it.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts The function falls back to the native volumes, never to an assumed answer.
- * @evidence contracts/common.md#meaningful-documentation The summary states what the type describes.
- */
+/** The volumes the allocator chooses between. */
 export namespace createConfigLoaderTempDirectory {
   /** What the allocator asks of the volumes it chooses between. */
   export interface IVolume {

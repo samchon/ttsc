@@ -67,9 +67,9 @@ export namespace RenewedClaim {
   /**
    * Renew every claim whose last renewal is a day away on the wall clock, in
    * either direction, because a clock can be set back too. The timer asks every
-   * ten minutes, so an owner that slept or whose clock was corrected renews soon
-   * after. A refused renewal is tried again at the next tick; only a claim that
-   * is gone is forgotten.
+   * ten minutes, so an owner that slept or whose clock was corrected renews
+   * soon after. A refused renewal is tried again at the next tick; only a claim
+   * that is gone is forgotten.
    *
    * @param now Current time in milliseconds.
    * @param write Sets the access and modification time of a path, not following
@@ -99,9 +99,9 @@ export namespace RenewedClaim {
   }
 
   /**
-   * Whether the claim `file` of another process table can be given up. The first
-   * call that finds it a month old answers false and marks it; a call more than
-   * two days later answers true if the mark still stands.
+   * Whether the claim `file` of another process table can be given up. The
+   * first call that finds it a month old answers false and marks it; a call
+   * more than two days later answers true if the mark still stands.
    *
    * @param now Current time in milliseconds.
    * @evidence contracts/common.md#principled-implementation Two days without a renewal after the mark are twice the owner's period, measured while both sides could run.

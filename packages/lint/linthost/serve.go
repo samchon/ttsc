@@ -188,10 +188,10 @@ type serveLSPRequest struct {
   // Command, ArgumentsJSON, Content and HasContent carry lsp-execute-command.
   // Content is the unsaved document. HasContent distinguishes an empty buffer
   // from a command that should read the file.
-  Command       string         `json:"command,omitempty"`
-  ArgumentsJSON string         `json:"argumentsJson,omitempty"`
-  Content       string         `json:"content,omitempty"`
-  HasContent    bool           `json:"hasContent,omitempty"`
+  Command       string `json:"command,omitempty"`
+  ArgumentsJSON string `json:"argumentsJson,omitempty"`
+  Content       string `json:"content,omitempty"`
+  HasContent    bool   `json:"hasContent,omitempty"`
   // ContentOverlay names the document of Overlays or HeldOverlays whose text is
   // the content, instead of Content and HasContent. A client may do so only
   // after a reply with KeepsOverlays.

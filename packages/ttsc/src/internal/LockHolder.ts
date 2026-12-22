@@ -56,8 +56,8 @@ export namespace LockHolder {
 
   /**
    * What an owner record says about the file, for the record's writer: whether
-   * this system frees it with the process. A reader therefore never expects that
-   * proof from another system or an earlier version.
+   * this system frees it with the process. A reader therefore never expects
+   * that proof from another system or an earlier version.
    */
   export const RECORD: { held?: true } =
     process.platform === "win32" || process.platform === "darwin"

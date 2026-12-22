@@ -24,11 +24,11 @@ import type { PluginBuildLockFence } from "./PluginBuildLockFence";
  * V3 lives in `<lockDir>.v3`. A complete generation is published at `current/`
  * and retired by renaming it to `retired/<generation>`. Its holder shows signs
  * of life beside it (`LockHolder`). Holder and observer records keep that
- * destination reserved while a process can still use its lease or fence.
- * Roots are not deleted with binary cache entries but by a later collection,
- * once their history is empty (`prunePluginCacheRoot`). Release alone
- * records task completion in the exact retired generation after the payload
- * callback ends; timeout retirement cannot supply that witness.
+ * destination reserved while a process can still use its lease or fence. Roots
+ * are not deleted with binary cache entries but by a later collection, once
+ * their history is empty (`prunePluginCacheRoot`). Release alone records task
+ * completion in the exact retired generation after the payload callback ends;
+ * timeout retirement cannot supply that witness.
  *
  * Old v2 clients use a separate namespace and cannot retire v3 generations. The
  * pre-v2 legacy protocol held `<lockDir>` itself; its captured fence preserves
@@ -155,9 +155,9 @@ export namespace PluginBuildLockProtocol {
    * tombstone is gone: that of a holder in another process table is given up
    * after a month, and the holder may only have stood still. Ordinary
    * synchronous retirement retains its existing contention retries. Scoped
-   * cancellation instead permits the shared retirement helper's cleanup grace; a
-   * continuing refusal propagates as cleanup failure rather than certifying that
-   * this generation was retired.
+   * cancellation instead permits the shared retirement helper's cleanup grace;
+   * a continuing refusal propagates as cleanup failure rather than certifying
+   * that this generation was retired.
    *
    * @evidence contracts/common.md#principled-implementation A reserved nonempty tombstone makes the rename fail atomically for a stale generation; observer-aware collection preserves that reservation until all recorded capability holders are gone.
    * @evidence contracts/common.md#clear-and-simple-design The operation validates the token and derives one retirement destination, leaving owner proofs to observation and collection.

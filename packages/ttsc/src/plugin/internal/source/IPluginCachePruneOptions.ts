@@ -22,8 +22,8 @@ import type { PluginBuildLockLease } from "./PluginBuildLockLease";
 export interface IPluginCachePruneOptions {
   /**
    * Takes the key of a coordination root that is about to be removed; `acquire`
-   * is what the collector does itself. A caller that wraps it decides what other
-   * processes do right before and right after.
+   * is what the collector does itself. A caller that wraps it decides what
+   * other processes do right before and right after.
    *
    * @evidence contracts/common.md#principled-implementation The removal is decided by what happened between its own look and its lease, so that step is the one a caller can stand in.
    * @evidence contracts/common.md#clear-and-simple-design The member wraps the one acquisition and leaves both checks after it to the collector.

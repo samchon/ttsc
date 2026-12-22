@@ -263,17 +263,17 @@ export namespace ProcessOwnedDirectory {
    * at all. An unreadable directory or owner record has unknown ownership. An
    * owner of another process table counts as running until a record it promised
    * to renew is a month old and stays so for two days after the first scan that
-   * sees it, which marks the record ({@link RenewedClaim}). A recognized running owner takes precedence over
-   * malformed evidence; otherwise malformed records yield unknown before an
-   * all-gone or unowned result. Only a record without contents that is a month
-   * old counts as an ended owner's: a machine crash emptied it. A directory
-   * without any record is abandoned too once nothing entered or left it for a
-   * month: its owner was killed right before it recorded itself, or released
-   * the directory and could not remove it. These are
-   * sequential record/probe observations under the namespace and coordination
-   * premises stated by the namespace. An answer other than live follows a
-   * listing taken after the last probe, which is what lets {@link join} own a
-   * run without the caller's lock.
+   * sees it, which marks the record ({@link RenewedClaim}). A recognized running
+   * owner takes precedence over malformed evidence; otherwise malformed records
+   * yield unknown before an all-gone or unowned result. Only a record without
+   * contents that is a month old counts as an ended owner's: a machine crash
+   * emptied it. A directory without any record is abandoned too once nothing
+   * entered or left it for a month: its owner was killed right before it
+   * recorded itself, or released the directory and could not remove it. These
+   * are sequential record/probe observations under the namespace and
+   * coordination premises stated by the namespace. An answer other than live
+   * follows a listing taken after the last probe, which is what lets
+   * {@link join} own a run without the caller's lock.
    *
    * @param legacyProcessRoot Also read the former `owner.json` record in a
    *   manifest-less `process-<pid>-<nonce>` dependency cache directory.
@@ -352,11 +352,12 @@ export namespace ProcessOwnedDirectory {
   /**
    * Remove the entries of `parent` whose owners are all provably gone. An entry
    * without an owner record is left alone for a month: its process may have
-   * created it and not yet recorded itself. Removal takes a link inside an entry as a link,
-   * never what it points at, and a failure leaves the entry to a later sweep.
-   * There is no retry scheduler or historical quota here. The physical parent
-   * spelling is observed before listing, without holding a directory handle;
-   * replacement of that physical namespace remains outside this protection.
+   * created it and not yet recorded itself. Removal takes a link inside an
+   * entry as a link, never what it points at, and a failure leaves the entry to
+   * a later sweep. There is no retry scheduler or historical quota here. The
+   * physical parent spelling is observed before listing, without holding a
+   * directory handle; replacement of that physical namespace remains outside
+   * this protection.
    *
    * @param parent The directory holding owned entries.
    * @param accepts Which entry names are owned directories.

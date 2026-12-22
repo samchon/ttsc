@@ -26,10 +26,10 @@ import { RuntimeManifestRegistry } from "./RuntimeManifestRegistry";
  * its first build until the temp directory was cleared. A later manifest-less
  * acquisition attempts to sweep recognized abandoned process directories;
  * unknown or non-gone records and native failures can remain indefinitely, a
- * directory without any record for a month. Canonical spellings protect against retargeting the original
- * alias, not replacement of the observed physical namespace. Descriptor/run
- * root cleanup is the selecting caller's responsibility, not an outcome
- * certified here.
+ * directory without any record for a month. Canonical spellings protect against
+ * retargeting the original alias, not replacement of the observed physical
+ * namespace. Descriptor/run root cleanup is the selecting caller's
+ * responsibility, not an outcome certified here.
  *
  * @param env Environment to read the descriptor-evaluation variables from.
  * @param projectRoot Project whose emitted dependencies need private storage.

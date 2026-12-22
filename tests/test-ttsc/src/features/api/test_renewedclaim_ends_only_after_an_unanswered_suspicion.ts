@@ -3,8 +3,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { assert, fs, path } from "../../internal/script-unit";
 
 /**
- * Verifies a claim of another process table ends only when its owner also misses
- * the renewal after a collector suspected it.
+ * Verifies a claim of another process table ends only when its owner also
+ * misses the renewal after a collector suspected it.
  *
  * A collector took one old date for an ended owner. A machine that slept for a
  * month, a paused container and a corrected clock leave the same date on the
@@ -14,9 +14,9 @@ import { assert, fs, path } from "../../internal/script-unit";
  * 1. Judge claims of several ages twice, with a clock the case passes in: only one
  *    that stayed unanswered for more than two days ends.
  * 2. Answer a suspicion: the claim lives, and a later silence starts anew.
- * 3. Renew claims whose write is refused or finds nothing: the refused one is tried
- *    again, the missing one is forgotten, and none is written twice a day. A
- *    clock set back makes a renewal due as well.
+ * 3. Renew claims whose write is refused or finds nothing: the refused one is
+ *    tried again, the missing one is forgotten, and none is written twice a
+ *    day. A clock set back makes a renewal due as well.
  *
  * @evidence contracts/testing.md#behavioral-verification The production rule reads and writes real modification times, and the production renewal calls the write it is given.
  * @evidence contracts/testing.md#independent-expectations The ages around a month and two days are authored; the expected answers and writes are written out.

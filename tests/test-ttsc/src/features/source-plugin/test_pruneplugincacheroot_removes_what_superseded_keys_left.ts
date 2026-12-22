@@ -17,15 +17,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * ever had, and so did the unfinished files of killed writers.
  *
  * 1. Leave coordination directories whose holders ended: one goes when its binary
- *    is gone. It stays while the binary exists, a retired holder lives, a native
- *    build protects it, or somebody holds the lock, who keeps it.
+ *    is gone. It stays while the binary exists, a retired holder lives, a
+ *    native build protects it, or somebody holds the lock, who keeps it.
  * 2. Acquire the removed key again: it starts anew. An acquisition whose directory
  *    is removed under it gets nothing and leaves nothing.
- * 3. Let a build finish right before the collector takes a key, and let another one
- *    hold the key the collector has lost since: both directories stay.
- * 4. Leave unfinished files 29 and 31 days old in the cache, in an entry in use and
- *    in the Go cache: only the older ones go, and neither a published file nor a
- *    directory of that name does. Removing one does not renew an unused entry.
+ * 3. Let a build finish right before the collector takes a key, and let another
+ *    one hold the key the collector has lost since: both directories stay.
+ * 4. Leave unfinished files 29 and 31 days old in the cache, in an entry in use
+ *    and in the Go cache: only the older ones go, and neither a published file
+ *    nor a directory of that name does. Removing one does not renew an unused
+ *    entry.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped lock operations write the directories and the shipped collectors run over them; the surviving paths are compared.
  * @evidence contracts/testing.md#independent-expectations A pid the case itself finds absent is the ended holder, and authored ages around a month decide the files.

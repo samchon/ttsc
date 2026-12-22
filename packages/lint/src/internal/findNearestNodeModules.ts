@@ -30,14 +30,7 @@ export function findNearestNodeModules(
   }
 }
 
-/**
- * The directory test of this system.
- *
- * @evidence contracts/common.md#principled-implementation The test follows links, because an installation can be reached through one.
- * @evidence contracts/common.md#clear-and-simple-design The search and the scratch allocator share one test.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts The filesystem answers; no name does.
- * @evidence contracts/common.md#meaningful-documentation The summary states whose test it is.
- */
+/** The directory test of this system, shared with the scratch allocator. */
 export namespace findNearestNodeModules {
   /**
    * Whether a location of this system leads to a directory.
