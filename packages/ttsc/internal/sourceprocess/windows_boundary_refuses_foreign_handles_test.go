@@ -77,7 +77,7 @@ func TestWindowsBoundaryRefusesForeignHandles(t *testing.T) {
       t.Errorf("verbatim=%v launches %+v, %v", verbatim, launch, err)
     }
   }
-  if _, err := newWindowsLaunch(request{Command: tool + ".missing.exe"}); err == nil {
+  if _, err := newWindowsLaunch(request{Command: tool + ".missing"}); err == nil {
     t.Error("a missing program was launched")
   }
   for _, row := range []struct {

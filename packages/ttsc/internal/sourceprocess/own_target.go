@@ -7,6 +7,7 @@ import (
   "io"
   "os"
   "path/filepath"
+  "syscall"
 )
 
 // startedTarget binds admission to the original suspended process. The inner
@@ -21,6 +22,32 @@ type startedTarget struct {
 // valid reports a complete publication, which is not yet an identity.
 func (started startedTarget) valid() bool {
   return started.Version == 1 && started.Pid != 0 && started.Created != 0
+}
+
+// sharingViolation is the refusal of Windows to open a file that another handle
+// holds without sharing it.
+const sharingViolation = syscall.Errno(32)
+
+// readStarted decodes what a read of the publication returned. A missing file or
+// a sharing violation means that the publication is pending, not that the helper
+// failed or that a target was enrolled: Windows can briefly refuse reads while
+// the complete file is renamed into place. The command owner goes on observing
+// helper exit, cancellation and deadline.
+//
+// WARNING (#1718): keep pending acquisition separate from process identity.
+// Malformed JSON and other refusals end the acquisition at once, and readable
+// bytes grant no RUN permission: retainWindowsTarget must still obtain the
+// original process by PID, creation identity and owned job membership. Never
+// classify its errors as a pending publication, fabricate a joined target from an
+// empty job, or replace the identity proof with a retry grace period.
+func readStarted(data []byte, err error) (started startedTarget, pending bool, failure error) {
+  if err != nil {
+    return startedTarget{}, errors.Is(err, os.ErrNotExist) || errors.Is(err, sharingViolation), err
+  }
+  if err := json.Unmarshal(data, &started); err != nil {
+    return startedTarget{}, false, err
+  }
+  return started, false, nil
 }
 
 // observedTarget is what the system says about a process opened by its PID.

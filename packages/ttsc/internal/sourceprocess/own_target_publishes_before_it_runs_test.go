@@ -7,6 +7,7 @@ import (
   "os"
   "path/filepath"
   "strings"
+  "syscall"
   "testing"
 )
 
@@ -19,7 +20,8 @@ import (
 //  1. Deliver START and RUN, and require at each read what the helper has done.
 //  2. End the control stream early or send another byte, and refuse each
 //     native operation, comparing what ran, the exit code and the record.
-//  3. Admit only the published process inside the owned job.
+//  3. Tell a publication that is still pending from one that cannot be read.
+//  4. Admit only the published process inside the owned job.
 //
 // @evidence contracts/testing.md#behavioral-verification The real ownTarget reads the request and writes the private files; joining the job and the target process are supplied as values.
 // @evidence contracts/testing.md#independent-expectations File contents, exit codes and records are literals of the protocol with the owner.
@@ -132,6 +134,25 @@ func TestOwnTargetPublishesBeforeItRuns(t *testing.T) {
   }
 
   published := startedTarget{Version: 1, Pid: 9, Created: 42}
+  for _, row := range []struct {
+    text    string
+    err     error
+    started startedTarget
+    pending bool
+    refused bool
+  }{
+    {text: `{"version":1,"pid":9,"created":42}`, started: published},
+    {err: &os.PathError{Op: "open", Path: "started.json", Err: os.ErrNotExist}, pending: true, refused: true},
+    {err: &os.PathError{Op: "open", Path: "started.json", Err: syscall.Errno(32)}, pending: true, refused: true},
+    {err: &os.PathError{Op: "open", Path: "started.json", Err: os.ErrPermission}, refused: true},
+    {text: `{"version":1,"pid":9`, refused: true},
+    {text: `{"version":1,"pid":"9","created":42}`, refused: true},
+    {refused: true},
+  } {
+    if started, pending, err := readStarted([]byte(row.text), row.err); started != row.started || pending != row.pending || (err != nil) != row.refused {
+      t.Errorf("reading %q with %v is %+v, pending=%t, %v", row.text, row.err, started, pending, err)
+    }
+  }
   for _, incomplete := range []startedTarget{{}, {Version: 2, Pid: 9, Created: 42}, {Version: 1, Created: 42}, {Version: 1, Pid: 9}} {
     if incomplete.valid() {
       t.Errorf("incomplete publication %+v is valid", incomplete)

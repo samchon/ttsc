@@ -102,7 +102,7 @@ func runCommand(req request, protocolDir string, cancel <-chan struct{}, out, er
     },
     closeControl: func() { _ = control.Close() },
     enroll: func() (*jobTarget, bool, error) {
-      started, pending, err := readWindowsStarted(filepath.Join(dir, "started.json"))
+      started, pending, err := readStarted(os.ReadFile(filepath.Join(dir, "started.json")))
       if err != nil {
         return nil, pending, err
       }
