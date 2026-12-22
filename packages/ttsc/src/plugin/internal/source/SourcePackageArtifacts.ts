@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,9 +6,9 @@ import util from "node:util";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
+import { spawnSyncPiped } from "../../../internal/spawnSyncPiped";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 import { goCommandFailure } from "./goCommandFailure";
@@ -804,13 +803,7 @@ function launch(
     maxBuffer,
     windowsHide: true,
   };
-  // A child wait keeps a launcher's termination listeners: an interrupt ends
-  // the helper, and then the listeners clean up.
-  const result = HeldTerminationSignals.whileChildRuns(
-    () =>
-      OwnedSynchronousProcess.launch<string>(command, args, options) ??
-      spawnSync(command, args, options),
-  );
+  const result = spawnSyncPiped(command, args, options);
   return {
     status: result.status,
     stdout: result.stdout ?? "",

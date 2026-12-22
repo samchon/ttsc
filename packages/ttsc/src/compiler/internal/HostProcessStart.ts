@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { workerData } from "node:worker_threads";
 
 import type { StartHostProcess } from "./StartHostProcess";
 
@@ -6,67 +7,135 @@ import type { StartHostProcess } from "./StartHostProcess";
  * Start the resident hosts of one process one after the other.
  *
  * A Windows process receives every inheritable handle its parent holds at that
- * moment. The pipe ends meant for one host are such handles until its start
+ * moment. The pipe ends meant for one child are such handles until its start
  * returns, so a host that another thread starts meanwhile would receive them
- * too. The first host's pipes would then stay open as long as the second one
- * lives, and its end could never be proven (samchon/ttsc#2880).
+ * too, and a pipe closes only when its last holder ends (samchon/ttsc#2880).
  *
- * The thread that owns the hosts hands {@link lock} to each worker that starts
- * one. A short command of another thread takes no part: it can hold the pipes
- * only until it ends.
+ * - Another host's pipes would stay open as long as this host lives, and the end
+ *   of that other host could never be proven.
+ * - A command whose answer is read through pipes would keep its thread waiting as
+ *   long as this host lives.
  *
- * @evidence contracts/common.md#principled-implementation Creating the inheritable pipe ends, the process and closing the ends all happen inside one synchronous start, so excluding the other starts leaves no moment in which a host can receive foreign ends.
- * @evidence contracts/common.md#clear-and-simple-design One lock and one function that starts under it; every client keeps its own protocol.
+ * Both take {@link lock}: a host for its start, such a command for its whole run
+ * (`spawnSyncPiped`), since a synchronous call does not tell when its start is
+ * over. The threads of a watch share the lock through {@link handOn}.
+ *
+ * The compiler and the build of a plugin write to files, so no host can keep
+ * their thread waiting. They can receive a host's pipes and hold them until
+ * they end. They take no part all the same: a check host would wait for the
+ * compiler listing that a watch runs beside it.
+ *
+ * @evidence contracts/common.md#principled-implementation Creating the inheritable pipe ends, the process and closing the ends all happen inside one synchronous call, so excluding the other calls leaves no moment in which a host can receive foreign pipe ends.
+ * @evidence contracts/common.md#clear-and-simple-design One lock for every start that a host must not meet; every client keeps its own protocol.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No pipe is destroyed early and no deadline is raised: the close of the pipes stays the proof of an end.
- * @evidence contracts/common.md#meaningful-documentation Native prose states the cause, who hands the lock on and which processes stay outside.
+ * @evidence contracts/common.md#meaningful-documentation Native prose states the cause, both effects, who shares the lock and which processes stay outside.
  * @evidence contracts/portability.md#os-neutral-implementation Every system takes the same way; where a start leaks no handle the lock only orders the starts.
- * @evidence contracts/performance.md#efficient-algorithms A free lock costs one atomic exchange. A taken one is waited for as long as one process start lasts.
+ * @evidence contracts/performance.md#efficient-algorithms A free lock costs one atomic exchange. A taken one is waited for as long as one host start or one short command lasts.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every start creates its own process.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The lock is four shared bytes, and a start that throws releases it too.
  */
 export namespace HostProcessStart {
   /**
-   * The lock of this thread's hosts and of the workers it was handed to.
+   * The lock of this thread: the one its creator handed on, or its own.
    *
    * @evidence contracts/common.md#principled-implementation Shared memory is the one state that every thread of the process sees at once.
    * @evidence contracts/common.md#clear-and-simple-design One 32-bit integer: zero is free, one is taken.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The lock belongs to the starting code and replaces no global operation.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states whose hosts it orders.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states where the lock comes from.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Shared memory behaves the same on every platform.
    * @evidenceExclude contracts/performance.md#efficient-algorithms A value runs no algorithm.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A value computes nothing.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Four bytes live as long as the thread's module.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Four bytes live as long as the threads that share them.
    */
-  export const lock: Int32Array = new Int32Array(new SharedArrayBuffer(4));
+  export const lock: Int32Array =
+    received(workerData) ?? new Int32Array(new SharedArrayBuffer(4));
 
   /**
-   * Make `start` wait for the starts of other threads.
+   * The data of a new thread with this thread's lock in it. Only a thread that
+   * is never terminated during a command may have it, since such a thread would
+   * keep the lock.
    *
-   * @param held The lock of the thread that owns the hosts.
-   * @param start The start operation, `spawn` of Node by default.
-   * @returns The same operation, run while no other thread runs one.
+   * @param data What the thread is started with.
+   * @evidence contracts/common.md#principled-implementation Worker data keeps shared memory shared, so both threads see one lock.
+   * @evidence contracts/common.md#clear-and-simple-design One property beside the thread's own data.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No process-wide registry is written, so threads of other code receive nothing.
+   * @evidence contracts/common.md#meaningful-documentation The precondition and its reason are stated.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The function handles memory only.
+   * @evidence contracts/performance.md#efficient-algorithms One shallow copy of the thread's data.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Building the data computes nothing reusable.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The value belongs to the caller that receives it.
+   */
+  export function handOn<T extends object>(
+    data: T,
+  ): T & { hostStartLock: Int32Array } {
+    return { ...data, hostStartLock: lock };
+  }
+
+  /**
+   * The lock that {@link handOn} put into the data of a thread, if any.
+   *
+   * @param data The data a thread was started with, by whatever code.
+   * @evidence contracts/common.md#principled-implementation A thread of other code can carry any data, so only the property with its type counts.
+   * @evidence contracts/common.md#clear-and-simple-design The inverse of handOn.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Foreign data is never taken for a lock.
+   * @evidence contracts/common.md#meaningful-documentation Whose data the function reads is stated.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The function handles memory only.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One property is read.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Reading the property computes nothing reusable.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The function retains nothing.
+   */
+  export function received(data: unknown): Int32Array | undefined {
+    const handed = (data as { hostStartLock?: unknown } | null | undefined)
+      ?.hostStartLock;
+    return handed instanceof Int32Array ? handed : undefined;
+  }
+
+  /**
+   * Run `start` while no other thread that shares `held` runs one.
+   *
+   * @param held The lock.
+   * @param start A synchronous start, or a whole synchronous command.
+   * @returns What `start` returned.
    * @evidence contracts/common.md#principled-implementation The exchange admits one thread, and the release wakes one that waits.
    * @evidence contracts/common.md#clear-and-simple-design Take, start and release stand in one function.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A thread waits for the release itself instead of a guessed delay.
    * @evidence contracts/common.md#meaningful-documentation The parameters and the result are stated.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation Node's own start operation deals with the platform.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The caller's start deals with the platform.
    * @evidence contracts/performance.md#efficient-algorithms A waiting thread sleeps instead of polling.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every start creates its own process.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The lock is released when the start returns or throws.
+   */
+  export function exclusively<T>(held: Int32Array, start: () => T): T {
+    while (Atomics.compareExchange(held, 0, 0, 1) !== 0)
+      Atomics.wait(held, 0, 1);
+    try {
+      return start();
+    } finally {
+      Atomics.store(held, 0, 0);
+      Atomics.notify(held, 0, 1);
+    }
+  }
+
+  /**
+   * Make the start of a host wait for the starts of other threads.
+   *
+   * @param held The lock of the threads that start hosts.
+   * @param start The start operation, `spawn` of Node by default.
+   * @returns The same operation, run {@link exclusively}.
+   * @evidence contracts/common.md#principled-implementation Only the start itself is excluded; the host then runs beside everything else.
+   * @evidence contracts/common.md#clear-and-simple-design The operation keeps its type, so a client takes it in place of spawn.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The result is the child the operation returned.
+   * @evidence contracts/common.md#meaningful-documentation The parameters and the result are stated.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Node's own start operation deals with the platform.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Waiting belongs to exclusively.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every start creates its own process.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The lock is released by exclusively.
    */
   export function alone(
     held: Int32Array,
     start: StartHostProcess = spawn,
   ): StartHostProcess {
-    return (binary, args, options) => {
-      while (Atomics.compareExchange(held, 0, 0, 1) !== 0)
-        Atomics.wait(held, 0, 1);
-      try {
-        return start(binary, args, options);
-      } finally {
-        Atomics.store(held, 0, 0);
-        Atomics.notify(held, 0, 1);
-      }
-    };
+    return (binary, args, options) =>
+      exclusively(held, () => start(binary, args, options));
   }
 }

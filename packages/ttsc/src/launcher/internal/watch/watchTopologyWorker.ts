@@ -14,8 +14,10 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
 import { openWatchTopology } from "./openWatchTopology";
 
 const parent = parentPort!;
-if (workerData)
-  openWatchTopology(workerData as WatchTopologyWorkerProtocol.Options, parent);
+const { options: own } = workerData as {
+  options?: WatchTopologyWorkerProtocol.Options;
+};
+if (own !== undefined) openWatchTopology(own, parent);
 else
   parent.on("message", (opening: WatchTopologyWorkerProtocol.Opening) => {
     if ("retire" in opening) {

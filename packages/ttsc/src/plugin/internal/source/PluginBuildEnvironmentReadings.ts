@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { SHARE_ENV, Worker } from "node:worker_threads";
 
+import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { workerModuleUrl } from "../../../internal/workerModuleUrl";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
@@ -383,7 +384,7 @@ export namespace PluginBuildEnvironmentReadings {
           `pluginBuildEnvironmentWorker${path.extname(__filename)}`,
         ),
       ),
-      { env: SHARE_ENV },
+      { env: SHARE_ENV, workerData: HostProcessStart.handOn({}) },
     );
   }
 

@@ -1,4 +1,3 @@
-import childProcess from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -7,13 +6,12 @@ import { SidecarEnvironment } from "../compiler/internal/sharedHost/SidecarEnvir
 import type { PluginContentIdentities } from "../plugin/internal/source/PluginContentIdentities";
 import { PluginLoadAnswers } from "../plugin/internal/source/PluginLoadAnswers";
 import { E2ETrace } from "./E2ETrace";
-import { HeldTerminationSignals } from "./HeldTerminationSignals";
 import type { IJavaScriptRuntimeCapabilities } from "./IJavaScriptRuntimeCapabilities";
-import { OwnedSynchronousProcess } from "./OwnedSynchronousProcess";
 import { TrustedNodeOptions } from "./TrustedNodeOptions";
 import { TtsxNodeOptions } from "./TtsxNodeOptions";
 import { isSpawnSyncFdExhaustion } from "./isSpawnSyncFdExhaustion";
 import { runtimeExecutableIdentity } from "./runtimeExecutableIdentity";
+import { spawnSyncPiped } from "./spawnSyncPiped";
 import { spawnSyncWithLowDescriptors } from "./spawnSyncWithLowDescriptors";
 
 /**
@@ -123,13 +121,7 @@ export function javascriptRuntimeCapabilities(
     options,
     "runtime-capability-probe",
     () =>
-      HeldTerminationSignals.whileChildRuns(
-        () =>
-          OwnedSynchronousProcess.launch<string>(runtime, args, {
-            ...options,
-            additionalProjectRoots,
-          }) ?? childProcess.spawnSync(runtime, args, options),
-      ),
+      spawnSyncPiped(runtime, args, { ...options, additionalProjectRoots }),
   );
   if (process.platform !== "win32" && isSpawnSyncFdExhaustion(result.error)) {
     const capture = captureProcessOutput(

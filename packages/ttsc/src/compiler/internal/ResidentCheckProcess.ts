@@ -271,12 +271,13 @@ function startOwner(options: ResidentCheckProcessOptions): OwnerThread {
       ),
     ),
     {
-      workerData: {
-        ...options,
-        args: [...options.args],
-        env: { ...options.env },
-        lock: HostProcessStart.lock,
-      },
+      workerData: HostProcessStart.handOn({
+        options: {
+          ...options,
+          args: [...options.args],
+          env: { ...options.env },
+        },
+      }),
     },
   );
 }

@@ -14,6 +14,8 @@ import { HostProcessStart } from "../../../../../packages/ttsc/src/compiler/inte
  *    also when the start throws.
  * 2. Start while another thread holds the lock: the start runs only after that
  *    thread has finished and released it.
+ * 3. Hand the lock on to a thread: that thread's data yields the very same shared
+ *    memory, and the data of foreign code yields none.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped function runs a recorded start, and a real second thread holds the lock it waits for.
  * @evidence contracts/testing.md#independent-expectations The other thread marks its own end before it releases, so the mark a start sees tells whether it waited.
@@ -62,4 +64,22 @@ export async function test_host_process_start_waits_for_the_start_of_another_thr
   })("/host", [], {});
   assert.equal(after, 1, "the start ran beside that of another thread");
   await joined;
+
+  // 3. The data of a thread, cloned as a worker receives it.
+  const data = structuredClone(HostProcessStart.handOn({ question: "x" }));
+  assert.equal(data.question, "x");
+  assert.equal(
+    HostProcessStart.received(data)?.buffer instanceof SharedArrayBuffer,
+    true,
+  );
+  Atomics.store(HostProcessStart.received(data)!, 0, 1);
+  assert.equal(Atomics.exchange(HostProcessStart.lock, 0, 0), 1);
+  for (const foreign of [
+    undefined,
+    null,
+    "text",
+    new Int32Array(1),
+    { hostStartLock: true },
+  ])
+    assert.equal(HostProcessStart.received(foreign), undefined);
 }

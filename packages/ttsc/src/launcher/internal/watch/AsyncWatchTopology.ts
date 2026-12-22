@@ -1,6 +1,7 @@
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 
+import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { restoreCompilerError } from "../../../internal/restoreCompilerError";
 import { workerModuleUrl } from "../../../internal/workerModuleUrl";
@@ -89,7 +90,7 @@ export class AsyncWatchTopology {
         ),
         {
           env: SidecarEnvironment.merge(process.env, selected.env),
-          workerData: selected,
+          workerData: HostProcessStart.handOn({ options: selected }),
         },
       ),
   ) {

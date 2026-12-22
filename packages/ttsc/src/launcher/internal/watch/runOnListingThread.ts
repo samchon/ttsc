@@ -1,6 +1,7 @@
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 
+import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
 import { restoreCompilerError } from "../../../internal/restoreCompilerError";
 import { workerModuleUrl } from "../../../internal/workerModuleUrl";
 import type { ListingQuestion } from "./ListingQuestion";
@@ -73,6 +74,6 @@ function openListingThread(asked: {
     workerModuleUrl(
       path.join(__dirname, "watchListingWorker" + path.extname(__filename)),
     ),
-    { workerData: asked },
+    { workerData: HostProcessStart.handOn(asked) },
   );
 }

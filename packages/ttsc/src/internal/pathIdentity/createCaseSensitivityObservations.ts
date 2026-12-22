@@ -1,11 +1,10 @@
-import childProcess from "node:child_process";
+import type { SpawnSyncReturns } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 import { E2ETrace } from "../E2ETrace";
-import { HeldTerminationSignals } from "../HeldTerminationSignals";
-import { OwnedSynchronousProcess } from "../OwnedSynchronousProcess";
 import { parseWindowsDirectoryCaseSensitivity } from "../parseWindowsDirectoryCaseSensitivity";
+import { spawnSyncPiped } from "../spawnSyncPiped";
 import type { FilesystemPathIdentityOperations } from "./FilesystemPathIdentityOperations";
 import { foldAsciiCase } from "./foldAsciiCase";
 import { resolveFilesystemPath } from "./resolveFilesystemPath";
@@ -221,16 +220,9 @@ function queryWindowsDirectoryCaseSensitivityBytes(
 function runWindowsCommand(
   command: string,
   args: readonly string[],
-): Pick<
-  childProcess.SpawnSyncReturns<string | Buffer>,
-  "error" | "status" | "stdout"
-> {
+): Pick<SpawnSyncReturns<string | Buffer>, "error" | "status" | "stdout"> {
   return E2ETrace.synchronous(command, args, {}, "path-case-probe", () =>
-    HeldTerminationSignals.whileChildRuns(
-      () =>
-        OwnedSynchronousProcess.launch(command, args, { windowsHide: true }) ??
-        childProcess.spawnSync(command, args, { windowsHide: true }),
-    ),
+    spawnSyncPiped(command, args, { windowsHide: true }),
   );
 }
 

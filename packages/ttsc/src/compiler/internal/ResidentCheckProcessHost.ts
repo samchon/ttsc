@@ -581,12 +581,9 @@ function asError(error: unknown): Error {
 // events, and treating worker exit as child close would lose descendant safety.
 if (parentPort !== null) {
   const port = parentPort;
-  const { lock, ...options } = workerData as ResidentCheckProcessOptions & {
-    lock: Int32Array;
-  };
   const host = new ResidentCheckProcessHost(
-    options,
-    HostProcessStart.alone(lock),
+    (workerData as { options: ResidentCheckProcessOptions }).options,
+    HostProcessStart.alone(HostProcessStart.lock),
   );
   port.on("message", (command: ResidentCheckProcessProtocol.Command) => {
     if (command.kind === "retire") host.dispose();

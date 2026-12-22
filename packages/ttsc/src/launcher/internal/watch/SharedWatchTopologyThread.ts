@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import path from "node:path";
 import { MessageChannel, type MessagePort, Worker } from "node:worker_threads";
 
+import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
 import { workerModuleUrl } from "../../../internal/workerModuleUrl";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";
 
@@ -40,6 +41,7 @@ export class SharedWatchTopologyThread {
             `watchTopologyWorker${path.extname(__filename)}`,
           ),
         ),
+        { workerData: HostProcessStart.handOn({}) },
       ),
   ) {}
 
