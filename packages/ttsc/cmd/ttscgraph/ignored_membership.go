@@ -4,6 +4,7 @@ import (
   "crypto/sha256"
   "maps"
   "os"
+  "path/filepath"
   "slices"
 
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
@@ -19,6 +20,12 @@ type ignoredMembership struct {
 
   // rules is the state each deciding file had before Git was asked.
   rules map[string]ignoreRule
+
+  // folders is where each folder on the way to a source led before Git was
+  // asked, empty for a plain one. A folder replaced by a link can hold the same
+  // text and no rules, while Git judges the source at another place
+  // (samchon/ttsc#2500).
+  folders map[string]string
 
   // configurations is what Git's configuration adds for each worktree.
   configurations map[string]graph.GitConfiguration
@@ -56,6 +63,7 @@ func (m *ignoredMembership) answer(built *graph.Graph, full bool) map[string]boo
   if full || m.files == nil {
     m.files = map[string]bool{}
     m.rules = map[string]ignoreRule{}
+    m.folders = map[string]string{}
     m.configurations = map[string]graph.GitConfiguration{}
   }
   sources := graph.PhysicalSources(built)
@@ -68,6 +76,16 @@ func (m *ignoredMembership) answer(built *graph.Graph, full bool) map[string]boo
 
 // judge records what decides the sources, then asks Git about them.
 func (m *ignoredMembership) judge(sources []string) map[string]bool {
+  unknown := map[string]bool{}
+  for _, source := range sources {
+    for folder := filepath.Dir(source); !unknown[folder]; folder = filepath.Dir(folder) {
+      if _, known := m.folders[folder]; known {
+        break
+      }
+      unknown[folder] = true
+    }
+  }
+  maps.Copy(m.folders, readLinksOf(slices.Collect(maps.Keys(unknown))))
   paths, worktrees := graph.GitIgnoreInputs(sources)
   for _, top := range worktrees {
     if _, known := m.configurations[top]; !known {
@@ -117,8 +135,9 @@ func (m *ignoredMembership) observe(paths []string, content bool) int {
 }
 
 // moved reports whether the current rules judge a known source differently.
-// Git is asked only when a deciding file is no longer the object it was, or
-// was written too recently for its metadata to prove that.
+// Git is asked only when a deciding file is no longer the object it was or was
+// written too recently for its metadata to prove that, or when a folder leads
+// elsewhere.
 func (m *ignoredMembership) moved(disk *diskWitness) bool {
   if len(m.files) == 0 {
     return false
@@ -129,7 +148,7 @@ func (m *ignoredMembership) moved(disk *diskWitness) bool {
       moved[path] = true
     }
   }
-  if len(moved) == 0 {
+  if len(moved) == 0 && maps.Equal(m.folders, readLinksOf(slices.Collect(maps.Keys(m.folders)))) {
     return false
   }
 
@@ -138,6 +157,7 @@ func (m *ignoredMembership) moved(disk *diskWitness) bool {
   // none of whose files moved is not asked for again.
   next := *m
   next.rules = map[string]ignoreRule{}
+  next.folders = map[string]string{}
   next.configurations = map[string]graph.GitConfiguration{}
   for top, configuration := range m.configurations {
     if slices.ContainsFunc(configuration.Files, func(path string) bool { return moved[path] }) {
@@ -189,6 +209,20 @@ func (m *ignoredMembership) variable(name string) string {
     return ""
   }
   return m.environment(name)
+}
+
+// readLinksOf reads where each folder leads, empty for one that is no link.
+func readLinksOf(folders []string) map[string]string {
+  results := make([]string, len(folders))
+  forEachConcurrently(len(folders), func(index int) {
+    // The error is the answer of a plain or absent folder.
+    results[index], _ = os.Readlink(folders[index])
+  })
+  links := make(map[string]string, len(folders))
+  for index, folder := range folders {
+    links[folder] = results[index]
+  }
+  return links
 }
 
 func readDiskMetadataOf(paths []string) map[string]diskMetadata {

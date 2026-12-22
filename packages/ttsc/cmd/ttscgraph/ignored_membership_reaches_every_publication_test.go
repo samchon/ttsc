@@ -6,6 +6,7 @@ import (
   "errors"
   "os"
   "path/filepath"
+  "runtime"
   "slices"
   "strings"
   "testing"
@@ -33,6 +34,8 @@ import (
 //     and create a repository below the first (samchon/ttsc#2409).
 //  6. Edit an included configuration file between Git's answer that first names it
 //     and its observation, then write the ignore file it names now.
+//  7. Replace a folder above a source by a link to a folder with the same text
+//     and no rules, which Git judges elsewhere (samchon/ttsc#2500).
 //
 // @evidence contracts/testing.md#behavioral-verification The real dump command and the resident adapters build their graphs with TypeScript-Go and publish them; the encoded dump and the committed shard store are read back after each request.
 // @evidence contracts/testing.md#independent-expectations The names in .gitignore state which nodes must be ignored. The modes and the number of questions follow from each edit: unmoved rules need no question, and rules that moved without a different answer publish nothing.
@@ -346,6 +349,60 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
     writeGraphFile(t, after, "index.ts\n")
     if !membership.moved(nil) {
       t.Error("the ignore file named by the edited include is not observed")
+    }
+  })
+
+  t.Run("folder replaced by a link", func(t *testing.T) {
+    // macOS links its temporary directory, which would be observed itself.
+    owner, err := filepath.EvalSymlinks(t.TempDir())
+    if err != nil {
+      t.Fatal(err)
+    }
+    if err := os.Mkdir(filepath.Join(owner, ".git"), 0o755); err != nil {
+      t.Fatal(err)
+    }
+    folder, shared := filepath.Join(owner, "src", "part"), filepath.Join(owner, "shared")
+    named := filepath.Join(folder, "deep", "index.ts")
+    writeGraphFile(t, named, source)
+    writeGraphFile(t, filepath.Join(shared, "deep", "index.ts"), source)
+    asked := 0
+    membership := ignoredMembership{
+      read: os.ReadFile,
+      git: func(arguments []string, input string) ([]byte, error) {
+        if !slices.Contains(arguments, "check-ignore") {
+          return nil, errors.New("exit status 1")
+        }
+        asked++
+        if !strings.HasPrefix(input, shared) {
+          return nil, errors.New("exit status 1")
+        }
+        return []byte(input), nil
+      },
+    }
+    built := &graph.Graph{Nodes: map[string]*graph.Node{"source": {File: named}}}
+    if ignored := membership.answer(built, true); ignored[named] {
+      t.Error("a source of a plain folder was ignored")
+    }
+    if membership.moved(nil) || asked != 1 {
+      t.Errorf("an unmoved folder was asked about %d times, want 1", asked)
+    }
+    if err := os.RemoveAll(folder); err != nil {
+      t.Fatal(err)
+    }
+    if err := os.Symlink(shared, folder); err != nil {
+      if runtime.GOOS == "windows" {
+        t.Skipf("this account may not create symbolic links: %v", err)
+      }
+      t.Fatal(err)
+    }
+    if !membership.moved(nil) {
+      t.Error("a source at another place kept the answer of the old one")
+    }
+    if ignored := membership.answer(built, true); !ignored[named] {
+      t.Error("a source behind the new link is not judged at its place")
+    }
+    if membership.moved(nil) {
+      t.Error("an unmoved link was judged differently")
     }
   })
 }
