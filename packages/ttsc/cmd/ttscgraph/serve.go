@@ -583,17 +583,8 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
   if trackPublicShape && !full {
     for _, path := range paths {
       source := s.compiler.Program().SourceFile(path)
-      if source == nil {
-        return &graphChange{mode: serveModeRebuild, full: true}, nil
-      }
-      shape, err := publicShape(s.compiler.Program(), source)
-      if err != nil {
-        mode = serveModeRebuild
-        full = true
-        publicFiles = nil
-        break
-      }
-      if shape == oldShapes[path] {
+      // A shape that cannot be told counts as moved.
+      if shape, err := publicShape(s.compiler.Program(), source); err == nil && shape == oldShapes[path] {
         continue
       }
       if programWide[path] && !globalinputs.AffectsProgramWideTypes(source) {

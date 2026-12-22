@@ -17,7 +17,7 @@ import (
 // 2. Change the first file, force a relative-root projection error, repair the root and change the second file.
 // 3. Require the pending first change and new second change to commit together on the incremental lane, clear pending state and match a full projection.
 // 4. Change a return type, let the compiler take the edit, and refuse the read that records it. The next request would compare the edited shape with itself, so only a reload can still reach the unchanged consumer.
-// 5. Drop an import, save the dropped file too, and refuse the reload this needs. Restore the dropped file, so the next request sees the one edit the Program already holds, and require a reload again.
+// 5. Drop an import, save the dropped file too, and refuse the reload this needs. Restore the dropped file, so the next request sees the one edit the Program already holds, and require a reload again, after which the disk witness holds nothing of the dropped file.
 // 6. Remove a file right after its edit was read. The answer states no digest for it, and the next request reloads.
 //
 // @evidence contracts/testing.md#behavioral-verification An accepted edit that could not be recorded reports the read error, keeps the committed store and makes the next request reload, whether the capture or the reload failed. Require the pending first change and new second change to commit together on the incremental lane, clear pending state and match a full projection.
@@ -102,7 +102,13 @@ func TestServeShardsMergePendingAndNewEdits(t *testing.T) {
       if filepath.Base(path) == "other.ts" {
         return diskMetadata{}
       }
-      return readDiskMetadata(path)
+      metadata := readDiskMetadata(path)
+      if filepath.Base(path) == "dropped.ts" {
+        // Old stamps let the witness record the file just written.
+        metadata.modified -= 1 << 40
+        metadata.changed -= 1 << 40
+      }
+      return metadata
     }
     session.disk.read = func(path string) ([]byte, error) {
       if filepath.Base(path) == "other.ts" && strings.Contains(session.compiler.Program().SourceFile(other).Text(), held) {
@@ -137,11 +143,25 @@ func TestServeShardsMergePendingAndNewEdits(t *testing.T) {
   if snapshot, _, _, err := snapshotGraphShardState(session); err != nil || snapshot == nil || session.compiler.Program().SourceFile(dropped) == nil {
     t.Fatalf("importing snapshot = snapshot:%v error:%v", snapshot != nil, err)
   }
+  droppedFile := session.compiler.Program().SourceFile(dropped).FileName()
+  witnessed := func() (bool, bool) {
+    _, row := session.disk.rows[string(droppedFile)]
+    _, text := session.disk.texts[string(droppedFile)]
+    return row, text
+  }
   writeGraphFile(t, dropped, "export const dropped = 2;\n")
   writeGraphFile(t, other, pick("One"))
   refuse("reload", "new One")
+  if row, text := witnessed(); !row || !text {
+    t.Fatalf("the refused reload forgot the dropped file: row=%v text=%v", row, text)
+  }
   writeGraphFile(t, dropped, "export const dropped = 1;\n")
   reloads("reload")
+  // The witness follows the inputs, or a long session would keep every source
+  // object its Programs ever dropped.
+  if row, text := witnessed(); row || text {
+    t.Errorf("the witness still holds the dropped file: row=%v text=%v", row, text)
+  }
 
   // The file goes once its edit was read. The generation holds the edit, but no
   // digest of bytes a consumer could still read.

@@ -6,7 +6,6 @@ import (
   "encoding/json"
   "fmt"
   "maps"
-  "os"
   "path/filepath"
   "slices"
   "sort"
@@ -1123,14 +1122,10 @@ func normalizeServeGraphProvenance(project string, provenance graph.Provenance, 
     }
     if previous, exists := sourceOwners[file]; exists {
       // The same resident Program can retain a reference spelling alongside
-      // the resolver's physical spelling. A coordinate alone is not identity:
-      // require native same-file identity and matching complete generation
-      // digests before sharing one wire source. Unknown/different proof fails.
-      priorInfo, priorErr := os.Stat(previous.File)
-      nextInfo, nextErr := os.Stat(source.File)
-      if priorErr != nil || nextErr != nil || !priorInfo.Mode().IsRegular() ||
-        !nextInfo.Mode().IsRegular() || !os.SameFile(priorInfo, nextInfo) ||
-        previous.Checker == "" || previous.Disk == "" ||
+      // the resolver's physical spelling. The wire path resolves links, so the
+      // two spell one file. They share it only with matching complete digests:
+      // a link that moved between the two reads leaves different ones.
+      if previous.Checker == "" || previous.Disk == "" ||
         source.Checker != previous.Checker || source.Disk != previous.Disk {
         return graph.Provenance{}, nil, fmt.Errorf("ttscgraph: source paths %q and %q collide at wire identity %q", previous.File, source.File, file)
       }
