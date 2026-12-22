@@ -769,7 +769,7 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
           ...lint.capabilities,
           checkObservations: true,
           residentCheck,
-          workspaceProjectChecks,
+          workspaceProjectChecks: workspaceProjectChecks || undefined,
         },
       },
     ]);
