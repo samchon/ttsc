@@ -681,59 +681,92 @@ func (noPlusPlus) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// noRegexSpaces: multiple spaces in a regex literal — confusing
-// because the count is invisible.
+// noRegexSpaces: multiple spaces in a regex — confusing because the count is
+// invisible. The pattern is a literal or a string given to `RegExp`.
+// https://eslint.org/docs/latest/rules/no-regex-spaces
 type noRegexSpaces struct{}
 
 func (noRegexSpaces) Name() string { return "no-regex-spaces" }
 func (noRegexSpaces) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindRegularExpressionLiteral}
+  return []shimast.Kind{
+    shimast.KindRegularExpressionLiteral,
+    shimast.KindCallExpression,
+    shimast.KindNewExpression,
+  }
 }
 func (noRegexSpaces) Check(ctx *Context, node *shimast.Node) {
-  src := nodeText(ctx.File, node)
-  if regexHasMultipleSpaces(src) {
+  var pattern, flags string
+  if node.Kind == shimast.KindRegularExpressionLiteral {
+    src := nodeText(ctx.File, node)
+    end := strings.LastIndex(src, "/")
+    if end <= 0 {
+      return
+    }
+    pattern, flags = src[1:end], src[end+1:]
+  } else {
+    arguments := globalRegExpArguments(ctx, node)
+    if len(arguments) == 0 || arguments[0].Kind != shimast.KindStringLiteral ||
+      // An escape such as `\x20` spells a space that can be counted.
+      !strings.Contains(nodeText(ctx.File, arguments[0]), "  ") {
+      return
+    }
+    if len(arguments) > 1 {
+      if arguments[1].Kind != shimast.KindStringLiteral {
+        return
+      }
+      flags = stringLiteralText(arguments[1])
+    }
+    pattern = stringLiteralText(arguments[0])
+  }
+  if regexHasMultipleSpaces(pattern, strings.ContainsRune(flags, 'v')) {
     ctx.Report(node, "Spaces are hard to count. Use {N}.")
   }
 }
 
-func regexHasMultipleSpaces(src string) bool {
-  // Strip trailing flags.
-  end := strings.LastIndex(src, "/")
-  if end <= 0 {
-    return false
+// globalRegExpArguments returns the arguments of a call or a construction of
+// the global `RegExp`, and nil for every other node.
+func globalRegExpArguments(ctx *Context, node *shimast.Node) []*shimast.Node {
+  callee := stripParens(node.Expression())
+  if member, ok := referenceMemberParts(callee); ok {
+    if member.staticKey == nil || member.private || *member.staticKey != "RegExp" ||
+      !isGlobalObject(ctx, member.object, "window", "globalThis", "global", "self") {
+      return nil
+    }
+  } else if identifierText(callee) != "RegExp" || !namesGlobal(ctx, callee) {
+    return nil
   }
-  body := src[:end]
-  // Only the `v` flag lets one class hold another.
-  nested := strings.ContainsRune(src[end+1:], 'v')
-  depth := 0
-  run := 0
-  for i := 0; i < len(body); i++ {
-    c := body[i]
+  return node.Arguments()
+}
+
+// regexHasMultipleSpaces reports whether pattern holds two spaces or more in a
+// row outside a character class. The last one belongs to a quantifier behind
+// it. nested tells that one class can hold another, as under the `v` flag.
+func regexHasMultipleSpaces(pattern string, nested bool) bool {
+  depth, run := 0, 0
+  for i := 0; i <= len(pattern); i++ {
+    var c byte
+    if i < len(pattern) {
+      c = pattern[i]
+    }
+    if c == ' ' && depth == 0 {
+      run++
+      continue
+    }
+    if run > 2 || run == 2 && (c == 0 || strings.IndexByte("+*?{", c) < 0) {
+      return true
+    }
+    run = 0
     switch c {
     case '\\':
       i++
-      run = 0
     case '[':
       if depth == 0 || nested {
         depth++
       }
-      run = 0
     case ']':
       if depth > 0 {
         depth--
       }
-      run = 0
-    case ' ':
-      if depth > 0 {
-        run = 0
-        continue
-      }
-      run++
-      if run >= 2 {
-        return true
-      }
-    default:
-      run = 0
     }
   }
   return false

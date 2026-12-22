@@ -934,8 +934,8 @@ export interface ITtscLintCoreRules {
   "no-redeclare"?: TtscLintRuleSetting;
 
   /**
-   * Reject more than one consecutive literal space in a regex; use `{N}`
-   * quantifiers for clarity.
+   * Reject more than one consecutive literal space in a regex literal or in a
+   * string given to `RegExp`; use `{N}` quantifiers for clarity.
    *
    * @reference https://eslint.org/docs/latest/rules/no-regex-spaces
    */

@@ -62,7 +62,9 @@ func TestSuggestionRulesAskOnlyForAnEqualForm(t *testing.T) {
     {"require-yield", "function* f() {} function* g() { if (a) { yield; } } function h() { a; } declare function* i(): any;", "", nil},
 
     {"no-regex-spaces", "f(/a  b/, /[a]  b/, /a   /, /[[a]  b/);", "", []string{"/a  b/", "/[a]  b/", "/a   /", "/[[a]  b/"}},
-    {"no-regex-spaces", "f(/[[a]  b]/v, /[a  b]/, /[[a  b]/, /\\[ a /, /a \\  b/, /a {2}/, /][a  b]/);", "", nil},
+    {"no-regex-spaces", "f(/[[a]  b]/v, /[a  b]/, /[[a  b]/, /\\[ a /, /a \\  b/, /a {2}/, /][a  b]/, /a  +b/, /a  ?b/, /a  *b/, /a  {2}b/);", "", nil},
+    {"no-regex-spaces", "f(/a   +b/, /  /, new RegExp('a  b'), RegExp('a   +b', 'g'), new globalThis.RegExp('a  b'), RegExp('[[a]  b'));", "", []string{"/a   +b/", "/  /", "new RegExp('a  b')", "RegExp('a   +b', 'g')", "new globalThis.RegExp('a  b')", "RegExp('[[a]  b')"}},
+    {"no-regex-spaces", "new RegExp; RegExp(); RegExp(a); RegExp('a  b', c); RegExp('[[a]  b]', 'v'); RegExp('a \\x20b'); RegExp('a  +b'); new A('a  b'); a.RegExp('a  b'); function f(RegExp) { new RegExp('a  b'); }", "", nil},
 
     {"no-undefined", "f(undefined, { undefined, [undefined]: 1, a: undefined });", "", []string{"undefined", "undefined", "undefined", "undefined"}},
     {"no-undefined", "a.undefined; f({ undefined: 1 }); class A { undefined = 1; } class B { undefined() {} } class C { get undefined() { return 1; } } enum E { undefined } interface I { undefined: 1; }", "", nil},
