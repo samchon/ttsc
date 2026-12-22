@@ -5,7 +5,6 @@ import (
   "strings"
   "testing"
 
-  shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
@@ -20,13 +19,13 @@ import (
 //  2. Write the document with its operations cached, and repeat again.
 //  3. Point the reference at a cached remote document and require another Check.
 //
-// @evidence contracts/testing.md#behavioral-verification graphRule.Check and ReuseProjectState run over a temporary document and the process cache, with no normalizer process.
+// @evidence contracts/testing.md#behavioral-verification graphRule.Check and ReuseProjectState run over a document in memory and the process cache, with no normalizer process.
 // @evidence contracts/testing.md#independent-expectations The cache is seeded with the file's bytes; a remote address is a URL.
 // @evidence contracts/testing.md#distinguishing-cases A missing document and a local cache hit stand, the document's appearance ends the first, and a remote cache hit never stands.
-// @evidence contracts/testing.md#execution-ownership In-process rule over t.TempDir. No normalizer is supplied, so asking for one would end the case.
+// @evidence contracts/testing.md#execution-ownership In-process rule that writes nothing to the disk. No normalizer is supplied, so asking for one would end the case.
 func TestGraphStandsForACachedLocalDocument(t *testing.T) {
   isolateSwaggerCache(t)
-  g := &residentGraph{t: t, root: linkedPopulationWorkspace(t), sources: map[string]*shimast.SourceFile{}}
+  g := newResidentGraph(t)
   g.options = json.RawMessage(`{"claims":[{"type":"typescript","files":["src/**/*.ts"],"symbol":"function","reference":{"type":"swagger","file":"api.json"}}]}`)
   g.source("src/run.ts", "/** @evidence POST:/members Calls it. */\nexport function run(): void {}\n")
 
@@ -38,7 +37,9 @@ func TestGraphStandsForACachedLocalDocument(t *testing.T) {
   }
 
   g.write("api.json", swaggerCacheDocument)
-  warmSwaggerCache(t, g.root, "api.json")
+  swaggerDocuments.store(g.documentDigest("api.json"), swaggerDocumentOutcome{
+    Operations: []swaggerOperation{{Method: "post", Path: "/members"}},
+  })
   if messages, checks, evaluations := g.cycle("the cached document"); checks != 1 || evaluations != 1 || messages != "" {
     t.Fatalf("first check: %d checks, %d evaluations\n%s", checks, evaluations, messages)
   }

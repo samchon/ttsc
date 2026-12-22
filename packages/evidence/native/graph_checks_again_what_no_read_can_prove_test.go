@@ -8,7 +8,6 @@ import (
   "strings"
   "testing"
 
-  shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
@@ -32,10 +31,10 @@ func (inputs *withdrawingInputs) Unavailable() { inputs.withdrawals++ }
  * 2. Check twice, and ask after each Check whether its state may stand.
  * 3. Count the processes, and the withdrawals of the host's own proof.
  *
- * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over temporary files with a supplied bridge, and ReuseProjectState answers for its state without a change. A Check that asked a process also withdraws the completeness of the host.
+ * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over files in memory with a supplied bridge, and ReuseProjectState answers for its state without a change. A Check that asked a process also withdraws the completeness of the host.
  * @evidence contracts/testing.md#independent-expectations Each row states from its own answer whether both states may stand, and how many processes two Checks need.
  * @evidence contracts/testing.md#distinguishing-cases A parsed or rejected single schema stands beside a rejected set, a set whose file has two names, a failed loader, a foreign set identity and a digest of other bytes. A local document stands from the second Check, a remote one never does, and a host without physical paths keeps nothing.
- * @evidence contracts/testing.md#execution-ownership TestGraphChecksAgainWhatNoReadCanProve is a Go unit entry in the native test process. The process is a function, and the second name of a file is a hard link in t.TempDir.
+ * @evidence contracts/testing.md#execution-ownership TestGraphChecksAgainWhatNoReadCanProve is a Go unit entry in the native test process. The process is a function, and the second name of a file is a hard link in t.TempDir, the one row on the disk.
  */
 func TestGraphChecksAgainWhatNoReadCanProve(t *testing.T) {
   const (
@@ -59,38 +58,38 @@ func TestGraphChecksAgainWhatNoReadCanProve(t *testing.T) {
     link       bool
     unresolved bool
     reference  string
-    bridge     func(root string) evidenceBridgeEdge
+    bridge     func(g *residentGraph) evidenceBridgeEdge
     stands     [2]bool
     processes  int
   }{
     {name: "a document read by the graph itself", files: map[string]string{"docs/a.md": "## A\n"},
       reference: `{"type":"markdown","files":["docs/*.md"],"symbol":"h2"}`, stands: [2]bool{true, true}},
     {name: "a parsed schema", files: map[string]string{"prisma/a.prisma": model}, reference: prisma,
-      bridge: func(root string) evidenceBridgeEdge { return parsed("schema", prismaContentDigest(root, one)) },
+      bridge: func(g *residentGraph) evidenceBridgeEdge { return parsed("schema", g.schemaDigest(one)) },
       stands: [2]bool{true, true}, processes: 1},
     {name: "a host without physical paths", files: map[string]string{"prisma/a.prisma": model}, reference: prisma, unresolved: true,
-      bridge: func(root string) evidenceBridgeEdge { return parsed("schema", prismaContentDigest(root, one)) }, processes: 1},
+      bridge: func(g *residentGraph) evidenceBridgeEdge { return parsed("schema", g.schemaDigest(one)) }, processes: 1},
     {name: "one schema under two names", files: map[string]string{"prisma/a.prisma": model}, link: true, reference: prisma,
-      bridge: func(root string) evidenceBridgeEdge { return parsed("schema", prismaContentDigest(root, one)) }, processes: 1},
+      bridge: func(g *residentGraph) evidenceBridgeEdge { return parsed("schema", g.schemaDigest(one)) }, processes: 1},
     {name: "a rejected schema", files: map[string]string{"prisma/a.prisma": "model"}, reference: prisma,
-      bridge: func(root string) evidenceBridgeEdge { return rejected(prismaContentDigest(root, one)) },
+      bridge: func(g *residentGraph) evidenceBridgeEdge { return rejected(g.schemaDigest(one)) },
       stands: [2]bool{true, true}, processes: 1},
     {name: "a rejected set", files: map[string]string{"prisma/a.prisma": "model", "prisma/b.prisma": model}, reference: prisma,
-      bridge: func(root string) evidenceBridgeEdge { return rejected(prismaContentDigest(root, two)) }, processes: 1},
+      bridge: func(g *residentGraph) evidenceBridgeEdge { return rejected(g.schemaDigest(two)) }, processes: 1},
     {name: "a failed schema loader", files: map[string]string{"prisma/a.prisma": model}, reference: prisma,
-      bridge: func(string) evidenceBridgeEdge { return failed }, processes: 2},
+      bridge: func(*residentGraph) evidenceBridgeEdge { return failed }, processes: 2},
     {name: "an answer for another set", files: map[string]string{"prisma/a.prisma": model}, reference: prisma,
-      bridge: func(root string) evidenceBridgeEdge { return parsed("other", prismaContentDigest(root, one)) }, processes: 2},
+      bridge: func(g *residentGraph) evidenceBridgeEdge { return parsed("other", g.schemaDigest(one)) }, processes: 2},
     {name: "a schema that moved while it was parsed", files: map[string]string{"prisma/a.prisma": model}, reference: prisma,
-      bridge: func(string) evidenceBridgeEdge { return parsed("schema", moved) }, processes: 2},
+      bridge: func(*residentGraph) evidenceBridgeEdge { return parsed("schema", moved) }, processes: 2},
     {name: "a normalized document", files: map[string]string{"api.json": swaggerCacheDocument}, reference: `{"type":"swagger","file":"api.json"}`,
-      bridge: func(root string) evidenceBridgeEdge {
-        return answering(`{"documents":[{"source":"api.json","digest":"` + swaggerContentDigest(root, "api.json") + `","operations":[]}],"problems":[]}`)
+      bridge: func(g *residentGraph) evidenceBridgeEdge {
+        return answering(`{"documents":[{"source":"api.json","digest":"` + g.documentDigest("api.json") + `","operations":[]}],"problems":[]}`)
       }, stands: [2]bool{false, true}, processes: 1},
     {name: "a failed normalizer", files: map[string]string{"api.json": swaggerCacheDocument}, reference: `{"type":"swagger","file":"api.json"}`,
-      bridge: func(string) evidenceBridgeEdge { return failed }, processes: 2},
+      bridge: func(*residentGraph) evidenceBridgeEdge { return failed }, processes: 2},
     {name: "a remote document", reference: `{"type":"swagger","file":"` + remote + `"}`,
-      bridge: func(string) evidenceBridgeEdge {
+      bridge: func(*residentGraph) evidenceBridgeEdge {
         return answering(`{"documents":[{"source":"` + remote + `","digest":"","operations":[]}],"problems":[]}`)
       }, processes: 1},
   } {
@@ -99,8 +98,12 @@ func TestGraphChecksAgainWhatNoReadCanProve(t *testing.T) {
       previous := prismaSchemas
       prismaSchemas = newPrismaCache()
       t.Cleanup(func() { prismaSchemas = previous })
-      host := &withdrawingInputs{ProjectInputReader: rule.NewProjectInputTrace(nil)}
-      g := &residentGraph{t: t, root: linkedPopulationWorkspace(t), sources: map[string]*shimast.SourceFile{}, host: host, unresolved: c.unresolved}
+      g := newResidentGraph(t)
+      if c.link {
+        g.root, g.files = linkedPopulationWorkspace(t), nil
+      }
+      host := &withdrawingInputs{ProjectInputReader: rule.NewProjectInputTrace(g.stored())}
+      g.host, g.unresolved = host, c.unresolved
       g.options = json.RawMessage(`{"claims":[{"type":"typescript","files":["src/*.ts"],"symbol":"function","reference":` + c.reference + `}]}`)
       g.source("src/run.ts", "export function run(): void {}\n")
       for relative, content := range c.files {
@@ -113,7 +116,7 @@ func TestGraphChecksAgainWhatNoReadCanProve(t *testing.T) {
       }
       processes := 0
       if c.bridge != nil {
-        bridge := c.bridge(g.root)
+        bridge := c.bridge(g)
         g.bridge = evidenceBridgeEdge{lookPath: bridge.lookPath, run: func(command *exec.Cmd) error {
           processes++
           return bridge.run(command)
@@ -125,7 +128,7 @@ func TestGraphChecksAgainWhatNoReadCanProve(t *testing.T) {
         if _, stands := (graphRule{}).ReuseProjectState(reporter.state, rule.ProjectSourceChanges{}); stands != want {
           t.Errorf("check %d: the state stands = %t, want %t\n%s", index+1, stands, want, strings.Join(reporter.messages, "\n"))
         }
-        if !trace.Stands(nil) {
+        if !trace.Stands(g.stored()) {
           t.Errorf("check %d: a recorded read moved by itself", index+1)
         }
         if withdrawn := host.withdrawals != 0; withdrawn != (c.bridge != nil) {

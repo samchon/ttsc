@@ -3,9 +3,7 @@ package evidence
 import (
   "encoding/json"
   "io"
-  "os"
   "os/exec"
-  "path/filepath"
   "testing"
 )
 
@@ -30,19 +28,6 @@ func decodeInventoryConfig(t *testing.T, root string, raw string) graphConfig {
 var noProcess = evidenceBridgeEdge{
   lookPath: func(name string) (string, error) { return name, nil },
   run:      func(*exec.Cmd) error { return exec.ErrNotFound },
-}
-
-func writeInventoryFixture(t *testing.T, relative string, content string) string {
-  t.Helper()
-  root := t.TempDir()
-  absolute := filepath.Join(root, filepath.FromSlash(relative))
-  if err := os.MkdirAll(filepath.Dir(absolute), 0o755); err != nil {
-    t.Fatal(err)
-  }
-  if err := os.WriteFile(absolute, []byte(content), 0o644); err != nil {
-    t.Fatal(err)
-  }
-  return root
 }
 
 // answering is the bridge whose process writes one answer and ends well.

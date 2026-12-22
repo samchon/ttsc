@@ -13,7 +13,6 @@ import (
   "strings"
   "testing"
 
-  shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
@@ -54,7 +53,7 @@ func (inputs *schemaReads) ReadFile(name string) ([]byte, error) {
  * 2. Check claims and references over parts of that schema.
  * 3. Count processes, listings, reads and scans, then edit a source and a schema file.
  *
- * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over temporary files with a supplied process. Every step compares its findings, the processes it asked, the listings of the schema directory, the schema files it read and the files it scanned.
+ * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over files in memory with a supplied process. Every step compares its findings, the processes it asked, the listings of the schema directory, the schema files it read and the files it scanned.
  * @evidence contracts/testing.md#independent-expectations The files of a Prisma schema share one namespace, so a valid schema needs one process however it is divided. Its directory is listed once and each file read once per Check, and each text is scanned once. All counts and messages are literals.
  * @evidence contracts/testing.md#distinguishing-cases A claim on one file beside a reference on all of them is compared with a claim that turns out inactive, once beside an active reference and once with a reference of its own that is refused or holds a misplaced tag. A failed loader is asked once. A syntax error outside the claim is the only finding and costs one process, because the text of the claim shows its model, while a withdrawn model, a claim of columns and a claim without a model still ask the parser. A reference of an inactive claim starts nothing, and a finding follows a file that was renamed or that moved while it was parsed.
  * @evidence contracts/testing.md#execution-ownership TestPrismaSchemaIsComposedOncePerCheck is a Go unit entry in the native test process. The parser is a function, so no process starts.
@@ -150,8 +149,9 @@ func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
       previousSchemas, previousScans := prismaSchemas, prismaScans
       prismaSchemas, prismaScans = newPrismaCache(), newPrismaScanCache(0)
       t.Cleanup(func() { prismaSchemas, prismaScans = previousSchemas, previousScans })
-      reads := &schemaReads{ProjectInputReader: rule.NewProjectInputTrace(nil)}
-      g := &residentGraph{t: t, root: linkedPopulationWorkspace(t), sources: map[string]*shimast.SourceFile{}, host: reads}
+      g := newResidentGraph(t)
+      reads := &schemaReads{ProjectInputReader: g.files}
+      g.host = reads
       g.options = json.RawMessage(`{"claims":[` + strings.Join(c.claims, ",") + `]}`)
       g.write("docs/a.md", "## A\n")
       g.write("prisma/sale.prisma", sale)
@@ -174,7 +174,7 @@ func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
           g.write("prisma/seller.prisma", c.moves)
         }
         files := request.Sets[0].Files
-        digest := prismaContentDigest(g.root, files)
+        digest := g.schemaDigest(files)
         models, names, problem := []prismaModel{}, map[string]bool{}, ""
         for _, file := range files {
           if name := map[string]string{"sale.prisma": "Sale", "seller.prisma": "Seller", "shop.prisma": "Seller"}[path.Base(file)]; name != "" {

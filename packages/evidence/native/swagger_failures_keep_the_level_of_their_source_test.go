@@ -2,8 +2,6 @@ package evidence
 
 import (
   "errors"
-  "os"
-  "path/filepath"
   "strings"
   "testing"
 
@@ -26,7 +24,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification loadSwaggerInventories reports one diagnostic for each source with that source's level: a missing file, a remembered rejection, a rejected, malformed, repeated and forgotten document. A process that could not answer is reported once, at the strongest level among the sources it was asked for.
  * @evidence contracts/testing.md#independent-expectations The levels are the configured ones, and every diagnostic is matched by the literal name of its source. Hosts and paths of the URLs must remain while user names, passwords and tokens must not.
  * @evidence contracts/testing.md#distinguishing-cases Either source is remembered in turn, so the failing one is once the weaker and once the stronger of the graph. The two URLs hold different secrets.
- * @evidence contracts/testing.md#execution-ownership The loader runs in the Go test process over temporary files, an isolated cache and a supplied process. Nothing is started and no address is contacted.
+ * @evidence contracts/testing.md#execution-ownership The loader runs in the Go test process over files in memory, an isolated cache and a supplied process. Nothing is started and no address is contacted.
  */
 func TestSwaggerFailuresKeepTheLevelOfTheirSource(t *testing.T) {
   levels := map[string]rule.Severity{"strong.json": rule.SeverityError, "weak.json": rule.SeverityWarn}
@@ -34,21 +32,16 @@ func TestSwaggerFailuresKeepTheLevelOfTheirSource(t *testing.T) {
     "strong.json": swaggerCacheDocument,
     "weak.json":   `{"openapi":"3.1.0","paths":{}}`,
   }
-  written := t.TempDir()
-  for source, content := range documents {
-    if err := os.WriteFile(filepath.Join(written, source), []byte(content), 0o644); err != nil {
-      t.Fatal(err)
-    }
-  }
-  load := func(root string, bridge evidenceBridgeEdge) graphDiagnostics {
+  written := newMemoryProject("", documents)
+  load := func(project memoryProject, bridge evidenceBridgeEdge) graphDiagnostics {
     t.Helper()
-    config := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":[
+    config := project.config(t, `{"claims":[{"type":"typescript","files":["src/**"],"reference":[
       {"type":"swagger","file":"strong.json","severity":"error"},
       {"type":"swagger","file":"weak.json","severity":"warning"}
     ]}]}`)
     resolveGraphSeverities(&config, rule.SeverityError)
     config.bridge = bridge
-    _, problems := loadSwaggerInventories(root, config)
+    _, problems := loadSwaggerInventories(project.root, config)
     return problems
   }
   each := func(format string) string {
@@ -59,11 +52,13 @@ func TestSwaggerFailuresKeepTheLevelOfTheirSource(t *testing.T) {
   }
 
   for _, scenario := range []struct {
-    name, root, want string
-    remembered       bool
-    bridge           evidenceBridgeEdge
+    name       string
+    project    memoryProject
+    want       string
+    remembered bool
+    bridge     evidenceBridgeEdge
   }{
-    {"missing files", t.TempDir(), "could not normalize", false, noProcess},
+    {"missing files", newMemoryProject("", nil), "could not normalize", false, noProcess},
     {"remembered rejections", written, "could not normalize", true, noProcess},
     {"rejections", written, "could not normalize", false, answering(`{"documents":[],"problems":[` + each(`{"source":"SOURCE","digest":"","message":"no"}`) + `]}`)},
     {"malformed operations", written, "contains an operation method", false, answering(`{"documents":[` + each(`{"source":"SOURCE","digest":"","operations":[{"method":"","path":"/a"}]}`) + `],"problems":[]}`)},
@@ -76,7 +71,7 @@ func TestSwaggerFailuresKeepTheLevelOfTheirSource(t *testing.T) {
         remember(source, swaggerDocumentOutcome{Rejected: true, Problem: "no"})
       }
     }
-    problems := load(scenario.root, scenario.bridge)
+    problems := load(scenario.project, scenario.bridge)
     if len(problems) != 2 {
       t.Errorf("%s: want one diagnostic for each source, got %+v", scenario.name, problems)
     }
@@ -111,7 +106,7 @@ func TestSwaggerFailuresKeepTheLevelOfTheirSource(t *testing.T) {
   isolateSwaggerCache(t)
   config := swaggerCacheConfig(t, first, second)
   config.bridge = ending("", "cannot fetch "+first+" nor "+second, errors.New("exit status 1"))
-  _, problems := loadSwaggerInventories(t.TempDir(), config)
+  _, problems := loadSwaggerInventories(written.root, config)
   if len(problems) != 1 {
     t.Fatalf("want one diagnostic for the failed process, got %+v", problems)
   }

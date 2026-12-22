@@ -20,13 +20,13 @@ import (
  * 2. Repeat the Check, move the alias to another module and take it away.
  * 3. Resolve one specifier per kind, with and without a declared root.
  *
- * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over temporary sources with a supplied ResolvedModule, and typeScriptLoader.resolve answers a table of specifiers.
+ * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over sources in memory with a supplied ResolvedModule, and typeScriptLoader.resolve answers a table of specifiers.
  * @evidence contracts/testing.md#independent-expectations The supplied map states where each name leads, and the files there decide what a citation finds.
  * @evidence contracts/testing.md#distinguishing-cases A mapped name, a slash name, a package import and a relative name resolve; an installed package keeps its own address although the options map its name; a stylesheet, a missing target and an unmapped name do not. A declared root admits a target inside it and refuses one outside. An equal answer keeps the evaluation, and another or no answer does not.
- * @evidence contracts/testing.md#execution-ownership TestACitationFollowsTheProgramsOwnResolution is a Go unit entry in the native test process over t.TempDir; the host's answer is supplied.
+ * @evidence contracts/testing.md#execution-ownership TestACitationFollowsTheProgramsOwnResolution is a Go unit entry in the native test process without a disk; the host's answer is supplied.
  */
 func TestACitationFollowsTheProgramsOwnResolution(t *testing.T) {
-  g := &residentGraph{t: t, root: linkedPopulationWorkspace(t), sources: map[string]*shimast.SourceFile{}}
+  g := newResidentGraph(t)
   g.options = json.RawMessage(`{"claims":[{"type":"typescript","files":["src/*.ts"],"symbol":"function","reference":{"type":"typescript","files":["lib/*.ts"],"symbol":"function"}}]}`)
   g.source("src/run.ts", "import type { get } from '@/get';\n/** @evidence {@link get} Runs it. */\nexport function run(): void {}\n")
   g.source("lib/left.ts", "export function get(): void {}\n")
@@ -61,7 +61,7 @@ func TestACitationFollowsTheProgramsOwnResolution(t *testing.T) {
     "@/run": "src/run.ts", "sdk": "lib/right.ts", "@/style": "lib/style.css", "@/gone": "lib/gone.ts",
   }
   sources := []*shimast.SourceFile{g.sources["src/run.ts"], g.sources["lib/left.ts"], g.sources["lib/right.ts"]}
-  loader := newTypeScriptLoaderWithSources(g.root, nil, sources)
+  loader := newTypeScriptLoaderWithSources(g.root, nil, sources, g.reader())
   loader.target = g.resolved
   globs, err := newGlobSet([]string{"*.ts"})
   if err != nil {

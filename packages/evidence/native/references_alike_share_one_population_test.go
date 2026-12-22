@@ -5,7 +5,6 @@ import (
   "strings"
   "testing"
 
-  shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcore "github.com/microsoft/typescript-go/shim/core"
 )
 
@@ -25,11 +24,12 @@ import (
  * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs with a reader that counts directory listings, and materializeEntryUnits is asked twice over one loader. One listing serves three references, the units are the same objects, and the selections differ.
  * @evidence contracts/testing.md#independent-expectations The fixture declares one type, one property and one function per population, so each claim owes three units: one per reference. One population needs one listing.
  * @evidence contracts/testing.md#distinguishing-cases Three symbol kinds over the same modules must not leak into each other. Two glob sets below one root stay separate populations with a listing each, packages installed below the package are never listed, and a second loader starts afresh.
- * @evidence contracts/testing.md#execution-ownership TestReferencesAlikeShareOnePopulation is a Go unit entry in the native test process over t.TempDir. It counts work instead of time.
+ * @evidence contracts/testing.md#execution-ownership TestReferencesAlikeShareOnePopulation is a Go unit entry in the native test process over files in memory. It counts work instead of time.
  */
 func TestReferencesAlikeShareOnePopulation(t *testing.T) {
-  inputs := newRefusingInputs("")
-  g := &residentGraph{t: t, root: linkedPopulationWorkspace(t), sources: map[string]*shimast.SourceFile{}, host: inputs}
+  g := newResidentGraph(t)
+  inputs := newRefusingInputs("", g.files)
+  g.host = inputs
   claims := []string{}
   for _, symbol := range []string{"type", "property", "function"} {
     claims = append(claims, `{"name":"`+symbol+`","type":"typescript","files":["src/*.ts"],"symbol":"function","reference":[
@@ -80,7 +80,7 @@ func TestReferencesAlikeShareOnePopulation(t *testing.T) {
     }
   }
 
-  loader := newTypeScriptLoader(g.root, nil)
+  loader := newTypeScriptLoader(g.root, nil, g.reader())
   entries := []string{"api/index.ts"}
   types := materializeEntryUnits(loader, entries, symbolSet{"type": true})
   functions := materializeEntryUnits(loader, entries, symbolSet{"function": true})
@@ -90,7 +90,7 @@ func TestReferencesAlikeShareOnePopulation(t *testing.T) {
   if len(types.Reached) == 0 || types.Reached[0] != functions.Reached[0] || types.Code != functions.Code {
     t.Error("the second selection walked the entry again")
   }
-  if again := materializeEntryUnits(newTypeScriptLoader(g.root, nil), entries, symbolSet{"type": true}); again.Reached[0] == types.Reached[0] {
+  if again := materializeEntryUnits(newTypeScriptLoader(g.root, nil, g.reader()), entries, symbolSet{"type": true}); again.Reached[0] == types.Reached[0] {
     t.Error("another evaluation received the units of the first")
   }
 

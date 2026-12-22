@@ -68,7 +68,7 @@ var swaggerRemoteDocuments = newSwaggerCache()
 // non-empty. Inferring rejection from the message would turn a reason-less
 // failure into zero operations and no diagnostic — a rejected document that
 // reads exactly like an empty but passing one, which is the shape
-// `TestSwaggerReportsARejectionThatCarriesNoReason` exists to forbid.
+// `TestSwaggerReusesUnchangedDocuments` exists to forbid.
 //
 // References are the documents it read by name, itself included when it names its
 // own file. The bytes of the document alone decide the outcome only when there

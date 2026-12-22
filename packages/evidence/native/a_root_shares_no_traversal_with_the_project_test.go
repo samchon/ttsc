@@ -4,8 +4,6 @@ import (
   "encoding/json"
   "strings"
   "testing"
-
-  shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
 /**
@@ -23,7 +21,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over one claim with both references, and the complete list of messages is compared.
  * @evidence contracts/testing.md#independent-expectations The entry declares one function and forwards another. The project reference reaches both, and the declared root holds only the first, so its re-export cannot be judged.
  * @evidence contracts/testing.md#distinguishing-cases The references ask in both orders, because a shared traversal belongs to whichever asked first.
- * @evidence contracts/testing.md#execution-ownership TestARootSharesNoTraversalWithTheProject is a Go unit entry in the native test process over t.TempDir.
+ * @evidence contracts/testing.md#execution-ownership TestARootSharesNoTraversalWithTheProject is a Go unit entry in the native test process over files in memory.
  */
 func TestARootSharesNoTraversalWithTheProject(t *testing.T) {
   const (
@@ -35,7 +33,7 @@ func TestARootSharesNoTraversalWithTheProject(t *testing.T) {
     "root first":    rooted + "," + local,
   } {
     t.Run(name, func(t *testing.T) {
-      g := &residentGraph{t: t, root: linkedPopulationWorkspace(t), sources: map[string]*shimast.SourceFile{}}
+      g := newResidentGraph(t)
       g.options = json.RawMessage(`{"claims":[{"type":"typescript","files":["src/*.ts"],"symbol":"function","reference":[` + references + `]}]}`)
       g.source("src/run.ts", "export function run(): void {}\n")
       g.source("api/index.ts", "export * from '../outside';\nexport function inside(): void {}\n")

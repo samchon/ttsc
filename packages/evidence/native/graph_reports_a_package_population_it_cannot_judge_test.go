@@ -8,20 +8,19 @@ import (
   "strings"
   "testing"
 
-  shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-// refusingInputs answers natively, except for the one path that ends in
-// refused, and counts the listings of every directory.
+// refusingInputs answers from another reader, except for the one path that ends
+// in refused, and counts the listings of every directory.
 type refusingInputs struct {
   rule.ProjectInputReader
   refused  string
   listings map[string]int
 }
 
-func newRefusingInputs(refused string) *refusingInputs {
-  return &refusingInputs{ProjectInputReader: rule.NewProjectInputTrace(nil), refused: refused, listings: map[string]int{}}
+func newRefusingInputs(refused string, answering rule.ProjectInputReader) *refusingInputs {
+  return &refusingInputs{ProjectInputReader: answering, refused: refused, listings: map[string]int{}}
 }
 
 func (inputs *refusingInputs) refuses(name string) bool {
@@ -55,7 +54,7 @@ func (inputs *refusingInputs) ReadDir(name string) ([]os.DirEntry, error) {
  * 2. Select it as a whole and by globs, and refuse one read or one listing.
  * 3. Require exactly one message per state, with and without a citation.
  *
- * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over temporary files with a reader that refuses one path, and every row requires the complete list of messages.
+ * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over files in memory with a reader that refuses one path, and every row requires the complete list of messages.
  * @evidence contracts/testing.md#independent-expectations Each row names its message from what it refused or selected; the package holds one function, so nothing else can be owed.
  * @evidence contracts/testing.md#distinguishing-cases Globs without a file, an unlisted directory, an unread module alone and beside a readable one, an unread entry inside and outside the globs, and an entry without a selected kind differ. The same package without a refusal owes its function, and a citation then settles it.
  * @evidence contracts/testing.md#execution-ownership TestGraphReportsAPackagePopulationItCannotJudge is a Go unit entry in the native test process. The refusal is an answer of the supplied reader, so no permission changes.
@@ -83,7 +82,8 @@ func TestGraphReportsAPackagePopulationItCannotJudge(t *testing.T) {
     {"an entry without the selected kind", ``, "property", "", plain, "reached no selected evidence units (property) from entry '" + entry + "'"},
   } {
     t.Run(c.name, func(t *testing.T) {
-      g := &residentGraph{t: t, root: linkedPopulationWorkspace(t), sources: map[string]*shimast.SourceFile{}, host: newRefusingInputs(c.refused)}
+      g := newResidentGraph(t)
+      g.host = newRefusingInputs(c.refused, g.files)
       selection := ""
       if c.files != "" {
         selection = `"files":[` + c.files + `],`

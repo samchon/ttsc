@@ -1,40 +1,12 @@
 package evidence
 
 import (
-  "encoding/json"
-  "io/fs"
-  "os"
   "path/filepath"
   "strings"
   "testing"
 
   "github.com/samchon/ttsc/packages/lint/rule"
 )
-
-// refusingReader answers natively, except that one directory may not be listed.
-type refusingReader struct {
-  rule.ProjectInputReader
-  directory string
-}
-
-func (reader refusingReader) ReadDir(name string) ([]os.DirEntry, error) {
-  asked, err := os.Stat(name)
-  if err != nil {
-    return nil, err
-  }
-  refused, err := os.Stat(reader.directory)
-  if err != nil {
-    return nil, err
-  }
-  if os.SameFile(asked, refused) {
-    return nil, fs.ErrPermission
-  }
-  return reader.ProjectInputReader.ReadDir(name)
-}
-
-func (reader refusingReader) WalkDir(name string, visit fs.WalkDirFunc) error {
-  return rule.WalkProjectInputs(reader, name, visit)
-}
 
 /**
  * Verifies a directory that cannot be listed is reported once, at its cause,
@@ -54,7 +26,7 @@ func (reader refusingReader) WalkDir(name string, visit fs.WalkDirFunc) error {
  * @evidence contracts/testing.md#behavioral-verification The graph rule and the Prisma address collector run over a reader that refuses one directory. Each names that directory in exactly one message, reports neither an empty glob nor the machine's absolute path as its own spelling, and records exactly one failed Prisma base without addresses.
  * @evidence contracts/testing.md#independent-expectations Every expected spelling is an authored literal relative to the project: the declared root, or the path through it. The refusal is a permission error the case makes.
  * @evidence contracts/testing.md#distinguishing-cases A refused root and a refused entry differ, as do a root in the project and one above it, a glob that opens with a wildcard and one that opens with a name, and a claim and a reference. A refused directory that no Prisma glob reaches is neither listed nor reported. The same trees without a refusal report no failure.
- * @evidence contracts/testing.md#execution-ownership The rule runs in the Go test process over a temporary tree. Nothing is started, and no permission changes.
+ * @evidence contracts/testing.md#execution-ownership The rule runs in the Go test process over a tree in memory. Nothing is started, and no permission changes.
  */
 func TestAnUnlistableDirectoryIsReportedAtItsCause(t *testing.T) {
   const claimed = `{"claims":[{"type":"typescript","files":["src/**/*.ts"],"symbol":"type","reference":REFERENCE}]}`
@@ -100,16 +72,15 @@ func TestAnUnlistableDirectoryIsReportedAtItsCause(t *testing.T) {
       "could not list TypeScript root '../api': permission denied",
     },
   } {
-    workspace := t.TempDir()
-    refused := filepath.Join(workspace, filepath.FromSlash(scenario.refused))
     for _, denied := range []bool{true, false} {
-      var reader rule.ProjectInputReader = rule.NewProjectInputTrace(nil)
+      project := newMemoryProject("project", files)
+      refused := filepath.Join(filepath.Dir(project.root), filepath.FromSlash(scenario.refused))
       expected := 0
       if denied {
-        reader = refusingReader{ProjectInputReader: reader, directory: refused}
+        project.reader = newRefusingInputs(scenario.refused, project.inputs)
         expected = 1
       }
-      messages := runRootedGraphThrough(t, workspace, files, scenario.config, reader, graphRule{})
+      messages := project.check(scenario.config, rule.SeverityError).messages
       if named := countProblemsContaining(messages, scenario.want); named != expected {
         t.Errorf("refused=%v %s: %d messages say %q, want %d:\n%s", denied, scenario.refused, named, scenario.want, expected, strings.Join(messages, "\n"))
       }
@@ -123,45 +94,39 @@ func TestAnUnlistableDirectoryIsReportedAtItsCause(t *testing.T) {
     }
   }
 
-  workspace := t.TempDir()
-  root := filepath.Join(workspace, "project")
-  runRootedGraphIn(t, workspace, files, `{"claims":[]}`)
+  project := newMemoryProject("project", files)
+  // collect lists the addresses of one Prisma reference through a reader that
+  // refuses one directory, or none.
+  collect := func(reference, refused string) (*refusingInputs, int, int, []string) {
+    t.Helper()
+    config := project.config(t, strings.Replace(claimed, "REFERENCE", reference, 1))
+    inputs := newRefusingInputs(refused, project.inputs)
+    config.inputs = evidenceInputReader{host: rule.NewProjectInputTrace(inputs)}
+    resolveGraphBases(project.root, &config)
+    addresses, failed, reported := configuredPrismaAddressesWithHealth(config)
+    return inputs, len(addresses), len(failed), problemMessages(reported)
+  }
   for _, scenario := range []struct{ refused, reference, want string }{
     {"schema", `{"type":"prisma","root":"../schema","files":["models/**/*.prisma"],"symbol":"model"}`, "could not walk Prisma root '../schema': permission denied"},
     {"schema/models/private", `{"type":"prisma","root":"../schema","files":["models/**/*.prisma"],"symbol":"model"}`, "could not inspect '../schema/models/private': permission denied"},
     {"project/prisma/private", `{"type":"prisma","files":["prisma/**/*.prisma"],"symbol":"model"}`, "could not inspect 'prisma/private': permission denied"},
   } {
     for _, denied := range []bool{true, false} {
-      config, problems := decodeGraphConfig(json.RawMessage(strings.Replace(claimed, "REFERENCE", scenario.reference, 1)))
-      if len(problems) != 0 {
-        t.Fatal(problems)
-      }
-      var reader rule.ProjectInputReader = rule.NewProjectInputTrace(nil)
-      expected := 0
+      refused, expected := "", 0
       if denied {
-        reader = refusingReader{ProjectInputReader: reader, directory: filepath.Join(workspace, filepath.FromSlash(scenario.refused))}
-        expected = 1
+        refused, expected = scenario.refused, 1
       }
-      config.inputs = evidenceInputReader{host: reader}
-      resolveGraphBases(root, &config)
-      addresses, failed, reported := configuredPrismaAddressesWithHealth(config)
-      if len(reported) != expected || countProblemsContaining(reported, scenario.want) != expected || len(failed) != expected || len(addresses) != 1-expected {
-        t.Errorf("refused=%v %s: %d addresses, %d failed bases, problems %+v, want %q", denied, scenario.refused, len(addresses), len(failed), reported, scenario.want)
+      _, addresses, failed, reported := collect(scenario.reference, refused)
+      if len(reported) != expected || countProblemsContaining(reported, scenario.want) != expected || failed != expected || addresses != 1-expected {
+        t.Errorf("refused=%v %s: %d addresses, %d failed bases, problems %q, want %q", denied, scenario.refused, addresses, failed, reported, scenario.want)
       }
     }
   }
 
   // No glob reaches the documents beside the schema, so nobody lists them.
-  inputs := newRefusingInputs("project/docs")
-  config, problems := decodeGraphConfig(json.RawMessage(strings.Replace(claimed, "REFERENCE", `{"type":"prisma","files":["prisma/**/*.prisma"],"symbol":"model"}`, 1)))
-  if len(problems) != 0 {
-    t.Fatal(problems)
-  }
-  config.inputs = evidenceInputReader{host: rule.NewProjectInputTrace(inputs)}
-  resolveGraphBases(root, &config)
-  addresses, failed, reported := configuredPrismaAddressesWithHealth(config)
-  if len(addresses) != 1 || len(failed) != 0 || len(reported) != 0 {
-    t.Errorf("an unrelated refusal: %d addresses, %d failed bases, problems %+v", len(addresses), len(failed), reported)
+  inputs, addresses, failed, reported := collect(`{"type":"prisma","files":["prisma/**/*.prisma"],"symbol":"model"}`, "project/docs")
+  if addresses != 1 || failed != 0 || len(reported) != 0 {
+    t.Errorf("an unrelated refusal: %d addresses, %d failed bases, problems %q", addresses, failed, reported)
   }
   listed := map[string]bool{}
   for directory := range inputs.listings {

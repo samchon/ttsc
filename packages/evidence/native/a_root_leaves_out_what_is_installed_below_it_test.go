@@ -4,8 +4,6 @@ import (
   "encoding/json"
   "strings"
   "testing"
-
-  shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
 /**
@@ -23,10 +21,10 @@ import (
  * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs with Program sources that lie below the declared root, and the complete list of messages is compared.
  * @evidence contracts/testing.md#independent-expectations Each module exports one property named after itself, so the messages name exactly the modules that were selected.
  * @evidence contracts/testing.md#distinguishing-cases The package on disk alone and in the Program must give the same answer, while a module that only the Program holds is still owed. A folder whose name merely contains the reserved name is no package.
- * @evidence contracts/testing.md#execution-ownership TestARootLeavesOutWhatIsInstalledBelowIt is a Go unit entry in the native test process over t.TempDir.
+ * @evidence contracts/testing.md#execution-ownership TestARootLeavesOutWhatIsInstalledBelowIt is a Go unit entry in the native test process over files in memory.
  */
 func TestARootLeavesOutWhatIsInstalledBelowIt(t *testing.T) {
-  g := &residentGraph{t: t, root: linkedPopulationWorkspace(t), sources: map[string]*shimast.SourceFile{}}
+  g := newResidentGraph(t)
   g.options = json.RawMessage(`{"claims":[{"type":"typescript","files":["src/*.ts"],"symbol":"function","reference":{"type":"typescript","root":"api","files":["**/*.ts"],"symbol":"property"}}]}`)
   g.source("src/run.ts", "export function run(): void {}\n")
   g.source("api/saved.ts", "export const saved = 1;\n")

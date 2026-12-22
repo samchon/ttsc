@@ -4,8 +4,6 @@ import (
   "encoding/json"
   "strings"
   "testing"
-
-  shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
 /**
@@ -23,10 +21,11 @@ import (
  * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs with a reader that refuses one path, and the load failures are counted.
  * @evidence contracts/testing.md#independent-expectations Two references select the refused module, so two failures are due.
  * @evidence contracts/testing.md#distinguishing-cases One failure means the second reference lost its cause, and three mean the readable root received it.
- * @evidence contracts/testing.md#execution-ownership TestEachRootReportsItsOwnFailures is a Go unit entry in the native test process over t.TempDir; the refusal is an answer of the supplied reader.
+ * @evidence contracts/testing.md#execution-ownership TestEachRootReportsItsOwnFailures is a Go unit entry in the native test process over files in memory; the refusal is an answer of the supplied reader.
  */
 func TestEachRootReportsItsOwnFailures(t *testing.T) {
-  g := &residentGraph{t: t, root: linkedPopulationWorkspace(t), sources: map[string]*shimast.SourceFile{}, host: newRefusingInputs("api/index.ts")}
+  g := newResidentGraph(t)
+  g.host = newRefusingInputs("api/index.ts", g.files)
   g.options = json.RawMessage(`{"claims":[{"type":"typescript","files":["src/*.ts"],"symbol":"function","reference":[
     {"type":"typescript","root":"api","files":["index.ts"],"symbol":"function"},
     {"type":"typescript","root":"api","files":["*.ts"],"symbol":"function"},

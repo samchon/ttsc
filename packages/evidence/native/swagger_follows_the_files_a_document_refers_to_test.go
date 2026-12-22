@@ -5,8 +5,6 @@ import (
   "os/exec"
   "strings"
   "testing"
-
-  shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
 // TestSwaggerFollowsTheFilesADocumentRefersTo verifies operations read from
@@ -20,13 +18,13 @@ import (
 //  3. Ask for the same bytes in another directory.
 //  4. Refer to a URL too, and require that no cycle stands for the next.
 //
-// @evidence contracts/testing.md#behavioral-verification graphRule.Check and ReuseProjectState run over temporary files with a supplied bridge that reports the bytes it read. Each step counts the Checks and the processes.
+// @evidence contracts/testing.md#behavioral-verification graphRule.Check and ReuseProjectState run over files in memory with a supplied bridge that reports the bytes it read. Each step counts the Checks and the processes.
 // @evidence contracts/testing.md#independent-expectations The step says whether the referred file moved, and that alone decides whether a process is due.
 // @evidence contracts/testing.md#distinguishing-cases A file that stays missing, appears, stays and changes are separate. Equal bytes elsewhere refer to other files and must miss. A URL answers from memory and still leaves the question open.
-// @evidence contracts/testing.md#execution-ownership In-process rule over t.TempDir. The process is a function of the case.
+// @evidence contracts/testing.md#execution-ownership In-process rule that writes nothing to the disk. The process is a function of the case.
 func TestSwaggerFollowsTheFilesADocumentRefersTo(t *testing.T) {
   isolateSwaggerCache(t)
-  g := &residentGraph{t: t, root: linkedPopulationWorkspace(t), sources: map[string]*shimast.SourceFile{}}
+  g := newResidentGraph(t)
   g.options = json.RawMessage(`{"claims":[{"type":"typescript","files":["src/*.ts"],"symbol":"function","reference":{"type":"swagger","file":"api/main.yaml"}}]}`)
   g.source("src/run.ts", "/** @evidence GET:/orders Calls it. */\nexport function run(): void {}\n")
   g.write("api/main.yaml", "paths: { /orders: { $ref: orders.yaml } }\n")
@@ -35,8 +33,8 @@ func TestSwaggerFollowsTheFilesADocumentRefersTo(t *testing.T) {
   processes, served := 0, false
   g.bridge = evidenceBridgeEdge{lookPath: noProcess.lookPath, run: func(command *exec.Cmd) error {
     processes++
-    digest := swaggerContentDigest(g.root, "api/main.yaml")
-    referred := swaggerReference{Location: g.path("api/orders.yaml"), Digest: swaggerContentDigest(g.root, "api/orders.yaml")}
+    digest := g.documentDigest("api/main.yaml")
+    referred := swaggerReference{Location: g.path("api/orders.yaml"), Digest: g.documentDigest("api/orders.yaml")}
     result := swaggerNormalizationResult{}
     if referred.Digest == "" {
       result.Problems = []swaggerDocumentProblem{{Source: "api/main.yaml", Message: "no such file", Digest: digest, References: []swaggerReference{referred}}}
@@ -75,9 +73,9 @@ func TestSwaggerFollowsTheFilesADocumentRefersTo(t *testing.T) {
   expect("the file edited", "", 1, 1)
   expect("the edited operations from memory", "", 1, 0)
 
-  digest := swaggerContentDigest(g.root, "api/main.yaml")
+  digest := g.documentDigest("api/main.yaml")
   for source, want := range map[string]bool{"api/main.yaml": true, "copy/main.yaml": false} {
-    if _, hit := lookupSwaggerDocument(g.root, source, digest, evidenceInputReader{}); hit != want {
+    if _, hit := lookupSwaggerDocument(g.root, source, digest, g.reader()); hit != want {
       t.Errorf("%s was answered from memory = %t, want %t", source, hit, want)
     }
   }
