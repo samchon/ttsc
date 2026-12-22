@@ -54,12 +54,49 @@ func (files *ParsedFiles) LoadProgram(cwd, tsconfigPath string, options driver.L
   if files == nil {
     return driver.LoadProgram(cwd, tsconfigPath, options)
   }
-  options.ParsedFiles = files.cache
+  options.ParsedFiles = files.Cache()
   prog, diags, err := driver.LoadProgram(cwd, tsconfigPath, options)
   if prog.CanLend() {
-    files.mu.Lock()
-    files.kept = prog.TSProgram.SourceFiles()
-    files.mu.Unlock()
+    files.Keep(prog.TSProgram.SourceFiles())
   }
   return prog, diags, err
+}
+
+// Cache is the parse cache of the API, for an engine that builds its Program
+// without the driver. It is nil for a nil *ParsedFiles, which shares nothing.
+// Such an engine also calls Keep.
+//
+// @evidence contracts/common.md#principled-implementation The engine shares through the same cache as the driver, so one text is one tree in both.
+// @evidence contracts/common.md#clear-and-simple-design The accessor hands out the cache; which Program may use it stays with the engine.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Without an API there is no cache, and none is made up.
+// @evidence contracts/common.md#meaningful-documentation The comment states the reader, the nil answer and the call that belongs with it.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Cache reads one field.
+// @evidence contracts/performance.md#reuse-equivalent-work An engine takes the files that any earlier request of the API parsed.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The cache holds files weakly; Keep owns the strong list.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Cache touches no path.
+func (files *ParsedFiles) Cache() *shimcompiler.ParsedFileCache {
+  if files == nil {
+    return nil
+  }
+  return files.cache
+}
+
+// Keep holds the files of the last Program until the next call replaces them.
+// Their trees must stay as they were parsed. A nil *ParsedFiles keeps nothing.
+//
+// @evidence contracts/common.md#principled-implementation The cache refers to files weakly, so one strong list decides what the next request still finds.
+// @evidence contracts/common.md#clear-and-simple-design The driver's loads and an engine's own store their files through this one method.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The caller answers for unchanged trees; a changed one would be served as parsed text.
+// @evidence contracts/common.md#meaningful-documentation The comment states the lifetime and the condition on the trees.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Keep assigns one slice.
+// @evidence contracts/performance.md#reuse-equivalent-work Files that no Program holds any more survive between two requests.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Each call releases the list before it, so one list is held.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Keep touches no path.
+func (files *ParsedFiles) Keep(parsed []*ast.SourceFile) {
+  if files == nil {
+    return
+  }
+  files.mu.Lock()
+  files.kept = parsed
+  files.mu.Unlock()
 }
