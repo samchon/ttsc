@@ -1,6 +1,9 @@
 package graph
 
 import (
+  "maps"
+  "slices"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
@@ -47,8 +50,19 @@ func (g *Graph) markExports(checker *shimchecker.Checker, file *shimast.SourceFi
         symbol = aliased
       }
     }
-    if id, ok := g.markExportedSymbol(symbol); ok {
-      g.addEdge(module.ID, id, EdgeExports)
+    // An interface and a constant of one name leave the module together.
+    kinds := map[NodeKind]bool{}
+    for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
+      kinds[declarationKind(declaration)] = true
+    }
+    delete(kinds, "")
+    if len(kinds) == 0 {
+      kinds[symbolNodeKind(symbol)] = true
+    }
+    for _, kind := range slices.Sorted(maps.Keys(kinds)) {
+      if id, ok := g.markExportedSymbol(symbol, kind); ok {
+        g.addEdge(module.ID, id, EdgeExports)
+      }
     }
   }
 }
@@ -82,21 +96,25 @@ func (g *Graph) putModuleNode(file *shimast.SourceFile) *Node {
   return node
 }
 
-// markExportedSymbol sets Exported on the node a resolved export symbol declares
-// and returns that node's id. A symbol whose declaration the graph does not model
-// as a node (a re-exported value from a dependency, a kind it does not track) is
-// skipped rather than fabricated.
-func (g *Graph) markExportedSymbol(symbol *shimast.Symbol) (string, bool) {
-  declaration := declarationNode(symbol)
+// markExportedSymbol sets Exported on the node of kind a resolved export symbol
+// declares and returns that node's id. A symbol whose declaration the graph does
+// not model as a node (a re-exported value from a dependency, a kind it does not
+// track) is skipped rather than fabricated.
+func (g *Graph) markExportedSymbol(symbol *shimast.Symbol, kind NodeKind) (string, bool) {
+  if kind == "" {
+    return "", false
+  }
+  declaration := preferredDeclaration(symbol, func(declaration *shimast.Node) bool {
+    return declarationKind(declaration) == kind
+  })
+  if declaration == nil {
+    declaration = declarationNode(symbol)
+  }
   if declaration == nil {
     return "", false
   }
   file := shimast.GetSourceFileOfNode(declaration)
   if file == nil {
-    return "", false
-  }
-  kind := symbolNodeKind(symbol)
-  if kind == "" {
     return "", false
   }
   name := qualifiedName(symbol)

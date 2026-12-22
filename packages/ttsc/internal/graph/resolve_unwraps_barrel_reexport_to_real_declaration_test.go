@@ -24,7 +24,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Resolve unwraps the imported target to impl.ts, retains the local value in main.ts and rejects a numeric literal without a symbol.
 // @evidence contracts/testing.md#independent-expectations The literal fixture declares target only in impl.ts and value in main.ts. The checker import alias is an adjacent reference control; the numeric literal declares no target. These authored locations establish the expected resolution independently of Resolve.
 // @evidence contracts/testing.md#distinguishing-cases The actual target call identifier has an alias premise, whereas the helper-selected first value identifier is its declaration name. A numeric literal is the nonsymbol control. The resolved targets have authored symbol names, filename suffixes, and workspace classification; exact physical paths, spans, and graph edges are not asserted.
-// @evidence contracts/testing.md#execution-ownership Owns three temporary native source files and config, loads their actual library Program, and calls its Checker.GetSymbolAtLocation and Resolve in this process. The Program is closed and an empty linked-plugin manifest is restored. The raw alias declaration premise uses the shared declarationFile helper; independent expectations are authored names and filename suffixes. No installed consumer, product CLI, or emitted function execution runs.
+// @evidence contracts/testing.md#execution-ownership Owns three temporary native source files and config, loads their actual library Program, and calls its Checker.GetSymbolAtLocation and Resolve in this process. The Program is closed and an empty linked-plugin manifest is restored. The raw alias declaration premise uses the shared declarationNode helper; independent expectations are authored names and filename suffixes. No installed consumer, product CLI, or emitted function execution runs.
 func TestResolveUnwrapsBarrelReexportToRealDeclaration(t *testing.T) {
   t.Setenv(driver.LinkedPluginsEnv, "")
   root := t.TempDir()
@@ -82,7 +82,7 @@ void echoed;
   if shimast.SymbolFlagsOf(raw)&shimast.SymbolFlagsAlias == 0 {
     t.Fatal("premise broken: the call-site reference is not an alias, so there is no barrel hop to unwrap")
   }
-  if rawFile := declarationFile(raw); rawFile == nil || !strings.HasSuffix(string(rawFile.FileName()), "main.ts") {
+  if rawFile := shimast.GetSourceFileOfNode(declarationNode(raw)); rawFile == nil || !strings.HasSuffix(string(rawFile.FileName()), "main.ts") {
     t.Fatalf("naive stop did not land on the import in main.ts: %v", shimast.SymbolDeclarationsOf(raw))
   }
 

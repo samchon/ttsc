@@ -143,7 +143,10 @@ func (g *Graph) heritageEdges(checker *shimchecker.Checker, path string, node *s
       if target == nil || target.Symbol == nil {
         continue
       }
-      to := g.ensureTargetNode(target)
+      // The members of a base are those of its type, also where a class
+      // extends the constant that shares the name of an interface. That read
+      // is its own value-access edge.
+      to := g.ensureTargetNode(target, typeMeaning)
       if to == "" {
         continue
       }
@@ -680,7 +683,7 @@ func (g *Graph) assignedFunctionTarget(checker *shimchecker.Checker, from string
   if target == nil || target.Symbol == nil || target.External {
     return ""
   }
-  to := g.ensureTargetNode(target)
+  to := g.ensureTargetNode(target, valueMeaning)
   if to == "" || to == from {
     return ""
   }
@@ -792,14 +795,10 @@ func (g *Graph) valueUseEdge(checker *shimchecker.Checker, from string, targetEx
   // Their reads therefore depend on that enum's existing identity.
   if kind == EdgeValueAccess && shimast.SymbolFlagsOf(target.Symbol)&shimast.SymbolFlagsEnumMember != 0 {
     if parent := shimast.SymbolParentOf(target.Symbol); parent != nil {
-      if declaration := declarationNode(parent); declaration != nil {
-        if file := declarationFile(parent); file != nil {
-          target = &Target{Symbol: parent, File: string(file.FileName()), External: !IsWorkspaceSourceFile(file), Pos: declaration.Pos(), End: declaration.End()}
-        }
-      }
+      target = &Target{Symbol: parent}
     }
   }
-  to := g.ensureTargetNode(target)
+  to := g.ensureTargetNode(target, valueMeaning)
   if to == "" || to == from {
     return
   }
@@ -830,18 +829,22 @@ func (g *Graph) typeRefsWithin(checker *shimchecker.Checker, from string, node *
     switch child.Kind {
     case shimast.KindTypeReference:
       if ref := child.AsTypeReferenceNode(); ref != nil && ref.TypeName != nil {
-        g.typeRefEdge(checker, from, ref.TypeName)
+        g.typeRefEdge(checker, from, ref.TypeName, typeMeaning)
       }
     case shimast.KindTypeQuery:
       // `typeof value` in a type position depends on that value's type.
       if query := child.AsTypeQueryNode(); query != nil && query.ExprName != nil {
-        g.typeRefEdge(checker, from, query.ExprName)
+        g.typeRefEdge(checker, from, query.ExprName, valueMeaning)
       }
     case shimast.KindImportType:
       // `import("./m").Foo` references Foo through a dynamic import type; the
       // module argument is a string literal and resolves to nothing.
       if imp := child.AsImportTypeNode(); imp != nil && imp.Qualifier != nil {
-        g.typeRefEdge(checker, from, imp.Qualifier)
+        wanted := typeMeaning
+        if imp.IsTypeOf {
+          wanted = valueMeaning
+        }
+        g.typeRefEdge(checker, from, imp.Qualifier, wanted)
       }
     case shimast.KindBinaryExpression:
       if target := g.assignedFunctionTarget(checker, from, child); target != "" {
@@ -860,8 +863,9 @@ func (g *Graph) typeRefsWithin(checker *shimchecker.Checker, from string, node *
 }
 
 // typeRefEdge resolves a type name to its declaration and records a type-ref
-// edge, skipping an unresolved name and a self-reference.
-func (g *Graph) typeRefEdge(checker *shimchecker.Checker, from string, typeName *shimast.Node) {
+// edge, skipping an unresolved name and a self-reference. A `typeof` name wants
+// the value of that name, every other one its type.
+func (g *Graph) typeRefEdge(checker *shimchecker.Checker, from string, typeName *shimast.Node, wanted meaning) {
   if typeName == nil {
     return
   }
@@ -869,7 +873,7 @@ func (g *Graph) typeRefEdge(checker *shimchecker.Checker, from string, typeName 
   if target == nil || target.Symbol == nil {
     return
   }
-  to := g.ensureTargetNode(target)
+  to := g.ensureTargetNode(target, wanted)
   if to == "" || to == from {
     return
   }
@@ -880,9 +884,10 @@ func (g *Graph) typeRefEdge(checker *shimchecker.Checker, from string, typeName 
 // node when the resolution pass reached a symbol Build did not record: an
 // external boundary leaf (node_modules / `.d.ts`), kept as a leaf so the graph
 // stays "your code" without descending into a dependency's internals. Returns ""
-// when the symbol is not a kind the graph models as a node.
-func (g *Graph) ensureTargetNode(target *Target) string {
-  kind := symbolNodeKind(target.Symbol)
+// when the symbol is not a kind the graph models as a node. wanted selects the
+// node when a value and a type share the name.
+func (g *Graph) ensureTargetNode(target *Target, wanted meaning) string {
+  kind, target := target.endpoint(wanted)
   if kind == "" {
     return ""
   }
@@ -925,7 +930,7 @@ func (g *Graph) ensureTargetNode(target *Target) string {
     return ""
   }
   name := qualifiedName(target.Symbol)
-  if !target.External {
+  if !target.External && (kind == NodeFunction || kind == NodeVariable) {
     // A scoped callable must resolve before any same-named top-level node.
     if id := g.closureTargetID(target); id != "" {
       return id
@@ -995,6 +1000,30 @@ func (g *Graph) closureTargetID(target *Target) string {
   return ""
 }
 
+// declarationKind is the kind of node a declaration alone states, or "".
+func declarationKind(declaration *shimast.Node) NodeKind {
+  switch declaration.Kind {
+  case shimast.KindClassDeclaration:
+    return NodeClass
+  case shimast.KindInterfaceDeclaration:
+    return NodeInterface
+  case shimast.KindTypeAliasDeclaration:
+    return NodeTypeAlias
+  case shimast.KindEnumDeclaration:
+    return NodeEnum
+  case shimast.KindFunctionDeclaration:
+    return NodeFunction
+  case shimast.KindMethodDeclaration, shimast.KindMethodSignature,
+    shimast.KindConstructor, shimast.KindGetAccessor, shimast.KindSetAccessor:
+    return NodeMethod
+  case shimast.KindPropertyDeclaration, shimast.KindPropertySignature,
+    shimast.KindVariableDeclaration:
+    return NodeVariable
+  default:
+    return ""
+  }
+}
+
 // symbolNodeKind maps a resolved symbol's declarations/flags to a NodeKind, or
 // "" when the symbol is not a kind the graph records as a node. Declaration kind
 // wins over flags because property-like accessor symbols can otherwise be
@@ -1002,23 +1031,8 @@ func (g *Graph) closureTargetID(target *Target) string {
 // NodeMethod.
 func symbolNodeKind(symbol *shimast.Symbol) NodeKind {
   for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    switch declaration.Kind {
-    case shimast.KindClassDeclaration:
-      return NodeClass
-    case shimast.KindInterfaceDeclaration:
-      return NodeInterface
-    case shimast.KindTypeAliasDeclaration:
-      return NodeTypeAlias
-    case shimast.KindEnumDeclaration:
-      return NodeEnum
-    case shimast.KindFunctionDeclaration:
-      return NodeFunction
-    case shimast.KindMethodDeclaration, shimast.KindMethodSignature,
-      shimast.KindConstructor, shimast.KindGetAccessor, shimast.KindSetAccessor:
-      return NodeMethod
-    case shimast.KindPropertyDeclaration, shimast.KindPropertySignature,
-      shimast.KindVariableDeclaration:
-      return NodeVariable
+    if kind := declarationKind(declaration); kind != "" {
+      return kind
     }
   }
   switch {
