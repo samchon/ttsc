@@ -111,8 +111,9 @@ func (c *residentProgramCache) acquire(
     return nil, nil, noopClose, err
   }
   if len(diags) > 0 || prog == nil {
-    // A project that does not parse right now (a save mid-edit) is not cached —
-    // the next verb rebuilds. tsgo owns these diagnostics upstream anyway.
+    // Invalid compiler arguments or an invalid tsconfig (a save mid-edit) give
+    // no Program to cache, so the next verb loads again. tsgo owns these
+    // diagnostics.
     return prog, diags, noopClose, nil
   }
   if needsChecker {

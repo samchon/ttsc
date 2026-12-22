@@ -20,9 +20,13 @@ import (
 
 const lintIncrementalStateFormat = 1
 
+// persistedLintState holds the findings of one check. The files a later check
+// must lint again are those that moved since its build information, so the
+// state names that information by digest and serves no other.
 type persistedLintState struct {
   Format     int                          `json:"format"`
   ConfigHash string                       `json:"configHash"`
+  BuildInfo  string                       `json:"buildInfo"`
   Files      map[string]persistedFileLint `json:"files"`
 }
 
@@ -65,12 +69,15 @@ type persistedFinding struct {
 type incrementalCheckSession struct {
   dir              string
   logicalBuildInfo string
-  prog             *program
-  engine           *Engine
-  configHash       string
-  canPersistLint   bool
-  fileVersions     map[shimtspath.PathKey]string
-  fileRefs         map[shimtspath.PathKey]resolvedRefSnapshot
+  // buildInfo is the digest of the build information in dir.
+  buildInfo string
+  prog      *program
+
+  engine         *Engine
+  configHash     string
+  canPersistLint bool
+  fileVersions   map[shimtspath.PathKey]string
+  fileRefs       map[shimtspath.PathKey]resolvedRefSnapshot
 }
 
 type resolvedRefSnapshot struct {
@@ -96,7 +103,8 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
   session := &incrementalCheckSession{
     dir:              opts.checkIncrementalDir,
     logicalBuildInfo: logicalBuildInfo,
-    prog:             prog,
+    buildInfo:        digestIncrementalFile(buildInfoBytes),
+    prog:            prog,
     engine:           engine,
     configHash:       configHash,
     canPersistLint:   configStable,
@@ -137,7 +145,8 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
   if err := json.Unmarshal(rawState, &persisted); err != nil {
     return session
   }
-  if persisted.Format != lintIncrementalStateFormat || persisted.ConfigHash != configHash || persisted.Files == nil {
+  if persisted.Format != lintIncrementalStateFormat || persisted.ConfigHash != configHash ||
+    persisted.BuildInfo != session.buildInfo || persisted.Files == nil {
     return session
   }
 
@@ -229,7 +238,9 @@ func (s *incrementalCheckSession) finish() {
     return
   }
   if data, err := s.prog.incremental.WriteBuildInfo(context.Background(), s.logicalBuildInfo); err == nil && len(data) > 0 {
-    _ = atomicWriteIncrementalFile(filepath.Join(s.dir, "check.tsbuildinfo"), data)
+    if atomicWriteIncrementalFile(filepath.Join(s.dir, "check.tsbuildinfo"), data) == nil {
+      s.buildInfo = digestIncrementalFile(data)
+    }
   }
   if !s.canPersistLint || s.prog.fileCache == nil {
     return
@@ -245,7 +256,8 @@ func (s *incrementalCheckSession) finish() {
   state := persistedLintState{
     Format:     lintIncrementalStateFormat,
     ConfigHash: s.configHash,
-    Files:      make(map[string]persistedFileLint, len(s.fileVersions)),
+    BuildInfo:  s.buildInfo,
+    Files:     make(map[string]persistedFileLint, len(s.fileVersions)),
   }
   for _, sf := range s.prog.tsProgram.SourceFiles() {
     if sf == nil || strings.HasPrefix(string(sf.FileName()), "bundled:///") {
@@ -479,6 +491,11 @@ func extractUnknownDirectiveRules(directives *lintInlineDirectives) []string {
   }
   sort.Strings(out)
   return out
+}
+
+func digestIncrementalFile(data []byte) string {
+  sum := sha256.Sum256(data)
+  return hex.EncodeToString(sum[:])
 }
 
 func atomicWriteIncrementalFile(target string, data []byte) error {

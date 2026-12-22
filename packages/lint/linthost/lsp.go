@@ -282,10 +282,10 @@ func runLSPProjectDiagnosticsWithIO(args []string, stdout, stderr io.Writer) int
 
 // computeLSPProjectDiagnostics evaluates only project rules and returns an
 // empty publication when they are disabled, allowing the proxy to clear the
-// previous generation. A project that does not parse has no publication at
-// all: acquireProgram returns no Program alongside its parse diagnostics, so
-// the command prints null and the host keeps the producer's last good answer
-// instead of clearing it with a broken evaluation.
+// previous generation. Invalid compiler arguments or an invalid tsconfig have
+// no publication at all: acquireProgram returns no Program with their
+// diagnostics, so the command prints null and the host keeps the producer's
+// last good answer instead of clearing it with a broken evaluation.
 func computeLSPProjectDiagnostics(opts *lspCommandOptions) (*lspProjectDiagnostics, int) {
   stderr := opts.stderrWriter()
   rules, generation, err := loadEditorRules(opts, false)

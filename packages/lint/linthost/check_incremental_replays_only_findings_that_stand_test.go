@@ -1,0 +1,175 @@
+package linthost
+
+import (
+  "bytes"
+  "encoding/json"
+  "os"
+  "path/filepath"
+  "strings"
+  "testing"
+
+  publicrule "github.com/samchon/ttsc/packages/lint/rule"
+)
+
+// incrementalWithholdingRule is a project rule that can refuse the proof of its
+// reads, which keeps a check from saving its lint state.
+type incrementalWithholdingRule struct{ withhold *bool }
+
+func (incrementalWithholdingRule) Name() string                 { return "test/incremental-withholding" }
+func (incrementalWithholdingRule) NeedsTypeChecker() bool       { return false }
+func (incrementalWithholdingRule) UsesProjectInputReader() bool { return true }
+func (r incrementalWithholdingRule) Check(ctx *publicrule.ProjectContext) {
+  if *r.withhold {
+    ctx.Inputs.Unavailable()
+  }
+}
+
+// TestCheckIncrementalReplaysOnlyFindingsThatStand verifies a later one-shot
+// check reports the findings of files it does not lint, and none that moved.
+//
+// The state of an earlier check once outlived what it was true for. A rule that
+// failed left the findings it was to replace, and a check that saved no lint
+// state left the state of the check before beside newer build information.
+//
+//  1. Check files with a syntax finding, a typed one, an unknown directive, an
+//     uninstalled addon and an import no file answers.
+//  2. Repeat unchanged and with another output directory, and require the same
+//     report without linting the settled files.
+//  3. Move only what the observed rules read: a manifest, and an import target
+//     the Program never holds.
+//  4. Change an exported type while a typed rule panics on its reader, then
+//     check again without the panic.
+//  5. Change it back in a check that withholds its state, then check again.
+//
+// @evidence contracts/testing.md#behavioral-verification RunCheckWithIO runs separate invocations that share only the incremental directory, and their printed reports are compared.
+// @evidence contracts/testing.md#independent-expectations The sources, the manifest and the disk of each step decide which rules have something to report.
+// @evidence contracts/testing.md#distinguishing-cases Findings that stand separate from findings whose import target, manifest or type moved, a failed rule from a passing one, and a check that saved its state from one that did not.
+// @evidence contracts/testing.md#execution-ownership Temporary project and incremental directories with buffered IO, in process; rule registrations end with the test.
+func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
+  panics, withhold := false, false
+  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
+    name:             "test/incremental-flaky",
+    scope:            publicrule.FileCacheTypes,
+    needsTypeChecker: true,
+    check: func(ctx *publicrule.Context) {
+      if panics && strings.HasSuffix(string(ctx.File.FileName()), "/user.ts") {
+        panic("flaky")
+      }
+    },
+  })
+  adapter, err := inspectProjectContributor(incrementalWithholdingRule{withhold: &withhold})
+  if err != nil {
+    t.Fatal(err)
+  }
+  registeredProjectRules[adapter.name] = adapter
+  invalidateRuntimeRuleCodes()
+  t.Cleanup(func() {
+    delete(registeredProjectRules, adapter.name)
+    invalidateRuntimeRuleCodes()
+  })
+
+  root, incremental := realProjectPath(t.TempDir()), t.TempDir()
+  write := func(name, text string) { writeFile(t, filepath.Join(root, filepath.FromSlash(name)), text) }
+  install := func(addons string) {
+    write("package.json", `{"name":"app","devDependencies":{"storybook":"8.0.0"`+addons+`}}`)
+  }
+  exported := func(result string) { write("src/api.ts", "export declare function load(): "+result+";\n") }
+  write("tsconfig.json", `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES5"],"strict":true,"noEmit":true,"target":"es2022","module":"esnext","types":[]},"include":["src/*.ts"]}`)
+  write("lint.config.json", `{"rules":{
+    "no-var": "warn",
+    "typescript/no-floating-promises": "error",
+    "storybook/no-uninstalled-addons": "error",
+    "test/incremental-flaky": "error",
+    "test/incremental-withholding": "error",
+    "boundaries/element-types": ["error", {"default": "disallow", "elements": [
+      {"type": "app", "pattern": "src/*.ts"},
+      {"type": "private", "pattern": "src/private/**"}
+    ]}]
+  }}`)
+  install("")
+  exported("number")
+  write("src/user.ts", "import { load } from \"./api\";\nload();\n")
+  write("src/settled.ts", "// eslint-disable-next-line no-such-rule\nvar settled = 1;\ndeclare const done: Promise<number>;\ndone;\nexport { settled };\n")
+  write("src/story.ts", "export default { addons: [\"@storybook/addon-essentials\"] };\n")
+  write("src/edge.ts", "// @ts-ignore\nimport \"./private/script\";\nexport {};\n")
+  if err := os.MkdirAll(filepath.Join(root, "src", "private"), 0o755); err != nil {
+    t.Fatal(err)
+  }
+  script := filepath.Join(root, "src", "private", "script.js")
+
+  check := func(step, outDir string) (string, int) {
+    t.Helper()
+    observations := filepath.Join(t.TempDir(), "observations.json")
+    var stdout, stderr bytes.Buffer
+    RunCheckWithIO([]string{
+      "--cwd=" + root,
+      "--tsconfig=tsconfig.json",
+      "--outDir=" + filepath.Join(root, outDir),
+      "--plugins-json=" + lintManifestWithConfig(t, map[string]any{"configFile": "./lint.config.json"}),
+      "--check-observations-json=" + observations,
+      "--check-incremental-dir=" + incremental,
+    }, &stdout, &stderr)
+    raw, err := os.ReadFile(observations)
+    if err != nil {
+      t.Fatalf("%s: %v\n%s", step, err, stderr.String())
+    }
+    var observed struct {
+      LintedFiles int `json:"lintedFiles"`
+    }
+    if err := json.Unmarshal(raw, &observed); err != nil {
+      t.Fatalf("%s: %v", step, err)
+    }
+    return stderr.String(), observed.LintedFiles
+  }
+  first, all := check("first", "one")
+  if all != 5 {
+    t.Fatalf("the first check linted %d files, want 5\n%s", all, first)
+  }
+  // idle counts the files whose rules read what nothing confirms between two
+  // invocations, so that they run in each.
+  second, idle := check("unchanged", "one")
+  if second != first || idle >= all-1 {
+    t.Fatalf("an unchanged check linted %d files and reports\n%s\nwant\n%s", idle, second, first)
+  }
+
+  type report struct{ syntax, typed, addon, edge, failed int }
+  for _, step := range []struct {
+    name   string
+    move   func()
+    outDir string
+    want   report
+    // linted is the number of files beyond idle, or -1 where the edit decides
+    // whether the compiler rechecks the file too.
+    linted int
+  }{
+    {"another output directory", func() {}, "two", report{syntax: 1, typed: 1, addon: 1}, 0},
+    {"an installed addon", func() { install(`,"@storybook/addon-essentials":"8.0.0"`) }, "one", report{syntax: 1, typed: 1}, 0},
+    {"a created target", func() { writeFile(t, script, "export {};\n") }, "one", report{syntax: 1, typed: 1, edge: 1}, -1},
+    {"a deleted target", func() {
+      if err := os.Remove(script); err != nil {
+        t.Fatal(err)
+      }
+    }, "one", report{syntax: 1, typed: 1}, -1},
+    {"a failed rule", func() { exported("Promise<number>"); panics = true }, "one", report{syntax: 1, typed: 2, failed: 1}, 2},
+    {"the check after the failure", func() { panics = false }, "one", report{syntax: 1, typed: 2}, 1},
+    {"a withheld state", func() { exported("number"); withhold = true }, "one", report{syntax: 1, typed: 1}, 2},
+    {"the check after it", func() { withhold = false }, "one", report{syntax: 1, typed: 1}, -1},
+    {"an unchanged check", func() {}, "one", report{syntax: 1, typed: 1}, 0},
+  } {
+    step.move()
+    stderr, linted := check(step.name, step.outDir)
+    got := report{
+      syntax: strings.Count(stderr, "[no-var]"),
+      typed:  strings.Count(stderr, "[typescript/no-floating-promises]"),
+      addon:  strings.Count(stderr, "[storybook/no-uninstalled-addons]"),
+      edge:   strings.Count(stderr, "[boundaries/element-types]"),
+      failed: strings.Count(stderr, "panicked while checking this node: flaky"),
+    }
+    if got != step.want || strings.Count(stderr, `ignoring unknown rule "no-such-rule"`) != 1 {
+      t.Fatalf("%s: reported %+v, want %+v and one unknown rule\n%s", step.name, got, step.want, stderr)
+    }
+    if step.linted >= 0 && linted != idle+step.linted {
+      t.Fatalf("%s: linted %d files, want %d beside the %d of every check", step.name, linted, step.linted, idle)
+    }
+  }
+}

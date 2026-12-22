@@ -166,6 +166,16 @@ func (c *residentFileLintCache) store(file *shimast.SourceFile, entry cachedFile
   c.mu.Unlock()
 }
 
+// drop forgets one file, so its next cycle runs every rule again.
+func (c *residentFileLintCache) drop(file *shimast.SourceFile) {
+  if c == nil {
+    return
+  }
+  c.mu.Lock()
+  delete(c.entries, file)
+  c.mu.Unlock()
+}
+
 func (c *residentFileLintCache) updateTypeFindings(file *shimast.SourceFile, findings []*Finding) {
   if c == nil || file == nil {
     return

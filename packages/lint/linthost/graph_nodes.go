@@ -77,9 +77,9 @@ func computeGraphNodes(opts *lspCommandOptions) (graphPublication, int) {
     return graphPublication{}, 2
   }
   if prog == nil || len(parseDiags) > 0 {
-    // The project does not parse right now. Rules never ran, so there are no
-    // artifacts — but these are tsgo's diagnostics to own, and failing here
-    // would make a consumer treat a syntax error mid-typing as a broken plugin.
+    // The compiler arguments or the tsconfig are invalid, so there is no
+    // Program and no rule ran. tsgo owns these diagnostics, and failing here
+    // would make a consumer treat a broken tsconfig as a broken plugin.
     return graphPublication{nodes: []publicrule.GraphNode{}, pending: anyPendingSource()}, 0
   }
   return collectProjectGraphNodes(stderr, prog.runProjectCycle(engine)), 0

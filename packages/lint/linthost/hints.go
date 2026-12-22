@@ -80,9 +80,9 @@ func computeLSPHints(opts *lspCommandOptions) ([]publicrule.Hint, int) {
     return nil, 2
   }
   if prog == nil || len(parseDiags) > 0 {
-    // The project does not parse right now. Rules never ran, so there is no
-    // corpus — but these are tsgo's diagnostics to own, and failing here would
-    // make an editor treat a syntax error mid-typing as a broken plugin. A nil
+    // The compiler arguments or the tsconfig are invalid, so there is no
+    // Program and no rule ran. tsgo owns these diagnostics, and failing here
+    // would make an editor treat a broken tsconfig as a broken plugin. A nil
     // Program without diagnostics reaches the same answer rather than a JSON
     // null, which a caller decoding an array would read as a broken plugin too.
     return []publicrule.Hint{}, 0

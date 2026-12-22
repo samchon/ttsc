@@ -342,6 +342,12 @@ func (f *fileLint) complete(ended int32) {
     if f.scopes&uncacheableScope != 0 {
       uncacheable = bucket(uncacheableScope)
     }
+    // The entry still holds the findings this walk was to replace. The next
+    // reader, in this process or from the persisted state, must not take them
+    // for current ones.
+    if failed && f.scopes&(typeScope|observedScope) != 0 {
+      cache.drop(f.file)
+    }
     f.findings = mergeFindingBuckets(f.entry.astFindings, types, observed, uncacheable)
     return
   }
