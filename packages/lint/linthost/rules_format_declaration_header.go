@@ -367,9 +367,6 @@ func brokenDeclarationHeader(
     }
     return multiTypeHeader(prefix, clauses[0], layout, base, brace, emptyBody), true
   case hasTypeParams:
-    if len(clauses) == 1 && len(clauses[0].types) >= 2 {
-      return "", false
-    }
     return typeParamExplodeHeader(src, base, prefix, typeParams, clauses, layout, isClass), true
   }
   return "", false
@@ -534,10 +531,8 @@ func singleGenericHeritageHeader(src, base, prefix string, typeParams *shimast.N
   if nameStart < 0 || ltPos <= nameStart {
     return "", false
   }
+  // heritageClauseInfos already refused a type that spans lines.
   typeName := strings.TrimRight(src[nameStart:ltPos], " \t")
-  if strings.ContainsRune(typeName, '\n') {
-    return "", false
-  }
   args, ok := nodeTexts(src, typeArguments.Nodes)
   if !ok {
     return "", false

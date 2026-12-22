@@ -126,7 +126,32 @@ func TestFormatDeclarationHeaderBreaksTheHeritage(t *testing.T) {
       want:    "interface D<\n  TKeyVeryLong extends string,\n  TValue\n> extends Base<TKeyVeryLong> {\n  a: number;\n}\n",
     },
 
+    {
+      name:    "type parameter constrained by an object type",
+      options: narrow,
+      src:     "interface D<TKey extends { a: number }, TValue extends object> {\n  b: number;\n}\n",
+      want:    "interface D<\n  TKey extends { a: number },\n  TValue extends object,\n> {\n  b: number;\n}\n",
+    },
+
+    // The indentation options.
+    {
+      name:    "four spaces",
+      options: `{"printWidth":50,"tabWidth":4}`,
+      src:     "interface B extends First, Second, Third, Fourth, Fifth, Sixth {}\n",
+      want:    "interface B\n    extends\n        First,\n        Second,\n        Third,\n        Fourth,\n        Fifth,\n        Sixth {}\n",
+    },
+    {
+      name:    "tabs",
+      options: `{"printWidth":50,"tabWidth":4,"useTabs":true}`,
+      src:     "interface B extends First, Second, Third, Fourth, Fifth, Sixth {}\n",
+      want:    "interface B\n\textends\n\t\tFirst,\n\t\tSecond,\n\t\tThird,\n\t\tFourth,\n\t\tFifth,\n\t\tSixth {}\n",
+    },
+
     // Left alone although too wide.
+    {name: "name on the next line", options: narrow, src: "class\n  Foo extends Base implements First, Second, Third, Fourth {\n  a = 1;\n}\n"},
+    {name: "class without a name", options: narrow, src: "export default class extends Base implements First, Second, Third {\n  a = 1;\n}\n"},
+    {name: "base across lines", options: narrow, src: "interface A extends First<{\n  a: number;\n}>, SecondParentName, ThirdParentName, Fourth {}\n"},
+    {name: "type parameter across lines", options: narrow, src: "interface A<TKeyVeryLong extends {\n  a: number;\n}> extends FirstParentName, SecondParentName {}\n"},
     {name: "comment", options: narrow, src: "interface Bbbbbbbbbbbb /* note */ extends FirstParentName, SecondParentName, Third {\n  a: number;\n}\n"},
     {name: "type parameters and two clauses", options: narrow, src: "class C<TKeyVeryLong extends string> extends Base implements First, Second {\n  a = 1;\n}\n"},
     {name: "only base with one argument", options: wide, src: "export interface Foo extends Baseeeeeeeeeeeeeeeee<SomeVeryLongSingleTypeArgumentNameHere> {}\n"},
