@@ -94,11 +94,57 @@ export function next(
   nextConfig: NextLikeConfig = {},
   options?: TtscUnpluginOptions,
 ): NextLikeConfig {
-  warnAboutSuppressedWebpackConfig(nextConfig);
+  return wrapNextConfig(nextConfig, options, {
+    fallbackDirectory: fallbackToolDirectoryLocation,
+    notice: (text) => void process.stderr.write(text),
+    openSession: openTtscTransformSession,
+  });
+}
+
+/**
+ * Wrap a Next.js config on the given system. `next` documents the result and
+ * supplies this process's own system, which its signature does not mention.
+ *
+ * @evidence contracts/common.md#principled-implementation
+ *   The caller names the three effects outside the project: the workers' session,
+ *   the user's fallback records and the text shown to the user.
+ * @evidence contracts/common.md#clear-and-simple-design
+ *   One function orders warning, session, record proof and config assembly;
+ *   rule shapes and coverage stay with their helpers.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts
+ *   The system is an explicit parameter, so no caller has to replace a global or
+ *   the process environment.
+ * @evidence contracts/common.md#meaningful-documentation
+ *   Native prose names the public owner of the behavior and why the parameter is
+ *   not part of it.
+ * @evidence contracts/portability.md#os-neutral-implementation
+ *   Native directory owners supply both record locations.
+ * @evidence contracts/performance.md#efficient-algorithms
+ *   One warning test, one session opening and at most two record refreshes
+ *   precede the copy of the caller's settings and rules.
+ * @evidence contracts/performance.md#reuse-equivalent-work
+ *   Both refreshes share one compiler-argument identity.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources
+ *   Only the returned config and its webpack closure retain the arguments; the
+ *   session's owner keeps its store.
+ */
+export function wrapNextConfig(
+  nextConfig: NextLikeConfig,
+  options: TtscUnpluginOptions | undefined,
+  system: {
+    /** Names where a root's records live when its own directory refuses them. */
+    fallbackDirectory: (root: string) => string | undefined;
+    /** Receives the warning about an ignored webpack hook. */
+    notice: (text: string) => void;
+    /** Opens the compile store the pooled workers share. */
+    openSession: () => unknown;
+  },
+): NextLikeConfig {
+  warnAboutSuppressedWebpackConfig(nextConfig, system.notice);
   // Turbopack forks its loader workers from this process after the config is
   // read, so they inherit the session and compile each generation once
   // between them (samchon/ttsc#1390).
-  openTtscTransformSession();
+  system.openSession();
   // Before either compiler validates a module against the cache below
   // `.next`: a project whose state moved while nothing ran is heard through
   // its record, which only a proof here can move.
@@ -113,7 +159,7 @@ export function next(
   );
   // And where webpack's records live when that directory cannot be written
   // (samchon/ttsc#1480); Turbopack's loader proves its own.
-  const fallback = fallbackToolDirectoryLocation(process.cwd());
+  const fallback = system.fallbackDirectory(process.cwd());
   if (fallback !== undefined)
     refreshProjectRecordFiles(
       fallback,
@@ -165,14 +211,17 @@ export function next(
  * caller who configured Turbopack has already made that decision, and a caller
  * with neither has no webpack-only configuration to lose.
  */
-function warnAboutSuppressedWebpackConfig(nextConfig: NextLikeConfig): void {
+function warnAboutSuppressedWebpackConfig(
+  nextConfig: NextLikeConfig,
+  notice: (text: string) => void,
+): void {
   if (
     typeof nextConfig.webpack !== "function" ||
     nextConfig.turbopack !== undefined
   ) {
     return;
   }
-  process.stderr.write(
+  notice(
     "@ttsc/unplugin: withTtsc now configures Turbopack as well as webpack, so " +
       "Next.js will no longer stop the build to tell you that your own " +
       "`webpack` hook is ignored on a Turbopack build. Port it to `turbopack`, " +
