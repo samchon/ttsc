@@ -217,6 +217,30 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
       ["lint fix", "tsc check"],
       3,
     ],
+    [
+      "a fix that reported every error is not checked again",
+      [lint],
+      { emit: true, fix: true },
+      { "lint fix": { ...whole, status: 3 } },
+      ["lint fix"],
+      3,
+    ],
+    [
+      "a fix that reported none spares the emit its own check",
+      [lint],
+      { emit: true, fix: true },
+      { "lint fix": whole },
+      ["lint fix", "tsc emit unchecked"],
+      0,
+    ],
+    [
+      "a report is stale once a later fix may have written",
+      [lint, audit],
+      { emit: true, fix: true },
+      { "lint fix": whole },
+      ["lint fix", "audit fix", "tsc emit"],
+      0,
+    ],
     // 2. One program fails. Nothing is written after it.
     ["the compiler's errors", [], emit, { "tsc emit guarded": broken }, ["tsc emit guarded"], 2],
     [

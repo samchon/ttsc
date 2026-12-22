@@ -21,6 +21,8 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/diagnosticcompletion"
 )
 
 // maxFixPasses bounds the native fix cascade. Real-world cascades (noVar →
@@ -60,6 +62,7 @@ func runFixWithIO(args []string, stdout, stderr io.Writer) int {
     return 2
   }
   opts.noEmit = true
+  opts.diagnosticReport = diagnosticcompletion.Capture("fix", args)
   return runFix(opts, stdout, stderr)
 }
 
@@ -163,7 +166,12 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
     }
   }
   warnUnknownRules(stderr, engine.UnknownRules())
-  errCount := shimdw.FormatMixedDiagnostics(stderr, astDiags, lintDiags, opts.cwd)
+  // The report covers the whole Program at the text now on disk, so the
+  // launcher needs no check of its own after this command (#2486).
+  var errCount int
+  opts.diagnosticReport.Report(stderr, func(w io.Writer) {
+    errCount = shimdw.FormatMixedDiagnostics(w, astDiags, lintDiags, opts.cwd)
+  })
   if errCount > 0 {
     return 2
   }

@@ -2406,8 +2406,11 @@ export namespace BuildExecution {
       true,
       linkedManifest,
     );
+    // A fix ends with the same complete report as a check, over the text it
+    // wrote (samchon/ttsc#2486).
     const diagnosticsToken =
-      label === "ttsc.build" || (label === "ttsc.check" && args[0] === "check")
+      label === "ttsc.build" ||
+      (label === "ttsc.check" && (args[0] === "check" || args[0] === "fix"))
         ? `ttsc:diagnostics-complete:${randomUUID()}`
         : undefined;
     SidecarEnvironment.write(

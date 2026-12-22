@@ -160,6 +160,7 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
   // Only a build or a check of the project has a Program to report.
   for (const [label, args, expected] of [
     ["ttsc.check", ["check"], { report: true, token: true }],
+    ["ttsc.check", ["fix"], { report: true, token: true }],
     ["ttsc.check", ["version"], { report: true, token: false }],
     ["ttsc.format", ["format"], { report: false, token: false }],
   ] as const) {
