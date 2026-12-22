@@ -13,7 +13,6 @@ import {
 } from "../../../../packages/unplugin/src/api";
 import { TestMetroRuntime } from "./metro-runtime";
 
-const BRIDGE_KEY = "__ttscMetroWorkerWrapperTestBridge";
 const ENV_NAME = "TTSC_METRO_WORKER_EVIDENCE_TEST";
 
 function observedInput(file: string): TtscWatchInput {
@@ -46,7 +45,7 @@ function observedInput(file: string): TtscWatchInput {
  * @evidence contracts/testing.md#behavioral-verification Calls production packages/metro/src/worker transform and getCacheKey with temporary CommonJS original worker modules and the production evidence context, asserting response fields, per-call evidence and delegated key results.
  * @evidence contracts/testing.md#independent-expectations Literal fixture file paths, response markers, forwarded argument references and delegated key strings define every expected value instead of recomputing adapter outputs.
  * @evidence contracts/testing.md#distinguishing-cases Separates clean host evidence, volatile evidence, absent evidence fallback, concurrent calls, preserved original fields, full argument forwarding, delegated key, absent original getCacheKey and project-relative original path resolution.
- * @evidence contracts/testing.md#execution-ownership One source unit owns temporary project, worker and environment fixtures in-process, restores its global bridge and environment and removes its roots in finally.
+ * @evidence contracts/testing.md#execution-ownership One source unit owns temporary project and worker fixtures in-process, and removes its roots in finally.
  */
 export async function assertWorkerTransformerAttachesEvidence(): Promise<void> {
   const root = fs.realpathSync.native(
@@ -55,8 +54,6 @@ export async function assertWorkerTransformerAttachesEvidence(): Promise<void> {
   const fixtureRoot = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-metro-worker-fixture-"),
   );
-  const previousEnv = process.env[ENV_NAME];
-  const holder = globalThis as unknown as Record<string, unknown>;
   try {
     const fileA = path.join(root, "src/a.ts");
     const fileB = path.join(root, "src/b.ts");
@@ -64,26 +61,6 @@ export async function assertWorkerTransformerAttachesEvidence(): Promise<void> {
       "src/a.ts": "export const a = 1;\n",
       "src/b.ts": "export const b = 2;\n",
     });
-    TestProject.writeFiles(fixtureRoot, {
-      "worker-original.cjs": [
-        `const KEY = ${JSON.stringify(BRIDGE_KEY)};`,
-        "exports.transform = async function (...args) {",
-        "  return globalThis[KEY].transform(...args);",
-        "};",
-        "exports.getCacheKey = function (...args) {",
-        "  return globalThis[KEY].getCacheKey(...args);",
-        "};",
-        "",
-      ].join("\n"),
-      "worker-no-key.cjs": [
-        `const KEY = ${JSON.stringify(BRIDGE_KEY)};`,
-        "exports.transform = async function (...args) {",
-        "  return globalThis[KEY].transform(...args);",
-        "};",
-        "",
-      ].join("\n"),
-    });
-    process.env[ENV_NAME] = "alpha";
     const transformCalls: Array<{
       config: unknown;
       projectRoot: string;
@@ -93,7 +70,7 @@ export async function assertWorkerTransformerAttachesEvidence(): Promise<void> {
       assetUrlPath: unknown;
     }> = [];
     const cacheKeyCalls: unknown[][] = [];
-    holder[BRIDGE_KEY] = {
+    const bridge = {
       transform: async (
         config: unknown,
         projectRoot: string,
@@ -114,7 +91,7 @@ export async function assertWorkerTransformerAttachesEvidence(): Promise<void> {
           recordTransformEvidence(
             buildTransformEvidence(
               [observedInput(fileA)],
-              { [ENV_NAME]: process.env[ENV_NAME] ?? null },
+              { [ENV_NAME]: "alpha" },
               false,
             ),
           );
@@ -144,12 +121,15 @@ export async function assertWorkerTransformerAttachesEvidence(): Promise<void> {
 
     const worker = await TestMetroRuntime.loadWorker();
     const config = {
-      __ttscMetroOriginalTransformerPath: path.join(
-        fixtureRoot,
-        "worker-original.cjs",
+      __ttscMetroOriginalTransformerPath: TestMetroRuntime.writeWorker(
+        path.join(fixtureRoot, "worker-original.cjs"),
+        bridge,
       ),
       transformer: {},
     };
+    TestMetroRuntime.writeWorker(path.join(fixtureRoot, "worker-no-key.cjs"), {
+      transform: bridge.transform,
+    });
     const contentA = Buffer.from("export const a = 1;\n");
     const contentB = Buffer.from("export const b = 2;\n");
     const contentC = Buffer.from("export type C = 1;\n");
@@ -293,9 +273,6 @@ export async function assertWorkerTransformerAttachesEvidence(): Promise<void> {
       "the adapter's own packages answer a name the project lacks",
     );
   } finally {
-    delete holder[BRIDGE_KEY];
-    if (previousEnv === undefined) delete process.env[ENV_NAME];
-    else process.env[ENV_NAME] = previousEnv;
     fs.rmSync(root, { force: true, recursive: true, maxRetries: 10 });
     fs.rmSync(fixtureRoot, { force: true, recursive: true, maxRetries: 10 });
   }

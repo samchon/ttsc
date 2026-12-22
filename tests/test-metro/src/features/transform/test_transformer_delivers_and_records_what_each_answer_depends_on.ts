@@ -90,14 +90,11 @@ function createRun() {
           body(async (name) => {
             const slot: { evidence?: TransformEvidence } = {};
             const { ast } = await runWithTransformEvidence(slot, () =>
-              mod.transform(
-                {
-                  filename: `src/${name}`,
-                  options: { projectRoot: project.root },
-                  src: project.read(name),
-                },
-                project.cache,
-              ),
+              mod.transform({
+                filename: `src/${name}`,
+                options: { projectRoot: project.root },
+                src: project.read(name),
+              }),
             );
             assert.ok(slot.evidence, `${name} is recorded`);
             for (const input of slot.evidence.inputs)
@@ -109,6 +106,7 @@ function createRun() {
             };
           }),
         runId,
+        project.cache,
       ),
     /** Documents the workers of this run published. */
     documents: () =>

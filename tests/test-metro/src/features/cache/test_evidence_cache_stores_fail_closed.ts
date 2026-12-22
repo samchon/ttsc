@@ -17,7 +17,7 @@ import { assertEvidenceCacheStoresFailClosed } from "../../internal/metro-eviden
  * @evidence contracts/testing.md#behavioral-verification Calls production wrapCacheStores and buildTransformEvidence over real temporary files, verifying hits, misses, restored hits, candidate/tree invalidation, skipped volatile writes, clearing, supported store shapes, and counts of stored facts and content reads.
  * @evidence contracts/testing.md#independent-expectations Each expected hit, miss or count follows from literal authored file/environment changes, input lists and protocol shapes rather than recomputing keys or evidence values.
  * @evidence contracts/testing.md#distinguishing-cases Separates current evidence, changed and restored file/environment states, candidate appearance/removal, graph/plugin-tree edits, empty evidence, volatile results, multiple malformed protocol shapes, unsupported codecs, store configurations with and without a store to wrap, another worker's results, writes after a clear, reads in flight, repeated reads, moved links, restarts and unusable facts.
- * @evidence contracts/testing.md#execution-ownership One source unit owns its temporary root and in-memory stores in-process, restores its environment variable and removes the root in finally.
+ * @evidence contracts/testing.md#execution-ownership One source unit owns its temporary root, in-memory stores and environment in-process, and removes the root in finally.
  */
 export const test_evidence_cache_stores_fail_closed = async () => {
   await assertEvidenceCacheStoresFailClosed();

@@ -15,7 +15,7 @@ import { assertWorkerTransformerAttachesEvidence } from "../../internal/metro-wo
  * @evidence contracts/testing.md#behavioral-verification Calls production worker.transform and worker.getCacheKey with temporary CommonJS original worker modules, asserting preserved response fields, per-call evidence and delegated key results.
  * @evidence contracts/testing.md#independent-expectations Literal fixture paths, response markers, forwarded argument references and delegated key strings define each expected value.
  * @evidence contracts/testing.md#distinguishing-cases Separates clean, volatile and absent evidence, concurrent calls, argument forwarding, delegated key presence, absent callback, project-relative original resolution, an unrecorded worker, a result that is no object, and a worker only the adapter or nobody can find.
- * @evidence contracts/testing.md#execution-ownership One source unit owns temporary project/worker fixtures in-process, restores its bridge and environment and removes both roots in finally.
+ * @evidence contracts/testing.md#execution-ownership One source unit owns temporary project/worker fixtures in-process, and removes both roots in finally.
  */
 export const test_worker_transformer_attaches_per_result_evidence =
   async () => {

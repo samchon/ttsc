@@ -346,20 +346,22 @@ async function assertLostPacksAreWrittenAgain(): Promise<void> {
  * @evidence contracts/testing.md#behavioral-verification Calls production wrapCacheStores and buildTransformEvidence over real temporary files, verifying hits, misses after edits, hits after A-B-A restoration, candidate and tree invalidation, skipped volatile writes, clearing, all supported store shapes, and the number of stored facts and content reads.
  * @evidence contracts/testing.md#independent-expectations Each expected hit or miss follows from literal authored file/environment changes and protocol shapes, and each count from the authored list of distinct inputs, never from recomputing keys or evidence values.
  * @evidence contracts/testing.md#distinguishing-cases Separates current evidence, changed file content, restored content, changed and restored environment, unset versus empty environment, empty-input evidence, missing-candidate appearance and removal, graph and plugin-tree changes, volatile results, missing evidence, malformed versions and shapes, unsupported codecs, relative paths, store configurations, an edit during a read, a parent link moved to the same inode, a restarted process, a second store, and altered, lost or refused facts.
- * @evidence contracts/testing.md#execution-ownership One source unit owns its temporary root and in-memory stores in-process, restores its environment variable and removes the root in finally.
+ * @evidence contracts/testing.md#execution-ownership One source unit owns its temporary root, in-memory stores and environment in-process, and removes the root in finally.
  */
 export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
   const root = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-metro-store-evidence-"),
   );
-  const previousEnv = process.env[ENV_NAME];
+  const environment: NodeJS.ProcessEnv = { [ENV_NAME]: "alpha" };
+  /** Wrap `stores` in a config process that has this environment. */
+  const wrapStores = (stores: unknown): unknown =>
+    wrapCacheStores(stores, root, undefined, undefined, environment);
   try {
     const tracked = path.join(root, "tracked.txt");
     fs.writeFileSync(tracked, "one\n", "utf8");
-    process.env[ENV_NAME] = "alpha";
 
     const raw = createMemoryStore();
-    const wrapped = (wrapCacheStores([raw], root) as MemoryStore[])[0]!;
+    const wrapped = (wrapStores([raw]) as MemoryStore[])[0]!;
     assert.equal(wrapped.name, raw.name);
     const key = Buffer.from("valid-key");
     const valid = buildTransformEvidence(
@@ -382,15 +384,15 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
       "restoring the recorded content restores the hit",
     );
 
-    process.env[ENV_NAME] = "beta";
+    environment[ENV_NAME] = "beta";
     assert.equal(await wrapped.get(key), null, "changed environment misses");
-    delete process.env[ENV_NAME];
+    delete environment[ENV_NAME];
     assert.equal(
       await wrapped.get(key),
       null,
       "an unset recorded environment differs from its previous value",
     );
-    process.env[ENV_NAME] = "alpha";
+    environment[ENV_NAME] = "alpha";
     assert.equal(
       ((await wrapped.get(key)) as { payload: number }).payload,
       1,
@@ -587,28 +589,23 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
       { [ENV_NAME]: null },
       false,
     );
-    const previousPresence = process.env[ENV_NAME];
-    delete process.env[ENV_NAME];
-    try {
-      await wrapped.set(unsetKey, {
-        payload: 3,
-        unstable_ttscMetroEvidence: unsetEvidence,
-      });
-      assert.equal(
-        ((await wrapped.get(unsetKey)) as { payload: number }).payload,
-        3,
-        "recorded absence matches an unset variable",
-      );
-      process.env[ENV_NAME] = "";
-      assert.equal(
-        await wrapped.get(unsetKey),
-        null,
-        "an empty value differs from a recorded absence",
-      );
-    } finally {
-      if (previousPresence === undefined) delete process.env[ENV_NAME];
-      else process.env[ENV_NAME] = previousPresence;
-    }
+    delete environment[ENV_NAME];
+    await wrapped.set(unsetKey, {
+      payload: 3,
+      unstable_ttscMetroEvidence: unsetEvidence,
+    });
+    assert.equal(
+      ((await wrapped.get(unsetKey)) as { payload: number }).payload,
+      3,
+      "recorded absence matches an unset variable",
+    );
+    environment[ENV_NAME] = "";
+    assert.equal(
+      await wrapped.get(unsetKey),
+      null,
+      "an empty value differs from a recorded absence",
+    );
+    environment[ENV_NAME] = "alpha";
 
     const volatileKey = Buffer.from("volatile-key");
     const volatileEvidence = buildTransformEvidence(
@@ -739,7 +736,7 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
     assert.equal(await bare!.get(key), undefined);
 
     const functionRaw = createMemoryStore();
-    const factory = wrapCacheStores(() => [functionRaw], root) as (
+    const factory = wrapStores(() => [functionRaw]) as (
       metroCache: unknown,
     ) => MemoryStore[];
     const functionStores = factory({});
@@ -798,8 +795,6 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
     await assertSharedFacts(path.join(root, "shared"));
     await assertLostPacksAreWrittenAgain();
   } finally {
-    if (previousEnv === undefined) delete process.env[ENV_NAME];
-    else process.env[ENV_NAME] = previousEnv;
     fs.rmSync(root, { force: true, recursive: true, maxRetries: 10 });
   }
 }

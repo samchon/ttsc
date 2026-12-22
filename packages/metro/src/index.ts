@@ -146,6 +146,17 @@ interface MetroConfigLike {
 export function withTtsc<T extends MetroConfigLike>(
   config: T,
   options: TtscMetroOptions = {},
+  /** What the forked workers inherit; this process's own when omitted. */
+  host: {
+    /** Environment that carries the published options. */
+    environment: NodeJS.ProcessEnv;
+
+    /** Opens the compile session the workers share. */
+    openSession: () => unknown;
+  } = {
+    environment: process.env,
+    openSession: openTtscTransformSession,
+  },
 ): T {
   // Prepare the reference-graph snapshot backing the transformer's cache-key
   // fingerprint (see `core/fingerprint.ts`). This runs in the single Metro
@@ -155,13 +166,13 @@ export function withTtsc<T extends MetroConfigLike>(
     typeof config.projectRoot === "string" ? config.projectRoot : undefined,
   );
   const chosenTransformer = chosenTransformerPath(config, options);
-  process.env[ENV_KEY] = serializeOptions(
+  host.environment[ENV_KEY] = serializeOptions(
     selectUpstreamTransformer(config, options, chosenTransformer),
     snapshotRunId,
   );
   // The workers Metro forks next inherit the session, so the pool compiles
   // each generation once between them (samchon/ttsc#1390).
-  openTtscTransformSession();
+  host.openSession();
   const projectRoot =
     typeof config.projectRoot === "string" && config.projectRoot.length !== 0
       ? config.projectRoot
@@ -195,6 +206,8 @@ export function withTtsc<T extends MetroConfigLike>(
       config.cacheStores,
       projectRoot,
       options.runExternalCode,
+      undefined,
+      host.environment,
     ),
   } as T;
 }

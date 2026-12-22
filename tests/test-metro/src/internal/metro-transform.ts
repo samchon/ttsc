@@ -1,6 +1,7 @@
 import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 
 import { createBareProject, prepareSnapshot } from "./metro-cache";
@@ -245,20 +246,24 @@ interface GatedOutCase {
  * absolute path contains an include word is still outside that include.
  */
 export async function assertGatedOutFilesReachTheUpstreamAsTheOriginalParams(): Promise<void> {
-  const KEY = "__ttscMetroRecordedUpstreamParams";
   const dir = TestProject.tmpdir("ttsc-metro-upstream-recording-");
   const upstream = path.join(dir, "upstream.cjs");
   fs.writeFileSync(
     upstream,
     [
+      "exports.received = [];",
       "exports.transform = async function (params) {",
-      `  globalThis[${JSON.stringify(KEY)}] = params;`,
+      "  exports.received.push(params);",
       "  return { ast: { __recording: true } };",
       "};",
       "",
     ].join("\n"),
     "utf8",
   );
+  // The transformer loads the same instance: Node keeps one per file.
+  const { received } = createRequire(upstream)(upstream) as {
+    received: unknown[];
+  };
   const cases: GatedOutCase[] = [
     {
       name: "javascript",
@@ -306,21 +311,16 @@ export async function assertGatedOutFilesReachTheUpstreamAsTheOriginalParams(): 
       },
     },
   ];
-  const holder = globalThis as unknown as Record<string, unknown>;
-  try {
-    for (const { name, options, params } of cases) {
-      delete holder[KEY];
-      await TestMetroRuntime.withTransformerEnv(
-        { upstreamTransformer: upstream, ...options },
-        (mod) => mod.transform(params),
-      );
-      assert.equal(
-        holder[KEY],
-        params,
-        `${name}: the upstream must receive the original params object`,
-      );
-    }
-  } finally {
-    delete holder[KEY];
+  for (const { name, options, params } of cases) {
+    await TestMetroRuntime.withTransformerEnv(
+      { upstreamTransformer: upstream, ...options },
+      (mod) => mod.transform(params),
+    );
+    assert.equal(
+      received.pop(),
+      params,
+      `${name}: the upstream must receive the original params object`,
+    );
+    assert.equal(received.length, 0, `${name}: one delivery`);
   }
 }

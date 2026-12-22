@@ -100,12 +100,15 @@ export function wrapCacheStores(
   runExternalCode?: boolean,
   /** View the inputs are observed in; the host's own when omitted. */
   filesystem?: TtscTransformFilesystemOperations,
+  /** Environment recorded reads are compared with; this process's by default. */
+  environment?: NodeJS.ProcessEnv,
 ): unknown {
   const base = resolveFingerprintBase(projectRoot);
   const validator = new TransformEvidenceValidator(
     base,
     runExternalCode,
     filesystem,
+    environment,
   );
   const wrap = (store: unknown) =>
     wrapStore(store as MetroCacheStore, base, runExternalCode, validator);

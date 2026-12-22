@@ -26,26 +26,24 @@
 import {
   type TtscWatchInput,
   compilerEnvironmentIdentity,
-  createTtscTransformCache,
   isTransformTarget,
-  readTtscTransformSession,
   resolveCompilerEnvironment,
-  resolveOptions,
-  shareTtscTransformCache,
   transformTtsc,
 } from "@ttsc/unplugin/api";
 import { createHash, randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import {
+  type TransformWorker,
+  createTransformWorker,
+} from "./core/TransformWorker";
 import type { ResolvedTtscMetroOptions } from "./core/TtscMetroOptions";
 import {
   computeProjectFingerprint,
-  createSnapshotRecorder,
   resolveProjectView,
   stableStringify,
 } from "./core/fingerprint";
-import { resolveOptionsFromEnv } from "./core/options";
 import { remapAstLocations } from "./core/remapAstLocations";
 import {
   buildTransformEvidence,
@@ -55,34 +53,8 @@ import { resolveUpstreamTransformer } from "./core/upstream";
 
 const nodeRequire = createRequire(import.meta.url);
 
-/**
- * Per-worker singletons. Metro loads this module once per worker process and
- * reuses it across every file that worker handles, so the resolved options, the
- * transform cache, and the memoised `@ttsc/unplugin` options are all scoped to
- * the worker.
- */
-let resolved: ResolvedTtscMetroOptions | undefined;
-let unpluginOptions: ReturnType<typeof resolveOptions> | undefined;
-const cache = createTtscTransformCache();
-// Metro's workers share each compile through the session `withTtsc` opened
-// (samchon/ttsc#1390).
-shareTtscTransformCache(cache, readTtscTransformSession());
-let snapshotRecorder: ReturnType<typeof createSnapshotRecorder> | undefined;
-
-/** Lazily resolve the worker-side options (from {@link resolveOptionsFromEnv}). */
-function options(): ResolvedTtscMetroOptions {
-  return (resolved ??= resolveOptionsFromEnv());
-}
-
-/** The recorder bound to the private run identity inherited by this worker. */
-function recorder(): ReturnType<typeof createSnapshotRecorder> {
-  const opts = options();
-  return (snapshotRecorder ??= createSnapshotRecorder(
-    opts.snapshotRunId,
-    undefined,
-    { evidenceKey: true },
-  ));
-}
+/** The worker this process is: Metro loads this module once in each. */
+const own = createTransformWorker();
 
 /**
  * Resolve Metro's per-file `filename` to an absolute path.
@@ -161,8 +133,8 @@ export function resolveAbsoluteFilename(
  * directory to resolve a relative file.
  *
  * @param params What Metro hands its Babel transformer for one file.
- * @param generations The compiled projects deliveries share. Metro passes one
- *   argument, so its deliveries share this worker's own.
+ * @param worker The worker that delivers. Metro passes one argument, so its
+ *   deliveries belong to this process's own.
  * @evidence contracts/common.md#principled-implementation
  *   Metro's transformer callback composes the shared Unplugin transform core
  *   with the selected Babel transformer. One resolved project view is frozen
@@ -186,7 +158,7 @@ export function resolveAbsoluteFilename(
  *   is invoked for the actual delivery and is not memoized by this adapter.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   Worker singletons own resolved options, the transform cache and recorder
+ *   The worker owns resolved options, the transform cache and recorder
  *   until process termination. The shared core owns cached generations and
  *   session storage; the recorder owns its cumulative paths. This entry point
  *   exposes no disposal signal from Metro and does not claim a fixed byte bound.
@@ -215,9 +187,9 @@ export async function transform(
     options: Record<string, unknown>;
     [key: string]: unknown;
   },
-  generations: ReturnType<typeof createTtscTransformCache> = cache,
+  worker: TransformWorker = own,
 ): Promise<{ ast: object }> {
-  const opts = options();
+  const opts = worker.options();
   const upstream = resolveUpstreamTransformer(opts.upstreamTransformer);
 
   // Gate on the project-relative path Metro supplies, so include/exclude
@@ -238,7 +210,6 @@ export async function transform(
   let capturedEnvironment: Record<string, string | null> | undefined;
   let capturedVolatile = false;
   {
-    unpluginOptions ??= resolveOptions(opts.ttsc);
     const projectRoot =
       typeof params.options.projectRoot === "string"
         ? params.options.projectRoot
@@ -260,9 +231,9 @@ export async function transform(
     const result = await transformTtsc(
       filename,
       params.src,
-      unpluginOptions,
+      worker.compile(),
       undefined,
-      generations,
+      worker.generations,
       {
         // This route belongs to the current module's discovery transaction.
         // Keeping it out of user options lets explicit precompile entries
@@ -294,7 +265,7 @@ export async function transform(
               ...environmentInputs,
             };
           }
-          recorder().recordMany({
+          worker.recorder().recordMany({
             environmentInputs,
             inputs: batch,
             project,
@@ -307,7 +278,7 @@ export async function transform(
         // records the mark for the full fingerprint, which has no evidence.
         markVolatile: () => {
           capturedVolatile = true;
-          recorder().recordVolatile({ project });
+          worker.recorder().recordVolatile({ project });
         },
         workspaceReplayUsesVolatility: true,
       },
@@ -345,7 +316,7 @@ export async function transform(
 /**
  * Metro transform-cache key.
  *
- * Metro calls this once per run (dev-server start or cold `metro bundle`), on
+ * Metro asks for it once per run (dev-server start or cold `metro bundle`), on
  * the main process, and folds the result into every file's per-content cache
  * key. This adapter hashes the project-wide inputs that affect every module:
  *
@@ -397,8 +368,8 @@ export async function transform(
  *   state is known.
  *
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
- *   The hash is local to this call. Worker singletons are owned by transform
- *   and persisted baseline files by prepareSnapshot, not the hash assembler.
+ *   The hash is local to this call. The options belong to the worker and
+ *   persisted baseline files to prepareSnapshot, not the hash assembler.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   Decision values come from the documented inputs and product protocol
@@ -417,9 +388,17 @@ export async function transform(
  *   documentation skill: separate paragraphs state the contract and why its
  *   nonobvious boundary matters; field comments retain their own useful facts.
  */
-export function getCacheKey(...args: unknown[]): string {
-  const opts = options();
-  const environment = resolveCompilerEnvironment(opts.ttsc.runExternalCode);
+export function transformKey(
+  /** The worker whose options and environment the key describes. */
+  worker: TransformWorker,
+  /** What Metro passed to {@link getCacheKey}. */
+  args: unknown[],
+): string {
+  const opts = worker.options();
+  const environment = resolveCompilerEnvironment(
+    opts.ttsc.runExternalCode,
+    worker.environment,
+  );
   const hash = createHash("sha256");
   hash.update(`@ttsc/metro:evidence-v2:${packageVersion()}`);
   hash.update(
@@ -436,9 +415,9 @@ export function getCacheKey(...args: unknown[]): string {
   hash.update(
     computeProjectFingerprint({
       environment,
-      // The same overlay `transform` hands the recorder. Both read these
-      // options from `options()`, so the walk and the recorder judge one
-      // project by one program (samchon/ttsc#1316).
+      // The same overlay `transform` hands the recorder. Both read the options
+      // of their worker, so the walk and the recorder judge one project by one
+      // program (samchon/ttsc#1316).
       compilerOptions: opts.ttsc.compilerOptions,
       explicitProject:
         typeof opts.ttsc.project === "string" ? opts.ttsc.project : undefined,
@@ -448,6 +427,23 @@ export function getCacheKey(...args: unknown[]): string {
     }),
   );
   return hash.digest("hex");
+}
+
+/**
+ * The callback Metro asks for this worker's {@link transformKey}. Every
+ * argument is forwarded, because the upstream transformer keys on them too.
+ *
+ * @evidence contracts/common.md#principled-implementation Metro's documented callback name and arguments reach the key's one owner unchanged.
+ * @evidence contracts/common.md#clear-and-simple-design The callback only names the worker; transformKey assembles the key.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No key is cached or invented here.
+ * @evidence contracts/common.md#meaningful-documentation The comment states who calls it and why all arguments travel.
+ * @evidence contracts/portability.md#os-neutral-implementation Arguments are forwarded as Metro supplied them.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms One call is delegated.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Metro asks once per run, and transformKey owns what a key authorizes.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+ */
+export function getCacheKey(...args: unknown[]): string {
+  return transformKey(own, args);
 }
 
 /**

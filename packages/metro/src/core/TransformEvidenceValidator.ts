@@ -40,6 +40,9 @@ export class TransformEvidenceValidator {
 
     /** View the inputs are observed in; the host's own when omitted. */
     filesystem?: TtscTransformFilesystemOperations,
+
+    /** Environment recorded reads are compared with. */
+    private readonly environment: NodeJS.ProcessEnv = process.env,
   ) {
     this.witnesses = new WatchInputWitnesses(projectRoot, filesystem);
   }
@@ -63,6 +66,7 @@ export class TransformEvidenceValidator {
         resolve({
           environment: new Map(),
           observe: this.witnesses.round(),
+          variables: this.environment,
           verdicts: new Map(),
         });
       }),

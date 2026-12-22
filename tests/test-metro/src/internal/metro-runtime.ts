@@ -1,52 +1,36 @@
 import { TestProject } from "@ttsc/testing";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 /**
  * Runtime import helpers for the Metro source units.
  *
- * Authored owners are loaded under the unit loader with a fresh worker module
- * and a restored environment per case, without starting native compilation.
+ * Authored owners are loaded under the unit loader. A config call and a worker
+ * each get an environment of their own, so nothing native starts and nothing of
+ * this process is replaced.
  */
 export namespace TestMetroRuntime {
-  /** Environment variable `withTtsc` sets to its workers' transform session. */
-  const SESSION_ENV = "TTSC_UNPLUGIN_TRANSFORM_SESSION";
-
-  /**
-   * Run `body` with a temporary directory of its own, then restore the
-   * transform session environment a `withTtsc` call inside it changed
-   * (samchon/ttsc#1390).
-   *
-   * `withTtsc` opens the session Metro's workers inherit by setting a
-   * process-wide variable. This suite shares one process among every case, so a
-   * session left open would make later cases share compiles they expect to make
-   * themselves, and the variable is restored. The store outlives every process
-   * (samchon/ttsc#1483) and belongs to the user, so the session opens below a
-   * temporary directory of this case's own, never the user's, which the process
-   * removes when it exits with everything else the case made there.
-   */
-  export async function confineSession<T>(
-    body: () => T | Promise<T>,
-  ): Promise<T> {
-    const previous = process.env[SESSION_ENV];
-    const temporary = TEMPORARY_ENV.map((key) => [key, process.env[key]]);
-    const isolated = TestProject.tmpdir("ttsc-metro-session-");
-    for (const key of TEMPORARY_ENV) process.env[key] = isolated;
-    try {
-      return await body();
-    } finally {
-      for (const [key, value] of temporary) {
-        if (value === undefined) delete process.env[key!];
-        else process.env[key!] = value;
-      }
-      if (previous === undefined) delete process.env[SESSION_ENV];
-      else process.env[SESSION_ENV] = previous;
-    }
+  /** `withTtsc` publishing into `environment`, with a session it only counts. */
+  export async function configure(): Promise<{
+    environment: NodeJS.ProcessEnv;
+    sessions: () => number;
+    withTtsc: (config: any, options?: any) => any;
+  }> {
+    const { withTtsc } = await loadIndex();
+    const environment: NodeJS.ProcessEnv = {};
+    let sessions = 0;
+    return {
+      environment,
+      sessions: () => sessions,
+      withTtsc: (config, options) =>
+        withTtsc(config, options, {
+          environment,
+          openSession: () => void ++sessions,
+        }),
+    };
   }
-
-  /** The variables `os.tmpdir()` reads, on every platform. */
-  const TEMPORARY_ENV = ["TEMP", "TMP", "TMPDIR"];
 
   /**
    * Authored owners are loaded from source so the unit exercises the code under
@@ -88,10 +72,6 @@ export namespace TestMetroRuntime {
     return import(runtimeUrl("worker"));
   }
 
-  // The transformer keeps module-level singletons (resolved options + transform
-  // cache), exactly as Metro loads it once per worker. To exercise distinct
-  // option sets across cases, each load is cache-busted with a unique query so
-  // the test gets a fresh module instance. The modules it imports stay shared.
   let freshCounter = 0;
 
   /**
@@ -104,12 +84,22 @@ export namespace TestMetroRuntime {
   }
 
   /**
-   * Load a fresh instance of the transformer module (`transform`,
-   * `getCacheKey`, …).
+   * Write a worker module that Metro would name in `transformerPath`, and hand
+   * its callbacks to `bridge`.
+   *
+   * The adapter loads the same instance, because Node keeps one module per
+   * file, so the callbacks reach it without a global.
    */
-  export async function loadFreshTransformer(): Promise<any> {
-    freshCounter += 1;
-    return import(`${runtimeUrl("transformer")}?case=${freshCounter}`);
+  export function writeWorker(
+    file: string,
+    bridge: {
+      transform: (...args: any[]) => Promise<unknown>;
+      getCacheKey?: (...args: unknown[]) => string;
+    },
+  ): string {
+    fs.writeFileSync(file, "module.exports = {};\n", "utf8");
+    Object.assign(createRequire(file)(file) as object, bridge);
+    return file;
   }
 
   let fakeUpstreamPath: string | undefined;
@@ -209,28 +199,30 @@ export namespace TestMetroRuntime {
   }
 
   /**
-   * Set the worker-env options, load a fresh transformer, run `body`, and
-   * always restore the previous env. Used by transform and cache-key tests that
-   * need a worker scoped to a specific option set.
+   * Run `body` with the callbacks of a worker of its own, which was started
+   * with these options published and with nothing else in its environment.
+   *
+   * @param generations The compiled projects its deliveries share.
    */
   export async function withTransformerEnv(
     options: Record<string, unknown>,
     body: (mod: any) => unknown,
     snapshotRunId?: string,
+    generations?: unknown,
   ): Promise<any> {
     const { ENV_KEY, serializeOptions } = await loadOptions();
-    const previous = process.env[ENV_KEY];
-    process.env[ENV_KEY] = serializeOptions(options, snapshotRunId);
-    try {
-      const mod = await loadFreshTransformer();
-      return await body(mod);
-    } finally {
-      if (previous === undefined) {
-        delete process.env[ENV_KEY];
-      } else {
-        process.env[ENV_KEY] = previous;
-      }
-    }
+    const { createTransformWorker } = await import(
+      runtimeUrl("core/TransformWorker")
+    );
+    const { transform, transformKey } = await import(runtimeUrl("transformer"));
+    const worker = createTransformWorker(
+      { [ENV_KEY]: serializeOptions(options, snapshotRunId) },
+      generations,
+    );
+    return await body({
+      getCacheKey: (...args: unknown[]) => transformKey(worker, args),
+      transform: (params: unknown) => transform(params, worker),
+    });
   }
 
   /**

@@ -71,7 +71,7 @@ export interface TransformEvidence {
  * What the validations of one round share.
  *
  * @evidence contracts/common.md#principled-implementation Every member is filled by observations of the round, so a shared answer is as current as the round.
- * @evidence contracts/common.md#clear-and-simple-design Three lookups hold the round's inputs, verdicts and environment.
+ * @evidence contracts/common.md#clear-and-simple-design Three lookups hold the round's inputs, verdicts and environment digests beside the environment they are read from.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The shape carries no answer from an earlier round.
  * @evidence contracts/common.md#meaningful-documentation Member comments state what each lookup is keyed by.
  * @evidence contracts/portability.md#os-neutral-implementation Inputs and names keep their native spelling.
@@ -85,6 +85,9 @@ export interface TransformEvidenceRound {
 
   /** Current baseline of an input with the facts its evidence needs. */
   observe: ReturnType<WatchInputWitnesses["round"]>;
+
+  /** The environment the digests are read from. */
+  variables: NodeJS.ProcessEnv;
 
   /** Whether each fact holds, by the object results share. */
   verdicts: Map<TransformEvidenceInput, boolean>;
@@ -130,8 +133,8 @@ function currentEnvironmentDigest(
   if (digest === undefined) {
     // Only this channel changes under an explicit invocation permission.
     // Resolve it lazily without copying unrelated process variables (#2185).
-    const inherited = Object.hasOwn(process.env, name)
-      ? process.env[name]
+    const inherited = Object.hasOwn(round.variables, name)
+      ? round.variables[name]
       : undefined;
     const value =
       name === "TTSC_TSGO_ARGS" && runExternalCode !== undefined

@@ -11,10 +11,10 @@ import { TestMetroRuntime } from "./metro-runtime";
  *
  * Metro evaluates `getCacheKey` once per run and folds it into every file's
  * per-content cache key, so "two runs" are simulated the way Metro produces
- * them: a fresh transformer module instance per run (Metro loads the module
- * once per process), with the on-disk project mutated between runs. A key
- * change between runs is exactly Metro's re-transform trigger; a stable key is
- * exactly its cache reuse.
+ * them: a transform worker of its own per run (Metro starts new processes), with
+ * the on-disk project mutated between runs. A key change between runs is
+ * exactly Metro's re-transform trigger; a stable key is exactly its cache
+ * reuse.
  */
 
 /** Absolute path of the main snapshot file for a project root. */
@@ -155,7 +155,7 @@ export function createBareProject(): string {
   return root;
 }
 
-/** Compute one run's cache key: fresh module, Metro-shaped key options. */
+/** Compute one run's cache key: its own worker, Metro-shaped key options. */
 async function cacheKeyForRun(
   root: string,
   options: Record<string, unknown> = {},
@@ -209,58 +209,51 @@ export async function assertCacheKeyIgnoresProjectSourceContentChanges(): Promis
  * platform ordinarily does (samchon/ttsc#1563).
  */
 export async function assertCacheKeyCoversRootSpecsUnderTheCompilerCaseRule(): Promise<void> {
-  const previousCache = process.env.TTSC_CACHE_DIR;
-  process.env.TTSC_CACHE_DIR = TestProject.tmpdir("ttsc-metro-case-cache-");
-  try {
-    const root = createBareProject();
-    fs.writeFileSync(
-      path.join(root, "tsconfig.json"),
-      JSON.stringify({
-        compilerOptions: { strict: true },
-        include: ["src", "lib"],
-      }),
-      "utf8",
-    );
-    fs.mkdirSync(path.join(root, "Lib"));
-    fs.writeFileSync(
-      path.join(root, "Lib", "extra.ts"),
-      "export const extra = 1;\n",
-      "utf8",
-    );
-    const pluginRoot = resolveSourceBuildCachePaths(root).pluginRoot;
-    fs.mkdirSync(pluginRoot, { recursive: true });
-    const executable = path.join(
-      fs.realpathSync.native(pluginRoot),
-      "case-probe",
-    );
-    fs.writeFileSync(executable, "compiler case-policy witness\n", "utf8");
-    // Independent filesystem witness for the pinned osvfs rule: Windows is
-    // explicitly insensitive; other hosts stat the swapped executable spelling.
-    const swapped = executable.replace(/[a-zA-Z]/g, (letter) =>
-      letter === letter.toUpperCase()
-        ? letter.toLowerCase()
-        : letter.toUpperCase(),
-    );
-    const insensitive = process.platform === "win32" || fs.existsSync(swapped);
-    await prepareSnapshot(root);
-    const before = await cacheKeyForRun(root);
-    fs.writeFileSync(
-      path.join(root, "Lib", "extra2.ts"),
-      "export const extra = 2;\n",
-      "utf8",
-    );
-    const after = await cacheKeyForRun(root);
-    assert.equal(
-      before !== after,
-      insensitive,
-      insensitive
-        ? "the key missed a root file the compiler matches"
-        : "the key covered a file the compiler leaves out",
-    );
-  } finally {
-    if (previousCache === undefined) delete process.env.TTSC_CACHE_DIR;
-    else process.env.TTSC_CACHE_DIR = previousCache;
-  }
+  const root = createBareProject();
+  fs.writeFileSync(
+    path.join(root, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: { strict: true },
+      include: ["src", "lib"],
+    }),
+    "utf8",
+  );
+  fs.mkdirSync(path.join(root, "Lib"));
+  fs.writeFileSync(
+    path.join(root, "Lib", "extra.ts"),
+    "export const extra = 1;\n",
+    "utf8",
+  );
+  const pluginRoot = resolveSourceBuildCachePaths(root).pluginRoot;
+  fs.mkdirSync(pluginRoot, { recursive: true });
+  const executable = path.join(
+    fs.realpathSync.native(pluginRoot),
+    "case-probe",
+  );
+  fs.writeFileSync(executable, "compiler case-policy witness\n", "utf8");
+  // Independent filesystem witness for the pinned osvfs rule: Windows is
+  // explicitly insensitive; other hosts stat the swapped executable spelling.
+  const swapped = executable.replace(/[a-zA-Z]/g, (letter) =>
+    letter === letter.toUpperCase()
+      ? letter.toLowerCase()
+      : letter.toUpperCase(),
+  );
+  const insensitive = process.platform === "win32" || fs.existsSync(swapped);
+  await prepareSnapshot(root);
+  const before = await cacheKeyForRun(root);
+  fs.writeFileSync(
+    path.join(root, "Lib", "extra2.ts"),
+    "export const extra = 2;\n",
+    "utf8",
+  );
+  const after = await cacheKeyForRun(root);
+  assert.equal(
+    before !== after,
+    insensitive,
+    insensitive
+      ? "the key missed a root file the compiler matches"
+      : "the key covered a file the compiler leaves out",
+  );
 }
 
 /**
@@ -1339,21 +1332,9 @@ export async function assertVolatileSnapshotWithdrawsTheFullKeyUntilCleared(): P
  */
 export async function assertWithTtscPreparesTheSnapshot(): Promise<void> {
   const root = createBareProject();
-  const { ENV_KEY } = await TestMetroRuntime.loadOptions();
-  const { withTtsc } = await TestMetroRuntime.loadIndex();
-  const previous = process.env[ENV_KEY];
-  try {
-    const config = await TestMetroRuntime.confineSession(() =>
-      withTtsc({ projectRoot: root, transformer: {} }),
-    );
-    assert.equal(typeof config.transformer.babelTransformerPath, "string");
-  } finally {
-    if (previous === undefined) {
-      delete process.env[ENV_KEY];
-    } else {
-      process.env[ENV_KEY] = previous;
-    }
-  }
+  const { withTtsc } = await TestMetroRuntime.configure();
+  const config = withTtsc({ projectRoot: root, transformer: {} });
+  assert.equal(typeof config.transformer.babelTransformerPath, "string");
   const main = readMainSnapshot(root);
   assert.equal(typeof main.id, "string");
   assert.notEqual(main.id.length, 0);
