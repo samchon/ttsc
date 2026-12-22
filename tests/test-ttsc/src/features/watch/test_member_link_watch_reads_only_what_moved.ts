@@ -24,6 +24,10 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    (samchon/ttsc#2516): each is told as a move.
  * 5. End a watch twice: it is reported, and the next build opens it again though
  *    its members are the same (samchon/ttsc#2495).
+ * 6. Install other packages where the topology hears nothing: a package, its
+ *    return after a removal, a scope, a package of it and one installed while
+ *    the build ran are told once each. A removal, a cache and a repeated event
+ *    tell nothing (samchon/ttsc#2542).
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner reads real directories and links; the listing is counted at its own parameter.
  * @evidence contracts/testing.md#independent-expectations Node's resolution fixes which directories can supply the package; the counts follow from which directories moved.
@@ -179,4 +183,60 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
     unheard.watch.close();
   }
   assert.ok(unheard.watches.every(({ active }) => !active));
+
+  // 6.
+  await waitPastFileTimeSlack(base);
+  const packages = at("node_modules");
+  const installs = open(false);
+  try {
+    installs.watch.follow(members());
+    const tells = async (
+      expected: string[],
+      holder: string,
+      name: string,
+      message: string,
+    ): Promise<void> => {
+      const watches = installs.watches.filter(
+        ({ active, location }) => active && location === holder,
+      );
+      assert.equal(watches.length, 1, `${message}: one watch hears it`);
+      watches[0]!.listener("rename", name);
+      await turn();
+      assert.deepEqual(installs.arrivals(), expected, message);
+    };
+    const peer = path.join(packages, "peer");
+    create(path.join(peer, "index.d.ts"));
+    await tells([peer], packages, "peer", "a package");
+    await tells([], packages, "peer", "the same one again");
+    fs.rmSync(peer, { recursive: true });
+    await tells([], packages, "peer", "a removed package");
+    create(path.join(peer, "index.d.ts"));
+    await tells([peer], packages, "peer", "its return");
+    create(path.join(packages, ".cache", "entry"));
+    await tells([], packages, ".cache", "a cache");
+    const scope = path.join(packages, "@types");
+    create(path.join(scope, "peer", "index.d.ts"));
+    await tells([scope], packages, "@types", "a scope");
+    files.push(create(at("app", "src", "last", "value.ts")));
+    installs.watch.follow(members());
+    assert.deepEqual(installs.arrivals(), []);
+    const scoped = path.join(scope, "scoped");
+    create(path.join(scoped, "index.d.ts"));
+    await tells([scoped], scope, "scoped", "a package of the scope");
+    assert.deepEqual(await installs.moves(), []);
+  } finally {
+    installs.watch.close();
+  }
+
+  await waitPastFileTimeSlack(base);
+  const raced = open(false);
+  try {
+    const startedAt = Date.now();
+    const during = path.join(packages, "during");
+    create(path.join(during, "index.d.ts"));
+    raced.watch.follow(members(), startedAt);
+    assert.deepEqual(raced.arrivals(), [during], "installed during the build");
+  } finally {
+    raced.watch.close();
+  }
 }

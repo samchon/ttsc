@@ -14,7 +14,8 @@ import type { watchDirectory } from "./watchDirectory";
  * without what lies deeper. A directory the topology hears already gets no
  * second watcher; the topology can hand its events over (`hear`). An event
  * counts only when it names the next step to a place, and only the place's own
- * state then decides whether it moved.
+ * state then decides whether it moved. A place can also stand for whatever a
+ * directory holds (`entries`): then every event of that directory counts.
  *
  * @evidence contracts/common.md#principled-implementation An event only asks the question; the filesystem's present state answers it, again after a watch opened, since what happened before announced nothing.
  * @evidence contracts/common.md#clear-and-simple-design The caller says what a place is, whether it moved and what follows; this owner holds the places and their watchers.
@@ -25,7 +26,9 @@ import type { watchDirectory } from "./watchDirectory";
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A place is asked about its present state.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Watchers belong to the present places, and close releases them.
  */
-export class PlaceWatch<Place extends { readonly path: string }> {
+export class PlaceWatch<
+  Place extends { readonly entries?: true; readonly path: string },
+> {
   /** The directories at and above those the next entries are due in, folded. */
   private readonly above = new Set<string>();
   private closed = false;
@@ -41,6 +44,8 @@ export class PlaceWatch<Place extends { readonly path: string }> {
   /** The next entry due towards each place, folded, and whether it is one. */
   private readonly steps = new Map<string, boolean>();
   private readonly watchers = new Map<string, DirectoryWatcher>();
+  /** The present directories in which every name counts. */
+  private readonly whole = new Set<string>();
 
   /** Nothing is watched before the first `settle`. */
   public constructor(private readonly owner: Owner<Place>) {}
@@ -220,6 +225,7 @@ export class PlaceWatch<Place extends { readonly path: string }> {
     this.held = [];
     this.above.clear();
     this.steps.clear();
+    this.whole.clear();
     this.failed.clear();
     this.identities.clear();
     for (const watcher of this.watchers.values()) watcher.close();
@@ -236,12 +242,13 @@ export class PlaceWatch<Place extends { readonly path: string }> {
     this.expected = new Map();
     this.above.clear();
     this.steps.clear();
+    this.whole.clear();
     if (this.held.length === 0) return directories;
     const hears = this.owner.hears();
     const exists = new Map<string, boolean>();
     for (const place of this.held) {
       let step = place.path;
-      let directory = path.dirname(step);
+      let directory = place.entries === true ? step : path.dirname(step);
       for (;;) {
         let present = exists.get(directory);
         if (present === undefined)
@@ -261,9 +268,17 @@ export class PlaceWatch<Place extends { readonly path: string }> {
           this.above.add(key);
         }
       }
+      if (step === directory) {
+        this.whole.add(directory);
+        continue;
+      }
       names.add(fold(path.basename(step)));
       const due = fold(step);
-      this.steps.set(due, step === place.path || this.steps.get(due) === true);
+      this.steps.set(
+        due,
+        (step === place.path && place.entries !== true) ||
+          this.steps.get(due) === true,
+      );
     }
     return directories;
   }
@@ -272,6 +287,7 @@ export class PlaceWatch<Place extends { readonly path: string }> {
   private expects(directory: string, physical: string, name: string): boolean {
     const entry = fold(name.split(/[\\/]/)[0]!);
     return (
+      this.whole.has(directory) ||
       this.expected.get(directory)?.has(entry) === true ||
       entry === fold(path.basename(physical))
     );

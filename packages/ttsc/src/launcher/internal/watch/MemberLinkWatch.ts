@@ -35,6 +35,11 @@ import type { watchDirectory } from "./watchDirectory";
  * itself: the topology decides it as every created directory and hears what is
  * written inside (samchon/ttsc#2515).
  *
+ * Any other package can be one an installed declaration looked for in vain,
+ * which `skipLibCheck` tells nobody. So whatever appears in a directory of
+ * packages the topology does not hear is handed over to it as well
+ * (samchon/ttsc#2542). A name that starts with a dot is no package.
+ *
  * @evidence contracts/common.md#principled-implementation Where a link leads is asked of the filesystem and compared with where it led; one that moved while the build read is told by its own change time.
  * @evidence contracts/common.md#clear-and-simple-design This owner knows which links matter; `PlaceWatch` hears them, and the topology only hands over its members.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package manager's layout is assumed; any link that leads to a member counts.
@@ -46,6 +51,8 @@ import type { watchDirectory } from "./watchDirectory";
  */
 export class MemberLinkWatch {
   private files: ReadonlyMap<string, string> | undefined;
+  /** What appeared in each unheard directory of packages, until it is told. */
+  private readonly gained = new Map<string, readonly string[]>();
   /** The links read from each `node_modules` or scope directory. */
   private holders = new Map<string, Holder>();
   private members = new Set<string>();
@@ -67,12 +74,26 @@ export class MemberLinkWatch {
   ) {
     this.places = new PlaceWatch({
       hears: topology.hears,
-      moved: (place) => stateOf(place) !== place.target,
+      moved: (place) =>
+        place.entries === true
+          ? this.gains(place.path)
+          : stateOf(place) !== place.target,
       onError: topology.onError,
       onMoved: (moved) => {
         const led: Link[] = [];
         const next: Link[] = [];
+        const known = new Set(
+          [...this.places.places, ...moved].map(({ path: place }) => place),
+        );
         for (const place of moved) {
+          if (place.entries === true) {
+            // A place of its own is decided as one.
+            for (const entry of this.gained.get(place.path) ?? [])
+              if (!known.has(entry)) topology.onArrived(entry);
+            this.gained.delete(place.path);
+            next.push(place);
+            continue;
+          }
           // A nearer `node_modules` can hold no more than ttsc's own cache, so
           // its appearance only brings the packages within reach.
           if (
@@ -139,11 +160,13 @@ export class MemberLinkWatch {
       return;
     }
     this.members = members;
+    const before = new Map(this.holders);
     // One that moved before its event arrived is reported while the target the
-    // build found is still known.
+    // build found is still known. A directory of packages can be read here.
     this.places.settle();
     // Where a link leads can change without the directory that holds it.
-    const previous = this.stale ? new Map<string, Holder>() : this.holders;
+    const last = this.stale ? new Map<string, Holder>() : this.holders;
+    const previous = this.stale ? last : before;
     this.stale = false;
     this.holders = new Map();
 
@@ -156,6 +179,7 @@ export class MemberLinkWatch {
     const links = new Map<string, string>();
     const heard = new Map<string, Link>();
     for (const place of this.places.places) {
+      if (place.entries === true) continue;
       heard.set(place.path, place);
       if (place.target === "" && place.nearer !== true)
         links.set(place.path, "");
@@ -171,7 +195,7 @@ export class MemberLinkWatch {
       for (const location of holders) {
         const holder = readHolder(
           location,
-          previous.get(location),
+          last.get(location),
           this.readDirectory,
         );
         if (holder === undefined) continue;
@@ -198,16 +222,25 @@ export class MemberLinkWatch {
     const nearer = this.nearerPlaces(directories).filter(
       ({ path: place }) => !links.has(place),
     );
+    const hears = this.topology.hears();
+    const unheard = [...this.holders.keys()].filter(
+      (holder) => !hears(holder),
+    );
     this.places.expect([
       ...[...links].map(([link, target]) => ({ path: link, target })),
       ...nearer.map((place) => {
         // What it was when last asked, so a change since is still told.
-        const last = heard.get(place.path);
-        if (last?.nearer === true) return last;
+        const asked = heard.get(place.path);
+        if (asked?.nearer === true) return asked;
         return place.target === ""
           ? place
           : { ...place, target: stateOf(place) };
       }),
+      ...unheard.map((holder) => ({
+        entries: true as const,
+        path: holder,
+        target: "",
+      })),
     ]);
     if (since !== undefined) {
       const raced = (location: string): boolean =>
@@ -225,6 +258,20 @@ export class MemberLinkWatch {
       for (const { path: place, target } of nearer)
         if (target !== "" && entries.has(place) && raced(place))
           this.topology.onArrived(place);
+      // A package installed while the build ran, which it may have looked for.
+      const told = new Set([
+        ...links.keys(),
+        ...nearer.map(({ path: place }) => place),
+      ]);
+      const silent = new Set(unheard);
+      for (const entry of entries)
+        if (
+          silent.has(path.dirname(entry)) &&
+          !told.has(entry) &&
+          !isHidden(entry) &&
+          raced(entry)
+        )
+          this.topology.onArrived(entry);
     }
     this.places.settle();
   }
@@ -269,7 +316,26 @@ export class MemberLinkWatch {
    */
   public close(): void {
     this.places.close();
+    this.gained.clear();
     this.holders.clear();
+  }
+
+  /**
+   * Whether entries appeared in a directory of packages since it was last read,
+   * which they are then (`gained`). While it is gone, what it held is kept, so
+   * its return tells only what is new.
+   */
+  private gains(location: string): boolean {
+    const last = this.holders.get(location);
+    const now = readHolder(location, last, this.readDirectory);
+    if (now === undefined || now === last) return false;
+    this.holders.set(location, now);
+    const entries = [...now.entries].filter(
+      (entry) => last?.entries.has(entry) !== true && !isHidden(entry),
+    );
+    if (entries.length === 0) return false;
+    this.gained.set(location, entries);
+    return true;
   }
 
   /**
@@ -318,6 +384,8 @@ export class MemberLinkWatch {
 
 /** A link, or a place none stands at yet, and where it leads. */
 type Link = {
+  /** Whether it is a directory of packages, whose new entries are told. */
+  entries?: true;
   /** Whether a package found farther up would be found here instead. */
   nearer?: boolean;
   path: string;
@@ -347,8 +415,8 @@ type Owner = {
   /** Whether a directory's entries reach the topology now, asked per batch. */
   hears: () => (directory: string) => boolean;
   /**
-   * A package appeared nearer to a source than the one the Program found. It
-   * may be empty yet.
+   * A package appeared nearer to a source than the one the Program found, or
+   * where the topology does not hear it. It may be empty yet.
    */
   onArrived: (location: string) => void;
   /** A watch failed. */
@@ -397,6 +465,11 @@ function readHolder(
     links,
     scopes,
   };
+}
+
+/** Whether no import can name an entry of a directory of packages. */
+function isHidden(location: string): boolean {
+  return path.basename(location).startsWith(".");
 }
 
 /** The package an entry of `node_modules`, or of a scope in it, stands for. */

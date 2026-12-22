@@ -22,7 +22,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * it afterwards, which the watch then missed (samchon/ttsc#2515).
  *
  * 1. Watch a project whose two packages, one of them scoped, lie in the
- *    `node_modules` of the workspace.
+ *    `node_modules` of the workspace. A package that appears beside them is asked
+ *    about, since an installed declaration may have looked for it.
  * 2. Create a nearer `node_modules` with a cache and an unrelated package: nothing
  *    starts.
  * 3. Create the first package empty, put another empty directory in its place,
@@ -106,6 +107,7 @@ async function wait(
 
   const open = () => {
     const recorder = recordWatchers(watchDirectoryThroughFsWatch);
+    const asked: string[] = [];
     const changes: WatchInputChange[] = [];
     let program = list();
     const topology = new WatchTopology(
@@ -118,12 +120,14 @@ async function wait(
         ...(host === "none"
           ? {}
           : {
-              onMembershipCandidates: async () =>
-                host === "unknown"
+              onMembershipCandidates: async (paths: readonly string[]) => {
+                asked.push(...paths);
+                return host === "unknown"
                   ? ("unknown" as const)
                   : list().join() === program.join()
                     ? ("same" as const)
-                    : ("moved" as const),
+                    : ("moved" as const);
+              },
             }),
         onTopologyChange: () => undefined,
       },
@@ -140,10 +144,10 @@ async function wait(
     /** Whether a build was asked for; its report follows. */
     const builds = async (): Promise<boolean> => {
       await topology.whenIdle();
-      const asked = changes.splice(0);
-      for (const { invalidate, kind } of asked)
+      const told = changes.splice(0);
+      for (const { invalidate, kind } of told)
         assert.deepEqual({ invalidate, kind }, build);
-      if (asked.length === 0) return false;
+      if (told.length === 0) return false;
       program = list();
       topology.refresh(true, program, undefined, Date.now() + 5_000);
       await topology.whenIdle();
@@ -151,6 +155,7 @@ async function wait(
       return true;
     };
     return {
+      asked,
       builds,
       event: (location: string): Promise<boolean> => {
         deliverWatchEvent(recorder.watchers, location, "rename");
@@ -174,6 +179,15 @@ async function wait(
     // 1.
     watch.topology.refresh(false);
     assert.equal(await watch.builds(), false);
+
+    // An installed declaration may have looked for it (samchon/ttsc#2542).
+    const peer = create(base, "node_modules", "peer", "index.d.ts");
+    await expect(false, path.dirname(peer), "a package beside the resolved");
+    assert.equal(
+      watch.asked.includes(peer),
+      host !== "none",
+      named("the host is asked about it"),
+    );
 
     // 2.
     create(nearer, ".cache", "ttsc", "entry");
