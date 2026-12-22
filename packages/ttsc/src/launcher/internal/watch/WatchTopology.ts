@@ -474,6 +474,9 @@ export class WatchTopology {
   /** The imports without declarations that no diagnostic names. */
   private readonly silentImports = new SilentImportScan();
 
+  /** What the last build reported, until the silent imports join it. */
+  private reportedImports: string | undefined;
+
   /** The packages the installed members can look for. */
   private readonly installedNames = new InstalledNames();
 
@@ -628,6 +631,10 @@ export class WatchTopology {
    * them (samchon/ttsc#2231). Imports the build left without declarations and
    * without a word are added from the sources (samchon/ttsc#2449).
    *
+   * The sources are read once this returned: the build is reported complete
+   * after it, and that report promises nothing about these places, which the
+   * compiler names later still. `whenIdle` waits for all of it.
+   *
    * @param imports Equal texts stand for equal imports (`unresolvedImportsOf`);
    *   empty for none.
    * @evidence contracts/common.md#principled-implementation The imports are compared together with the parsed config they were resolved under, since either moves where the compiler looks.
@@ -635,27 +642,41 @@ export class WatchTopology {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The places come from the compiler, never from the text.
    * @evidence contracts/common.md#meaningful-documentation The prose states when to call it and the parameter what equality means.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The method passes text on.
-   * @evidence contracts/performance.md#efficient-algorithms One visit per member, one comparison, and one background question when it differs.
-   * @evidence contracts/performance.md#reuse-equivalent-work Unchanged imports under an unchanged config ask nothing.
+   * @evidence contracts/performance.md#efficient-algorithms One visit per member, one comparison, and one background question when it differs, none of which the caller waits for.
+   * @evidence contracts/performance.md#reuse-equivalent-work Unchanged imports under an unchanged config ask nothing, and reports of one turn share one visit.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Their watchers close once no import is unresolved, or with the topology.
    */
   public followUnresolvedImports(imports: string): void {
     if (this.closed) return;
-    const silent = this.silentImports.read(
-      this.files,
-      (key) => this.compilerFileSnapshots.get(key)?.fingerprint,
-      (file) => this.resolved?.imports.unchecked(file) === true,
-      this.resolved?.imports.jsx,
-    );
-    this.unresolvedImports.follow(
-      imports === "" && silent === ""
-        ? ""
-        : [
-            imports,
-            silent,
-            this.compilerListings.values().next().value?.selection ?? "",
-          ].join("\0"),
-    );
+    const scheduled = this.reportedImports !== undefined;
+    this.reportedImports = imports;
+    if (!scheduled) setImmediate(() => this.addSilentImports());
+  }
+
+  /** Ask for the places of the reported imports and of the silent ones. */
+  private addSilentImports(): void {
+    const imports = this.reportedImports;
+    this.reportedImports = undefined;
+    if (this.closed || imports === undefined) return;
+    try {
+      const silent = this.silentImports.read(
+        this.files,
+        (key) => this.compilerFileSnapshots.get(key)?.fingerprint,
+        (file) => this.resolved?.imports.unchecked(file) === true,
+        this.resolved?.imports.jsx,
+      );
+      this.unresolvedImports.follow(
+        imports === "" && silent === ""
+          ? ""
+          : [
+              imports,
+              silent,
+              this.compilerListings.values().next().value?.selection ?? "",
+            ].join("\0"),
+      );
+    } catch (error) {
+      this.callbacks.onError(this.options.tsconfig ?? this.options.cwd, error);
+    }
   }
 
   /**
@@ -1161,6 +1182,7 @@ export class WatchTopology {
       !this.closed &&
       (this.lostNamesScan !== undefined ||
         this.membershipSettlement !== undefined ||
+        this.reportedImports !== undefined ||
         this.unresolvedImports.pending !== undefined ||
         this.memberLinks.pending ||
         this.pendingRoots.pending ||

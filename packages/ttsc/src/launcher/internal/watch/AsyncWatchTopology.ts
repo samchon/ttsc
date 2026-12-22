@@ -329,8 +329,9 @@ export class AsyncWatchTopology {
 
   /**
    * Report which imports the build that just ended could not resolve, after its
-   * membership was refreshed. The reply does not wait for the compiler, which
-   * the core asks in the background (samchon/ttsc#2231).
+   * membership was refreshed. The reply waits neither for the sources, which
+   * the core reads after it, nor for the compiler, which it asks in the
+   * background (samchon/ttsc#2231).
    *
    * @evidence contracts/common.md#principled-implementation Every completed build's diagnostics are reported, so the core learns when an import appears, stays or leaves.
    * @evidence contracts/common.md#clear-and-simple-design The diagnostics are reduced here to the one text the core compares.
