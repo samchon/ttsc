@@ -32,6 +32,26 @@ type regexpLiteralParts struct {
   raw     string
   pattern string
   flags   string
+  parsed  *regexpParsed
+}
+
+// regexpParsed is the syntax tree of a literal, or no tree when the parser
+// rejects the literal. The rules that visit the literal read one tree.
+type regexpParsed struct {
+  settled bool
+  tree    *regexRegExpNode
+}
+
+// tree returns the syntax tree of the literal, which no rule may change, or nil
+// when the parser rejects it.
+func (parts regexpLiteralParts) tree() *regexRegExpNode {
+  if parsed := parts.parsed; !parsed.settled {
+    parsed.settled = true
+    if tree, err := regexParseLiteral(parts.raw); err == nil {
+      parsed.tree = tree
+    }
+  }
+  return parts.parsed.tree
 }
 
 // patternOffset is where the pattern begins inside `raw`, past the opening `/`.
@@ -153,7 +173,29 @@ func (regexpNoUselessEscapeAlias) Check(ctx *Context, node *shimast.Node) {
   reportRegexEscapes(ctx, ctx.File.Text()[pos:end], pos)
 }
 
+type regexpLiteralKey struct{}
+
+// regexpLiteral is the literal a walk met last. The walk calls the rules of one
+// literal in a row, so they all find it here.
+type regexpLiteral struct {
+  node  *shimast.Node
+  parts regexpLiteralParts
+  ok    bool
+}
+
 func parseRegexpLiteralParts(ctx *Context, node *shimast.Node) (regexpLiteralParts, bool) {
+  if cached, ok := ctx.fileValue(regexpLiteralKey{}); ok {
+    if literal := cached.(*regexpLiteral); literal.node == node {
+      return literal.parts, literal.ok
+    }
+  }
+  literal := &regexpLiteral{node: node}
+  literal.parts, literal.ok = splitRegexpLiteral(ctx, node)
+  ctx.setFileValue(regexpLiteralKey{}, literal)
+  return literal.parts, literal.ok
+}
+
+func splitRegexpLiteral(ctx *Context, node *shimast.Node) (regexpLiteralParts, bool) {
   // `nodeText` and `tokenRange` skip the same leading trivia, so the text a
   // repair reasons about always begins at exactly `start` in the file.
   start, _ := tokenRange(ctx.File, node)
@@ -170,6 +212,7 @@ func parseRegexpLiteralParts(ctx *Context, node *shimast.Node) (regexpLiteralPar
     raw:     raw,
     pattern: raw[1:closing],
     flags:   raw[closing+1:],
+    parsed:  &regexpParsed{},
   }, true
 }
 
@@ -227,8 +270,8 @@ func regexpRuleMessage(name string) string {
 // the parser rejects has no finding.
 func regexpHasNode(match func(regexNode) bool) func(regexpLiteralParts) bool {
   return func(parts regexpLiteralParts) bool {
-    parsed, err := regexParseLiteral(parts.raw)
-    if err != nil {
+    parsed := parts.tree()
+    if parsed == nil {
       return false
     }
     found := false
@@ -447,8 +490,8 @@ func regexpUselessFlags(parts regexpLiteralParts) string {
   if !ignoreCase && !multiline {
     return ""
   }
-  parsed, err := regexParseLiteral(parts.raw)
-  if err != nil {
+  parsed := parts.tree()
+  if parsed == nil {
     return ""
   }
   useless := make([]byte, 0, 2)
@@ -537,8 +580,8 @@ func regexpHasDuplicateClassCharacter(parts regexpLiteralParts) bool {
   if !shimscanner.IsValidRegularExpressionLiteral(parts.raw) {
     return false
   }
-  parsed, err := regexParseLiteral(parts.raw)
-  if err != nil {
+  parsed := parts.tree()
+  if parsed == nil {
     return false
   }
   unicodeMode := strings.ContainsAny(parts.flags, "uv")
