@@ -19,6 +19,8 @@ Run `47325771645` completed all candidate jobs. The macOS TypeScript unit step t
 
 Boundary case failures leave partial receipts and native traces. `verify boundary receipts` checks every cell against the IDs and skip reasons in `ci-coverage.json`. Each cell must report the same checkout and attempt as the gate. Review ledger changes alongside the assertion transfers they certify. `test_boundary_coverage_ledger_lists_every_named_boundary_id` fails when a migration record cites a boundary ID that no cell plans, so a callback cannot leave together with its ID while a record still names it.
 
+A case with `"lane": "companion"` in `ci-coverage.json` runs in a second process beside the first one. Give a long case this lane when it needs no installed SDK; the lent compiler archives are all it gets from the cell. Each process fails when a case of its lane did not run, and both append to the one receipt file.
+
 ## Retained legacy owners
 
 All 91 retained legacy fallback and batch entries from the cutover baseline have been retired to direct package units or promoted into named boundaries across the four CI cells, and the temporary `retainedLegacyBoundaries` fallback dispatcher has been removed.

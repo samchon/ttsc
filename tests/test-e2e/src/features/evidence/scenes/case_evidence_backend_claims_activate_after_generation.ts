@@ -40,7 +40,7 @@ export async function case_evidence_backend_claims_activate_after_generation(
     toolchain: { name: string; archive: string }[];
     artifact: { name: string; archive: string };
   },
-  compilerArchives?: CompilerArchives.Owner,
+  compilerArchives?: Pick<CompilerArchives.Owner, "borrow">,
   options: { reuseGeneratedClient?: boolean } = {},
 ): Promise<{ observations: unknown[]; passedClaims: string[] }> {
   const repository = TestProject.WORKSPACE_ROOT;

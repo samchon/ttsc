@@ -2,7 +2,10 @@ import type { SpawnSyncOptions } from "node:child_process";
 
 import { OwnedNativeProcess } from "../../../../packages/ttsc/lib/internal/OwnedNativeProcess";
 
-/** The ordinary suite and transport controls share the native process owner. */
+/**
+ * The ordinary suite, the companion of a cell and transport controls share the
+ * native process owner.
+ */
 export namespace OwnedE2eEntry {
   /**
    * Join one Node entry and its descendants before releasing caller inputs.
@@ -19,7 +22,7 @@ export namespace OwnedE2eEntry {
    * @evidence contracts/testing.md#distinguishing-cases Same-cwd default inheritance and explicitly selected flags in a different cwd retain success, nonzero status, pre-admission abort and cancellation with a live descendant as distinct actual outcomes.
    * @evidence contracts/testing.md#execution-ownership This test-only carrier starts real Node entries through the already-built platform helper; no compiler, installer or producer is added.
    * @evidence contracts/e2e.md#necessary-boundary The native helper must contain the actual Node process tree, which a portable callback unit cannot establish.
-   * @evidence contracts/e2e.md#shared-execution One ordinary entry dispatches the existing selected batches and memoized preparation once; controls use a builtin-only target rather than repeating that preparation.
+   * @evidence contracts/e2e.md#shared-execution One ordinary entry dispatches the existing selected batches and memoized preparation once. A cell with companion cases contains one more entry that runs only those cases; controls use a builtin-only target rather than repeating that preparation.
    * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The existing native operation owns protocol storage, cancellation and original joins. Unknown retirement remains an error with retained native storage; target failure does not imply unknown closure.
    * @evidence contracts/e2e.md#preserved-coverage Default-inherited or explicitly supplied Node flags, selection arguments and standard output descriptors pass through unchanged. No option parser or environment filtering substitutes for Node's resolution; existing batch assertions remain in the contained main entry.
    */
