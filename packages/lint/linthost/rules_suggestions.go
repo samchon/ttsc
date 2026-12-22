@@ -859,7 +859,9 @@ func (noSequences) Check(ctx *Context, node *shimast.Node) {
 }
 
 // noShadowRestrictedNames: redeclaring `undefined`, `NaN`, `Infinity`,
-// `arguments`, or `eval`.
+// `arguments`, or `eval`. A signature without a body binds none of its names,
+// and an `undefined` that never gets a value still holds what its name says.
+// https://eslint.org/docs/latest/rules/no-shadow-restricted-names
 type noShadowRestrictedNames struct{}
 
 func (noShadowRestrictedNames) Name() string { return "no-shadow-restricted-names" }
@@ -884,8 +886,41 @@ func (noShadowRestrictedNames) Check(ctx *Context, node *shimast.Node) {
   }
   switch name {
   case "undefined", "NaN", "Infinity", "arguments", "eval":
-    ctx.Report(node, "Shadowing of global property '"+name+"'.")
+    if !declaresNothing(node) && !(name == "undefined" && staysUndefined(ctx, node)) {
+      ctx.Report(node, "Shadowing of global property '"+name+"'.")
+    }
   }
+}
+
+// declaresNothing reports whether declaration is a function without a body, or
+// a parameter or a part of one that belongs to such a signature.
+func declaresNothing(declaration *shimast.Node) bool {
+  for declaration.Kind == shimast.KindBindingElement {
+    declaration = declaration.Parent.Parent
+  }
+  switch declaration.Kind {
+  case shimast.KindParameter:
+    return declaration.Parent.Body() == nil
+  case shimast.KindFunctionDeclaration:
+    return declaration.Body() == nil
+  }
+  return false
+}
+
+// staysUndefined reports whether declaration is a variable that gets a value
+// neither here nor by a later write.
+func staysUndefined(ctx *Context, declaration *shimast.Node) bool {
+  if declaration.Kind != shimast.KindVariableDeclaration || declaration.Initializer() != nil ||
+    declaration.Parent.Kind != shimast.KindVariableDeclarationList {
+    return false
+  }
+  switch declaration.Parent.Parent.Kind {
+  case shimast.KindForInStatement, shimast.KindForOfStatement:
+    return false
+  }
+  // Another declaration of the same `var` can carry the value.
+  binding := lexicalScopesOf(ctx, declaration).bindingOf(declaration.Name())
+  return binding == nil || binding.declaration == declaration && len(writesTo(ctx, binding)) == 0
 }
 
 // noUndefined: literal `undefined` (vs `void 0`). Easier to misuse

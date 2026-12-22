@@ -126,6 +126,22 @@ func (collector *shadowCollector) bindingOf(identifier *shimast.Node) *shadowBin
   return nil
 }
 
+// writesTo returns the identifiers by which the file writes to binding after its
+// declaration.
+func writesTo(ctx *Context, binding *shadowBinding) []*shimast.Node {
+  scopes := lexicalScopesOf(ctx, binding.name)
+  name := identifierText(binding.name)
+  var writes []*shimast.Node
+  forEachFileNodeOf(ctx, writeKinds, func(node *shimast.Node) {
+    for _, target := range writeTargetIdentifiers(node) {
+      if identifierText(target) == name && scopes.bindingOf(target) == binding {
+        writes = append(writes, target)
+      }
+    }
+  })
+  return writes
+}
+
 // capturedRead is the first read in a function of a binding that a function
 // around it declares.
 type capturedRead struct {
