@@ -11,10 +11,10 @@ package resolutioninputs
 import _ "embed"
 
 // Recorder is the CommonJS source of the recorder. It exports
-// `createResolutionInputRecorder`, `moduleResolutionBaseSelects`, and
-// `visitResolutionCandidates`, and requires nothing but Node.js built-ins, so a
-// loader can evaluate it as a module of its own before it installs any
-// resolution hook.
+// `createResolutionInputRecorder`, `observeResolutions`,
+// `requireResolveConsultsHooks`, and `moduleResolutionBaseSelects`, and requires
+// nothing but Node.js built-ins, so a loader can evaluate it as a module of its
+// own before it installs any resolution hook.
 //
 //go:embed recorder.cjs
 var Recorder string

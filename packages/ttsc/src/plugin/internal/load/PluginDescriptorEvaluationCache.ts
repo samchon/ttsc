@@ -242,26 +242,25 @@ export namespace PluginDescriptorEvaluationCache {
           realpaths: Map<string, string | null>;
         },
   ): IEvaluation | null {
-    let entry: unknown;
+    let evaluation: IEvaluation | null;
     try {
-      entry = JSON.parse(fs.readFileSync(file, "utf8"));
+      evaluation = parseEntry(JSON.parse(fs.readFileSync(file, "utf8")));
     } catch {
       return null;
     }
-    if (!isEntry(entry) || entry.format !== FORMAT) return null;
-    const hashed = Object.keys(entry.proof.hashes);
-    if (hashed.length === 0) return null;
+    const proof = evaluation === null ? null : proofOf(evaluation);
+    if (proof === null) return null;
     const phase = HostInputObservationPhase.isPhase(observed)
       ? observed
       : HostInputObservationPhase.create();
     HostInputObservationPhase.observeRecordedFiles(
-      entry.proof.realpaths,
-      entry.proof.hashes,
+      proof.realpaths,
+      proof.hashes,
       phase,
     );
-    const currentHashes = hashHostInputPaths(hashed, phase);
-    const currentRealpaths = sameMap(entry.proof.hashes, currentHashes)
-      ? realpathHostInputPaths(Object.keys(entry.proof.realpaths), phase)
+    const currentHashes = hashHostInputPaths(Object.keys(proof.hashes), phase);
+    const currentRealpaths = sameMap(proof.hashes, currentHashes)
+      ? realpathHostInputPaths(Object.keys(proof.realpaths), phase)
       : null;
     if (
       observed !== undefined &&
@@ -273,11 +272,11 @@ export namespace PluginDescriptorEvaluationCache {
     }
     if (
       currentRealpaths === null ||
-      !sameMap(entry.proof.realpaths, currentRealpaths)
+      !sameMap(proof.realpaths, currentRealpaths)
     )
       return null;
     recordCacheFileUse(file);
-    return entry.evaluation;
+    return evaluation;
   }
 
   /**
@@ -287,7 +286,8 @@ export namespace PluginDescriptorEvaluationCache {
    * taken now: hashing the inputs here would pair the answer with a state it
    * may not have been computed from. An evaluation input without both proofs
    * leaves nothing that could prove the entry later, so nothing is recorded,
-   * and neither is a fingerprint declaration no proof can use, nor the answer
+   * and neither is an evaluation that observed a path it does not name as an
+   * input, a fingerprint declaration no proof can use, nor the answer
    * of a descriptor lacking its explicit external-read declaration
    * (`declaresHostInputReads`). Declaration completeness still depends on the
    * producer; this writer cannot detect omitted reads. The owning runtime must
@@ -306,7 +306,7 @@ export namespace PluginDescriptorEvaluationCache {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Fresh hashing is not used to bless a past answer, and missing or contradictory declaration proof refuses a write rather than compensating with guesses.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain evaluation-time identity, non-persistable inputs, best-effort writing and the caller's default-root authority before the tags.
    * @evidence contracts/portability.md#os-neutral-implementation Native path operations and the shared physical-root marker precede same-directory staging/rename without OS-specific shell publication.
-   * @evidence contracts/performance.md#efficient-algorithms Input path normalization/Set deduplication and declared key/value checks assemble proof without rereading source bytes. Full entry serialization, native root/marker/directory publication, staging write/rename and cleanup still cost path/key/context/record bytes and native queries; copied proof maps and serialized text coexist transiently.
+   * @evidence contracts/performance.md#efficient-algorithms Input path normalization/Set deduplication and declared key/value checks assemble proof without rereading source bytes. The entry names each input once, with only the observations that differ from the usual absent or ordinary file, so its bytes and the parse of every later read grow with the inputs and not with a multiple of them. Serialization, native root/marker/directory publication, staging write/rename and cleanup still cost path/context/record bytes and native queries.
    * @evidence contracts/performance.md#reuse-equivalent-work Recorded evaluation states and producer-declared external content are persisted under the locate key. A declaration conflicting with an observed content value refuses the write; otherwise extra declared content is added without manufacturing a physical observation.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Publication transfers the JSON entry to its cache-root owner and finally attempts temporary staging removal. Cleanup errors are tolerated and default pruning has interval/protection/failure limits; explicit roots stay caller-owned. Entry/staging bytes scale with full serialization, with no independent byte/count bound or guaranteed reclamation here.
    */
@@ -320,42 +320,26 @@ export namespace PluginDescriptorEvaluationCache {
       !declaresHostInputReads(evaluation.descriptor)
     )
       return;
-    const hashes: Record<string, string | null> = {};
-    const realpaths: Record<string, string | null> = {};
-    for (const input of new Set(
-      evaluation.inputs.map((input) => path.resolve(input)),
-    )) {
-      if (
-        !Object.prototype.hasOwnProperty.call(
-          evaluation.hostInputHashes,
-          input,
-        ) ||
-        !Object.prototype.hasOwnProperty.call(
-          evaluation.hostInputRealpaths,
-          input,
-        )
-      )
-        return;
-      hashes[input] = evaluation.hostInputHashes[input]!;
-      realpaths[input] = evaluation.hostInputRealpaths[input]!;
-    }
-    const declared = declaredFingerprints(evaluation.descriptor);
-    if (declared === null) return;
-    for (const [input, hash] of Object.entries(declared)) {
-      if (
-        Object.prototype.hasOwnProperty.call(hashes, input) &&
-        hashes[input] !== hash
-      )
-        return;
-      // The descriptor's fingerprint of a file it read itself proves its
-      // content; the physical path is proven only for what the evaluation saw.
-      hashes[input] = hash;
-    }
-    if (Object.keys(hashes).length === 0) return;
+    const inputs = [
+      ...new Set(evaluation.inputs.map((input) => path.resolve(input))),
+    ];
+    if (proofOf({ ...evaluation, inputs }) === null) return;
+    const recorded = new Set(inputs);
+    for (const observations of [
+      evaluation.hostInputHashes,
+      evaluation.hostInputRealpaths,
+    ])
+      if (Object.keys(observations).some((file) => !recorded.has(file))) return;
     const entry: IEntry = {
-      evaluation,
+      descriptor: evaluation.descriptor,
       format: FORMAT,
-      proof: { hashes, realpaths },
+      inputs: inputs.map((file) =>
+        inputRow(
+          file,
+          evaluation.hostInputHashes[file]!,
+          evaluation.hostInputRealpaths[file]!,
+        ),
+      ),
     };
     let output = file;
     if (defaultWorkspaceRoot !== undefined) {
@@ -405,15 +389,103 @@ export namespace PluginDescriptorEvaluationCache {
    */
   // Earlier generations could prove a selected file's disappearance as a
   // missing candidate, so their apparently complete proofs are not reusable.
-  const FORMAT = "ttsc-descriptor-evaluation-v8";
+  const FORMAT = "ttsc-descriptor-evaluation-v9";
 
+  /**
+   * The stored form of one evaluation. An evaluation has hundreds of inputs,
+   * most of them absent or their own physical path, so an entry names each input
+   * once. The proof is the inputs and what the descriptor declares, and is
+   * derived from them again instead of being stored beside them.
+   */
   interface IEntry {
-    evaluation: IEvaluation;
+    descriptor: unknown;
     format: string;
-    proof: {
-      hashes: Record<string, string | null>;
-      realpaths: Record<string, string | null>;
+    inputs: InputRow[];
+  }
+
+  /**
+   * One input: `[file]` when it was absent, with neither content nor physical
+   * path; `[file, hash]` when the file is its own physical path; otherwise
+   * `[file, hash, realpath]`.
+   */
+  type InputRow =
+    | [file: string]
+    | [file: string, hash: string | null]
+    | [file: string, hash: string | null, realpath: string | null];
+
+  function inputRow(
+    file: string,
+    hash: string | null,
+    realpath: string | null,
+  ): InputRow {
+    if (realpath === file) return [file, hash];
+    return hash === null && realpath === null ? [file] : [file, hash, realpath];
+  }
+
+  /**
+   * The evaluation an entry of this format stores, or `null` for any other
+   * value.
+   */
+  function parseEntry(value: unknown): IEvaluation | null {
+    if (typeof value !== "object" || value === null) return null;
+    const entry = value as Partial<Record<keyof IEntry, unknown>>;
+    if (entry.format !== FORMAT || !Array.isArray(entry.inputs)) return null;
+    const evaluation: IEvaluation = {
+      descriptor: entry.descriptor,
+      hostInputHashes: {},
+      hostInputRealpaths: {},
+      inputs: [],
+      observationsComplete: true,
     };
+    for (const row of entry.inputs as unknown[]) {
+      if (!Array.isArray(row) || row.length === 0 || row.length > 3)
+        return null;
+      const file: unknown = row[0];
+      const hash: unknown = row.length === 1 ? null : row[1];
+      const realpath: unknown =
+        row.length === 1 ? null : row.length === 2 ? file : row[2];
+      if (typeof file !== "string" || !isState(hash) || !isState(realpath))
+        return null;
+      evaluation.inputs.push(file);
+      evaluation.hostInputHashes[file] = hash;
+      evaluation.hostInputRealpaths[file] = realpath;
+    }
+    return evaluation;
+  }
+
+  /**
+   * Everything that must still hold for an answer to be reused, or `null` when
+   * an input lacks one of its two observations, when the declaration is not one
+   * a proof can use or contradicts an observation, or when nothing is left to
+   * prove.
+   */
+  function proofOf(evaluation: IEvaluation): {
+    hashes: Record<string, string | null>;
+    realpaths: Record<string, string | null>;
+  } | null {
+    const hashes: Record<string, string | null> = {};
+    const realpaths: Record<string, string | null> = {};
+    for (const input of evaluation.inputs) {
+      const hash = evaluation.hostInputHashes[input];
+      const realpath = evaluation.hostInputRealpaths[input];
+      if (hash === undefined || realpath === undefined) return null;
+      hashes[input] = hash;
+      realpaths[input] = realpath;
+    }
+    const declared = declaredFingerprints(evaluation.descriptor);
+    if (declared === null) return null;
+    for (const [input, hash] of Object.entries(declared)) {
+      if (hashes[input] !== undefined && hashes[input] !== hash) return null;
+      // The descriptor's fingerprint of a file it read itself proves its
+      // content; the physical path is proven only for what the evaluation saw.
+      hashes[input] = hash;
+    }
+    return Object.keys(hashes).length === 0 ? null : { hashes, realpaths };
+  }
+
+  /** Whether a stored value is an observation: a text, or `null` when absent. */
+  function isState(value: unknown): value is string | null {
+    return value === null || typeof value === "string";
   }
 
   /**
@@ -436,8 +508,9 @@ export namespace PluginDescriptorEvaluationCache {
   function declaredFingerprints(
     descriptor: unknown,
   ): Record<string, string | null> | null {
-    const declared = (descriptor as { hostInputHashes?: unknown })
-      .hostInputHashes;
+    const declared = (
+      descriptor as { hostInputHashes?: unknown } | null | undefined
+    )?.hostInputHashes;
     if (typeof declared !== "object" || declared === null) return null;
     const output: Record<string, string | null> = {};
     for (const [file, hash] of Object.entries(declared)) {
@@ -446,37 +519,6 @@ export namespace PluginDescriptorEvaluationCache {
       output[path.resolve(file)] = hash;
     }
     return output;
-  }
-
-  function isEntry(value: unknown): value is IEntry {
-    if (typeof value !== "object" || value === null) return false;
-    const entry = value as Partial<IEntry>;
-    const evaluation = entry.evaluation as Partial<IEvaluation> | undefined;
-    return (
-      typeof entry.format === "string" &&
-      typeof entry.proof === "object" &&
-      entry.proof !== null &&
-      isStateMap(entry.proof.hashes) &&
-      isStateMap(entry.proof.realpaths) &&
-      typeof evaluation === "object" &&
-      evaluation !== null &&
-      evaluation.observationsComplete === true &&
-      isStateMap(evaluation.hostInputHashes) &&
-      isStateMap(evaluation.hostInputRealpaths) &&
-      Array.isArray(evaluation.inputs) &&
-      evaluation.inputs.every((input) => typeof input === "string")
-    );
-  }
-
-  function isStateMap(value: unknown): value is Record<string, string | null> {
-    return (
-      typeof value === "object" &&
-      value !== null &&
-      !Array.isArray(value) &&
-      Object.values(value).every(
-        (state) => state === null || typeof state === "string",
-      )
-    );
   }
 
   /**

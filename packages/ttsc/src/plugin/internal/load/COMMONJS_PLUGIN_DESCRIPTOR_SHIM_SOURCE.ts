@@ -1,22 +1,19 @@
 import path from "node:path";
 
 import { PLUGIN_INPUT_OBSERVATION_PATH } from "./PLUGIN_INPUT_OBSERVATION_PATH";
-import {
-  RESOLUTION_INPUT_RECORDER_PATH,
-  TRUSTED_PRELOAD_GRAPH_PATH,
-} from "./RESOLUTION_INPUT_RECORDER_PATH";
+import { TRUSTED_PRELOAD_GRAPH_PATH } from "./RESOLUTION_INPUT_RECORDER_PATH";
 
 /**
  * CommonJS evaluator emitted into a clean Node process for every load.
  *
- * What the descriptor's resolutions read is recorded by the resolution input
- * recorder (`RESOLUTION_INPUT_RECORDER_PATH`), bracketing every resolution the
- * hooks see. The process starts with recording active, so user --import
+ * What the descriptor's resolutions read is recorded by the process's
+ * `PluginDescriptorInputRecorder`, which the runtime hooks use too. This
+ * evaluator's own resolve hook is the outermost, so it brackets what the
+ * descriptor asks for, and the hooks below it add nothing to a resolution it
+ * already records. The process starts with recording active, so user --import
  * preloads retain their observed inputs. The runtime hooks bypass only this
  * generated entry; its synchronous bootstrap imports suspend recording until
- * descriptor loading starts. The recorder is read and evaluated as a module of
- * its own, as a Go config loader evaluates the copy it embeds: nothing resolves
- * it, so nothing records it. Running this CommonJS entry as a file keeps its
+ * descriptor loading starts. Running this CommonJS entry as a file keeps its
  * CommonJS bindings local; Node's -e global bindings must not become ambient
  * values in ESM descriptors.
  */
@@ -25,9 +22,9 @@ export const COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   `const fs = require("node:fs");`,
   `const Module = require("node:module");`,
   `const path = require("node:path");`,
-  `const vm = require("node:vm");`,
   `const { PluginDescriptorInputObservation } = require.cache[${JSON.stringify(PLUGIN_INPUT_OBSERVATION_PATH)}]?.exports ?? require(${JSON.stringify(PLUGIN_INPUT_OBSERVATION_PATH)});`,
   `const { PluginDescriptorInputReport } = require(${JSON.stringify(path.resolve(path.dirname(PLUGIN_INPUT_OBSERVATION_PATH), "PluginDescriptorInputReport.js"))});`,
+  `const { PluginDescriptorInputRecorder } = require(${JSON.stringify(path.resolve(path.dirname(PLUGIN_INPUT_OBSERVATION_PATH), "PluginDescriptorInputRecorder.js"))});`,
   `const rawNodeOptions = process.env.NODE_OPTIONS;`,
   `const trustedPreloadGraph = typeof rawNodeOptions === "string" && rawNodeOptions.trim() !== "" ? require(${JSON.stringify(TRUSTED_PRELOAD_GRAPH_PATH)}).TrustedPreloadGraph : undefined;`,
   `const trustedPreloadRoots = trustedPreloadGraph === undefined ? [] : trustedPreloadGraph.resolveTrustedRoots({ cwd: process.cwd(), rawOptions: rawNodeOptions, rawTrusted: process.env.TTSC_CACHE_TRUSTED_PRELOADS, nodePathDiffers: false });`,
@@ -36,12 +33,6 @@ export const COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   `  startupPreloadFiles = trustedPreloadRoots.length === 0 ? [] : trustedPreloadGraph.walkModuleGraph(trustedPreloadRoots, require.cache);`,
   `}`,
   `const { fileURLToPath } = require("node:url");`,
-  `const { createResolutionInputRecorder, requireResolveConsultsHooks } = (() => {`,
-  `  const file = ${JSON.stringify(RESOLUTION_INPUT_RECORDER_PATH)};`,
-  `  const recorder = { exports: {} };`,
-  `  vm.runInThisContext("(function (exports, require, module, __filename, __dirname) {\\n" + fs.readFileSync(file, "utf8") + "\\n})", { filename: file })(recorder.exports, require, recorder, file, path.dirname(file));`,
-  `  return recorder.exports;`,
-  `})();`,
   `const out = process.env.TTSC_PLUGIN_DESCRIPTOR_OUT;`,
   `let retryWithTtsx = false;`,
   `const moduleLoadFailures = new WeakMap();`,
@@ -57,14 +48,12 @@ export const COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   `  const request = process.env.TTSC_PLUGIN_ENTRY;`,
   `  const context = JSON.parse(process.env.TTSC_PLUGIN_CONTEXT);`,
   `  process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE = "1";`,
-  `  const recorder = createResolutionInputRecorder({ extensions: typeof globalThis.Bun === "object" ? [".tsx", ".jsx", ".ts", ".mjs", ".js", ".cjs", ".json"] : [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".json", ".node"] });`,
-  `  if (typeof Module.registerHooks !== "function" || (!requireResolveConsultsHooks() && !PluginDescriptorInputObservation.snapshot().requireResolveObserved)) recorder.invalidateObservation();`,
   `  function asFile(resolved) {`,
   `    if (typeof resolved !== "string") return undefined;`,
   `    if (!resolved.startsWith("file:")) return path.isAbsolute(resolved) ? path.resolve(resolved) : undefined;`,
   `    try { return path.resolve(fileURLToPath(resolved)); } catch { return undefined; }`,
   `  }`,
-  `  recorder.recordFile(request);`,
+  `  PluginDescriptorInputRecorder.recordFile(request);`,
   `  function scanBunModuleGraph(entry) {`,
   `    if (typeof globalThis.Bun !== "object" || typeof globalThis.Bun.Transpiler !== "function") return;`,
   `    const scanned = new Set();`,
@@ -86,14 +75,14 @@ export const COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   `      for (const imported of imports) {`,
   `        const specifier = imported && imported.path;`,
   `        if (typeof specifier !== "string" || specifier.startsWith("node:") || Module.isBuiltin(specifier)) continue;`,
-  `        const resolution = recorder.beginResolution(specifier, canonical);`,
+  `        const resolution = PluginDescriptorInputRecorder.begin(specifier, canonical);`,
   `        let resolved;`,
   `        try {`,
   `          resolved = globalThis.Bun.resolveSync(specifier, path.dirname(canonical));`,
   `        } catch {`,
   `          // The real descriptor load below owns user-facing resolution errors.`,
   `        }`,
-  `        recorder.endResolution(resolution, resolved);`,
+  `        PluginDescriptorInputRecorder.end(resolution, resolved);`,
   `        if (resolved !== undefined) scan(resolved);`,
   `      }`,
   `    }`,
@@ -109,12 +98,12 @@ export const COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   `        }`,
   `      },`,
   `      resolve(specifier, resolveContext, nextResolve) {`,
-  `        const resolution = recorder.beginResolution(specifier, resolveContext.parentURL);`,
+  `        const resolution = PluginDescriptorInputRecorder.begin(specifier, resolveContext.parentURL);`,
   `        let resolved;`,
   `        try {`,
   `          resolved = nextResolve(specifier, resolveContext);`,
   `        } catch (error) {`,
-  `          recorder.endResolution(resolution, undefined);`,
+  `          PluginDescriptorInputRecorder.end(resolution, undefined);`,
   `          if (error && (typeof error === "object" || typeof error === "function")) {`,
   `            const parent = asFile(resolveContext.parentURL);`,
   `            const anchor = typeof parent === "string" ? parent : request;`,
@@ -124,7 +113,7 @@ export const COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   `          }`,
   `          throw error;`,
   `        }`,
-  `        recorder.endResolution(resolution, typeof resolved === "string" ? resolved : resolved && resolved.url);`,
+  `        PluginDescriptorInputRecorder.end(resolution, typeof resolved === "string" ? resolved : resolved && resolved.url);`,
   `        return resolved;`,
   `      },`,
   `    });`,
@@ -140,12 +129,12 @@ export const COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   `            insideBunResolve = true;`,
   `            const importer = args.importer && args.importer.startsWith("file:") ? fileURLToPath(args.importer) : args.importer;`,
   `            const from = importer ? path.dirname(importer) : process.cwd();`,
-  `            const resolution = recorder.beginResolution(args.path, importer);`,
+  `            const resolution = PluginDescriptorInputRecorder.begin(args.path, importer);`,
   `            let resolved;`,
   `            try {`,
   `              resolved = globalThis.Bun.resolveSync(args.path, from);`,
   `            } finally {`,
-  `              recorder.endResolution(resolution, resolved);`,
+  `              PluginDescriptorInputRecorder.end(resolution, resolved);`,
   `            }`,
   `          } catch {`,
   `            // The real resolver below owns user-facing resolution errors.`,
@@ -184,14 +173,16 @@ export const COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   `      preloadGraphComplete = false;`,
   `    } else {`,
   `      recordedPreloadFiles = [...new Set([...startupPreloadFiles, ...preloadGraph])];`,
-  `      for (const preloadFile of recordedPreloadFiles) recorder.recordFile(preloadFile);`,
+  `      for (const preloadFile of recordedPreloadFiles) PluginDescriptorInputRecorder.recordFile(preloadFile);`,
   `    }`,
   `  }`,
-  `  const recorded = recorder.finish();`,
+  `  const recorded = PluginDescriptorInputRecorder.finish();`,
   `  if (recordedPreloadFiles.some((file) => typeof recorded.hashes[file] !== "string" || typeof recorded.realpaths[file] !== "string")) {`,
   `    preloadGraphComplete = false;`,
   `  }`,
   `  PluginDescriptorInputReport.finish();`,
+  // A runtime without the public hooks, or whose hooks do not cover
+  // require.resolve, never armed the observation and stays incomplete.
   `  const observation = PluginDescriptorInputObservation.snapshot();`,
   `  observation.complete = observation.complete && recorded.complete === true;`,
   `  const payload = { inputHashes: recorded.hashes, inputRealpaths: recorded.realpaths, inputs: recorded.inputs, observation, startupPreloadFiles: preloadGraphComplete ? startupPreloadFiles : null };`,

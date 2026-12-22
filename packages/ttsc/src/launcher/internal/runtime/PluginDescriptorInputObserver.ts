@@ -6,29 +6,24 @@ import { E2ETrace } from "../../../internal/E2ETrace";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 
 /**
- * Observe candidate and selected filesystem paths during isolated plugin
- * descriptor evaluation, producing the NDJSON records reported to the parent
- * loader.
+ * Observe an input that an isolated plugin descriptor evaluation read outside a
+ * module resolution, such as an owning project config, as the NDJSON records
+ * its parent loader reads. The inputs of module resolutions belong to
+ * `PluginDescriptorInputRecorder`.
  *
- * Within one synchronous resolution window (`createWindow`), ancestor
- * `lstatSync` queries and symlink-ancestor observations are shared across
- * sibling candidates so missing candidates do not walk from the filesystem root
- * on every probe. Missing candidates also skip redundant `statSync`,
- * `realpathSync.native`, and post-read signature walks because their absent
- * `lstatSync` already proves `hash = null` and `realpath = null`. Nothing is
- * retained across resolution windows: a subsequent resolution observes every
- * candidate and symlink ancestor afresh so mid-evaluation changes remain
- * detectable.
+ * An existing path is hashed and resolved between two readings of its metadata.
+ * An absent one is proven by the metadata of its nearest existing ancestor and
+ * read no further. Nothing is kept between calls.
  *
- * @evidence contracts/common.md#principled-implementation Metadata signatures, content digests and physical targets are observed through native filesystem semantics; missing candidates carry their nearest existing ancestor's metadata, existing files bracket content and realpath reads with fresh before/after signatures, and symbolic-link ancestors are recorded separately so retargeting invalidates cache reuse.
- * @evidence contracts/common.md#clear-and-simple-design One internal namespace owns descriptor-input observation, window-local ancestor deduplication and injectable filesystem operations while installRuntimeHooks owns module resolution hooks and reporting channels.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Unstable or unreadable observations record unstable=true rather than fabricating stability; nothing is shared across separate resolution windows, requirePresent checks still run on selected files, and production uses node:fs directly without monkey-patching globals.
- * @evidence contracts/common.md#meaningful-documentation Native paragraphs state missing-path ancestor semantics, window-only sharing and absence of cross-resolution state; member comments describe each operation.
+ * @evidence contracts/common.md#principled-implementation Metadata signatures, content digests and physical targets are observed through native filesystem semantics; an absent path carries its nearest existing ancestor's metadata, and symbolic-link ancestors are recorded separately so retargeting invalidates cache reuse.
+ * @evidence contracts/common.md#clear-and-simple-design One internal namespace owns the observation of a named input while the recorder owns those of module resolutions.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Unstable or unreadable observations record unstable=true rather than fabricating stability, and production uses node:fs directly without monkey-patching globals.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs separate the two owners and state how present and absent paths are proven.
  * @evidence contracts/portability.md#os-neutral-implementation Native path resolution, bigint lstat/stat and native realpath preserve platform link and case behavior without POSIX-only assumptions.
  *
  * @evidenceExclude contracts/performance.md#efficient-algorithms Individual members state their traversal and syscall costs.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work Individual members state what is shared per resolution window and dropped on return.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Individual members state window-local retention and immediate release.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes the filesystem afresh; no answer is shared.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained between calls.
  */
 export namespace PluginDescriptorInputObserver {
   /**
@@ -97,63 +92,10 @@ export namespace PluginDescriptorInputObserver {
    */
   export interface InputRecord {
     hash?: string | null;
-    parent?: string;
     realpath?: string | null;
     resolved: string;
     signature?: string;
-    specifier?: string;
     unstable?: boolean;
-  }
-
-  /**
-   * Result of observing one path and any symbolic-link ancestors.
-   *
-   * @evidence contracts/common.md#principled-implementation Returns exact NDJSON report lines together with whether the requested path itself was absent on lstat.
-   * @evidence contracts/common.md#clear-and-simple-design Two fields avoid re-parsing emitted JSON when callers only need to know whether a manifest candidate was absent.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Preserves missing versus present distinction directly from native lstat without guessing.
-   * @evidence contracts/common.md#meaningful-documentation Field names state their observation meaning directly.
-   * @evidence contracts/portability.md#os-neutral-implementation Contains platform-agnostic NDJSON lines and boolean absence status.
-   *
-   * @evidenceExclude contracts/performance.md#efficient-algorithms A result record executes no algorithm.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A result record coordinates no caching.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Caller owns the returned array; no resources are retained.
-   */
-  export interface ObservationResult {
-    lines: string[];
-    missing: boolean;
-  }
-
-  /**
-   * One synchronous resolution-candidate observation window.
-   *
-   * @evidence contracts/common.md#principled-implementation Window-local ancestor observations serve one synchronous candidate expansion and are discarded on return.
-   * @evidence contracts/common.md#clear-and-simple-design Exposes only candidate observation within the active resolution window.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Window state never survives past the resolution that created it.
-   * @evidence contracts/common.md#meaningful-documentation States single-window scope.
-   * @evidence contracts/portability.md#os-neutral-implementation Uses native resolved paths.
-   *
-   * @evidenceExclude contracts/performance.md#efficient-algorithms Delegated to createWindow.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Delegated to createWindow.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Caller drops the window at resolution end.
-   */
-  export interface Window {
-    /**
-     * Observe one candidate path within this window.
-     *
-     * @evidence contracts/common.md#principled-implementation Takes a fresh lstatSync on the candidate itself, reuses window-local ancestor inspections for missing-ancestor and symlink-ancestor walks, and brackets existing-entry reads with fresh before/after metadata.
-     * @evidence contracts/common.md#clear-and-simple-design Matches unbatched observe's signature while threading window-local ancestor and symlink maps internally.
-     * @evidence contracts/common.md#prohibited-implementation-shortcuts Never skips the candidate's own lstatSync or requirePresent checks; broken or moving entries record unstable=true, and nothing persists past this window.
-     * @evidence contracts/common.md#meaningful-documentation States single-window candidate observation behavior.
-     * @evidence contracts/portability.md#os-neutral-implementation Uses native path resolution and ancestor splitting.
-     * @evidence contracts/performance.md#efficient-algorithms Avoids repeated ancestor lstatSync and repeated symlink-ancestor observations across sibling candidates within the same resolution window.
-     * @evidence contracts/performance.md#reuse-equivalent-work Shares ancestor lstatSync inspections and symlink-ancestor observations only across sibling calls on this Window instance and drops them when the caller drops the window.
-     * @evidence contracts/performance.md#bound-retention-and-release-resources Window maps hold only distinct lexical ancestors touched during this synchronous resolution and are released when the caller drops the window.
-     */
-    observe(
-      record: InputRecord,
-      requirePresent?: boolean,
-      onInvalid?: () => void,
-    ): ObservationResult;
   }
 
   const DEFAULT_FS: FilesystemOperations = {
@@ -169,242 +111,163 @@ export namespace PluginDescriptorInputObserver {
     .update("ttsc:host-input:directory\0")
     .digest("hex");
 
-  type PathInspection =
-    | {
-        readonly exists: true;
-        readonly broken: false;
-        readonly isDirectory: boolean;
-        readonly isFile: boolean;
-        readonly isSymlink: boolean;
-        readonly metaSuffix: string;
-      }
-    | { readonly exists: true; readonly broken: true; readonly isSymlink: true }
-    | { readonly exists: false; readonly error: boolean };
-
-  interface WindowState {
-    readonly ancestorInspections: Map<string, PathInspection>;
-    readonly observedSymlinks: Set<string>;
-  }
-
   /**
-   * Create a single-resolution observation window backed by `operations`.
-   *
-   * @evidence contracts/common.md#principled-implementation Observes each candidate's metadata signature, content hash and physical target, plus symlink ancestors, marking unstable on any contradiction or read-window movement.
-   * @evidence contracts/common.md#clear-and-simple-design Isolates window-local ancestor caches and injectable filesystem operations in one factory with no cross-resolution state.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unreadable or broken links fail closed as unstable rather than synthesizing valid signatures; existing entries always bracket reads with fresh before/after metadata, and nothing survives the window.
-   * @evidence contracts/common.md#meaningful-documentation States factory purpose, single-window scope and default node:fs operations.
-   * @evidence contracts/portability.md#os-neutral-implementation Native bigint lstat/stat and realpathSync.native preserve OS path and link identity.
-   * @evidence contracts/performance.md#efficient-algorithms Each missing candidate incurs one fresh lstatSync on itself and reuses window-cached ancestor lstatSync results for both upward missing-ancestor lookup and downward symlink-ancestor discovery, with zero statSync or realpathSync.native calls on missing paths. Existing files reuse their pre-read target kind without an extra statSync, bracket readFileSync and realpathSync.native with fresh metadata, and each symlink ancestor is observed once per window.
-   * @evidence contracts/performance.md#reuse-equivalent-work Window-local ancestor inspections and symlink-ancestor observations are shared only across sibling candidates of one synchronous resolution window and discarded when the window returns. Subsequent resolutions observe every candidate and symlink ancestor afresh.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Window maps are owned solely by the returned Window object, discarded when the resolution returns, and synchronous filesystem calls retain no handles.
+   * What a path names. `metadata` is absent where it cannot serve as proof: the
+   * path could not be inspected, or it is a broken link, whose own metadata does
+   * not move when its target appears.
    */
-  export function createWindow(
-    operations: Partial<FilesystemOperations> = {},
-  ): Window {
-    const ops = resolveOperations(operations);
-    const windowState: WindowState = {
-      ancestorInspections: new Map(),
-      observedSymlinks: new Set(),
-    };
-    return {
-      observe: (record, requirePresent = false, onInvalid) =>
-        observePath(ops, record, requirePresent, onInvalid, windowState),
-    };
-  }
+  type Inspection =
+    | { readonly kind: "missing" }
+    | {
+        readonly kind: "file" | "directory" | "other";
+        readonly link: boolean;
+        readonly metadata?: string;
+      };
 
   /**
-   * Observe one path and every symbolic link among its lexical ancestors
-   * outside a resolution-candidate batch, with no shared ancestor state.
+   * Observe one path and every symbolic link among its lexical ancestors.
    *
-   * @evidence contracts/common.md#principled-implementation Takes fresh metadata, content and realpath observations for the requested path and any symbolic-link ancestors, marking unstable on any contradiction or read-window movement.
-   * @evidence contracts/common.md#clear-and-simple-design Shares the same native observation core as createWindow without allocating a cross-candidate cache.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Performs no cross-call reuse and never skips requirePresent checks on selected files.
-   * @evidence contracts/common.md#meaningful-documentation States unbatched single-path observation semantics.
+   * @param record The path, with whatever the caller already observed of it. A
+   *   contradiction with that makes the record unstable.
+   * @param onInvalid Called when a path could not be observed at all.
+   * @param operations Filesystem operations that replace `node:fs`.
+   * @returns The NDJSON lines, the requested path's own first.
+   * @evidence contracts/common.md#principled-implementation Takes metadata, content and realpath observations for the requested path and any symbolic-link ancestors, marking unstable on any contradiction or read-window movement.
+   * @evidence contracts/common.md#clear-and-simple-design One operation inspects, brackets and serializes a path, and repeats that for each linked ancestor.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A path that moved between the two readings is reported without proof instead of being read again.
+   * @evidence contracts/common.md#meaningful-documentation States the contradiction rule, the failure callback and the order of the lines.
    * @evidence contracts/portability.md#os-neutral-implementation Uses native path resolution, bigint lstat/stat and native realpath.
-   * @evidence contracts/performance.md#efficient-algorithms Skips redundant statSync, realpathSync.native and second upward walk on missing paths and avoids redundant isDirectory statSync on existing paths; performs one linear walk over lexical ancestors.
+   * @evidence contracts/performance.md#efficient-algorithms An absent path is inspected once and not read; an existing one is inspected twice around one read and one realpath, and one linear walk covers the lexical ancestors.
    *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Single-path observation retains no cache and reuses no prior candidate observations.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns caller-owned arrays and retains no state or handles.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Single-path observation retains no cache and reuses no prior observations.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns a caller-owned array and retains no state or handles.
    */
   export function observe(
     record: InputRecord,
-    requirePresent: boolean = false,
     onInvalid?: () => void,
     operations: Partial<FilesystemOperations> = {},
-  ): ObservationResult {
-    return observePath(
-      resolveOperations(operations),
-      record,
-      requirePresent,
-      onInvalid,
-      undefined,
-    );
-  }
-
-  function resolveOperations(
-    operations: Partial<FilesystemOperations>,
-  ): FilesystemOperations {
-    if (
-      operations.lstatSync === undefined &&
-      operations.statSync === undefined &&
-      operations.realpathSyncNative === undefined &&
-      operations.readFileSync === undefined
-    ) {
-      return DEFAULT_FS;
-    }
-    return {
-      lstatSync: operations.lstatSync ?? DEFAULT_FS.lstatSync,
-      statSync: operations.statSync ?? DEFAULT_FS.statSync,
-      realpathSyncNative:
-        operations.realpathSyncNative ?? DEFAULT_FS.realpathSyncNative,
-      readFileSync: operations.readFileSync ?? DEFAULT_FS.readFileSync,
+  ): string[] {
+    const ops: FilesystemOperations = { ...DEFAULT_FS, ...operations };
+    const lines: string[] = [];
+    const push = (input: InputRecord, before?: Inspection): void => {
+      const line = observeOnce(ops, input, before);
+      if (line === undefined) onInvalid?.();
+      else lines.push(line);
     };
+    const resolved = path.resolve(record.resolved);
+    push(record);
+    let current = path.parse(resolved).root;
+    for (const segment of path
+      .relative(current, resolved)
+      .split(path.sep)
+      .slice(0, -1)) {
+      if (segment === "") continue;
+      current = path.join(current, segment);
+      const ancestor = inspect(ops, current);
+      if (ancestor.kind === "missing") break;
+      if (ancestor.link) push({ resolved: current }, ancestor);
+    }
+    return lines;
   }
 
-  function inspectPath(
-    ops: FilesystemOperations,
-    target: string,
-    cache: Map<string, PathInspection> | undefined,
-  ): PathInspection {
-    if (cache !== undefined) {
-      const cached = cache.get(target);
-      if (cached !== undefined) return cached;
-    }
-    let result: PathInspection;
+  function inspect(ops: FilesystemOperations, target: string): Inspection {
+    let link: fs.BigIntStats | undefined;
     try {
-      const link = ops.lstatSync(target, { bigint: true });
-      const isSymlink = link.isSymbolicLink();
-      if (isSymlink) {
-        let resolvedTarget: fs.BigIntStats;
-        try {
-          resolvedTarget = ops.statSync(target, { bigint: true });
-        } catch {
-          // A broken link's own metadata cannot expose its target appearing
-          // and disappearing during evaluation. Decline cache proof instead.
-          result = { exists: true, broken: true, isSymlink: true };
-          cache?.set(target, result);
-          return result;
-        }
-        result = {
-          exists: true,
-          broken: false,
-          isDirectory: resolvedTarget.isDirectory(),
-          isFile: resolvedTarget.isFile(),
-          isSymlink: true,
-          metaSuffix: formatMetadataSuffix(link, resolvedTarget),
-        };
-      } else {
-        result = {
-          exists: true,
-          broken: false,
-          isDirectory: link.isDirectory(),
-          isFile: link.isFile(),
-          isSymlink: false,
-          metaSuffix: formatMetadataSuffix(link, link),
-        };
-      }
+      link = ops.lstatSync(target, { bigint: true });
+      const reached = link.isSymbolicLink()
+        ? ops.statSync(target, { bigint: true })
+        : link;
+      return {
+        kind: reached.isFile()
+          ? "file"
+          : reached.isDirectory()
+            ? "directory"
+            : "other",
+        link: reached !== link,
+        metadata: metadataOf(link, reached),
+      };
     } catch (error) {
-      result = {
-        exists: false,
-        error: !RuntimeFilesystem.isMissingPathError(error),
-      };
-    }
-    cache?.set(target, result);
-    return result;
-  }
-
-  function observeMetadata(
-    ops: FilesystemOperations,
-    requested: string,
-    ancestorCache: Map<string, PathInspection> | undefined,
-    preObserved?: PathInspection,
-  ): {
-    exists: boolean;
-    isDirectory: boolean;
-    isFile?: boolean;
-    missing: boolean;
-    signature: string | undefined;
-  } {
-    // Always inspect the requested path itself fresh unless the caller just
-    // inspected it in this same step (e.g. a symlink ancestor check).
-    const own = preObserved ?? inspectPath(ops, requested, undefined);
-    if (own.exists) {
-      if (own.broken) {
-        return {
-          exists: true,
-          isDirectory: false,
-          missing: false,
-          signature: undefined,
-        };
-      }
-      return {
-        exists: true,
-        isDirectory: own.isDirectory,
-        isFile: own.isFile,
-        missing: false,
-        signature: `${path.relative(requested, requested)}:${own.metaSuffix}`,
-      };
-    }
-    if (own.error) {
-      return {
-        exists: false,
-        isDirectory: false,
-        missing: false,
-        signature: undefined,
-      };
-    }
-    let current = path.dirname(requested);
-    if (current === requested) {
-      return {
-        exists: false,
-        isDirectory: false,
-        missing: true,
-        signature: undefined,
-      };
-    }
-    for (;;) {
-      const ancestor = inspectPath(ops, current, ancestorCache);
-      if (ancestor.exists) {
-        if (ancestor.broken) {
-          return {
-            exists: false,
-            isDirectory: false,
-            missing: true,
-            signature: undefined,
-          };
-        }
-        return {
-          exists: false,
-          isDirectory: false,
-          missing: true,
-          signature: `${path.relative(current, requested)}:${ancestor.metaSuffix}`,
-        };
-      }
-      if (ancestor.error) {
-        return {
-          exists: false,
-          isDirectory: false,
-          missing: true,
-          signature: undefined,
-        };
-      }
-      const parent = path.dirname(current);
-      if (parent === current) {
-        return {
-          exists: false,
-          isDirectory: false,
-          missing: true,
-          signature: undefined,
-        };
-      }
-      current = parent;
+      return link === undefined && RuntimeFilesystem.isMissingPathError(error)
+        ? { kind: "missing" }
+        : { kind: "other", link: link !== undefined };
     }
   }
 
-  function readContentHash(
+  /** The metadata that proves a path is absent: its nearest existing ancestor's. */
+  function absenceSignature(
     ops: FilesystemOperations,
     file: string,
-  ): string | null {
+  ): string | undefined {
+    for (let directory = path.dirname(file); ; ) {
+      const seen = inspect(ops, directory);
+      if (seen.kind !== "missing")
+        return seen.metadata === undefined
+          ? undefined
+          : `${path.relative(directory, file)}:${seen.metadata}`;
+      const parent = path.dirname(directory);
+      if (parent === directory) return undefined;
+      directory = parent;
+    }
+  }
+
+  function observeOnce(
+    ops: FilesystemOperations,
+    record: InputRecord,
+    before?: Inspection,
+  ): string | undefined {
+    try {
+      const requested = path.resolve(record.resolved);
+      const seen = before ?? inspect(ops, requested);
+      let hash: string | null = null;
+      let realpath: string | null = null;
+      let signature: string | undefined;
+      if (seen.kind === "missing") signature = absenceSignature(ops, requested);
+      else {
+        if (seen.metadata !== undefined)
+          hash =
+            seen.kind === "directory"
+              ? DIRECTORY_HASH
+              : seen.kind === "file"
+                ? contentHash(ops, requested)
+                : null;
+        realpath = realpathOf(ops, requested);
+        if (seen.metadata !== undefined) {
+          const after = inspect(ops, requested);
+          if (after.kind !== "missing" && after.metadata === seen.metadata)
+            signature = `:${seen.metadata}`;
+        }
+      }
+      const unstable =
+        record.unstable === true ||
+        signature === undefined ||
+        (record.hash !== undefined && record.hash !== hash) ||
+        (record.realpath !== undefined && record.realpath !== realpath) ||
+        (record.signature !== undefined && record.signature !== signature);
+      // A missing path's signature is its nearest existing ancestor's metadata,
+      // so a write anywhere in that ancestor refuses the proof; the trace names
+      // which observation moved.
+      if (unstable)
+        E2ETrace.capabilityResolution("plugin-descriptor-input-unstable", {
+          resolved: record.resolved,
+          recordedSignature: record.signature,
+          observedSignature: signature,
+          hashChanged: record.hash !== undefined && record.hash !== hash,
+        });
+      return `${JSON.stringify({
+        ...record,
+        hash,
+        realpath,
+        signature: unstable ? undefined : signature,
+        unstable: unstable ? true : undefined,
+      })}\n`;
+    } catch {
+      // Dependency reporting is advisory to cache reuse; the selected entry is
+      // still retained by the parent if this side channel cannot observe it.
+      return undefined;
+    }
+  }
+
+  function contentHash(ops: FilesystemOperations, file: string): string | null {
     try {
       const content = ops.readFileSync(file);
       return content === undefined
@@ -423,143 +286,7 @@ export namespace PluginDescriptorInputObserver {
     }
   }
 
-  function observeOnce(
-    ops: FilesystemOperations,
-    record: InputRecord,
-    requirePresent: boolean,
-    ancestorCache: Map<string, PathInspection> | undefined,
-    preObserved?: PathInspection,
-  ): { line: string | undefined; missing: boolean } {
-    try {
-      const requested = path.resolve(record.resolved);
-      const before = observeMetadata(
-        ops,
-        requested,
-        ancestorCache,
-        preObserved,
-      );
-      const beforeSignature = before.signature;
-      let observedHash: string | null;
-      let observedRealpath: string | null;
-      let afterSignature: string | undefined;
-      if (before.missing) {
-        // lstatSync(requested) just reported ENOENT/ENOTDIR: neither content
-        // nor physical target exists, so there is no content read to bracket.
-        observedHash = null;
-        observedRealpath = null;
-        afterSignature = beforeSignature;
-      } else if (before.exists && beforeSignature !== undefined) {
-        observedHash = before.isDirectory
-          ? DIRECTORY_HASH
-          : before.isFile
-            ? readContentHash(ops, requested)
-            : null;
-        observedRealpath = realpathOf(ops, requested);
-        afterSignature = observeMetadata(ops, requested, undefined).signature;
-      } else {
-        // Broken symlink or non-missing stat error: already unstable.
-        observedHash = null;
-        observedRealpath = realpathOf(ops, requested);
-        afterSignature = undefined;
-      }
-      const unstable =
-        record.unstable === true ||
-        (requirePresent &&
-          (observedHash === null || observedRealpath === null)) ||
-        beforeSignature === undefined ||
-        afterSignature === undefined ||
-        beforeSignature !== afterSignature ||
-        (record.hash !== undefined && record.hash !== observedHash) ||
-        (record.realpath !== undefined &&
-          record.realpath !== observedRealpath) ||
-        (record.signature !== undefined && record.signature !== afterSignature);
-      // A missing path's signature is its nearest existing ancestor's metadata,
-      // so a write anywhere in that ancestor refuses the proof; the trace names
-      // which observation moved.
-      if (unstable)
-        E2ETrace.capabilityResolution("plugin-descriptor-input-unstable", {
-          resolved: record.resolved,
-          recordedSignature: record.signature,
-          beforeSignature,
-          afterSignature,
-          hashChanged:
-            record.hash !== undefined && record.hash !== observedHash,
-        });
-      return {
-        line: `${JSON.stringify({
-          ...record,
-          hash: observedHash,
-          realpath: observedRealpath,
-          ...(unstable ? { unstable: true } : { signature: afterSignature }),
-        })}\n`,
-        missing: before.missing,
-      };
-    } catch {
-      // Dependency reporting is advisory to cache reuse; the selected entry is
-      // still retained by the parent if this side channel cannot observe it.
-      return { line: undefined, missing: false };
-    }
-  }
-
-  function observePath(
-    ops: FilesystemOperations,
-    record: InputRecord,
-    requirePresent: boolean,
-    onInvalid: (() => void) | undefined,
-    windowState: WindowState | undefined,
-  ): ObservationResult {
-    const lines: string[] = [];
-    const push = (result: {
-      line: string | undefined;
-      missing: boolean;
-    }): boolean => {
-      if (result.line !== undefined) {
-        lines.push(result.line);
-      } else {
-        onInvalid?.();
-      }
-      return result.missing;
-    };
-    const resolved = path.resolve(record.resolved);
-    const missing = push(
-      observeOnce(
-        ops,
-        record,
-        requirePresent,
-        windowState?.ancestorInspections,
-      ),
-    );
-    const parsed = path.parse(resolved);
-    let current = parsed.root;
-    const relative = path.relative(parsed.root, resolved);
-    for (const segment of relative.split(path.sep).slice(0, -1)) {
-      if (segment === "") continue;
-      current = path.join(current, segment);
-      const info = inspectPath(ops, current, windowState?.ancestorInspections);
-      if (!info.exists) break;
-      if (info.isSymlink) {
-        if (windowState !== undefined) {
-          if (windowState.observedSymlinks.has(current)) continue;
-          windowState.observedSymlinks.add(current);
-        }
-        push(
-          observeOnce(
-            ops,
-            { resolved: current },
-            false,
-            windowState?.ancestorInspections,
-            info,
-          ),
-        );
-      }
-    }
-    return { lines, missing };
-  }
-
-  function formatMetadataSuffix(
-    link: fs.BigIntStats,
-    target: fs.BigIntStats,
-  ): string {
+  function metadataOf(link: fs.BigIntStats, target: fs.BigIntStats): string {
     return [
       link.dev,
       link.ino,

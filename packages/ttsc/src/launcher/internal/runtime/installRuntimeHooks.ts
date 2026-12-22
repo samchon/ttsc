@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import {
   createRequire,
-  isBuiltin,
   registerHooks,
   stripTypeScriptTypes,
 } from "node:module";
@@ -15,7 +14,6 @@ import type { readProjectConfig } from "../../../compiler/internal/project/readP
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
-import { moduleResolutionBaseSelects } from "../../../plugin/internal/load/moduleResolutionBaseSelects";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import { inlineServedSourceMap } from "../inlineServedSourceMap";
 import { parseCommonJsExports } from "../parseCommonJsExports";
@@ -25,6 +23,7 @@ import { MemoizedProjectBuild } from "./MemoizedProjectBuild";
 import type { OwningModuleOptions } from "./OwningModuleOptions";
 import { PluginDescriptorInputObservation } from "./PluginDescriptorInputObservation";
 import { PluginDescriptorInputObserver } from "./PluginDescriptorInputObserver";
+import { PluginDescriptorInputRecorder } from "./PluginDescriptorInputRecorder";
 import { PluginDescriptorInputReport } from "./PluginDescriptorInputReport";
 import type { ResolveResult } from "./ResolveResult";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
@@ -38,7 +37,6 @@ import { checkNodeRuntimeSupport } from "./checkNodeRuntimeSupport";
 import { commonJsExportNames } from "./commonJsExportNames";
 import { commonJsImportFacade } from "./commonJsImportFacade";
 import { modulePhysicalPath } from "./modulePhysicalPath";
-import { observeMappedDescriptorResolution } from "./observeMappedDescriptorResolution";
 import { realPath } from "./realPath";
 import { restoreStrippedNodeBuiltinScheme } from "./restoreStrippedNodeBuiltinScheme";
 
@@ -97,12 +95,15 @@ import { restoreStrippedNodeBuiltinScheme } from "./restoreStrippedNodeBuiltinSc
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe the three serving lanes, compile gates, source identity, capability-based local adaptation and extension-registry ownership; helper comments state ownership and failure effects with descriptive prose separated from tags.
  * @evidence contracts/portability.md#os-neutral-implementation Node URL conversion, native filesystem paths and physical resolution preserve OS spelling boundaries. Actual public-hook probes select runtime capabilities, native emit uses executable arguments without shell interpolation, and unresolved filesystem observation refuses reusable descriptor proof.
  * @evidence contracts/performance.md#efficient-algorithms Source ownership indexes replace repeated whole-emit scans with indexed source/native-identity queries. On runtimes whose require.resolve consults public hooks and whose loader keeps native require, CommonJS JavaScript loads pass through without reading, parsing or rewriting source, and CommonJS TypeScript loads omit CommonJsRuntimeSource.prepare. Export discovery processes source/emit bytes, reexport edges, native resolution and Set/name unions under traversal-local seen sets; separate roots can repeat traversal. Config-chain validation reads discovered inputs and shares ancestor metadata inspections within each before/after batch. Compiler identity brackets and streams executable bytes on valid lookups, refusing failed observations. Native build/name-scan/orphan paths add compilation, path/metadata/IO cost; recursive graphs remain subject to stack limits.
- * @evidence contracts/performance.md#reuse-equivalent-work Entry emits and dependency generations are shared within the current run; project/root keys include the same captured plugin policy compilation consumes, root keys also include source bytes, and orphan keys include source bytes, format, lowering policy and content-proven compiler identity. Nearest-config selection revalidates candidate existence. Descriptor candidate observation shares ancestor lstat queries and symlink-ancestor observations only within one synchronous resolution window and discards them on return; subsequent resolutions observe every candidate afresh. Project and failed-build memos still use a helper-instance module-evaluation snapshot and do not certify arbitrary mid-run config or dependency edits.
+ * @evidence contracts/performance.md#reuse-equivalent-work Entry emits and dependency generations are shared within the current run; project/root keys include the same captured plugin policy compilation consumes, root keys also include source bytes, and orphan keys include source bytes, format, lowering policy and content-proven compiler identity. Nearest-config selection revalidates candidate existence. Descriptor resolutions share one recorder (PluginDescriptorInputRecorder), which reads each input once and keeps that first reading authoritative. Project and failed-build memos still use a helper-instance module-evaluation snapshot and do not certify arbitrary mid-run config or dependency edits.
  * @evidence contracts/performance.md#bound-retention-and-release-resources This installed helper retains hooks, callback and memoized module roles/builds, growing with distinct projects, roots and export scans without an eviction cap. Synchronous isolated output/publication staging paths attempt cleanup; failed native removal can propagate or add a causal cleanup error rather than certify release. WeakMap indexes do not independently retain their build keys. Node module caches and cross-process generations have their separate retention owners.
  */
 export function installRuntimeHooks(options: RuntimeHookOptions = {}): void {
   if (options.prepareEntry !== undefined) {
     prepareRuntimeEntry = options.prepareEntry;
+  }
+  if (options.onDependencyCompile !== undefined) {
+    onDependencyCompile = options.onDependencyCompile;
   }
   if (installed) {
     return;
@@ -124,7 +125,7 @@ export function installRuntimeHooks(options: RuntimeHookOptions = {}): void {
   }
   registerHooks({ load, resolve });
   advertiseTypeScriptExtensions(require.extensions);
-  PluginDescriptorInputObservation.begin(true);
+  PluginDescriptorInputObservation.begin();
   installed = true;
 }
 
@@ -231,7 +232,7 @@ function resolveCommonJsRequest(
           )
         : [];
   const observations = parents.map((parent) =>
-    observePluginDescriptorResolutionCandidates(specifier, parent),
+    PluginDescriptorInputRecorder.begin(specifier, parent),
   );
   let selected: string | undefined;
   try {
@@ -249,21 +250,19 @@ function resolveCommonJsRequest(
           resolved = fileURLToPath(compiled);
         }
       }
-      if (selected !== undefined)
-        recordPluginDescriptorResolution(specifier, parents[0], selected);
       return resolved;
     } catch (error) {
       for (const parent of parents) {
         const rescued = probeRescuableSpecifier(specifier, parent);
         if (rescued === null) continue;
         selected = rescued;
-        recordPluginDescriptorResolution(specifier, parent, rescued);
         return fileURLToPath(rescued);
       }
       throw error;
     }
   } finally {
-    for (const observation of observations) observation.commit(selected);
+    for (const observation of observations)
+      PluginDescriptorInputRecorder.end(observation, selected);
   }
 }
 
@@ -276,13 +275,6 @@ const RESOLVABLE_EXTENSIONS = [
   ".js",
   ".mjs",
   ".cjs",
-] as const;
-
-/** Union of the ttsx rescue probes and Node's built-in CommonJS probes. */
-const DESCRIPTOR_PROBE_EXTENSIONS = [
-  ...RESOLVABLE_EXTENSIONS,
-  ".json",
-  ".node",
 ] as const;
 
 /** TypeScript source extensions these hooks compile. */
@@ -345,6 +337,9 @@ let installed = false;
 
 let prepareRuntimeEntry: ((filename: string) => RuntimeManifest) | undefined;
 
+/** Told by {@link reportDependencyCompile} in a host without a launcher. */
+let onDependencyCompile: ((tsconfig: string) => void) | undefined;
+
 /** TypeScript URLs resolved at a JavaScript-to-TypeScript entry boundary. */
 const runtimeEntryUrls = new Set<string>();
 
@@ -386,12 +381,11 @@ function resolve(
   // --import preloads, retain ordinary resolution and input observations.
   if (isDescriptorEvaluatorBootstrap(specifier))
     return nextResolve(specifier, context);
-  const candidates = observePluginDescriptorResolutionCandidates(
+  const observation = PluginDescriptorInputRecorder.begin(
     specifier,
     context.parentURL,
   );
-  // The URL the resolution settled on, or `undefined` while it has not: a
-  // resolution that throws probed every candidate, so all of them are kept.
+  // The URL the resolution settled on, or `undefined` while it has not.
   let selected: string | undefined;
   try {
     let result: ResolveResult;
@@ -421,7 +415,6 @@ function resolve(
       );
     }
     selected = result.url;
-    recordPluginDescriptorResolution(specifier, context.parentURL, result.url);
     const moduleApi = CommonJsRuntimeSource.moduleSource();
     if (
       !nativeRequireResolveHooks &&
@@ -433,292 +426,20 @@ function resolve(
     rememberCommonJsImportRole(result.url, context);
     return result;
   } finally {
-    candidates.commit(selected);
+    PluginDescriptorInputRecorder.end(observation, selected);
   }
 }
 
-/**
- * Fingerprint every path whose state can redirect one descriptor import, and
- * report the ones the resolution could have read once it settles.
- *
- * The fingerprints are taken before the real resolver runs. Reporting
- * candidates only after the descriptor finished would pair an earlier
- * descriptor result with later file state when a higher-priority candidate
- * appeared during evaluation. They are reported only when the resolution
- * settles, because a bare specifier's search stops at the first root whose
- * package it selects (`moduleResolutionBaseSelects`): the roots after it were
- * never read, and a missing candidate there, proven absent by the metadata of a
- * directory as busy as a home directory, would cost the descriptor its cache
- * proof for a path that cannot have steered it. A resolution that fails read
- * every root, so `commit(undefined)` reports them all.
- */
-function observePluginDescriptorResolutionCandidates(
-  specifier: string,
-  parentURL: string | undefined,
-): { commit(selectedURL: string | undefined): void } {
-  const inactive = { commit: () => undefined };
-  if (process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE !== "1") return inactive;
-  if (isBuiltin(specifier) || specifier.startsWith("node:")) return inactive;
-  const parent = runtimeFilePath(parentURL);
-  if (parent === undefined) return inactive;
-  // Mapped targets use the shared recorder's earlier witnesses. A later
-  // candidate read cannot replace a proof withdrawn during this window.
-  if (specifier.startsWith("#")) {
-    const observation = observeMappedDescriptorResolution(
-      specifier,
-      parent,
-      DESCRIPTOR_PROBE_EXTENSIONS,
-    );
-    return {
-      commit: (selectedURL) => {
-        PluginDescriptorInputReport.append(
-          observation
-            .commit(
-              selectedURL === undefined
-                ? undefined
-                : runtimeFilePath(selectedURL),
-            )
-            .map((record) => `${JSON.stringify({ parent, ...record })}\n`),
-        );
-      },
-    };
-  }
-  // Candidates of a relative or absolute specifier, and those of each search
-  // root of a bare one, in search order.
-  const window = PluginDescriptorInputObserver.createWindow();
-  const local: string[] = [];
-  const roots: { directory: string; lines: string[] }[] = [];
-  let lines = local;
-  const recorded = new Set<string>();
-  const record = (candidate: string): boolean | undefined => {
-    const resolved = path.resolve(candidate);
-    if (recorded.has(resolved)) return undefined;
-    recorded.add(resolved);
-    const observed = window.observe(
-      {
-        parent,
-        resolved,
-      },
-      false,
-      () => PluginDescriptorInputObservation.invalidate(),
-    );
-    lines.push(...observed.lines);
-    return observed.missing;
-  };
-  const commit = (selectedURL: string | undefined): void => {
-    const selected =
-      selectedURL === undefined ? undefined : runtimeFilePath(selectedURL);
-    const reached = roots.findIndex((root) =>
-      moduleResolutionBaseSelects(
-        root.directory,
-        selected,
-        DESCRIPTOR_PROBE_EXTENSIONS,
-      ),
-    );
-    PluginDescriptorInputReport.append([
-      ...local,
-      ...(reached === -1 ? roots : roots.slice(0, reached + 1)).flatMap(
-        (root) => root.lines,
-      ),
-    ]);
-  };
-  const recordManifestTargets = (
-    value: unknown,
-    directory: string,
-    allowBare: boolean = false,
-  ): void => {
-    if (typeof value === "string") {
-      if (
-        value !== "" &&
-        (allowBare || value.startsWith("./") || value.startsWith("../"))
-      ) {
-        recordBase(path.resolve(directory, value));
-      }
-      return;
-    }
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        recordManifestTargets(item, directory, allowBare);
-      }
-      return;
-    }
-    if (value !== null && typeof value === "object") {
-      for (const item of Object.values(value)) {
-        recordManifestTargets(item, directory, allowBare);
-      }
-    }
-  };
-  const recordPackageManifests = (file: string): void => {
-    for (
-      let directory = path.dirname(file);
-      ;
-      directory = path.dirname(directory)
-    ) {
-      const manifest = path.join(directory, "package.json");
-      const missing = record(manifest);
-      if (missing !== true && RuntimeFilesystem.isFile(manifest)) return;
-      const parentDirectory = path.dirname(directory);
-      if (parentDirectory === directory) return;
-    }
-  };
-  const localBases = (value: string): string[] => {
-    if (value.startsWith("file:")) return [fileURLToPath(value)];
-    const raw = path.resolve(path.dirname(parent), value);
-    const suffixStart = value.search(/[?#]/);
-    if (suffixStart === -1) return [raw];
-    const pathname = value.slice(0, suffixStart);
-    return pathname === ""
-      ? [raw]
-      : [...new Set([raw, path.resolve(path.dirname(parent), pathname)])];
-  };
-  const bases = new Set<string>();
-  const recordBase = (base: string): void => {
-    const resolvedBase = path.resolve(base);
-    if (bases.has(resolvedBase)) return;
-    bases.add(resolvedBase);
-    record(resolvedBase);
-    for (const candidate of typescriptSourcesForJavaScriptSpecifier(
-      resolvedBase,
-    )) {
-      record(candidate);
-    }
-    for (const extension of DESCRIPTOR_PROBE_EXTENSIONS) {
-      record(resolvedBase + extension);
-    }
-    const manifestFile = path.join(resolvedBase, "package.json");
-    const manifestMissing = record(manifestFile);
-    for (const extension of DESCRIPTOR_PROBE_EXTENSIONS) {
-      record(path.join(resolvedBase, `index${extension}`));
-    }
-    if (manifestMissing !== true) {
-      try {
-        const manifest = ConfigJsonText.parse(
-          fs.readFileSync(manifestFile, "utf8"),
-        ) as Record<string, unknown>;
-        recordManifestTargets(manifest.exports, resolvedBase);
-        recordManifestTargets(manifest.module, resolvedBase, true);
-        recordManifestTargets(manifest.main, resolvedBase, true);
-      } catch {
-        // The real resolver owns malformed package diagnostics.
-      }
-    }
-  };
-
-  if (
-    specifier.startsWith(".") ||
-    path.isAbsolute(specifier) ||
-    specifier.startsWith("file:")
-  ) {
-    try {
-      for (const base of localBases(specifier)) {
-        recordPackageManifests(base);
-        if (RuntimeFilesystem.isFile(base)) record(base);
-        else recordBase(base);
-      }
-    } catch {
-      // The real resolver owns invalid URL spellings.
-    }
-    return { commit };
-  }
-
-  const parts = specifier.split("/");
-  const packageParts = parts[0]?.startsWith("@")
-    ? parts.slice(0, 2)
-    : parts.slice(0, 1);
-  if (packageParts.some((part) => part === undefined || part === "")) {
-    return { commit };
-  }
-  const packageName = packageParts.join("/");
-  const subpath = parts.slice(packageParts.length);
-  for (const searchPath of createRequire(parent).resolve.paths(specifier) ??
-    []) {
-    const packageDirectory = path.join(searchPath, packageName);
-    const root = { directory: packageDirectory, lines: [] as string[] };
-    roots.push(root);
-    lines = root.lines;
-    recordBase(packageDirectory);
-    if (subpath.length !== 0) {
-      recordBase(path.join(packageDirectory, ...subpath));
-    }
-    // CommonJS resolution continues past an existing but unusable package
-    // directory. Fingerprint every search root before the resolver runs so a
-    // farther selected package retains evaluation-time hashes for its
-    // superseding candidates.
-  }
-  return { commit };
-}
-
-/**
- * Report one resolved descriptor edge to the parent loader. The channel is
- * active for direct-evaluator user preloads after hook installation. The exact
- * generated evaluator entry bypasses these hooks and suspends recording only
- * while its synchronous implementation imports load; descriptor imports then
- * resume it. A selected file needs positive content and physical proof even
- * when an earlier candidate enumeration did not name it.
- */
-function recordPluginDescriptorResolution(
-  specifier: string,
-  parentURL: string | undefined,
-  resolvedURL: string,
-): void {
-  if (process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE !== "1") return;
-  const resolved = runtimeFilePath(resolvedURL);
-  if (resolved === undefined) return;
-  const parent = runtimeFilePath(parentURL);
-  const window = PluginDescriptorInputObserver.createWindow();
-  const invalidate = () => PluginDescriptorInputObservation.invalidate();
-  const lines = [
-    ...window.observe(
-      {
-        ...(parent === undefined ? {} : { parent }),
-        resolved,
-        specifier,
-      },
-      true,
-      invalidate,
-    ).lines,
-  ];
-  for (
-    let directory = path.dirname(resolved);
-    ;
-    directory = path.dirname(directory)
-  ) {
-    const manifest = path.join(directory, "package.json");
-    const observed = window.observe(
-      {
-        ...(parent === undefined ? {} : { parent }),
-        resolved: manifest,
-      },
-      false,
-      invalidate,
-    );
-    lines.push(...observed.lines);
-    if (!observed.missing && RuntimeFilesystem.isFile(manifest)) break;
-    const parentDirectory = path.dirname(directory);
-    if (parentDirectory === directory) break;
-  }
-  PluginDescriptorInputReport.append(lines);
-}
-
+/** Report one input the evaluation read outside a module resolution. */
 function recordPluginDescriptorInput(
-  record: {
-    hash?: string | null;
-    parent?: string;
-    realpath?: string | null;
-    resolved: string;
-    signature?: string;
-    specifier?: string;
-    unstable?: boolean;
-  },
-  requirePresent: boolean = false,
+  record: PluginDescriptorInputObserver.InputRecord,
 ): void {
   if (process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE !== "1") return;
-  const observed = PluginDescriptorInputObserver.observe(
-    record,
-    requirePresent,
-    () => PluginDescriptorInputObservation.invalidate(),
+  PluginDescriptorInputReport.append(
+    PluginDescriptorInputObserver.observe(record, () =>
+      PluginDescriptorInputObservation.invalidate(),
+    ),
   );
-  PluginDescriptorInputReport.append(observed.lines);
 }
 
 function pluginDescriptorInputRealpath(file: string): string | null {
@@ -2326,38 +2047,50 @@ function ensureProjectBuilt(
     () => {
       const built = buildSelectedProject(tsconfig);
       // The launcher or in-process register host starts this project's build
-      // early next run. Only a project the program itself reached is noted,
-      // not one a prebuild worker built.
-      const runDir =
-        process.env.TTSX_RUNTIME_RUN_DIR ??
-        runtimeBuildPath()
-          .RuntimeManifestRegistry.runtimeManifests()
-          .find((entry) => entry.runDir !== undefined)?.runDir;
-      if (
-        !prebuilding &&
-        runDir !== undefined &&
-        path.isAbsolute(runDir) &&
-        process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD !== "1"
-      )
-        noteDependencyProject(runDir, tsconfig);
+      // early next run.
+      hintDependencyProject("note", tsconfig);
       return built;
     },
     (built) => canUseDependencyEmit(built, dependencyEmitGuards.get(built)),
   );
 }
 
-/** Record usage under the managed manifest's current run boundary. */
-function noteDependencyProject(runDir: string, tsconfig: string): void {
+/**
+ * Report that this process compiles a dependency's project, which no stored
+ * build answers, so the run's owner starts the workers for the other projects
+ * its entry is known to reach (`RuntimeDependencyPrebuild.defer`).
+ */
+function reportDependencyCompile(tsconfig: string): void {
+  onDependencyCompile?.(tsconfig);
+  if (process.env.TTSX_RUNTIME_RUN_DIR !== undefined)
+    hintDependencyProject("request", tsconfig);
+}
+
+/**
+ * Leave one hint about a dependency project in the run directory, under the
+ * managed manifest's current run boundary. Only a project the program itself
+ * reached is one, not a project a prebuild worker or a plugin descriptor did.
+ */
+function hintDependencyProject(
+  kind: "note" | "request",
+  tsconfig: string,
+): void {
+  if (prebuilding || process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1") return;
   const {
     RuntimeDependencyPrebuild,
     RuntimeManifestRegistry,
     systemRuntimeRunCanChange,
   } = runtimeBuildPath();
-  const managed = RuntimeManifestRegistry.runtimeManifests().find(
+  const manifests = RuntimeManifestRegistry.runtimeManifests();
+  const runDir =
+    process.env.TTSX_RUNTIME_RUN_DIR ??
+    manifests.find((entry) => entry.runDir !== undefined)?.runDir;
+  if (runDir === undefined || !path.isAbsolute(runDir)) return;
+  const managed = manifests.find(
     (entry) => entry.systemProjectRoots !== undefined,
   );
   if (managed === undefined) {
-    RuntimeDependencyPrebuild.note(runDir, tsconfig);
+    RuntimeDependencyPrebuild[kind](runDir, tsconfig);
     return;
   }
   if (managed.depCacheDir !== path.join(runDir, "deps")) return;
@@ -2369,7 +2102,7 @@ function noteDependencyProject(runDir: string, tsconfig: string): void {
       process.cwd(),
     ),
   ];
-  RuntimeDependencyPrebuild.note(runDir, tsconfig, (directory) =>
+  RuntimeDependencyPrebuild[kind](runDir, tsconfig, (directory) =>
     systemRuntimeRunCanChange(directory, root, projects),
   );
 }
@@ -2754,6 +2487,7 @@ function buildDependency(
           : undefined,
       runtimeBuildRunDir: system?.run ?? publicationRun,
       canChangeRuntimeBuild,
+      onRuntimeCompile: () => reportDependencyCompile(tsconfig),
     });
     // A project check failure applies to every reached source. Retrying
     // individual roots would hide the diagnostic and repeat the failed check.

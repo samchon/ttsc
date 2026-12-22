@@ -4,45 +4,39 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { pathToFileURL } from "node:url";
 
-interface Observation {
-  complete: boolean;
-  hashes: Record<string, string | null>;
-  inputs: string[];
-  realpaths: Record<string, string | null>;
-}
-interface Recorder {
-  beginResolution(specifier: string, parent: string): unknown;
-  endResolution(token: unknown, selected: string | undefined): void;
-  finish(): Observation;
-}
+import { createResolutionInputRecorder as openRecorder } from "../../../../../packages/ttsc/src/plugin/internal/load/createResolutionInputRecorder";
+import { RESOLUTION_INPUT_RECORDER_PATH } from "../../../../../packages/ttsc/src/plugin/internal/load/RESOLUTION_INPUT_RECORDER_PATH";
+
+type Recorder = openRecorder.Recorder;
+type Observation = ReturnType<Recorder["finish"]>;
+
 const { createResolutionInputRecorder } = createRequire(import.meta.url)(
-  fileURLToPath(
-    new URL(
-      "../../../../../packages/ttsc/driver/resolutioninputs/recorder.cjs",
-      import.meta.url,
-    ),
-  ),
+  RESOLUTION_INPUT_RECORDER_PATH,
 ) as {
   createResolutionInputRecorder(options: { extensions: string[] }): Recorder;
 };
 
 /**
- * Verifies mapped resolutions cannot replace an earlier witness with later
- * state.
+ * Verifies a resolution records what the resolver read, as it was before the
+ * resolver ran, and nothing the resolver could not read.
  *
  * Node selects actual owned modules between recorder begin/end calls. Changes
  * in that window must withdraw proof while stable selected-and-nearer inputs
- * retain their independently computed content and absence observations.
+ * retain their independently computed content and absence observations. A search
+ * that went on past the resolver's own end made one descriptor thousands of
+ * inputs that every later load proved again.
  *
  * 1. Resolve scoped, unscoped, conditional and subpath mappings through Node.
  * 2. Create nearer packages or mutate local/linked inputs in the phase window.
  * 3. Contrast stable reusable proof with changed and failed-resolution inputs.
+ * 4. Compare the whole input set of a package with 200 exports, of a package that
+ *    names itself and of an absolute path without an importer.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the shared production recorder around actual createRequire.resolve, then checks its final input/proof envelope. The nearer scoped creation is inside an existing scope directory, the missing witness that post-resolution root metadata cannot recover.
- * @evidence contracts/testing.md#independent-expectations Node supplies selected paths; SHA-256 over literal authored bytes and native realpath supply stable proof expectations. Changed inputs must remain listed without either reusable proof, never acquire the later bytes as an earlier observation.
- * @evidence contracts/testing.md#distinguishing-cases Covers stable/moved scoped and unscoped mappings, direct scoped resolution, subpaths, conditional unrelated targets, local byte mutation, linked target replacement, caught missing resolution and repeated first-witness authority. Stable selected-root cutoff excludes farther packages.
+ * @evidence contracts/testing.md#behavioral-verification Calls the shared production recorder around actual createRequire.resolve, then checks its final input/proof envelope and the records it hands to a caller. The nearer scoped creation is inside an existing scope directory, the missing witness that post-resolution root metadata cannot recover.
+ * @evidence contracts/testing.md#independent-expectations Node supplies selected paths; SHA-256 over literal authored bytes and native realpath supply stable proof expectations, and the literal input sets follow Node's documented resolution order over the authored layout. Changed inputs must remain listed without either reusable proof, never acquire the later bytes as an earlier observation.
+ * @evidence contracts/testing.md#distinguishing-cases Covers stable/moved scoped and unscoped mappings, direct scoped resolution, subpaths, conditional unrelated targets, file-URL importers, a TypeScript source appearing beside a JavaScript target, local byte mutation, equal-byte replacement, linked target replacement, caught missing resolution, a declared export target that appears, and repeated first-witness authority. Exact input sets show that unused exports, farther roots and an importer manifest that does not name the package are no inputs.
  * @evidence contracts/testing.md#execution-ownership One discoverable source unit exercises recorder and Node resolution over owned files in process. It installs no consumer or hook, builds no native artifact, and does not claim descriptor or embedded-host acceptance. Cases aggregate failures and cleanup owns only the fresh root.
  */
 export function test_resolution_input_recorder_preserves_mapped_resolution_witnesses(): void {
@@ -75,22 +69,42 @@ export function test_resolution_input_recorder_preserves_mapped_resolution_witne
       failures.push(new Error(name, { cause }));
     }
   };
+  /** Resolve `#dep` of an importer whose manifest maps it to `target`. */
+  const mapped = (
+    parent: string,
+    target: unknown,
+    extensions: string[] = [".cjs"],
+    importer: string = parent,
+  ) => {
+    write(parent, "// importer");
+    write(
+      path.join(path.dirname(parent), "package.json"),
+      JSON.stringify({ imports: { "#dep": target } }),
+    );
+    const recorder = createResolutionInputRecorder({ extensions });
+    return {
+      recorder,
+      begin: () => recorder.beginResolution("#dep", importer),
+      resolve: () => createRequire(parent).resolve("#dep"),
+    };
+  };
   try {
-    for (const [name, target, mapped, mutate] of [
-      ["mapped-scoped-stable", "@scope/pkg", true, false],
-      ["mapped-scoped-created", "@scope/pkg", true, true],
-      ["direct-scoped-created", "@scope/pkg", false, true],
-      ["mapped-unscoped-created", "pkg", true, true],
-      ["mapped-subpath-created", "@scope/pkg/sub.cjs", true, true],
+    for (const [name, target, direct, mutate] of [
+      ["mapped-scoped-stable", "@scope/pkg", false, false],
+      ["mapped-scoped-created", "@scope/pkg", false, true],
+      ["direct-scoped-created", "@scope/pkg", true, true],
+      ["mapped-unscoped-created", "pkg", false, true],
+      ["mapped-subpath-created", "@scope/pkg/sub.cjs", false, true],
     ] as const)
       check(name, (directory) => {
         const app = path.join(directory, "app");
         const parent = path.join(app, "entry.cjs");
-        write(parent, "// importer");
-        write(
-          path.join(app, "package.json"),
-          JSON.stringify({ imports: { "#dep": target } }),
-        );
+        const { recorder } = mapped(parent, target, [
+          ".cjs",
+          ".js",
+          ".json",
+          ".node",
+        ]);
         const packageName = target.startsWith("@") ? "@scope/pkg" : "pkg";
         const near = path.join(app, "node_modules", packageName);
         fs.mkdirSync(path.dirname(near), { recursive: true });
@@ -98,147 +112,189 @@ export function test_resolution_input_recorder_preserves_mapped_resolution_witne
         const farEntry = packageAt(far, "module.exports='FAR';");
         if (target.endsWith("/sub.cjs"))
           write(path.join(far, "sub.cjs"), "module.exports='SUB';");
-        const recorder = createResolutionInputRecorder({
-          extensions: [".cjs", ".js", ".json", ".node"],
-        });
-        const specifier = mapped ? "#dep" : target;
+        const specifier = direct ? target : "#dep";
         const token = recorder.beginResolution(specifier, parent);
         const selected = createRequire(parent).resolve(specifier);
         assert.equal(
           selected,
           target.endsWith("/sub.cjs") ? path.join(far, "sub.cjs") : farEntry,
         );
-        if (mutate) {
-          packageAt(near, "module.exports='NEAR';");
-          if (target.endsWith("/sub.cjs"))
-            write(path.join(near, "sub.cjs"), "module.exports='NEAR-SUB';");
-        }
+        if (mutate) packageAt(near, "module.exports='NEAR';");
         recorder.endResolution(token, selected);
+        const taken = recorder.takeInputs();
         const result = recorder.finish();
-        for (const file of [
-          path.join(near, "package.json"),
-          path.join(near, "index.cjs"),
-        ]) {
-          if (mutate) refused(result, file);
-          else {
+        const withdrawn = recorder.takeInputs();
+        assert.deepEqual(recorder.takeInputs(), []);
+        for (const file of [near, path.join(near, "package.json")]) {
+          const first = taken.find((input) => input.resolved === file);
+          assert.ok(first !== undefined && first.unstable === undefined, file);
+          assert.equal(typeof first.signature, "string");
+          assert.equal(first.hash, null);
+          assert.equal(first.realpath, null);
+          if (mutate) {
+            refused(result, file);
+            assert.deepEqual(
+              withdrawn.find((input) => input.resolved === file),
+              { resolved: file, unstable: true },
+            );
+          } else {
             assert.equal(result.hashes[file], null);
             assert.equal(result.realpaths[file], null);
           }
         }
-        if (mutate && target.endsWith("/sub.cjs"))
-          refused(result, path.join(near, "sub.cjs"));
         if (!mutate) {
-          assert.equal(
-            result.hashes[farEntry],
-            digest("module.exports='FAR';"),
+          assert.deepEqual(withdrawn, []);
+          assert.deepEqual(
+            taken.map((input) => input.resolved).sort(),
+            result.inputs,
           );
-          assert.equal(
-            result.realpaths[farEntry],
-            fs.realpathSync.native(farEntry),
-          );
+          const entry = taken.find((input) => input.resolved === farEntry);
+          assert.ok(entry !== undefined && entry.unstable === undefined);
+          assert.equal(entry.hash, digest("module.exports='FAR';"));
+          assert.equal(entry.realpath, fs.realpathSync.native(farEntry));
+          assert.equal(result.hashes[farEntry], entry.hash);
+          assert.equal(result.realpaths[farEntry], entry.realpath);
           assert.equal(result.complete, true);
-          assert.ok(
-            !result.inputs.includes(
-              path.join(root, "node_modules", packageName, "package.json"),
-            ),
-          );
         }
       });
     check("conditional-cutoff", (directory) => {
       const parent = path.join(directory, "app", "entry.cjs");
-      write(parent, "// importer");
-      write(
-        path.join(directory, "app", "package.json"),
-        JSON.stringify({
-          imports: { "#dep": { require: "@scope/pkg", default: "unused" } },
-        }),
+      const { recorder, begin, resolve } = mapped(
+        parent,
+        { require: "@scope/pkg", default: "unused" },
+        [".cjs", ".js"],
+        pathToFileURL(parent).href,
       );
       const selected = packageAt(
         path.join(directory, "node_modules", "@scope/pkg"),
         "module.exports=1;",
       );
-      const recorder = createResolutionInputRecorder({
-        extensions: [".cjs", ".js"],
-      });
-      const token = recorder.beginResolution("#dep", parent);
-      assert.equal(createRequire(parent).resolve("#dep"), selected);
+      const token = begin();
+      assert.equal(resolve(), selected);
       recorder.endResolution(token, selected);
       const result = recorder.finish();
       assert.equal(result.hashes[selected], digest("module.exports=1;"));
       assert.ok(
         !result.inputs.some((file) => file.includes(`${path.sep}unused`)),
       );
-    });
-    check("local-changed", (directory) => {
-      const parent = path.join(directory, "entry.cjs");
-      const selected = path.join(directory, "local.cjs");
-      write(parent, "// importer");
-      write(
-        path.join(directory, "package.json"),
-        '{"imports":{"#dep":"./local.cjs"}}',
+      assert.ok(
+        !result.inputs.includes(
+          path.join(root, "node_modules", "@scope/pkg", "package.json"),
+        ),
       );
+    });
+    check("javascript-source-candidate", (directory) => {
+      const { recorder, begin, resolve } = mapped(
+        path.join(directory, "app", "entry.cjs"),
+        "@scope/pkg/implementation.js",
+        [".js"],
+      );
+      const pkg = path.join(directory, "node_modules", "@scope/pkg");
+      packageAt(pkg, "module.exports=0;");
+      const selected = path.join(pkg, "implementation.js");
+      const source = path.join(pkg, "implementation.ts");
       write(selected, "module.exports=1;");
-      const recorder = createResolutionInputRecorder({ extensions: [".cjs"] });
-      const token = recorder.beginResolution("#dep", parent);
-      assert.equal(createRequire(parent).resolve("#dep"), selected);
-      write(selected, "module.exports=2;");
+      const token = begin();
+      assert.equal(resolve(), selected);
+      write(source, "export default 2;");
       recorder.endResolution(token, selected);
-      refused(recorder.finish(), selected);
+      refused(recorder.finish(), source);
     });
+    for (const [name, replaces, settles] of [
+      ["local-changed", false, false],
+      ["local-equal-byte-replacement", true, false],
+      ["repeated-first-witness", false, true],
+    ] as const)
+      check(name, (directory) => {
+        const selected = path.join(directory, "local.cjs");
+        const { recorder, begin, resolve } = mapped(
+          path.join(directory, "entry.cjs"),
+          "./local.cjs",
+        );
+        write(selected, "module.exports=1;");
+        const change = (): void => {
+          if (!replaces) return write(selected, "module.exports=2;");
+          const before = fs.statSync(selected, { bigint: true });
+          fs.renameSync(selected, selected + ".original");
+          write(selected, "module.exports=1;");
+          const after = fs.statSync(selected, { bigint: true });
+          assert.ok(before.dev !== after.dev || before.ino !== after.ino);
+        };
+        const token = begin();
+        assert.equal(resolve(), selected);
+        if (!settles) change();
+        recorder.endResolution(token, selected);
+        if (settles) change();
+        else refused(recorder.finish(), selected);
+        // Settling the same selection again cannot restore the proof.
+        recorder.endResolution(begin(), resolve());
+        refused(recorder.finish(), selected);
+      });
     check("failed-created", (directory) => {
+      const { recorder, begin, resolve } = mapped(
+        path.join(directory, "entry.cjs"),
+        "@scope/pkg",
+      );
+      const token = begin();
+      assert.throws(resolve);
+      const created = path.join(directory, "node_modules", "@scope/pkg");
+      packageAt(created, "module.exports=1;");
+      recorder.endResolution(token, undefined);
+      const result = recorder.finish();
+      for (const file of [created, path.join(created, "package.json")])
+        refused(result, file);
+    });
+    check("export-target-created", (directory) => {
       const parent = path.join(directory, "entry.cjs");
+      const pkg = path.join(directory, "node_modules", "pkg");
+      const target = path.join(pkg, "lib", "sub.cjs");
       write(parent, "// importer");
       write(
-        path.join(directory, "package.json"),
-        '{"imports":{"#dep":"@scope/pkg"}}',
+        path.join(pkg, "package.json"),
+        '{"exports":{"./sub":"./lib/sub.cjs","./other":"./other.cjs"}}',
       );
       const recorder = createResolutionInputRecorder({ extensions: [".cjs"] });
-      const token = recorder.beginResolution("#dep", parent);
-      assert.throws(() => createRequire(parent).resolve("#dep"));
-      const selected = packageAt(
-        path.join(directory, "node_modules", "@scope/pkg"),
-        "module.exports=1;",
-      );
+      const resolve = () => createRequire(parent).resolve("pkg/sub");
+      const token = recorder.beginResolution("pkg/sub", parent);
+      assert.throws(resolve);
       recorder.endResolution(token, undefined);
-      refused(recorder.finish(), selected);
+      const result = recorder.finish();
+      assert.equal(result.hashes[target], null);
+      assert.ok(!result.inputs.includes(path.join(pkg, "other.cjs")));
+      write(target, "module.exports=1;");
+      assert.equal(resolve(), target);
+      refused(recorder.finish(), target);
     });
     for (const changed of [false, true])
       check(changed ? "linked-retarget" : "linked-stable", (directory) => {
-        const parent = path.join(directory, "app", "entry.cjs");
-        write(parent, "// importer");
-        write(
-          path.join(directory, "app", "package.json"),
-          '{"imports":{"#dep":"@scope/pkg"}}',
+        const { recorder, begin, resolve } = mapped(
+          path.join(directory, "app", "entry.cjs"),
+          "@scope/pkg",
         );
         const first = path.join(directory, "first");
         const second = path.join(directory, "second");
         const selected = packageAt(first, "module.exports=1;");
         packageAt(second, "module.exports=1;");
         const link = path.join(directory, "app", "node_modules", "@scope/pkg");
-        fs.mkdirSync(path.dirname(link), { recursive: true });
-        fs.symlinkSync(
-          first,
-          link,
-          process.platform === "win32" ? "junction" : "dir",
-        );
-        const recorder = createResolutionInputRecorder({
-          extensions: [".cjs"],
-        });
-        const token = recorder.beginResolution("#dep", parent);
-        assert.equal(createRequire(parent).resolve("#dep"), selected);
-        if (changed) {
-          fs.unlinkSync(link);
+        const linkTo = (target: string): void =>
           fs.symlinkSync(
-            second,
+            target,
             link,
             process.platform === "win32" ? "junction" : "dir",
           );
+        fs.mkdirSync(path.dirname(link), { recursive: true });
+        linkTo(first);
+        const token = begin();
+        assert.equal(resolve(), selected);
+        if (changed) {
+          fs.unlinkSync(link);
+          linkTo(second);
         }
         recorder.endResolution(token, selected);
         const result = recorder.finish();
-        if (changed) refused(result, path.join(link, "index.cjs"));
+        const file = path.join(link, "index.cjs");
+        if (changed) refused(result, file);
         else {
-          const file = path.join(link, "index.cjs");
           assert.equal(result.hashes[file], digest("module.exports=1;"));
           assert.equal(
             result.realpaths[file],
@@ -247,22 +303,62 @@ export function test_resolution_input_recorder_preserves_mapped_resolution_witne
           assert.equal(result.complete, true);
         }
       });
-    check("repeated-first-witness", (directory) => {
-      const parent = path.join(directory, "entry.cjs");
-      write(parent, "// importer");
-      write(
-        path.join(directory, "package.json"),
-        '{"imports":{"#dep":"./local.cjs"}}',
+    check("only what the resolver reads is an input", (directory) => {
+      const exported = Object.fromEntries(
+        Array.from({ length: 200 }, (_, index) => [
+          `./feature-${index}`,
+          { types: `./lib/${index}.d.ts`, default: `./lib/${index}.js` },
+        ]),
       );
-      const selected = path.join(directory, "local.cjs");
-      write(selected, "module.exports=1;");
-      const recorder = createResolutionInputRecorder({ extensions: [".cjs"] });
-      const first = recorder.beginResolution("#dep", parent);
-      recorder.endResolution(first, createRequire(parent).resolve("#dep"));
-      write(selected, "module.exports=2;");
-      const second = recorder.beginResolution("#dep", parent);
-      recorder.endResolution(second, createRequire(parent).resolve("#dep"));
-      refused(recorder.finish(), selected);
+      const app = path.join(directory, "app");
+      const pkg = path.join(directory, "node_modules", "pkg");
+      write(
+        path.join(app, "package.json"),
+        JSON.stringify({ name: "app", exports: "./index.cjs" }),
+      );
+      write(path.join(app, "index.cjs"), "module.exports='SELF';");
+      write(path.join(app, "plugin.js"), "module.exports='PLUGIN';");
+      write(
+        path.join(pkg, "package.json"),
+        JSON.stringify({ exports: { ".": "./index.cjs", ...exported } }),
+      );
+      write(path.join(pkg, "index.cjs"), "module.exports='PKG';");
+      const importer = path.join(app, "index.cjs");
+      const plugin = path.join(app, "plugin");
+      const near = path.join(app, "node_modules", "pkg");
+      for (const [specifier, parent, selected, inputs] of [
+        [
+          "pkg",
+          importer,
+          path.join(pkg, "index.cjs"),
+          [
+            near,
+            `${near}.js`,
+            path.join(near, "package.json"),
+            pkg,
+            path.join(pkg, "index.cjs"),
+            path.join(pkg, "package.json"),
+          ],
+        ],
+        ["app", importer, importer, [importer, path.join(app, "package.json")]],
+        [
+          plugin,
+          undefined,
+          `${plugin}.js`,
+          [path.join(app, "package.json"), plugin, `${plugin}.js`],
+        ],
+      ] as const) {
+        const recorder =
+          parent === undefined
+            ? openRecorder()
+            : createResolutionInputRecorder({ extensions: [".js"] });
+        const token = recorder.beginResolution(specifier, parent);
+        assert.equal(createRequire(importer).resolve(specifier), selected);
+        recorder.endResolution(token, selected);
+        const result = recorder.finish();
+        assert.deepEqual(result.inputs, [...inputs].sort(), specifier);
+        assert.deepEqual(Object.keys(result.hashes).sort(), result.inputs);
+      }
     });
   } finally {
     try {

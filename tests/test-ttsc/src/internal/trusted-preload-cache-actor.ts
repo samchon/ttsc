@@ -144,28 +144,40 @@ const cachedDescriptor =
       );
 if (cachedDescriptor === null && descriptorLocation !== null) {
   try {
+    // A row is `[file]`, `[file, hash]` or `[file, hash, realpath]`.
     const saved = JSON.parse(fs.readFileSync(descriptorLocation, "utf8")) as {
-      proof?: {
-        hashes?: Record<string, string | null>;
-        realpaths?: Record<string, string | null>;
-      };
+      inputs?: [string, (string | null)?, (string | null)?][];
     };
     const difference = (
-      expected: Record<string, string | null> | undefined,
+      recorded: readonly (readonly [string, string | null])[],
       observed: ReadonlyMap<string, string | null>,
     ) => {
       const changed: string[] = [];
       const unobserved: string[] = [];
-      for (const [file, value] of Object.entries(expected ?? {})) {
+      for (const [file, value] of recorded) {
         if (!observed.has(file)) unobserved.push(file);
         else if (observed.get(file) !== value) changed.push(file);
       }
       return { changed, unobserved };
     };
+    const rows = saved.inputs ?? [];
     descriptorReadFailure = JSON.stringify({
-      hashes: difference(saved.proof?.hashes, observedDescriptor.hashes),
+      hashes: difference(
+        rows.map(([file, hash = null]) => [file, hash] as const),
+        observedDescriptor.hashes,
+      ),
       realpaths: difference(
-        saved.proof?.realpaths,
+        rows.map(
+          (row) =>
+            [
+              row[0],
+              row.length === 1
+                ? null
+                : row.length === 2
+                  ? row[0]
+                  : (row[2] ?? null),
+            ] as const,
+        ),
         observedDescriptor.realpaths,
       ),
     });

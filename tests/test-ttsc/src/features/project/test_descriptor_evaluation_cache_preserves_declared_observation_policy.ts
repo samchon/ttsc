@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { HostInputObservationPhase } from "../../../../../packages/ttsc/src/plugin/internal/load/HostInputObservationPhase";
 import { PluginDescriptorEvaluationCache } from "../../../../../packages/ttsc/src/plugin/internal/load/PluginDescriptorEvaluationCache";
 import { declaresHostInputReads } from "../../../../../packages/ttsc/src/plugin/internal/load/declaresHostInputReads";
 
@@ -17,10 +18,11 @@ import { declaresHostInputReads } from "../../../../../packages/ttsc/src/plugin/
  * 1. Contrast declaration presence and key coverage with value validation.
  * 2. Publish authored observations and change content, candidates and targets.
  * 3. Refuse incomplete/conflicting proofs and malformed or unreadable entries.
+ * 4. Require a stored entry to name each ordinary input once.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual declaresHostInputReads and PluginDescriptorEvaluationCache.write/read on private files. Literal declaration booleans, exact returned evaluations, absent publication and null misses distinguish declaration, persistence and currentness.
  * @evidence contracts/testing.md#independent-expectations Independent SHA-256 over authored bytes and native realpath over owned inputs supply observations; unchanged inputs permit the exact authored answer, changed bytes/candidate existence/physical target require null. Explicit declaration tables and writer refusals are contract expectations, not outputs copied from cache helpers.
- * @evidence contracts/testing.md#distinguishing-cases Includes empty/absent/malformed declarations, missing input keys, invalid declared values, incomplete observations, conflicting declared content, empty proof, extra external content without invented realpath, unchanged hits, content movement/restoration, missing candidate appearance, identical-content directory-link retargeting, prior proof-generation and foreign-format refusal, corrupt entries and a directory at the entry path. Directory read refusal is not certification of permission-denied input behavior.
+ * @evidence contracts/testing.md#distinguishing-cases Includes empty/absent/malformed declarations, missing input keys, invalid declared values, incomplete observations, conflicting declared content, empty proof, extra external content without invented realpath, unchanged hits, content movement/restoration, missing candidate appearance, identical-content directory-link retargeting, prior proof-generation and foreign-format refusal, each malformed input row, a missing descriptor, corrupt entries and a directory at the entry path. Directory read refusal is not certification of permission-denied input behavior.
  * @evidence contracts/testing.md#execution-ownership One matching source unit directly invokes production-used policies without locate, evaluator, Go, compiler, installation or product host. Native files and a Windows junction/POSIX directory link are owned inputs; failures are aggregated and final root cleanup errors retained. Authored observation completeness is a premise, not producer or atomic-snapshot certification; selection/runtime remain unexecuted.
  */
 export function test_descriptor_evaluation_cache_preserves_declared_observation_policy(): void {
@@ -144,6 +146,12 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
           value.hostInputRealpaths = {};
         },
       ],
+      [
+        "observation of a path that is no input",
+        (value) => {
+          value.hostInputHashes[external] = digest(settings);
+        },
+      ],
     ];
     for (const [name, mutate] of refusals)
       check(`write/${name}`, () => {
@@ -183,7 +191,7 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
       const stored = JSON.parse(fs.readFileSync(entry, "utf8")) as {
         format: string;
       };
-      stored.format = "ttsc-descriptor-evaluation-v7";
+      stored.format = "ttsc-descriptor-evaluation-v8";
       fs.writeFileSync(entry, JSON.stringify(stored));
       assert.equal(PluginDescriptorEvaluationCache.read(entry), null);
       PluginDescriptorEvaluationCache.write(entry, value);
@@ -197,6 +205,13 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
       value.hostInputRealpaths[missing] = null;
       PluginDescriptorEvaluationCache.write(entry, value);
       assert.deepEqual(PluginDescriptorEvaluationCache.read(entry), value);
+      const text = fs.readFileSync(entry, "utf8");
+      for (const file of value.inputs)
+        assert.equal(
+          text.split(JSON.stringify(file)).length - 1,
+          1,
+          `an entry names each input once: ${file}`,
+        );
       fs.writeFileSync(missing, "optional\n", "utf8");
       assert.equal(PluginDescriptorEvaluationCache.read(entry), null);
       fs.rmSync(missing);
@@ -211,11 +226,15 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
         hostInputHashes: { [external]: digest(settings) },
       };
       PluginDescriptorEvaluationCache.write(entry, value);
-      assert.deepEqual(PluginDescriptorEvaluationCache.read(entry), value);
-      const stored = JSON.parse(fs.readFileSync(entry, "utf8")) as {
-        proof: { realpaths: Record<string, unknown> };
-      };
-      assert.equal(Object.hasOwn(stored.proof.realpaths, external), false);
+      const phase = HostInputObservationPhase.create();
+      assert.deepEqual(
+        PluginDescriptorEvaluationCache.read(entry, phase),
+        value,
+      );
+      assert.deepEqual(
+        [phase.hashes.has(external), phase.realpaths.has(external)],
+        [true, false],
+      );
       fs.writeFileSync(external, '{"value":"second"}\n', "utf8");
       assert.equal(PluginDescriptorEvaluationCache.read(entry), null);
     });
@@ -269,29 +288,28 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
       fs.mkdirSync(entry);
       assert.equal(PluginDescriptorEvaluationCache.read(entry), null);
     });
-    for (const shape of [
-      "incomplete",
-      "invalid hash",
-      "invalid realpath",
-      "empty proof",
-    ])
-      check(`read/${shape}`, () => {
-        const entry = path.join(root, `${shape}.json`);
+    const damages: readonly [string, Record<string, unknown>][] = [
+      ["no inputs", { inputs: undefined }],
+      ["empty proof", { inputs: [] }],
+      ["empty row", { inputs: [[]] }],
+      ["unnamed input", { inputs: [[42, digest(bytes)]] }],
+      ["row without a list", { inputs: [input] }],
+      ["overlong row", { inputs: [[input, digest(bytes), input, input]] }],
+      ["invalid hash", { inputs: [[input, 42]] }],
+      ["invalid realpath", { inputs: [[input, digest(bytes), 42]] }],
+      ["no descriptor", { descriptor: undefined }],
+      [
+        "contradicting declaration",
+        { descriptor: { hostInputHashes: { [input]: digest("other") } } },
+      ],
+    ];
+    for (const [name, damage] of damages)
+      check(`read/${name}`, () => {
+        const entry = path.join(root, `${name}.json`);
         PluginDescriptorEvaluationCache.write(entry, evaluation());
-        const stored = JSON.parse(fs.readFileSync(entry, "utf8")) as {
-          evaluation: { observationsComplete: boolean };
-          proof: {
-            hashes: Record<string, unknown>;
-            realpaths: Record<string, unknown>;
-          };
-        };
-        if (shape === "incomplete")
-          stored.evaluation.observationsComplete = false;
-        else if (shape === "invalid hash") stored.proof.hashes[input] = 42;
-        else if (shape === "invalid realpath")
-          stored.proof.realpaths[input] = 42;
-        else stored.proof.hashes = {};
-        fs.writeFileSync(entry, JSON.stringify(stored), "utf8");
+        assert.notEqual(PluginDescriptorEvaluationCache.read(entry), null);
+        const stored = JSON.parse(fs.readFileSync(entry, "utf8")) as object;
+        fs.writeFileSync(entry, JSON.stringify({ ...stored, ...damage }));
         assert.equal(PluginDescriptorEvaluationCache.read(entry), null);
       });
   } catch (cause) {

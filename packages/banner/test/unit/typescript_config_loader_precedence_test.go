@@ -177,7 +177,7 @@ for (const file of `+mustJSON(t, loaders)+`) await import(pathToFileURL(file).hr
       if result.Complete != requireResolveObserved {
         t.Errorf("mapped loader %s completeness=%v differs from actual public require.resolve hook capability=%v", result.Value.Text, result.Complete, requireResolveObserved)
       }
-      for _, name := range []string{"package.json", "index.cjs"} {
+      for _, name := range []string{".", "package.json"} {
         file := filepath.Join(window.near, name)
         inputFound := false
         for _, input := range result.Inputs {
