@@ -38,7 +38,7 @@ export namespace ProjectRootFiles {
    * One compiler root-list observation and its wall-clock start time.
    *
    * @evidence contracts/common.md#principled-implementation The set holds the compiler's own spellings resolved against the config directory, and the start time bounds the one creation retry.
-   * @evidence contracts/common.md#clear-and-simple-design Four members: the files, when they were asked for, whether the compiler answered, and their identities once asked for.
+   * @evidence contracts/common.md#clear-and-simple-design The files, when they were asked for, whether the compiler answered, and the identities of the files and the config once asked for.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An incomplete observation is marked rather than shown as an empty project.
    * @evidence contracts/common.md#meaningful-documentation Member comments state each meaning.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The record performs no native operation.
@@ -61,6 +61,9 @@ export namespace ProjectRootFiles {
      * spelling does not answer and kept as long as the expansion.
      */
     physical?: ReadonlySet<string>;
+
+    /** Identity key of the config, from the lookup that keeps the expansion. */
+    identity?: string;
   }
 
   /**
@@ -259,15 +262,16 @@ export namespace ProjectRootFiles {
   }
 
   /**
-   * Whether the file's reported metadata change time is at or after `time`.
-   * Unlike a modification time an ordinary copy preserves, ctime can reveal
-   * creation during a compiler expansion; clock precision can still limit it.
+   * The file's reported metadata change time in milliseconds, which a caller
+   * compares with the start of an expansion. Unlike a modification time an
+   * ordinary copy preserves, ctime can reveal creation during a compiler
+   * expansion; clock precision can still limit it.
    *
    * @param file The file.
-   * @param time A wall-clock time in milliseconds.
-   * @returns Whether it changed since; false when it cannot be observed.
-   * @evidence contracts/common.md#principled-implementation One stat compared with the expansion's start time.
-   * @evidence contracts/common.md#clear-and-simple-design One comparison.
+   * @returns Its change time; negative infinity when it cannot be observed, so
+   *   it never counts as newer.
+   * @evidence contracts/common.md#principled-implementation One stat supplies the time that each expansion's start is compared with.
+   * @evidence contracts/common.md#clear-and-simple-design One observation; the caller compares.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing or unreadable file gives no positive answer.
    * @evidence contracts/common.md#meaningful-documentation The prose states what ctime can and cannot show.
    * @evidence contracts/portability.md#os-neutral-implementation One native stat.
@@ -275,11 +279,11 @@ export namespace ProjectRootFiles {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes the current metadata.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
    */
-  export function createdSince(file: string, time: number): boolean {
+  export function changedAt(file: string): number {
     try {
-      return fs.statSync(file).ctimeMs >= time;
+      return fs.statSync(file).ctimeMs;
     } catch {
-      return false;
+      return -Infinity;
     }
   }
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { Session } from "node:inspector/promises";
 import path from "node:path";
 
 import { resolveOwningProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/resolveOwningProjectConfig";
@@ -25,13 +26,16 @@ import { answerCommands } from "../../internal/answerCommands";
  * 3. Answer the compiler's command with every failure and malformed text: the
  *    discovered config stays, and the compiler's error is not taken for an
  *    empty project.
+ * 4. Look up a later module of the same process under a narrow and a wide
+ *    solution whose found configs are gone, and count its filesystem requests:
+ *    they do not depend on the width (samchon/ttsc#2499).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual lookup runs over real configs and files; the launch owner answers the compiler's `--showConfig` and records it.
  * @evidence contracts/testing.md#independent-expectations The authored configs and listed roots fix the owner, and the command is a literal.
  * @evidence contracts/testing.md#distinguishing-cases No reference, an edited config, a kept and a stale expansion, a sibling project, an unlisted file, and each way a compiler can fail to list.
  * @evidence contracts/testing.md#execution-ownership A unit in one temporary project; the compiler is an empty file and nothing starts.
  */
-export function test_owning_project_lookup_asks_the_compiler_only_what_moved(): void {
+export async function test_owning_project_lookup_asks_the_compiler_only_what_moved(): Promise<void> {
   const root = TestProject.physicalPath(
     TestProject.createProject({
       "src/module.ts": "export const value = 1;\n",
@@ -205,4 +209,80 @@ export function test_owning_project_lookup_asks_the_compiler_only_what_moved(): 
     nearest,
     "the discovered config owns a file it lists itself",
   );
+
+  // 4. Every later module of the process, whatever the solution's width.
+  const middle = path.join(root, "tsconfig.middle.json");
+  const session = new Session();
+  session.connect();
+  try {
+    await session.post("Profiler.enable");
+    await session.post("Profiler.startPreciseCoverage", {
+      callCount: true,
+      detailed: false,
+    });
+    for (const width of [1, 6]) {
+      const others = Array.from({ length: width }, (_, index) => {
+        const other = path.join(root, `tsconfig.wide${index}.json`);
+        fs.writeFileSync(other, "{}");
+        return { path: other };
+      });
+      fs.writeFileSync(library, "{}");
+      fs.writeFileSync(middle, JSON.stringify({ references: [{ path: library }] }));
+      fs.writeFileSync(
+        nearest,
+        JSON.stringify({ references: [...others, { path: middle }] }),
+      );
+      const run: Partial<Props> = {
+        configs: new Map(),
+        expansions: new Map(),
+      };
+      // A file that changed after the question is asked for again.
+      while (Date.now() <= fs.statSync(created).ctimeMs);
+      const first = lookup(run);
+      assert.equal(first.owner, library);
+      assert.equal(first.asked.length, width + 3);
+      // Nothing that was found is asked for again, so nothing misses it.
+      for (const file of [middle, library, ...others.map((other) => other.path)])
+        fs.rmSync(file);
+      await session.post("Profiler.takePreciseCoverage");
+      const later = lookup({ ...run, file: created });
+      const { result } = await session.post("Profiler.takePreciseCoverage");
+      assert.equal(later.owner, library);
+      assert.deepEqual(later.asked, []);
+      const calls = Object.fromEntries(
+        (
+          [
+            ["resolveOwningProjectConfig", "configSignature"],
+            ["resolveOwningProjectConfig", "isDirectory"],
+            ["resolveOwningProjectConfig", "isFile"],
+            ["ProjectRootFiles", "changedAt"],
+            ["createFilesystemPathIdentityContext", "physicalRealpath"],
+          ] as const
+        ).map(([file, name]) => [
+          name,
+          result
+            .filter(({ url }) =>
+              url.replaceAll("\\", "/").endsWith(`/${file}.ts`),
+            )
+            .flatMap(({ functions }) => functions)
+            .filter(({ functionName }) => functionName === name)
+            .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0),
+        ]),
+      );
+      assert.deepEqual(
+        calls,
+        {
+          configSignature: 1,
+          isDirectory: 0,
+          isFile: 0,
+          changedAt: 1,
+          physicalRealpath: 1,
+        },
+        `${width} references`,
+      );
+    }
+    await session.post("Profiler.stopPreciseCoverage");
+  } finally {
+    session.disconnect();
+  }
 }
