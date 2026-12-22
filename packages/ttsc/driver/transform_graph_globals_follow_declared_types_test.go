@@ -59,6 +59,8 @@ func TestTransformGraphGlobalsFollowDeclaredTypes(t *testing.T) {
     {"whole import type", "global.ts", "import { value } from \"./value\";\ndeclare global { var answer: typeof import(\"./inner\") }\nexport const keep = value;\n", []string{"global.ts", "helper.ts", "inner.ts", "value.ts"}},
     {"JavaScript declaration", "global.ts", "import { legacy } from \"./legacy\";\ndeclare global { var answer: typeof legacy }\n", []string{"global.ts", "helper.ts", "legacy.js"}},
     {"tuple label", "global.ts", "import { value } from \"./value\";\ndeclare global { var answer: [first: number] }\nexport const keep = value;\n", []string{"global.ts"}},
+    {"annotated initializer", "global.ts", "var answer: number = (null as unknown as import(\"./inner\").Inner).inner.length;\n", []string{"global.ts"}},
+    {"module augmentation beside a global", "global.ts", "import type { Inner } from \"./inner\";\nimport { value } from \"./value\";\ndeclare global { var answer: number }\ndeclare module \"./value\" { interface Extra { inner: Inner } }\nexport const keep = value;\n", []string{"global.ts", "inner.ts"}},
     {"declaration files alone", "global.d.ts", "import { Declared } from \"./declared\";\ndeclare global { var answer: number }\n", []string{"declared.d.ts", "global.d.ts"}},
   }
   for _, c := range cases {
