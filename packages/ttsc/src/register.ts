@@ -29,16 +29,6 @@ const cleanupDirectories = new Map<
 // before cleanup removes any of the later runs in insertion order.
 const prebuildRuns = new Map<string, string[]>();
 let runtimeSequence = 0;
-let hostInterrupted = false;
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  try {
-    process.on(signal, () => {
-      hostInterrupted = true;
-    });
-  } catch {
-    // A host that cannot listen for that signal still records a normal exit.
-  }
-}
 
 /**
  * Prepare one TypeScript root with the same checked compiler pipeline as ttsx,
@@ -190,10 +180,18 @@ function registerPrebuildEnvironment(
  * workers are signalled synchronously, the run's served dependency projects are
  * saved for future starts, and the builds its preparation saved for parking,
  * fresh or adopted, move into the build store first, under the system cache
- * lock for a system cache. Failed cleanup may leave disk output, and abrupt
- * process termination can bypass this callback.
+ * lock for a system cache. Failed cleanup may leave disk output.
+ *
+ * WARNING (samchon/ttsc#2198): this module listens for no signal. The program
+ * shares this process, and any listener removes the default action that ends
+ * it, so a listener kept every interrupted program alive. A program that dies
+ * by a signal skips this callback, and the next run sweeps what it left. One
+ * that handles the signal itself reports it through its exit status.
+ *
+ * @param code The status the host ends with.
  */
-function cleanupRuntimeOutputs(): void {
+function cleanupRuntimeOutputs(code: number): void {
+  const completed = RuntimeDependencyPrebuild.completed(code);
   RuntimeEmitBundle.release();
   for (const [
     directory,
@@ -208,7 +206,7 @@ function cleanupRuntimeOutputs(): void {
   ] of cleanupDirectories) {
     try {
       stopDependencies?.sync();
-      rememberDependencies?.(!hostInterrupted);
+      rememberDependencies?.(completed);
       const remove = () => {
         if (systemRuntimeRunTree(directory, canChange) === "protected") return;
         if (buildStore !== undefined)

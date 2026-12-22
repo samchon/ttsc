@@ -13,7 +13,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies first-run dependency prebuild discovery from project `references`
  * under active Node export conditions, and verifies `ttsc/register` caches and
- * reuses both the entry project and referenced workspace packages (#2122).
+ * reuses both the entry project and referenced workspace packages (#2122),
+ * while the program keeps Node's own answer to Ctrl-C and SIGTERM.
+ *
+ * Any signal listener removes the default action that ends a process, so a
+ * listener the preload installed kept every interrupted program alive
+ * (samchon/ttsc#2198).
  *
  * 1. Create a workspace where `apps/api` references `packages/lib` which
  *    references `packages/core`, both exporting `"development":
@@ -28,10 +33,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    execute from TypeScript source, the first run records persistent builds
  *    and dependency hints, and the second run reuses cached builds for
  *    `apps/api`, `packages/lib`, and `packages/core` with zero `ineligible`
- *    refusals.
+ *    refusals. The program counts its termination listeners in both runs.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises production RuntimeDependencyPrebuild.start and real child Node runs preloading `packages/ttsc/src/register.ts` against a real multi-package workspace with project references.
- * @evidence contracts/testing.md#independent-expectations Prebuild manifest presence/absence, authored stdout from TypeScript sources, `.dependencies.json` persistence, and `TTSC_EXPLAIN_CACHE` `reused` events per project are verified directly.
+ * @evidence contracts/testing.md#independent-expectations Prebuild manifest presence/absence, authored stdout from TypeScript sources, `.dependencies.json` persistence, and `TTSC_EXPLAIN_CACHE` `reused` events per project are verified directly. Zero listeners is Node's own precondition for a signal's default action.
  * @evidence contracts/testing.md#distinguishing-cases Contrasts absent vs active `--conditions=development` for cold prebuild seeding, and cold first start vs warm second start under `ttsc/register`.
  * @evidence contracts/testing.md#execution-ownership Every temporary workspace and cache directory lives under os.tmpdir(); junctions/symlinks are unlinked and workers stopped before cleanup.
  */
@@ -198,7 +203,15 @@ export async function test_register_prebuilds_and_caches_referenced_workspace_pa
     const apiEntry = path.join(root, "apps", "api", "src", "index.ts");
     fs.writeFileSync(
       apiEntry,
-      'declare const console: { log(message: string): void };\nimport { total } from "@org/lib";\nconsole.log(`total=${total}`);\n',
+      [
+        "declare const console: { log(message: string): void };",
+        "declare const process: { listenerCount(name: string): number };",
+        'import { total } from "@org/lib";',
+        "const listeners: number =",
+        '  process.listenerCount("SIGINT") + process.listenerCount("SIGTERM");',
+        "console.log(`total=${total} listeners=${listeners}`);",
+        "",
+      ].join("\n"),
     );
 
     // Prebuild declarations so `tsgo -p` resolves types cleanly across references
@@ -330,7 +343,7 @@ export async function test_register_prebuilds_and_caches_referenced_workspace_pa
         0,
         `stdout=${result.stdout}\nstderr=${result.stderr}`,
       );
-      assert.equal(result.stdout.trim(), "total=42");
+      assert.equal(result.stdout.trim(), "total=42 listeners=0");
       return result.stderr
         .split(/\r?\n/)
         .filter((line) => line.startsWith("ttsx cache: "))

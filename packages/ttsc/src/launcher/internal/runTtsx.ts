@@ -550,7 +550,7 @@ async function runProgram(
   cwd: string,
   signals: LauncherSignals,
   hooks: {
-    /** Told whether the program ended by itself, not by a signal. */
+    /** Told whether the program started and ended by itself. */
     afterClose?: (completed: boolean) => void | Promise<void>;
   } = {},
 ): Promise<number> {
@@ -575,7 +575,8 @@ async function runProgram(
     child.once("close", (code, signal) => resolve({ code, signal, error }));
   });
   await hooks.afterClose?.(
-    outcome.error === undefined && outcome.signal === null,
+    outcome.error === undefined &&
+      RuntimeDependencyPrebuild.completed(outcome.code, outcome.signal),
   );
   if (outcome.error !== undefined) {
     process.stderr.write(`${outcome.error.message}\n`);

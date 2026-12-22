@@ -95,6 +95,31 @@ export namespace RuntimeDependencyPrebuild {
   }
 
   /**
+   * Whether a program ended by itself, so a run that served no dependency
+   * states that its entry needs none ({@link remember}).
+   *
+   * A signal ends a process with that signal, or with 128 plus its number when
+   * the program handles it and reports it the way a shell does.
+   *
+   * @param code The program's exit status, or null without one.
+   * @param signal The signal that ended the program, if any.
+   * @evidence contracts/common.md#principled-implementation The two forms are the ones Node and POSIX shells report for a program a signal ended.
+   * @evidence contracts/common.md#clear-and-simple-design The launcher and the in-process host share one rule.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unknown status is not taken as completion.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the convention and what the answer is for.
+   * @evidence contracts/portability.md#os-neutral-implementation Windows reports a handled signal through the same status and a killed process without a completion status.
+   * @evidence contracts/performance.md#efficient-algorithms Two comparisons.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A pure predicate shares nothing.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function completed(
+    code: number | null,
+    signal: NodeJS.Signals | null = null,
+  ): boolean {
+    return signal === null && code !== null && code <= 128;
+  }
+
+  /**
    * Keep the projects this run served for the next run of the same entry.
    * Called by the launcher before the run directory goes.
    *
@@ -102,7 +127,8 @@ export namespace RuntimeDependencyPrebuild {
    * tells the next run to prebuild nothing. Without that record, "served no
    * dependency" and "never ran" are the same stored form, so every later run
    * prebuilds every reference (samchon/ttsc#2158). A program that was
-   * interrupted, or that failed before it started, leaves the previous record.
+   * interrupted ({@link completed}), or that failed before it started, leaves
+   * the previous record.
    *
    * @param props.runDirs The run directories whose processes noted projects.
    * @param props.completed Whether the program ended by itself. An interrupted

@@ -13,8 +13,9 @@ import { RuntimeDependencyPrebuild } from "../../../../../packages/ttsc/src/laun
  * seeded every project reference (samchon/ttsc#2158).
  *
  * 1. Start once with no record and count the seeded project.
- * 2. Remember a completed run that served nothing, then start again.
- * 3. Remember an interrupted empty run and assert the previous answer remains.
+ * 2. Remember an empty run for each way a signal ends one: the first-run state
+ *    remains.
+ * 3. Remember a completed empty run, then start again: no worker starts.
  *
  * @evidence contracts/testing.md#behavioral-verification The production prebuild reads and writes its record and decides whether to spawn. Worker assignment is observed from the manifest the start writes only when it has projects.
  * @evidence contracts/testing.md#independent-expectations The fixture's reference and its TypeScript export are the reason a missing record seeds one project. An empty record is the reason it seeds none.
@@ -69,13 +70,19 @@ export async function test_dependency_prebuild_treats_an_empty_list_as_an_answer
     assert.equal(start(), true, "a missing list still seeds the reference");
     await Promise.all(stops.splice(0).map((stop) => stop()));
     fs.rmSync(manifest, { force: true });
-    RuntimeDependencyPrebuild.remember({
-      runDirs: [runDir],
-      completed: false,
-      store,
-      tsconfig: entry,
-      plugins: undefined,
-    });
+    for (const [code, signal] of [
+      [null, "SIGTERM"],
+      [130, null],
+      [143, null],
+      [null, null],
+    ] as const)
+      RuntimeDependencyPrebuild.remember({
+        runDirs: [runDir],
+        completed: RuntimeDependencyPrebuild.completed(code, signal),
+        store,
+        tsconfig: entry,
+        plugins: undefined,
+      });
     assert.equal(
       start(),
       true,
@@ -83,9 +90,11 @@ export async function test_dependency_prebuild_treats_an_empty_list_as_an_answer
     );
     await Promise.all(stops.splice(0).map((stop) => stop()));
     fs.rmSync(manifest, { force: true });
+    // A failure the program reports is an end by itself.
+    assert.equal(RuntimeDependencyPrebuild.completed(1), true);
     RuntimeDependencyPrebuild.remember({
       runDirs: [runDir],
-      completed: true,
+      completed: RuntimeDependencyPrebuild.completed(0),
       store,
       tsconfig: entry,
       plugins: undefined,
