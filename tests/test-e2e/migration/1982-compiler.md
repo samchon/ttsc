@@ -94,12 +94,12 @@ The LSP batch joins the ordinary editor corpus and `batch/lspSelectionCorpus` in
 | Nine config-language documents publish their own literal rule | Keep contributor transport until #1989 supplies receipt |
 | Explicit lint config beats decoy and proves no-var versus no-console | Keep actual descriptor selection and rule result |
 | External Evidence missing export, repair, delete, restore | Preserve sidecar-backed refresh with #1988 |
-| Saved no-var finding has exact source/range/severity/message | Existing lint rule tests and `TestLSPDirtyEditClearsAndSaveRepublishesDiagnostics` |
-| Unsaved append withdraws finding; saving republishes same range | `TestLSPDirtyEditClearsAndSaveRepublishesDiagnostics` (2 requests) |
+| Saved no-var finding has exact source/range/severity/message | Existing lint rule tests and `TestLSPProxyPublishesFindingsOfTheCurrentText` |
+| Unsaved append withdraws finding; saving republishes same range | `TestLSPProxyPublishesFindingsOfTheCurrentText` |
 | Action includes exact source.fixAll command; rejected bad args preserve stderr | Keep actual sidecar dispatch and error |
 | Returned fix changes var to let without mutating saved bytes | Keep actual edit transport; lint units own rewrite selection |
 | Await suggestion is scoped to one URI and changes Node microtask order | `TestAwaitThenableAwaitExpressionOffersExactSuggestion` plus two real Node outputs |
-| Format-only edits, URI projection, dirty and formatted buffers | `TestLSPFormattingUsesTheCurrentBuffer` and actual native outputs |
+| Format-only edits, URI projection, dirty and formatted buffers | `TestLSPProxyAnswersWhatPluginsOwn` and actual native outputs |
 | Raw native formatting argv, SHA payloads, stderr, null/no-op, exit | Retain trace-backed terminal formatting assertions |
 | Unmatched waiter rejects on actual closure | `case_lsp_transport` |
 | Last native argv B, existing/missing A, alias URI, Node cwd | `test_ttscserver_launcher_uses_native_flag_authority` retained |

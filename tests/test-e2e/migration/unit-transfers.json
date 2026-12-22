@@ -109,10 +109,10 @@
       "TestLiteralsResolveThroughAliasIndirection",
       "TestMemberRelationEdgesPreserveCheckerBoundaries"
     ],
-    "ttsc/internal/lspserver": [
-      "TestLSPDirtyEditClearsAndSaveRepublishesDiagnostics",
-      "TestLSPFormattingUsesTheCurrentBuffer",
-      "TestLSPInitializeMergesPluginCapabilities"
+    "ttsc/internal/lspserver": ["TestLSPInitializeMergesPluginCapabilities"],
+    "ttsc/test/driver": [
+      "TestLSPProxyAnswersWhatPluginsOwn",
+      "TestLSPProxyPublishesFindingsOfTheCurrentText"
     ],
     "ttsc/test/utility": ["TestUtilityServeExitsWhenProjectDoesNotCompile"]
   },
