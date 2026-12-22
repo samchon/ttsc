@@ -117,7 +117,7 @@ func TestResidentRulesOutliveEntriesNoResolutionProbes(t *testing.T) {
       t.Fatalf("%s: %v", what, err)
     }
     before := cache.loads
-    loaded, generation, err := cache.acquireEntry(&PluginEntry{Name: "@ttsc/lint"}, app, "tsconfig.json", false, os.Stat)
+    loaded, generation, err := cache.acquireEntry(&PluginEntry{Name: "@ttsc/lint"}, app, "tsconfig.json", false, os.Stat, nil)
     if err != nil {
       t.Fatalf("%s: %v", what, err)
     }
@@ -143,7 +143,7 @@ func TestResidentRulesOutliveEntriesNoResolutionProbes(t *testing.T) {
       t.Errorf("creating %s loaded the config %d times", unrelated, loads)
     }
     // What other processes verify describes the directory as it is now.
-    for _, dependency := range currentConfigDirectories(ruleConfigState(resolver).dependencies) {
+    for _, dependency := range (*configProofs)(nil).directories(ruleConfigState(resolver).dependencies) {
       digest, err := configDependencyDigest(dependency)
       if err != nil || !dependency.IdentityStable || digest != dependency.Digest {
         t.Errorf("after creating %s, %s %s is published with a stale digest (%v)", unrelated, dependency.Kind, dependency.Path, err)

@@ -1,0 +1,141 @@
+package linthost
+
+import (
+  "path/filepath"
+  "sync"
+)
+
+// configProofs compares the recorded inputs of lint configs with the disk
+// during one check. The packages of a workspace usually share one config, so
+// each question is asked once and answers all of them. An answer never outlives
+// the check: an edit that lands inside it is found by the next one, because what
+// is compared are the bytes the config was evaluated from.
+//
+// A nil *configProofs asks every time. A load uses it, because an answer from
+// before the evaluation says nothing about what the evaluation read.
+type configProofs struct {
+  mu      sync.Mutex
+  answers map[configQuestion]func() string
+}
+
+type configQuestion struct{ about, location string }
+
+const (
+  configRealpathQuestion = "realpath"
+  configEntryQuestion    = "probed name"
+  // A published listing is read before the names in it are compared, so that
+  // comparison takes no answer from before the listing.
+  configListingQuestion     = "listing"
+  configListedEntryQuestion = "listed name"
+)
+
+// ask returns the answer to a question about one path. Packages that ask at the
+// same time wait for the first of them.
+func (p *configProofs) ask(about, location string, answer func(string) string) string {
+  if p == nil {
+    return answer(location)
+  }
+  question := configQuestion{about, location}
+  p.mu.Lock()
+  once, asked := p.answers[question]
+  if !asked {
+    once = sync.OnceValue(func() string { return answer(location) })
+    if p.answers == nil {
+      p.answers = map[configQuestion]func() string{}
+    }
+    p.answers[question] = once
+  }
+  p.mu.Unlock()
+  return once()
+}
+
+// current reports whether every recorded input is as the evaluation read it.
+func (p *configProofs) current(dependencies []configDependencyFingerprint) bool {
+  for _, dependency := range dependencies {
+    if !dependency.IdentityStable || !sameConfigDependencyRealpath(dependency.Realpath, p.realpath(dependency.Path)) {
+      return false
+    }
+    // An empty digest means the evaluation could not hold the input still.
+    if dependency.Digest == "" {
+      return false
+    }
+    if dependency.Entries != nil {
+      if !p.entriesAreCurrent(configEntryQuestion, dependency) {
+        return false
+      }
+      continue
+    }
+    if p.digest(dependency.Kind, dependency) != dependency.Digest {
+      return false
+    }
+  }
+  return true
+}
+
+// directories returns the dependencies with the listing digest each narrowed
+// directory has now. The listing is read before its entries are compared, so an
+// unchanged comparison proves the evaluation also holds under that listing. A
+// directory that fails it keeps its recorded digest and loses its identity
+// proof.
+func (p *configProofs) directories(dependencies []configDependencyFingerprint) []configDependencyFingerprint {
+  current := append([]configDependencyFingerprint(nil), dependencies...)
+  for index := range current {
+    dependency := &current[index]
+    if dependency.Entries == nil || !dependency.IdentityStable {
+      continue
+    }
+    listing := p.digest(configListingQuestion, *dependency)
+    if listing != "" && listing == dependency.Digest {
+      continue
+    }
+    if listing == "" || !p.entriesAreCurrent(configListedEntryQuestion, *dependency) {
+      dependency.IdentityStable = false
+      continue
+    }
+    dependency.Digest = listing
+  }
+  return current
+}
+
+// entriesAreCurrent compares only the names that can change a resolution in
+// this directory, at one or two metadata reads each.
+func (p *configProofs) entriesAreCurrent(about string, dependency configDependencyFingerprint) bool {
+  for name, recorded := range dependency.Entries {
+    if p.ask(about, filepath.Join(dependency.Path, name), configEntryDigest) != recorded {
+      return false
+    }
+  }
+  return true
+}
+
+// realpath returns the physical path of an input, or nil when it has none.
+func (p *configProofs) realpath(location string) *string {
+  physical := p.ask(configRealpathQuestion, location, func(location string) string {
+    if resolved := configDependencyRealpath(location); resolved != nil {
+      return *resolved
+    }
+    return ""
+  })
+  if physical == "" {
+    return nil
+  }
+  return &physical
+}
+
+// digest returns the digest an input of this kind has now, or nothing when it
+// cannot be read.
+func (p *configProofs) digest(about string, dependency configDependencyFingerprint) string {
+  return p.ask(about, dependency.Path, func(string) string {
+    digest, err := configDependencyDigest(dependency)
+    if err != nil {
+      return ""
+    }
+    return digest
+  })
+}
+
+// configDependencyDigestsAreCurrent asks the disk itself, whatever the check
+// found before.
+func configDependencyDigestsAreCurrent(dependencies []configDependencyFingerprint) bool {
+  return (*configProofs)(nil).current(dependencies)
+}

@@ -659,7 +659,7 @@ func (cache *residentRuleCache) acquire(pluginsJSON, cwd, tsconfigPath string) (
     cache.clear()
     return nil, 0, err
   }
-  return cache.acquireEntry(entry, cwd, tsconfigPath, true, os.Stat)
+  return cache.acquireEntry(entry, cwd, tsconfigPath, true, os.Stat, nil)
 }
 
 func (cache *residentRuleCache) clear() {
@@ -673,13 +673,15 @@ func (cache *residentRuleCache) clear() {
 
 // acquireEntry is the shared resident rule-config memo for both the consumer
 // project (useExplicitConfigDir=true) and in-process sibling workspace packages
-// (useExplicitConfigDir=false, anchored at each sibling's own directory).
+// (useExplicitConfigDir=false, anchored at each sibling's own directory). The
+// packages of one check share proofs.
 func (cache *residentRuleCache) acquireEntry(
   entry *PluginEntry,
   cwd string,
   tsconfigPath string,
   useExplicitConfigDir bool,
   stat func(string) (os.FileInfo, error),
+  proofs *configProofs,
 ) (RuleResolver, uint64, error) {
   if stat == nil {
     stat = os.Stat
@@ -693,7 +695,7 @@ func (cache *residentRuleCache) acquireEntry(
   defer cache.mu.Unlock()
   if cache.resolver != nil &&
     cache.key == key &&
-    ruleConfigsUnchanged(cache.configs) &&
+    ruleConfigsUnchanged(cache.configs, proofs) &&
     ruleConfigDiscoveryUnchangedForProject(cache.configs, cwd, tsconfigPath, useExplicitConfigDir, stat) {
     return cache.resolver, cache.generation, nil
   }
@@ -884,11 +886,11 @@ func hashRuleConfigs(resolver RuleResolver, started time.Time) *residentRuleConf
   }
 }
 
-func ruleConfigsUnchanged(configs *residentRuleConfigSnapshot) bool {
+func ruleConfigsUnchanged(configs *residentRuleConfigSnapshot, proofs *configProofs) bool {
   if configCacheDisabled() ||
     configs == nil ||
     (len(configs.files) == 0 && len(configs.dependencies) == 0) ||
-    !configDependencyDigestsAreCurrent(configs.dependencies) {
+    !proofs.current(configs.dependencies) {
     return false
   }
   for location, recorded := range configs.files {

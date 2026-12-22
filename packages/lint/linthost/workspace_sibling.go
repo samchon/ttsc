@@ -62,13 +62,14 @@ func (s *siblingLintState) loadSiblingRules(
   entry *PluginEntry,
   siblingConfig string,
   stat func(string) (os.FileInfo, error),
+  proofs *configProofs,
 ) (RuleResolver, uint64, error) {
   siblingDir := filepath.Dir(siblingConfig)
   if s == nil {
     rules, err := loadRulesForEntry(entry, siblingDir, siblingConfig, false, stat)
     return rules, 0, err
   }
-  return s.rules.acquireEntry(entry, siblingDir, siblingConfig, false, stat)
+  return s.rules.acquireEntry(entry, siblingDir, siblingConfig, false, stat, proofs)
 }
 
 // acquireEngine returns the engine of rules, reusing the previous one while
@@ -166,7 +167,7 @@ func loadSiblings(
   }
   loaded, err := loadSiblingsTogether(lints, runWorkers, func(lint *siblingLint) error {
     var err error
-    lint.rules, lint.generation, err = lint.state.loadSiblingRules(lint.entry, lint.config, consulted.Stat)
+    lint.rules, lint.generation, err = lint.state.loadSiblingRules(lint.entry, lint.config, consulted.Stat, &consulted.configs)
     if err != nil {
       lint.state.resetEngine()
     }
@@ -275,7 +276,7 @@ func (l *siblingLint) prepare(prog *program, consulted *consultedWorkspaceInputs
 
   // Record all sibling lint.config.* dependencies into both checkObservations
   // (persistent cache proofs) and consultedWorkspaceInputs (watch invalidation).
-  prog.appendRuleConfigInputs(l.rules)
+  prog.appendRuleConfigInputs(l.rules, &consulted.configs)
   recordRuleConfigWorkspaceInputs(consulted, l.rules)
 
   // Only delegate if this sibling requires a Go contributor not compiled
