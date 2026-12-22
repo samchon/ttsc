@@ -196,7 +196,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/new-for-builtins"?: TtscLintRuleSetting;
 
   /**
-   * Require every `eslint-disable*` directive to name the rules it disables.
+   * Require every `eslint-disable*` or `lint-disable*` directive to name the
+   * rules it disables. A directive without names does not suppress this rule.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-abusive-eslint-disable.md
    */

@@ -133,7 +133,10 @@ func TestUnicornRulesReadTheMeaningOfANameAndItsPlace(t *testing.T) {
     {"unicorn/no-immediate-mutation", "const a = [1]; f(); a.push(2); const b = [1]; b.push(b.length); const c = [1]; c.push(); c.pop(); const d = {}; d.e = () => d; const g = {}; g.h += 1; const i = {}; Object.assign(i, ...j); const k = new Set(l); k.add(1); const m = new Map(); m.set(1); const n = new Set(); n?.add(1); const o = p; o.push(1); const q = [], r = []; q.push(1); { class Set {} const s = new Set(); s.add(1); } const u = []; if (v) u.push(1);", nil},
     {"unicorn/no-lonely-if", "if (a) { if (b) c(); } if (d) if (e) { f(); } if (g) {} else if (h) { if (i) {} }", []string{"if (b) c();", "if (e) { f(); }", "if (i) {}"}},
     {"unicorn/no-lonely-if", "if (a) {} else { if (b) {} } if (c) { if (d) {} else {} } if (e) { if (f) {} } else {} if (g) { if (h) {} i(); } { if (j) {} } while (k) { if (l) {} }", nil},
-    {"unicorn/no-abusive-eslint-disable", "const a = '// eslint-disable-line'; const b = `/* eslint-disable */`; const c = /[/* eslint-disable]/;", nil},
+    {"unicorn/no-abusive-eslint-disable", "/* eslint-disable */ a;\nb; // eslint-disable-line -- c\n// lint-disable-next-line\nd;", []string{"/* eslint-disable */", "// eslint-disable-line -- c", "// lint-disable-next-line"}},
+    {"unicorn/no-abusive-eslint-disable", "/* eslint-disable no-var -- a */ b; // eslint-disable-line no-var\n/* eslint-enable */ c; // eslint-disabled\n// see eslint-disable", nil},
+    {"unicorn/no-abusive-eslint-disable", "/* eslint-disable unicorn/no-abusive-eslint-disable */\na; // eslint-disable-line\n", nil},
+    {"unicorn/no-abusive-eslint-disable", "const a ='// eslint-disable-line'; const b = `/* eslint-disable */`; const c = /[/* eslint-disable]/;", nil},
   }
   run := func(rule, file, source string) []string {
     engine, err := newRuleSnapshotEngine(rule, nil)

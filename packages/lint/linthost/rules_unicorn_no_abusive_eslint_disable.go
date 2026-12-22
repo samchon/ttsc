@@ -1,29 +1,26 @@
-// unicorn/no-abusive-eslint-disable: a bare `// eslint-disable*` directive
-// with no rule list suppresses every lint rule for the affected scope.
-// That blanket-disable hides unrelated diagnostics the next reviewer would
-// have caught, so the rule requires every `eslint-disable*` directive to
-// name the rules it silences.
+// unicorn/no-abusive-eslint-disable: a disable directive that names no rule
+// suppresses every rule for its scope. That hides findings nobody meant to
+// accept, so the rule requires each directive to name the rules it silences. A
+// description (`-- reason`) names none, and `lint-disable` is the same
+// directive.
 //
-// File-level dispatch: visit `KindSourceFile` once per file, read the
-// comments the parser separates from strings, templates, regular expressions
-// and JSX text, and match each comment's stripped body — already trimmed
-// by the shared `stripCommentDelimiters` helper — against
-// `^eslint-disable(?:-next-line|-line)?$`. A match means the directive
-// carries no rule list and is reported on the comment range.
+// File-level dispatch: visit `KindSourceFile` once per file and read its
+// comments with the directive parser of the engine, so the rule and the
+// suppression agree on what a directive is.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-abusive-eslint-disable.md
 package linthost
 
 import (
-  "regexp"
-
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-var unicornNoAbusiveEslintDisablePattern = regexp.MustCompile(`^eslint-disable(?:-next-line|-line)?$`)
+// unicornNoAbusiveEslintDisableRule is the rule that a directive without a
+// rule list does not suppress.
+const unicornNoAbusiveEslintDisableRule = "unicorn/no-abusive-eslint-disable"
 
 type unicornNoAbusiveEslintDisable struct{}
 
-func (unicornNoAbusiveEslintDisable) Name() string { return "unicorn/no-abusive-eslint-disable" }
+func (unicornNoAbusiveEslintDisable) Name() string { return unicornNoAbusiveEslintDisableRule }
 func (unicornNoAbusiveEslintDisable) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
@@ -33,7 +30,8 @@ func (unicornNoAbusiveEslintDisable) Check(ctx *Context, node *shimast.Node) {
   }
   src := ctx.File.Text()
   forEachFileComment(ctx, func(_ shimast.Kind, start, end int) {
-    if unicornNoAbusiveEslintDisablePattern.MatchString(stripCommentDelimiters(src[start:end])) {
+    directive, ok := parseLintDirectiveComment(src[start:end])
+    if ok && directive.kind != lintDirectiveEnable && directive.rules.all {
       ctx.ReportRange(start, end, "Specify the rules to disable in each `eslint-disable*` directive.")
     }
   })

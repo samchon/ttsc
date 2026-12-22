@@ -248,7 +248,7 @@ func (s lintDisableState) matches(rule string) bool {
   if _, ok := s.rules[normalized]; ok {
     return true
   }
-  if !s.all {
+  if !s.all || rule == unicornNoAbusiveEslintDisableRule {
     return false
   }
   _, enabled := s.enabledInAll[normalized]
@@ -257,10 +257,11 @@ func (s lintDisableState) matches(rule string) bool {
 
 // matches reports whether this rule-set covers `rule`. Returns true when the
 // directive targeted all rules or when `rule` (normalized) appears in the
-// named set.
+// named set. The rule against directives that name no rule is suppressed only
+// by its name, or each such directive would hide the finding about itself.
 func (r lintDirectiveRules) matches(rule string) bool {
   if r.all {
-    return true
+    return rule != unicornNoAbusiveEslintDisableRule
   }
   _, ok := r.rules[normalizeDirectiveRuleName(rule)]
   return ok

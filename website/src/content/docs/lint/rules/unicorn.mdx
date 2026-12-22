@@ -524,7 +524,7 @@ const xs = Array(3);
 
 ### `unicorn/no-abusive-eslint-disable`
 
-Require every `eslint-disable*` directive to name the rules it disables.
+Require every `eslint-disable*` or `lint-disable*` directive to name the rules it disables. A directive without names does not suppress this rule.
 
 Example:
 
