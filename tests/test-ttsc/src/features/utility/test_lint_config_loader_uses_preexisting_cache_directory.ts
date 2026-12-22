@@ -28,8 +28,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases Preexisting identities, absent record authority, descriptor-load versus independent strict-ancestor temp, an independent ancestor temp refused inside a marked checkout, identity and cache junctions, inside-project system temp, and each physical-temp/lexical-config volume relationship distinguish accepted same-volume storage from a cross-volume fallback.
  * @evidence contracts/testing.md#execution-ownership This Windows-specific source unit starts one allocator process per descriptor-load setting, each with the ambient temp variables withdrawn from its environment so this process's environment is untouched, over TestProject-owned temporary directories; it starts no compiler, evaluator, native plugin, or product host. A missing second writable volume omits only the physical cross-volume link cases.
  */
-export async function test_lint_config_loader_uses_preexisting_cache_directory(): Promise<void> {
-  if (process.platform !== "win32") return;
+export async function test_lint_config_loader_uses_preexisting_cache_directory(): Promise<void | false> {
+  if (process.platform !== "win32") return false;
 
   const parent = path.join(
     TestProject.WORKSPACE_ROOT,

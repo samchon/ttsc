@@ -23,8 +23,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases Both physical TEMP drives opposite the lexical config drive are covered here, including a real factory fallback to an existing same-drive user temp without selected identities. The separate project-junction test covers an unavailable same-drive owner, while the allocator unit covers nearest-cache fallback.
  * @evidence contracts/testing.md#execution-ownership This selected Windows utility test calls the maintained built descriptor factory and typed-config evaluator only, without a native plugin build or product host; the suite runner discovers its named export and a missing second writable volume skips these cross-drive fixtures.
  */
-export function test_lint_typed_config_uses_lexical_volume_when_temp_junction_crosses_drive(): void {
-  if (process.platform !== "win32") return;
+export function test_lint_typed_config_uses_lexical_volume_when_temp_junction_crosses_drive(): void | false {
+  if (process.platform !== "win32") return false;
 
   const workspaceParent = fs.realpathSync.native(
     path.dirname(TestProject.WORKSPACE_ROOT),
@@ -65,7 +65,8 @@ export function test_lint_typed_config_uses_lexical_volume_when_temp_junction_cr
       }
     }
   }
-  if (otherParent === undefined) return;
+  // The runner reports a host without a second volume instead of passing it.
+  if (otherParent === undefined) return false;
 
   const entry = TestProject.REQUIRE_FROM_TEST.resolve(
     path.join(TestProject.WORKSPACE_ROOT, "packages", "lint"),

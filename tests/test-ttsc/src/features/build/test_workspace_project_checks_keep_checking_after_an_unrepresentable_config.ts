@@ -16,10 +16,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification Calls the real sync and async queue with a native directory link and observes which config reaches the check callback.
  * @evidence contracts/testing.md#independent-expectations A POSIX byte path ending in 0xff cannot fit the UTF-8 config protocol. The later ordinary config has no such restriction.
  * @evidence contracts/testing.md#distinguishing-cases A refused delegated alias reports one error. The same alias as the default config preserves cycle suppression. Selecting it as the consumer aborts the queue before any delegated check.
- * @evidence contracts/testing.md#execution-ownership The named test creates actual paths on POSIX and removes the link before removing its byte-path fixture. No compiler or child process starts. Windows and volumes returning EILSEQ have no equivalent POSIX byte-path fixture.
+ * @evidence contracts/testing.md#execution-ownership The named test creates actual paths on Linux and removes the link before removing its byte-path fixture. No compiler or child process starts. Windows and macOS volumes cannot hold the byte path, so the case reports its skip there.
  */
-export async function test_workspace_project_checks_keep_checking_after_an_unrepresentable_config(): Promise<void> {
-  if (process.platform === "win32") return;
+export async function test_workspace_project_checks_keep_checking_after_an_unrepresentable_config(): Promise<void | false> {
+  // Windows names are UTF-16, and APFS stores only UTF-8 names.
+  if (process.platform !== "linux") return false;
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-workspace-opaque-config-"),
   );
@@ -32,13 +33,7 @@ export async function test_workspace_project_checks_keep_checking_after_an_unrep
   const refused = path.join(alias, "tsconfig.json");
   const consumer = path.join(root, "tsconfig.json");
   const ordinary = path.join(root, "ordinary.json");
-  try {
-    fs.mkdirSync(opaque);
-  } catch (error) {
-    // A volume that stores only UTF-8 names, as APFS does, cannot hold it.
-    if ((error as NodeJS.ErrnoException).code === "EILSEQ") return;
-    throw error;
-  }
+  fs.mkdirSync(opaque);
   try {
     fs.writeFileSync(opaqueConfig, "{}");
     fs.symlinkSync(opaque, alias);
