@@ -125,11 +125,13 @@ func walkJestBody(root *shimast.Node, visit func(*shimast.Node)) {
 }
 
 // forEachJestCall visits the calls whose chain matches. `test.each(table)` only
-// makes the function that declares the tests, so the call of that function
-// stands for both.
+// makes the function that declares the tests, so it counts for nothing until
+// that function is called.
 func forEachJestCall(ctx *Context, match func([]string) bool, visit func(*shimast.Node, *shimast.CallExpression, []string)) {
   forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
-    if match(chain) && !isCalleeOfCall(node) {
+    callee := stripParens(call.Expression)
+    takesTable := callee.Kind == shimast.KindPropertyAccessExpression && identifierText(callee.Name()) == "each"
+    if match(chain) && !takesTable {
       visit(node, call, chain)
     }
   })
