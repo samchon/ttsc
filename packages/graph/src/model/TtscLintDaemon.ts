@@ -1,3 +1,5 @@
+import { GraphHost } from "../internal/GraphHost";
+import type { IGraphHost } from "../internal/IGraphHost";
 import type { ITtscLintDaemonAnswer } from "./ITtscLintDaemonAnswer";
 import type { ITtscLintDaemonTarget } from "./ITtscLintDaemonTarget";
 import { TtscGraphLinePeer } from "./TtscGraphLinePeer";
@@ -38,6 +40,7 @@ export class TtscLintDaemon {
     private readonly cwd: string,
     private readonly tsconfig: string,
     private readonly environment: NodeJS.ProcessEnv = TtscGraphNativeArguments.environment(),
+    host: Pick<IGraphHost, "spawn" | "schedule"> = GraphHost.NATIVE,
   ) {
     this.state = new TtscLintDaemonState((events) =>
       TtscGraphLinePeer.open(
@@ -54,6 +57,7 @@ export class TtscLintDaemon {
           stderr: "drain",
           env: this.environment,
         },
+        host,
       ),
     );
   }

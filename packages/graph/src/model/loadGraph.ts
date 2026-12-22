@@ -1,6 +1,7 @@
 import typia from "typia";
 
-import { GraphProcessTrace } from "../internal/GraphProcessTrace";
+import { GraphHost } from "../internal/GraphHost";
+import type { IGraphHost } from "../internal/IGraphHost";
 import { InstalledGraphBinary } from "../internal/InstalledGraphBinary";
 import { captureProcessOutput, ensureExecutable } from "../nativeExecutable";
 import { resolveGraphBinary } from "../resolveGraphBinary";
@@ -59,6 +60,7 @@ export function loadGraph(
      */
     binary?: string;
   } = {},
+  host: IGraphHost = GraphHost.NATIVE,
 ): TtscGraphMemory {
   const cwd = options.cwd ?? process.cwd();
   const tsconfig = options.tsconfig ?? "tsconfig.json";
@@ -68,14 +70,14 @@ export function loadGraph(
   // The producer belongs to this package's installation; the selected project
   // becomes the native process's --cwd and, by its TypeScript line, picks
   // which of the installation's producers runs.
-  const binary = options.binary ?? resolveGraphBinary(process.env, cwd);
-  if (binary === null) throw new Error(InstalledGraphBinary.missingMessage());
-  ensureExecutable(binary);
+  const binary = options.binary ?? resolveGraphBinary(host.env, cwd, host);
+  if (binary === null) throw new Error(InstalledGraphBinary.missingMessage(host));
+  ensureExecutable(binary, host.platform);
 
   // The dump goes to a file rather than a pipe, so no output ceiling applies:
   // a graph is as large as the repository is, and any limit named here would be
   // a guess about someone else's monorepo. See `captureProcessOutput`.
-  const capture = captureProcessOutput(cwd);
+  const capture = captureProcessOutput(cwd, host.temporary);
   let result;
   let stdout: string;
   let stderr: string;
@@ -84,12 +86,11 @@ export function loadGraph(
     // before the dump runs, so the producer can resolve a documentation target
     // into a relation rather than leaving it a token. A project with no lint
     // install, or none that publishes, contributes no file and no claim.
-    const artifacts = publishArtifacts({
-      cwd,
-      tsconfig,
-      runExternalCode: options.runExternalCode,
-    });
-    result = GraphProcessTrace.spawnSync(
+    const artifacts = publishArtifacts(
+      { cwd, tsconfig, runExternalCode: options.runExternalCode },
+      host,
+    );
+    result = host.spawnSync(
       binary,
       [
         "dump",

@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 
 import type { CapturedProcessOutput } from "./CapturedProcessOutput";
+import { GraphHost } from "./internal/GraphHost";
+import type { IGraphHost } from "./internal/IGraphHost";
 
 /**
  * Ensure a resolved native binary can be executed on POSIX installs.
@@ -21,8 +22,11 @@ import type { CapturedProcessOutput } from "./CapturedProcessOutput";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This precondition retains no handle, task or historical entry after synchronous filesystem calls.
  * @evidence contracts/portability.md#os-neutral-implementation Windows has no POSIX executable-bit requirement; other hosts use filesystem access and mode APIs rather than path spelling assumptions.
  */
-export function ensureExecutable(binary: string): void {
-  if (process.platform === "win32") return;
+export function ensureExecutable(
+  binary: string,
+  platform: NodeJS.Platform = GraphHost.NATIVE.platform,
+): void {
+  if (platform === "win32") return;
   try {
     fs.accessSync(binary, fs.constants.X_OK);
     return;
@@ -64,10 +68,11 @@ export function ensureExecutable(binary: string): void {
  */
 export function captureProcessOutput(
   projectRoot: string,
+  temporary: IGraphHost["temporary"] = GraphHost.NATIVE.temporary,
 ): CapturedProcessOutput {
   const directory = createCanonicalTempDirectory(
     "ttscgraph-spawn-",
-    projectRoot,
+    temporary(projectRoot),
   );
   const stdoutPath = path.join(directory, "stdout");
   const stderrPath = path.join(directory, "stderr");
@@ -109,9 +114,8 @@ export function captureProcessOutput(
 /** Create capture storage beneath the physical temp parent outside the project. */
 function createCanonicalTempDirectory(
   prefix: string,
-  projectRoot: string,
+  physicalParent: string,
 ): string {
-  const physicalParent = systemTempOutsideProject(projectRoot);
   const parentIdentity = fs.lstatSync(physicalParent);
   if (!parentIdentity.isDirectory()) {
     throw new Error(

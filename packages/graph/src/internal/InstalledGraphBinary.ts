@@ -2,6 +2,9 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { CompilerTarget } from "ttsc/plugin-source";
 
+import { GraphHost } from "./GraphHost";
+import type { IGraphHost } from "./IGraphHost";
+
 /**
  * The native `ttscgraph` producer installed with this `@ttsc/graph` release.
  *
@@ -41,7 +44,7 @@ export namespace InstalledGraphBinary {
    * @evidence contracts/common.md#clear-and-simple-design The function owns precedence and lookup; callers own the failure presentation through the shared remedies.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing package resolves to null instead of a guessed path, and the override is not probed on the caller's behalf.
    * @evidence contracts/common.md#meaningful-documentation The numbered list states the precedence, the anchor's meaning and the unprobed override.
-   * @evidence contracts/portability.md#os-neutral-implementation path.isAbsolute applies the host's absolute-path rule, and the package and executable names come from process.platform and process.arch.
+   * @evidence contracts/portability.md#os-neutral-implementation path.isAbsolute applies the host's absolute-path rule, and the package and executable names come from the host's platform and architecture.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns a path string and opens no handle.
    * @evidenceExclude contracts/performance.md#efficient-algorithms Performs at most one module resolution after the project's line is read.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Resolves on every call so a reinstall is honored.
@@ -50,13 +53,14 @@ export namespace InstalledGraphBinary {
     env: NodeJS.ProcessEnv,
     anchor: string,
     projectRoot: string,
+    target: Pick<IGraphHost, "platform" | "arch"> = GraphHost.NATIVE,
   ): string | null {
     const override = env.TTSC_GRAPH_BINARY;
     if (override && path.isAbsolute(override)) return override;
     const producer = producerName(CompilerTarget.resolve(projectRoot, env));
     try {
       return createRequire(anchor).resolve(
-        `${packageName()}/bin/${process.platform === "win32" ? `${producer}.exe` : producer}`,
+        `${packageName(target)}/bin/${target.platform === "win32" ? `${producer}.exe` : producer}`,
       );
     } catch {
       return null;
@@ -86,13 +90,15 @@ export namespace InstalledGraphBinary {
    * @evidence contracts/common.md#clear-and-simple-design Resolution and the missing-package diagnostic share this one name.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No platform table or alias substitutes for the actual target names.
    * @evidence contracts/common.md#meaningful-documentation The native headline states what the name selects.
-   * @evidence contracts/portability.md#os-neutral-implementation process.platform and process.arch already carry npm's os and cpu spellings, which the platform manifests declare.
+   * @evidence contracts/portability.md#os-neutral-implementation the host's platform and architecture carry npm's os and cpu spellings, which the platform manifests declare.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Builds a string and holds nothing.
    * @evidenceExclude contracts/performance.md#efficient-algorithms Concatenates two process properties.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A constant-time string needs no sharing.
    */
-  export function packageName(): string {
-    return `@ttsc/graph-${process.platform}-${process.arch}`;
+  export function packageName(
+    target: Pick<IGraphHost, "platform" | "arch"> = GraphHost.NATIVE,
+  ): string {
+    return `@ttsc/graph-${target.platform}-${target.arch}`;
   }
 
   /**
@@ -107,10 +113,12 @@ export namespace InstalledGraphBinary {
    * @evidenceExclude contracts/performance.md#efficient-algorithms Concatenates constant text with the package name.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Called once per failed resolution.
    */
-  export function missingMessage(): string {
+  export function missingMessage(
+    target: Pick<IGraphHost, "platform" | "arch"> = GraphHost.NATIVE,
+  ): string {
     return (
       "@ttsc/graph: could not resolve the ttscgraph binary. " +
-      `Install @ttsc/graph with its optional dependencies so ${packageName()} is present, ` +
+      `Install @ttsc/graph with its optional dependencies so ${packageName(target)} is present, ` +
       "or set TTSC_GRAPH_BINARY to an absolute path."
     );
   }

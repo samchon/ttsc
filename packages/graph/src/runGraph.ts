@@ -1,5 +1,6 @@
 import { TtscGraphLauncherArguments } from "./TtscGraphLauncherArguments";
-import { GraphProcessTrace } from "./internal/GraphProcessTrace";
+import { GraphHost } from "./internal/GraphHost";
+import type { IGraphHost } from "./internal/IGraphHost";
 import { publishArtifacts } from "./model/publishedArtifacts";
 import { ensureExecutable } from "./nativeExecutable";
 import { resolveGraphBinary } from "./resolveGraphBinary";
@@ -32,52 +33,55 @@ const VERSION: string = (require("../package.json") as { version: string })
  */
 export function runGraph(
   argv: readonly string[] = process.argv.slice(2),
+  host: IGraphHost = GraphHost.NATIVE,
 ): number | void {
-  if (argv[0] === "view") return runView(argv.slice(1));
-  if (argv[0] === "dump") return runDump(argv.slice(1));
+  if (argv[0] === "view") return runView(argv.slice(1), host);
+  if (argv[0] === "dump") return runDump(argv.slice(1), host);
 
   const { cwd, tsconfig, runExternalCode } =
     TtscGraphLauncherArguments.project(argv);
-  void startServer({ cwd, tsconfig, runExternalCode, version: VERSION }).catch(
-    (error: unknown) => {
-      process.stderr.write(
-        `@ttsc/graph: ${error instanceof Error ? error.message : String(error)}\n`,
-      );
-      process.exit(1);
-    },
-  );
+  void startServer(
+    { cwd, tsconfig, runExternalCode, version: VERSION },
+    host,
+  ).catch((error: unknown) => {
+    host.write(
+      "stderr",
+      `@ttsc/graph: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    host.exit(1);
+  });
 }
 
 /**
  * Pass `dump` through to the native binary, inheriting stdio so the JSON lands
  * on this process's stdout. Returns the child's exit code.
  */
-function runDump(argv: readonly string[]): number {
+function runDump(argv: readonly string[], host: IGraphHost): number {
   // The producer belongs to this package's installation; `--cwd` selects the
   // project the native process graphs and, by its TypeScript line, which of
   // the installation's producers graphs it.
   const { cwd, tsconfig, artifactsSpecified, runExternalCode } =
     TtscGraphLauncherArguments.dump(argv);
-  const binary = resolveGraphBinary(process.env, cwd);
+  const binary = resolveGraphBinary(host.env, cwd, host);
   if (binary === null) {
     // `ttscgraph` owns the flag contract, so a resolvable binary always answers
     // `--help` itself and stays the single source of truth. It cannot answer
     // when it is absent, and that is exactly when a caller is most likely to be
     // asking what the command needs — so fall back to a summary that names the
     // authority rather than making usage unreachable behind an install error.
-    const fallback = TtscGraphLauncherArguments.missingDump(argv);
-    if (fallback.stdout !== undefined) process.stdout.write(fallback.stdout);
-    if (fallback.stderr !== undefined) process.stderr.write(fallback.stderr);
+    const fallback = TtscGraphLauncherArguments.missingDump(argv, host);
+    if (fallback.stdout !== undefined) host.write("stdout", fallback.stdout);
+    if (fallback.stderr !== undefined) host.write("stderr", fallback.stderr);
     return fallback.code;
   }
-  ensureExecutable(binary);
+  ensureExecutable(binary, host.platform);
   // The same artifacts `loadGraph` and the resident session ask for, so the
   // three ways to reach a dump answer a citation the same way. A caller that
   // named `--artifacts` itself owns the answer and is not overridden.
   const published = artifactsSpecified
     ? null
-    : publishArtifacts({ cwd, tsconfig, runExternalCode });
-  const result = GraphProcessTrace.spawnSync(
+    : publishArtifacts({ cwd, tsconfig, runExternalCode }, host);
+  const result = host.spawnSync(
     binary,
     TtscGraphLauncherArguments.dumpVector(argv, published?.file ?? null),
     {
@@ -87,6 +91,6 @@ function runDump(argv: readonly string[]): number {
   );
   const completion = TtscGraphLauncherArguments.dumpCompletion(result);
   if (completion.diagnostic !== undefined)
-    process.stderr.write(completion.diagnostic);
+    host.write("stderr", completion.diagnostic);
   return completion.code;
 }

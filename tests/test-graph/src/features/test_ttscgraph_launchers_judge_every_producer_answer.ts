@@ -1,0 +1,275 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import type { ITtscCapabilityPlugin } from "ttsc";
+
+import { launchGraph } from "../../../../packages/graph/src/internal/launchGraph";
+import { TtscGraphSession } from "../../../../packages/graph/src/model/TtscGraphSession";
+import { loadGraph } from "../../../../packages/graph/src/model/loadGraph";
+import { publishArtifactsResident } from "../../../../packages/graph/src/model/publishedArtifacts";
+import { TestProject } from "../../../utils/src/TestProject";
+import {
+  type ISuppliedAnswer,
+  type ISuppliedProgram,
+  settle,
+  suppliedGraphHost,
+} from "./internal/suppliedGraphHost";
+
+const PRODUCER = path.resolve("/producer/ttscgraph");
+
+/**
+ * Verifies the dump command, the loader and the viewer ask the producer and the
+ * artifact publishers for the same thing, and accept only a whole answer.
+ *
+ * The three reach one graph on three paths. Each has to say why a producer gave
+ * none, because an empty or cut graph looks like a small project.
+ *
+ * 1. Let the producer fail to start, refuse, end by a signal, print half a dump,
+ *    nothing, another schema or another shape, and compare what each path
+ *    reports.
+ * 2. Let a publisher answer every way it can, over the one-shot and the resident
+ *    path, and compare the requests and the artifacts the producer is given.
+ * 3. Run without a producer installed, with a malformed command line and with a
+ *    failure that is not the user's.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The launcher, loader, session and publication run whole over a supplied machine; their requests, status, messages, errors and artifact files are read.
+ * @evidence contracts/testing.md#independent-expectations The valid dump is the one the real command printed for the shared contract. The other answers are what Node reports for a program that cannot start, exits or is signalled, and each expected status and message is written out.
+ * @evidence contracts/testing.md#distinguishing-cases A half and an empty dump, another schema and another shape each have their own message; a publisher that fails contrasts with one that answers an empty and a filled set, and with a caller who names the artifacts.
+ * @evidence contracts/testing.md#execution-ownership Everything runs in this process with supplied programs, so nothing is started. The captures are checked to be gone and the temporary directory is removed.
+ */
+export async function test_ttscgraph_launchers_judge_every_producer_answer(): Promise<void> {
+  const temporary = fs.realpathSync.native(
+    TestProject.tmpdir("ttsc-graph-answers-"),
+  );
+  const cwd = path.join(temporary, "project");
+  fs.mkdirSync(cwd);
+  const dump = JSON.stringify(
+    JSON.parse(
+      fs.readFileSync(
+        path.join(process.cwd(), "contract", "serve.json"),
+        "utf8",
+      ),
+    ).steps[0].dump,
+  );
+  const machine = (
+    run: (program: ISuppliedProgram) => ISuppliedAnswer,
+    plugins: readonly ITtscCapabilityPlugin[] = [],
+    env: NodeJS.ProcessEnv = { TTSC_GRAPH_BINARY: PRODUCER },
+  ) =>
+    suppliedGraphHost({
+      temporary,
+      env,
+      arch: "unknown",
+      run,
+      plugins: () => plugins,
+    });
+  try {
+    // 1. Every way the producer can end. `dump` hands its streams through, so
+    // it reports the status alone.
+    for (const [name, answer, status, message, dumpStatus] of [
+      [
+        "not started",
+        { error: new Error("spawnSync ttscgraph ENOENT") },
+        1,
+        /spawnSync ttscgraph ENOENT/u,
+        1,
+      ],
+      ["refused", { status: 3, stderr: "no such config\n" }, 3, /no such config/u, 3],
+      ["signalled", { status: null }, 1, /exited with null|dump failed/u, 1],
+      ["cut", { stdout: dump.slice(0, -20) }, 1, /not valid JSON/u, 0],
+      ["empty", {}, 1, /not valid JSON/u, 0],
+      [
+        "another schema",
+        { stdout: dump.replace(/"schemaVersion":\d+/u, '"schemaVersion":7') },
+        1,
+        /schema v7, this client reads v\d+\. Reinstall @ttsc\/graph/u,
+        0,
+      ],
+      [
+        "another shape",
+        { stdout: dump.replace('"nodes":[', '"node":[') },
+        1,
+        /does not match schema/u,
+        0,
+      ],
+    ] as const) {
+      // The dump is captured in the place the host names, while it is written.
+      let captures = 0;
+      const loader = machine(() => {
+        captures = fs.readdirSync(temporary).length - 1;
+        return answer;
+      });
+      assert.throws(
+        () => loadGraph({ cwd }, loader.host),
+        (error: Error) => message.test(error.message),
+        name,
+      );
+      assert.deepEqual([captures, loader.placed], [1, [cwd]], name);
+
+      const viewer = machine(() => answer);
+      launchGraph(["view", "--cwd", cwd, "--no-open"], viewer.host);
+      while (viewer.statuses.length === 0) await settle(1);
+      assert.deepEqual(viewer.statuses, [status], name);
+      assert.match(viewer.written.stderr, message, name);
+      assert.doesNotMatch(viewer.written.stderr, /serving/u, name);
+
+      const command = machine(() => answer);
+      launchGraph(["dump", "--cwd", cwd, "--pretty"], command.host);
+      assert.deepEqual(command.statuses, [dumpStatus], name);
+      assert.equal(command.written.stdout, "", name);
+
+      for (const { ran } of [loader, viewer])
+        assert.deepEqual(
+          ran.map(({ binary, args, options }) => ({
+            binary,
+            args,
+            options: { ...options, stdio: undefined },
+          })),
+          [
+            {
+              binary: PRODUCER,
+              args: ["dump", "--cwd", cwd, "--tsconfig", "tsconfig.json"],
+              options: { stdio: undefined, windowsHide: true },
+            },
+          ],
+          name,
+        );
+      assert.deepEqual(command.ran, [
+        {
+          binary: PRODUCER,
+          args: ["dump", "--cwd", cwd, "--pretty"],
+          options: { stdio: "inherit", windowsHide: true },
+        },
+      ]);
+    }
+    assert.deepEqual(fs.readdirSync(temporary), ["project"], "left a capture");
+
+    // 2. Every way a publisher can answer.
+    const publisher = { binary: "/plugin/lint", manifest: "[]" };
+    const artifact =
+      '[{"id":"a.md","kind":"markdown_document","name":"a","file":"a.md","external":false}]';
+    for (const [name, answer, published] of [
+      ["not started", { error: new Error("spawnSync EACCES") }, null],
+      ["older than the verb", { status: 2, stdout: artifact }, null],
+      ["signalled", { status: null, stdout: artifact }, null],
+      ["cut", { stdout: artifact.slice(0, -1) }, null],
+      ["empty", { stdout: "" }, null],
+      ["another shape", { stdout: "{}" }, null],
+      ["nothing to publish", { stdout: "[]" }, null],
+      ["published", { stdout: artifact }, artifact],
+    ] as const) {
+      const run = ({ binary }: ISuppliedProgram) =>
+        binary === PRODUCER ? { stdout: dump } : answer;
+      const environment = { TTSC_GRAPH_BINARY: PRODUCER, INHERITED: "yes" };
+      const loader = machine(run, [publisher], environment);
+      loadGraph({ cwd, runExternalCode: false }, loader.host);
+      const command = machine(run, [publisher], environment);
+      launchGraph(
+        ["dump", "--cwd", cwd, "--runExternalCode=false"],
+        command.host,
+      );
+      const resident = machine(run, [publisher], environment);
+      const result = await publishArtifactsResident(
+        { cwd, tsconfig: "tsconfig.json", runExternalCode: false },
+        () => undefined,
+        resident.host.resolver(),
+        resident.host,
+      );
+
+      const asked = loader.ran.slice(0, 2);
+      assert.deepEqual(
+        asked.map(({ binary, args, options }) => [
+          binary,
+          args,
+          options.env?.INHERITED,
+          JSON.parse(options.env?.TTSC_TSGO_ARGS ?? "[]"),
+        ]),
+        ["project-inputs", "graph-nodes"].map((verb) => [
+          publisher.binary,
+          [
+            verb,
+            "--cwd",
+            cwd,
+            "--tsconfig",
+            "tsconfig.json",
+            "--plugins-json=[]",
+          ],
+          "yes",
+          ["--runExternalCode", "false"],
+        ]),
+        name,
+      );
+      assert.deepEqual(command.ran.slice(0, 2), asked, name);
+      assert.deepEqual(resident.ran, asked, name);
+
+      const file = result.file;
+      assert.equal(file === null, published === null, name);
+      if (file !== null) assert.equal(fs.readFileSync(file, "utf8"), published);
+      const given = file === null ? [] : ["--artifacts", file];
+      assert.deepEqual(
+        [loader.ran[2]!.args, command.ran[2]!.args],
+        [
+          [
+            "dump",
+            "--cwd",
+            cwd,
+            "--tsconfig",
+            "tsconfig.json",
+            ...given,
+            "--runExternalCode=false",
+          ],
+          ["dump", "--cwd", cwd, "--runExternalCode=false", ...given],
+        ],
+        name,
+      );
+    }
+    const named = machine(() => ({ stdout: dump }), [publisher]);
+    launchGraph(["dump", "--cwd", cwd, "--artifacts", "own.json"], named.host);
+    assert.deepEqual(
+      named.ran.map(({ args }) => args),
+      [["dump", "--cwd", cwd, "--artifacts", "own.json"]],
+      "a publisher was asked for artifacts the caller named",
+    );
+
+    // 3. No producer, a mistaken command line and an unexpected failure.
+    for (const [argv, status, stdout, stderr] of [
+      [["dump", "--cwd", cwd], 1, /^$/u, /@ttsc\/graph-win32-unknown is present/u],
+      [["dump", "--help"], 0, /^Usage: ttsc-graph dump/u, /^$/u],
+      [["dump", "-help"], 0, /^Usage: ttsc-graph dump/u, /^$/u],
+      [["dump", "-h"], 0, /^Usage: ttsc-graph dump/u, /^$/u],
+      [["view", "--cwd", cwd], 1, /^$/u, /@ttsc\/graph-win32-unknown is present/u],
+      [["dump", "--cwd"], 2, /^$/u, /^@ttsc\/graph: --cwd requires .*\n$/u],
+      [["view", "--nope"], 2, /^$/u, /^@ttsc\/graph: .*--nope.*\n$/u],
+      [["--nope"], 2, /^$/u, /^@ttsc\/graph: .*--nope.*\n$/u],
+    ] as const) {
+      const bare = machine(() => ({}), [], {});
+      launchGraph(argv, bare.host);
+      assert.deepEqual(bare.statuses, [status], argv.join(" "));
+      assert.match(bare.written.stdout, stdout, argv.join(" "));
+      assert.match(bare.written.stderr, stderr, argv.join(" "));
+      assert.deepEqual([bare.ran, bare.started], [[], []]);
+    }
+    const bare = machine(() => ({}), [], {});
+    for (const open of [
+      () => loadGraph({ cwd }, bare.host),
+      () =>
+        new TtscGraphSession({ cwd, tsconfig: "tsconfig.json" }, bare.host),
+    ])
+      assert.throws(open, /@ttsc\/graph-win32-unknown is present/u);
+    const broken = new Error("discovery failed");
+    const { host, statuses } = machine(() => ({}));
+    assert.throws(
+      () =>
+        launchGraph(["dump", "--cwd", cwd], {
+          ...host,
+          discover: () => {
+            throw broken;
+          },
+        }),
+      (error) => error === broken,
+    );
+    assert.deepEqual(statuses, []);
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+}

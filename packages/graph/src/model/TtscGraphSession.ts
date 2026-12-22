@@ -1,5 +1,5 @@
-import { CapabilityPluginResolver } from "ttsc";
-
+import { GraphHost } from "../internal/GraphHost";
+import type { IGraphHost } from "../internal/IGraphHost";
 import { InstalledGraphBinary } from "../internal/InstalledGraphBinary";
 import { ensureExecutable } from "../nativeExecutable";
 import { resolveGraphBinary } from "../resolveGraphBinary";
@@ -55,7 +55,7 @@ export class TtscGraphSession {
    * session can notice.
    */
   private artifacts: IPublishedArtifactsResident | undefined;
-  private readonly resolver = new CapabilityPluginResolver();
+  private readonly resolver: ReturnType<IGraphHost["resolver"]>;
 
   /**
    * One resident `@ttsc/lint` sidecar per plugin binary, opened lazily.
@@ -72,16 +72,21 @@ export class TtscGraphSession {
   private readonly shutdown = new AbortController();
   private readonly retiredDaemons = new Set<Promise<void>>();
 
-  public constructor(options: TtscGraphSessionOptions) {
+  public constructor(
+    options: TtscGraphSessionOptions,
+    private readonly host: IGraphHost = GraphHost.NATIVE,
+  ) {
     TtscGraphNativeArguments.permission(options.runExternalCode);
     this.runExternalCode = options.runExternalCode;
     // The producer belongs to this package's installation, so an MCP server
     // started from any directory spawns a binary of its own release: the one
     // of the graphed project's TypeScript line.
     const binary =
-      options.binary ?? resolveGraphBinary(process.env, options.cwd);
-    if (binary === null) throw new Error(InstalledGraphBinary.missingMessage());
-    ensureExecutable(binary);
+      options.binary ?? resolveGraphBinary(host.env, options.cwd, host);
+    if (binary === null)
+      throw new Error(InstalledGraphBinary.missingMessage(host));
+    ensureExecutable(binary, host.platform);
+    this.resolver = host.resolver();
     this.cwd = options.cwd;
     this.tsconfig = options.tsconfig;
     this.binary = binary;
@@ -242,6 +247,7 @@ export class TtscGraphSession {
           return this.daemon(plugin, environment);
         },
         this.resolver,
+        this.host,
       );
       for (const [binary, daemon] of this.daemons) {
         if (publishers.has(binary)) continue;
@@ -317,6 +323,7 @@ export class TtscGraphSession {
       this.cwd,
       this.tsconfig,
       environment,
+      this.host,
     );
     this.daemons.set(plugin.binary, created);
     this.daemonIdentities.set(plugin.binary, identity);
@@ -349,6 +356,7 @@ export class TtscGraphSession {
       ),
       events,
       { stderr: "capture" },
+      this.host,
     );
   }
 }

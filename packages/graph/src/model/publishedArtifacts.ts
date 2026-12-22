@@ -5,12 +5,11 @@ import {
   type CapabilityPluginResolver,
   type ITtscCapabilityPlugin,
   type ITtscCapabilityPluginResolution,
-  resolveCapabilityPluginResolution,
 } from "ttsc";
-import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 import { HeldTerminationSignals } from "ttsc/internal/termination-signals";
 
-import { GraphProcessTrace } from "../internal/GraphProcessTrace";
+import { GraphHost } from "../internal/GraphHost";
+import type { IGraphHost } from "../internal/IGraphHost";
 import { ArtifactFileStates } from "./ArtifactFileStates";
 import type { IArtifactDirectory } from "./IArtifactDirectory";
 import type { IArtifactInputs } from "./IArtifactInputs";
@@ -37,16 +36,26 @@ import { TtscLintDaemon } from "./TtscLintDaemon";
  * @evidence contracts/performance.md#bound-retention-and-release-resources SpawnSync owns each child through completion; the exchange file is overwritten per process/project/compiler context, but historical context files have no explicit reclamation yet.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths and temporary storage use Node path/os APIs; sidecars receive argument arrays and hidden Windows child windows without shell composition.
  */
-export function publishArtifacts(options: {
-  cwd: string;
-  tsconfig: string;
-  runExternalCode?: boolean;
-}): IPublishedArtifacts {
+export function publishArtifacts(
+  options: {
+    cwd: string;
+    tsconfig: string;
+    runExternalCode?: boolean;
+  },
+  host: Pick<
+    IGraphHost,
+    "env" | "discover" | "spawnSync" | "temporary"
+  > = GraphHost.NATIVE,
+): IPublishedArtifacts {
   const invocation = {
     ...options,
-    environment: TtscGraphNativeArguments.environment(options.runExternalCode),
+    environment: TtscGraphNativeArguments.environment(
+      options.runExternalCode,
+      host.env,
+    ),
+    temporary: host.temporary,
   };
-  const discovery = resolveCapabilityPluginResolution({
+  const discovery = host.discover({
     capability: "graphNodes",
     cwd: options.cwd,
     tsconfig: options.tsconfig,
@@ -61,7 +70,7 @@ export function publishArtifacts(options: {
   // the set, and the edit that landed in the gap would read as already
   // accounted for — the exact staleness this exists to remove.
   const inputs = readInputs(
-    plugins.map((plugin) => runVerb(plugin, "project-inputs", invocation)),
+    plugins.map((plugin) => runVerb(plugin, "project-inputs", invocation, host)),
     options,
   );
   const fingerprint = fingerprintInputs(inputs);
@@ -69,7 +78,7 @@ export function publishArtifacts(options: {
     invocation,
     inputs,
     fingerprint,
-    plugins.map((plugin) => runVerb(plugin, "graph-nodes", invocation)),
+    plugins.map((plugin) => runVerb(plugin, "graph-nodes", invocation, host)),
     discovery,
   );
 }
@@ -117,14 +126,16 @@ export async function publishArtifactsResident(
     | undefined
     | Promise<Pick<TtscLintDaemon, "ask" | "close"> | undefined>,
   resolver: Pick<CapabilityPluginResolver, "resolve" | "runCommand">,
+  host: Pick<IGraphHost, "env" | "temporary"> = GraphHost.NATIVE,
 ): Promise<IPublishedArtifactsResident> {
   options.signal?.throwIfAborted();
   const invocation = {
     ...options,
     environment: TtscGraphNativeArguments.environment(
       options.runExternalCode,
-      options.environment,
+      options.environment ?? host.env,
     ),
+    temporary: host.temporary,
   };
   const discovery = await resolver.resolve(
     { capability: "graphNodes", cwd: options.cwd, tsconfig: options.tsconfig },
@@ -220,11 +231,12 @@ function runVerb(
   plugin: ITtscCapabilityPlugin,
   verb: string,
   options: { cwd: string; tsconfig: string; environment: NodeJS.ProcessEnv },
+  host: Pick<IGraphHost, "spawnSync">,
 ): string | null {
   // A plugin build wait before it may have set a caller's held termination
   // listeners aside; the verb runs with them back, as every child wait does.
   const result = HeldTerminationSignals.whileChildRuns(() =>
-    GraphProcessTrace.spawnSync(
+    host.spawnSync(
       plugin.binary,
       [
         verb,
@@ -398,7 +410,12 @@ function assemble<
     | ITtscCapabilityPluginResolution
     | CapabilityPluginResolver.Resolution,
 >(
-  options: { cwd: string; tsconfig: string; environment: NodeJS.ProcessEnv },
+  options: {
+    cwd: string;
+    tsconfig: string;
+    environment: NodeJS.ProcessEnv;
+    temporary: IGraphHost["temporary"];
+  },
   inputs: IArtifactInputs,
   fingerprint: string,
   outputs: readonly (string | null)[],
@@ -429,7 +446,7 @@ function assemble<
   // project (#1888): a TEMP inside the user's repository would leave the file
   // there as an untracked change.
   const file = path.join(
-    systemTempOutsideProject(options.cwd),
+    options.temporary(options.cwd),
     `ttsc-graph-artifacts-${String(process.pid)}-${projectKey(options)}.json`,
   );
   fs.writeFileSync(file, JSON.stringify(published));

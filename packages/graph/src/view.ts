@@ -6,7 +6,8 @@ import { HeldTerminationSignals } from "ttsc/internal/termination-signals";
 
 import { TtscGraphLauncherArguments } from "./TtscGraphLauncherArguments";
 import { TtscGraphViewSnapshot } from "./TtscGraphViewSnapshot";
-import { GraphProcessTrace } from "./internal/GraphProcessTrace";
+import { GraphHost } from "./internal/GraphHost";
+import type { IGraphHost } from "./internal/IGraphHost";
 import { InstalledGraphBinary } from "./internal/InstalledGraphBinary";
 import { TtscGraphNativeArguments } from "./model/TtscGraphNativeArguments";
 import { publishArtifacts } from "./model/publishedArtifacts";
@@ -29,18 +30,21 @@ import { resolveGraphBinary } from "./resolveGraphBinary";
  * @evidence contracts/performance.md#reuse-equivalent-work All requests to this one-shot viewer share the same reduced graph string and asset buffers; a new source snapshot requires another viewer invocation.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Capture descriptors are created after artifact publication, whose plugin wait a signal can end at once, and are disposed in finally. Signal cancellation cancels scheduled preparation or publication, drops the payload and closes owned sockets/server; bind failure releases signal listeners without starting native work. The listeners are held, so a synchronous wait for another process during preparation, such as a plugin build lock, sets them aside and a signal ends the viewer at once; a child the preparation runs keeps them, and its signal is handled once the child returns.
  */
-export function runView(argv: readonly string[]): number | void {
+export function runView(
+  argv: readonly string[],
+  host: IGraphHost = GraphHost.NATIVE,
+): number | void {
   const opts = TtscGraphLauncherArguments.view(argv);
 
   // The producer belongs to this package's installation; `--cwd` selects the
   // project the native process graphs and, by its TypeScript line, which of
   // the installation's producers graphs it.
-  const binary = resolveGraphBinary(process.env, opts.cwd);
+  const binary = resolveGraphBinary(host.env, opts.cwd, host);
   if (binary === null) {
-    process.stderr.write(`${InstalledGraphBinary.missingMessage()}\n`);
+    host.write("stderr", `${InstalledGraphBinary.missingMessage(host)}\n`);
     return 1;
   }
-  ensureExecutable(binary);
+  ensureExecutable(binary, host.platform);
 
   let prepared: Exclude<ReturnType<typeof prepareView>, number> | undefined;
   let state: "binding" | "preparing" | "ready" | "closing" | "closed" =
@@ -77,8 +81,8 @@ export function runView(argv: readonly string[]): number | void {
     for (const release of signalReleases.splice(0)) release();
   };
   const reportCloseFailure = (error: Error): void => {
-    process.exitCode = 1;
-    process.stderr.write(
+    host.complete(1);
+    host.write("stderr", 
       `@ttsc/graph: could not close the 3D viewer at ${endpoint} (${error.message}).\n`,
     );
   };
@@ -105,11 +109,11 @@ export function runView(argv: readonly string[]): number | void {
     }
   };
   const interrupt = (): void => {
-    process.exitCode = 130;
+    host.complete(130);
     stop();
   };
   const terminate = (): void => {
-    process.exitCode = 143;
+    host.complete(143);
     stop();
   };
   server.on("connection", (connection) => {
@@ -131,10 +135,10 @@ export function runView(argv: readonly string[]): number | void {
       typeof error.code === "string"
         ? `${error.code}: ${error.message}`
         : error.message;
-    process.stderr.write(
+    host.write("stderr", 
       `@ttsc/graph: could not serve the 3D viewer at ${endpoint} (${detail}).\n`,
     );
-    process.exitCode = 1;
+    host.complete(1);
     if (!server.listening && !closeRequested) {
       state = "closed";
       if (pending !== undefined) {
@@ -168,9 +172,9 @@ export function runView(argv: readonly string[]): number | void {
         pending = undefined;
         if (state !== "preparing") return;
         try {
-          const result = prepareView(opts, binary);
+          const result = prepareView(opts, binary, host);
           if (typeof result === "number") {
-            process.exitCode = result;
+            host.complete(result);
             stop();
             return;
           }
@@ -183,21 +187,21 @@ export function runView(argv: readonly string[]): number | void {
             state = "ready";
             const counts = result.payload.counts;
             const url = `http://${endpoint}/`;
-            process.stderr.write(
+            host.write("stderr", 
               `@ttsc/graph: ${counts.nodes.toLocaleString()} nodes / ${counts.links.toLocaleString()} edges` +
                 ` (from ${counts.rawNodes.toLocaleString()} / ${counts.rawEdges.toLocaleString()})\n`,
             );
-            process.stderr.write(
+            host.write("stderr", 
               `@ttsc/graph: serving the 3D viewer at ${url}\n`,
             );
-            process.stderr.write("@ttsc/graph: press Ctrl+C to stop.\n");
-            if (opts.open) openBrowser(url);
+            host.write("stderr", "@ttsc/graph: press Ctrl+C to stop.\n");
+            if (opts.open) openBrowser(url, host);
           });
         } catch (error) {
-          process.stderr.write(
+          host.write("stderr", 
             `@ttsc/graph: could not prepare the 3D viewer (${String(error)}).\n`,
           );
-          process.exitCode = 1;
+          host.complete(1);
           stop();
         }
       });
@@ -213,8 +217,9 @@ export function runView(argv: readonly string[]): number | void {
 function prepareView(
   opts: ReturnType<typeof TtscGraphLauncherArguments.view>,
   binary: string,
+  host: IGraphHost,
 ) {
-  process.stderr.write(
+  host.write("stderr", 
     `@ttsc/graph: building the graph for ${opts.cwd} (${opts.tsconfig})...\n`,
   );
   // The same artifacts the dump, the loader, and the resident session ask for.
@@ -222,13 +227,16 @@ function prepareView(
   // entry point answers with, and it already carries the colours for the nodes
   // it would be missing. It may wait for another process's plugin build, which
   // a signal ends at once, so it runs before this run owns any temporary file.
-  const artifacts = publishArtifacts({
-    cwd: opts.cwd,
-    tsconfig: opts.tsconfig,
-    runExternalCode: opts.runExternalCode,
-  });
+  const artifacts = publishArtifacts(
+    {
+      cwd: opts.cwd,
+      tsconfig: opts.tsconfig,
+      runExternalCode: opts.runExternalCode,
+    },
+    host,
+  );
   // The dump goes to a file rather than a pipe, so no output ceiling applies.
-  const capture = captureProcessOutput(opts.cwd);
+  const capture = captureProcessOutput(opts.cwd, host.temporary);
   let dump;
   let dumpStdout: string;
   let dumpStderr: string;
@@ -236,7 +244,7 @@ function prepareView(
     // A wait before it may have set the held listeners aside; the dump runs
     // with them back, so a signal meanwhile still releases the capture.
     dump = HeldTerminationSignals.whileChildRuns(() =>
-      GraphProcessTrace.spawnSync(
+      host.spawnSync(
         binary,
         [
           "dump",
@@ -259,17 +267,17 @@ function prepareView(
     capture.dispose();
   }
   if (dump.error) {
-    process.stderr.write(`@ttsc/graph: ${dump.error.message}\n`);
+    host.write("stderr", `@ttsc/graph: ${dump.error.message}\n`);
     return 1;
   }
   if (dump.status !== 0) {
-    process.stderr.write(dumpStderr || "@ttsc/graph: dump failed\n");
+    host.write("stderr", dumpStderr || "@ttsc/graph: dump failed\n");
     return dump.status ?? 1;
   }
 
   const snapshot = TtscGraphViewSnapshot.decode(dumpStdout);
   if (!snapshot.ok) {
-    process.stderr.write(snapshot.diagnostic);
+    host.write("stderr", snapshot.diagnostic);
     return snapshot.code;
   }
 
@@ -277,14 +285,13 @@ function prepareView(
   payload.project = path.basename(path.resolve(opts.cwd));
   const graphJson = JSON.stringify(payload);
 
-  const viewerDir = path.join(__dirname, "viewer");
   let indexHtml: Buffer;
   let viewerJs: Buffer;
   try {
-    indexHtml = fs.readFileSync(path.join(viewerDir, "index.html"));
-    viewerJs = fs.readFileSync(path.join(viewerDir, "viewer.js"));
+    indexHtml = fs.readFileSync(path.join(host.viewer, "index.html"));
+    viewerJs = fs.readFileSync(path.join(host.viewer, "viewer.js"));
   } catch (err) {
-    process.stderr.write(
+    host.write("stderr", 
       `@ttsc/graph: the bundled viewer is missing (${String(err)}). ` +
         "Reinstall @ttsc/graph.\n",
     );
@@ -295,30 +302,20 @@ function prepareView(
 }
 
 /** Best-effort open the URL in the default browser; the URL is printed anyway. */
-function openBrowser(url: string): void {
+function openBrowser(url: string, host: IGraphHost): void {
+  const [opener, ...args] =
+    host.platform === "win32"
+      ? ["cmd", "/c", "start", "", url]
+      : [host.platform === "darwin" ? "open" : "xdg-open", url];
   try {
-    if (process.platform === "win32")
-      GraphProcessTrace.spawn("cmd", ["/c", "start", "", url], {
+    host
+      .spawn(opener!, args, {
         stdio: "ignore",
         detached: true,
-        windowsHide: true,
+        ...(host.platform === "win32" ? { windowsHide: true } : {}),
       })
-        .on("error", () => undefined)
-        .unref();
-    else if (process.platform === "darwin")
-      GraphProcessTrace.spawn("open", [url], {
-        stdio: "ignore",
-        detached: true,
-      })
-        .on("error", () => undefined)
-        .unref();
-    else
-      GraphProcessTrace.spawn("xdg-open", [url], {
-        stdio: "ignore",
-        detached: true,
-      })
-        .on("error", () => undefined)
-        .unref();
+      .on("error", () => undefined)
+      .unref();
   } catch {
     /* the URL is printed; opening is a convenience */
   }

@@ -1,6 +1,7 @@
 import readline from "node:readline";
 
-import { GraphProcessTrace } from "../internal/GraphProcessTrace";
+import { GraphHost } from "../internal/GraphHost";
+import type { IGraphHost } from "../internal/IGraphHost";
 
 const TERMINATION_GRACE_MS = 1_000;
 
@@ -145,7 +146,7 @@ export namespace TtscGraphLinePeer {
    *
    * @evidence contracts/common.md#principled-implementation Node spawn and readline preserve executable, argv and complete lines; the close callback's private retirementError decision accepts normal numeric exit after process/stdio join while transport failure, unknown status, signal and forced termination remain failures. Exit events separately preserve failed request outcomes.
    * @evidence contracts/common.md#clear-and-simple-design One adapter owns actual process I/O and joined EOF shutdown; its private retirementError helper qualifies completion without changing the resident state owners' protocol or diagnostic decisions.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Real process APIs retain their defaults and explicit argv; no test-only executable or response path is supplied.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Real process APIs retain their defaults and explicit argv; a supplied host replaces the operating system as a whole, never one answer.
    * @evidence contracts/common.md#meaningful-documentation Prose explains EOF completion and unknown/forced failure and connection comments describe bounded stderr and retirement.
    * @evidence contracts/performance.md#efficient-algorithms One spawn/reader setup is constant-count; writes and line decoding process frame bytes once, while captured diagnostics retain a tail of at most 65,536 UTF-16 code units and draining avoids pipe backpressure.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work This effectful opener creates one native peer; resident state determines when that peer remains reusable or must be replaced.
@@ -161,8 +162,9 @@ export namespace TtscGraphLinePeer {
       env?: NodeJS.ProcessEnv;
       stderr: "capture" | "drain";
     },
+    host: Pick<IGraphHost, "spawn" | "schedule"> = GraphHost.NATIVE,
   ): Connection {
-    const child = GraphProcessTrace.spawn(binary, args, {
+    const child = host.spawn(binary, args, {
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
       ...(options.env === undefined ? {} : { env: options.env }),
       stdio: ["pipe", "pipe", "pipe"],
@@ -176,9 +178,9 @@ export namespace TtscGraphLinePeer {
     let forced = false;
     let joinFailed = false;
     let failure: Error | undefined;
-    let force: ReturnType<typeof setTimeout> | undefined;
-    let flushDeadline: ReturnType<typeof setTimeout> | undefined;
-    let deadline: ReturnType<typeof setTimeout> | undefined;
+    let force: (() => void) | undefined;
+    let flushDeadline: (() => void) | undefined;
+    let deadline: (() => void) | undefined;
     let resolve!: () => void;
     let reject!: (error: Error) => void;
     const completion = new Promise<void>((res, rej) => {
@@ -198,9 +200,9 @@ export namespace TtscGraphLinePeer {
       });
     child.once("close", (code, signal) => {
       joined = true;
-      if (force !== undefined) clearTimeout(force);
-      if (flushDeadline !== undefined) clearTimeout(flushDeadline);
-      if (deadline !== undefined) clearTimeout(deadline);
+      force?.();
+      flushDeadline?.();
+      deadline?.();
       if (joinFailed) return;
       const error = retirementError(code, signal, forced, failure);
       if (error !== undefined) reject(error);
@@ -226,16 +228,16 @@ export namespace TtscGraphLinePeer {
           failure = error instanceof Error ? error : new Error(String(error));
         }
       }
-      deadline = setTimeout(() => {
+      deadline = host.schedule(() => {
         if (joined) return;
         // Failure is final before destroying our streams can induce Node close.
         // Foreign descendants may retain inherited pipe endpoints; release our
         // endpoints without claiming their lifetime was joined or killing them.
         joinFailed = true;
         reject(new Error("@ttsc/graph: peer shutdown could not be joined"));
-        if (force !== undefined) clearTimeout(force);
-        if (flushDeadline !== undefined) clearTimeout(flushDeadline);
-        if (deadline !== undefined) clearTimeout(deadline);
+        force?.();
+        flushDeadline?.();
+        deadline?.();
         lines.removeListener("line", events.line);
         lines.close();
         child.removeListener("error", events.error);
@@ -247,9 +249,9 @@ export namespace TtscGraphLinePeer {
       }, TERMINATION_GRACE_MS);
     };
     const startTerminationGrace = () => {
-      if (flushDeadline !== undefined) clearTimeout(flushDeadline);
+      flushDeadline?.();
       if (joined || force !== undefined || deadline !== undefined) return;
-      force = setTimeout(forceTerminationAndJoin, TERMINATION_GRACE_MS);
+      force = host.schedule(forceTerminationAndJoin, TERMINATION_GRACE_MS);
     };
     return {
       get stderr() {
@@ -281,7 +283,7 @@ export namespace TtscGraphLinePeer {
             queueMicrotask(() => {
               if (joined || force !== undefined || deadline !== undefined)
                 return;
-              flushDeadline = setTimeout(
+              flushDeadline = host.schedule(
                 forceTerminationAndJoin,
                 TERMINATION_GRACE_MS,
               );

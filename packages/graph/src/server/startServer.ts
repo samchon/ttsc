@@ -1,5 +1,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
+import { GraphHost } from "../internal/GraphHost";
+import type { IGraphHost } from "../internal/IGraphHost";
 import { TtscGraphSession } from "../model/TtscGraphSession";
 import { createServer } from "./createServer";
 import { formatGraphFailure } from "./formatGraphFailure";
@@ -21,45 +23,47 @@ import { formatGraphFailure } from "./formatGraphFailure";
  * @evidence contracts/performance.md#reuse-equivalent-work One resident session is shared by all tool calls for the selected project and refreshes its generation before use.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The server owns at most one session; transport close or stdin end joins its child processes and pending requests; shutdown failure retains its nonzero exit and nested passive diagnostic.
  */
-export async function startServer(options: {
-  /** Project working directory, defaulting to the process directory. */
-  cwd?: string;
+export async function startServer(
+  options: {
+    /** Project working directory, defaulting to the process directory. */
+    cwd?: string;
 
-  /**
-   * Configuration path interpreted relative to cwd, defaulting to
-   * tsconfig.json.
-   */
-  tsconfig?: string;
+    /**
+     * Configuration path interpreted relative to cwd, defaulting to
+     * tsconfig.json.
+     */
+    tsconfig?: string;
 
-  /** Upstream mapper permission fixed for this server's resident session. */
-  runExternalCode?: boolean;
+    /** Upstream mapper permission fixed for this server's resident session. */
+    runExternalCode?: boolean;
 
-  /** Server version reported in the MCP handshake. */
-  version: string;
-}): Promise<void> {
+    /** Server version reported in the MCP handshake. */
+    version: string;
+  },
+  host: IGraphHost = GraphHost.NATIVE,
+): Promise<void> {
   const cwd = options.cwd ?? process.cwd();
   const tsconfig = options.tsconfig ?? "tsconfig.json";
   let session: TtscGraphSession | undefined;
   const server = createServer(async () => {
     if (closed) throw new Error("@ttsc/graph: server is closed");
-    session ??= new TtscGraphSession({
-      cwd,
-      tsconfig,
-      runExternalCode: options.runExternalCode,
-    });
+    session ??= new TtscGraphSession(
+      { cwd, tsconfig, runExternalCode: options.runExternalCode },
+      host,
+    );
     return session.graph();
   }, options.version);
-  const transport = new StdioServerTransport();
+  const transport = new StdioServerTransport(host.stdin, host.stdout);
   let closed = false;
   const closeSession = () => {
     if (closed) return;
     closed = true;
     void session?.close().catch((error: unknown) => {
-      process.stderr.write(`@ttsc/graph: ${formatGraphFailure(error)}\n`);
-      process.exitCode = 1;
+      host.write("stderr", `@ttsc/graph: ${formatGraphFailure(error)}\n`);
+      host.complete(1);
     });
   };
   transport.onclose = closeSession;
-  process.stdin.once("end", closeSession);
+  host.stdin.once("end", closeSession);
   await server.connect(transport);
 }

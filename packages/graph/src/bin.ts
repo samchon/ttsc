@@ -1,18 +1,5 @@
 #!/usr/bin/env node
 
-import { runGraph } from "./index";
-import { GraphArgumentError } from "./launcherArgs";
+import { launchGraph } from "./internal/launchGraph";
 
-try {
-  const code = runGraph(process.argv.slice(2));
-  if (typeof code === "number") {
-    process.exitCode = code;
-  }
-} catch (error) {
-  if (error instanceof GraphArgumentError) {
-    process.stderr.write(`@ttsc/graph: ${error.message}\n`);
-    process.exitCode = 2;
-  } else {
-    throw error;
-  }
-}
+launchGraph(process.argv.slice(2));
