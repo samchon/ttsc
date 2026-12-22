@@ -65,7 +65,7 @@ func TestEmitProvenanceNamesOnlyProvenOwners(t *testing.T) {
     if err != nil {
       t.Fatal(err)
     }
-    for _, name := range []string{"one.js", "one.d.ts", "one.js.map", "shared.js", "changed.js", "lost.js", "half.js", "failed.js", "skipped.js", "stranger.js"} {
+    for _, name := range []string{"one.js", "one.d.ts", "one.js.map", "shared.js", "changed.js", "lost.js", "half.js", "failed.js", "skipped.js", "stranger.js", "stranger.mjs", "stranger.cjs", "stranger.jsx"} {
       data := &shimcompiler.WriteFileData{SkippedDtsWrite: name == "skipped.js"}
       if err := recorded(shimtspath.RootedFilePathFromAbsolute(root+"/dist/"+name), "", data); (err != nil) != (name == "failed.js") {
         t.Errorf("writing %s answered %v", name, err)
@@ -74,12 +74,15 @@ func TestEmitProvenanceNamesOnlyProvenOwners(t *testing.T) {
     return snapshot()
   }
   want := map[string][]string{
-    native("dist/one.js"):      {native("src/one.ts")},
-    native("dist/shared.js"):   {native("src/shared.ts"), native("src/shared.tsx")},
-    native("dist/changed.js"):  {},
-    native("dist/lost.js"):     {},
-    native("dist/half.js"):     {},
-    native("dist/stranger.js"): {},
+    native("dist/one.js"):       {native("src/one.ts")},
+    native("dist/shared.js"):    {native("src/shared.ts"), native("src/shared.tsx")},
+    native("dist/changed.js"):   {},
+    native("dist/lost.js"):      {},
+    native("dist/half.js"):      {},
+    native("dist/stranger.js"):  {},
+    native("dist/stranger.mjs"): {},
+    native("dist/stranger.cjs"): {},
+    native("dist/stranger.jsx"): {},
   }
   got := record()
   if !reflect.DeepEqual(got, want) {

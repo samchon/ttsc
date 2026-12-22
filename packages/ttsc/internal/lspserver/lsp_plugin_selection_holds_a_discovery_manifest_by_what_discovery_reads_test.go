@@ -145,12 +145,17 @@ func TestPluginSelectionHoldsADiscoveryManifestByWhatDiscoveryReads(t *testing.T
   }
   write(descriptor, `{"plugins":[]}`)
   recorded := projectInputReloadFileDigest(manifest)
-  write(manifest, strings.Replace(original, `"app"`, `"other"`, 1))
+  moved := strings.Replace(original, `"app"`, `"other"`, 1)
+  write(manifest, moved)
   stale, err := construct(members, recorded)
   if err != nil {
     t.Fatal(err)
   }
-  write(manifest, strings.Replace(original, `"ttsc"`, `"ttsc --watch"`, 1))
+  // The members still say what construction met, which the launcher never read.
+  if stale.current() {
+    t.Fatal("bytes the launcher never recorded passed as the selection")
+  }
+  write(manifest, strings.Replace(moved, `"ttsc"`, `"ttsc --watch"`, 1))
   if stale.current() || !stale.matchesChange(newProjectInputProbes(), manifest) {
     t.Fatal("a manifest moved before construction keeps its whole digest")
   }

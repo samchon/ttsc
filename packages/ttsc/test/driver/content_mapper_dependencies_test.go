@@ -57,6 +57,10 @@ func TestContentMapperDependenciesFollowTheUpstreamProject(t *testing.T) {
       if !filepath.IsAbs(actual) {
         actual = filepath.Join(root, actual)
       }
+      // A consumer looks each input up by the key every other list uses.
+      if key := driver.TransformOutputKey(root, actual); input != key {
+        t.Fatalf("mapper input %s is not the key %s", input, key)
+      }
       name := filepath.Base(actual)
       if name != "package.json" && name != "schema.txt" {
         t.Fatalf("unexpected mapper input: %s", input)

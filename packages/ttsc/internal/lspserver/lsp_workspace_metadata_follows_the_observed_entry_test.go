@@ -73,6 +73,13 @@ func TestLSPWorkspaceMetadataFollowsTheObservedEntry(t *testing.T) {
     }
   }
 
+  // A reused inode with equal times leaves only the text of the link to differ.
+  retargeted := selection.workspaceFiles[1]
+  retargeted.target += "-other"
+  if retargeted.current() {
+    t.Error("a link with another target passed the previous proof")
+  }
+
   absent, directoryMode := filepath.Join(root, "absent"), uint32(0o040666)
   for name, row := range map[string]struct {
     change  func(*NativePluginWorkspaceFile)

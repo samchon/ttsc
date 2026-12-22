@@ -178,6 +178,22 @@ func TestPluginSelectionInputsJudgeEveryEntry(t *testing.T) {
     })
   }
 
+  // Few file systems hold a name outside UTF-8, so an ordinary one stands for it.
+  t.Run("raw file", func(t *testing.T) {
+    location := filepath.Join(t.TempDir(), "raw")
+    write(t, location)
+    selection := pluginSelectionInputs{rawFiles: map[string]string{location: projectInputReloadFileDigest(location)}}
+    if !selection.current() || !selection.rawSelectionCurrent() {
+      t.Fatal("an unchanged raw file is not current")
+    }
+    if err := os.WriteFile(location, []byte("package other\n"), 0o644); err != nil {
+      t.Fatal(err)
+    }
+    if selection.current() || selection.rawSelectionCurrent() {
+      t.Fatal("a changed raw file is current")
+    }
+  })
+
   t.Run("empty source directory", func(t *testing.T) {
     directory := filepath.Join(t.TempDir(), "rules")
     mkdir(t, directory)
