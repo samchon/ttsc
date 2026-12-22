@@ -36,12 +36,29 @@ type GitCommand func(arguments []string, input string) ([]byte, error)
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller decides when an answer can be kept.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Cmd.Output owns the child, its pipes and its copy goroutines until it returns.
 func RunGit(arguments []string, input string) ([]byte, error) {
-  cmd := exec.Command("git", arguments...)
-  cmd.Stdin = strings.NewReader(input)
+  cmd := gitProcess(arguments, input, os.Environ())
   observation := e2etrace.BeginCommand(cmd, "Output")
   out, err := cmd.Output()
   observation.Result(err)
   return out, err
+}
+
+// gitProcess prepares the process of one Git command. It leaves out the
+// variables that select a repository: Git sets them for its hooks, and they
+// take precedence over the worktree a question names with -C
+// (samchon/ttsc#2500).
+func gitProcess(arguments []string, input string, environment []string) *exec.Cmd {
+  cmd := exec.Command("git", arguments...)
+  cmd.Stdin = strings.NewReader(input)
+  cmd.Env = slices.DeleteFunc(slices.Clone(environment), func(variable string) bool {
+    name, _, _ := strings.Cut(variable, "=")
+    switch strings.ToUpper(name) {
+    case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX":
+      return true
+    }
+    return false
+  })
+  return cmd
 }
 
 // GitIgnoredFiles returns the graph's source files that git ignores: generated
@@ -95,19 +112,22 @@ func PhysicalSources(g *Graph) []string {
 // Every repository is asked about its own files only. Git ends check-ignore
 // with a fatal error at the first path outside the repository or inside one of
 // its submodules, and the paths after it would stay unanswered
-// (samchon/ttsc#2353).
+// (samchon/ttsc#2353). A path that crosses a symbolic link ends it too, so a
+// file is asked about at its physical place, where Git tracks it
+// (samchon/ttsc#2500).
 //
 // @evidence contracts/common.md#principled-implementation Git check-ignore decides membership by the ignore rules and index of the repository that holds each file, over its NUL-delimited protocol. A failed query contributes no ignored path, because this optional result has no error lane.
 // @evidence contracts/common.md#clear-and-simple-design The files are grouped, asked and read by one function each, and the command that runs Git is the caller's.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No answer is guessed for a file Git did not name.
 // @evidence contracts/common.md#meaningful-documentation The comment states every empty result and why repositories are asked apart.
-// @evidence contracts/portability.md#os-neutral-implementation Each repository is named in the compiler's own spelling, and the -z protocol carries filenames without quoting.
+// @evidence contracts/portability.md#os-neutral-implementation Answers return to the compiler's own spelling whichever physical path was asked about, and the -z protocol carries filenames without quoting.
 // @evidence contracts/performance.md#efficient-algorithms One command per repository evaluates all of its files, so a project inside one repository starts one process.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A caller that keeps the answer observes GitIgnoreInputs and ReadGitConfiguration to know when to ask again.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The command owns its process until it returns. The returned substrings can retain the complete output.
 func GitIgnoredPaths(files []string, git GitCommand) map[string]bool {
   ignored := map[string]bool{}
-  for top, owned := range newGitRepositories().group(files) {
+  groups, spellings := newGitRepositories().group(files)
+  for top, owned := range groups {
     if top == "" {
       continue
     }
@@ -116,7 +136,9 @@ func GitIgnoredPaths(files []string, git GitCommand) map[string]bool {
     // whatever it holds.
     out, _ := git([]string{"-C", top, "check-ignore", "--stdin", "-z"}, gitIgnoreQuery(owned))
     for _, path := range gitIgnoredAnswer(string(out)) {
-      ignored[path] = true
+      for _, file := range spellings[path] {
+        ignored[file] = true
+      }
     }
   }
   if len(ignored) == 0 {
@@ -128,8 +150,9 @@ func GitIgnoredPaths(files []string, git GitCommand) map[string]bool {
 // GitIgnoreInputs lists, in ascending order, the paths whose content decides
 // GitIgnoredPaths for the files: each .gitignore from a file's directory up to
 // its worktree root, the exclude file and index of its repository, and the
-// places a .git could appear that would give the file another one. The paths
-// need not exist.
+// places a .git could appear that would give the file another one. A file
+// reached through a link adds the directory it is named in, which becomes
+// another one when the link moves. The paths need not exist.
 //
 // The worktree roots are returned beside them. What Git's configuration adds
 // for each is ReadGitConfiguration's.
@@ -143,10 +166,17 @@ func GitIgnoredPaths(files []string, git GitCommand) map[string]bool {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller keeps the list with the answer it belongs to.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing outlives the returned list.
 func GitIgnoreInputs(files []string) (paths, worktrees []string) {
-  repositories := newGitRepositories()
   inputs := map[string]bool{}
   visited := map[string]bool{}
-  for top, owned := range repositories.group(files) {
+  groups, spellings := newGitRepositories().group(files)
+  for asked, named := range spellings {
+    for _, file := range named {
+      if file != asked {
+        inputs[filepath.Dir(file)] = true
+      }
+    }
+  }
+  for top, owned := range groups {
     if top != "" {
       worktrees = append(worktrees, top)
       common, private := gitDirectories(top)
@@ -173,25 +203,50 @@ func GitIgnoreInputs(files []string) (paths, worktrees []string) {
   return slices.Sorted(maps.Keys(inputs)), worktrees
 }
 
-// gitRepositories finds the worktree root that holds a directory, asking the
-// disk once per directory.
+// gitRepositories finds the physical place of a directory and the worktree root
+// that holds it, asking the disk once per directory.
 type gitRepositories struct {
-  tops map[string]string
+  tops     map[string]string
+  physical map[string]string
 }
 
 func newGitRepositories() *gitRepositories {
-  return &gitRepositories{tops: map[string]string{}}
+  return &gitRepositories{tops: map[string]string{}, physical: map[string]string{}}
 }
 
-// group divides the files by their worktree root, with "" for the files no
-// repository holds.
-func (r *gitRepositories) group(files []string) map[string][]string {
-  groups := map[string][]string{}
+// group divides the paths to ask about by their worktree root, with "" for
+// those no repository holds. spellings gives the files each path stands for.
+func (r *gitRepositories) group(files []string) (groups, spellings map[string][]string) {
+  groups, spellings = map[string][]string{}, map[string][]string{}
   for _, file := range files {
-    top := r.top(filepath.Dir(file))
-    groups[top] = append(groups[top], file)
+    path := r.locate(file)
+    if _, known := spellings[path]; !known {
+      top := r.top(filepath.Dir(path))
+      groups[top] = append(groups[top], path)
+    }
+    spellings[path] = append(spellings[path], file)
   }
-  return groups
+  return groups, spellings
+}
+
+// locate is the file below the physical place of its directory. A file that is
+// a link itself keeps its name, since Git tracks the link. Without a link
+// before it the file keeps the spelling it has, and so does one whose
+// directory cannot be resolved.
+func (r *gitRepositories) locate(file string) string {
+  directory := filepath.Dir(file)
+  physical, known := r.physical[directory]
+  if !known {
+    physical = directory
+    if resolved, err := filepath.EvalSymlinks(directory); err == nil {
+      physical = resolved
+    }
+    r.physical[directory] = physical
+  }
+  if physical == directory {
+    return file
+  }
+  return filepath.Join(physical, filepath.Base(file))
 }
 
 // top is the nearest directory, from the given one upward, with a .git entry.

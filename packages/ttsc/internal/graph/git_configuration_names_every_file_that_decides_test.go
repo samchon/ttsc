@@ -2,6 +2,7 @@ package graph
 
 import (
   "errors"
+  "os"
   "path/filepath"
   "slices"
   "strings"
@@ -18,12 +19,14 @@ import (
 //     ignore file named twice, one turned off, one only Git can expand, includes
 //     and a failed command.
 //  2. Move the user's files with each variable Git reads.
-//  3. Ask where the installation keeps the system's configuration.
+//  3. List the files of a linked worktree, whose .git names its repository
+//     (samchon/ttsc#2500).
+//  4. Ask where the installation keeps the system's configuration.
 //
 // @evidence contracts/testing.md#behavioral-verification The production functions build each question and read the answer in Git's -z format.
 // @evidence contracts/testing.md#independent-expectations Every expected path is written out from the documentation of git-config and gitignore.
 // @evidence contracts/testing.md#distinguishing-cases A later entry overrides an earlier one, an empty one differs from an absent one, and a relative include resolves against its own file while a relative ignore file resolves against the worktree.
-// @evidence contracts/testing.md#execution-ownership Answers and variables are supplied, so no Git starts and no user file is read.
+// @evidence contracts/testing.md#execution-ownership Answers and variables are supplied, so no Git starts and no user file is read. The two files of the linked worktree lie in the test's own temporary directory.
 func TestGitConfigurationNamesEveryFileThatDecides(t *testing.T) {
   base := t.TempDir()
   at := func(parts ...string) string { return filepath.Join(append([]string{base}, parts...)...) }
@@ -116,6 +119,28 @@ func TestGitConfigurationNamesEveryFileThatDecides(t *testing.T) {
     if lists != 1 {
       t.Errorf("%s: listed %d times", scene.name, lists)
     }
+  }
+
+  // The files that name another repository decide which configuration counts.
+  private := at("app", ".git", "worktrees", "side")
+  for file, content := range map[string]string{
+    at("side", ".git"):                  "gitdir: " + private + "\n",
+    filepath.Join(private, "commondir"): "../..\n",
+  } {
+    if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+      t.Fatal(err)
+    }
+    if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+      t.Fatal(err)
+    }
+  }
+  want := []string{
+    system, at("app", ".git", "config"), at("side", ".git"),
+    filepath.Join(private, "commondir"), filepath.Join(private, "config.worktree"),
+  }
+  slices.Sort(want)
+  if files := GitConfigurationFiles(at("side"), []string{system}, func(string) string { return "" }); !slices.Equal(files, want) {
+    t.Errorf("a linked worktree is configured by %v, want %v", files, want)
   }
 
   usual := filepath.FromSlash("/etc/gitconfig")

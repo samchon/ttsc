@@ -47,7 +47,8 @@ func GitSystemConfiguration(git GitCommand) []string {
 
 // GitConfigurationFiles lists, in ascending order, the configuration files of
 // a worktree that are known without asking Git: the system's, the user's and
-// the repository's own.
+// the repository's own, with the two files that name the repository of a
+// submodule or a linked worktree.
 //
 // @evidence contracts/common.md#principled-implementation The list follows git-config's documented files and the variables that move them.
 // @evidence contracts/common.md#clear-and-simple-design The included files need Git's answer and belong to ReadGitConfiguration.
@@ -62,6 +63,12 @@ func GitConfigurationFiles(top string, system []string, environment func(string)
   files := map[string]bool{
     filepath.Join(common, "config"):           true,
     filepath.Join(private, "config.worktree"): true,
+  }
+  // Naming another repository moves the configuration, index and excludes at
+  // once, while the files of the former one can stand unchanged.
+  if entry := filepath.Join(top, ".git"); private != entry {
+    files[entry] = true
+    files[filepath.Join(private, "commondir")] = true
   }
   for _, file := range system {
     files[file] = true

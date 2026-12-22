@@ -2,10 +2,12 @@ package graph
 
 import (
   "errors"
+  "io"
   "os"
   "os/exec"
   "path/filepath"
   "reflect"
+  "runtime"
   "slices"
   "strings"
   "testing"
@@ -25,13 +27,20 @@ import (
 //  4. Ask about one source per repository while Git answers, finds nothing, stops
 //     midway or is not installed for one of them.
 //  5. Write a question and read answers.
+//  6. Prepare the process of a question asked from inside a Git hook.
+//  7. Reach a source through a linked directory as well, beside a source that is a
+//     link itself (samchon/ttsc#2500).
 //
 // @evidence contracts/testing.md#behavioral-verification The production source list, grouping, input list, query and answer functions run over real directories and authored Git files.
 // @evidence contracts/testing.md#independent-expectations The fixture's .git entries decide each owner, and Git's documented layout (gitdir and commondir files, info/exclude, index, a .gitignore per directory) and -z protocol are written out by hand.
-// @evidence contracts/testing.md#distinguishing-cases A plain repository, a submodule, a linked worktree and an unowned directory contrast; one file declares two nodes, one node has no file and one is a bundled library. Each way a Git command ends is told apart, beside repositories that answered.
-// @evidence contracts/testing.md#execution-ownership Pure in-process calls over the test's owned temporary directory; nothing is started.
+// @evidence contracts/testing.md#distinguishing-cases A plain repository, a submodule, a linked worktree and an unowned directory contrast; one file declares two nodes, one node has no file and one is a bundled library. Each way a Git command ends is told apart, beside repositories that answered. Variables that select a repository contrast with a longer name, another letter case and the user's configuration; a link before the file contrasts with the file as a link.
+// @evidence contracts/testing.md#execution-ownership In-process calls over the test's owned temporary directory; the prepared process is never started. Only the link scene is skipped, on a Windows account that may not create symbolic links.
 func TestGitIgnoreAsksEachRepositoryAboutItsOwnSources(t *testing.T) {
-  base := t.TempDir()
+  // macOS links its temporary directory and Windows can shorten its name.
+  base, err := filepath.EvalSymlinks(t.TempDir())
+  if err != nil {
+    t.Fatal(err)
+  }
   at := func(parts ...string) string { return filepath.Join(append([]string{base}, parts...)...) }
   write := func(content string, parts ...string) string {
     t.Helper()
@@ -68,7 +77,7 @@ func TestGitIgnoreAsksEachRepositoryAboutItsOwnSources(t *testing.T) {
 
   // A temporary directory below somebody's repository belongs to it.
   outer := newGitRepositories().top(base)
-  groups := newGitRepositories().group(sources)
+  groups, _ := newGitRepositories().group(sources)
   want := map[string][]string{
     at("app"):                  {owned, odd},
     at("app", "vendor", "lib"): {submodule},
@@ -168,4 +177,56 @@ func TestGitIgnoreAsksEachRepositoryAboutItsOwnSources(t *testing.T) {
   if answer := gitIgnoredAnswer(""); len(answer) != 0 {
     t.Errorf("an empty answer named %q", answer)
   }
+
+  // A hook's variables would answer for the hook's repository whatever -C says.
+  kept := []string{"PATH=/bin", "GIT_CONFIG_GLOBAL=/me/config", "GIT_DIRECTORY=kept"}
+  hook := gitProcess([]string{"-C", base, "check-ignore"}, "asked", append(slices.Clone(kept),
+    "GIT_DIR=.git", "Git_Work_Tree=/work", "GIT_INDEX_FILE=.git/index", "GIT_COMMON_DIR=.git", "GIT_PREFIX=src/"))
+  if !slices.Equal(hook.Env, kept) {
+    t.Errorf("the process inherits %q, want %q", hook.Env, kept)
+  }
+  if input, err := io.ReadAll(hook.Stdin); err != nil || string(input) != "asked" || !slices.Equal(hook.Args, []string{"git", "-C", base, "check-ignore"}) {
+    t.Errorf("the process runs %q with %q: %v", hook.Args, input, err)
+  }
+
+  t.Run("links", func(t *testing.T) {
+    link := func(target, name string) {
+      t.Helper()
+      if err := os.Symlink(target, name); err != nil {
+        if runtime.GOOS == "windows" {
+          t.Skipf("this account may not create symbolic links: %v", err)
+        }
+        t.Fatal(err)
+      }
+    }
+    link(at("app", "src"), at("alias"))
+    itself := at("app", "src", "link.ts")
+    link(loose, itself)
+    aliased := at("alias", "a.ts")
+
+    // Git stops at a path beyond a link, so it must never be given one.
+    asked := []question{}
+    ignored := GitIgnoredPaths([]string{aliased, itself, owned, linked}, func(arguments []string, input string) ([]byte, error) {
+      asked = append(asked, question{arguments[1], input})
+      return []byte(input), nil
+    })
+    slices.SortFunc(asked, func(a, b question) int { return strings.Compare(a.top, b.top) })
+    if want := []question{
+      {at("app"), owned + "\x00" + itself + "\x00"},
+      {at("side"), linked + "\x00"},
+    }; !slices.Equal(asked, want) {
+      t.Errorf("asked %q, want %q", asked, want)
+    }
+    if want := map[string]bool{aliased: true, itself: true, owned: true, linked: true}; !reflect.DeepEqual(ignored, want) {
+      t.Errorf("ignored=%v want=%v", ignored, want)
+    }
+
+    // The linked directory is observed, since its link can move.
+    direct, _ := GitIgnoreInputs([]string{owned})
+    want := append(slices.Clone(direct), at("alias"))
+    slices.Sort(want)
+    if inputs, worktrees := GitIgnoreInputs([]string{aliased}); !slices.Equal(inputs, want) || !slices.Equal(worktrees, []string{at("app")}) {
+      t.Errorf("%s is decided by %v in %v, want %v", aliased, inputs, worktrees, want)
+    }
+  })
 }
