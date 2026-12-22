@@ -139,10 +139,7 @@ export function test_watch_paths_select_outermost_directories_by_prefix(): void 
   link("other", "x/y");
   links.doubt(at("x/y"));
   assert.deepEqual(links.settle(), [at("x/y")]);
-  assert.deepEqual(
-    select(),
-    [...outermost, at("x/linked"), at("x/y")].sort(),
-  );
+  assert.deepEqual(select(), [...outermost, at("x/linked"), at("x/y")].sort());
 
   // A name the listing can spell differently is asked about itself, once.
   asked.length = 0;
@@ -160,5 +157,8 @@ export function test_watch_paths_select_outermost_directories_by_prefix(): void 
     ]) as unknown as typeof fs.readdirSync,
     () => true,
   );
-  assert.deepEqual([cased.has(at("Data")), cased.has(at("data"))], [true, false]);
+  assert.deepEqual(
+    [cased.has(at("Data")), cased.has(at("data"))],
+    [true, false],
+  );
 }

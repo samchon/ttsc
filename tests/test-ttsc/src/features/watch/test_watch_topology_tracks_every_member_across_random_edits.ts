@@ -27,8 +27,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * The Program is what `main.ts` reaches through imports, so untracked sources
  * lie beside it; an import added to a member is followed by a build that
  * reports or throws, as `runWatch` follows it. Events are those each backend
- * delivers: Windows watches recursively, Linux and macOS per directory. The seeds
- * take turns over the three, on every system.
+ * delivers: Windows watches recursively, Linux and macOS per directory. The
+ * seeds take turns over the three, on every system.
  *
  * 1. Watch a project whose listing is the sources `main.ts` reaches, with
  *    untracked sources and a `package.json` written past the file-time slack.

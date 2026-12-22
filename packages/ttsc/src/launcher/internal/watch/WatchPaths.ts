@@ -118,8 +118,8 @@ export namespace WatchPaths {
    * @param identities The decision's lexical identity transaction.
    * @param platform Separator semantics; defaults to the host platform.
    * @param linked Whether the entry at a path is a link. Asked only about the
-   *   path components between an entry and its nearest containing entry; without
-   *   it every contained entry counts as heard.
+   *   path components between an entry and its nearest containing entry;
+   *   without it every contained entry counts as heard.
    * @evidence contracts/common.md#principled-implementation A key is contained exactly when one of its separator-delimited prefixes, with or without the separator, is another entry's lexical key, which is the containment rule of isFilesystemPathIdentityWithin; equal lexical keys keep their last entry as pairwise deletion did. A link between the two ends the recursion of the backend, so it ends containment too.
    * @evidence contracts/common.md#clear-and-simple-design One key-set construction precedes one prefix walk per entry. The nearest container decides, because whatever hears it hears the entry unless a link lies between them.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A sibling sharing a name prefix, such as a/b-c beside a/b, is tested only at separator boundaries and is not contained. Similar physical paths prove nothing about a link.

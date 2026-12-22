@@ -15,7 +15,8 @@ import path from "node:path";
  * A Windows listing marks every reparse point as a link, a cloud placeholder
  * included. A marked entry is therefore confirmed by its own metadata before it
  * counts. A name the listing can spell differently, one with a non-ASCII letter
- * or a Windows short name, is confirmed the same way whatever the listing says.
+ * or a Windows short name, is confirmed the same way whatever the listing
+ * says.
  *
  * @evidence contracts/common.md#principled-implementation The directory entry's own metadata decides whether a watcher stops there. Nothing is concluded from two physical paths that look alike.
  * @evidence contracts/common.md#clear-and-simple-design One question, one way to doubt an answer and one report of the answers that moved. The topology decides what to watch.

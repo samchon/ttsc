@@ -23,8 +23,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    disjoint library directories outside the project, and count path keys and
  *    containment checks during one refresh.
  * 2. Assert the key count stays below what one walk per deep source alone would
- *    cost, and the containment count stays below one check per
- *    pair of directories.
+ *    cost, and the containment count stays below one check per pair of
+ *    directories.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes a real project; the counts come from the WatchPaths operations it calls.
  * @evidence contracts/testing.md#independent-expectations The bounds follow from the fixture's shape: 120 deep sources times 24 levels for repeated walks, and the square of the directory count for pairwise selection.

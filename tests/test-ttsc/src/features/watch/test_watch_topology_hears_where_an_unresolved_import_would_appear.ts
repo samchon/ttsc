@@ -147,9 +147,7 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
         if (fs.existsSync(target)) files.push(target);
         else
           lines.push(
-            ...steps.filter(
-              (step) => !fs.existsSync(/'(.+)'/.exec(step)![1]!),
-            ),
+            ...steps.filter((step) => !fs.existsSync(/'(.+)'/.exec(step)![1]!)),
             `======== Module name '${specifier}' was not resolved. ========`,
           );
       }

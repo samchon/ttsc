@@ -83,9 +83,7 @@ export class UnresolvedImportWatch {
     else this.settle(false);
   }
 
-  /**
-   * The question or decision still in progress, if any.
-   */
+  /** The question or decision still in progress, if any. */
   public get pending(): Promise<void> | undefined {
     return (
       this.asking ??

@@ -25,7 +25,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    told, the closed one hears nothing, and its handle closes after the read.
  * 4. Refuse a registration for lack of watches while a closed handle still holds
  *    one. The handle is released, the registration succeeds and a possible loss
- *    is told. A refusal with nothing to release, or for another reason, throws.
+ *    is told. A refusal with nothing to release, or for another reason,
+ *    throws.
  * 5. Edit a member of a watched project without any event of its own while other
  *    entries fill the queue. The edit is reported.
  *

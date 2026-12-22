@@ -1720,7 +1720,8 @@ export class WatchTopology {
     for (const { changed, gap, lane, rename } of notifications) {
       if (lane !== "compiler") continue;
       if (changed === undefined || gap) return this.links.forget();
-      if (rename || this.backend.platform === "darwin") this.links.doubt(changed);
+      if (rename || this.backend.platform === "darwin")
+        this.links.doubt(changed);
     }
   }
 
@@ -2659,7 +2660,8 @@ export class WatchTopology {
       changed !== undefined &&
       !notification.rename &&
       !notification.gap &&
-      (this.backend.platform === "win32" || this.backend.platform === "linux") &&
+      (this.backend.platform === "win32" ||
+        this.backend.platform === "linux") &&
       !this.unreportedBuild &&
       !this.rootListingPending() &&
       !isPackageManifest(changed) &&

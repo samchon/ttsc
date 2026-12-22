@@ -16,10 +16,10 @@ import { compilerMayReadName } from "./compilerMayReadName";
  * (samchon/ttsc#2268). An unnamed event conservatively selects every surviving
  * tracked input below the watch root. The caller decides from the bytes and the
  * owner whether a candidate moved (`WatchTopology.compilerChangesToReport`); an
- * event alone proves neither an edit nor a replacement. A named
- * event for an untracked path refreshes membership only when that path could
- * move it (namedEventMayMoveMembership); a write the compiler never reads costs
- * no listing. Neither does a file the current program emits (`outputFiles`), as
+ * event alone proves neither an edit nor a replacement. A named event for an
+ * untracked path refreshes membership only when that path could move it
+ * (namedEventMayMoveMembership); a write the compiler never reads costs no
+ * listing. Neither does a file the current program emits (`outputFiles`), as
  * tsc's watch passes over the files its program emitted: the build writes them,
  * and a listing after every build bought nothing (samchon/ttsc#1954).
  *

@@ -121,7 +121,9 @@ export const test_watch_topology_follows_links_and_replaced_directories =
       // A watcher opened on the directory itself is dead once another directory
       // stands there, though a recorded one would still deliver by path.
       const replace = (directory: string, by: string): (() => void) => {
-        const opened = active().filter(({ location }) => location === directory);
+        const opened = active().filter(
+          ({ location }) => location === directory,
+        );
         fs.renameSync(directory, at(`${path.basename(by)}-gone`));
         fs.renameSync(by, directory);
         return () => {

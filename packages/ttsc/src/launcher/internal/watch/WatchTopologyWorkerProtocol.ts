@@ -179,7 +179,10 @@ export namespace WatchTopologyWorkerProtocol {
     (event: "message", listener: (reply: Reply) => void): unknown;
     (event: "error", listener: (error: unknown) => void): unknown;
   };
-  type ListenOnce = (event: "exit", listener: (code: number) => void) => unknown;
+  type ListenOnce = (
+    event: "exit",
+    listener: (code: number) => void,
+  ) => unknown;
   type Post = (request: Request) => void;
   type Terminate = () => Promise<unknown>;
 }

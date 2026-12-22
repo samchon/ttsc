@@ -37,6 +37,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    failed, and the one-shot build follows only a broken transport.
  * 7. Emit beside a check that reports no TypeScript errors: the compiler checks
  *    once and emits without checking again.
+ * 8. Check inside the host of a transform: one process answers both through a
+ *    warning, an error and its repair, no compiler runs beside it, and another
+ *    selected binary starts only after the former host ended.
+ * 9. Fail the plugin setup: the compiler still checks, and the next cycle sets the
+ *    plugins up again, whatever changed.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session runs whole cycles; hosts, native commands and the plugin load are supplied and record what they were asked.
  * @evidence contracts/testing.md#independent-expectations Each change's delivery, each start and each one-shot command follow from the authored answers.
@@ -102,10 +107,12 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     const starts: ResidentCheckProcessOptions[] = [];
     const snapshots: ITtscProjectInputSnapshot[] = [];
     let refusedExit: Error | undefined;
+    let setupFailure: Error | undefined;
     const edges: BuildEdges = {
       node: () => process.execPath,
       plugins: function* () {
         log.push("load");
+        if (setupFailure !== undefined) throw setupFailure;
         return { nativePlugins: plugins } as unknown as ReturnType<
           typeof loadProjectPlugins
         >;
@@ -192,6 +199,7 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     return {
       answer: (name: string, ...next: Reply[]) => replies.set(name, next),
       cycle,
+      failSetup: (error: Error | undefined) => (setupFailure = error),
       refuseExit: (error: Error | undefined) => (refusedExit = error),
       session,
       snapshots,
@@ -406,5 +414,74 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     ]);
   } finally {
     await plain.session.close();
+  }
+
+  // 8. One Program for both stages.
+  const selected = [{ ...lint, linkedCheck: true as const }, compile];
+  const shared = open(selected);
+  try {
+    shared.answer(
+      "compile",
+      { ...reported, programFiles: [a, b, c] },
+      { ...reported, stderr: "warning\n" },
+      { ...reported, status: 1, stderr: "error\n" },
+      reported,
+      new Error("pipe closed"),
+    );
+    const first = await shared.cycle({});
+    assert.deepEqual(first.programFiles, [a, b, c]);
+    assert.deepEqual(log, ["load", "compile starts check-serve", "compile {}"]);
+    const { env } = shared.starts[0]!;
+    assert.deepEqual(
+      (JSON.parse(env.TTSC_LINKED_PLUGINS_JSON!) as { name: string }[]).map(
+        ({ name }) => name,
+      ),
+      ["lint"],
+    );
+    for (const [status, stderr] of [
+      [0, "warning\n"],
+      [1, "error\n"],
+      [0, ""],
+    ] as const) {
+      const result = await shared.cycle({ changed: [a] });
+      assert.deepEqual([result.status, result.stderr], [status, stderr]);
+      assert.deepEqual(log, ['compile {"changed":["a.ts"]}']);
+    }
+    const fallen = await shared.cycle({ changed: [b] });
+    assert.match(fallen.stdout, /compile one-shot/);
+    assert.deepEqual(log, [
+      'compile {"changed":["b.ts"]}',
+      "compile exits",
+      "compile runs check",
+    ]);
+    await shared.cycle({ changed: [a] });
+    selected[1] = plugin("recompiled", "transform", compile.capabilities);
+    await shared.cycle({ reload: true });
+    assert.deepEqual(log, [
+      "compile exits",
+      "load",
+      "recompiled starts check-serve",
+      "recompiled {}",
+    ]);
+  } finally {
+    await shared.session.close();
+  }
+
+  // 9. A repair can lie outside everything the watch reads.
+  const broken = open([lint]);
+  try {
+    broken.failSetup(new Error("the plugin does not link"));
+    for (const change of [{}, { changed: [a] }]) {
+      const failed = await broken.cycle(change);
+      assert.equal(failed.status, 2);
+      assert.match(failed.stderr, /the plugin does not link/);
+      assert.deepEqual(log, ["load", "tsc runs check"]);
+    }
+    broken.failSetup(undefined);
+    broken.answer("lint", reported);
+    assert.equal((await broken.cycle({ changed: [a] })).status, 0);
+    assert.deepEqual(log, ["load", "lint starts check-serve", "lint {}"]);
+  } finally {
+    await broken.session.close();
   }
 }

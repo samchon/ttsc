@@ -57,8 +57,8 @@ export class InotifyQueueGauge {
   }
 
   /**
-   * Open one watch. Its listener hears `rename` without a name when any watch of
-   * the queue may have lost an event.
+   * Open one watch. Its listener hears `rename` without a name when any watch
+   * of the queue may have lost an event.
    *
    * A registration the kernel refuses for lack of watches is tried once more
    * after the closed ones gave theirs back.

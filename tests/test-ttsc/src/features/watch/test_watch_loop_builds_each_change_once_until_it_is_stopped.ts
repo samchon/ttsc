@@ -40,7 +40,8 @@ type Build = (
  *    and its marker follows its diagnostics.
  * 2. One edit starts one build naming it; several within one batch start one.
  * 3. A source created and a member edited while a build runs start exactly one
- *    more build, and the created one is heard afterwards.
+ *    more build, and the created one is heard afterwards. So does one created
+ *    during the first build, whether or not that build still read it.
  * 4. A failed build keeps the watch, and so does a throwing one, whose changes
  *    are not lost: the next build selects everything again.
  * 5. An edited, a deleted and a recreated config each select everything again.
@@ -60,6 +61,7 @@ type Build = (
  */
 export async function test_watch_loop_builds_each_change_once_until_it_is_stopped(): Promise<void> {
   await verifyBuilds();
+  await verifyFirstBuild();
   await verifyConfigTransitions();
   await verifyEnds();
   await verifyFailures();
@@ -183,6 +185,30 @@ async function verifyBuilds(): Promise<void> {
     await watch.stop();
   }
   assert.deepEqual(watch.errors, []);
+}
+
+/** 3, before anything listed the project. */
+async function verifyFirstBuild(): Promise<void> {
+  for (const read of [false, true]) {
+    const watch = open(`first-${read}`);
+    try {
+      watch.next(() => {
+        const before = watch.members();
+        fs.writeFileSync(watch.at("added.ts"), "export const added = 1;\n");
+        watch.deliver(watch.at("added.ts"), "rename");
+        return { programFiles: read ? watch.members() : before };
+      });
+      assert.equal(await watch.settle(), 2, "one more build, and no third");
+      watch.edit("added.ts");
+      assert.equal(await watch.settle(), 3);
+      assert.deepEqual(watch.builds.at(-1), {
+        changed: [watch.at("added.ts")],
+        complete: true,
+      });
+    } finally {
+      await watch.stop();
+    }
+  }
 }
 
 /** 5. */
