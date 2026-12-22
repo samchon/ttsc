@@ -35,6 +35,8 @@ import { resolveSourceBuildCachePaths } from "../../../plugin/internal/source/re
  * @param props.projectRoot The project the compile runs for.
  * @param props.cacheDir The cache directory the compile is given, if any.
  * @param props.env The compile's environment.
+ * @param platform The system the compiler runs on.
+ * @param probe Finds a path, and throws the system's error when it cannot.
  * @evidence contracts/common.md#principled-implementation The Windows return matches the pinned compiler's explicit policy; other hosts probe the physical plugin-cache root's swapped spelling as a proxy for the executable placed beneath it, with the documented Darwin lexical-path limitation.
  * @evidence contracts/common.md#clear-and-simple-design Cache-root selection stays with SourceBuildCacheLayout while this boundary owns the compiler case-policy approximation and swapCase owns Unicode spelling conversion.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The platform branch expresses actual upstream compiler behavior rather than a generic filesystem assumption; unreadable probes conservatively admit more spellings instead of inventing a known project answer.
@@ -44,17 +46,21 @@ import { resolveSourceBuildCachePaths } from "../../../plugin/internal/source/re
  * @evidence contracts/performance.md#reuse-equivalent-work Answers share the physical plugin-root key only after placement and root setup repeat; this avoids repeating the case probe, not the delegated discovery. Native case-policy changes during the process are not revalidated, and the root-to-executable approximation remains conditional even for a cached answer.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The process owns one boolean per distinct physical plugin-cache root; there is no eviction bound, so historical root cardinality grows until process exit, while the probe retains no descriptor.
  */
-export function compilerUsesCaseSensitiveFileNames(props: {
-  /** Explicit cache root; absence uses environment or workspace-local selection. */
-  cacheDir?: string;
+export function compilerUsesCaseSensitiveFileNames(
+  props: {
+    /** Explicit cache root; absence uses environment or workspace-local selection. */
+    cacheDir?: string;
 
-  /** Compile environment; absence uses the current process environment. */
-  env?: NodeJS.ProcessEnv;
+    /** Compile environment; absence uses the current process environment. */
+    env?: NodeJS.ProcessEnv;
 
-  /** Project directory used for workspace-local cache placement. */
-  projectRoot: string;
-}): boolean {
-  if (process.platform === "win32") return false;
+    /** Project directory used for workspace-local cache placement. */
+    projectRoot: string;
+  },
+  platform: NodeJS.Platform = process.platform,
+  probe: (file: string) => unknown = fs.statSync,
+): boolean {
+  if (platform === "win32") return false;
   const env = props.env ?? process.env;
   let root: string;
   try {
@@ -77,7 +83,7 @@ export function compilerUsesCaseSensitiveFileNames(props: {
   if (cached !== undefined) return cached;
   let answer: boolean;
   try {
-    fs.statSync(swapCase(root));
+    probe(swapCase(root));
     answer = false;
   } catch (error) {
     answer = (error as NodeJS.ErrnoException).code === "ENOENT";
