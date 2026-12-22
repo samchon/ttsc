@@ -32,6 +32,7 @@ import { GoToolRuns } from "../source/GoToolRuns";
 import { NativeSourcePackages } from "../source/NativeSourcePackages";
 import { PluginBuildEnvironmentWitness } from "../source/PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "../source/PluginContentIdentities";
+import { SourceBuildCachePreparation } from "../source/SourceBuildCachePreparation";
 import { SourcePluginWorkspace } from "../source/SourcePluginWorkspace";
 import { buildSourcePlugin } from "../source/buildSourcePlugin";
 import { isPathWithin } from "../source/isPathWithin";
@@ -173,6 +174,12 @@ export function loadProjectPlugins(options: {
   skipStandaloneCheck?:
     | true
     | ((plugins: ITtscLoadedNativePlugin[]) => boolean);
+
+  /**
+   * The caller starts check plugins alone, so a transform plugin is neither
+   * selected with Go, built nor returned.
+   */
+  checksOnly?: boolean;
 
   /** Project root override for generated config wrappers. */
   projectRoot?: string;
@@ -407,7 +414,7 @@ export namespace loadProjectPlugins {
     const projectHostInputs = projectSnapshot.hostInputs;
     const projectHostInputHashes = projectSnapshot.hostInputHashes;
     const projectHostInputRealpaths = projectSnapshot.hostInputRealpaths;
-    const entries: ProjectPluginEntries.ProjectPluginEntry[] =
+    const configured: ProjectPluginEntries.ProjectPluginEntry[] =
       options.entries === false
         ? []
         : ProjectPluginEntries.resolvePluginEntries(
@@ -416,7 +423,7 @@ export namespace loadProjectPlugins {
             options.pluginConfigDir,
             projectSnapshot.discovery,
           ).filter((entry) => entry.config.enabled !== false);
-    if (entries.length === 0) {
+    if (configured.length === 0) {
       yield options.onWatchInputs?.([], undefined, {});
       const finalPhase = HostInputObservationPhase.create();
       return {
@@ -492,9 +499,9 @@ export namespace loadProjectPlugins {
       print: options.print,
       additionalProjectRoots,
     };
-    const loadedEntries = withPluginLoaderEnv(
+    const evaluated = withPluginLoaderEnv(
       () =>
-        loadDescriptors(entries, descriptorCache, (entry) => {
+        loadDescriptors(configured, descriptorCache, (entry) => {
           const specifier = entry.config.transform;
           if (typeof specifier !== "string" || specifier.length === 0) {
             throw new Error(
@@ -598,10 +605,25 @@ export namespace loadProjectPlugins {
       identities,
       additionalProjectRoots,
     );
-    const plugins = composePluginSources(
-      entries,
-      loadedEntries.map((entry) => entry.plugin),
-    );
+    // A check may take its source from an aggregate transform, so redirects are
+    // resolved over every plugin before the transforms leave.
+    const admitted = composePluginSources(
+      configured,
+      evaluated.map((entry) => entry.plugin),
+    )
+      .map((plugin, index) => ({
+        entry: configured[index]!,
+        loaded: evaluated[index]!,
+        plugin,
+      }))
+      .filter(
+        ({ plugin }) =>
+          options.checksOnly !== true ||
+          PluginDescriptorAdmission.stage(plugin) === "check",
+      );
+    const entries = admitted.map(({ entry }) => entry);
+    const loadedEntries = admitted.map(({ loaded }) => loaded);
+    const plugins = admitted.map(({ plugin }) => plugin);
 
     const { ttsc: ttscVersion, tsgo: tsgoVersion } = pluginBuildVersions(
       context.projectRoot,
@@ -1060,6 +1082,11 @@ export namespace loadProjectPlugins {
         kind: "linked" as const,
       })),
     ];
+    const cache = new SourceBuildCachePreparation({
+      cacheDir: options.cacheDir,
+      env: effectiveEnv,
+      projectRoot: context.projectRoot,
+    });
     const link = (contributors: readonly ITtscPluginContributor[]) => {
       const utilityModule = resolvePluginGoModule(
         utility!.source,
@@ -1067,6 +1094,7 @@ export namespace loadProjectPlugins {
       );
       return buildSourcePlugin({
         baseDir: context.projectRoot,
+        cache,
         cacheDir: options.cacheDir,
         contributors,
         env: effectiveEnv,
@@ -1138,6 +1166,7 @@ export namespace loadProjectPlugins {
           record,
           buildSourcePlugin({
             baseDir: context.projectRoot,
+            cache,
             cacheDir: options.cacheDir,
             contributors: mergeContributors(
               record.contributors,
@@ -1190,6 +1219,7 @@ export namespace loadProjectPlugins {
                 ? builtTransformHosts.get(record)
                 : buildSourcePlugin({
                     baseDir: context.projectRoot,
+                    cache,
                     cacheDir: options.cacheDir,
                     contributors: record.contributors,
                     env: effectiveEnv,

@@ -12,13 +12,13 @@ import { GoToolResolution } from "./GoToolResolution";
 import { GoWorkspaceEnvironment } from "./GoWorkspaceEnvironment";
 import type { IPluginModuleReplaceDirectory } from "./IPluginModuleReplaceDirectory";
 import type { ITtscBuildContributor } from "./ITtscBuildContributor";
-import type { ITtscSourceBuildCachePaths } from "./ITtscSourceBuildCachePaths";
 import { NativeSourcePackages } from "./NativeSourcePackages";
 import { PluginBinaryUse } from "./PluginBinaryUse";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
 import { PluginContentIdentities } from "./PluginContentIdentities";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
+import { SourceBuildCachePreparation } from "./SourceBuildCachePreparation";
 import type { SourceBuildFilesystemOperations } from "./SourceBuildFilesystemOperations";
 import { SourcePackageArtifacts } from "./SourcePackageArtifacts";
 import { SourcePluginAdmission } from "./SourcePluginAdmission";
@@ -36,8 +36,8 @@ import { prunePackageArtifactRoot } from "./prunePackageArtifactRoot";
 import { prunePluginCacheRoot } from "./prunePluginCacheRoot";
 import { resolveGoCompiler } from "./resolveGoCompiler";
 import { resolvePluginGoModule } from "./resolvePluginGoModule";
-import { resolveSourceBuildCachePaths } from "./resolveSourceBuildCachePaths";
 import { spawnGoTool } from "./spawnGoTool";
+import { waitForPluginBinary } from "./waitForPluginBinary";
 import { withGoBuildCacheLease } from "./withGoBuildCacheLease";
 
 /**
@@ -104,6 +104,12 @@ export function buildSourcePlugin(opts: {
   cacheDir?: string;
   contributors?: readonly ITtscBuildContributor[];
   env?: NodeJS.ProcessEnv;
+
+  /**
+   * The cache directories of this same project, `cacheDir` and environment,
+   * shared by every build of the load; a standalone build prepares its own.
+   */
+  cache?: SourceBuildCachePreparation;
 
   /** Loader-required ownership of the entry and named linked packages. */
   packageOwnership?: readonly {
@@ -340,7 +346,14 @@ function buildSourcePluginAttempt(
     });
   }
   if (!unchanged) throw pluginBuildEnvironmentChanged(opts.pluginName);
-  const paths = resolveSourceBuildCachePaths(opts.baseDir, opts.cacheDir, env);
+  const cache =
+    opts.cache ??
+    new SourceBuildCachePreparation({
+      cacheDir: opts.cacheDir,
+      env,
+      projectRoot: opts.baseDir,
+    });
+  const paths = cache.select();
   SourcePluginAdmission.requireCachesOutsideSources(
     [paths.root, paths.goBuildRoot],
     [...sourceDigests.keys()],
@@ -449,24 +462,11 @@ function buildSourcePluginAttempt(
       );
     }
     OwnedSynchronousProcess.checkpoint();
-    const managePluginCache = !opts.cacheDir && !env.TTSC_CACHE_DIR;
-    if (managePluginCache) {
-      SourceBuildCacheLayout.markDefaultWorkspaceCacheRoot(paths.root);
-    }
-    const manageGoBuildCache = shouldManageSourceBuildCaches(
-      paths,
-      opts.cacheDir,
-      env,
-    );
-    const pluginRoot = managePluginCache
-      ? SourceBuildCacheLayout.canonicalPluginCacheRoot(paths.pluginRoot)
-      : paths.pluginRoot;
-    OwnedSynchronousProcess.checkpoint();
-    SourceBuildCacheLayout.maybePruneSourceBuildCaches(
-      { ...paths, pluginRoot },
-      opts.cacheDir,
-      env,
-    );
+    const {
+      managed: managePluginCache,
+      managesGoBuildCache: manageGoBuildCache,
+      pluginRoot,
+    } = cache.prepare();
     const cacheDir = managePluginCache
       ? canonicalPluginCacheEntry(pluginRoot, key)
       : path.join(pluginRoot, key);
@@ -518,6 +518,11 @@ function buildSourcePluginAttempt(
           "lock-adoption",
         ),
       touch: () => touchCacheEntry(cacheDir),
+      wait: (request) => {
+        // The other builder can hold the lock for as long as a compile takes.
+        cache.forget();
+        return waitForPluginBinary(request);
+      },
       onReleaseFailure: (failure) => {
         if (failure instanceof PluginBuildEnvironmentChangedError)
           failure.retryable = false;
@@ -1372,17 +1377,6 @@ function runGoBuild(
       `ttsc: building plugin "${pluginName}" via "go build" failed:\n${goCommandFailure(result)}`,
     );
   }
-}
-
-/** Report whether this invocation owns and automatically maintains both caches. */
-function shouldManageSourceBuildCaches(
-  paths: ITtscSourceBuildCachePaths,
-  cacheDir: string | undefined,
-  env: NodeJS.ProcessEnv,
-): boolean {
-  return (
-    !cacheDir && !env.TTSC_CACHE_DIR && paths.goBuildRootSource === "ttsc-cache"
-  );
 }
 
 function touchCacheEntry(cacheDir: string): void {
