@@ -27,7 +27,7 @@ func (next nextSourceRequest) Read(dst []byte) (int, error) {
 // @evidence contracts/testing.md#execution-ownership The test restores the CLI streams and owns its temporary project. EOF releases the resident host.
 func TestAPITransformResident(t *testing.T) {
   root := t.TempDir()
-  writeCommandProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"types":[]},"files":["a.ts"]}`)
+  writeCommandProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"types":[]},"files":["a.ts"]}`)
   writeCommandProjectFile(t, root, "a.ts", "export   const a:number=1; // retained\n")
   args := []string{"--cwd", root, "--tsconfig", "tsconfig.json"}
   status, expected, diagnostics := captureCommand(t, func() int { return runAPITransform(args) })

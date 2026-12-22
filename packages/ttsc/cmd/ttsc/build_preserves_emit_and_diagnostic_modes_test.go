@@ -25,7 +25,7 @@ func TestBuildPreservesEmitAndDiagnosticModes(t *testing.T) {
   const mainSource = "export const value: number = 5;\n"
   const nullableSource = "export const value = (input: string | null) => input.length;\n"
   const mistypedSource = "export const value: string = 5;\n"
-  const config = `{"compilerOptions":{"declaration":true,"sourceMap":true,"outDir":"dist","types":[]},"files":["main.ts"]}`
+  const config = `{"compilerOptions":{"lib":["es5"],"declaration":true,"sourceMap":true,"outDir":"dist","types":[]},"files":["main.ts"]}`
   const declarationConfig = `{"extends":"./ordinary.json","compilerOptions":{"emitDeclarationOnly":true}}`
   const checkConfig = `{"extends":"./ordinary.json","compilerOptions":{"noEmit":true}}`
   cases := []struct {

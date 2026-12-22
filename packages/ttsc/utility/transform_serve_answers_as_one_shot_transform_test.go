@@ -43,7 +43,7 @@ func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
     writeCheckServeFile(t, file, text)
     return file
   }
-  write("tsconfig.json", `{"compilerOptions":{"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist"},"include":["src"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"lib":["es5"],"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist"},"include":["src"]}`)
   write("src/provider.ts", "export interface Foo {\n  a: number;\n}\n")
   write("src/consumer.ts", "import type { Foo } from \"./provider\";\nexport const f: Foo = { a: 1 };\n")
   other := write("src/other.ts", "export const other = 1;\n")
