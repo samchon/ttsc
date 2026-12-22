@@ -16,6 +16,8 @@ import (
 //     short of the node.
 //  4. Ask whether nodes span lines, a list misses an entry and which indentation
 //     holds without a tab width.
+//  5. Look for the brackets of type arguments, with and without a list.
+//  6. Make a context without a width and one with it.
 //
 // @evidence contracts/testing.md#behavioral-verification The values the printers put together are compared, and a missed bound would panic.
 // @evidence contracts/testing.md#independent-expectations The offsets are counted by hand in the literal sources.
@@ -74,5 +76,34 @@ func TestPrintHelpersStayInsideTheSource(t *testing.T) {
   }
   if !Join(Text(", "), nil).IsNil() {
     t.Error("joining nothing prints nothing")
+  }
+
+  const generic = "f<A>(b);\n"
+  types := parseTS(t, generic).Statements.Nodes[0].AsExpressionStatement().Expression.AsCallExpression().TypeArguments
+  for _, c := range []struct {
+    name       string
+    src        string
+    list       *shimast.NodeList
+    start, end int
+  }{
+    {"brackets", generic, types, 1, 4},
+    {"no list", generic, nil, -1, -1},
+    {"no entry", generic, &shimast.NodeList{}, -1, 4},
+    {"a missing entry", generic, &shimast.NodeList{Nodes: []*shimast.Node{nil}}, -1, 4},
+    {"no bracket", "f(b);\n", &shimast.NodeList{Nodes: []*shimast.Node{{}}}, -1, 0},
+  } {
+    if start, end := typeArgsStart(c.src, c.list), typeArgsEnd(c.src, c.list); start != c.start || end != c.end {
+      t.Errorf("type arguments with %s: want %d to %d, got %d to %d", c.name, c.start, c.end, start, end)
+    }
+  }
+
+  options := PrintOptions{TabWidth: 8, UseTabs: true, EndOfLine: "crlf", TrailingComma: "none", StartingColumn: 5, BaseIndent: 4}
+  defaults := PrintOptions{PrintWidth: 80, TabWidth: 2, EndOfLine: "lf", TrailingComma: "all"}
+  if got := NewPrintContext(file, options); got.Opts != defaults || got.File != file || got.Source != src {
+    t.Errorf("no width: want the source and every default, got %+v", got.Opts)
+  }
+  options.PrintWidth = 90
+  if got := NewPrintContext(file, options); got.Opts != options {
+    t.Errorf("a width keeps every option: got %+v", got.Opts)
   }
 }
