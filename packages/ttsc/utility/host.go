@@ -28,7 +28,11 @@ type hostOptions struct {
   sourceOnly     bool
   outDir         string
   pluginsJSON    string
-  quiet          bool
+  // linked holds the implementations of the manifest's entries in order. nil
+  // selects those registered in this process, whose manifest then also stands
+  // in the environment.
+  linked         []any
+  quiet         bool
   tsconfig       string
   verbose        bool
   singleThreaded bool
@@ -171,11 +175,17 @@ func RunCheck(args []string) int {
 // @evidence contracts/performance.md#efficient-algorithms One admitted invocation loads and diagnoses a no-emit program and applies its linked hooks; argument/manifest parsing and delegated native project work depend on reached inputs. Optional publication collects that generation's host observations and encodes/writes their JSON, adding input/path/hash bytes and reporting costs; orchestration is not fixed work merely because it calls each phase once. Completion admission preserves streaming writes with constant delivery-tracking state, hashes the requested argv incrementally by its UTF-8 bytes and encodes one fixed-shape receipt containing only PID and digest.
 // @evidence contracts/performance.md#reuse-equivalent-work The loaded generation's latched hooks are used once instead of loading separate check and plugin programs. The acknowledgement reuses that generation's completed report rather than querying another Program.
 // @evidence contracts/performance.md#bound-retention-and-release-resources After flag admission one defer attempts requested observations before returning an acquired Program's checker lease on success, diagnostics or hook failure. Program graphs and temporary observation/JSON state lose local ownership after return; Close is not immediate destruction of all memory. Supplied streams and any written private artifact remain caller-owned, without an invocation-enforced byte cap. Delivery tracking and digest state remain invocation-local; the compact receipt transfers to the caller's stream without retaining the rendered diagnostic batch.
-func RunCheckWithIO(args []string, stdout, stderr io.Writer) (status int) {
+func RunCheckWithIO(args []string, stdout, stderr io.Writer) int {
+  return runCheck(args, nil, stdout, stderr)
+}
+
+// runCheck is RunCheckWithIO with the linked implementations as a value.
+func runCheck(args []string, linked []any, stdout, stderr io.Writer) (status int) {
   opts, ok := parseHostOptions("check", args, stdout, stderr)
   if !ok {
     return 2
   }
+  opts.linked = linked
   opts.noEmit = true
   var prog *driver.Program
   var recovery *driver.TransformGraph
@@ -271,10 +281,16 @@ func RunBuild(args []string) int {
 // @evidence contracts/performance.md#reuse-equivalent-work The same loaded compiler generation validates, emits and optionally publishes its input witnesses; linked program hooks remain latched rather than independently reexecuted for output files. Completed-generation reuse belongs to the caller. The acknowledgement reuses that generation's completed report rather than querying another Program.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Successful loading transfers one Program checker lease to a deferred Close on analysis-only, normal and failure returns. The final writer retains output-path decisions and maps awaiting their carrier without a byte cap, releases pending map entries as their carrier arrives, and reports unfinished pairs at emit completion. Facade graphs, provenance maps, writer closures and serialization buffers lose local ownership when the invocation ends; Close does not destroy all program memory, supplied-stream state or emitted disk artifacts. Callers own stream lifetime and metadata/output removal, with no invocation-enforced byte cap. Delivery tracking and digest state remain invocation-local; the compact receipt transfers to the caller's stream without retaining the rendered diagnostic batch.
 func RunBuildWithIO(args []string, stdout, stderr io.Writer) int {
+  return runBuild(args, nil, stdout, stderr)
+}
+
+// runBuild is RunBuildWithIO with the linked implementations as a value.
+func runBuild(args []string, linked []any, stdout, stderr io.Writer) int {
   opts, ok := parseHostOptions("build", args, stdout, stderr)
   if !ok {
     return 2
   }
+  opts.linked = linked
   prog, entries, diags, ok := loadUtilityProgramWithDiagnostics(opts)
   if !ok || prog == nil {
     driver.WritePrettyDiagnostics(opts.stderr, diags, opts.cwd)
@@ -420,10 +436,17 @@ func RunTransform(args []string) int {
 // @evidence contracts/performance.md#reuse-equivalent-work One compiler generation supplies original observations, transformed ASTs, host inputs, and latched plugin declarations, preserving their shared producer identity.
 // @evidence contracts/performance.md#bound-retention-and-release-resources A loaded Program's checker lease is returned once the response is written or has failed. Recovery graph/proof maps, transformed strings, corrected maps and JSON bytes can overlap until local references leave scope; Close does not immediately destroy all Program or observer state. Caller streams can retain delivered output, and this response path enforces no source, graph or output-byte cap.
 func RunTransformWithIO(args []string, stdout, stderr io.Writer) int {
+  return runTransform(args, nil, stdout, stderr)
+}
+
+// runTransform is RunTransformWithIO with the linked implementations as a
+// value.
+func runTransform(args []string, linked []any, stdout, stderr io.Writer) int {
   opts, ok := parseHostOptions("transform", args, stdout, stderr)
   if !ok {
     return 2
   }
+  opts.linked = linked
   status, prog := transformProject(opts)
   if prog != nil {
     _ = prog.Close()
@@ -764,7 +787,10 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
     fmt.Fprintln(opts.stderr, "ttsc utility: source-only requires one check adapter")
     return nil, nil, nil, false
   }
-  if !opts.residentTransform {
+  for index := range min(len(opts.linked), len(entries)) {
+    entries[index].Plugin = opts.linked[index]
+  }
+  if opts.linked == nil && !opts.residentTransform {
     defer setLinkedPluginManifest(opts.pluginsJSON)()
   }
 

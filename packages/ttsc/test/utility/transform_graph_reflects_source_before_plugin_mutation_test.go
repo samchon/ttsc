@@ -10,7 +10,6 @@ import (
   shimcore "github.com/microsoft/typescript-go/shim/core"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // specifierRewritePlugin mutates every string literal equal to `from` into
@@ -65,9 +64,7 @@ func rewriteSpecifierLiterals(node *shimast.Node, from, to string) {
 // @evidence contracts/testing.md#distinguishing-cases Original resolved graph edge and rewritten output are both asserted; no separately reordered pipeline is executed as a negative control.
 // @evidence contracts/testing.md#execution-ownership TestTransformGraphReflectsSourceBeforePluginMutation is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestTransformGraphReflectsSourceBeforePluginMutation(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
-  driver.RegisterPlugin(specifierRewritePlugin{from: "./types", to: "./rewritten"})
+  t.Parallel()
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "strict": true },
@@ -79,12 +76,10 @@ export const shape: Shape = { id: 1 };
 `)
   writeProjectFile(t, root, "types.ts", "export interface Shape { id: number }\n")
 
-  code, out, errOut := captureUtilityOutput(t, func() int {
-    return utility.RunTransform([]string{
-      "--cwd", root,
-      "--plugins-json", `[{"name":"rewrite","stage":"transform","config":{}}]`,
-    })
-  })
+  code, out, errOut := runUtility(utilityRunTransform, []string{
+    "--cwd", root,
+    "--plugins-json", `[{"name":"rewrite","stage":"transform","config":{}}]`,
+  }, specifierRewritePlugin{from: "./types", to: "./rewritten"})
   if code != 0 || errOut != "" {
     t.Fatalf("RunTransform mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)
   }

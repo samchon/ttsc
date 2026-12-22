@@ -5,9 +5,6 @@ import (
   "path/filepath"
   "strings"
   "testing"
-
-  "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // TestUtilityTransformMapsPrintedTextToItsSource verifies the transform
@@ -33,22 +30,22 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Plain and hashbang inputs differ in where the preamble starts, and the unchanged file carries no map.
 // @evidence contracts/testing.md#execution-ownership TestUtilityTransformMapsPrintedTextToItsSource is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityTransformMapsPrintedTextToItsSource(t *testing.T) {
-  t.Cleanup(resetLinkedPluginRegistry)
+  t.Parallel()
   const source = "export const value = 1;\n"
   for name, authored := range map[string]string{
     "plain":    source,
     "hashbang": "#!/usr/bin/env node\n" + source,
   } {
     t.Run(name, func(t *testing.T) {
-      resetLinkedPluginRegistry()
-      driver.RegisterPlugin(utilityPreamblePlugin{input: filepath.Join(t.TempDir(), "banner.config.cjs")})
-      result := runSourceMapTransform(t, authored, `[{"name":"pre","stage":"transform","config":{}}]`)
+      t.Parallel()
+      plugin := utilityPreamblePlugin{input: filepath.Join(t.TempDir(), "banner.config.cjs")}
+      result := runSourceMapTransform(t, authored, `[{"name":"pre","stage":"transform","config":{}}]`, plugin)
       assertAuthoredValueMapping(t, authored, result)
     })
   }
 
   t.Run("unchanged", func(t *testing.T) {
-    resetLinkedPluginRegistry()
+    t.Parallel()
     result := runSourceMapTransform(t, source, `[]`)
     if result.TypeScript["index.ts"] != source {
       t.Fatalf("an unchanged file was printed differently: %q", result.TypeScript["index.ts"])
@@ -60,8 +57,8 @@ func TestUtilityTransformMapsPrintedTextToItsSource(t *testing.T) {
 }
 
 // runSourceMapTransform transforms a one-file project whose index.ts holds
-// source, under the given linked plugin manifest.
-func runSourceMapTransform(t *testing.T, source, plugins string) utilityTransformResult {
+// source, under the given manifest and its linked plugins.
+func runSourceMapTransform(t *testing.T, source, plugins string, linked ...any) utilityTransformResult {
   t.Helper()
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
@@ -70,9 +67,7 @@ func runSourceMapTransform(t *testing.T, source, plugins string) utilityTransfor
 }
 `)
   writeProjectFile(t, root, "index.ts", source)
-  code, out, errOut := captureUtilityOutput(t, func() int {
-    return utility.RunTransform([]string{"--cwd", root, "--plugins-json", plugins})
-  })
+  code, out, errOut := runUtility(utilityRunTransform, []string{"--cwd", root, "--plugins-json", plugins}, linked...)
   if code != 0 || errOut != "" {
     t.Fatalf("RunTransform mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)
   }

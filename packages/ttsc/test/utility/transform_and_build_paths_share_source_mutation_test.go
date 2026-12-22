@@ -10,7 +10,6 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimprinter "github.com/microsoft/typescript-go/shim/printer"
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // sharedMutationPlugin is a linked source-preamble plugin that injects a real
@@ -73,12 +72,13 @@ func (plugin utilityOrderedEmitPlugin) EmitTransform(driver.PluginContext) (driv
 // @evidence contracts/testing.md#distinguishing-cases The visitors replace only their matching tokens. Source-only transformation contrasts with emit; omitted or reversed linked stages cannot reach 200, and duplicate processing violates each stage's count of one.
 // @evidence contracts/testing.md#execution-ownership TestUtilityTransformAndBuildPathsShareSourceMutation registers and executes the visitors in the test/utility process with captured streams and a temporary project. It installs no external plugin or consumer, starts no product process and does not simulate a compiler or host transport.
 func TestUtilityTransformAndBuildPathsShareSourceMutation(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
-  driver.RegisterPlugin(sharedMutationPlugin{})
+  t.Parallel()
   firstCalls, secondCalls := 0, 0
-  driver.RegisterPlugin(utilityOrderedEmitPlugin{from: "1", to: "100", calls: &firstCalls})
-  driver.RegisterPlugin(utilityOrderedEmitPlugin{from: "100", to: "200", calls: &secondCalls})
+  linked := []any{
+    sharedMutationPlugin{},
+    utilityOrderedEmitPlugin{from: "1", to: "100", calls: &firstCalls},
+    utilityOrderedEmitPlugin{from: "100", to: "200", calls: &secondCalls},
+  }
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "outDir": "bin", "strict": true },
@@ -90,12 +90,10 @@ func TestUtilityTransformAndBuildPathsShareSourceMutation(t *testing.T) {
   manifest := `[{"name":"shared","stage":"transform","config":{}},{"name":"first","stage":"transform","config":{}},{"name":"second","stage":"transform","config":{}}]`
 
   // --- source-to-source path -------------------------------------------------
-  tcode, tout, terr := captureUtilityOutput(t, func() int {
-    return utility.RunTransform([]string{
-      "--cwd", root,
-      "--plugins-json", manifest,
-    })
-  })
+  tcode, tout, terr := runUtility(utilityRunTransform, []string{
+    "--cwd", root,
+    "--plugins-json", manifest,
+  }, linked...)
   if tcode != 0 || terr != "" {
     t.Fatalf("RunTransform mismatch: code=%d stdout=%q stderr=%q", tcode, tout, terr)
   }
@@ -123,13 +121,11 @@ func TestUtilityTransformAndBuildPathsShareSourceMutation(t *testing.T) {
   }
 
   // --- JS emit path ----------------------------------------------------------
-  bcode, bout, berr := captureUtilityOutput(t, func() int {
-    return utility.RunBuild([]string{
-      "--cwd", root,
-      "--emit",
-      "--plugins-json", manifest,
-    })
-  })
+  bcode, bout, berr := runUtility(utilityRunBuild, []string{
+    "--cwd", root,
+    "--emit",
+    "--plugins-json", manifest,
+  }, linked...)
   if bcode != 0 || berr != "" {
     t.Fatalf("RunBuild mismatch: code=%d stdout=%q stderr=%q", bcode, bout, berr)
   }

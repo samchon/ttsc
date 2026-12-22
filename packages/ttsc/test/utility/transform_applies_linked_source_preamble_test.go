@@ -7,7 +7,6 @@ import (
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 type utilityPreamblePlugin struct {
@@ -42,11 +41,9 @@ func stringPointer(value string) *string {
 // @evidence contracts/testing.md#distinguishing-cases The preamble must appear only after hooks run; absence from the JSON output is the failure the assertion detects.
 // @evidence contracts/testing.md#execution-ownership TestUtilityTransformAppliesLinkedSourcePreamble is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityTransformAppliesLinkedSourcePreamble(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
+  t.Parallel()
   root := t.TempDir()
   input := filepath.Join(root, "banner.config.cjs")
-  driver.RegisterPlugin(utilityPreamblePlugin{input: input})
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020" },
   "files": ["index.ts"]
@@ -55,12 +52,10 @@ func TestUtilityTransformAppliesLinkedSourcePreamble(t *testing.T) {
   writeProjectFile(t, root, "index.ts", `export const value = 1;
 `)
 
-  code, out, errOut := captureUtilityOutput(t, func() int {
-    return utility.RunTransform([]string{
-      "--cwd", root,
-      "--plugins-json", `[{"name":"pre","stage":"transform","config":{}}]`,
-    })
-  })
+  code, out, errOut := runUtility(utilityRunTransform, []string{
+    "--cwd", root,
+    "--plugins-json", `[{"name":"pre","stage":"transform","config":{}}]`,
+  }, utilityPreamblePlugin{input: input})
   if code != 0 || errOut != "" {
     t.Fatalf("RunTransform mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)
   }

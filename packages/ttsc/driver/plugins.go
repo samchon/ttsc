@@ -128,7 +128,7 @@ func PluginConfigBaseDir(cwd, tsconfigPath string) string {
 // or arbitrary non-JSON values. Standard Go JSON number decoding applies.
 //
 // @evidence contracts/common.md#principled-implementation Manifest labels/stage and decoded object configuration remain separate; registration pairing uses order rather than treating Name as executable or filesystem identity. The loader's JSON projection/decoding is distinct from preserving an original JavaScript object or its non-JSON values.
-// @evidence contracts/common.md#clear-and-simple-design One serialized registration excludes runtime hook state.
+// @evidence contracts/common.md#clear-and-simple-design The serialized registration excludes runtime hook state; Plugin stays outside JSON.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The schema has no fixture or plugin-package specialization.
 // @evidence contracts/common.md#meaningful-documentation Native field comments and JSON tags explain the boundary following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Name/Stage labels and opaque decoded JSON configuration define no native executable, argument quoting or filesystem-identity policy. Hooks own any path interpretation of their configuration; this schema does not choose platform behavior.
@@ -144,6 +144,10 @@ type PluginEntry struct {
 
   // Stage carries the manifest's requested plugin execution stage.
   Stage string `json:"stage"`
+
+  // Plugin is the entry's implementation when the caller hands it over with
+  // the entry. nil selects the one RegisterPlugin recorded at its position.
+  Plugin any `json:"-"`
 }
 
 // PluginContext is the per-entry context passed to registered linked plugins.

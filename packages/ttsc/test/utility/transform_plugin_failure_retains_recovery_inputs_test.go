@@ -10,7 +10,6 @@ import (
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 type failureHostInputPlugin struct{ input string }
@@ -35,15 +34,13 @@ func (plugin failureHostInputPlugin) ApplyProgram(_ *driver.Program, ctx driver.
 // @evidence contracts/testing.md#distinguishing-cases A failed transform must not publish text, yet must keep its recovery channel; the two halves are asserted separately.
 // @evidence contracts/testing.md#execution-ownership TestTransformPluginFailureRetainsRecoveryInputs is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestTransformPluginFailureRetainsRecoveryInputs(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
+  t.Parallel()
   root := t.TempDir()
   input := filepath.Join(root, "plugin.config.json")
-  driver.RegisterPlugin(failureHostInputPlugin{input: input})
   writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"commonjs","target":"es2020"},"files":["main.ts"]}`)
   writeProjectFile(t, root, "main.ts", "export const value = 1;\n")
   var stdout, stderr bytes.Buffer
-  code := utility.RunTransformWithIO([]string{"--cwd", root, "--plugins-json", `[{"name":"failure","stage":"transform","config":{}}]`}, &stdout, &stderr)
+  code := utilityRunTransform([]string{"--cwd", root, "--plugins-json", `[{"name":"failure","stage":"transform","config":{}}]`}, []any{failureHostInputPlugin{input: input}}, &stdout, &stderr)
   var result struct {
     TypeScript  map[string]string `json:"typescript"`
     Diagnostics []struct {

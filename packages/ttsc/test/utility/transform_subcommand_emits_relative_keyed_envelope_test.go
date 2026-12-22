@@ -5,8 +5,6 @@ import (
   "path/filepath"
   "strings"
   "testing"
-
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // TestTransformSubcommandEmitsRelativeKeyedEnvelope guards the keying of the
@@ -35,7 +33,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases In-project files and the outside-cwd file take different key forms, so a collapsed or '../' key fails.
 // @evidence contracts/testing.md#execution-ownership TestTransformSubcommandEmitsRelativeKeyedEnvelope is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestTransformSubcommandEmitsRelativeKeyedEnvelope(t *testing.T) {
-  resetLinkedPluginRegistry()
+  t.Parallel()
   root := t.TempDir()
   cwd := filepath.Join(root, "proj")
   writeProjectFile(t, root, "ext.ts", "export const ext: number = 7;\n")
@@ -47,9 +45,7 @@ func TestTransformSubcommandEmitsRelativeKeyedEnvelope(t *testing.T) {
   writeProjectFile(t, cwd, "a.ts", "export const a: number = 1;\n")
   writeProjectFile(t, cwd, "b.ts", "export const b: number = 2;\n")
 
-  code, out, errOut := captureUtilityOutput(t, func() int {
-    return utility.RunTransform([]string{"--cwd", cwd})
-  })
+  code, out, errOut := runUtility(utilityRunTransform, []string{"--cwd", cwd})
   if code != 0 || errOut != "" {
     t.Fatalf("RunTransform mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)
   }

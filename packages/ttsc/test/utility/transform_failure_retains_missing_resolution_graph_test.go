@@ -37,17 +37,16 @@ func (plugin failureGraphMutationProbe) ApplyProgram(*driver.Program, driver.Plu
 // @evidence contracts/testing.md#distinguishing-cases The invalid program (no plugin call, graph kept) contrasts with the repaired program (plugin called once).
 // @evidence contracts/testing.md#execution-ownership TestTransformFailureRetainsMissingResolutionGraph is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestTransformFailureRetainsMissingResolutionGraph(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
+  t.Parallel()
   calls := 0
-  driver.RegisterPlugin(failureGraphMutationProbe{calls: &calls})
+  linked := []any{failureGraphMutationProbe{calls: &calls}}
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"commonjs","target":"es2020","strict":true},"files":["main.ts"]}`)
   writeProjectFile(t, root, "main.ts", "import type { Shape } from 'typed-dep';\nexport const value: Shape = { id: 1 };\n")
   writeProjectFile(t, root, "node_modules/typed-dep/package.json", `{"types":"missing.d.ts"}`)
   args := []string{"--cwd", root, "--plugins-json", `[{"name":"probe","stage":"transform","config":{}}]`}
   var stdout, stderr bytes.Buffer
-  code := utility.RunTransformWithIO(args, &stdout, &stderr)
+  code := utilityRunTransform(args, linked, &stdout, &stderr)
   var result struct {
     TypeScript  map[string]string `json:"typescript"`
     Diagnostics []struct {
@@ -92,7 +91,7 @@ func TestTransformFailureRetainsMissingResolutionGraph(t *testing.T) {
   writeProjectFile(t, root, "node_modules/typed-dep/missing.d.ts", "export interface Shape { id: number }\n")
   stdout.Reset()
   stderr.Reset()
-  code = utility.RunTransformWithIO(args, &stdout, &stderr)
+  code = utilityRunTransform(args, linked, &stdout, &stderr)
   if code != 0 || calls != 1 || !strings.Contains(stdout.String(), `"main.ts"`) || stderr.Len() != 0 {
     t.Fatalf("dependency-only repair did not recover: code=%d calls=%d stdout=%s stderr=%s", code, calls, &stdout, &stderr)
   }

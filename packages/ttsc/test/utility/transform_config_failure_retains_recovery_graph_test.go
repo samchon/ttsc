@@ -26,6 +26,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Transform stdout versus check artifact, nil Program config failure versus the existing loaded-Program resolution failure, and both targets distinguish metadata transport from compiler success.
 // @evidence contracts/testing.md#execution-ownership The utility Go suite invokes the maintained APIs in process with owned streams and one temporary project/artifact; no binary build, package installation or subprocess is required.
 func TestTransformConfigFailureRetainsRecoveryGraph(t *testing.T) {
+  t.Parallel()
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{"extends":"./missing.json","files":["main.ts"]}`)
   writeProjectFile(t, root, "main.ts", "export const value = 1;\n")

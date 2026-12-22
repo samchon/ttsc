@@ -44,6 +44,7 @@ func serveUpdateLine(t *testing.T, file, content string) string {
 // @evidence contracts/testing.md#distinguishing-cases The same file is transformed before and after the update, so a stale cache returns the old value and fails.
 // @evidence contracts/testing.md#execution-ownership TestUtilityServeReflectsOverlayUpdate is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityServeReflectsOverlayUpdate(t *testing.T) {
+  t.Parallel()
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "noEmit": true },
@@ -122,6 +123,7 @@ func TestUtilityServeReflectsOverlayUpdate(t *testing.T) {
 // @evidence contracts/testing.md#distinguishing-cases The recovery edit targets b.ts, not the broken a.ts, so it succeeds only if the rejected a.ts buffer was rolled back; a same-file recovery would pass without rollback.
 // @evidence contracts/testing.md#execution-ownership TestUtilityServeUpdateFailureRollsBackAndRecovers is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityServeUpdateFailureRollsBackAndRecovers(t *testing.T) {
+  t.Parallel()
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "noEmit": true },

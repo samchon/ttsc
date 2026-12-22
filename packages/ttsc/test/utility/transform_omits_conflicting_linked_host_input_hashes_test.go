@@ -7,7 +7,6 @@ import (
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 type conflictingHostInputPlugin struct {
@@ -39,11 +38,9 @@ func (plugin conflictingHostInputPlugin) SourcePreamble(ctx driver.PluginContext
 // @evidence contracts/testing.md#distinguishing-cases Two contradictory hashes contrast with a single stable hash that would be published.
 // @evidence contracts/testing.md#execution-ownership TestUtilityTransformOmitsConflictingLinkedHostInputHashes is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityTransformOmitsConflictingLinkedHostInputHashes(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
+  t.Parallel()
   root := t.TempDir()
   input := filepath.Join(root, "strip.config.cjs")
-  driver.RegisterPlugin(conflictingHostInputPlugin{input: input})
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020" },
   "files": ["index.ts"]
@@ -51,12 +48,10 @@ func TestUtilityTransformOmitsConflictingLinkedHostInputHashes(t *testing.T) {
 `)
   writeProjectFile(t, root, "index.ts", "export const value = 1;\n")
 
-  code, out, errOut := captureUtilityOutput(t, func() int {
-    return utility.RunTransform([]string{
-      "--cwd", root,
-      "--plugins-json", `[{"name":"conflict","stage":"transform","config":{}}]`,
-    })
-  })
+  code, out, errOut := runUtility(utilityRunTransform, []string{
+    "--cwd", root,
+    "--plugins-json", `[{"name":"conflict","stage":"transform","config":{}}]`,
+  }, conflictingHostInputPlugin{input: input})
   if code != 0 || errOut != "" {
     t.Fatalf("RunTransform mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)
   }

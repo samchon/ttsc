@@ -1,10 +1,6 @@
 package ttsc_test
 
-import (
-  "testing"
-
-  "github.com/samchon/ttsc/packages/ttsc/utility"
-)
+import "testing"
 
 // TestUtilityFilterUnknownWrapperArgs verifies utility option parsing ignores
 // wrapper-only host flags before the Go flag set sees them.
@@ -23,6 +19,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Inline unknown flags, unknown flags with a separate value, known inline flags and post-'--' arguments are each present in one invocation.
 // @evidence contracts/testing.md#execution-ownership TestUtilityFilterUnknownWrapperArgs is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityFilterUnknownWrapperArgs(t *testing.T) {
+  t.Parallel()
   root := t.TempDir()
 
   // Scenario setup: the project itself is intentionally plain so a failure
@@ -41,17 +38,15 @@ func TestUtilityFilterUnknownWrapperArgs(t *testing.T) {
 
   // Parse assertion: RunCheck would return usage status 2 if filterHostArgs
   // let any wrapper-only flag reach flag.Parse.
-  code, out, errOut := captureUtilityOutput(t, func() int {
-    return utility.RunCheck([]string{
-      "--binary=/ignored/tsgo",
-      "--cache-dir", ".ignored-cache",
-      "--cwd=" + root,
-      "--emit",
-      "--tsconfig=tsconfig.json",
-      "--plugins-json=[]",
-      "--",
-      "--cwd", "/ignored/after-delimiter",
-    })
+  code, out, errOut := runUtility(utilityRunCheck, []string{
+    "--binary=/ignored/tsgo",
+    "--cache-dir", ".ignored-cache",
+    "--cwd=" + root,
+    "--emit",
+    "--tsconfig=tsconfig.json",
+    "--plugins-json=[]",
+    "--",
+    "--cwd", "/ignored/after-delimiter",
   })
   if code != 0 || out != "" || errOut != "" {
     t.Fatalf("RunCheck mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)

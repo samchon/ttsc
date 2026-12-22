@@ -7,7 +7,6 @@ import (
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 type scopedHostInputPlugin struct {
@@ -41,12 +40,9 @@ func (plugin scopedHostInputPlugin) SourcePreamble(ctx driver.PluginContext) (st
 // @evidence contracts/testing.md#distinguishing-cases The hashed plugin and the unproven plugin report the same file, which is the case where a merged map could wrongly certify it.
 // @evidence contracts/testing.md#execution-ownership TestUtilityTransformOmitsCrossPluginHostInputHash is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityTransformOmitsCrossPluginHostInputHash(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
+  t.Parallel()
   root := t.TempDir()
   input := filepath.Join(root, "shared.config.cjs")
-  driver.RegisterPlugin(scopedHostInputPlugin{input: input})
-  driver.RegisterPlugin(scopedHostInputPlugin{hash: true, input: input})
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020" },
   "files": ["index.ts"]
@@ -54,12 +50,10 @@ func TestUtilityTransformOmitsCrossPluginHostInputHash(t *testing.T) {
 `)
   writeProjectFile(t, root, "index.ts", "export const value = 1;\n")
 
-  code, out, errOut := captureUtilityOutput(t, func() int {
-    return utility.RunTransform([]string{
-      "--cwd", root,
-      "--plugins-json", `[{"name":"unproven","stage":"transform","config":{}},{"name":"proven","stage":"transform","config":{}}]`,
-    })
-  })
+  code, out, errOut := runUtility(utilityRunTransform, []string{
+    "--cwd", root,
+    "--plugins-json", `[{"name":"unproven","stage":"transform","config":{}},{"name":"proven","stage":"transform","config":{}}]`,
+  }, scopedHostInputPlugin{input: input}, scopedHostInputPlugin{hash: true, input: input})
   if code != 0 || errOut != "" {
     t.Fatalf("RunTransform mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)
   }

@@ -46,6 +46,7 @@ func serveRequestLine(t *testing.T, file string) string {
 // @evidence contracts/testing.md#distinguishing-cases A project file requested twice contrasts with a non-project file requested once.
 // @evidence contracts/testing.md#execution-ownership TestUtilityServeReturnsCachedPerFileTransform is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityServeReturnsCachedPerFileTransform(t *testing.T) {
+  t.Parallel()
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "noEmit": true },
@@ -112,6 +113,7 @@ func TestUtilityServeReturnsCachedPerFileTransform(t *testing.T) {
 // @evidence contracts/testing.md#distinguishing-cases Zero or two replies for the malformed line would shift every later reply; the valid request after it detects that desynchronization.
 // @evidence contracts/testing.md#execution-ownership TestUtilityServeMalformedRequestStaysFIFOAligned is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityServeMalformedRequestStaysFIFOAligned(t *testing.T) {
+  t.Parallel()
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "noEmit": true },
@@ -169,6 +171,7 @@ func TestUtilityServeMalformedRequestStaysFIFOAligned(t *testing.T) {
 // @evidence contracts/testing.md#distinguishing-cases Newline-terminated lines are the neighbor handled by sibling tests; the last unterminated line is the boundary a line scanner can drop.
 // @evidence contracts/testing.md#execution-ownership TestUtilityServeProcessesFinalLineWithoutNewline is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityServeProcessesFinalLineWithoutNewline(t *testing.T) {
+  t.Parallel()
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "noEmit": true },

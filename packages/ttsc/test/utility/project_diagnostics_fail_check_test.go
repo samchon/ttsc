@@ -3,8 +3,6 @@ package ttsc_test
 import (
   "strings"
   "testing"
-
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // TestUtilityProjectDiagnosticsFailCheck verifies utility check fails on real
@@ -23,6 +21,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A syntactically valid project with a semantic error contrasts with the configuration and plugin failures covered elsewhere.
 // @evidence contracts/testing.md#execution-ownership TestUtilityProjectDiagnosticsFailCheck is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityProjectDiagnosticsFailCheck(t *testing.T) {
+  t.Parallel()
   root := t.TempDir()
 
   // Scenario setup: the invalid assignment reaches prog.Diagnostics rather
@@ -43,9 +42,7 @@ export { value };
 
   // Diagnostic assertion: the utility host must surface semantic diagnostics
   // and return the same failure code used by command wrappers.
-  code, out, errOut := captureUtilityOutput(t, func() int {
-    return utility.RunCheck([]string{"--cwd", root})
-  })
+  code, out, errOut := runUtility(utilityRunCheck, []string{"--cwd", root})
   if code != 2 || out != "" || !strings.Contains(errOut, "Type 'string' is not assignable") {
     t.Fatalf("RunCheck diagnostic mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)
   }

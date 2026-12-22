@@ -5,8 +5,6 @@ import (
   "slices"
   "strings"
   "testing"
-
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // utilityTransformGraph mirrors the graph section of the transform envelope.
@@ -45,7 +43,7 @@ type utilityTransformResultWithGraph struct {
 // @evidence contracts/testing.md#distinguishing-cases Type-only and ambient inputs distinguish the authored graph relationships from a runtime-import-only result; completeness for other language constructs is not certified.
 // @evidence contracts/testing.md#execution-ownership TestTransformSubcommandStampsReferenceGraph is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestTransformSubcommandStampsReferenceGraph(t *testing.T) {
-  resetLinkedPluginRegistry()
+  t.Parallel()
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "strict": true },
@@ -58,9 +56,7 @@ export const shape: Shape = { id: 1 };
   writeProjectFile(t, root, "types.ts", "export interface Shape { id: number }\n")
   writeProjectFile(t, root, "ambient.d.ts", "declare const AMBIENT: string;\n")
 
-  code, out, errOut := captureUtilityOutput(t, func() int {
-    return utility.RunTransform([]string{"--cwd", root})
-  })
+  code, out, errOut := runUtility(utilityRunTransform, []string{"--cwd", root})
   if code != 0 || errOut != "" {
     t.Fatalf("RunTransform mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)
   }

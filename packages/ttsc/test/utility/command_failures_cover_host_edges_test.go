@@ -87,7 +87,7 @@ func TestUtilityCommandFailuresCoverHostEdges(t *testing.T) {
   }
 
   writeProjectFile(t, root, "tsconfig.json", `{
-  "compilerOptions": { "module": "commonjs", "target": "es2020", "outDir": "bin" },
+  "compilerOptions": { "lib": ["es5"], "module": "commonjs", "target": "es2020", "outDir": "bin" },
   "files": ["index.ts"]
 }
 `)
@@ -189,7 +189,7 @@ func TestUtilityCommandFailuresCoverHostEdges(t *testing.T) {
   relativeParent := t.TempDir()
   relativeProject := filepath.Join(relativeParent, "project")
   writeProjectFile(t, relativeProject, "tsconfig.json", `{
-  "compilerOptions": { "module": "commonjs", "target": "es2020" },
+  "compilerOptions": { "lib": ["es5"], "module": "commonjs", "target": "es2020" },
   "files": ["index.ts"]
 }
 `)

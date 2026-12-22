@@ -6,9 +6,6 @@ import (
   "path/filepath"
   "strings"
   "testing"
-
-  "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // TestUtilityBuildAppliesLinkedSourcePreamble verifies linked source-preamble
@@ -18,7 +15,7 @@ import (
 // utility host wraps tsgo's write callback and applies the preamble to
 // every emitted file kind that the plugin targets.
 //
-// 1. Register a linked source-preamble plugin.
+// 1. Hand the host a linked source-preamble plugin.
 // 2. Run utility build with emit enabled and one manifest entry.
 // 3. Assert the generated JavaScript and declaration file contain the preamble text.
 //
@@ -31,11 +28,8 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Declaration output is the neighbor that would miss the preamble if only the parsed-source path applied it; both file kinds are checked.
 // @evidence contracts/testing.md#execution-ownership TestUtilityBuildAppliesLinkedSourcePreamble is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityBuildAppliesLinkedSourcePreamble(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
-  driver.RegisterPlugin(utilityPreamblePlugin{})
+  t.Parallel()
   calls := 0
-  driver.RegisterPlugin(utilityOrderedEmitPlugin{from: "1", to: "2", calls: &calls})
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
@@ -54,13 +48,11 @@ func TestUtilityBuildAppliesLinkedSourcePreamble(t *testing.T) {
   writeProjectFile(t, root, "index.ts", `export const value = 1;
 `)
 
-  code, out, errOut := captureUtilityOutput(t, func() int {
-    return utility.RunBuild([]string{
-      "--cwd", root,
-      "--emit",
-      "--plugins-json", `[{"name":"pre","stage":"transform","config":{}},{"name":"emit","stage":"transform","config":{}}]`,
-    })
-  })
+  code, out, errOut := runUtility(utilityRunBuild, []string{
+    "--cwd", root,
+    "--emit",
+    "--plugins-json", `[{"name":"pre","stage":"transform","config":{}},{"name":"emit","stage":"transform","config":{}}]`,
+  }, utilityPreamblePlugin{}, utilityOrderedEmitPlugin{from: "1", to: "2", calls: &calls})
   if code != 0 || errOut != "" {
     t.Fatalf("RunBuild mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)
   }

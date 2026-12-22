@@ -4,8 +4,6 @@ import (
   "os"
   "path/filepath"
   "testing"
-
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // TestUtilityNoEmitSuppressesOutput verifies the utility build entrypoint
@@ -24,6 +22,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases This fresh project owns the suppressed-output side; sibling builds establish positive emission on their separate inputs, not a same-project toggle here.
 // @evidence contracts/testing.md#execution-ownership TestUtilityNoEmitSuppressesOutput is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityNoEmitSuppressesOutput(t *testing.T) {
+  t.Parallel()
   root := t.TempDir()
 
   // Scenario setup: the project would emit into bin/ without the forced
@@ -43,11 +42,9 @@ func TestUtilityNoEmitSuppressesOutput(t *testing.T) {
 
   // No-emit assertion: successful validation must not create the configured
   // output file when the caller requested analysis-only behavior.
-  code, out, errOut := captureUtilityOutput(t, func() int {
-    return utility.RunBuild([]string{
-      "--cwd", root,
-      "--noEmit",
-    })
+  code, out, errOut := runUtility(utilityRunBuild, []string{
+    "--cwd", root,
+    "--noEmit",
   })
   if code != 0 {
     t.Fatalf("RunBuild --noEmit failed: code=%d stdout=%q stderr=%q", code, out, errOut)

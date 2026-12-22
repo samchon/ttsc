@@ -34,6 +34,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The backslash spelling is the input a forward-slash-only lookup would miss; the normal spelling is the neighbor served by sibling tests.
 // @evidence contracts/testing.md#execution-ownership TestUtilityServeNormalizesBackslashRequestPaths is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityServeNormalizesBackslashRequestPaths(t *testing.T) {
+  t.Parallel()
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "noEmit": true },
