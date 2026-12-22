@@ -49,7 +49,20 @@ func TestFormatParameterPropertiesBreakTheList(t *testing.T) {
       src:     "class A {\n\tconstructor(private x: Foo, public y: Bar) {}\n}\n",
       want:    "class A {\n\tconstructor(\n\t\tprivate x: Foo,\n\t\tpublic y: Bar\n\t) {}\n}\n",
     },
-    {name: "block comment", options: two, src: "class A {\n  constructor(private x: Foo, /* why */ public y: Bar) {}\n}\n"},
+    {
+      name: "default options and a trailing comma",
+      src:  "class A {\n  constructor(private x: Foo, public y: Bar,) {}\n}\n",
+      want: "class A {\n  constructor(\n    private x: Foo,\n    public y: Bar\n  ) {}\n}\n",
+    },
+    // The text of a parameter moves whole; a comment beside one has no place.
+    {
+      name: "comment openers inside parameters",
+      src:  "class A {\n  constructor(private x = \"https://a/*b\", public y: /* c */ Bar) {}\n}\n",
+      want: "class A {\n  constructor(\n    private x = \"https://a/*b\",\n    public y: /* c */ Bar\n  ) {}\n}\n",
+    },
+    {name: "comment between", options: two, src: "class A {\n  constructor(private x: Foo, /* why */ public y: Bar) {}\n}\n"},
+    {name: "comment before the first", options: two, src: "class A {\n  constructor(/* why */ private x: Foo, public y: Bar) {}\n}\n"},
+    {name: "comment behind the last", options: two, src: "class A {\n  constructor(private x: Foo, public y: Bar /* why */) {}\n}\n"},
     {name: "constructor behind the class name", options: two, src: "class A { constructor(private x: Foo, public y: Bar) {} }\n"},
     {name: "broken list", options: two, src: "class A {\n  constructor(\n    private x: Foo,\n    public y: Bar,\n  ) {}\n}\n"},
     {name: "decorated plain parameter", options: two, src: "class A {\n  constructor(@Inject() rate: Foo, kind: Bar) {}\n}\n"},

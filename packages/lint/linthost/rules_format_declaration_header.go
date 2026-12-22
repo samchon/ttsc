@@ -415,7 +415,8 @@ func multiClauseHeader(prefix string, clauses []heritageClauseText, layout decla
     b.WriteString(c.keyword)
     inlineWidth := visualWidth(indent1+c.keyword+" "+strings.Join(c.types, ", "), layout.tabWidth)
     if ci == len(clauses)-1 && !strings.HasPrefix(brace, layout.eol) {
-      inlineWidth += visualWidth(brace, layout.tabWidth)
+      // A class glues its brace only above an empty body, whose `}` follows.
+      inlineWidth += visualWidth(brace, layout.tabWidth) + 1
     }
     if inlineWidth <= layout.printWidth {
       b.WriteString(" ")

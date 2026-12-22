@@ -35,6 +35,25 @@ func TestFormatWhitespaceSettlesLinesOutsideLiterals(t *testing.T) {
     {name: "crlf behind a space", options: crlf, src: "const a = 1; \r\nconst b = 2;\r\n", want: "const a = 1;\r\nconst b = 2;\r\n"},
     {name: "canonical crlf", options: crlf, src: "const a = 1;\r\n\r\nconst b = 2;\r\n"},
 
+    // The gaps between the tokens of one line.
+    {
+      name: "tokens of declarations",
+      src:  "type A=1;\nenum B { c=1 }\nconst { d=1 } = e;\nfunction f(g:1,h=2):3 {}\nclass I { j:1=k; }\ninterface L { m:1 }\n",
+      want: "type A = 1;\nenum B { c = 1 }\nconst { d = 1 } = e;\nfunction f(g: 1, h = 2): 3 {}\nclass I { j: 1 = k; }\ninterface L { m: 1 }\n",
+    },
+    {
+      name: "tokens of expressions",
+      src:  "const a=b?c:d;\ne() , f();\ng (1 , 2);\nnew H (1,2);\nconst i = (j)=>k;\nconst l = { m:1 };\n",
+      want: "const a = b ? c : d;\ne(), f();\ng(1, 2);\nnew H(1, 2);\nconst i = (j) => k;\nconst l = { m: 1 };\n",
+    },
+    {
+      name: "tokens of control flow",
+      src:  "if(a)b();\nwhile(a)b();\nfor(;a;c())b();\nfor(const d in e)b();\nfor(const d of e)b();\n",
+      want: "if (a) b();\nwhile (a) b();\nfor (; a; c()) b();\nfor (const d in e) b();\nfor (const d of e) b();\n",
+    },
+    {name: "tokens on their own lines", src: "const a =\n  b\n  + c;\nd(\n  1\n  , 2);\nwhile (e);\n"},
+    {name: "tokens beside comments", src: "const a /* b */ = /* c */ d;\ne(1 /* f */, /* g */ 2);\n"},
+
     {name: "blank lines in a template", src: "const t = `a\n\n\nb`;\n"},
     {name: "spaces in a nested template", src: "const t = `a${`x \ny`}b`;\n"},
     {name: "spaces around a substitution", src: "const t = `a \n${x} \nb`;\n"},

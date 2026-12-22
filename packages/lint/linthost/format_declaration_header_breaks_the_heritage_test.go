@@ -87,6 +87,19 @@ func TestFormatDeclarationHeaderBreaksTheHeritage(t *testing.T) {
       want:    "export class Fooooooooooo\n  extends Baaaaaaaaaar\n  implements Iiiiiiiiii, Jjjjjjjjjj {}\n",
     },
 
+    {
+      name:    "last clause at the width with an empty body",
+      options: `{"printWidth":29}`,
+      src:     "class C extends Base implements First, Second {}\n",
+      want:    "class C\n  extends Base\n  implements First, Second {}\n",
+    },
+    {
+      name:    "last clause one column too wide with an empty body",
+      options: `{"printWidth":28}`,
+      src:     "class C extends Base implements First, Second {}\n",
+      want:    "class C\n  extends Base\n  implements\n    First,\n    Second {}\n",
+    },
+
     // Type parameters and arguments.
     {
       name:    "type parameters",

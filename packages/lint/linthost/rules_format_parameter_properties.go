@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -100,9 +101,10 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
   if strings.ContainsRune(region, '\n') {
     return // already multi-line
   }
-  // A comment inside the region cannot survive the param-by-param
-  // reconstruction, so abstain rather than drop it.
-  if strings.Contains(region, "//") || strings.Contains(region, "/*") {
+  // The rewrite copies each parameter with the comments inside it. One outside
+  // of them would be lost, so abstain.
+  gaps := commentGaps{src: src, cursor: openPos}
+  if slices.ContainsFunc(params, gaps.commentBefore) || gapHasComment(src, gaps.cursor, closePos) {
     return
   }
 
