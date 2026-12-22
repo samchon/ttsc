@@ -59,6 +59,9 @@ export function test_runtimeemitbundle_index_only_open_still_verifies_every_read
 
     const body = write("body");
     damage(body, "changed body", "CHANGED BODY");
+    // Another process opens it: this one placed the artifact and knows it by
+    // stamps, which a change within one tick of the clock leaves alone.
+    RuntimeEmitBundle.release();
     const indexed = RuntimeEmitBundle.indexed(body);
     assert.ok(indexed !== undefined);
     assert.deepEqual(indexed.outputs(), ["first.js", "second.js"]);
@@ -78,6 +81,7 @@ export function test_runtimeemitbundle_index_only_open_still_verifies_every_read
 
     const index = write("index");
     damage(index, "second.js", "SECOND.JS");
+    RuntimeEmitBundle.release();
     assert.throws(
       () => RuntimeEmitBundle.indexed(index),
       /invalid runtime output bundle checksum/,
