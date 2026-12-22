@@ -18,7 +18,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    project source mentions is not.
  * 2. Rewrite a member under the same fingerprint, then under another: only the
  *    second is read.
- * 3. Take the member away, or make it unreadable: its names go, or every name
+ * 3. Ask with an installed JSX source: every package is named, since the runtime it
+ *    imports stands in no text.
+ * 4. Take the member away, or make it unreadable: its names go, or every name
  *    stays.
  *
  * @evidence contracts/testing.md#behavioral-verification The production scan reads real files and its answers are compared.
@@ -96,6 +98,13 @@ export function test_installed_names_keep_every_package_a_declaration_can_look_f
   assert.deepEqual(ask(["imported", "later"], files, "2"), ["later"]);
 
   // 3.
+  const component = write("node_modules/ui/index.tsx", "export {};\n");
+  assert.deepEqual(
+    ask(["later", "runtime"], new Map([["component", component]]), "2"),
+    ["later", "runtime"],
+  );
+
+  // 4.
   assert.deepEqual(ask(["later"], new Map([["source", source]]), "2"), []);
   fs.rmSync(member);
   assert.deepEqual(ask(["imported", "later"], files, "3"), [
