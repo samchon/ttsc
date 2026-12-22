@@ -139,10 +139,10 @@ export function test_loader_answers_are_asked_once_per_node_and_flags(): void {
     [["--requires", "a.js"], 1],
   ] as const) {
     const quoted = flags.map((flag) => JSON.stringify(flag)).join(" ");
-    for (const [name, other] of [
-      ["execArgv", { ...node, execArgv: [...flags] }],
-      ["NODE_OPTIONS", { ...node, env: { NODE_OPTIONS: quoted } }],
-    ] as const)
+    for (const [name, other] of Object.entries({
+      execArgv: { ...node, execArgv: [...flags] },
+      NODE_OPTIONS: { ...node, env: { NODE_OPTIONS: quoted } },
+    }))
       assert.equal(
         questions(() => {
           assert.equal(ask(other, true), true);
