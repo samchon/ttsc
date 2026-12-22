@@ -4,6 +4,7 @@ import (
   "encoding/json"
   "path/filepath"
   "runtime"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -2999,31 +3000,14 @@ func (promiseNoNative) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (promiseNoNative) Check(ctx *Context, node *shimast.Node) {
-  if ctx.File == nil || fileDeclaresPromise(ctx) {
-    return
-  }
   reported := false
-  forEachFileNodeOf(ctx, []shimast.Kind{
-    shimast.KindNewExpression,
-    shimast.KindPropertyAccessExpression,
-  }, func(child *shimast.Node) {
-    if reported {
+  forEachFileNode(ctx, shimast.KindIdentifier, func(name *shimast.Node) {
+    if reported || identifierText(name) != "Promise" || !isValueReference(name) ||
+      lexicalScopesOf(ctx, name).bindingOf(name) != nil {
       return
     }
-    switch child.Kind {
-    case shimast.KindNewExpression:
-      ne := child.AsNewExpression()
-      if ne != nil && identifierText(ne.Expression) == "Promise" {
-        reported = true
-        ctx.Report(ne.Expression, "\"Promise\" is not defined in ES5 environments.")
-      }
-    case shimast.KindPropertyAccessExpression:
-      obj, _, ok := promisePropertyAccessParts(child)
-      if ok && identifierText(obj) == "Promise" {
-        reported = true
-        ctx.Report(obj, "\"Promise\" is not defined in ES5 environments.")
-      }
-    }
+    reported = true
+    ctx.Report(name, "\"Promise\" is not defined in ES5 environments.")
   })
 }
 
@@ -3036,9 +3020,16 @@ func (promisePreferAwaitToThen) Visits() []shimast.Kind {
 func (promisePreferAwaitToThen) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
   _, method, ok := promiseCallMethod(call)
-  if ok && isPromiseInstanceMethod(method) {
-    ctx.Report(node, "Prefer async/await to promise "+method+"() chains.")
+  if !ok || !isPromiseInstanceMethod(method) || isInsideAwaitOrYield(node) || isCypressChain(node) {
+    return
   }
+  for cur := node.Parent; cur != nil; cur = cur.Parent {
+    if cur.Kind == shimast.KindConstructor {
+      // A constructor cannot await.
+      return
+    }
+  }
+  ctx.Report(node, "Prefer async/await to promise "+method+"() chains.")
 }
 
 type promisePreferCatch struct{}
@@ -3067,9 +3058,22 @@ func (promiseCatchOrReturn) Check(ctx *Context, node *shimast.Node) {
   if stmt == nil || stmt.Expression == nil {
     return
   }
-  if promiseChainHasMethod(stmt.Expression, "then") && !promiseChainHasMethod(stmt.Expression, "catch") {
-    ctx.Report(node, "Promise chains should be returned or terminated with catch().")
+  chain := unwrapReferenceExpression(stmt.Expression)
+  if !isPromiseExpression(chain) || isCypressChain(chain) {
+    return
   }
+  // A callback after `catch()` may reject again, so only the last call counts.
+  if _, method, ok := promiseCallMethod(chain.AsCallExpression()); ok && method == "catch" {
+    return
+  }
+  ctx.Report(node, "Promise chains should be returned or terminated with catch().")
+}
+
+// isCypressChain reports whether node is a chain of Cypress commands. They have
+// `then` as well, but they queue and cannot be awaited.
+func isCypressChain(node *shimast.Node) bool {
+  chain := callChain(node)
+  return len(chain) > 1 && chain[0] == "cy"
 }
 
 type promiseAlwaysReturn struct{}
@@ -3092,8 +3096,90 @@ func (promiseAlwaysReturn) Check(ctx *Context, node *shimast.Node) {
   if body == nil || body.Kind != shimast.KindBlock {
     return
   }
-  if !blockReturnsOrThrows(body) {
-    ctx.Report(callback, "Each then() callback should return a value or throw.")
+  if !statementListCompletion(body.Statements()).normal ||
+    holdsProcessExit(body) && blockReturnsOrThrows(body) ||
+    endsPromiseChain(node) && fillsGlobalThis(body) {
+    return
+  }
+  ctx.Report(callback, "Each then() callback should return a value or throw.")
+}
+
+// isProcessExit reports whether stmt ends the process.
+func isProcessExit(stmt *shimast.Node) bool {
+  if stmt.Kind != shimast.KindExpressionStatement {
+    return false
+  }
+  call := unwrapReferenceExpression(stmt.AsExpressionStatement().Expression)
+  return call != nil && call.Kind == shimast.KindCallExpression &&
+    (isMatchingPropertyAccess(call.AsCallExpression().Expression, "process", "exit") ||
+      isMatchingPropertyAccess(call.AsCallExpression().Expression, "process", "abort"))
+}
+
+func holdsProcessExit(body *shimast.Node) bool {
+  found := false
+  walkFunctionBody(body, func(node *shimast.Node) { found = found || isProcessExit(node) })
+  return found
+}
+
+// fillsGlobalThis reports whether a statement of body assigns to a member of
+// `globalThis`, which is how a script hands on the result of its last callback.
+func fillsGlobalThis(body *shimast.Node) bool {
+  for _, stmt := range body.Statements() {
+    if stmt.Kind != shimast.KindExpressionStatement {
+      continue
+    }
+    expression := unwrapReferenceExpression(stmt.AsExpressionStatement().Expression)
+    if expression == nil || expression.Kind != shimast.KindBinaryExpression {
+      continue
+    }
+    assignment := expression.AsBinaryExpression()
+    if !isAssignmentOperator(assignment.OperatorToken.Kind) {
+      continue
+    }
+    target := unwrapReferenceExpression(assignment.Left)
+    for target != nil {
+      member, ok := referenceMemberParts(target)
+      if !ok {
+        break
+      }
+      target = unwrapReferenceExpression(member.object)
+    }
+    if identifierText(target) == "globalThis" {
+      return true
+    }
+  }
+  return false
+}
+
+// endsPromiseChain reports whether nothing takes the value the call resolves to.
+func endsPromiseChain(node *shimast.Node) bool {
+  for {
+    child, parent := outsideWrappers(node)
+    if parent == nil {
+      return false
+    }
+    switch parent.Kind {
+    case shimast.KindExpressionStatement, shimast.KindVoidExpression:
+      return true
+    case shimast.KindAwaitExpression:
+      node = parent
+    case shimast.KindBinaryExpression:
+      if parent.AsBinaryExpression().OperatorToken.Kind != shimast.KindCommaToken {
+        return false
+      }
+      if parent.AsBinaryExpression().Left == child {
+        return true
+      }
+      node = parent
+    case shimast.KindPropertyAccessExpression:
+      name := identifierText(parent.AsPropertyAccessExpression().Name())
+      if name != "catch" && name != "finally" || !isCalleeOfCall(parent) {
+        return false
+      }
+      _, node = outsideWrappers(parent)
+    default:
+      return false
+    }
   }
 }
 
@@ -3131,6 +3217,10 @@ func (promiseNoReturnInFinally) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindReturnStatement}
 }
 func (promiseNoReturnInFinally) Check(ctx *Context, node *shimast.Node) {
+  if node.AsReturnStatement().Expression == nil {
+    // It ends the callback and gives nothing back.
+    return
+  }
   if fn := nearestFunctionLike(node); fn != nil && isPromiseCallbackFunctionFor(fn, "finally") {
     ctx.Report(node, "Do not return from a Promise finally() callback.")
   }
@@ -3148,9 +3238,30 @@ func (promiseNoNesting) Check(ctx *Context, node *shimast.Node) {
   if !ok || (method != "then" && method != "catch") {
     return
   }
-  if fn := nearestFunctionLike(node); fn != nil && isPromiseCallbackFunction(fn) {
+  outer := enclosingFunctionThat(node, isPromiseReaction)
+  if outer != nil && !argumentsUseBindingOf(ctx, call, outer) {
     ctx.Report(node, "Avoid nesting promise callbacks.")
   }
+}
+
+// argumentsUseBindingOf reports whether an argument of call reads what fn
+// declares. Such a callback cannot move out of fn.
+func argumentsUseBindingOf(ctx *Context, call *shimast.CallExpression, fn *shimast.Node) bool {
+  if call.Arguments == nil {
+    return false
+  }
+  scopes, found := lexicalScopesOf(ctx, fn), false
+  for _, argument := range call.Arguments.Nodes {
+    walkDescendants(argument, func(node *shimast.Node) {
+      if found || !isValueReference(node) {
+        return
+      }
+      binding := scopes.bindingOf(node)
+      found = binding != nil && binding.declaration != fn &&
+        nodeHolds(fn, binding.declaration) && !nodeHolds(argument, binding.declaration)
+    })
+  }
+  return found
 }
 
 type promiseNoCallbackInPromise struct{}
@@ -3164,8 +3275,8 @@ func (promiseNoCallbackInPromise) Check(ctx *Context, node *shimast.Node) {
   if call == nil {
     return
   }
-  if isCallbackCall(call) {
-    if fn := nearestFunctionLike(node); fn != nil && isPromiseCallbackFunction(fn) {
+  if isCallbackName(callCalleeName(call)) {
+    if enclosingFunctionThat(node, isPromiseReaction) != nil && enclosingFunctionThat(node, isDeferredFunction) == nil {
       ctx.Report(node, "Avoid calling callbacks inside promise callbacks.")
     }
     return
@@ -3188,10 +3299,10 @@ func (promiseNoPromiseInCallback) Visits() []shimast.Kind {
 }
 func (promiseNoPromiseInCallback) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || !isPromiseLikeCall(call) || isDirectReturnValue(node) {
+  if call == nil || !isPromiseExpression(node) || isDirectReturnValue(node) {
     return
   }
-  if fn := nearestFunctionLike(node); fn != nil && isErrorFirstCallback(fn) {
+  if enclosingFunctionThat(node, isErrorFirstCallback) != nil {
     ctx.Report(call.Expression, "Avoid using promises inside callbacks.")
   }
 }
@@ -3216,7 +3327,7 @@ func (promisePreferAwaitToCallbacks) Check(ctx *Context, node *shimast.Node) {
     if call == nil {
       return
     }
-    if isCallbackCall(call) {
+    if name := callCalleeName(call); name == "callback" || name == "cb" {
       ctx.Report(node, "Avoid callbacks. Prefer async/await.")
       return
     }
@@ -3523,7 +3634,7 @@ func promiseStaticMethod(node *shimast.Node) (string, bool) {
 
 func isPromiseStaticMethod(method string) bool {
   switch method {
-  case "all", "allSettled", "any", "race", "reject", "resolve", "withResolvers":
+  case "all", "allSettled", "any", "race", "reject", "resolve", "try", "withResolvers":
     return true
   }
   return false
@@ -3537,31 +3648,22 @@ func isPromiseInstanceMethod(method string) bool {
   return false
 }
 
-func isPromiseLikeCall(call *shimast.CallExpression) bool {
-  object, method, ok := promiseCallMethod(call)
+// isPromiseExpression reports whether node is a call that gives a promise by its
+// syntax: a reaction, a static method, or any method of such a call.
+func isPromiseExpression(node *shimast.Node) bool {
+  node = unwrapReferenceExpression(node)
+  if node == nil || node.Kind != shimast.KindCallExpression {
+    return false
+  }
+  object, method, ok := promiseCallMethod(node.AsCallExpression())
   if !ok {
     return false
   }
-  if isPromiseInstanceMethod(method) {
-    return true
+  if identifierText(object) == "Promise" {
+    // It gives an object that holds a promise.
+    return method != "withResolvers"
   }
-  return identifierText(object) == "Promise" && isPromiseStaticMethod(method)
-}
-
-func promiseChainHasMethod(node *shimast.Node, want string) bool {
-  node = stripParens(node)
-  for node != nil && node.Kind == shimast.KindCallExpression {
-    call := node.AsCallExpression()
-    object, method, ok := promiseCallMethod(call)
-    if !ok {
-      return false
-    }
-    if method == want {
-      return true
-    }
-    node = object
-  }
-  return false
+  return isPromiseInstanceMethod(method) || isPromiseExpression(object)
 }
 
 func promiseResolveRejectCall(node *shimast.Node) (string, bool) {
@@ -3599,33 +3701,69 @@ func isPromiseCallbackFunction(fn *shimast.Node) bool {
     isPromiseCallbackFunctionFor(fn, "finally")
 }
 
+// isPromiseReaction reports whether fn handles the outcome of a promise. A
+// callback of `finally` gets none, so ending a chain there is its use.
+func isPromiseReaction(fn *shimast.Node) bool {
+  return isPromiseCallbackFunctionFor(fn, "then") || isPromiseCallbackFunctionFor(fn, "catch")
+}
+
 func isPromiseCallbackFunctionFor(fn *shimast.Node, method string) bool {
-  if fn == nil || !isFunctionLikeKind(fn) {
-    return false
-  }
-  for parent := fn.Parent; parent != nil && parent.Kind == shimast.KindParenthesizedExpression; parent = parent.Parent {
-    fn = parent
-  }
-  callNode := fn.Parent
-  if callNode == nil || callNode.Kind != shimast.KindCallExpression {
-    return false
-  }
-  call := callNode.AsCallExpression()
-  if call == nil || call.Arguments == nil {
-    return false
-  }
-  found := false
-  for _, arg := range call.Arguments.Nodes {
-    if arg == fn {
-      found = true
-      break
+  _, actual, ok := promiseCallMethod(callTaking(fn))
+  return ok && actual == method
+}
+
+// callTaking returns the call that takes the function fn, or `fn.bind(...)`, as
+// an argument. It returns nil when there is none.
+func callTaking(fn *shimast.Node) *shimast.CallExpression {
+  for {
+    child, parent := outsideWrappers(fn)
+    if parent == nil {
+      return nil
+    }
+    switch parent.Kind {
+    case shimast.KindCallExpression:
+      call := parent.AsCallExpression()
+      if call.Arguments == nil || !slices.Contains(call.Arguments.Nodes, child) {
+        return nil
+      }
+      return call
+    case shimast.KindPropertyAccessExpression:
+      if identifierText(parent.AsPropertyAccessExpression().Name()) != "bind" || !isCalleeOfCall(parent) {
+        return nil
+      }
+      _, fn = outsideWrappers(parent)
+    default:
+      return nil
     }
   }
-  if !found {
+}
+
+// isDeferredFunction reports whether fn runs in a later turn of the event loop.
+func isDeferredFunction(fn *shimast.Node) bool {
+  call := callTaking(fn)
+  if call == nil {
     return false
   }
-  _, actual, ok := promiseCallMethod(call)
-  return ok && actual == method
+  name := callCalleeName(call)
+  if name == "" {
+    _, name, _ = promisePropertyAccessParts(call.Expression)
+  }
+  switch name {
+  case "setImmediate", "setTimeout", "requestAnimationFrame", "nextTick":
+    return true
+  }
+  return false
+}
+
+// enclosingFunctionThat returns the nearest function around node that holds, or
+// nil.
+func enclosingFunctionThat(node *shimast.Node, holds func(fn *shimast.Node) bool) *shimast.Node {
+  for fn := nearestFunctionLike(node); fn != nil; fn = nearestFunctionLike(fn) {
+    if holds(fn) {
+      return fn
+    }
+  }
+  return nil
 }
 
 func blockReturnsOrThrows(block *shimast.Node) bool {
@@ -3651,6 +3789,8 @@ func statementReturnsOrThrows(stmt *shimast.Node) bool {
   switch stmt.Kind {
   case shimast.KindReturnStatement, shimast.KindThrowStatement:
     return true
+  case shimast.KindExpressionStatement:
+    return isProcessExit(stmt)
   case shimast.KindBlock:
     return statementsReturnOrThrow(stmt.Statements())
   case shimast.KindIfStatement:
@@ -3758,16 +3898,6 @@ func isCallbackName(name string) bool {
   return false
 }
 
-func isCallbackCall(call *shimast.CallExpression) bool {
-  if call == nil {
-    return false
-  }
-  if isCallbackName(callCalleeName(call)) {
-    return true
-  }
-  return false
-}
-
 func isErrorFirstCallback(fn *shimast.Node) bool {
   if fn == nil || !isFunctionLikeKind(fn) || isPromiseCallbackFunction(fn) {
     return false
@@ -3795,14 +3925,24 @@ func hasErrorFirstCallbackArgument(call *shimast.CallExpression) bool {
   return len(params) > 0 && (parameterIdentifierName(params[0]) == "err" || parameterIdentifierName(params[0]) == "error")
 }
 
+// isArrayIterationCallback reports whether call hands its last argument to an
+// event listener or to an iteration: `xs.map(fn)`, `_.map(xs, fn)`,
+// `map(xs, fn)`. With more arguments the function is a callback for the end.
 func isArrayIterationCallback(call *shimast.CallExpression) bool {
-  _, method, ok := promiseCallMethod(call)
+  count := len(call.Arguments.Nodes)
+  object, method, ok := promiseCallMethod(call)
+  if ok && (method == "on" || method == "once") {
+    return true
+  }
+  takes := 1
   if !ok {
-    return false
+    method, takes = callCalleeName(call), 2
+  } else if name := identifierText(object); name == "_" || name == "lodash" || name == "underscore" {
+    takes = 2
   }
   switch method {
-  case "map", "every", "forEach", "some", "find", "filter", "on", "once":
-    return true
+  case "map", "every", "forEach", "some", "find", "filter":
+    return count == 1 && ok || count == takes
   }
   return false
 }
@@ -3827,27 +3967,6 @@ func isDirectReturnValue(node *shimast.Node) bool {
   if parent.Kind == shimast.KindArrowFunction {
     arrow := parent.AsArrowFunction()
     return arrow != nil && arrow.Body == node
-  }
-  return false
-}
-
-func fileDeclaresPromise(ctx *Context) bool {
-  nodes := fileNodesOf(ctx)
-  for _, kind := range []shimast.Kind{
-    shimast.KindImportClause,
-    shimast.KindImportSpecifier,
-    shimast.KindNamespaceImport,
-    shimast.KindVariableDeclaration,
-    shimast.KindFunctionDeclaration,
-    shimast.KindClassDeclaration,
-    shimast.KindInterfaceDeclaration,
-    shimast.KindTypeAliasDeclaration,
-  } {
-    for _, node := range nodes.ofKind(kind) {
-      if identifierText(node.Name()) == "Promise" {
-        return true
-      }
-    }
   }
   return false
 }

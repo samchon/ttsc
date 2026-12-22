@@ -23,11 +23,11 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`promise/no-nesting`](#rule-promise-no-nesting): Reject nested `then()`/`catch()` calls inside the body of a Promise callback.
 - [`promise/no-new-statics`](#rule-promise-no-new-statics): Reject `new` applied to Promise statics such as `new Promise.resolve(x)`.
 - [`promise/no-promise-in-callback`](#rule-promise-no-promise-in-callback): Reject building a promise chain inside the body of an error-first callback.
-- [`promise/no-return-in-finally`](#rule-promise-no-return-in-finally): Reject `return` from inside a `finally()` callback.
+- [`promise/no-return-in-finally`](#rule-promise-no-return-in-finally): Reject a `return` with a value inside a `finally()` callback.
 - [`promise/no-return-wrap`](#rule-promise-no-return-wrap): Reject `return Promise.resolve(x)` and `return Promise.reject(x)` inside promise callbacks.
 - [`promise/param-names`](#rule-promise-param-names): Enforce canonical parameter names on Promise executor functions.
 - [`promise/prefer-await-to-callbacks`](#rule-promise-prefer-await-to-callbacks): Flag continuation-passing callback shapes.
-- [`promise/prefer-await-to-then`](#rule-promise-prefer-await-to-then): Prefer `await` over explicit `.then()`/`.catch()`/`.finally()` chains inside `async` functions.
+- [`promise/prefer-await-to-then`](#rule-promise-prefer-await-to-then): Prefer `await` over explicit `.then()`/`.catch()`/`.finally()` chains.
 - [`promise/prefer-catch`](#rule-promise-prefer-catch): Prefer `.catch(handler)` over the two-argument form `.then(onFulfilled, onRejected)`.
 - [`promise/spec-only`](#rule-promise-spec-only): Reject non-standard `Promise` statics such as `Promise.done`, `Promise.spread`.
 - [`promise/valid-params`](#rule-promise-valid-params): Enforce the argument counts the Promise spec defines for each method, `Promise.all`/`Promise.race` take exactly one.
@@ -40,7 +40,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 Require every `then()` callback to either `return` a value or `throw`.
 
-A callback that does neither breaks the chain by returning `undefined`.
+A callback that does neither breaks the chain by returning `undefined`. A callback that ends the process passes, and so does the last one of a chain when it assigns to `globalThis`.
 
 Example:
 
@@ -83,6 +83,8 @@ new Promise((resolve) => resolve(1));
 
 Require unreturned promise chains to terminate with `catch()` so unhandled rejections cannot escape.
 
+A callback after `catch()` can reject again, so `catch()` must be the last call. A call such as `Promise.all(a)` is a chain by itself. Cypress commands (`cy.get("a").then(b)`) pass.
+
 Example:
 
 ```ts
@@ -98,7 +100,7 @@ Reject direct invocation of an error-first callback inside a `then()` or `catch(
 
 Synchronously calling the callback from a promise handler can re-enter it on both the fulfilled and rejected paths.
 
-Upstream guidance: defer via `setImmediate`/`process.nextTick` if a callback bridge is required.
+A call inside `setImmediate`, `setTimeout`, `requestAnimationFrame` or `process.nextTick` passes, and so does one inside `finally()`.
 
 Also flags `.then(callback)` / `.catch(callback)` calls whose handler argument is a bare callback-shaped identifier (`callback`, `cb`, `next`, `done`).
 
@@ -151,6 +153,8 @@ Promise.resolve(1);
 
 Reject nested `then()`/`catch()` calls inside the body of a Promise callback. Use chained `.then()` instead.
 
+A nested callback that reads a variable of the callback around it passes, because it cannot move out.
+
 Example:
 
 ```ts
@@ -197,7 +201,7 @@ function done(err: Error | null) {
 
 ### `promise/no-return-in-finally`
 
-Reject `return` from inside a `finally()` callback.
+Reject a `return` with a value inside a `finally()` callback.
 
 The chain's resolved value comes from the prior `then`/`catch`, so any value returned from `finally` is discarded, usually signals confusion about where the chain's value comes from.
 
@@ -249,7 +253,7 @@ new Promise(
 
 ### `promise/prefer-await-to-callbacks`
 
-Flag continuation-passing callback shapes (last parameter is a function and an error-first invocation pattern is detected), suggesting an `async`/`await` rewrite.
+Flag calls of `callback()` or `cb()`, functions whose last parameter has such a name, and calls whose last argument is a function that starts with `err` or `error`. Event listeners and array methods pass.
 
 Intended for codebases that have already migrated their I/O surface to promises and want to keep callers consistent.
 
@@ -264,7 +268,7 @@ function load(callback: () => void) {}
 
 ### `promise/prefer-await-to-then`
 
-Prefer `await` over explicit `.then()`/`.catch()`/`.finally()` chains inside `async` functions.
+Prefer `await` over explicit `.then()`/`.catch()`/`.finally()` chains. A chain inside an `await` or `yield`, inside a constructor or of Cypress commands passes.
 
 Sequential awaits compose more naturally with try/catch and avoid the indentation creep of deeply nested handlers.
 
