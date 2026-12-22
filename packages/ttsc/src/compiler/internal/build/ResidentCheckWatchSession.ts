@@ -501,51 +501,62 @@ export class ResidentCheckWatchSession {
             )
           : undefined;
       let asked = false;
+      let scanned = false;
+      let finished = false;
       const pending = this.pendingChanges.get(EMIT_HOST_ENTRY);
-      const emitted = await WatchInputPublication.runAsync(
-        BuildExecution.runPreparedEmitSteps(
-          {
-            ...buildOptions,
-            watchWriteIfChanged: true,
-            watchBuildInfoFile: emitBuildInfo,
-            onWorkspaceEmit: retireCompilerState,
-            residentCompile,
-            editedFiles:
-              pending?.complete === true && pending.invalidate !== true
-                ? pending.changed
-                : undefined,
-            sourcesMayJoin: (files) =>
-              this.joining.joins(
-                this.pendingChanges.get(EMIT_HOST_ENTRY),
-                files,
-              ),
-            residentBuild: (selected, context) => {
-              asked = true;
-              return this.runResidentBuild(
-                selected,
-                context,
-                timing,
-                generation,
-              );
+      let emitted: TtscBuildResult;
+      try {
+        emitted = await WatchInputPublication.runAsync(
+          BuildExecution.runPreparedEmitSteps(
+            {
+              ...buildOptions,
+              watchWriteIfChanged: true,
+              watchBuildInfoFile: emitBuildInfo,
+              onWorkspaceEmit: retireCompilerState,
+              residentCompile,
+              editedFiles:
+                pending?.complete === true && pending.invalidate !== true
+                  ? pending.changed
+                  : undefined,
+              sourcesMayJoin: (files) => {
+                scanned = true;
+                return this.joining.joins(
+                  this.pendingChanges.get(EMIT_HOST_ENTRY),
+                  files,
+                );
+              },
+              residentBuild: (selected, context) => {
+                asked = true;
+                return this.runResidentBuild(
+                  selected,
+                  context,
+                  timing,
+                  generation,
+                );
+              },
+              residentPlanFile: (name) =>
+                this.buildInfo.file(
+                  execution.projectRoot,
+                  additionalProjectRoots,
+                  name,
+                ),
             },
-            residentPlanFile: (name) =>
-              this.buildInfo.file(
-                execution.projectRoot,
-                additionalProjectRoots,
-                name,
-              ),
-          },
-          execution,
-          withWorkspace,
-          compilers,
-          timing,
-        ),
-      );
+            execution,
+            withWorkspace,
+            compilers,
+            timing,
+          ),
+        );
+        finished = true;
+      } finally {
+        // Imports compared across changes nobody scanned could hide one that
+        // came back (samchon/ttsc#2848).
+        if (asked || !scanned || !finished) this.joining.forget();
+      }
       this.assertOpen(generation);
       // An emit another producer owns needs no host, and nothing else would
       // take the changes kept for one.
-      if (asked) this.joining.forget();
-      else this.retireEmitHost();
+      if (!asked) this.retireEmitHost();
       if (this.emitHostKey === undefined)
         this.pendingChanges.delete(EMIT_HOST_ENTRY);
       own.emitted = emitted.status === 0;

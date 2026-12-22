@@ -30,7 +30,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 6. Edit the entry's imports: one that no member answers lists before anything is
  *    written, so a joining source is written by its host alone
  *    (samchon/ttsc#2585). An import a member answers, one listed for already and a
- *    rule's document list nothing; a lost Program and an unknown path do.
+ *    rule's document list nothing; a lost Program, an unknown path and an import
+ *    that came back after an unread edit do (samchon/ttsc#2848).
  * 7. Edit the workspace manifest between the two plans of one cycle: the watch asks
  *    for another cycle, and for none without the edit (samchon/ttsc#2506).
  * 8. Certify an edit of a known source: the packages are not walked again. They
@@ -279,6 +280,24 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
     );
     // What the entry imported before a host took its edits is no longer known.
     assert.deepEqual(await edit('import "absent";'), listing);
+    // Nor is one that left in an edit the listing after a cut report took.
+    compile = { reports: false, status: 1 };
+    assert.deepEqual(await steps(), ["compile"]);
+    compile = { reports: true, status: 0 };
+    assert.deepEqual(await edit("export {};"), listing);
+    assert.deepEqual(await edit('import "absent";'), listing);
+    // Nor one of a source that left, was edited outside and returned.
+    const editHelper = (text: string): Promise<string[]> => {
+      fs.writeFileSync(helper, text, "utf8");
+      return steps({ changed: [helper] });
+    };
+    assert.deepEqual(await editHelper('import "./absent";'), listing);
+    program = [entry];
+    assert.deepEqual(await steps(), ["compile"]);
+    assert.deepEqual(await editHelper("export {};"), listing);
+    program = [entry, helper];
+    assert.deepEqual(await steps(), ["compile"]);
+    assert.deepEqual(await editHelper('import "./absent";'), listing);
     program = [engine, entry, helper];
     assert.deepEqual(await steps(), ["compile", "load engine", "host engine"]);
     program = [entry, helper];
