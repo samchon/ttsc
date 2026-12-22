@@ -20,8 +20,8 @@ import (
 //  4. Assert reload-directory identity and immediate-child patterns both exist.
 //  5. Assert drive and UNC file URIs preserve their authority and escaping.
 //
-// @evidence contracts/testing.md#behavioral-verification Actual watcher descriptors contain five deduplicated pattern strings with literal metacharacters escaped, wildcard segments preserved, and reload-directory identity plus child patterns. Two independent URI literals check drive escaping and UNC authority. Iteration order, complete base URIs and actual client matching are not asserted.
-// @evidence contracts/testing.md#independent-expectations Five pattern strings, count five and two complete URI strings are authored literals. Watcher kind is compared with the declared all-events constant; base URI checks require nonempty values for the exact and JSON-glob lanes rather than independent full URI equality.
+// @evidence contracts/testing.md#behavioral-verification Actual watcher descriptors contain eight deduplicated pattern strings with literal metacharacters escaped, wildcard segments preserved, and reload-directory identity plus child patterns. Two independent URI literals check drive escaping and UNC authority. Iteration order, complete base URIs and actual client matching are not asserted.
+// @evidence contracts/testing.md#independent-expectations Eight pattern strings, their count, the split of a root glob and two complete URI strings are authored literals. Watcher kind is compared with the declared all-events constant; base URI checks require nonempty values for the exact and JSON-glob lanes rather than independent full URI equality.
 // @evidence contracts/testing.md#distinguishing-cases Duplicate exact/reload-file entries, literal star/question/bracket/brace filename characters, wildcard segments with literal bracket/brace segments, two reload-directory patterns, drive paths and UNC paths are covered. The test does not certify descriptor ordering or native watcher delivery.
 // @evidence contracts/testing.md#execution-ownership This discoverable Go unit calls actual projectInputFileWatchers and projectInputFileURI in-process using an owned temporary root and authored path data. No substituted operation, native child, sidecar, installed consumer or product host runs; the filename with Windows-reserved characters is not materialized on disk.
 func TestProjectInputRegistrationShapesRelativePatterns(t *testing.T) {
@@ -46,17 +46,21 @@ func TestProjectInputRegistrationShapesRelativePatterns(t *testing.T) {
         "v[12]",
         "{openapi,swagger}.yaml",
       )),
+      filepath.ToSlash(filepath.Join(root, "api {2}", "*.json")),
     },
     ReloadDirectories: []string{
       filepath.ToSlash(filepath.Join(root, "config-deps")),
+    },
+    WatchDirectories: []string{
+      filepath.ToSlash(filepath.Join(root, "plugins [1]")),
     },
     ReloadFiles: []string{
       filepath.ToSlash(exact),
     },
   }
   watchers := projectInputFileWatchers(snapshot)
-  if len(watchers) != 5 {
-    t.Fatalf("watchers = %#v, want 5 deduplicated entries", watchers)
+  if len(watchers) != 8 {
+    t.Fatalf("watchers = %#v, want 8 deduplicated entries", watchers)
   }
 
   byPattern := map[string]projectInputFileWatcher{}
@@ -87,6 +91,15 @@ func TestProjectInputRegistrationShapesRelativePatterns(t *testing.T) {
   }
   if _, ok := byPattern["config-deps"]; !ok {
     t.Fatalf("reload-directory identity watcher missing from %#v", byPattern)
+  }
+  // The missing directory of a pattern is literal text too.
+  for _, pattern := range []string{"api [{]2[}]/*.json", "plugins [[]1[]]", "plugins [[]1[]]/*"} {
+    if _, ok := byPattern[pattern]; !ok {
+      t.Fatalf("%q missing from %#v", pattern, byPattern)
+    }
+  }
+  if base, relative := projectInputGlobRelativePattern("/*.md"); base != filepath.FromSlash("/") || relative != "*.md" {
+    t.Fatalf("a glob in the root directory became %q below %q", relative, base)
   }
 
   if got := projectInputFileURI("C:/Program Files/a#b%25"); got !=

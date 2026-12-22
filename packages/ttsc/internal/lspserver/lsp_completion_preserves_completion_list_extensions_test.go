@@ -19,7 +19,7 @@ import (
 //     rewritten to replace (1) because those defaults are now materialized into
 //     each item and must not merge a second time.
 //
-// @evidence contracts/testing.md#behavioral-verification Actual mergeCompletionResponse retains the decoded values of itemDefaults, x-future and isIncomplete, rewrites the two applyKind members to replace (1), and returns two items. Literal checks distinguish upstream commit-character union and item-over-default data from the plugin's empty commit characters and private data marker. Other item fields and serialized byte identity are not asserted.
+// @evidence contracts/testing.md#behavioral-verification Actual mergeCompletionResponse retains the decoded values of itemDefaults, x-future and isIncomplete, rewrites the two applyKind members to replace (1), and returns two items. Literal checks distinguish upstream commit-character union and item-over-default data from the plugin's empty commit characters, plain-text format, as-is insert mode and private data marker. Other item fields and serialized byte identity are not asserted.
 // @evidence contracts/testing.md#independent-expectations The expected JSON members are literals written from the upstream CompletionList body.
 // @evidence contracts/testing.md#distinguishing-cases A closed local struct would drop the future field; the defaults-materialization and applyKind rewrite are separate assertions.
 // @evidence contracts/testing.md#execution-ownership This Go unit directly invokes the actual package-local merge function with authored JSON bytes and a supplied item, then compares selected decoded members to independent literal JSON. It substitutes no operation and creates no directory or sidecar; no compiler, process, installed consumer or product host runs.
@@ -102,6 +102,9 @@ func TestLSPCompletionPreservesCompletionListExtensions(t *testing.T) {
   assertItemJSON(0, "commitCharacters", `["(","."]`)
   assertItemJSON(0, "data", `{"session":"upstream","shared":"item","token":42}`)
   assertItemJSON(1, "commitCharacters", `[]`)
+  // The plugin item is plain text inserted as it is, whatever the list defaults.
+  assertItemJSON(1, "insertTextFormat", `1`)
+  assertItemJSON(1, "insertTextMode", `1`)
   assertItemJSON(1, "data", `{"$ttsc":"ttsc/completion-hint/v1"}`)
   assertJSON("isIncomplete", "true")
 }

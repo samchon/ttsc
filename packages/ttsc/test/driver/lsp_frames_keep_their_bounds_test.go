@@ -17,22 +17,28 @@ import (
 // between messages is the normal end of a session, but inside one it is a
 // failure, and a peer must not make the reader hold any amount of memory.
 //
-//  1. Read a stream of three messages, then its end.
+//  1. Read a stream of four messages, the last with the longest header block
+//     the cap admits, then its end.
 //  2. Read each broken stream once, and require its error.
 //  3. Write one message, whole and with a writer that fails in each part.
 //
 // @evidence contracts/testing.md#behavioral-verification FrameReader.Read returns the header block and body of each message, and one error per broken stream; WriteFrame's bytes and errors are compared.
 // @evidence contracts/testing.md#independent-expectations The streams and the written bytes are literal, with lengths counted by hand; the caps are the public limits.
-// @evidence contracts/testing.md#distinguishing-cases A vendor header, a lowercase name and an empty body are valid; a missing, malformed or negative length, a cut header, a cut body, a header and a length above their caps, and the clean end each have their own error.
+// @evidence contracts/testing.md#distinguishing-cases A vendor header, a lowercase name, an empty body and a header block at its cap are valid; a missing, malformed or negative length, a cut header, a cut body, one long header and many short ones above the cap, a length above its cap, and the clean end each have their own error.
 // @evidence contracts/testing.md#execution-ownership This Go unit reads and writes strings in process, without a transport.
 func TestLSPFramesKeepTheirBounds(t *testing.T) {
+  // With the blank line, this header block is exactly as long as the cap.
+  fullHeader := "Content-Length: 2\r\nX: "
+  fullHeader += strings.Repeat("x", driver.MaxHeaderBytes-len(fullHeader)-len("\r\n\r\n")) + "\r\n"
   stream := driver.NewFrameReader(strings.NewReader("Content-Length: 7\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n{\"a\":1}" +
     "content-length: 7\r\n\r\n{\"b\":2}" +
-    "Content-Length: 0\r\n\r\n"))
+    "Content-Length: 0\r\n\r\n" +
+    fullHeader + "\r\nok"))
   for index, want := range []struct{ headers, body string }{
     {"Content-Length: 7\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n", `{"a":1}`},
     {"content-length: 7\r\n", `{"b":2}`},
     {"Content-Length: 0\r\n", ""},
+    {fullHeader, "ok"},
   } {
     headers, body, err := stream.Read()
     if err != nil || headers != want.headers || string(body) != want.body {
@@ -54,6 +60,7 @@ func TestLSPFramesKeepTheirBounds(t *testing.T) {
     {"a cut header", "Content-Length: 4\r", io.EOF, "header"},
     {"a cut body", "Content-Length: 50\r\n\r\nabcd", io.ErrUnexpectedEOF, "body"},
     {"a header above the cap", "X-Long: " + strings.Repeat("x", driver.MaxHeaderBytes), driver.ErrFrameTooLarge, "header"},
+    {"many short headers above the cap", strings.Repeat("X-Long: x\r\n", driver.MaxHeaderBytes/11+1), driver.ErrFrameTooLarge, "header"},
     {"a length above the cap", fmt.Sprintf("Content-Length: %d\r\n\r\n", driver.MaxFrameBytes+1), driver.ErrFrameTooLarge, "max"},
   } {
     t.Run(test.name, func(t *testing.T) {

@@ -102,6 +102,9 @@ func TestProjectInputsMatchMissingExactAndGlob(t *testing.T) {
   if err != nil {
     t.Fatalf("normalize project input snapshot: %v", err)
   }
+  if want := publishedPath(root) + "/docs/missing.md"; snapshot.Files[0] != want {
+    t.Fatalf("a missing path was published as %q, want %q", snapshot.Files[0], want)
+  }
   source := &NativePluginSource{
     projectInputs: snapshot,
   }

@@ -20,7 +20,8 @@ import (
 //     the frame the launcher's own test also writes out.
 //  2. Create another entry: no reload. Create the missing one: a reload.
 //  3. Merge a second producer that counts another name: both names count. A
-//     change that landed before the merge is still reported after it.
+//     change that landed before the merge is still reported after it. Beside a
+//     producer that counts every entry, all of them count.
 //  4. Refresh the producer repeatedly, with other names and with the same ones:
 //     an unchanged directory stays current, and a change the old names saw is
 //     kept.
@@ -75,9 +76,12 @@ func TestLSPReloadDirectoriesCountNamedEntries(t *testing.T) {
   t.Run("one producer", func(t *testing.T) {
     root := t.TempDir()
     write(t, filepath.Join(root, "present.ts"))
-    accepted := snapshot(t, root, "present.ts", "absent.ts")
+    if err := os.Mkdir(filepath.Join(root, "folder"), 0o755); err != nil {
+      t.Fatal(err)
+    }
+    accepted := snapshot(t, root, "present.ts", "folder", "absent.ts")
     key := projectInputPathKey(accepted.ReloadDirectories[0])
-    want := digest("directory\x00" + projectInputPhysicalPathKey(root) + "\x00" + digest("present.ts\x00file\x00"))
+    want := digest("directory\x00" + projectInputPhysicalPathKey(root) + "\x00" + digest("folder\x00directory\x00\x00present.ts\x00file\x00"))
     if got := accepted.ReloadDirectoryDigests[key]; got != want {
       t.Fatalf("digest = %s, want %s", got, want)
     }
@@ -129,6 +133,38 @@ func TestLSPReloadDirectoriesCountNamedEntries(t *testing.T) {
           t.Errorf("the selection refreshed with %s is current: %t", name, got)
         }
         baseline = refreshed
+      }
+    })
+  }
+
+  // The union then looks as the first producer left it, but the second one's
+  // entry is gone.
+  t.Run("two producers, an entry deleted before the merge", func(t *testing.T) {
+    root := t.TempDir()
+    location := filepath.Join(root, "second.ts")
+    write(t, location)
+    first, second := snapshot(t, root, "first.ts"), snapshot(t, root, "second.ts")
+    if err := os.Remove(location); err != nil {
+      t.Fatal(err)
+    }
+    if projectInputReloadFingerprintsAreCurrent(host(first, second).projectInputs) {
+      t.Error("the merge accepted the deletion as its baseline")
+    }
+  })
+
+  // Beside a producer that counts every entry, a list of names narrows nothing,
+  // and neither does an empty list.
+  for _, names := range [][]string{{"first.ts"}, {}} {
+    t.Run(fmt.Sprintf("every entry beside %d names", len(names)), func(t *testing.T) {
+      root := t.TempDir()
+      source := host(snapshot(t, root), snapshot(t, root, names...))
+      if !projectInputReloadFingerprintsAreCurrent(source.projectInputs) {
+        t.Error("the unchanged directory is not current")
+      }
+      location := filepath.Join(root, "unnamed.ts")
+      write(t, location)
+      if !source.ProjectInputReloadMatchesChange(uri(location), &created) {
+        t.Error("the merge lost an entry that only one producer counts")
       }
     })
   }
