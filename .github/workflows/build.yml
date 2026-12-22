@@ -51,6 +51,7 @@ jobs:
             ttsc-go-full-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
             ttsc-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
       - run: pnpm install --frozen-lockfile
+        id: install
       # Check the public compiler surface against the pinned 7.1 release.
       - run: pnpm --filter ttsc shim:audit
       - run: pnpm --filter ttsc shim:facade:check
@@ -60,8 +61,10 @@ jobs:
       - run: pnpm run evidence
         env:
           EVID_CACHE_DIR: ${{ runner.temp }}/evidence-cache
+      # A failed check above must not hide a build or type error below.
       - run: pnpm run build
         id: build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       # The full build owns the shared snapshot: every platform and graph
       # package is built, so the objects every other job restores are in it.
       - name: Save Built Go Modules and Objects
@@ -74,4 +77,5 @@ jobs:
           key: ${{ steps.go-objects.outputs.cache-primary-key }}
       # The unit runner only transpiles the cases, so their types are checked here.
       - name: Type-check every test project
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm --filter "./tests/*" -r --no-bail exec tsc --noEmit -p tsconfig.json
