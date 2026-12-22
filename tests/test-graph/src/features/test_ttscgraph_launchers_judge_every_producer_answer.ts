@@ -147,7 +147,7 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
     // 2. Every way a publisher can answer.
     const publisher = { binary: "/plugin/lint", manifest: "[]" };
     const artifact =
-      '[{"id":"a.md","kind":"markdown_document","name":"a","file":"a.md","external":false}]';
+      '[{"address":"a.md","kind":"markdown_document","readable":"a","file":"a.md"}]';
     for (const [name, answer, published] of [
       ["not started", { error: new Error("spawnSync EACCES") }, null],
       ["older than the verb", { status: 2, stdout: artifact }, null],

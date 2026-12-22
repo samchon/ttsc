@@ -8,6 +8,16 @@ import { loadGraph } from "../../../../packages/graph/src/model/loadGraph";
 import { TestProject } from "../../../utils/src/TestProject";
 import { SuppliedChild, suppliedGraphHost } from "./internal/suppliedGraphHost";
 
+/** What the lint host answers, held by its own case in packages/lint. */
+interface ISidecar {
+  serve: string[];
+  exchange: {
+    request: string;
+    command: string[];
+    reply: { result: unknown };
+  }[];
+}
+
 interface IContract {
   serve: string[];
   dump: string[];
@@ -28,12 +38,16 @@ interface IContract {
  * `TestServeSpeaksTheSharedContract` holds the real server to the same file, so
  * a change of either side that the other does not follow fails a unit case.
  *
+ * `contract/sidecar.json` is the same for the lint sidecar that publishes
+ * documents, held by `TestLSPServeSpeaksTheGraphContract`.
+ *
  * 1. Start a session and give every request the recorded answer: a first
  *    generation, no change, a body and a signature edit, a new and a deleted
  *    source, a broken and a repaired config, and published and withdrawn
  *    artifacts.
  * 2. Compare the server's arguments and each request with the recorded ones. The
- *    artifacts come from a lint sidecar asked over its resident protocol.
+ *    artifacts come from the lint sidecar, asked over its resident protocol and
+ *    by its direct commands.
  * 3. At each step that records a dump, load it as a one-shot graph and require the
  *    session's graph to equal it.
  *
@@ -43,24 +57,25 @@ interface IContract {
  * @evidence contracts/testing.md#execution-ownership Runs in this process with supplied programs, so nothing is started. The session is closed and its temporary directory removed.
  */
 export async function test_ttscgraph_client_follows_the_shared_contract(): Promise<void> {
-  const contract: IContract = JSON.parse(
-    fs.readFileSync(
-      path.join(process.cwd(), "contract", "serve.json"),
-      "utf8",
-    ),
-  );
+  const read = (name: string) =>
+    JSON.parse(
+      fs.readFileSync(path.join(process.cwd(), "contract", name), "utf8"),
+    );
+  const contract: IContract = read("serve.json");
+  const lint: ISidecar = read("sidecar.json");
   const temporary = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-graph-contract-"),
   );
   const steps = contract.steps;
   const publisher = {
     binary: "/plugin/ttsc-lint",
-    manifest: '[{"name":"@ttsc/lint"}]',
-    projectContext: '{"physicalProjectRoot":"/project"}',
+    manifest: lint.serve[3]!.replace("--plugins-json=", ""),
+    projectContext: lint.serve[4]!.replace("--project-context-json=", ""),
   };
   let index = 0;
   const published = () => steps[index]!.edit?.["artifacts.json"] ?? null;
-  const verb = (name: string) => (name === "graph-nodes" ? published()! : "{}");
+  const exchange = (verb: string) =>
+    lint.exchange.find(({ command }) => command[0] === verb)!.reply;
   const asked: string[] = [];
   const sidecar: string[] = [];
   const supplied = suppliedGraphHost({
@@ -71,8 +86,8 @@ export async function test_ttscgraph_client_follows_the_shared_contract(): Promi
       child.onWrite = (line) => {
         if (binary === publisher.binary) {
           sidecar.push(line);
-          const answer = verb(JSON.parse(line).verb);
-          child.stdout.write(`{"code":0,"result":${answer}}\n`);
+          const reply = exchange(JSON.parse(line).verb);
+          child.stdout.write(`${JSON.stringify(reply)}\n`);
         } else {
           asked.push(line);
           child.stdout.write(`${JSON.stringify(steps[index]!.response)}\n`);
@@ -84,7 +99,7 @@ export async function test_ttscgraph_client_follows_the_shared_contract(): Promi
     run: ({ binary, args }) => ({
       stdout:
         binary === publisher.binary
-          ? verb(args[0]!)
+          ? JSON.stringify(exchange(args[0]!).result)
           : JSON.stringify(steps[index]!.dump),
     }),
   });
@@ -147,34 +162,19 @@ export async function test_ttscgraph_client_follows_the_shared_contract(): Promi
       supplied.started.map(({ binary, args }) => [binary, ...args]),
       [
         [project.binary, ...contract.serve],
-        [
-          publisher.binary,
-          "lsp-serve",
-          "--cwd=/project",
-          "--tsconfig=tsconfig.json",
-          `--plugins-json=${publisher.manifest}`,
-          `--project-context-json=${publisher.projectContext}`,
-        ],
+        [publisher.binary, ...lint.serve],
       ],
     );
-    assert.deepEqual(sidecar, [
-      '{"invalidate":true,"verb":"project-inputs"}\n',
-      '{"invalidate":false,"verb":"graph-nodes"}\n',
-    ]);
+    assert.deepEqual(
+      sidecar,
+      lint.exchange.map(({ request }) => `${request}\n`),
+    );
     // The one-shot path asks the same sidecar the same verbs directly.
     assert.deepEqual(
       supplied.ran
         .filter(({ binary }) => binary === publisher.binary)
         .map(({ args }) => args),
-      ["project-inputs", "graph-nodes"].map((name) => [
-        name,
-        "--cwd",
-        "/project",
-        "--tsconfig",
-        "tsconfig.json",
-        `--plugins-json=${publisher.manifest}`,
-        `--project-context-json=${publisher.projectContext}`,
-      ]),
+      lint.exchange.map(({ command }) => [...command, ...lint.serve.slice(3)]),
     );
   } finally {
     await session.close();
