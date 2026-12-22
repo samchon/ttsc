@@ -313,9 +313,11 @@ export namespace TestExecutor {
   };
   const MAXIMUM_WORKERS = 4;
   const SLOWEST = 20;
-  // A case that hangs must not take the results of all others with it.
-  const CASE_LIMIT_MS = 600_000;
-  const CASE_NOTICE_MS = 60_000;
+  // A case that hangs keeps the run open for this long after all others have
+  // settled. No case starts a process or waits for a clock, so the slowest take
+  // seconds, and minutes already prove a hang on a loaded machine.
+  const CASE_LIMIT_MS = 120_000;
+  const CASE_NOTICE_MS = 30_000;
 
   /** Read repeatable comma-separated filters from the current invocation. */
   function getArguments(argv: readonly string[], key: string): string[] {

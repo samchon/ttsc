@@ -18,7 +18,5 @@ export const unitPopulation: {
       "darwin",
     ],
     test_runtime_clean_handler_refuses_a_denied_run_index: ["win32"],
-    test_workspace_project_checks_keep_checking_after_an_unrepresentable_config:
-      ["win32", "darwin"],
   },
 };
