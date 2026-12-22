@@ -10,7 +10,7 @@ import (
 //
 // Built-in and configured synonyms become one name. Text that only looks like
 // a tag stays: an address, a longer name, the body of an example, code between
-// backticks and a string literal. A configured name that is no tag name is
+// backticks or tildes and a string literal. A configured name that is no tag name is
 // ignored, so the built-in one applies.
 //
 //  1. Write synonyms, canonical tags and lookalikes, with a synonym beside
@@ -74,6 +74,17 @@ func TestFormatJsdocRenamesOnlyTags(t *testing.T) {
       want: "/**\n * @example\n * ```ts\n * @virtual\n * class Model {}\n * ```\n * @param one\n * @example run( @arg two )\n * @returns three\n */\n",
     },
     {name: "open fence", src: "/**\n * @arg one\n * ```ts\n * @virtual\n * ``\n * @return two\n */\n", want: "/**\n * @param one\n * ```ts\n * @virtual\n * ``\n * @return two\n */\n"},
+    {
+      name: "tilde fence",
+      src:  "/**\n * ~ @arg one\n * ~~~ts\n * @virtual\n * ```\n * const a = 1; ~~~\n * @virtual\n * ~~~~\n * @return two\n */\n",
+      want: "/**\n * ~ @param one\n * ~~~ts\n * @virtual\n * ```\n * const a = 1; ~~~\n * @virtual\n * ~~~~\n * @returns two\n */\n",
+    },
+    {name: "open tilde fence", src: "/** ~~~\n * @virtual\n * ~~\n * @return two\n */\n"},
+    {
+      name: "fence with other backticks in it",
+      src:  "/**\n * ```ts\n * const a = \"```\";\n * @virtual\n * ```\n * @arg one\n * ```a``` is a span.\n * @return two\n */\n",
+      want: "/**\n * ```ts\n * const a = \"```\";\n * @virtual\n * ```\n * @param one\n * ```a``` is a span.\n * @returns two\n */\n",
+    },
     {name: "example closed by a synonym", src: closing(example, "@arg trailing parameter"), want: closing(renamed, "@param trailing parameter")},
   }
   for name, malformed := range map[string]string{"empty": "", "space": "my tag", "mark": "returns!"} {

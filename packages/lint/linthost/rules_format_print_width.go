@@ -753,6 +753,20 @@ func (g *commentGaps) commentBefore(node *shimast.Node) bool {
   return found
 }
 
+// commentAround is commentBefore for every token of node, for a caller that
+// takes node apart. The text of a string or a template is no comment.
+func (g *commentGaps) commentAround(node *shimast.Node) bool {
+  if node == nil || isJSDocGraft(node) {
+    return false
+  }
+  whole := true
+  found := node.ForEachChild(func(child *shimast.Node) bool {
+    whole = false
+    return g.commentAround(child)
+  })
+  return found || whole && g.commentBefore(node)
+}
+
 // isSingleSpecifierNamedClause reports whether `node` is a named import/export
 // brace clause (or an import declaration whose binding is one) carrying exactly
 // one specifier. Prettier never breaks such a clause; the print-width rule

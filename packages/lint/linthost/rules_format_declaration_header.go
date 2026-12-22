@@ -119,9 +119,12 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   // Everything from the end of the verbatim prefix (the name) to the
   // brace is discarded and rebuilt element by element, so a comment
   // anywhere in that span would be lost, including one between the name
-  // and `extends`, or between `extends` and its first type. Scan the whole
+  // and `extends`, or between `extends` and its first type. Read the whole
   // [nameEnd, brace) region and abstain on any comment.
-  if containsComment(src[nameEnd:bracePos]) {
+  gaps := commentGaps{src: src, cursor: nameEnd}
+  if hasTypeParams && slices.ContainsFunc(typeParams.Nodes, gaps.commentAround) ||
+    slices.ContainsFunc(heritage, gaps.commentAround) ||
+    gapHasComment(src, gaps.cursor, bracePos) {
     return
   }
 
@@ -676,11 +679,6 @@ func lineFirstNonSpace(src string, pos int) int {
     i++
   }
   return i
-}
-
-// containsComment reports whether `s` holds a line or block comment.
-func containsComment(s string) bool {
-  return strings.Contains(s, "//") || strings.Contains(s, "/*")
 }
 
 func maxInt(a, b int) int {

@@ -175,6 +175,11 @@ func TestCommandFormatLaysOutCallArguments(t *testing.T) {
   return set;
 }, {});
 `},
+    {
+      name: "empty_array_as_last_argument_explodes",
+      src:  "registerTheHandler(someLongArgumentNameNumberOne, someLongArgumentNameNumberTwo, []);\n",
+      want: "registerTheHandler(\n  someLongArgumentNameNumberOne,\n  someLongArgumentNameNumberTwo,\n  [],\n);\n",
+    },
     {name: "first_arg_nonempty_object_trailing_explodes", src: `f3(
   () => {
     b();

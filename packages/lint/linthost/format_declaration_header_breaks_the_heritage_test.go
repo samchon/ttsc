@@ -153,6 +153,18 @@ func TestFormatDeclarationHeaderBreaksTheHeritage(t *testing.T) {
       want:    "class A extends Base<\n  FirstArgument,\n  SecondArgument\n> {\n  a = 1;\n}\ninterface B extends Base<\n  FirstArgument,\n  SecondArgument\n> {\n  a: 1;\n}\n",
     },
 
+    // A string that holds the marks of a comment is none.
+    {
+      name:    "address in a type argument and a type parameter",
+      options: narrow,
+      src: "class A extends Base<\"https://localhost\", SecondArgument> {\n  a = 1;\n}\n" +
+        "interface B<TKey extends `/*${string}`, TValue extends object> {\n  a: 1;\n}\n" +
+        "class C extends mixin(\"https://a\") implements First, Second {\n  a = 1;\n}\n",
+      want: "class A extends Base<\n  \"https://localhost\",\n  SecondArgument\n> {\n  a = 1;\n}\n" +
+        "interface B<\n  TKey extends `/*${string}`,\n  TValue extends object,\n> {\n  a: 1;\n}\n" +
+        "class C\n  extends mixin(\"https://a\")\n  implements First, Second\n{\n  a = 1;\n}\n",
+    },
+
     // The breaks keep the indentation of the declaration.
     {
       name:    "headers in a namespace",
@@ -189,6 +201,9 @@ func TestFormatDeclarationHeaderBreaksTheHeritage(t *testing.T) {
     {name: "base across lines", options: narrow, src: "interface A extends First<{\n  a: number;\n}>, SecondParentName, ThirdParentName, Fourth {}\n"},
     {name: "type parameter across lines", options: narrow, src: "interface A<TKeyVeryLong extends {\n  a: number;\n}> extends FirstParentName, SecondParentName {}\n"},
     {name: "comment", options: narrow, src: "interface Bbbbbbbbbbbb /* note */ extends FirstParentName, SecondParentName, Third {\n  a: number;\n}\n"},
+    {name: "comment between type arguments", options: narrow, src: "class A extends Base<\"https://a\" /* note */, SecondArgument> {\n  a = 1;\n}\n"},
+    {name: "comment between type parameters", options: narrow, src: "interface D<TKey extends string /* note */, TValue extends object> {\n  a: number;\n}\n"},
+    {name: "comment before the brace", options: narrow, src: "interface Bbbbbbbbbbbb extends FirstParentName, SecondParentName /* note */ {\n  a: number;\n}\n"},
     {name: "type parameters and two clauses", options: narrow, src: "class C<TKeyVeryLong extends string> extends Base implements First, Second {\n  a = 1;\n}\n"},
     {name: "only base with one argument", options: wide, src: "export interface Foo extends Baseeeeeeeeeeeeeeeee<SomeVeryLongSingleTypeArgumentNameHere> {}\n"},
     {name: "only base", options: narrow, src: "interface A extends SomeReallyLongBaseInterfaceName<WithArgs> {\n  a: number;\n}\n"},

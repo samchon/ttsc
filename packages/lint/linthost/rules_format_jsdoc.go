@@ -143,8 +143,8 @@ func findJSDocBlocks(file *shimast.SourceFile) []jsdocBlock {
 func rewriteJSDocTags(ctx *Context, src string, block jsdocBlock, synonyms map[string]string) {
   example := false
   for i := block.bodyStart; i < block.bodyEnd; i++ {
-    if src[i] == '`' {
-      i = endOfMarkdownCode(src, i, block.bodyEnd) - 1
+    if src[i] == '`' || src[i] == '~' {
+      i = endOfMarkdownCode(src, block.bodyStart, i, block.bodyEnd) - 1
       continue
     }
     if src[i] != '@' || !strings.ContainsRune(" \t\r\n*", rune(src[i-1])) {
@@ -182,31 +182,44 @@ func rewriteJSDocTags(ctx *Context, src string, block jsdocBlock, synonyms map[s
 // and the start of its line in a block whose body starts at `bodyStart`.
 func leadsJSDocLine(src string, bodyStart, pos int) bool {
   lead := strings.TrimRight(src[bodyStart:pos], " \t*")
-  return strings.HasSuffix(lead, "\n")
+  return lead == "" || strings.HasSuffix(lead, "\n")
 }
 
-// endOfMarkdownCode returns the end of the code that the backticks at `start`
-// open. A run of the same length closes it. Without one, three or more
-// backticks are a fence that reaches `end`, and fewer are plain text.
-func endOfMarkdownCode(src string, start, end int) int {
+// endOfMarkdownCode returns the end of the code that the run of backticks or
+// tildes at `start` opens, or of the run when it opens none.
+//
+// Three or more that lead a line open a fence, unless more backticks follow
+// theirs on that line. A run at least as long that leads a line closes it, and
+// an open fence reaches `end`. Other backticks open a span, which a run of the
+// same length closes. Other tildes are plain text.
+func endOfMarkdownCode(src string, bodyStart, start, end int) int {
+  mark := src[start]
   runEnd := func(i int) int {
-    for i < end && src[i] == '`' {
+    for i < end && src[i] == mark {
       i++
     }
     return i
   }
   open := runEnd(start)
+  length := open - start
+  fence := length >= 3 && leadsJSDocLine(src, bodyStart, start)
+  if mark == '`' {
+    info, _, _ := strings.Cut(src[open:end], "\n")
+    fence = fence && !strings.Contains(info, "`")
+  } else if !fence {
+    return open
+  }
   for i := open; i < end; i++ {
-    if src[i] != '`' {
+    if src[i] != mark {
       continue
     }
     after := runEnd(i)
-    if after-i == open-start {
+    if fence && after-i >= length && leadsJSDocLine(src, bodyStart, i) || !fence && after-i == length {
       return after
     }
     i = after
   }
-  if open-start >= 3 {
+  if fence {
     return end
   }
   return open
