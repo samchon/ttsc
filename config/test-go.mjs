@@ -24,6 +24,8 @@ const inProcess = [
 ]
   .map((word) => JSON.stringify(word.replaceAll(path.sep, "/")))
   .join(" ");
+// The time of every top-level test, known only from Go's event stream.
+const tests = [];
 const populations = [refuseOwnPrograms()];
 populations.push(await run([
   "test",
@@ -54,6 +56,13 @@ populations.push(...await Promise.all([
     "-C", module, "test", "-count=1", "-exec", inProcess, packages,
   ], { ...process.env, GOWORK: "off" }),
 )));
+if (tests.length) {
+  console.log("Slowest Go tests");
+  for (const { Package, Test, Elapsed } of tests
+    .sort((left, right) => right.Elapsed - left.Elapsed)
+    .slice(0, 40))
+    console.log(`  ${Elapsed.toFixed(2)}s ${Package} ${Test}`);
+}
 process.exitCode = populations.find((status) => status !== 0) ?? 0;
 
 // A test can still start a program by its path: its own binary, or the Go SDK it
@@ -85,8 +94,8 @@ function refuseOwnPrograms() {
 //
 // TTSC_CI_GO_JSON names a file that receives Go's -json event stream for the
 // CI receipt gate. The console still reads like plain `go test`: package
-// lines print as they arrive, and a test's own output prints only when it
-// fails.
+// lines print as they arrive, a test's own output prints only when it fails,
+// and the slowest tests are named at the end.
 async function run(args, env = process.env) {
   const { COMPILE } = platformPackage;
   const json = process.env.TTSC_CI_GO_JSON;
@@ -158,6 +167,9 @@ function renderGoEvent(line, pending) {
     return;
   }
   if (row.Action === "fail") process.stdout.write(pending.get(key) ?? "");
-  if (row.Action === "pass" || row.Action === "fail" || row.Action === "skip")
+  if (row.Action === "pass" || row.Action === "fail" || row.Action === "skip") {
     pending.delete(key);
+    // A parent's time already holds its subtests.
+    if (!row.Test.includes("/")) tests.push(row);
+  }
 }
