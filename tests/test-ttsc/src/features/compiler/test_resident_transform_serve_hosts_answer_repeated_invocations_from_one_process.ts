@@ -10,6 +10,7 @@ import type { ResidentTransformServeHost } from "../../../../../packages/ttsc/sr
 import { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHosts";
 import { workerModuleUrl } from "../../../../../packages/ttsc/src/internal/workerModuleUrl";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { withoutSystemTemp } from "../../../../utils/src/withoutSystemTemp";
 import { authorTransformServe } from "../../internal/authorTransformServe";
 
 /**
@@ -195,6 +196,16 @@ export async function test_resident_transform_serve_hosts_answer_repeated_invoca
     fs.mkdirSync(deep);
     const inherited = process.env.TTSC_TRANSFORM_POOL;
     assert.equal(inherited, undefined, "no session owns this process");
+    if (process.platform !== "win32") {
+      withoutSystemTemp(() =>
+        ResidentTransformServeHosts.openPool(deep, program.start),
+      );
+      assert.equal(
+        process.env.TTSC_TRANSFORM_POOL,
+        undefined,
+        "no socket goes into a system directory that lies inside a project",
+      );
+    }
     ResidentTransformServeHosts.openPool(deep, program.start);
     const pool = process.env.TTSC_TRANSFORM_POOL;
     assert.ok(pool, "the pool opens below a deep directory");

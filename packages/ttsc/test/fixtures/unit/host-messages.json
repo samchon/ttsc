@@ -301,6 +301,12 @@
           "target": "L3Byb2plY3Q="
         }
       ],
+      "compilerFiles": [
+        {
+          "path": "L3Byb2plY3Qvbm9kZV9tb2R1bGVzL3R5cGVzY3JpcHQvcGFja2FnZS5qc29u",
+          "kind": "stat"
+        }
+      ],
       "sourceFiles": {
         "/project/rules": {
           "rule.go": "5555555555555555555555555555555555555555555555555555555555555555"
