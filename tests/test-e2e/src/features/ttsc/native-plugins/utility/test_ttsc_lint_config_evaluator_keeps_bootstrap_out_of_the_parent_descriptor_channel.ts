@@ -10,15 +10,18 @@ import path from "node:path";
  * The real ttsx config evaluator reports the selected import and missing
  * candidates in its own result. Its disposable loader must not append ambient
  * package probes to an already armed parent channel, including after a failed
- * config evaluation and recovery.
+ * config evaluation and recovery. Its scratch belongs to the system temp
+ * folder, here named through a link, and leaves the installation of the project
+ * alone.
  *
  * 1. Evaluate an imported config under inactive and armed parent channels.
  * 2. Assert channel bytes, parent state and authoritative import fingerprints.
  * 3. Throw from the config, then restore it and verify healthy evaluation.
+ * 4. Require the empty installation to keep its entries and its times.
  *
- * @evidence contracts/testing.md#behavioral-verification The built lint factory invokes real ttsx and tsgo; parent channel bytes stay unchanged while selected import hashes and missing candidates remain in the descriptor before and after config failure.
+ * @evidence contracts/testing.md#behavioral-verification The built lint factory invokes real ttsx and tsgo; parent channel bytes stay unchanged while selected import hashes and missing candidates remain in the descriptor before and after config failure. The project installation keeps its empty listing and both times.
  * @evidence contracts/testing.md#independent-expectations Authored sentinel bytes establish parent output, authored config and helper bytes establish their SHA256, and the deliberately absent selection.ts establishes a null fingerprint independently of descriptor output.
- * @evidence contracts/testing.md#distinguishing-cases Both inactive and already armed parent channels own healthy evaluation, a deliberate config exception and recovery; selected JavaScript and absent higher-priority TypeScript inputs distinguish isolation from discarded dependency evidence.
+ * @evidence contracts/testing.md#distinguishing-cases Both inactive and already armed parent channels own healthy evaluation, a deliberate config exception and recovery; selected JavaScript and absent higher-priority TypeScript inputs distinguish isolation from discarded dependency evidence. The temp folder is named through a link beside the project, so scratch taken into the installation or resolved by the lexical path fails.
  * @evidence contracts/testing.md#execution-ownership This matching named native utility export executes the built factory and its real isolated config evaluator; it does not substitute a producer or patch a compiled export.
  * @evidence contracts/e2e.md#necessary-boundary Child environment inheritance and descriptor publication require the actual factory-to-ttsx-to-tsgo connection; a pure environment map cannot prove that bootstrap observations stay out of the parent channel.
  * @evidence contracts/e2e.md#shared-execution All calls reuse the current native compiler and built lint package without rebuilding Go or SDK inputs. Each parent-state fixture shares its selected helper across healthy, failing and recovered config evaluations.
@@ -40,6 +43,9 @@ export function test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_paren
     "TTSC_PLUGIN_DESCRIPTOR_INPUTS_OUT",
     "TTSC_PLUGIN_DESCRIPTOR_OUT",
     "TTSC_LOAD",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
   ];
   const previous = keys.map((key) => process.env[key]);
   const failures: unknown[] = [];
@@ -48,11 +54,28 @@ export function test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_paren
     process.env.TTSC_TSGO_BINARY = TestProject.TSGO_BINARY;
     delete process.env.TTSC_PLUGIN_DESCRIPTOR_OUT;
     delete process.env.TTSC_LOAD;
+    const bases = [0, 1].map(() =>
+      TestProject.physicalPath(
+        TestProject.tmpdir("ttsc-lint-owned-config-channel-"),
+      ),
+    );
     for (const active of ["0", "1"]) {
       try {
-        const root = TestProject.physicalPath(
-          TestProject.tmpdir("ttsc-lint-owned-config-channel-"),
+        const base = bases[Number(active)]!;
+        const root = path.join(base, "project");
+        const installation = path.join(root, "node_modules");
+        const physicalTemp = path.join(base, "private", "temp");
+        const linkedTemp = path.join(base, "temp");
+        fs.mkdirSync(installation, { recursive: true });
+        fs.mkdirSync(physicalTemp, { recursive: true });
+        fs.symlinkSync(
+          physicalTemp,
+          linkedTemp,
+          process.platform === "win32" ? "junction" : "dir",
         );
+        for (const name of ["TEMP", "TMP", "TMPDIR"])
+          process.env[name] = linkedTemp;
+        const installed = fs.statSync(installation, { bigint: true });
         const config = path.join(root, "lint.config.ts");
         const helper = path.join(root, "selection.js");
         const missing = path.join(root, "selection.ts");
@@ -136,6 +159,10 @@ export function test_ttsc_lint_config_evaluator_keeps_bootstrap_out_of_the_paren
             );
           }
         }
+        const kept = fs.statSync(installation, { bigint: true });
+        assert.deepEqual(fs.readdirSync(installation), []);
+        assert.equal(kept.mtimeNs, installed.mtimeNs);
+        assert.equal(kept.ctimeNs, installed.ctimeNs);
       } catch (error) {
         failures.push(error);
       }
