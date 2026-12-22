@@ -69,10 +69,7 @@ func (classLiteralPropertyStyle) Check(ctx *Context, node *shimast.Node) {
 // classLiteralMemberKey names a member for the comparison with the setters of
 // its class. A computed name without a static key stands as its source text.
 func classLiteralMemberKey(file *shimast.SourceFile, member *shimast.Node) string {
-  if name := classMemberName(member); name != "" {
-    return name
-  }
-  if key := staticPropertyKey(file, member.Name()); key != "" {
+  if key, known := staticPropertyName(member.Name()); known {
     return key
   }
   return nodeText(file, member.Name())

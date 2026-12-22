@@ -51,7 +51,7 @@ func (unicornNoInvalidFetchOptions) Check(ctx *Context, node *shimast.Node) {
     if property.Kind == shimast.KindPropertyAssignment {
       value = stripParens(property.AsPropertyAssignment().Initializer)
     }
-    switch staticPropertyKey(nil, property.Name()) {
+    switch key, _ := staticPropertyName(property.Name()); key {
     case "body":
       hasBody = value == nil || !isUndefinedLike(value) && value.Kind != shimast.KindNullKeyword
     case "method":

@@ -139,7 +139,7 @@ func nextjsDangerouslySetInnerHTMLSource(opening *shimast.Node) string {
       if property == nil {
         return ""
       }
-      name, known := nextjsStaticPropertyName(property.Name())
+      name, known := staticPropertyName(property.Name())
       if !known {
         return ""
       }
@@ -150,7 +150,7 @@ func nextjsDangerouslySetInnerHTMLSource(opening *shimast.Node) string {
       shimast.KindMethodDeclaration,
       shimast.KindGetAccessor,
       shimast.KindSetAccessor:
-      name, known := nextjsStaticPropertyName(propertyNode.Name())
+      name, known := staticPropertyName(propertyNode.Name())
       if !known {
         return ""
       }
@@ -162,36 +162,6 @@ func nextjsDangerouslySetInnerHTMLSource(opening *shimast.Node) string {
     }
   }
   return ""
-}
-
-func nextjsStaticPropertyName(node *shimast.Node) (string, bool) {
-  if node == nil {
-    return "", false
-  }
-  switch node.Kind {
-  case shimast.KindIdentifier:
-    return identifierText(node), true
-  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-    return stringLiteralText(node), true
-  case shimast.KindNumericLiteral, shimast.KindBigIntLiteral:
-    return numericLiteralText(node), true
-  case shimast.KindComputedPropertyName:
-    computed := node.AsComputedPropertyName()
-    if computed == nil {
-      return "", false
-    }
-    expression := stripParens(computed.Expression)
-    if expression == nil {
-      return "", false
-    }
-    switch expression.Kind {
-    case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-      return stringLiteralText(expression), true
-    case shimast.KindNumericLiteral, shimast.KindBigIntLiteral:
-      return numericLiteralText(expression), true
-    }
-  }
-  return "", false
 }
 
 func nextjsNoAssignModuleVariable(ctx *Context, file *shimast.Node) {

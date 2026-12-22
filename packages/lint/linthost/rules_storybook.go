@@ -789,7 +789,7 @@ func storybookObjectProperty(object *shimast.Node, name string) (*shimast.Node, 
       continue
     }
     assignment := prop.AsPropertyAssignment()
-    if assignment == nil || storybookPropertyName(assignment.Name()) != name {
+    if assignment == nil || !namesKey(assignment.Name(), name) {
       continue
     }
     return prop, assignment.Initializer, true
@@ -799,18 +799,11 @@ func storybookObjectProperty(object *shimast.Node, name string) (*shimast.Node, 
       continue
     }
     assignment := prop.AsShorthandPropertyAssignment()
-    if assignment != nil && storybookPropertyName(assignment.Name()) == name {
+    if assignment != nil && namesKey(assignment.Name(), name) {
       return prop, nil, true
     }
   }
   return nil, nil, false
-}
-
-func storybookPropertyName(node *shimast.Node) string {
-  if text := identifierText(node); text != "" {
-    return text
-  }
-  return storybookLiteralString(node)
 }
 
 func storybookLiteralString(node *shimast.Node) string {
@@ -1083,7 +1076,7 @@ func storybookImportSpecifierImportedName(spec *shimast.ImportSpecifier) string 
     return ""
   }
   if spec.PropertyName != nil {
-    return storybookPropertyName(spec.PropertyName)
+    return moduleExportNameText(spec.PropertyName)
   }
   return identifierText(spec.Name())
 }
@@ -1177,7 +1170,7 @@ func storybookContextNameFromBinding(node *shimast.Node) string {
     if property == nil {
       property = binding.Name()
     }
-    if binding.DotDotDotToken != nil || storybookPropertyName(property) == "context" {
+    if binding.DotDotDotToken != nil || namesKey(property, "context") {
       return identifierText(binding.Name())
     }
   }
@@ -1289,7 +1282,7 @@ func storybookAddonEntries(ctx *Context) []storybookAddonEntry {
   entries := []storybookAddonEntry{}
   forEachFileNode(ctx, shimast.KindPropertyAssignment, func(node *shimast.Node) {
     prop := node.AsPropertyAssignment()
-    if prop == nil || storybookPropertyName(prop.Name()) != "addons" {
+    if prop == nil || !namesKey(prop.Name(), "addons") {
       return
     }
     entries = append(entries, storybookAddonEntriesFromArray(prop.Initializer)...)

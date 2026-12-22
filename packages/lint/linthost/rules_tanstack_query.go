@@ -2,6 +2,7 @@ package linthost
 
 import (
   "fmt"
+  "slices"
   "strings"
   "unicode"
 
@@ -169,64 +170,6 @@ func firstArgumentObject(call *shimast.CallExpression) *shimast.Node {
     return nil
   }
   return node
-}
-
-func objectProperty(file *shimast.SourceFile, object *shimast.Node, key string) *shimast.Node {
-  if object == nil {
-    return nil
-  }
-  if object.Kind != shimast.KindObjectLiteralExpression {
-    return nil
-  }
-  obj := object.AsObjectLiteralExpression()
-  if obj == nil || obj.Properties == nil {
-    return nil
-  }
-  for _, prop := range obj.Properties.Nodes {
-    if propertyKey(file, prop) == key {
-      return prop
-    }
-  }
-  return nil
-}
-
-func objectPropertyInitializer(file *shimast.SourceFile, object *shimast.Node, key string) *shimast.Node {
-  prop := objectProperty(file, object, key)
-  if prop == nil || prop.Kind != shimast.KindPropertyAssignment {
-    return nil
-  }
-  assignment := prop.AsPropertyAssignment()
-  if assignment == nil {
-    return nil
-  }
-  return stripParens(assignment.Initializer)
-}
-
-func objectHasProperty(file *shimast.SourceFile, object *shimast.Node, key string) bool {
-  return objectProperty(file, object, key) != nil
-}
-
-func objectPropertyIndexes(file *shimast.SourceFile, object *shimast.Node, keys ...string) map[string]int {
-  indexes := map[string]int{}
-  if object == nil {
-    return indexes
-  }
-  if object.Kind != shimast.KindObjectLiteralExpression {
-    return indexes
-  }
-  obj := object.AsObjectLiteralExpression()
-  if obj == nil || obj.Properties == nil {
-    return indexes
-  }
-  for i, prop := range obj.Properties.Nodes {
-    key := propertyKey(file, prop)
-    for _, want := range keys {
-      if key == want {
-        indexes[key] = i
-      }
-    }
-  }
-  return indexes
 }
 
 func arrayElements(node *shimast.Node) []*shimast.Node {
@@ -475,7 +418,7 @@ func runNoUnstableDeps(ctx *Context, root *shimast.Node) {
       return
     }
     if isUseQueriesHook(name) {
-      if arg := firstArgumentObject(call); objectHasProperty(ctx.File, arg, "combine") {
+      if arg := firstArgumentObject(call); objectProperty(arg, "combine") != nil {
         return
       }
     }
@@ -525,18 +468,8 @@ func runInfiniteQueryPropertyOrder(ctx *Context, root *shimast.Node) {
       return
     }
     object := firstArgumentObject(call)
-    if object == nil {
-      return
-    }
-    indexes := objectPropertyIndexes(ctx.File, object, "queryFn", "getPreviousPageParam", "getNextPageParam")
-    queryFn, ok := indexes["queryFn"]
-    if !ok {
-      return
-    }
-    for _, key := range []string{"getPreviousPageParam", "getNextPageParam"} {
-      if index, ok := indexes[key]; ok && index < queryFn {
-        ctx.Report(objectProperty(ctx.File, object, key), "`queryFn` must be declared before `"+key+"` in infinite query options.")
-      }
+    for _, late := range propertiesBefore(object, "queryFn", "getPreviousPageParam", "getNextPageParam") {
+      ctx.Report(objectProperty(object, late), "`queryFn` must be declared before `"+late+"` in infinite query options.")
     }
   })
 }
@@ -549,19 +482,22 @@ func runMutationPropertyOrder(ctx *Context, root *shimast.Node) {
       return
     }
     object := firstArgumentObject(call)
-    if object == nil {
-      return
+    for _, late := range propertiesBefore(object, "onMutate", "onError", "onSettled") {
+      ctx.Report(objectProperty(object, late), "`onMutate` must be declared before `"+late+"` in mutation options.")
     }
-    indexes := objectPropertyIndexes(ctx.File, object, "onMutate", "onError", "onSettled")
-    onMutate, ok := indexes["onMutate"]
-    if !ok {
-      return
-    }
-    for _, key := range []string{"onError", "onSettled"} {
-      if index, ok := indexes[key]; ok && index < onMutate {
-        ctx.Report(objectProperty(ctx.File, object, key), "`onMutate` must be declared before `"+key+"` in mutation options.")
-      }
-    }
+  })
+}
+
+// propertiesBefore returns those of the keys that object declares before the
+// property first.
+func propertiesBefore(object *shimast.Node, first string, keys ...string) []string {
+  leader := objectProperty(object, first)
+  if leader == nil {
+    return nil
+  }
+  return slices.DeleteFunc(keys, func(key string) bool {
+    property := objectProperty(object, key)
+    return property == nil || property.Pos() > leader.Pos()
   })
 }
 
@@ -569,14 +505,14 @@ func runNoVoidQueryFn(ctx *Context, root *shimast.Node) {
   imports := collectTanstackImports(ctx)
   forEachFileNode(ctx, shimast.KindPropertyAssignment, func(node *shimast.Node) {
     prop := node.AsPropertyAssignment()
-    if prop == nil || propertyKey(ctx.File, node) != "queryFn" {
+    if prop == nil || !namesKey(node.Name(), "queryFn") {
       return
     }
     parent := node.Parent
     if parent == nil || parent.Kind != shimast.KindObjectLiteralExpression {
       return
     }
-    if !objectHasProperty(ctx.File, parent, "queryKey") && !isTanstackOptionsArgument(parent, imports) {
+    if objectProperty(parent, "queryKey") == nil && !isTanstackOptionsArgument(parent, imports) {
       return
     }
     if functionReturnsOnlyVoid(stripParens(prop.Initializer)) {
@@ -662,7 +598,7 @@ func runPreferQueryOptions(ctx *Context, root *shimast.Node) {
     }
     if isQueryHook(name) {
       object := firstArgumentObject(call)
-      if object != nil && (objectHasProperty(ctx.File, object, "queryKey") || objectHasProperty(ctx.File, object, "queryFn")) {
+      if objectProperty(object, "queryKey") != nil || objectProperty(object, "queryFn") != nil {
         ctx.Report(object, "Prefer extracting TanStack Query options with queryOptions().")
       }
     }
@@ -676,8 +612,8 @@ func runExhaustiveDeps(ctx *Context, root *shimast.Node) {
     if object == nil || !isTanstackOptionsArgument(node, imports) {
       return
     }
-    queryKey := objectPropertyInitializer(ctx.File, node, "queryKey")
-    queryFn := objectPropertyInitializer(ctx.File, node, "queryFn")
+    queryKey := objectPropertyValue(node, "queryKey")
+    queryFn := objectPropertyValue(node, "queryFn")
     if queryKey == nil || queryKey.Kind != shimast.KindArrayLiteralExpression || queryFn == nil {
       return
     }

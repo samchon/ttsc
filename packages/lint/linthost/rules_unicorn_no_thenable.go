@@ -80,7 +80,7 @@ func (unicornNoThenable) Check(ctx *Context, node *shimast.Node) {
       reportThenable(ctx, node)
     }
   default:
-    if staticPropertyKey(nil, node.Name()) == "then" && !isDestructuringAssignmentTarget(node) {
+    if namesKey(node.Name(), "then") && !isDestructuringAssignmentTarget(node) {
       reportThenable(ctx, node)
     }
   }

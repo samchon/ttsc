@@ -71,6 +71,7 @@ func TestCoreLogicRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"no-dupe-keys", "f({ get a() { return 1; }, set a(v) {}, ...a, ...a, b: { a: 1 } });", nil},
     {"no-dupe-keys", "({ a: b, a: c } = d); [{ a: b, a: c }] = d; for ({ a: b, a: c } of d) {} f({ __proto__: a, ['__proto__']: 1 });", nil},
     {"no-dupe-keys", "({ a = { b: 1, b: 2 } } = d); ({ a: 1, a: 2 }).c = d; f({ ['__proto__']: 1, ['__proto__']: 2 });", []string{"b: 2", "a: 2", "['__proto__']: 2"}},
+    {"no-dupe-keys", "f({ '': 1, ['']: 2, null: 3, [null]: 4, '-1': 5, [-1]: 6, 1: 7, [1n]: 8 });", []string{"['']: 2", "[null]: 4", "[-1]: 6", "[1n]: 8"}},
 
     {"prefer-object-spread", "Object.assign({}, a); Object.assign(({}), a, b);", []string{"Object.assign({}, a)", "Object.assign(({}), a, b)"}},
     {"prefer-object-spread", "Object.assign({}, ...a); Object.assign({}, a, ...b); Object.assign(a, b); Object.assign({});", nil},

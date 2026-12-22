@@ -179,8 +179,8 @@ func classMemberSlot(member *shimast.Node) (string, string, bool) {
     shimast.KindPropertyDeclaration,
     shimast.KindGetAccessor,
     shimast.KindSetAccessor:
-    name := staticPropertyKey(nil, member.Name())
-    if name == "" {
+    name, known := staticPropertyName(member.Name())
+    if !known {
       return "", "", false
     }
     var kind string
@@ -195,26 +195,6 @@ func classMemberSlot(member *shimast.Node) (string, string, bool) {
     return name, kind, true
   }
   return "", "", false
-}
-
-// classMemberName returns the textual name of a class member identifier
-// or literal key. Computed property names return the empty string so
-// the caller can skip them — the rule cannot prove equivalence of two
-// computed expressions statically.
-func classMemberName(member *shimast.Node) string {
-  name := member.Name()
-  if name == nil {
-    return ""
-  }
-  switch name.Kind {
-  case shimast.KindIdentifier, shimast.KindPrivateIdentifier:
-    return identifierText(name)
-  case shimast.KindStringLiteral:
-    return stringLiteralText(name)
-  case shimast.KindNumericLiteral:
-    return numericLiteralText(name)
-  }
-  return ""
 }
 
 // noThisBeforeSuper reports a derived constructor that references

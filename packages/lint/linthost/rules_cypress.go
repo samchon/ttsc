@@ -397,7 +397,7 @@ func objectLiteralHasBooleanProperty(node *shimast.Node, property string, value 
       continue
     }
     assignment := prop.AsPropertyAssignment()
-    if assignment == nil || staticPropertyKey(nil, assignment.Name()) != property {
+    if assignment == nil || !namesKey(assignment.Name(), property) {
       continue
     }
     if actual, ok := isLiteralBoolean(stripParens(assignment.Initializer)); ok && actual == value {

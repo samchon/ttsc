@@ -107,34 +107,6 @@ func callArgument(call *shimast.CallExpression, index int) *shimast.Node {
   return stripParens(call.Arguments.Nodes[index])
 }
 
-func objectPropertyNode(file *shimast.SourceFile, object *shimast.Node, key string) *shimast.Node {
-  if object == nil || object.Kind != shimast.KindObjectLiteralExpression {
-    return nil
-  }
-  obj := object.AsObjectLiteralExpression()
-  if obj == nil || obj.Properties == nil {
-    return nil
-  }
-  for _, prop := range obj.Properties.Nodes {
-    if propertyKey(file, prop) == key {
-      return prop
-    }
-  }
-  return nil
-}
-
-func objectPropertyValue(file *shimast.SourceFile, object *shimast.Node, key string) *shimast.Node {
-  prop := objectPropertyNode(file, object, key)
-  if prop == nil || prop.Kind != shimast.KindPropertyAssignment {
-    return nil
-  }
-  assignment := prop.AsPropertyAssignment()
-  if assignment == nil {
-    return nil
-  }
-  return stripParens(assignment.Initializer)
-}
-
 func isPlaywrightTrueLiteral(node *shimast.Node) bool {
   return node != nil && node.Kind == shimast.KindTrueKeyword
 }
@@ -271,9 +243,8 @@ func runPlaywrightNoForceOption(ctx *Context, root *shimast.Node) {
       lastArg = len(call.Arguments.Nodes) - 1
     }
     options := callArgument(call, lastArg)
-    prop := objectPropertyNode(ctx.File, options, "force")
-    if prop != nil && isPlaywrightTrueLiteral(objectPropertyValue(ctx.File, options, "force")) {
-      ctx.Report(prop, "Unexpected Playwright force option.")
+    if isPlaywrightTrueLiteral(objectPropertyValue(options, "force")) {
+      ctx.Report(objectProperty(options, "force"), "Unexpected Playwright force option.")
     }
   })
 }
@@ -300,7 +271,7 @@ func runPlaywrightNoNetworkidle(ctx *Context, root *shimast.Node) {
       return
     }
     options := playwrightWaitUntilOptionsArgument(call, method)
-    value := objectPropertyValue(ctx.File, options, "waitUntil")
+    value := objectPropertyValue(options, "waitUntil")
     if isStringLiteralValue(value, "networkidle") {
       ctx.Report(value, "Unexpected networkidle waitUntil option.")
     }
@@ -600,7 +571,7 @@ func runPlaywrightRequireToPassTimeout(ctx *Context, root *shimast.Node) {
       // The options may hold a timeout that this call does not spell.
       return false
     }
-    return objectPropertyNode(ctx.File, options, "timeout") == nil
+    return objectProperty(options, "timeout") == nil
   }, "Add a timeout option to toPass().")
 }
 

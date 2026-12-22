@@ -68,21 +68,21 @@ func (groupedAccessorPairs) Check(ctx *Context, node *shimast.Node) {
     }
     // `get ["a"]` and `set a` are one property, `#a` and `"#a"` are two.
     private := member.Name() != nil && member.Name().Kind == shimast.KindPrivateIdentifier
-    name := staticPropertyKey(nil, member.Name())
+    name, known := staticPropertyName(member.Name())
     if private {
-      name = shimast.NodeText(member.Name())
+      name, known = shimast.NodeText(member.Name()), true
     }
     var computed *shimast.Node
-    if name == "" {
+    if !known {
       if member.Name() == nil || member.Name().Kind != shimast.KindComputedPropertyName {
         continue
       }
       computed = stripParens(member.Name().Expression())
-      known := slices.IndexFunc(computedNames, func(other *shimast.Node) bool {
+      equal := slices.IndexFunc(computedNames, func(other *shimast.Node) bool {
         return equalTokens(ctx.File, other, computed)
       })
-      if known >= 0 {
-        computed = computedNames[known]
+      if equal >= 0 {
+        computed = computedNames[equal]
       } else {
         computedNames = append(computedNames, computed)
       }

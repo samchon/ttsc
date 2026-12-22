@@ -1054,7 +1054,7 @@ func (s *solidState) reportStyleProp(ctx *Context) {
       if prop == nil {
         continue
       }
-      name := solidPropertyName(prop.Name())
+      name, _ := staticPropertyName(prop.Name())
       // A custom property is case-sensitive and keeps the case of its name.
       if !strings.HasPrefix(name, "--") && strings.ContainsAny(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
         ctx.Report(prop.Name(), "Use kebab-case CSS property names in Solid style objects.")
@@ -1441,13 +1441,6 @@ func solidJSXChildrenEmpty(file *shimast.SourceFile, children []*shimast.Node) b
     }
   }
   return true
-}
-
-func solidPropertyName(node *shimast.Node) string {
-  if name := identifierText(node); name != "" {
-    return name
-  }
-  return stringLiteralText(node)
 }
 
 func solidNumericLiteralNonZero(node *shimast.Node) bool {

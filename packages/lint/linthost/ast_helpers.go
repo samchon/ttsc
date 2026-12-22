@@ -302,6 +302,54 @@ func referenceMemberParts(node *shimast.Node) (referenceMember, bool) {
   }
 }
 
+// staticPropertyName returns the key that a property name declares, and whether
+// the syntax alone tells it: `a`, `"a"` and `["a"]` declare one key, `[a]` and
+// `#a` none.
+func staticPropertyName(name *shimast.Node) (string, bool) {
+  if name == nil {
+    return "", false
+  }
+  switch name.Kind {
+  case shimast.KindIdentifier:
+    return identifierText(name), true
+  case shimast.KindComputedPropertyName:
+    return referenceStaticPropertyKey(name.Expression())
+  }
+  return referenceStaticPropertyKey(name)
+}
+
+// namesKey reports whether name declares the key.
+func namesKey(name *shimast.Node, key string) bool {
+  text, known := staticPropertyName(name)
+  return known && text == key
+}
+
+// objectProperty returns the first property of an object literal that declares
+// the key, or nil.
+func objectProperty(object *shimast.Node, key string) *shimast.Node {
+  if object == nil || object.Kind != shimast.KindObjectLiteralExpression {
+    return nil
+  }
+  for _, property := range object.AsObjectLiteralExpression().Properties.Nodes {
+    if namesKey(property.Name(), key) {
+      return property
+    }
+  }
+  return nil
+}
+
+// objectPropertyValue returns the value that an object literal spells for the
+// key, or nil. A shorthand, a method and an accessor spell none.
+func objectPropertyValue(object *shimast.Node, key string) *shimast.Node {
+  property := objectProperty(object, key)
+  if property == nil || property.Kind != shimast.KindPropertyAssignment {
+    return nil
+  }
+  return stripParens(property.AsPropertyAssignment().Initializer)
+}
+
+// referenceStaticPropertyKey returns the property key that an expression in
+// brackets evaluates to, and whether the syntax alone tells it.
 func referenceStaticPropertyKey(node *shimast.Node) (string, bool) {
   node = unwrapReferenceExpression(node)
   if node == nil {

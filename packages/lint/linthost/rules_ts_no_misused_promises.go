@@ -535,7 +535,7 @@ func noMisusedPromisesCheckInheritedMethods(ctx *Context, node *shimast.Node) {
       !noMisusedPromisesReturnsThenable(ctx.Checker, member) {
       continue
     }
-    name, ok := noUnsafeAssignmentPropertyName(member.Name())
+    name, ok := staticPropertyName(member.Name())
     if !ok {
       continue
     }

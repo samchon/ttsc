@@ -30,7 +30,7 @@ func (sortKeys) Check(ctx *Context, node *shimast.Node) {
       hasPrevious = false
       continue
     }
-    key, static := sortKeysName(prop.Name())
+    key, static := staticPropertyName(prop.Name())
     if !static {
       continue
     }
@@ -39,35 +39,6 @@ func (sortKeys) Check(ctx *Context, node *shimast.Node) {
     }
     previous, hasPrevious = key, true
   }
-}
-
-// sortKeysName returns the text of a property name and whether it is static.
-func sortKeysName(name *shimast.Node) (string, bool) {
-  if name == nil {
-    return "", false
-  }
-  if name.Kind == shimast.KindIdentifier {
-    return identifierText(name), true
-  }
-  if name.Kind == shimast.KindComputedPropertyName {
-    name = stripParens(name.AsComputedPropertyName().Expression)
-    if name == nil {
-      return "", false
-    }
-  }
-  switch name.Kind {
-  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-    return stringLiteralText(name), true
-  case shimast.KindNumericLiteral, shimast.KindBigIntLiteral:
-    return numericLiteralText(name), true
-  case shimast.KindNullKeyword:
-    return "null", true
-  case shimast.KindTrueKeyword:
-    return "true", true
-  case shimast.KindFalseKeyword:
-    return "false", true
-  }
-  return "", false
 }
 
 func init() {

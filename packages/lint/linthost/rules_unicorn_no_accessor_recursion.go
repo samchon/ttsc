@@ -29,11 +29,11 @@ func (unicornNoAccessorRecursion) Visits() []shimast.Kind {
 func (unicornNoAccessorRecursion) Check(ctx *Context, node *shimast.Node) {
   key := node.Name()
   private := key.Kind == shimast.KindPrivateIdentifier
-  name := staticPropertyKey(nil, key)
+  name, known := staticPropertyName(key)
   if private {
-    name = shimast.NodeText(key)
+    name, known = shimast.NodeText(key), true
   }
-  if name == "" || node.Body() == nil {
+  if !known || node.Body() == nil {
     return
   }
   getter := node.Kind == shimast.KindGetAccessor
@@ -95,7 +95,7 @@ func unicornBindingReadsThis(element *shimast.Node, name string) bool {
   }
   pattern := element.Parent
   if binding.DotDotDotToken != nil || pattern.Kind != shimast.KindObjectBindingPattern ||
-    pattern.Parent.Kind != shimast.KindVariableDeclaration || staticPropertyKey(nil, key) != name {
+    pattern.Parent.Kind != shimast.KindVariableDeclaration || !namesKey(key, name) {
     return false
   }
   source := unwrapReferenceExpression(pattern.Parent.AsVariableDeclaration().Initializer)

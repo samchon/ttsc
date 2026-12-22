@@ -103,7 +103,7 @@ func (noMixedEnums) Check(ctx *Context, node *shimast.Node) {
       if init := member.AsEnumMember().Initializer; init != nil {
         kind = enumValueKindOf(init, enum, known)
       }
-      if name := staticPropertyKey(ctx.File, member.Name()); name != "" {
+      if name, ok := staticPropertyName(member.Name()); ok {
         known[name] = kind
       }
       switch {
@@ -290,7 +290,7 @@ func (noMisusedNew) Check(ctx *Context, node *shimast.Node) {
   for _, member := range containerMembers(node) {
     switch member.Kind {
     case shimast.KindMethodSignature:
-      if staticPropertyKey(ctx.File, member.Name()) == "constructor" {
+      if namesKey(member.Name(), "constructor") {
         ctx.Report(member, "Interfaces cannot have constructors. Use a class instead.")
       }
     case shimast.KindConstructSignature:
@@ -1101,8 +1101,8 @@ func overloadOf(file *shimast.SourceFile, member *shimast.Node) overload {
     if member.Name() == nil {
       return overload{}
     }
-    name := staticPropertyKey(file, member.Name())
-    if name == "" {
+    name, known := staticPropertyName(member.Name())
+    if !known {
       name = nodeText(file, member.Name())
     }
     return overload{name, member.Kind, member.ModifierFlags()&shimast.ModifierFlagsStatic != 0}

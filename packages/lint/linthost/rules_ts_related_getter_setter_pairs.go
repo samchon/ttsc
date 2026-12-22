@@ -16,11 +16,9 @@
 //
 // The rule visits each `KindGetAccessor`. For every getter that
 // carries a return-type annotation and lives inside a class
-// declaration / expression, it locates the matching `set` accessor by
-// name (using the same `classMembers` + `classMemberName` helpers as
-// `class-literal-property-style`) and compares the annotated types
-// bidirectionally — both sides must describe the same set of values
-// for the accessor pair to round-trip safely.
+// declaration / expression, it locates the matching `set` accessor by its
+// key and compares the annotated types bidirectionally — both sides must
+// describe the same set of values for the accessor pair to round-trip safely.
 package linthost
 
 import (
@@ -50,8 +48,8 @@ func (relatedGetterSetterPairs) Check(ctx *Context, node *shimast.Node) {
     // No annotated return type — nothing to compare against.
     return
   }
-  name := classMemberName(node)
-  if name == "" {
+  name, known := staticPropertyName(node.Name())
+  if !known {
     return
   }
   setter := findClassSetterFor(parent, name, hasModifier(node, shimast.KindStaticKeyword))
@@ -86,7 +84,7 @@ func findClassSetterFor(class *shimast.Node, name string, static bool) *shimast.
     if member == nil || member.Kind != shimast.KindSetAccessor {
       continue
     }
-    if classMemberName(member) == name && hasModifier(member, shimast.KindStaticKeyword) == static {
+    if namesKey(member.Name(), name) && hasModifier(member, shimast.KindStaticKeyword) == static {
       return member
     }
   }

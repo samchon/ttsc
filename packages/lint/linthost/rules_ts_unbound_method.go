@@ -59,8 +59,8 @@ func checkUnboundMethodBinding(ctx *Context, node *shimast.Node) {
   if key == nil {
     key = element.Name()
   }
-  name := staticPropertyKey(nil, key)
-  if element.DotDotDotToken != nil || name == "" {
+  name, known := staticPropertyName(key)
+  if element.DotDotDotToken != nil || !known {
     return
   }
   source := ctx.Checker.GetTypeAtLocation(node.Parent)

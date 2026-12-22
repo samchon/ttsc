@@ -304,7 +304,7 @@ func (a *unicornIsolatedFunctionsAnalysis) executeScriptFuncReason(node *shimast
   default:
     return ""
   }
-  if unicornIsolatedFunctionsObjectPropertyName(property.Name()) != "func" {
+  if !namesKey(property.Name(), "func") {
     return ""
   }
   object := property.Parent
@@ -351,31 +351,6 @@ func unicornIsolatedFunctionsMethodObjectAccess(call *shimast.CallExpression, me
     return nil
   }
   return stripParens(access.Expression)
-}
-
-// unicornIsolatedFunctionsObjectPropertyName mirrors upstream's
-// getObjectPropertyName: identifier keys and string-literal keys count, and a
-// computed key counts only when it is a string literal.
-func unicornIsolatedFunctionsObjectPropertyName(name *shimast.Node) string {
-  if name == nil {
-    return ""
-  }
-  switch name.Kind {
-  case shimast.KindIdentifier:
-    return identifierText(name)
-  case shimast.KindStringLiteral:
-    return stringLiteralText(name)
-  case shimast.KindComputedPropertyName:
-    computed := name.AsComputedPropertyName()
-    if computed == nil {
-      return ""
-    }
-    expression := stripParens(computed.Expression)
-    if expression != nil && expression.Kind == shimast.KindStringLiteral {
-      return stringLiteralText(expression)
-    }
-  }
-  return ""
 }
 
 // unicornIsolatedFunctionsParent returns the ESTree-equivalent parent:

@@ -7,8 +7,6 @@ package linthost
 
 import (
   "fmt"
-  "strconv"
-  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
@@ -462,7 +460,7 @@ func noUnsafeAssignmentCheckObjectDestructure(
     if keyNode == nil {
       continue
     }
-    key, ok := noUnsafeAssignmentPropertyName(keyNode)
+    key, ok := staticPropertyName(keyNode)
     if !ok {
       continue
     }
@@ -521,41 +519,6 @@ func noUnsafeAssignmentObjectPatternTarget(property *shimast.Node) (
     return assignment.Name(), assignment.Name(), assignment.Name(), true
   }
   return nil, nil, nil, false
-}
-
-func noUnsafeAssignmentPropertyName(node *shimast.Node) (string, bool) {
-  node = stripParens(node)
-  switch node.Kind {
-  case shimast.KindIdentifier:
-    return identifierText(node), true
-  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-    return stringLiteralText(node), true
-  case shimast.KindNumericLiteral, shimast.KindBigIntLiteral:
-    return noUnsafeAssignmentNormalizeNumericKey(numericLiteralText(node)), true
-  case shimast.KindTrueKeyword:
-    return "true", true
-  case shimast.KindFalseKeyword:
-    return "false", true
-  case shimast.KindNullKeyword:
-    return "null", true
-  case shimast.KindComputedPropertyName:
-    return noUnsafeAssignmentPropertyName(node.Expression())
-  }
-  return "", false
-}
-
-func noUnsafeAssignmentNormalizeNumericKey(value string) string {
-  value = strings.ReplaceAll(strings.TrimSuffix(value, "n"), "_", "")
-  if integer, err := strconv.ParseInt(value, 0, 64); err == nil {
-    return strconv.FormatInt(integer, 10)
-  }
-  if integer, err := strconv.ParseUint(value, 0, 64); err == nil {
-    return strconv.FormatUint(integer, 10)
-  }
-  if number, err := strconv.ParseFloat(value, 64); err == nil {
-    return strconv.FormatFloat(number, 'g', -1, 64)
-  }
-  return value
 }
 
 func init() {

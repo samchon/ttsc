@@ -84,15 +84,13 @@ func noSelfAssignPattern(ctx *Context, left, right *shimast.Node) {
         continue
       }
       // An accessor, a method or a later duplicate replaces the value too.
-      if key := staticPropertyKey(nil, property.Name()); key != "" {
+      if key, known := staticPropertyName(property.Name()); known {
         values[key] = noSelfAssignPropertyValue(property)
       }
     }
     for _, property := range left.AsObjectLiteralExpression().Properties.Nodes {
-      if property.Kind == shimast.KindSpreadAssignment {
-        continue
-      }
-      if value := values[staticPropertyKey(nil, property.Name())]; value != nil {
+      key, known := staticPropertyName(property.Name())
+      if value := values[key]; known && value != nil {
         noSelfAssignPattern(ctx, noSelfAssignPropertyValue(property), value)
       }
     }
