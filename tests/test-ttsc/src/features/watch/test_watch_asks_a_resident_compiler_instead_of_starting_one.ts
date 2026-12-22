@@ -39,7 +39,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    files: no host starts.
  * 7. Install another compiler during the watch (samchon/ttsc#2729): the next edit
  *    ends the former host and starts one for the new compiler, or fails while
- *    none is installed.
+ *    none is installed. While no file that decided the compiler seems moved,
+ *    none is looked for.
  * 8. Count what an edit asks the filesystem to prove its compiler: one stat for
  *    each place that decided it, at three depths of the project.
  *
@@ -131,6 +132,8 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     const log: string[] = [];
     const replies = new Map<string, Reply[]>();
     const stamped: string[] = [];
+    const stamps = new Map<string, string>();
+    let still = false;
     const starts: ResidentCheckProcessOptions[] = [];
     let program: readonly string[] = [index, other];
     let state: string | undefined;
@@ -200,7 +203,8 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       },
       stamp: (file) => {
         stamped.push(file);
-        return CompilerInputs.stamp(file);
+        if (!still) stamps.set(file, CompilerInputs.stamp(file));
+        return stamps.get(file)!;
       },
       spawn: (_binary, args) => {
         log.push(args.includes("--listFilesOnly") ? "list" : "compile");
@@ -251,6 +255,8 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       run,
       setProgram: (files: readonly string[]) => (program = files),
       setStatus: (next: number) => (status = next),
+      /** Whether every file seems to stay as it was last seen. */
+      setStill: (next: boolean) => (still = next),
       /** The files one cycle asked about to prove its compiler. */
       stamped,
       starts,
@@ -496,10 +502,12 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
   const replaced = open();
   try {
     const change = { changed: [replaced.index] };
+    // Each manifest is longer than the former, whatever the clock's step is.
+    let padding = "";
     const install = (manifest: Record<string, unknown>): void =>
       fs.writeFileSync(
         replaced.at("node_modules", "typescript", "package.json"),
-        JSON.stringify({ name: "typescript", ...manifest }),
+        JSON.stringify({ name: "typescript", ...manifest }) + (padding += " "),
       );
     const renewed = ["tsc ends", "tsc starts", "tsc {}"];
     await replaced.run({});
@@ -517,6 +525,14 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       ]);
       assert.deepEqual(await replaced.steps(change), [edited], version);
     }
+
+    // While no file seems moved, nothing is selected again: a selection would
+    // find this one.
+    replaced.setStill(true);
+    install({ version: "7.1.4", gitHead: "fedcba9876543210" });
+    assert.deepEqual(await replaced.steps(change), [edited]);
+    replaced.setStill(false);
+    assert.deepEqual(await replaced.steps(change), renewed);
 
     // Only the executable: its size differs whatever the clock's step is.
     fs.writeFileSync(replaced.compiler, "another");

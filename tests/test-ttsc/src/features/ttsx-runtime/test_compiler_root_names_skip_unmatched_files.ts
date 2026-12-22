@@ -123,7 +123,10 @@ export function test_compiler_root_names_skip_unmatched_files(): void {
     );
     // No wildcard enters a hidden folder, so the pattern names it.
     const hidden = "src/..shared/*";
-    for (const include of [["src", hidden], [hidden, "src"]]) {
+    for (const include of [
+      ["src", hidden],
+      [hidden, "src"],
+    ]) {
       fs.writeFileSync(config, JSON.stringify({ include }));
       assert.equal(sourceRoot([config]), before, include.join());
     }

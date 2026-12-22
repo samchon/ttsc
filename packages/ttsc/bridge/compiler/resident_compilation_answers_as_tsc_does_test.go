@@ -9,6 +9,7 @@ import (
   "maps"
   "math/rand/v2"
   "path"
+  "regexp"
   "runtime"
   "slices"
   "strings"
@@ -310,14 +311,18 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     project.compile("moved", ResidentChange{Complete: true, Paths: []string{callee}})
   })
   t.Run("lost export", func(t *testing.T) {
-    project := open(t, nil, `"strict":true,"incremental":true`)
-    project.edit("src/barrel.ts", 0)
-    project.edit("src/added.ts", 1)
-    project.compile("first", ResidentChange{})
-    // The barrel's declaration is the same text without its target.
-    deleted := project.compile("deleted", ResidentChange{Complete: true, Paths: []string{project.edit("src/value.ts", -1)}})
-    if !strings.Contains(deleted.Output, "has no exported member 'value'") {
-      t.Errorf("the importer of the barrel kept its result: %q", deleted.Output)
+    for _, option := range []string{"incremental", "composite"} {
+      project := open(t, nil, `"strict":true,"`+option+`":true`)
+      project.edit("src/barrel.ts", 0)
+      project.edit("src/added.ts", 1)
+      project.compile("first", ResidentChange{})
+      // A composite project records this declaration as the last that changed.
+      project.compile("signature", ResidentChange{Complete: true, Paths: []string{project.edit("src/value.ts", 2)}})
+      // The barrel's declaration is the same text without its target.
+      deleted := project.compile("deleted", ResidentChange{Complete: true, Paths: []string{project.edit("src/value.ts", -1)}})
+      if !strings.Contains(deleted.Output, "has no exported member 'value'") {
+        t.Errorf("%s: the importer of the barrel kept its result: %q", option, deleted.Output)
+      }
     }
   })
   t.Run("folded names", func(t *testing.T) {
@@ -581,8 +586,16 @@ func (p *residentProject) compile(name string, change ResidentChange) ResidentCo
     maps.DeleteFunc(full.files, func(name string, _ residentFile) bool {
       return strings.HasSuffix(name, ".tsbuildinfo")
     })
+    status, output = p.tsc(full, p.options.Args)
+    // That build writes every declaration, so the last of them counts as the
+    // last that changed. Only the build that knew the former ones can say it.
+    for name, file := range full.files {
+      if strings.HasSuffix(name, ".tsbuildinfo") {
+        file.text = latestDeclaration.ReplaceAllLiteralString(file.text, latestDeclaration.FindString(disk.files[name].text))
+        full.files[name] = file
+      }
+    }
     disk = full
-    status, output = p.tsc(disk, p.options.Args)
   }
   if result.Declined || result.Status != status || result.Output != output {
     p.t.Fatalf("%s: declined=%v status=%d output=%q\ntsc status=%d output=%q", name, result.Declined, result.Status, result.Output, status, output)
@@ -611,6 +624,10 @@ func (p *residentProject) compile(name string, change ResidentChange) ResidentCo
   }
   return result
 }
+
+// latestDeclaration is where a composite project's build information names the
+// declaration that changed last.
+var latestDeclaration = regexp.MustCompile(`"latestChangedDtsFile":"[^"]*"`)
 
 // withoutStatedDifferences takes out of both build informations what
 // ResidentCompilation says it records otherwise than tsc: the signatures of

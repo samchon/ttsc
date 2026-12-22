@@ -16,7 +16,6 @@ import path from "node:path";
  *
  * @param onInput Hears each looked up place before it is read, up to the one
  *   that holds the package.
- *
  * @evidence contracts/common.md#principled-implementation Node names the lookup directories and their order, and the first one that holds the manifest is what a fresh process would select.
  * @evidence contracts/common.md#clear-and-simple-design One function answers for the compiler package and its platform package.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Node's private path cache is neither read nor edited, and no package location is guessed.
