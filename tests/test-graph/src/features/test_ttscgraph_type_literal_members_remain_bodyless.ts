@@ -6,6 +6,7 @@ import {
 } from "../../../../packages/graph/src/server/runTrace";
 import {
   type ResolverGraphNode,
+  createSceneGraph,
   createSyntheticGraph,
 } from "../internal/resolverGraph";
 
@@ -14,7 +15,8 @@ import {
  *
  * 1. Build direct and nested type members alongside a concrete implementation and
  *    a variable-bound class-expression method.
- * 2. Require bodyless type members and concrete value members.
+ * 2. Require bodyless type members and concrete value members, and judge one
+ *    declaration by its own modifiers, kind, file and origin.
  * 3. Trace a type-member call and require dispatch to its concrete implementation.
  *
  * @evidence contracts/testing.md#behavioral-verification The real memory projection and trace predicate must classify direct and nested type members as bodyless while retaining concrete methods, and execution trace must reach the implemented method through checker-shaped relation facts.
@@ -64,6 +66,18 @@ export function test_ttscgraph_type_literal_members_remain_bodyless(): void {
     assert.equal(hasDeclarationBody(graph, graph.node(declaration.id)!), false);
   for (const declaration of [concrete, expression])
     assert.equal(hasDeclarationBody(graph, graph.node(declaration.id)!), true);
+  for (const [id, facts, body] of [
+    ["src/a.ts#own:function", { modifiers: ["export", "async"] }, true],
+    ["src/a.ts#own:function", { modifiers: ["export", "declare"] }, false],
+    ["src/a.ts#own:method", { modifiers: ["abstract"] }, false],
+    ["src/a.ts#own:interface", {}, false],
+    ["src/a.ts#own:type", {}, false],
+    ["src/a.d.ts#own:function", {}, false],
+    ["src/a.ts#own:function", { external: true }, false],
+  ] as [string, Partial<ResolverGraphNode>, boolean][]) {
+    const single = createSceneGraph({ nodes: [[id, facts]] });
+    assert.equal(hasDeclarationBody(single, single.node(id)!), body, id);
+  }
   const result = runTrace(graph, {
     type: "trace",
     from: caller.id,
