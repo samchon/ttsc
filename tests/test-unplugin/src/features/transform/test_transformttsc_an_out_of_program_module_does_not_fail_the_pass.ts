@@ -31,7 +31,7 @@ import { cachedGeneration } from "../../internal/transform-terminal-verdict/cach
  *
  * @evidence contracts/testing.md#behavioral-verification Authored transformTtsc delivers a recorded successful three-module consumer generation, returns undefined for an out-of-program file, preserves the exact cached Promise and still serves both sibling modules; the pass-through routing config is handed over, a literal missing-output warning appears once per file/pass and a new pass reports again. Actual notifyFailedGenerationInputs also hands the known selected native config exactly once with failed true when optional graph/host lists and consulted configs are absent.
  * @evidence contracts/testing.md#independent-expectations A literal output map contains exactly the three src modules and no outside/helper.ts. Supported host fallback is undefined, while identity equality distinguishes a missing-output fallback from failure or generation eviction without computing expected values from the selector. Successful or failed routing already knows the selected config; optional producer lists cannot remove that dependency. Node SHA over its actual bytes independently fixes the failed handoff's current-state evidence.
- * @evidence contracts/testing.md#distinguishing-cases A present module precedes one existing file excluded by include src, then two present siblings prove the excluded module did not poison the pass. Repeated same-file deliveries and the next pass additionally distinguish warning suppression from routing handoff. A failure envelope without optional graph/host inputs contrasts with the successful pass-through while retaining its known config. The exact stderr descriptor is restored in finally. The fixture is established before observation, separating absence of program output from a membership mutation.
+ * @evidence contracts/testing.md#distinguishing-cases A present module precedes one existing file excluded by include src, then two present siblings prove the excluded module did not poison the pass. Repeated same-file deliveries and the next pass additionally distinguish warning suppression from routing handoff. A failure envelope without optional graph/host inputs contrasts with the successful pass-through while retaining its known config. The fixture is established before observation, separating absence of program output from a membership mutation.
  * @evidence contracts/testing.md#execution-ownership This named source unit calls the actual delivery coordinator over literal successful consumer metadata and real resolver files; no compiler, contributor or product host is built or substituted. Actual capture-to-native-output connection remains in test_transformttsc_failed_generation_recovery_batch and the shared native producer/consumer entry tests/test-e2e/src/features/test_e2e_metro_batch.ts#test_e2e_metro_batch.
  */
 export async function test_transformttsc_an_out_of_program_module_does_not_fail_the_pass(): Promise<void> {
@@ -64,17 +64,8 @@ export async function test_transformttsc_an_out_of_program_module_does_not_fail_
       undefined,
       cache,
     );
-  const stderrDescriptor = Object.getOwnPropertyDescriptor(
-    process.stderr,
-    "write",
-  );
-  const stderrWrite = process.stderr.write;
   const chunks: string[] = [];
   const batches: string[][] = [];
-  process.stderr.write = ((chunk: unknown) => {
-    chunks.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
   const outsideDelivery = () =>
     api.transformTtsc(
       outside,
@@ -85,6 +76,7 @@ export async function test_transformttsc_an_out_of_program_module_does_not_fail_
       {
         addWatchFiles: (inputs) =>
           batches.push(inputs.map((input) => input.file)),
+        notice: (text) => void chunks.push(text),
       },
     );
   try {
@@ -164,11 +156,6 @@ export async function test_transformttsc_an_out_of_program_module_does_not_fail_
     );
     assert.equal(recoveries, 1);
   } finally {
-    if (stderrDescriptor)
-      Object.defineProperty(process.stderr, "write", stderrDescriptor);
-    else
-      delete (process.stderr as { write?: typeof process.stderr.write }).write;
-    assert.equal(process.stderr.write, stderrWrite);
     fixture.dispose();
   }
 }

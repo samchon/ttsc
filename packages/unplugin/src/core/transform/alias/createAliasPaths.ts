@@ -53,7 +53,11 @@ import { normalizeAliases } from "./normalizeAliases";
  *   per noticed find string for this loaded module's lifetime, without a count/
  *   byte cap or reset. A description is retained even if stderr writing throws.
  */
-export function createAliasPaths(aliases: unknown): Record<string, string[]> {
+export function createAliasPaths(
+  aliases: unknown,
+  /** Receives the one report of an alias not forwarded; stderr when omitted. */
+  notice: (text: string) => void = (text) => void process.stderr.write(text),
+): Record<string, string[]> {
   const paths = new Map<string, string[]>();
   const declarations = normalizeAliases(aliases).map((alias) =>
     typeof alias.find === "string" &&
@@ -94,6 +98,7 @@ export function createAliasPaths(aliases: unknown): Record<string, string[]> {
       reportUntranslatableAlias(
         JSON.stringify(alias.find),
         'a "paths" key already reads "*" as its own wildcard',
+        notice,
       );
       continue;
     }
@@ -126,6 +131,7 @@ export function createAliasPaths(aliases: unknown): Record<string, string[]> {
         replacement.startsWith(".")
           ? `its replacement ${JSON.stringify(replacement)} is relative, which Vite resolves against each importing module`
           : `its replacement ${JSON.stringify(replacement)} is not a path, which Vite resolves as a package`,
+        notice,
       );
       continue;
     }
@@ -198,12 +204,16 @@ const REPORTED_UNTRANSLATABLE_ALIASES = new Set<string>();
  * suppresses duplicate find descriptions; it does not prove who authored an
  * entry. Non-string finds are withheld without reaching this channel.
  */
-function reportUntranslatableAlias(description: string, reason: string): void {
+function reportUntranslatableAlias(
+  description: string,
+  reason: string,
+  notice: (text: string) => void,
+): void {
   if (REPORTED_UNTRANSLATABLE_ALIASES.has(description)) {
     return;
   }
   REPORTED_UNTRANSLATABLE_ALIASES.add(description);
-  process.stderr.write(
+  notice(
     `ttsc: the Vite alias ${description} was not forwarded to the compile, because ${reason}. Declare it in your tsconfig's "paths" if ttsc must resolve through it.\n`,
   );
 }

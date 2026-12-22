@@ -71,7 +71,7 @@ export function deliverCachedTransform(props: {
       hooks,
     );
     if (cached.snapshotDeliveryOnly === true) hooks?.markVolatile?.();
-    reportSuccessDiagnostics(cached, epoch);
+    reportSuccessDiagnostics(cached, epoch, hooks?.notice);
     let output;
     try {
       output = selectOrEvict(cache, key, generation, epoch, {
@@ -87,7 +87,7 @@ export function deliverCachedTransform(props: {
         notifyFailedGenerationInputs(hooks, cached, file, selection);
         throw error;
       }
-      reportMissingProgramOutput(cached, error, epoch);
+      reportMissingProgramOutput(cached, error, epoch, hooks?.notice);
       notifyWatchInputs(hooks, cached, file, selection);
       markCachedSourceServed(cached, file);
       notifyVolatileDelivery(hooks, cached, file);

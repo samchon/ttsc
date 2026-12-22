@@ -42,6 +42,8 @@ export function reportMissingProgramOutput(
   error: TtscMissingProgramOutputError,
   /** Pass identity, or undefined for persistent generation reporting. */
   epoch: number | undefined,
+  /** Receives the message; stderr when omitted. */
+  notice: (text: string) => void = (text) => void process.stderr.write(text),
 ): void {
   const reported = (cached.missingOutputReported ??= new Set<string>());
   if (cached.missingOutputEpoch !== epoch) {
@@ -52,5 +54,5 @@ export function reportMissingProgramOutput(
     return;
   }
   reported.add(error.file);
-  process.stderr.write(`${error.message}\n`);
+  notice(`${error.message}\n`);
 }

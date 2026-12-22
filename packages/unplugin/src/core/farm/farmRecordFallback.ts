@@ -33,8 +33,12 @@ import { fallbackToolDirectoryLocation } from "../bridge/fallbackToolDirectoryLo
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
  *   Acquires no handle, timer or retained state of its own.
  */
-export function farmRecordFallback(root: string): string | undefined {
-  const fallback = fallbackToolDirectoryLocation(root);
+export function farmRecordFallback(
+  root: string,
+  /** Names the fallback of a host root; this user's state by default. */
+  locate: typeof fallbackToolDirectoryLocation = fallbackToolDirectoryLocation,
+): string | undefined {
+  const fallback = locate(root);
   if (fallback === undefined) return undefined;
   if (path.isAbsolute(path.relative(root, fallback))) return undefined;
   return fallbackRecordStorage(

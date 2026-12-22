@@ -89,6 +89,13 @@ export interface TtscTransformHooks {
    */
   addWatchFiles?: TtscAddWatchFiles;
 
+  /**
+   * Receives each text the transform reports to the user without failing the
+   * module: compile warnings, a module outside the program, an alias that was not
+   * forwarded. Each text ends with a newline. Left unset, they go to stderr.
+   */
+  notice?: (text: string) => void;
+
   /** Accept shared, immutable generation inputs across module deliveries. */
   reuseWatchInputs?: true;
 

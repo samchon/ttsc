@@ -17,59 +17,43 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * compiler diagnostics. Literal protocol paths use native path.join anchors and
  * forward-slash encoding independently of the production alias readers. Two
  * actual alias translations retain the absolute @lib mapping, withhold a regex
- * silently and report the wildcard description once. The testbody restores
- * stderr's exact own descriptor without resetting the reporter's private
- * state.
+ * silently and report the wildcard description once.
  *
  * 1. Read authored file and package presets and materialize their alias/plugin
  *    overlay.
  * 2. Assert inherited anchors, ordered payloads and separate override channels.
  * 3. Allocate scratch through native parent aliases and verify physical ownership
- *    and cleanup while restoring the exact temporary environment.
+ *    and cleanup.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls readTransformTsconfigState/createAliasPaths/createTransformTsconfig/resolveOptions over real JSONC and package-manifest presets. Actual wrapper JSON must extend the selected config, preserve inherited and inline mappings, add absolute bundler exact/subtree mappings, avoid invented baseUrl and anchor plugin config/configFile/transform paths at the project rather than scratch.
  * @evidence contracts/testing.md#independent-expectations Literal inherited #lib/#preset, inline #inline and bundler @lib mappings identify expected addresses. Authored prefix/upper/suffix entries and untouched payload fields fix order and preservation independently; expected values never call the materializer, paths reader or normalization under test. File extends keep authored lexical anchors; package-preset anchors use independently observed Node realpath spelling, preserving Windows short-name semantics.
- * @evidence contracts/testing.md#distinguishing-cases JSONC inheritance and package.json tsconfig selection contrast with an unchanged no-overlay config. Relative path-typed plugin fields contrast with opaque payload and package specifiers; top-level ordered plugin options contrast with inline compilerOptions plugins. Top-level-only caller props keep the original config; combined caller props materialize only the normalized inline list and leave the separate native override channel unchanged. Find-only trailing slash retains its distinct grammar while both-sided trailing slashes normalize together. Actual allocator rows contrast direct and aliased temporary parents in both the active and an unrelated project with an outside native alias. Independently observed realpaths prove physical refusal and canonical returned ownership without compiler capture. Saved temp environment and owned empty children are restored/released in finally.
+ * @evidence contracts/testing.md#distinguishing-cases JSONC inheritance and package.json tsconfig selection contrast with an unchanged no-overlay config. Relative path-typed plugin fields contrast with opaque payload and package specifiers; top-level ordered plugin options contrast with inline compilerOptions plugins. Top-level-only caller props keep the original config; combined caller props materialize only the normalized inline list and leave the separate native override channel unchanged. Find-only trailing slash retains its distinct grammar while both-sided trailing slashes normalize together. Actual allocator rows contrast direct and aliased temporary parents in both the active and an unrelated project with an outside native alias. Independently observed realpaths prove physical refusal and canonical returned ownership without compiler capture. The temporary parents are a parameter; owned empty children are released in finally.
  * @evidence contracts/testing.md#execution-ownership One discoverable source unit owns these actual filesystem/configuration operations in process. It installs nothing and starts no compiler, Go peer, plugin binary or host. Native type errors, banner output, plugin execution order and forwarded configFile evidence remain E2E producer/consumer connections; JSON preparation is not their certificate.
  */
 export function test_generated_tsconfig_preserves_alias_and_plugin_option_boundaries(): void {
   const aliasRoot = TestProject.tmpdir("ttsc-alias-notice-policy-");
   const aliasTarget = path.join(aliasRoot, "src", "library");
   const aliasNotices: string[] = [];
-  const stderrWrite = Object.getOwnPropertyDescriptor(process.stderr, "write");
-  try {
-    Object.defineProperty(process.stderr, "write", {
-      configurable: true,
-      writable: true,
-      value: (chunk: string | Uint8Array): boolean => {
-        aliasNotices.push(
-          typeof chunk === "string" ? chunk : Buffer.from(chunk).toString(),
-        );
-        return true;
-      },
-    });
-    const declaredAliases = [
-      { find: "@glob/*", replacement: aliasTarget },
-      { find: /^~/, replacement: aliasTarget },
-      { find: "@lib", replacement: aliasTarget },
-    ];
-    for (let delivery = 0; delivery < 2; delivery++) {
-      assert.deepEqual(createAliasPaths(declaredAliases), {
+  const declaredAliases = [
+    { find: "@glob/*", replacement: aliasTarget },
+    { find: /^~/, replacement: aliasTarget },
+    { find: "@lib", replacement: aliasTarget },
+  ];
+  for (let delivery = 0; delivery < 2; delivery++) {
+    assert.deepEqual(
+      createAliasPaths(declaredAliases, (text) => void aliasNotices.push(text)),
+      {
         "@lib": [aliasTarget.replace(/\\/g, "/")],
         "@lib/*": [path.join(aliasTarget, "*").replace(/\\/g, "/")],
-      });
-      assert.deepEqual(
-        aliasNotices,
-        [
-          'ttsc: the Vite alias "@glob/*" was not forwarded to the compile, because a "paths" key already reads "*" as its own wildcard. Declare it in your tsconfig\'s "paths" if ttsc must resolve through it.\n',
-        ],
-        "wildcard reporting is once per description; regex withholding is silent",
-      );
-    }
-  } finally {
-    if (stderrWrite === undefined)
-      delete (process.stderr as { write?: unknown }).write;
-    else Object.defineProperty(process.stderr, "write", stderrWrite);
+      },
+    );
+    assert.deepEqual(
+      aliasNotices,
+      [
+        'ttsc: the Vite alias "@glob/*" was not forwarded to the compile, because a "paths" key already reads "*" as its own wildcard. Declare it in your tsconfig\'s "paths" if ttsc must resolve through it.\n',
+      ],
+      "wildcard reporting is once per description; regex withholding is silent",
+    );
   }
   for (const preset of [false, true]) {
     const root = TestProject.tmpdir("ttsc-config-policy-unit-");
@@ -317,11 +301,10 @@ export function test_generated_tsconfig_preserves_alias_and_plugin_option_bounda
   assert.equal(fs.realpathSync.native(insideAlias), inside);
   assert.equal(fs.realpathSync.native(outsideAlias), outside);
   assert.equal(fs.realpathSync.native(otherAlias), otherTemp);
-  const previous = {
-    TEMP: process.env.TEMP,
-    TMP: process.env.TMP,
-    TMPDIR: process.env.TMPDIR,
-  };
+  // A refused directory leaves the choice to the next one.
+  const last = fs.realpathSync.native(
+    TestProject.tmpdir("ttsc-scratch-policy-last-"),
+  );
   try {
     for (const [label, candidate] of [
       ["inside", inside],
@@ -330,29 +313,21 @@ export function test_generated_tsconfig_preserves_alias_and_plugin_option_bounda
       ["other project", otherTemp],
       ["other project alias", otherAlias],
     ] as const) {
-      process.env.TEMP = candidate;
-      process.env.TMP = candidate;
-      process.env.TMPDIR = candidate;
-      const scratch = createTransformScratchDirectory(physical);
+      const scratch = createTransformScratchDirectory(physical, undefined, [
+        candidate,
+        last,
+      ]);
       try {
         assert.equal(
           fs.realpathSync.native(scratch),
           scratch,
           label + ": return the observed physical child",
         );
-        const relative = path.relative(physical, scratch);
-        assert.ok(
-          relative === ".." ||
-            relative.startsWith(".." + path.sep) ||
-            path.isAbsolute(relative),
-          label + ": accepted scratch is outside the physical project",
+        assert.equal(
+          path.dirname(scratch),
+          label === "outside alias" ? outside : last,
+          label + ": only a parent outside every project holds the scratch",
         );
-        if (label === "outside alias")
-          assert.equal(
-            path.dirname(scratch),
-            outside,
-            "the native temporary parent alias resolves before allocation",
-          );
         assert.deepEqual(
           fs.readdirSync(otherTemp),
           [],
@@ -367,15 +342,8 @@ export function test_generated_tsconfig_preserves_alias_and_plugin_option_bounda
         fs.rmdirSync(scratch);
       }
       assert.equal(fs.existsSync(scratch), false);
-      assert.equal(process.env.TEMP, candidate);
-      assert.equal(process.env.TMP, candidate);
-      assert.equal(process.env.TMPDIR, candidate);
     }
   } finally {
-    for (const [name, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
     fs.unlinkSync(insideAlias);
     fs.unlinkSync(outsideAlias);
     fs.unlinkSync(otherAlias);

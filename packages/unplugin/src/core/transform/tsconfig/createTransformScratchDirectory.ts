@@ -32,6 +32,8 @@ import { pathIsWithin } from "../filesystem/pathIsWithin";
 export function createTransformScratchDirectory(
   projectRoot: string,
   filesystem: TtscTransformFilesystemOperations = DEFAULT_FILESYSTEM_OPERATIONS,
+  /** System temporary directories in preference order; the system's by default. */
+  temporaries?: Iterable<string>,
 ): string {
   const root = path.resolve(projectRoot);
   const canonicalRoot = filesystem.realpath(root);
@@ -57,7 +59,7 @@ export function createTransformScratchDirectory(
   for (const {
     spelling,
     directory: canonicalCandidate,
-  } of systemTempOutsideProject.candidates(root)) {
+  } of systemTempOutsideProject.candidates(root, undefined, temporaries)) {
     if (
       isProtected(spelling) ||
       isProtected(canonicalCandidate) ||

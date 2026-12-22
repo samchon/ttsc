@@ -171,7 +171,7 @@ async function runTransformTtsc(
         }),
     tsconfig,
   };
-  const aliasPaths = createAliasPaths(aliases);
+  const aliasPaths = createAliasPaths(aliases, hooks?.notice);
   if (!preparing && cache !== undefined) {
     TtscPrecompilation.start(cache, options, aliasPaths, (entry, text) =>
       runTransformTtsc(
