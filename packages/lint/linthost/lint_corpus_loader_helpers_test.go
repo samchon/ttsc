@@ -610,6 +610,7 @@ func materializeCorpusProject(root string, entry corpusEntry) error {
     }
   }
   compilerOptions := map[string]any{
+    "checkers":            1,
     "skipDefaultLibCheck": true,
     "target":              "ES2022",
     "module":              "commonjs",

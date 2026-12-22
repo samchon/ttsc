@@ -110,8 +110,7 @@ func runBoundaryRuleProgram(
   }
   engine.SetCurrentDirectory(root)
   program, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{
-    forceNoEmit:      true,
-    needsRuleChecker: engine.NeedsTypeChecker(),
+    forceNoEmit: true,
   })
   if program != nil {
     defer program.close()
@@ -122,8 +121,8 @@ func runBoundaryRuleProgram(
   if len(diagnostics) != 0 {
     t.Fatalf("%s loadProgram diagnostics: %+v", ruleName, diagnostics)
   }
-  if program == nil || program.checker == nil {
-    t.Fatalf("%s requires a checker-backed Program", ruleName)
+  if program == nil || !engine.NeedsTypeChecker() {
+    t.Fatalf("%s requires a Program and its checker", ruleName)
   }
   return program.runLintCycle(engine)
 }

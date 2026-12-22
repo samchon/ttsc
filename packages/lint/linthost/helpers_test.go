@@ -329,6 +329,7 @@ func seedLintSiblingSourceProject(
   sibling := filepath.Join(workspace, "api", "src", "index.ts")
   config, err := json.MarshalIndent(map[string]any{
     "compilerOptions": map[string]any{
+      "checkers":            1,
       "skipDefaultLibCheck": true,
       "target":              "ES2022",
       "module":              "commonjs",
@@ -362,10 +363,11 @@ func seedLintProjectFile(t *testing.T, fileName, source string) string {
 }
 
 // lintProjectConfig is the tsconfig.json of a project whose only root file is
-// src/<fileName>.
+// src/<fileName>. One checker suffices for it (see loadFixtureProgram).
 func lintProjectConfig(t *testing.T, fileName string) string {
   t.Helper()
   compilerOptions := map[string]any{
+    "checkers":            1,
     "skipDefaultLibCheck": true,
     "target":              "ES2022",
     "module":              "commonjs",
@@ -837,8 +839,7 @@ func runRuleFindingsSnapshotFile(
     "tsconfig.json":   lintProjectConfig(t, fileName),
     "src/" + fileName: text,
   }, loadProgramOptions{
-    forceNoEmit:      true,
-    needsRuleChecker: true,
+    forceNoEmit: true,
   })
   if program != nil {
     defer program.close()
@@ -851,9 +852,6 @@ func runRuleFindingsSnapshotFile(
   }
   if program == nil {
     t.Fatalf("%s: loadProgram returned no program", ruleName)
-  }
-  if program.checker == nil {
-    t.Fatalf("%s: loadProgram returned no checker for a type-aware rule", ruleName)
   }
   findings := program.runLintCycle(engine)
   if err := validateSemanticRuleFindings(RuleConfig{ruleName: SeverityError}, findings); err != nil {

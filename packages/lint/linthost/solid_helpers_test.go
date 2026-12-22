@@ -44,8 +44,7 @@ func assertSolidCheckerFindings(
     "tsconfig.json":   lintProjectConfig(t, fileName),
     "src/" + fileName: source,
   }, loadProgramOptions{
-    forceNoEmit:      true,
-    needsRuleChecker: true,
+    forceNoEmit: true,
   })
   if program != nil {
     defer program.close()
@@ -56,8 +55,8 @@ func assertSolidCheckerFindings(
   if len(diagnostics) != 0 {
     t.Fatalf("loadProgram diagnostics: %+v", diagnostics)
   }
-  if program == nil || program.checker == nil {
-    t.Fatal("loadProgram returned no checker for a type-aware rule set")
+  if program == nil {
+    t.Fatal("loadProgram returned no program")
   }
   files := program.userSourceFiles()
   if len(files) != 1 {

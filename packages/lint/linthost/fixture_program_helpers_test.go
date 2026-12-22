@@ -8,39 +8,59 @@ import (
   "testing"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  "github.com/microsoft/typescript-go/shim/bundled"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
-// fixtureLibraries keeps the parsed default libraries of the package's fixtures.
-// The parse cache refers to its files weakly, so the set keeps them alive.
-var fixtureLibraries = struct {
-  sync.Mutex
-  files *shimcompiler.ParsedFileCache
-  kept  map[*shimast.SourceFile]struct{}
-}{files: shimcompiler.NewParsedFileCache(), kept: map[*shimast.SourceFile]struct{}{}}
+// fixtureLibraries holds the default libraries every Program of the package's
+// tests reads, commands included, by the options they are parsed under. The
+// compiler carries their text, so a parsed one never becomes stale.
+var fixtureLibraries sync.Map
 
-// loadFixtureProgram loads the tsconfig.json of root as loadProgram does, over
-// the default libraries an earlier fixture of the package parsed and bound.
+func init() {
+  wrapCompilerHost = shareFixtureLibraries
+}
+
+func shareFixtureLibraries(host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
+  return fixtureLibraryHost{host}
+}
+
+// parseOwnLibraries lets the Programs of one sequential test parse their
+// libraries themselves. A case about sharing parsed files calls it.
+func parseOwnLibraries(t *testing.T) {
+  t.Helper()
+  runAlone(t)
+  wrapCompilerHost = func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost { return host }
+  t.Cleanup(func() { wrapCompilerHost = shareFixtureLibraries })
+}
+
+type fixtureLibraryHost struct{ shimcompiler.CompilerHost }
+
+func (h fixtureLibraryHost) GetSourceFile(options shimast.SourceFileParseOptions) *shimast.SourceFile {
+  if !bundled.IsBundled(string(options.FileName)) {
+    return h.CompilerHost.GetSourceFile(options)
+  }
+  parse, _ := fixtureLibraries.LoadOrStore(options, sync.OnceValue(func() *shimast.SourceFile {
+    return h.CompilerHost.GetSourceFile(options)
+  }))
+  return parse.(func() *shimast.SourceFile)()
+}
+
+// loadFixtureProgram loads the tsconfig.json of root as loadProgram does, with
+// one checker in the Program's pool.
 //
-// The projects of a check-serve process share their libraries the same way. A
-// case about loading, parsing or releasing a Program calls loadProgram instead.
+// The compiler makes four otherwise, and each merges every global of the default
+// libraries before it reads the few lines of a fixture. A case about the pool
+// calls loadProgram instead.
 func loadFixtureProgram(t *testing.T, root string, options loadProgramOptions) (*program, []*shimast.Diagnostic, error) {
   t.Helper()
-  options.parsedFiles = fixtureLibraries.files
-  prog, diagnostics, err := loadProgram(root, "tsconfig.json", options)
-  if prog != nil {
-    fixtureLibraries.Lock()
-    defer fixtureLibraries.Unlock()
-    for _, file := range prog.tsProgram.SourceFiles() {
-      if strings.HasPrefix(string(file.FileName()), "bundled:///") {
-        fixtureLibraries.kept[file] = struct{}{}
-      }
-    }
+  if options.checkers == 0 {
+    options.checkers = 1
   }
-  return prog, diagnostics, err
+  return loadProgram(root, "tsconfig.json", options)
 }
 
 // memoryProjectRoot is the directory of a project that exists in memory only.

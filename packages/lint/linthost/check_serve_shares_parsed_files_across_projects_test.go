@@ -43,6 +43,7 @@ import (
 func TestCheckServeSharesParsedFilesAcrossProjects(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
   t.Setenv(pluginConfigDirEnv, "")
+  parseOwnLibraries(t)
   root := t.TempDir()
   t.Chdir(root)
   alpha := filepath.Join(root, "alpha")

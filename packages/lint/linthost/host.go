@@ -339,9 +339,15 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   }, nil, nil
 }
 
+// wrapCompilerHost sees the host of every Program below its parse cache. The
+// package's tests replace it, so that hundreds of small projects in one process
+// take the default libraries from one parse.
+var wrapCompilerHost = func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost { return host }
+
 // shareParsedFiles wraps host over cache, or returns host itself when there
 // is no cache.
 func shareParsedFiles(cache *shimcompiler.ParsedFileCache, host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
+  host = wrapCompilerHost(host)
   if cache == nil {
     return host
   }
