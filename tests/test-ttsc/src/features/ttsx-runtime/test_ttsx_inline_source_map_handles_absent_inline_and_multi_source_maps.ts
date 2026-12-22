@@ -171,7 +171,15 @@ export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_
     );
 
     // 5. Same text, another map → a source that is a URL stays one.
+    // A relative root lies beside the map.
     for (const [sourceRoot, sources, expected] of [
+      [
+        "../src",
+        ["a.ts", "b.ts"],
+        ["a.ts", "b.ts"].map(
+          (name) => pathToFileURL(path.join(dir, "src", name)).href,
+        ),
+      ],
       [
         "https://host/lib",
         ["a.ts", "b.ts"],
