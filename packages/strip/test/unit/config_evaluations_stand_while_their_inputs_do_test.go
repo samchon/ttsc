@@ -27,7 +27,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The production config loader runs with a counted process whose value names its run, so a stale value and a needless process are both visible.
 // @evidence contracts/testing.md#independent-expectations Run counts are literals. Digests are computed from the bytes each file was written with, and the directory digest is a literal of the recorder's protocol.
-// @evidence contracts/testing.md#distinguishing-cases Content, disappearance, appearance, replacement by a directory and a retargeted link each change one input kind. Another resolution root and another working directory change only the request. An incomplete observation, a missing hash, a missing physical path and a failure differ in what they lack.
+// @evidence contracts/testing.md#distinguishing-cases Content, disappearance, appearance, replacement by a directory and a retargeted link each change one input kind. Another config, resolution root and working directory change only the request. An incomplete observation, a missing hash, a missing physical path and a failure differ in what they lack.
 // @evidence contracts/testing.md#execution-ownership The loader runs in the Go test process over ordinary files, and the process is a supplied function.
 func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
@@ -63,6 +63,8 @@ func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
       }
     }
     linkDirectory(t, filepath.Join(root, "first"), f.link)
+    // A resolution also looks below a file, where nothing can be.
+    below := filepath.Join(f.module, "package.json")
     f.edge = stripNativeConfigLoaderEdge()
     f.edge.evaluations = &configEvaluations{}
     f.edge.run = func(*exec.Cmd) ([]byte, error) {
@@ -73,9 +75,9 @@ func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
       out := answer{
         Value:     map[string]any{"calls": []string{fmt.Sprintf("run%d", f.runs)}},
         Complete:  true,
-        Inputs:    []string{f.absent, f.config, f.link, f.module},
-        Hashes:    map[string]*string{f.absent: nil},
-        Realpaths: map[string]*string{f.absent: nil},
+        Inputs:    []string{f.absent, f.config, f.link, f.module, below},
+        Hashes:    map[string]*string{f.absent: nil, below: nil},
+        Realpaths: map[string]*string{f.absent: nil, below: nil},
       }
       for _, file := range []string{f.config, f.module} {
         if stat, err := os.Stat(file); err != nil || stat.IsDir() {
@@ -128,7 +130,7 @@ func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
     f := prepare(extension)
     first := expect(extension, f, f.root, "run1", 1)
     second := expect(extension+" again", f, f.root, "run1", 1)
-    if len(first) != 12 || !reflect.DeepEqual(first, second) {
+    if len(first) != 15 || !reflect.DeepEqual(first, second) {
       t.Errorf("%s: the kept value reports %v, the evaluation %v", extension, second, first)
     }
   }
@@ -152,6 +154,16 @@ func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
       }
     }, ""},
     {"a file that appeared", func(f *fixture) { shared.WriteFile(t, f.absent, "") }, ""},
+    {"a link without a target that appeared", func(f *fixture) {
+      target := filepath.Join(f.root, "gone")
+      if err := os.Mkdir(target, 0o755); err != nil {
+        t.Fatal(err)
+      }
+      linkDirectory(t, target, f.absent)
+      if err := os.Remove(target); err != nil {
+        t.Fatal(err)
+      }
+    }, ""},
     {"a retargeted link", func(f *fixture) {
       if err := os.Remove(f.link); err != nil {
         t.Fatal(err)
@@ -188,8 +200,19 @@ func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
     expect(scenario.label+" again", f, f.root, "run2", 2)
   }
 
-  // A failure is not kept, and neither is the value it replaced.
+  // Two plugin entries can name two configs of one project.
   f := prepare(".cjs")
+  one, other := f.config, filepath.Join(f.root, "other.cjs")
+  shared.WriteFile(t, other, "other")
+  expect("one config", f, f.root, "run1", 1)
+  f.config = other
+  expect("another config", f, f.root, "run2", 2)
+  expect("another config again", f, f.root, "run2", 2)
+  f.config = one
+  expect("one config again", f, f.root, "run1", 2)
+
+  // A failure is not kept, and neither is the value it replaced.
+  f = prepare(".cjs")
   expect("before a failure", f, f.root, "run1", 1)
   shared.WriteFile(t, f.config, "broken")
   f.failure = errors.New("exit status 1")

@@ -33,7 +33,7 @@ type configEvaluations struct {
   entries map[struct{ location, resolutionRoot, cwd string }]stripLoadedConfig
 }
 
-//go:linkname stripNativeConfigLoaderEdgegithub.com/samchon/ttsc/packages/strip/driver.nativeConfigLoaderEdge
+//go:linkname stripNativeConfigLoaderEdge github.com/samchon/ttsc/packages/strip/driver.nativeConfigLoaderEdge
 func stripNativeConfigLoaderEdge() configLoaderEdge
 
 // hostInputReporter mirrors the driver's unexported interface method for method.
