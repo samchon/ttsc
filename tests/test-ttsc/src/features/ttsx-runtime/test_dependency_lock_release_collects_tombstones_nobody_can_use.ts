@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import childProcess from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,7 +14,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies a dependency lock keeps only the tombstones someone can still use.
  *
  * Every tombstone is produced by a real acquisition and retirement, with its
- * holder and observer records rewritten to name an exited child, this live
+ * holder and observer records rewritten to name an absent pid, this live
  * process or another host. A later release must collect exactly the tombstones
  * whose holder and recorded observers are provably gone, or a month old on
  * another host (samchon/ttsc#2245), or emptied by a machine crash
@@ -31,9 +30,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Repeat runs and require that history stays at what live fences guard.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual acquire, inspect, reclaim, release and retire operations produce and collect the tombstones; the verdict is read from the native directory listing.
- * @evidence contracts/testing.md#independent-expectations An exited child's ESRCH establishes absence and this process establishes liveness independently of the collector; each expected verdict follows from those records, not from the collector's code.
+ * @evidence contracts/testing.md#independent-expectations The ESRCH of a pid no system gives establishes absence and this process establishes liveness independently of the collector; each expected verdict follows from those records, not from the collector's code.
  * @evidence contracts/testing.md#distinguishing-cases Gone and live holders, gone, live and unreadable observers, a remote host and a live holder on both sides of a month, emptied and malformed holder records, a holder record naming another generation, a released lease with and without a live observer, an alias to an outside directory, a leftover collected entry and an unknown name each take a different branch of the proof.
- * @evidence contracts/testing.md#execution-ownership This source unit drives authored lock owners on a private TestProject root; at most eight inert children prepare an absent pid, and pid reuse after preparation remains possible.
+ * @evidence contracts/testing.md#execution-ownership This source unit drives authored lock owners on a private TestProject root and starts no process.
  */
 export function test_dependency_lock_release_collects_tombstones_nobody_can_use(): void {
   const root = TestProject.tmpdir("ttsc-dependency-lock-collect-");
@@ -42,7 +41,8 @@ export function test_dependency_lock_release_collects_tombstones_nobody_can_use(
   const outside = path.join(root, "outside");
   fs.mkdirSync(outside);
   fs.writeFileSync(path.join(outside, "keep"), "keep\n");
-  const deadPid = endedProcessId();
+  const deadPid = ABSENT_PID;
+  assert.throws(() => process.kill(deadPid, 0), { code: "ESRCH" });
   const live = { hostname: os.hostname(), pid: process.pid };
   const dead = { hostname: os.hostname(), pid: deadPid };
   const remote = { hostname: `${os.hostname()}-elsewhere`, pid: deadPid };
@@ -204,25 +204,5 @@ export function test_dependency_lock_release_collects_tombstones_nobody_can_use(
     throw new AggregateError(failures, "tombstone collection verdicts failed");
 }
 
-function endedProcessId(): number {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const child = childProcess.spawnSync(process.execPath, ["-e", ""], {
-      windowsHide: true,
-    });
-    assert.equal(child.status, 0, child.stderr?.toString());
-    assert.ok(child.pid > 0);
-    try {
-      process.kill(child.pid, 0);
-    } catch (error) {
-      assert.equal(
-        (error as NodeJS.ErrnoException).code,
-        "ESRCH",
-        "departed PID preparation must establish absence",
-      );
-      return child.pid;
-    }
-  }
-  throw new Error(
-    "native preparation could not establish an absent owned child PID",
-  );
-}
+/** A pid no system gives to a process. */
+const ABSENT_PID = 2_147_483_646;

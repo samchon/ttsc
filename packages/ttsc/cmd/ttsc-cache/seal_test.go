@@ -30,7 +30,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Calls the production sealer over a real overlay, then the production preparation and lookup over its written pack and manifest.
 // @evidence contracts/testing.md#independent-expectations The recorded action IDs and SHA-256 of literal bodies name every expected hit, and the authored graph names the only dependency edge.
 // @evidence contracts/testing.md#distinguishing-cases A main and a standard package, an ignored link node and an unrecorded build node take different branches of the sealer.
-// @evidence contracts/testing.md#execution-ownership The test owns temporary stores, authored receipts and one loopback server, and runs no Go command; an E2E case seals the receipts of a real Go build.
+// @evidence contracts/testing.md#execution-ownership The test owns temporary stores, authored receipts and one loopback server, and runs no Go command; the receipts keep the field names of go list -json and go build -debug-actiongraph.
 func TestSealActions(t *testing.T) {
   root := t.TempDir()
   source := filepath.Join(root, "source")

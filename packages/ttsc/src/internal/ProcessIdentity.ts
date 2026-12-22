@@ -68,13 +68,13 @@ export namespace ProcessIdentity {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Two short strings stay for the process's lifetime.
    */
   export function of(pid: number = process.pid): IOwner {
-    if (scope === undefined) scope = processTable() ?? "";
+    const { hostname, scope } = here();
     const start =
       pid === process.pid
         ? (ownStart ??= probeLocalProcess(pid).start ?? "")
         : (probeLocalProcess(pid).start ?? "");
     return {
-      hostname: os.hostname(),
+      hostname,
       pid,
       ...(scope === "" ? {} : { scope }),
       ...(start === "" ? {} : { start }),
@@ -124,6 +124,10 @@ export namespace ProcessIdentity {
    * absent. Where the system does not tell the start, a reused pid stays
    * `present`.
    *
+   * @param owner The recorded owner.
+   * @param host Where this process runs: its host name and process table, the
+   *   latter empty where it has no name.
+   * @param probe What the kernel says about a pid of that table.
    * @evidence contracts/common.md#principled-implementation The table decides whether the pid may be probed at all; within it only the kernel's absence or a different start proves the recorded process ended.
    * @evidence contracts/common.md#clear-and-simple-design One observation with its evidence serves every liveness decision and its diagnostics.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown probes stay unknown, and a start is compared only when both sides have one.
@@ -133,24 +137,29 @@ export namespace ProcessIdentity {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Liveness is a current observation and is never reused.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The observation keeps no handle.
    */
-  export function observe(owner: IOwner): {
+  export function observe(
+    owner: IOwner,
+    host: { hostname: string; scope: string } = here(),
+    probe: (
+      pid: number,
+    ) => ReturnType<typeof probeLocalProcess> = probeLocalProcess,
+  ): {
     result: "remote" | "present" | "absent" | "unknown";
     errorCode?: string;
     state?: string;
   } {
-    if (scope === undefined) scope = processTable() ?? "";
     if (
       owner.scope === undefined
-        ? owner.hostname.toLowerCase() !== os.hostname().toLowerCase()
-        : owner.scope !== scope
+        ? owner.hostname.toLowerCase() !== host.hostname.toLowerCase()
+        : owner.scope !== host.scope
     )
       return { result: "remote" };
-    const { start, ...probe } = probeLocalProcess(owner.pid);
+    const { start, ...seen } = probe(owner.pid);
     return start !== undefined &&
       owner.start !== undefined &&
       owner.start !== start
       ? { result: "absent", state: "reused" }
-      : probe;
+      : seen;
   }
 
   /**
@@ -196,42 +205,68 @@ export namespace ProcessIdentity {
       return false;
     }
   }
+
+  /**
+   * Name the process table this process sees. On Linux it is one boot's pid
+   * namespace; the time namespace belongs to it because start times are read
+   * through it. A kernel without time namespaces has one time for all. Without
+   * `/proc` there is no name.
+   *
+   * @param platform The operating system.
+   * @param hostname The machine's host name, which names the table elsewhere.
+   * @param proc The `/proc` reads: a file's text and a link's target.
+   * @evidence contracts/common.md#principled-implementation The boot id, the pid namespace and the time namespace are the kernel's own names of what makes a pid and a start time comparable.
+   * @evidence contracts/common.md#clear-and-simple-design One function names the table for every platform.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable boot id or pid namespace yields no name instead of a partial one that another table could share.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what a table is on each platform and when it has no name.
+   * @evidence contracts/portability.md#os-neutral-implementation The platform is a parameter; Windows and macOS have one table per host, and the host name is compared without case.
+   * @evidence contracts/performance.md#efficient-algorithms Three small /proc reads on Linux, none elsewhere.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The name never changes while a process runs; the callers in this namespace keep it.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The reads keep no handle.
+   */
+  export function table(
+    platform: NodeJS.Platform = process.platform,
+    hostname: string = os.hostname(),
+    proc: {
+      read: (file: string) => string;
+      link: (file: string) => string;
+    } = {
+      read: (file) => fs.readFileSync(file, "utf8"),
+      link: (file) => fs.readlinkSync(file),
+    },
+  ): string | undefined {
+    if (platform !== "linux") return `${platform}/${hostname.toLowerCase()}`;
+    let time = "";
+    try {
+      time = proc.link("/proc/self/ns/time");
+    } catch {
+      // A kernel without time namespaces.
+    }
+    try {
+      return [
+        "linux",
+        proc.read("/proc/sys/kernel/random/boot_id").trim(),
+        proc.link("/proc/self/ns/pid"),
+        time,
+      ].join("/");
+    } catch {
+      return undefined;
+    }
+  }
 }
 
 /** {@link ProcessIdentity.outlived}'s limit. */
 const REMOTE_HISTORY_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 /** This process's table, `""` once it proved unavailable. */
-let scope: string | undefined;
+let ownScope: string | undefined;
 
 /** This process's start, `""` where the system does not tell it. */
 let ownStart: string | undefined;
 
-/**
- * Name the process table this process sees. On Linux it is one boot's pid
- * namespace; the time namespace belongs to it because start times are read
- * through it. Without `/proc` there is no name.
- */
-function processTable(): string | undefined {
-  if (process.platform !== "linux")
-    return `${process.platform}/${os.hostname().toLowerCase()}`;
-  try {
-    return [
-      "linux",
-      fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(),
-      fs.readlinkSync("/proc/self/ns/pid"),
-      timeNamespace(),
-    ].join("/");
-  } catch {
-    return undefined;
-  }
-}
-
-/** The time namespace, or nothing on a kernel without them. */
-function timeNamespace(): string {
-  try {
-    return fs.readlinkSync("/proc/self/ns/time");
-  } catch {
-    return "";
-  }
+/** This process's host name and process table. */
+function here(): { hostname: string; scope: string } {
+  const hostname = os.hostname();
+  ownScope ??= ProcessIdentity.table(process.platform, hostname) ?? "";
+  return { hostname, scope: ownScope };
 }

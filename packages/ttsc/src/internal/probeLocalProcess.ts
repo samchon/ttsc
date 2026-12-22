@@ -20,6 +20,9 @@ import fs from "node:fs";
  * which tells it from a later process with the same id. That includes a process
  * of another user, which refuses the signal with `EPERM`.
  *
+ * @param pid The process id.
+ * @param kernel What the system answers: signal zero, which throws when it is
+ *   refused, and the text of the `/proc` stat record where the platform has one.
  * @evidence contracts/common.md#principled-implementation ESRCH, or a Linux /proc state of zombie or dead with no other thread, proves the process exited; success with any other state is presence, and every other failure stays unknown.
  * @evidence contracts/common.md#clear-and-simple-design One probe gives the ttsx run, dependency-lock and plugin-lock owners the same exit decision, and one kernel record carries the state, the thread count and the start time.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The native signal-zero probe and the kernel's own process record decide; no PID list, timeout or error-to-absent fallback substitutes for them.
@@ -29,7 +32,13 @@ import fs from "node:fs";
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Process state is a current observation and is never cached as proof for a later decision.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The probe retains no handle; the record's text becomes reclaimable on return.
  */
-export function probeLocalProcess(pid: number): {
+export function probeLocalProcess(
+  pid: number,
+  kernel: {
+    signal: (pid: number) => void;
+    record?: (pid: number) => string;
+  } = KERNEL,
+): {
   result: "present" | "absent" | "unknown";
   errorCode?: string;
 
@@ -43,7 +52,7 @@ export function probeLocalProcess(pid: number): {
     result: "present",
   };
   try {
-    process.kill(pid, 0);
+    kernel.signal(pid);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | null)?.code;
     if (code === "ESRCH") return { result: "absent", errorCode: code };
@@ -51,10 +60,10 @@ export function probeLocalProcess(pid: number): {
     signalled.errorCode = code;
     if (code !== "EPERM") return signalled;
   }
-  if (process.platform !== "linux") return signalled;
+  if (kernel.record === undefined) return signalled;
   let record: string;
   try {
-    record = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    record = kernel.record(pid);
   } catch (error) {
     // The record of another user's process can be hidden from this one.
     if (signalled.result === "unknown") return signalled;
@@ -78,3 +87,12 @@ export function probeLocalProcess(pid: number): {
     return { result: "absent", state };
   return start === undefined ? signalled : { ...signalled, start };
 }
+
+/** The running system's own answers. */
+const KERNEL = {
+  signal: (pid: number): void => void process.kill(pid, 0),
+  record:
+    process.platform === "linux"
+      ? (pid: number): string => fs.readFileSync(`/proc/${pid}/stat`, "utf8")
+      : undefined,
+};

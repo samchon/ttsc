@@ -75,10 +75,18 @@ export namespace systemTempOutsideProject {
     );
   }
 
-  /** Yield each verified parent and the spelling supplied by its source. */
+  /**
+   * Yield each verified parent and the spelling supplied by its source.
+   *
+   * @param projectRoot Project whose tree no candidate may lie in.
+   * @param additionalProjectRoots Other project trees to stay outside of.
+   * @param temporaries The system temporary directories to consider, in order;
+   *   those of this process and platform by default.
+   */
   export function* candidates(
     projectRoot: string,
     additionalProjectRoots: readonly string[] = [],
+    temporaries: Iterable<string> = temporaryCandidates(),
   ): Generator<{ spelling: string; directory: string }> {
     const home = accountHome();
     const roots = new Set<string>();
@@ -105,7 +113,7 @@ export namespace systemTempOutsideProject {
       }
     }
     const seen = new Set<string>();
-    for (const candidate of temporaryCandidates()) {
+    for (const candidate of temporaries) {
       if (!path.isAbsolute(candidate) || seen.has(candidate)) continue;
       seen.add(candidate);
       let physical: string;

@@ -1,15 +1,11 @@
-import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Worker } from "node:worker_threads";
 
-import { E2ETrace } from "../../../internal/E2ETrace";
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
-import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
+import { startGoBuildCacheHeartbeat } from "./startGoBuildCacheHeartbeat";
 
 /**
  * Coordination between Go builds that use ttsc's own Go object cache and the
@@ -57,8 +53,6 @@ export namespace GoBuildCacheCoordination {
   const GO_BUILD_CACHE_MAINTENANCE_STALE_MS = 60 * 1000;
 
   const GO_BUILD_CACHE_COORDINATION_CLOCK_SKEW_MS = 5 * 60 * 1000;
-
-  const GO_BUILD_CACHE_COORDINATION_HEARTBEAT_MS = 5_000;
 
   /**
    * Create the owned Go cache and return its observed physical directory
@@ -200,19 +194,14 @@ export namespace GoBuildCacheCoordination {
         retainedPaths: [root, record],
         generation: path.basename(record),
       });
-    let heartbeat: GoBuildCacheHeartbeat | undefined;
+    let heartbeat: ReturnType<typeof startGoBuildCacheHeartbeat> | undefined;
     let finished = false;
     return {
       file: record,
       finish: () => {
         if (finished) return;
         finished = true;
-        try {
-          heartbeat?.stop();
-        } catch (error) {
-          trackGoBuildCacheRetirement(Promise.reject(error));
-          // Native termination failure must not skip completion publication.
-        }
+        heartbeat?.stop();
         heartbeat = undefined;
         SourceNativeRetirement.release(() => {
           SourceNativeRetirement.assertReleasable(root, path.basename(record));
@@ -250,197 +239,6 @@ export namespace GoBuildCacheCoordination {
       file,
       `${JSON.stringify({ ...metadata, status, version: 1 })}\n`,
     );
-  }
-
-  /** The sole release capability for one background refresher. */
-  interface GoBuildCacheHeartbeat {
-    /** Request termination; opted-in owners keep closure referenced and joined. */
-    stop: () => void;
-  }
-
-  /**
-   * Refresh one synchronous task independently of the blocked parent thread.
-   *
-   * Initialization is acknowledged before success. Later inaccessible record
-   * writes can still stop freshness, so collection retains its conservative
-   * grace and uncertainty policy rather than claiming perfect liveness.
-   */
-  function startGoBuildCacheHeartbeat(
-    file: string,
-  ): GoBuildCacheHeartbeat | undefined {
-    const control = new SharedArrayBuffer(4);
-    const state = new Int32Array(control);
-    try {
-      const worker = new Worker(
-        [
-          'const fs = process.getBuiltinModule("node:fs");',
-          'const { workerData } = process.getBuiltinModule("node:worker_threads");',
-          "const state = new Int32Array(workerData.control);",
-          "Atomics.store(state, 0, 1);",
-          "Atomics.notify(state, 0);",
-          "for (;;) {",
-          "  const result = Atomics.wait(state, 0, 1, workerData.interval);",
-          '  if (result !== "timed-out" || Atomics.load(state, 0) !== 1) break;',
-          "  try {",
-          "    const now = new Date();",
-          "    fs.utimesSync(workerData.file, now, now);",
-          "  } catch {}",
-          "}",
-        ].join("\n"),
-        {
-          eval: true,
-          workerData: {
-            control,
-            file,
-            interval: GO_BUILD_CACHE_COORDINATION_HEARTBEAT_MS,
-          },
-        },
-      );
-      const owned = OwnedSynchronousProcess.track(
-        new Promise<void>((resolve) => worker.once("exit", () => resolve())),
-      );
-      worker.on("error", () => {
-        Atomics.store(state, 0, 2);
-        Atomics.notify(state, 0);
-      });
-      if (!owned) worker.unref();
-      HeldTerminationSignals.wait(
-        state,
-        0,
-        0,
-        GO_BUILD_CACHE_COORDINATION_HEARTBEAT_MS,
-      );
-      if (Atomics.load(state, 0) === 1) {
-        return {
-          stop: () => {
-            Atomics.store(state, 0, 2);
-            Atomics.notify(state, 0);
-            retireGoBuildCacheWorker(worker);
-          },
-        };
-      }
-      Atomics.store(state, 0, 2);
-      Atomics.notify(state, 0);
-      retireGoBuildCacheWorker(worker);
-    } catch {}
-
-    // Node's permission model can deny Worker construction while still allowing
-    // the child process required for `go build`. The fallback inherits only the
-    // low standard descriptors and checks its parent PID. An IPC channel would
-    // allocate another high descriptor and recreate Darwin's spawn EBADF limit.
-    // A dead parent that nobody collects stays a zombie and still answers
-    // signal zero, but POSIX reparents the heartbeat when its parent exits, so
-    // a changed parent id ends it as well; Windows never reparents.
-    const ready = `${file}.heartbeat-${crypto.randomBytes(16).toString("hex")}`;
-    let heartbeatChild: ReturnType<typeof spawn> | undefined;
-    try {
-      const heartbeatArgs = [
-        "-e",
-        [
-          'const fs = require("node:fs");',
-          "const file = process.argv[1];",
-          "const interval = Number(process.argv[2]);",
-          "const parent = Number(process.argv[3]);",
-          "const ready = process.argv[4];",
-          "const timer = setInterval(() => {",
-          "  try { if (process.ppid !== parent) throw 0; process.kill(parent, 0); } catch { clearInterval(timer); process.exit(0); }",
-          "  try {",
-          '    if (JSON.parse(fs.readFileSync(file, "utf8")).status === "complete") {',
-          "      clearInterval(timer); process.exit(0);",
-          "    }",
-          "    const now = new Date();",
-          "    fs.utimesSync(file, now, now);",
-          '  } catch (error) { if (error.code === "ENOENT") { clearInterval(timer); process.exit(0); } }',
-          "}, interval);",
-          'try { fs.writeFileSync(ready, "ready", { flag: "wx" }); }',
-          "catch { clearInterval(timer); process.exit(1); }",
-        ].join("\n"),
-        file,
-        String(GO_BUILD_CACHE_COORDINATION_HEARTBEAT_MS),
-        String(process.pid),
-        ready,
-      ];
-      const trace = E2ETrace.begin(
-        process.execPath,
-        heartbeatArgs,
-        {},
-        "go-cache-heartbeat",
-      );
-      const child = spawn(process.execPath, heartbeatArgs, {
-        stdio: [0, 1, 2],
-        windowsHide: true,
-      });
-      const owned = OwnedSynchronousProcess.track(
-        new Promise<void>((resolve) => child.once("close", () => resolve())),
-      );
-      heartbeatChild = child;
-      E2ETrace.asynchronous(trace, child);
-      trackGoBuildCacheRetirement(
-        new Promise<void>((resolve, reject) => {
-          // Capture this promise while the lexical scope is installed: these
-          // events run after the synchronous callback restores its scope.
-          child.on("error", (error) => {
-            // A failed spawn can fall back to unavailable. A launched child's
-            // control failure must reach its owner even if it later closes.
-            if (child.pid !== undefined) reject(error);
-          });
-          child.once("close", () => resolve());
-        }),
-      );
-      if (!owned) child.unref();
-      if (child.pid === undefined) return undefined;
-      const deadline =
-        performance.now() + GO_BUILD_CACHE_COORDINATION_HEARTBEAT_MS;
-      while (!fs.existsSync(ready)) {
-        if (performance.now() >= deadline) {
-          retireGoBuildCacheChild(child);
-          return undefined;
-        }
-        HeldTerminationSignals.wait(state, 0, Atomics.load(state, 0), 10);
-      }
-      return {
-        stop: () => {
-          retireGoBuildCacheChild(child);
-        },
-      };
-    } catch {
-      try {
-        if (heartbeatChild !== undefined)
-          retireGoBuildCacheChild(heartbeatChild);
-      } catch (error) {
-        trackGoBuildCacheRetirement(Promise.reject(error));
-      }
-      return undefined;
-    } finally {
-      try {
-        fs.rmSync(ready, { force: true });
-      } catch {}
-    }
-  }
-
-  /** Preserve scoped retirement failures without unhandled ordinary rejections. */
-  function trackGoBuildCacheRetirement(retirement: Promise<unknown>): void {
-    OwnedSynchronousProcess.track(retirement);
-    void retirement.catch(() => undefined);
-  }
-
-  /** Track a real worker termination request, including synchronous refusal. */
-  function retireGoBuildCacheWorker(worker: Worker): void {
-    try {
-      trackGoBuildCacheRetirement(worker.terminate());
-    } catch (error) {
-      trackGoBuildCacheRetirement(Promise.reject(error));
-    }
-  }
-
-  /** A kill request never replaces the independently tracked child close. */
-  function retireGoBuildCacheChild(child: ReturnType<typeof spawn>): void {
-    try {
-      child.kill();
-    } catch (error) {
-      trackGoBuildCacheRetirement(Promise.reject(error));
-      throw error;
-    }
   }
 
   /**

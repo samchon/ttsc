@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import childProcess from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,9 +22,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Assert the original dead run is swept and the victim's data survives.
  *
  * @evidence contracts/testing.md#behavioral-verification resolveRuntimeCleanTargets and resolveSafeCacheCleanupTargets must retain the original physical stale target; ProcessOwnedDirectory.sweep must delete the original stale run while preserving victim bytes after retargeting.
- * @evidence contracts/testing.md#independent-expectations An owned child exits with status zero and its native probe must return ESRCH; the current PID is independently probed live. Literal original paths and victim bytes define expectations independently of the product's ownership classifier. PID reuse causes bounded preparation retry, never fabricated death.
+ * @evidence contracts/testing.md#independent-expectations The native probe must answer ESRCH for a pid the system gives to no process; the current PID is independently probed live. Literal original paths and victim bytes define expectations independently of the product's ownership classifier.
  * @evidence contracts/testing.md#distinguishing-cases The clean plan retains a live sibling while selecting a dead sibling; a separate sweep retargets immediately after listing and must not follow the alias to a same-named victim.
- * @evidence contracts/testing.md#execution-ownership This matching source-unit entry imports authored owners directly. At most eight inert owned child completions prepare a genuinely absent PID; no compiler, installed artifact or product host is started. The supported sweep selection callback retargets only the fixture alias after enumeration. Native junction/symlink preparation failures are not skipped or claimed as product failures; TestProject owns temporary cleanup.
+ * @evidence contracts/testing.md#execution-ownership This matching source-unit entry imports authored owners directly. It starts no process. The supported sweep selection callback retargets only the fixture alias after enumeration. Native junction/symlink preparation failures are not skipped or claimed as product failures; TestProject owns temporary cleanup.
  */
 export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
   const root = TestProject.tmpdir("ttsx-run-index-retarget-");
@@ -34,7 +33,8 @@ export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
   const runs = path.join(cache, "ttsx", "project");
   const original = path.join(root, "original");
   const victim = path.join(root, "victim");
-  const deadPid = endedProcessId();
+  const deadPid = ABSENT_PID;
+  assert.throws(() => process.kill(deadPid, 0), { code: "ESRCH" });
   process.kill(process.pid, 0);
   const failures: Error[] = [];
   const check = (name: string, verify: () => void): void => {
@@ -128,25 +128,5 @@ function linkKind(): "dir" | "junction" {
   return process.platform === "win32" ? "junction" : "dir";
 }
 
-function endedProcessId(): number {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const child = childProcess.spawnSync(process.execPath, ["-e", ""], {
-      windowsHide: true,
-    });
-    assert.equal(child.status, 0, child.stderr?.toString());
-    assert.ok(child.pid);
-    try {
-      process.kill(child.pid, 0);
-    } catch (error) {
-      assert.equal(
-        (error as NodeJS.ErrnoException).code,
-        "ESRCH",
-        "departed PID preparation must establish absence",
-      );
-      return child.pid;
-    }
-  }
-  throw new Error(
-    "native preparation could not establish an absent owned child PID",
-  );
-}
+/** A pid no system gives to a process. */
+const ABSENT_PID = 2_147_483_646;

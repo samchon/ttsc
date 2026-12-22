@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { RuntimeBuildAdmission } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildAdmission";
 import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/internal/HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
 import { DependencyBuildAdmission } from "../../../../../packages/ttsc/src/launcher/internal/runtime/DependencyBuildAdmission";
@@ -21,7 +22,8 @@ import { PluginBuildLockProtocol } from "../../../../../packages/ttsc/src/plugin
  * signal until the wait ended, up to ten minutes. The runtime directory lock
  * blocks through the same wait.
  *
- * 1. Hold the dependency lock the admission waits for.
+ * 1. Hold the dependency lock the admission waits for, and leave the lock of a
+ *    runtime build with a producer that ended.
  * 2. For each wait, hold a listener and run the wait: the listener is aside after
  *    it and back once the event loop turns.
  *
@@ -38,9 +40,25 @@ export async function test_synchronous_waits_yield_held_termination_signals(): P
     const lease = acquireDependencyBuildLock(lockDir);
     assert.ok(lease !== null, "the test holds the dependency lock");
     try {
+      // A producer that ended, so the build admission returns after one look.
+      const produced = path.join(root, "build.lock");
+      assert.ok(acquireDependencyBuildLock(produced) !== null);
+      const record = path.join(produced, "current", "owner.json");
+      fs.writeFileSync(
+        record,
+        JSON.stringify({
+          ...JSON.parse(fs.readFileSync(record, "utf8")),
+          pid: 2_147_483_646,
+        }),
+      );
+
       // 2. Each shared wait sets the held listener aside until the loop turns.
       const waits: [string, () => void][] = [
         ["plugin build lock sleep", () => PluginBuildLockProtocol.sleepSync(1)],
+        [
+          "runtime build admission",
+          () => assert.equal(RuntimeBuildAdmission.enter(produced), "retry"),
+        ],
         ["source-plugin task sleep", () => OwnedSynchronousProcess.sleep(1)],
         [
           "dependency build admission",

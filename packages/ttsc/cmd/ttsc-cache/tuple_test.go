@@ -21,12 +21,13 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Calls the production tuple decision with authored answers in place of the Go executable, and reads the returned tuple or refusal.
 // @evidence contracts/testing.md#independent-expectations SHA-256 of literal executable bytes and the authored answers name every tuple field; published packs were recorded only by stock Go 1.26 and 1.27 with CGO=0 and no flags.
 // @evidence contracts/testing.md#distinguishing-cases Each refused environment differs from the accepted one in one answer, so no other rule can refuse it.
-// @evidence contracts/testing.md#execution-ownership The test writes one small file and starts no process; an E2E case reads the tuple of the shipped Go through the shipped helper.
+// @evidence contracts/testing.md#execution-ownership The test writes one small file and starts no process.
 func TestReadGoTuple(t *testing.T) {
   goBinary := filepath.Join(t.TempDir(), "go")
   if err := os.WriteFile(goBinary, []byte("go executable"), 0600); err != nil {
     t.Fatal(err)
   }
+  var requests []string
   read := func(changed map[string]string, tool string, toolErr error) (string, error) {
     values := map[string]string{
       "GOVERSION": "go1.27.3", "GOOS": "linux", "GOARCH": "amd64", "GOAMD64": "v1",
@@ -39,7 +40,11 @@ func TestReadGoTuple(t *testing.T) {
       if binary != goBinary {
         t.Fatalf("probe ran %s", binary)
       }
+      requests = append(requests, strings.Join(arguments, " "))
       if arguments[0] == "env" {
+        if answer, found := changed["raw"]; found {
+          return []byte(answer), nil
+        }
         return json.Marshal(values)
       }
       if arguments[1] == "link" {
@@ -63,6 +68,13 @@ func TestReadGoTuple(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
+  expected := []string{
+    "env -json GOVERSION GOOS GOARCH GOAMD64 GOARM GOARM64 GO386 GOMIPS GOMIPS64 GOPPC64 GORISCV64 GOWASM CGO_ENABLED GOEXPERIMENT GOFLAGS",
+    "tool asm -V=full", "tool cgo -V=full", "tool compile -V=full", "tool cover -V=full", "tool link -V=full", "tool vet -V=full",
+  }
+  if strings.Join(requests, "\n") != strings.Join(expected, "\n") {
+    t.Fatalf("Go was asked:\n%s", strings.Join(requests, "\n"))
+  }
   if second, err := read(nil, "another version", nil); err != nil || first == second {
     t.Fatalf("another tool kept the tool identity: %s %v", second, err)
   }
@@ -72,7 +84,12 @@ func TestReadGoTuple(t *testing.T) {
     "older":       {"GOVERSION": "go1.25.9"},
     "newer":       {"GOVERSION": "go1.28.0"},
     "development": {"GOVERSION": "devel go1.27-abcdef"},
+    "no version":  {"GOVERSION": ""},
+    "no system":   {"GOOS": ""},
     "target":      {"GOARCH": ""},
+    "malformed":   {"raw": "{"},
+    "empty":       {"raw": ""},
+    "a list":      {"raw": "[]"},
   } {
     if _, err := read(changed, "link version", nil); err == nil {
       t.Errorf("%s was admitted", name)

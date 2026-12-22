@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import childProcess from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -12,8 +11,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies payload eviction and retired lock ownership have separate lifetimes.
  *
  * Actual acquire/release calls produce the generations. Their empty fixture
- * tasks finish before release. An exited owned child supplies a native absent
- * PID for one qualified retired record; the other retains this live process. No
+ * tasks finish before release. A pid the system gives to no process stands for
+ * the ended holder of one retired record; the other names this process. No
  * observer or unfinished-task population is introduced by this case.
  *
  * 1. Release a generation for a payload last used 31 days before supplied now.
@@ -26,9 +25,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    that of the rest only the month-old ones and the emptied one go.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual collector must evict the old payload without deleting its persistent coordination root, keep the fresh payload, remove the absent holder's retired generation and retain the live holder's generation.
- * @evidence contracts/testing.md#independent-expectations Literal last-used timestamps place one payload 31 days before supplied now. Child status zero plus ESRCH prepare absence independently of the collector; current PID probing establishes the live contrast. Literal path presence and exact newly created tombstone count define expectations independently of random generation order.
+ * @evidence contracts/testing.md#independent-expectations Literal last-used timestamps place one payload 31 days before supplied now. Native ESRCH establishes absence independently of the collector; current PID probing establishes the live contrast. Literal path presence and exact newly created tombstone count define expectations independently of random generation order.
  * @evidence contracts/testing.md#distinguishing-cases Old and fresh payloads differ in age while absent and current local retired owners differ in native process existence; foreign owners and unpublished candidates differ only in age around a month. Each newly retired generation is located by set difference and must be unique. Observer population and unfinished-task protection retain their separate owners.
- * @evidence contracts/testing.md#execution-ownership This source-unit directly imports authored acquire/release/prune owners and uses private native records, with each acquired empty fixture task released before inspection or pruning. At most eight inert completed children prepare ESRCH; no Go build, installation or product host is needed. Preparation failure is not skipped, and numeric PID reuse after preparation remains possible. TestProject owns temporary cleanup.
+ * @evidence contracts/testing.md#execution-ownership This source-unit directly imports authored acquire/release/prune owners and uses private native records, with each acquired empty fixture task released before inspection or pruning. It starts no process. TestProject owns temporary cleanup.
  */
 export function test_pruneplugincacheroot_preserves_live_retired_ownership(): void {
   const root = path.join(
@@ -37,7 +36,8 @@ export function test_pruneplugincacheroot_preserves_live_retired_ownership(): vo
   );
   fs.mkdirSync(root);
   const now = Date.now();
-  const deadPid = endedProcessId();
+  const deadPid = ABSENT_PID;
+  assert.throws(() => process.kill(deadPid, 0), { code: "ESRCH" });
   process.kill(process.pid, 0);
   const seed = (name: string, lastUsed: number): string => {
     const directory = path.join(root, name);
@@ -141,25 +141,5 @@ export function test_pruneplugincacheroot_preserves_live_retired_ownership(): vo
     );
 }
 
-function endedProcessId(): number {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const child = childProcess.spawnSync(process.execPath, ["-e", ""], {
-      windowsHide: true,
-    });
-    assert.equal(child.status, 0, child.stderr?.toString());
-    assert.ok(child.pid > 0);
-    try {
-      process.kill(child.pid, 0);
-    } catch (error) {
-      assert.equal(
-        (error as NodeJS.ErrnoException).code,
-        "ESRCH",
-        "departed PID preparation must establish absence",
-      );
-      return child.pid;
-    }
-  }
-  throw new Error(
-    "native preparation could not establish an absent owned child PID",
-  );
-}
+/** A pid no system gives to a process. */
+const ABSENT_PID = 2_147_483_646;

@@ -14,12 +14,14 @@ import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/interna
  *    install a foreign one: only the held ones are aside during the wait.
  * 2. After the wait and a later shared sleep, before the loop turns: the held
  *    listeners, and one held meanwhile, are still aside.
- * 3. After the loop turns: the held ones are back, the released one stays gone,
+ * 3. Before a child wait of the same stretch: the held listeners are back, once, so
+ *    an interrupt that ends the child reaches their cleanup.
+ * 4. After the loop turns: still once, the released one stays gone,
  *    and the foreign one never moved.
  *
- * @evidence contracts/testing.md#behavioral-verification The production namespace runs its own wait and sleep; process.listeners is Node's own record of what a signal would reach.
+ * @evidence contracts/testing.md#behavioral-verification The production namespace runs its own wait, sleep and child wait; process.listeners is Node's own record of what a signal would reach.
  * @evidence contracts/testing.md#independent-expectations Which listeners a signal reaches follows from Node's listener list and from the hold and release calls the test made, not from the code under test.
- * @evidence contracts/testing.md#distinguishing-cases Held, foreign, released and newly taken listeners, before and after the event loop turns, separate the removal and restoration rules.
+ * @evidence contracts/testing.md#distinguishing-cases Held, foreign, released and newly taken listeners, before a child wait and after the event loop turns, separate the removal and restoration rules.
  * @evidence contracts/testing.md#execution-ownership The test releases every hold and removes its foreign listener in finally; no process or file is created.
  */
 export async function test_held_termination_signals_set_aside_only_held_listeners_until_the_loop_turns(): Promise<void> {
@@ -59,7 +61,22 @@ export async function test_held_termination_signals_set_aside_only_held_listener
       "timed-out",
     );
 
-    // 3. Back once the loop turns.
+    // 3. A child wait has them back, and only the held ones.
+    const count = (listener: () => void): number =>
+      process.listeners("SIGINT").filter((entry) => entry === listener).length;
+    assert.deepEqual(
+      HeldTerminationSignals.whileChildRuns(() =>
+        [held, fresh, late, foreign].map(count),
+      ),
+      [1, 1, 0, 1],
+    );
+
+    // 4. The loop does not install them a second time, and returns them after a
+    //    wait that no child follows.
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual([held, fresh, late, foreign].map(count), [1, 1, 0, 1]);
+    HeldTerminationSignals.whileBlocked(() => undefined);
+    assert.equal(listening(held), false);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(listening(held), true);
     assert.equal(listening(fresh), true);

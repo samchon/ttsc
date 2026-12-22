@@ -1,218 +1,147 @@
 import assert from "node:assert/strict";
-import childProcess from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+
+import { dependencyCacheRoot } from "../../../../../packages/ttsc/src/launcher/internal/runtime/dependencyCacheRoot";
+import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies the private dependency cache root is re-acquired when the cached
- * directory or its `ttsx-dep` parent loses traversal permission or disappears.
+ * Verifies which directory a process without a run manifest keeps for its
+ * dependency builds, and what it removes beside it.
  *
- * A manifest-less process caches its private dependency directory across calls.
- * If another tool revokes traversal permission on the `ttsx-dep` parent (`chmod
- * 0o600` on POSIX, causing `lstatSync` to throw `EACCES`) or on the cached
- * directory itself (`accessSync` `EACCES`), or removes the directory mid-run,
- * reusing the stale path would fail later emit writes instead of claiming a
- * fresh traversable root under the current temp target.
+ * Reusing a directory that disappeared, or that another tool closed, would fail
+ * every later write. A killed process leaves its directory behind, so the next
+ * acquisition below the same temporary directory removes it.
  *
- * 1. Start a fresh Node process whose `TMPDIR`/`TEMP`/`TMP` points to a private
- *    link `ambient -> primary`, acquire `first = privateRoot(project)` under
- *    `primary/ttsx-dep`, and confirm a second call reuses `first`.
- * 2. On non-root POSIX, revoke traversal (`0o600`) on `path.dirname(first)`
- *    (`primary/ttsx-dep`) so `lstatSync(first)` throws `EACCES`, retarget
- *    `ambient -> alternate`, and assert `privateRoot(project)` recovers inside
- *    `alternate/ttsx-dep`; also revoke traversal (`0o600`) on the active cached
- *    root itself and assert `privateRoot(project)` allocates a fresh root.
- * 3. On every platform, retarget `ambient -> alternate` and remove the active
- *    cached root, asserting `privateRoot(project)` re-acquires a fresh
- *    traversable directory under `alternate/ttsx-dep`.
+ * 1. Acquire below the first of two temporary directories, beside directories of
+ *    an ended and a running owner and an unrelated one: only the ended owner's
+ *    goes. A second acquisition keeps the first directory.
+ * 2. Remove the directory: a new one is acquired.
+ * 3. On POSIX, close the directory, then its parent: a new one is acquired, in the
+ *    second case below the next temporary directory.
+ * 4. Acquire inside a project's private installation directory, and refuse a
+ *    project's own tree.
+ * 5. Take the process's own directory: one exit listener appears, and running it
+ *    removes the directory.
  *
- * @evidence contracts/testing.md#behavioral-verification Spawns one isolated Node process loading production `dependencyCacheRoot.privateRoot` via the unit loader with a private link-backed temp environment, exercising reuse, POSIX parent-directory `0o600` (`lstatSync` `EACCES`) recovery onto an alternate temp root, cached-directory `0o600` (`accessSync` `EACCES`) recovery, and cross-platform removal re-acquisition.
- * @evidence contracts/testing.md#independent-expectations Reuse equality, exact `primary/ttsx-dep` and `alternate/ttsx-dep` parent directories, distinct newly acquired directory paths, directory existence and `W_OK | X_OK` traversability come from the private-root contract independently of internal module state.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts healthy cached reuse, POSIX parent `EACCES` on `lstatSync` with temp retargeting to `alternate/ttsx-dep`, POSIX self `EACCES` on `accessSync` (both guarded by actual OS enforcement so Windows/root stay honest), and cross-platform removal re-acquisition onto `alternate/ttsx-dep`.
- * @evidence contracts/testing.md#execution-ownership Runs in a child Node process under test-ttsc with isolated `HOME`/`TMPDIR`/`TEMP`/`TMP` and no `process.env` mutation in the parent, no compiler subprocess or global replacement; restores `0o700` permissions and removes the private temp tree in `finally`.
+ * @evidence contracts/testing.md#behavioral-verification Calls the production acquisition over real directories and permissions, and reads the returned path and the directory listing.
+ * @evidence contracts/testing.md#independent-expectations The authored order of temporary directories, owner records and modes names every expected parent and every directory that stays; ESRCH establishes the ended owner.
+ * @evidence contracts/testing.md#distinguishing-cases A usable, a removed and a closed directory, a closed parent, an ended and a running owner in the former record format, an unrelated sibling, and a private and an ordinary project directory take different branches. A mode that the system does not enforce, as for root, skips its step.
+ * @evidence contracts/testing.md#execution-ownership The test owns one temporary tree, restores its modes, starts no process, and takes back the exit listener it caused.
  */
 export function test_dependency_cache_reacquires_when_cached_root_loses_traversal(): void {
-  const root = fs.realpathSync.native(
-    fs.mkdtempSync(path.join(os.tmpdir(), "ttsx-dep-traversal-")),
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsx-dep-acquire-"),
   );
-  const home = path.join(root, "home");
-  const primary = path.join(root, "primary");
-  const alternate = path.join(root, "alternate");
-  const ambient = path.join(root, "ambient");
-  const project = path.join(root, "project");
-  const chmodTargets = [
-    path.join(primary, "ttsx-dep"),
-    path.join(alternate, "ttsx-dep"),
-  ];
-  try {
-    fs.mkdirSync(home, { recursive: true });
-    fs.mkdirSync(primary, { recursive: true });
-    fs.mkdirSync(alternate, { recursive: true });
-    fs.mkdirSync(project, { recursive: true });
-    fs.symlinkSync(
-      primary,
-      ambient,
-      process.platform === "win32" ? "junction" : "dir",
+  const directory = (...names: string[]): string => {
+    const location = path.join(root, ...names);
+    fs.mkdirSync(location, { recursive: true });
+    return location;
+  };
+  const primary = directory("primary");
+  const alternate = directory("alternate");
+  const project = directory("project");
+  const acquire = (
+    current: string | undefined,
+    temporaries: readonly string[] = [primary, alternate],
+  ): string =>
+    dependencyCacheRoot.acquire(
+      [project],
+      current,
+      temporaries.map((temporary) => ({ directory: temporary })),
     );
 
-    const modulePath = fileURLToPath(
-      new URL(
-        "../../../../../packages/ttsc/src/launcher/internal/runtime/dependencyCacheRoot.ts",
-        import.meta.url,
-      ),
+  // 1. An ended owner's directory goes, and nothing else.
+  const absent = 2_147_483_646;
+  assert.throws(() => process.kill(absent, 0), { code: "ESRCH" });
+  const owned = (pid: number): string => {
+    const sibling = directory(
+      "primary",
+      "ttsx-dep",
+      `process-${pid}-0123456789abcdef`,
     );
-    const loader = new URL(
-      "../../../../../config/register-unit-loader.mjs",
-      import.meta.url,
-    ).href;
-    const script = `
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { dependencyCacheRoot } = require(${JSON.stringify(modulePath)});
-
-const project = ${JSON.stringify(project)};
-const primary = ${JSON.stringify(primary)};
-const alternate = ${JSON.stringify(alternate)};
-const ambient = ${JSON.stringify(ambient)};
-const linkType = process.platform === "win32" ? "junction" : "dir";
-const retargetAmbient = (target) => {
-  fs.rmSync(ambient, { force: true });
-  fs.symlinkSync(target, ambient, linkType);
-};
-
-const chmodded = [];
-try {
-  const first = dependencyCacheRoot.privateRoot(project);
+    fs.writeFileSync(
+      path.join(sibling, "owner.json"),
+      JSON.stringify({ hostname: os.hostname(), pid }),
+    );
+    return sibling;
+  };
+  const ended = owned(absent);
+  const running = owned(process.pid);
+  const unrelated = directory("primary", "ttsx-dep", "notes");
+  const first = acquire(undefined);
   assert.equal(path.dirname(first), path.join(primary, "ttsx-dep"));
-  assert.equal(fs.lstatSync(first).isDirectory(), true);
-  fs.accessSync(first, fs.constants.W_OK | fs.constants.X_OK);
+  assert.ok(path.basename(first).startsWith(`process-${process.pid}-`), first);
+  assert.deepEqual(
+    [ended, running, unrelated, first].map((entry) => fs.existsSync(entry)),
+    [false, true, true, true],
+  );
+  assert.equal(acquire(first), first);
 
-  // While traversable, the cached private root is reused.
-  assert.equal(dependencyCacheRoot.privateRoot(project), first);
+  // 2. A removed directory is replaced.
+  fs.rmSync(first, { recursive: true });
+  const second = acquire(first);
+  assert.notEqual(second, first);
+  assert.equal(path.dirname(second), path.join(primary, "ttsx-dep"));
 
-  let active = first;
+  // 3. So is a closed one, and a closed parent passes to the next directory.
   if (process.platform !== "win32") {
-    // 1. Revoke traversal on primary/ttsx-dep (path.dirname(first)) so
-    //    lstatSync(first) throws EACCES, exercising refusesDefaultPath(error),
-    //    and retarget ambient -> alternate so recovery lands in alternate/ttsx-dep.
-    const firstParent = path.dirname(first);
-    fs.chmodSync(firstParent, 0o600);
-    chmodded.push(firstParent);
-    let parentTraversalRevoked = false;
-    try {
-      fs.lstatSync(first);
-    } catch (error) {
-      parentTraversalRevoked =
-        error instanceof Error &&
-        "code" in error &&
-        (error.code === "EACCES" || error.code === "EPERM");
-    }
-    if (parentTraversalRevoked) {
-      retargetAmbient(alternate);
-      const recovered = dependencyCacheRoot.privateRoot(project);
-      assert.notEqual(
-        recovered,
-        first,
-        "cached root under non-traversable parent must not be reused",
-      );
-      assert.equal(
-        path.dirname(recovered),
-        path.join(alternate, "ttsx-dep"),
-        "recovery must allocate inside alternate/ttsx-dep",
-      );
-      assert.equal(fs.lstatSync(recovered).isDirectory(), true);
-      fs.accessSync(recovered, fs.constants.W_OK | fs.constants.X_OK);
-      active = recovered;
-
-      // 2. Also revoke traversal on the active cached directory itself so
-      //    lstatSync succeeds and accessSync(W_OK | X_OK) throws EACCES.
-      fs.chmodSync(active, 0o600);
-      chmodded.push(active);
-      let selfTraversalRevoked = false;
+    const closed = (location: string, probe: () => void): boolean => {
+      fs.chmodSync(location, 0o600);
       try {
-        fs.accessSync(active, fs.constants.W_OK | fs.constants.X_OK);
-      } catch (error) {
-        selfTraversalRevoked =
-          error instanceof Error &&
-          "code" in error &&
-          (error.code === "EACCES" || error.code === "EPERM");
+        probe();
+        return false;
+      } catch {
+        return true;
       }
-      if (selfTraversalRevoked) {
-        const third = dependencyCacheRoot.privateRoot(project);
-        assert.notEqual(
-          third,
-          active,
-          "cached root that lost self traversal must not be reused",
+    };
+    try {
+      if (closed(second, () => fs.accessSync(second, fs.constants.X_OK))) {
+        const third = acquire(second);
+        assert.notEqual(third, second);
+        assert.equal(path.dirname(third), path.join(primary, "ttsx-dep"));
+      }
+      fs.chmodSync(second, 0o700);
+      const parent = path.dirname(second);
+      if (closed(parent, () => fs.lstatSync(second)))
+        assert.equal(
+          path.dirname(acquire(second)),
+          path.join(alternate, "ttsx-dep"),
         );
-        assert.equal(path.dirname(third), path.join(alternate, "ttsx-dep"));
-        assert.equal(fs.lstatSync(third).isDirectory(), true);
-        fs.accessSync(third, fs.constants.W_OK | fs.constants.X_OK);
-        active = third;
-      }
+    } finally {
+      fs.chmodSync(path.dirname(second), 0o700);
+      fs.chmodSync(second, 0o700);
     }
   }
 
-  // 3. Cross-platform check: retarget ambient -> alternate and remove active root.
-  retargetAmbient(alternate);
-  fs.rmSync(active, { recursive: true, force: true });
-  const reacquired = dependencyCacheRoot.privateRoot(project);
-  assert.notEqual(
-    reacquired,
-    active,
-    "removed cached root must be re-acquired",
+  // 4. The one place inside a project is its private installation directory.
+  const installation = directory(
+    "project",
+    "node_modules",
+    ".cache",
+    "ttsc",
+    "temp",
   );
   assert.equal(
-    path.dirname(reacquired),
-    path.join(alternate, "ttsx-dep"),
-    "re-acquired root must land under alternate/ttsx-dep",
+    path.dirname(acquire(undefined, [project, installation])),
+    path.join(installation, "ttsx-dep"),
   );
-  assert.equal(fs.lstatSync(reacquired).isDirectory(), true);
-  fs.accessSync(reacquired, fs.constants.W_OK | fs.constants.X_OK);
-} finally {
-  for (const target of chmodded.reverse()) {
-    try {
-      fs.chmodSync(target, 0o700);
-    } catch {}
-  }
-}
-`;
-    const run = childProcess.spawnSync(
-      process.execPath,
-      ["--import", loader, "-e", script],
-      {
-        cwd: project,
-        env: {
-          ...process.env,
-          HOME: home,
-          USERPROFILE: home,
-          LOCALAPPDATA: path.join(home, "AppData", "Local"),
-          XDG_CACHE_HOME: path.join(home, "xdg"),
-          TMPDIR: ambient,
-          TEMP: ambient,
-          TMP: ambient,
-          TTSX_RUNTIME_MANIFEST: undefined,
-        },
-        encoding: "utf8",
-        timeout: 60_000,
-        windowsHide: true,
-      },
-    );
-    assert.equal(run.error, undefined, run.error?.message);
-    assert.equal(run.signal, null, run.stderr);
-    assert.equal(run.status, 0, run.stderr || run.stdout);
-  } finally {
-    if (process.platform !== "win32") {
-      for (const target of chmodTargets) {
-        try {
-          fs.chmodSync(target, 0o700);
-        } catch {
-          // Best-effort permission restoration before cleanup.
-        }
-      }
-    }
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+  assert.throws(
+    () => acquire(undefined, [project]),
+    /no private dependency cache outside/,
+  );
+
+  // 5. A process removes its own directory when it ends.
+  const listeners = process.listeners("exit");
+  const own = dependencyCacheRoot.privateRoot(project);
+  const added = process
+    .listeners("exit")
+    .filter((listener) => !listeners.includes(listener));
+  assert.equal(dependencyCacheRoot.privateRoot(project), own);
+  assert.equal(added.length, 1);
+  fs.writeFileSync(path.join(own, "build.js"), "");
+  process.removeListener("exit", added[0]!);
+  added[0]!.call(process, 0);
+  assert.equal(fs.existsSync(own), false);
 }

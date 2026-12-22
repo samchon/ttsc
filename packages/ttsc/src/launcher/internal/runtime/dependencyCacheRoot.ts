@@ -84,64 +84,12 @@ function processPrivateRoot(projectRoot: string): string {
     projectRoot,
     ...systemTempOutsideProject.invocationRoot(process.cwd()),
   ];
-  let refusal: unknown;
-  try {
-    if (
-      processRoot !== undefined &&
-      systemTempOutsideProject.allowsChild(
-        path.dirname(processRoot),
-        projectRoots,
-      ) &&
-      fs.lstatSync(processRoot, { throwIfNoEntry: false })?.isDirectory() ===
-        true &&
-      RuntimeFilesystem.realpathWitness(processRoot) === processRoot
-    ) {
-      fs.accessSync(processRoot, fs.constants.W_OK | fs.constants.X_OK);
-      return processRoot;
-    }
-  } catch (error) {
-    if (!SourceBuildCacheLayout.refusesDefaultPath(error)) throw error;
-    refusal = error;
-  }
-  let directory: string | undefined;
-  for (const candidate of systemTempOutsideProject.candidates(
-    projectRoot,
+  const owned = dependencyCacheRoot.acquire(
     projectRoots,
-  )) {
-    try {
-      directory = dependencyCacheRoot.claimUnderTemporary(
-        candidate.directory,
-        projectRoots,
-      );
-      if (directory !== undefined) break;
-    } catch (error) {
-      if (!SourceBuildCacheLayout.refusesDefaultPath(error)) throw error;
-      refusal ??= error;
-    }
-  }
-  if (directory === undefined)
-    throw (
-      refusal ??
-      new Error(`ttsx: no private dependency cache outside ${projectRoot}`)
-    );
-  const owned = directory;
-  const parent = path.dirname(owned);
-  ProcessOwnedDirectory.sweep(
-    parent,
-    (name) => {
-      if (!name.startsWith(PROCESS_ROOT_PREFIX)) return false;
-      const sibling = path.join(parent, name);
-      try {
-        return (
-          fs.lstatSync(sibling, { throwIfNoEntry: false })?.isDirectory() ===
-            true && systemTempOutsideProject.allowsChild(sibling, projectRoots)
-        );
-      } catch {
-        return false;
-      }
-    },
-    true,
+    processRoot,
+    systemTempOutsideProject.candidates(projectRoot, projectRoots),
   );
+  if (owned === processRoot) return owned;
   process.once("exit", () => {
     try {
       // The builds below were served through descriptors this process holds.
@@ -171,6 +119,78 @@ export namespace dependencyCacheRoot {
   /** Select a process-owned dependency root when the managed cache is refused. */
   export function privateRoot(projectRoot: string): string {
     return processPrivateRoot(projectRoot);
+  }
+
+  /**
+   * Return `current` while it can still take builds of these projects, or claim
+   * a directory below the first temporary directory that accepts one, and then
+   * sweep its siblings whose processes are gone.
+   *
+   * @param projectRoots The project of the build, then the other trees the
+   *   directory must stay outside of.
+   * @param current The directory acquired before, if any.
+   * @param temporaries The verified temporary directories, in order.
+   */
+  export function acquire(
+    projectRoots: readonly string[],
+    current: string | undefined,
+    temporaries: Iterable<{ directory: string }>,
+  ): string {
+    let refusal: unknown;
+    try {
+      if (
+        current !== undefined &&
+        systemTempOutsideProject.allowsChild(
+          path.dirname(current),
+          projectRoots,
+        ) &&
+        fs.lstatSync(current, { throwIfNoEntry: false })?.isDirectory() ===
+          true &&
+        RuntimeFilesystem.realpathWitness(current) === current
+      ) {
+        fs.accessSync(current, fs.constants.W_OK | fs.constants.X_OK);
+        return current;
+      }
+    } catch (error) {
+      if (!SourceBuildCacheLayout.refusesDefaultPath(error)) throw error;
+      refusal = error;
+    }
+    let directory: string | undefined;
+    for (const temporary of temporaries) {
+      try {
+        directory = claimUnderTemporary(temporary.directory, projectRoots);
+        if (directory !== undefined) break;
+      } catch (error) {
+        if (!SourceBuildCacheLayout.refusesDefaultPath(error)) throw error;
+        refusal ??= error;
+      }
+    }
+    if (directory === undefined)
+      throw (
+        refusal ??
+        new Error(
+          `ttsx: no private dependency cache outside ${projectRoots[0]}`,
+        )
+      );
+    const parent = path.dirname(directory);
+    ProcessOwnedDirectory.sweep(
+      parent,
+      (name) => {
+        if (!name.startsWith(PROCESS_ROOT_PREFIX)) return false;
+        const sibling = path.join(parent, name);
+        try {
+          return (
+            fs.lstatSync(sibling, { throwIfNoEntry: false })?.isDirectory() ===
+              true &&
+            systemTempOutsideProject.allowsChild(sibling, projectRoots)
+          );
+        } catch {
+          return false;
+        }
+      },
+      true,
+    );
+    return directory;
   }
 
   /**
