@@ -174,7 +174,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`max-classes-per-file`](#rule-max-classes-per-file): Reject a source file that declares more than one class.
 - [`max-depth`](#rule-max-depth): Reject block-statement nesting deeper than four levels inside a function.
 - [`max-lines`](#rule-max-lines): Reject a source file whose total line count exceeds three hundred.
-- [`max-lines-per-function`](#rule-max-lines-per-function): Reject a function whose body spans more than fifty lines.
+- [`max-lines-per-function`](#rule-max-lines-per-function): Reject a function that spans more than fifty lines.
 - [`max-nested-callbacks`](#rule-max-nested-callbacks): Reject callback nesting deeper than ten inside a single function.
 - [`max-params`](#rule-max-params): Reject function declarations whose parameter list grows beyond three.
 - [`max-statements`](#rule-max-statements): Reject function bodies whose statement count exceeds ten.
@@ -623,7 +623,7 @@ void 305;
 
 ### `max-lines-per-function`
 
-Reject a function whose body spans more than fifty lines. A function called where it stands, as in `(() => { ... })()`, is left out.
+Reject a function that spans more than fifty lines, parameters included. A function called where it stands, as in `(() => { ... })()`, is left out.
 
 Example:
 

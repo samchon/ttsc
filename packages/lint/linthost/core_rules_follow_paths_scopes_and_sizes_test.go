@@ -164,6 +164,8 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
       []string{"constructor() {" + lines + "}", "get b() {" + lines + "}", "set b(c) {" + lines + "}"}},
     row{"max-lines-per-function", "class A { constructor() {" + lines[1:] + "} } (function () {" + lines + "})(); (() => {" + lines + "})();", nil},
     row{"max-lines-per-function", "f(() => {" + lines + "});", []string{"() => {" + lines + "}"}},
+    row{"max-lines-per-function", "const f = () => [" + lines + "];" + lines + "const g = () => [" + lines[1:] + "];", []string{"() => [" + lines + "]"}},
+    row{"max-lines-per-function", lines + "function f(" + lines[1:] + "a) {}\nfunction g(" + lines + "a) {}", []string{"function g(" + lines + "a) {}"}},
     row{"max-statements", "class A { constructor() {" + statements + "} get b() {" + statements + "} set b(c) {" + statements + "} }",
       []string{"constructor() {" + statements + "}", "get b() {" + statements + "}", "set b(c) {" + statements + "}"}},
     row{"max-statements", "class A { constructor() {" + statements[2:] + "} }", nil},

@@ -217,7 +217,7 @@ export interface ITtscLintCoreRules {
   "max-lines"?: TtscLintRuleSetting;
 
   /**
-   * Reject a function whose body spans more than fifty lines.
+   * Reject a function that spans more than fifty lines.
    *
    * @reference https://eslint.org/docs/latest/rules/max-lines-per-function
    */

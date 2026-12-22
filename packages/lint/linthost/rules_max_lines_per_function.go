@@ -1,11 +1,10 @@
-// maxLinesPerFunction: a function whose body spans many lines is hard
-// to scan and almost always benefits from extraction. ESLint's default
-// is `{ max: 50 }`, which @ttsc/lint mirrors as the only built-in
-// threshold (option-decoding is deferred). The line-span is measured
-// between the opening and closing braces of the function's block body,
-// inclusive, so the count reflects the real footprint a reader sees in
-// the source — including blank lines and comments. A function called where
-// it stands is left out.
+// maxLinesPerFunction: a function that spans many lines is hard to scan
+// and almost always benefits from extraction. ESLint's default is
+// `{ max: 50 }`, which @ttsc/lint mirrors as the only built-in threshold
+// (option-decoding is deferred). The line-span is measured from the first
+// line of the function to its last, parameters included, so the count
+// reflects the real footprint a reader sees in the source — including
+// blank lines and comments. A function called where it stands is left out.
 // https://eslint.org/docs/latest/rules/max-lines-per-function
 package linthost
 
@@ -39,17 +38,11 @@ func (maxLinesPerFunction) Check(ctx *Context, node *shimast.Node) {
   if node == nil || ctx == nil || ctx.File == nil {
     return
   }
-  body := node.Body()
-  if body == nil || body.Kind != shimast.KindBlock || isCalledWhereItStands(node) {
+  if node.Body() == nil || isCalledWhereItStands(node) {
     return
   }
-  startPos := shimscanner.SkipTrivia(ctx.File.Text(), body.Pos())
-  endPos := body.End()
-  if endPos > startPos {
-    endPos--
-  }
-  startLine := shimscanner.GetECMALineOfPosition(ctx.File, startPos)
-  endLine := shimscanner.GetECMALineOfPosition(ctx.File, endPos)
+  startLine := shimscanner.GetECMALineOfPosition(ctx.File, shimscanner.SkipTrivia(ctx.File.Text(), node.Pos()))
+  endLine := shimscanner.GetECMALineOfPosition(ctx.File, node.End())
   lines := endLine - startLine + 1
   if lines > maxLinesPerFunctionLimit {
     ctx.Report(node, fmt.Sprintf("Function has too many lines (%d). Maximum allowed is %d.", lines, maxLinesPerFunctionLimit))

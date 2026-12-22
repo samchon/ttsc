@@ -234,7 +234,7 @@ Source: [ESLint core rules](https://eslint.org/docs/latest/rules/).
 - [`max-classes-per-file`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/max-classes-per-file.ts): reject a source file that declares more than one class.
 - [`max-depth`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/max-depth.ts): reject block-statement nesting deeper than four levels inside a function.
 - [`max-lines`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/max-lines.ts): reject a source file whose total line count exceeds three hundred.
-- [`max-lines-per-function`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/max-lines-per-function.ts): reject a function whose body spans more than fifty lines.
+- [`max-lines-per-function`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/max-lines-per-function.ts): reject a function that spans more than fifty lines.
 - [`max-nested-callbacks`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/max-nested-callbacks.ts): reject callback nesting deeper than ten inside a single function.
 - [`max-params`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/max-params.ts): reject function declarations with more than three parameters.
 - [`max-statements`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/max-statements.ts): reject function bodies whose statement count exceeds ten.
