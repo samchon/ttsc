@@ -109,5 +109,6 @@ function optionalStart(
     typeof character === "number" && Number.isFinite(character)
       ? Math.max(0, Math.trunc(character) - 1)
       : 0;
-  return Math.min(source.length, utf16OffsetOfBytes(source, column, start));
+  // A line past the end leaves `start` behind it, which lineColumnOf clamps.
+  return utf16OffsetOfBytes(source, column, start);
 }

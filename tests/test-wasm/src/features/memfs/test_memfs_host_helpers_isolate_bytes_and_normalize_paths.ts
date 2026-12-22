@@ -23,7 +23,8 @@ const O_RDWR = 2;
  *
  * 1. Mutate the array handed to `writeFile` and the array returned by `readFile`,
  *    and read the file again.
- * 2. Read the text, change the file through a descriptor, and read it again.
+ * 2. Read the text, change the file through a descriptor and by a replacement,
+ *    and read it again after each.
  * 3. Reach one file through dot, dot-dot, repeated-slash, backslash and
  *    over-the-root spellings, then assert `stat` and `readdir` on a file, a
  *    directory and missing or wrong-kind paths.
@@ -64,6 +65,12 @@ export const test_memfs_host_helpers_isolate_bytes_and_normalize_paths =
       "a descriptor write invalidates the cached text",
       host.readFileText("/copy.bin"),
       "ABZ",
+    );
+    host.writeFile("/copy.bin", "replaced");
+    TestValidator.equals(
+      "a replacement invalidates the cached text",
+      host.readFileText("/copy.bin"),
+      "replaced",
     );
 
     host.writeFile("/dir/sub/file.ts", "x");

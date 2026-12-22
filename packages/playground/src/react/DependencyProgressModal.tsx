@@ -8,8 +8,8 @@ interface DependencyProgressModalProps {
 }
 
 /**
- * Present current installation phase and package-count progress; null hides
- * the modal and the package chips show at most eight names.
+ * Present current installation phase and package-count progress; null hides the
+ * modal and the package chips show at most eight names.
  *
  * @evidence contracts/common.md#principled-implementation Completed/total package counts produce a clamped display ratio and optional version joins only present package identity.
  * @evidence contracts/common.md#clear-and-simple-design The component is a pure progress view; installation and cancellation stay with its owner.

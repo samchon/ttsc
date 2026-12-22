@@ -151,10 +151,11 @@ export const test_playground_compile_reports_findings_on_the_authored_source =
         execute: null,
       },
       {
+        // Its warnings are not the author's, so only the error is shown.
         name: "only the generated code fails",
         api: {
           plugin: transform({ diagnostics: [] }),
-          build: () => result(js, shifted),
+          build: () => result(js, { ...shifted, category: "warning" }, shifted),
         },
         expected: failure(
           "EMITTED",
@@ -274,6 +275,29 @@ export const test_playground_compile_reports_findings_on_the_authored_source =
         checks: 0,
         builds: 0,
         execute: "bad flag",
+      },
+      {
+        name: "a rejection with a warning alone keeps its text",
+        api: {
+          plugin: () =>
+            envelope({
+              code: 2,
+              stderr: "typia stopped",
+              stdout: JSON.stringify({
+                typescript: {},
+                diagnostics: [{ ...error, category: "warning" }],
+              }),
+            }),
+          build: () => result(js),
+        },
+        expected: {
+          type: "error",
+          target: "javascript",
+          value: { message: "typia stopped" },
+        },
+        checks: 0,
+        builds: 0,
+        execute: "typia stopped",
       },
     ];
 
