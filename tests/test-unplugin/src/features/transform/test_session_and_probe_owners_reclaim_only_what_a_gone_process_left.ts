@@ -18,12 +18,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Open a session beside directories of gone and live owners and foreign names;
  *    compare what remains, the environment and the opened pool.
- * 2. Open it again, and with a store that is unusable in each way.
+ * 2. Open it again, with a store that is unusable in each way, and beside a
+ *    leftover whose removal is refused once.
  * 3. Sweep watch probes beside the same kinds of names.
  *
  * @evidence contracts/testing.md#behavioral-verification Both owners run over real directories; which process ended is supplied.
  * @evidence contracts/testing.md#independent-expectations The remaining names are written by hand from the documented naming rules. The inherited variable is the public name the workers read.
- * @evidence contracts/testing.md#distinguishing-cases Gone, live and this process's own ids, a missing or malformed id, a foreign prefix and the store itself. An inherited live store contrasts with a relative path, a missing directory and a file. A refused user directory, a refused store and a failing pool each leave the session closed.
+ * @evidence contracts/testing.md#distinguishing-cases Gone, live and this process's own ids, a missing or malformed id, a foreign prefix and the store itself. An inherited live store contrasts with a relative path, a missing directory and a file. A refused user directory, a refused store and a failing pool each leave the session closed, while a refused removal leaves it open.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over private directories and a supplied environment. No process runs.
  */
 export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_left(): void {
@@ -50,11 +51,17 @@ export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_l
   const foreign = ["41-other", "41", "041-clock", "x41-clock", "notes"];
   make(user, foreign);
   const pools: string[] = [];
+  /** The leftover another program holds, so that its removal is refused. */
+  let held: string | undefined;
   const environment: NodeJS.ProcessEnv = {};
   const host = {
     environment,
     openTransformPool: (directory: string) => void pools.push(directory),
     ownerGone: gone,
+    remove: (directory: string): void => {
+      if (path.basename(directory) === held) throw new Error("EBUSY");
+      fs.rmSync(directory, { recursive: true });
+    },
     stateDirectory: (segment?: string): string | undefined => {
       const directory = path.join(user, segment ?? "");
       fs.mkdirSync(directory, { recursive: true });
@@ -119,6 +126,19 @@ export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_l
     );
     assert.deepEqual(closed, {}, `${name}: the workers inherit nothing`);
   }
+
+  // A leftover that cannot be removed closes no session: the ones on both sides
+  // of it go, and a later session collects it.
+  const kept = names(user);
+  make(user, ["41-aaaaaa", "41-bbbbbb", "41-cccccc"]);
+  held = "41-bbbbbb";
+  const opened: NodeJS.ProcessEnv = {};
+  assert.equal(openTtscTransformSession({ ...host, environment: opened }), store);
+  assert.deepEqual(opened, { [TTSC_TRANSFORM_SESSION_ENV]: store });
+  assert.deepEqual(names(user), [...kept, held].sort());
+  held = undefined;
+  assert.equal(openTtscTransformSession({ ...host, environment: {} }), store);
+  assert.deepEqual(names(user), kept);
 
   // 3. Watch probes and clock probes, by their own prefixes.
   const cache = path.join(parent, "cache");

@@ -42,8 +42,9 @@ import { readTtscTransformSession } from "./readTtscTransformSession";
  * checks an absolute current directory, not ownership or writability; the
  * configuring host supplies that address.
  *
- * Sharing is an optimization, so any failure leaves the session closed and the
- * workers compiling for themselves, never an error.
+ * Sharing is an optimization, so a store that cannot be opened leaves the
+ * session closed and the workers compiling for themselves, never an error. A
+ * leftover that cannot be removed does not close the session.
  *
  * @returns The store's absolute path, or `undefined` when none could be opened.
  * @evidence contracts/common.md#principled-implementation An inherited absolute directory is preserved; otherwise checked user-state storage is declared before workers spawn. Publication keys and separate input proofs determine reuse, not store existence.
@@ -53,7 +54,7 @@ import { readTtscTransformSession } from "./readTtscTransformSession";
  * @evidence contracts/portability.md#os-neutral-implementation Native joins and user-state capability checks provide new storage; inherited addresses receive only current directory checks. ProcessOwner decides whether a child's owner ended, also where several process tables share the root.
  * @evidence contracts/performance.md#efficient-algorithms An inherited path performs native path/stat work and avoids the root scan. Cold opening materializes N child names, matches their text and probes recognized PIDs, with provider realpath/create/stat work and recursive deletion of selected subtrees. Cost depends on name bytes, removed descendants and native operations, not just N; persistent shared-store contents are not scanned here.
  * @evidence contracts/performance.md#reuse-equivalent-work Parent and worker processes retain the inherited store capability, while compile identity, state proof and publication reuse remain with the claim/adoption owners.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Recognized clock and legacy children classified not live are recursively reclaimed. Inherited, live and unrecognized children bypass reclamation; a failed removal aborts opening, so no count or byte bound is enforced here. The environment retains the current address; claimSharedCompile owns best-effort publication pruning. Synchronous operations leave no open handle.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Recognized clock and legacy children classified not live are recursively reclaimed. Inherited, live and unrecognized children bypass reclamation; a failed removal leaves its directory to a later opening, so no count or byte bound is enforced here. The environment retains the current address; claimSharedCompile owns best-effort publication pruning. Synchronous operations leave no open handle.
  */
 export function openTtscTransformSession(
   /** What the session is opened on; this process and its user when omitted. */
@@ -63,12 +64,16 @@ export function openTtscTransformSession(
     openTransformPool: (directory: string) => void;
     /** Whether the named owner of a directory has ended. */
     ownerGone: (owner: string, directory: string) => boolean;
+    /** Remove a directory whose owner has ended. */
+    remove: (directory: string) => void;
     /** The checked directory of the user, or a checked child of it. */
     stateDirectory: (segment?: string) => string | undefined;
   } = {
     environment: process.env,
     openTransformPool: (directory) => TtscCompiler.openTransformPool(directory),
     ownerGone: ProcessOwner.gone,
+    remove: (directory) =>
+      fs.rmSync(directory, { force: true, recursive: true }),
     stateDirectory: userStateDirectory,
   },
 ): string | undefined {
@@ -83,7 +88,12 @@ export function openTtscTransformSession(
       const owner = /^(.+)-(?:clock|[A-Za-z0-9]{6})$/.exec(entry)?.[1];
       const directory = path.join(root, entry);
       if (owner !== undefined && host.ownerGone(owner, directory)) {
-        fs.rmSync(directory, { force: true, recursive: true });
+        try {
+          host.remove(directory);
+        } catch {
+          // One that cannot be removed now stays for a later session. It is no
+          // part of the store, so it does not keep this session closed.
+        }
       }
     }
     const store = host.stateDirectory(SHARED_STORE);
