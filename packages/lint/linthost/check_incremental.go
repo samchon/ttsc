@@ -498,9 +498,13 @@ func digestIncrementalFile(data []byte) string {
   return hex.EncodeToString(sum[:])
 }
 
+// incrementalStagingPrefix starts the name of a file whose writer has not
+// renamed it into place yet.
+const incrementalStagingPrefix = ".lint-inc-"
+
 func atomicWriteIncrementalFile(target string, data []byte) error {
   dir := filepath.Dir(target)
-  temp, err := os.CreateTemp(dir, ".lint-inc-*")
+  temp, err := os.CreateTemp(dir, incrementalStagingPrefix+"*")
   if err != nil {
     return err
   }

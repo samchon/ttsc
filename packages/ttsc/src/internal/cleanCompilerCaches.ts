@@ -10,6 +10,7 @@ import { resolveCleanTargets } from "../plugin/internal/source/resolveCleanTarge
 import { resolveSourceBuildCachePaths } from "../plugin/internal/source/resolveSourceBuildCachePaths";
 import type { SafeCacheCleanupTarget } from "./SafeCacheCleanupTarget";
 import { cacheEntryExists } from "./cacheEntryExists";
+import { installationAnswerTargets } from "./installationAnswerTargets";
 import { resolveSafeCacheCleanupTargets } from "./resolveSafeCacheCleanupTargets";
 
 /**
@@ -76,6 +77,7 @@ function remove(
     // ttsx keeps single-root configs below the project's config whatever the
     // cache directory is.
     ...SingleRootConfigPlacement.cleanTargets(projectRoot),
+    ...installationAnswerTargets(projectRoot),
     ...runtimeTargets,
   ];
   const goCache = SidecarEnvironment.read(env, "GOCACHE")?.trim();

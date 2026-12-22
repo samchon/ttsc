@@ -20,7 +20,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Clean through a linked project and compare the reported spellings.
  *
  * @evidence contracts/testing.md#behavioral-verification TtscCompiler.clean and the operation it delegates to run on seeded directories; the reported paths and the complete list of surviving directories are asserted.
- * @evidence contracts/testing.md#independent-expectations The rows name the removed directories by the documented ownership: plugins of any selected root, go-build only of a default root or one named ttsc, a dedicated Go cache, the legacy directories, and never GOCACHE.
+ * @evidence contracts/testing.md#independent-expectations The rows name the removed directories by the documented ownership: plugins of any selected root, go-build only of a default root or one named ttsc, a dedicated Go cache, the legacy directories, the recorded answers of the installation, and never GOCACHE or what a process owns beside those answers.
  * @evidence contracts/testing.md#distinguishing-cases Every selector absent, inherited, overriding, undefined, blank, relative and in another letter case; an explicit directory against a conflicting environment; GOCACHE as off, outside, equal to and inside a target; captured environments; absolute and relative spellings through a link.
  * @evidence contracts/testing.md#execution-ownership A unit over private directories that starts no process and changes no variable. Refused directories belong to test_ttsccompiler_clean_refuses_project_containing_cache_directories, and runtime directories to the ttsx-runtime cases.
  */
@@ -31,8 +31,15 @@ export function test_ttsccompiler_clean_selects_caches_by_the_effective_environm
   const project = path.join(root, "project");
   const at = (relative: string): string => path.join(project, relative);
   const defaults = "node_modules/.cache/ttsc";
-  const legacy = ["node_modules/.ttsc", ".ttsc"];
+  // The legacy caches, and the answers whose place no selector moves.
+  const always = [
+    "node_modules/.ttsc",
+    ".ttsc",
+    `${defaults}/temp/ttsc-formats`,
+    `${defaults}/temp/ttsc-lint-config-cache`,
+  ];
   const seeded = [
+    `${defaults}/temp/ttsc-owned-p1-00000000-aaaaaa`,
     `${defaults}/plugins`,
     `${defaults}/go-build`,
     "ambient/plugins",
@@ -45,7 +52,7 @@ export function test_ttsccompiler_clean_selects_caches_by_the_effective_environm
     "owned/ttsc/go-build",
     "user-go",
     "src",
-    ...legacy,
+    ...always,
   ];
   const seed = (): void => {
     TestProject.writeFiles(project, {
@@ -164,7 +171,7 @@ export function test_ttsccompiler_clean_selects_caches_by_the_effective_environm
           cacheDir: cacheDir === undefined ? undefined : at(cacheDir),
           env: SidecarEnvironment.merge(...layers),
         }),
-        [...removed, ...legacy],
+        [...removed, ...always],
       ),
     );
 
@@ -177,15 +184,15 @@ export function test_ttsccompiler_clean_selects_caches_by_the_effective_environm
     );
     Object.assign(first, ambient);
     Object.assign(second, own);
-    requireRemoved(instances[0]!.clean(), [...selected, ...legacy]);
+    requireRemoved(instances[0]!.clean(), [...selected, ...always]);
     seed();
-    requireRemoved(instances[1]!.clean(), [...inherited, ...legacy]);
+    requireRemoved(instances[1]!.clean(), [...inherited, ...always]);
   });
   check("an instance's own directory wins and is relative to its cwd", () => {
     const env = { ...ambient };
     requireRemoved(
       new TtscCompiler({ cwd: project, cacheDir: "selected", env }).clean(),
-      ["selected", ...legacy],
+      ["selected", ...always],
     );
   });
   check("a linked project keeps the requested spelling", () => {
@@ -206,14 +213,14 @@ export function test_ttsccompiler_clean_selects_caches_by_the_effective_environm
       }).clean();
     requireRemoved(
       clean(path.join(link, "selected"), path.join(link, "selected-go")),
-      [...selected, ...legacy],
+      [...selected, ...always],
       [
         ...selected.map((name) => path.join(link, name)),
-        ...legacy.map((name) => at(name)),
+        ...always.map((name) => at(name)),
       ],
     );
     seed();
-    requireRemoved(clean("selected", "selected-go"), [...selected, ...legacy]);
+    requireRemoved(clean("selected", "selected-go"), [...selected, ...always]);
   });
   if (failures.length !== 0)
     throw new AggregateError(failures, "Clean selected other caches");

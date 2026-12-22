@@ -5,7 +5,9 @@ import (
   "encoding/json"
   "os"
   "path/filepath"
+  "slices"
   "testing"
+  "time"
 )
 
 // TestSettledFormatsHoldOnlyWhatStillCounts verifies which formatted texts the
@@ -19,11 +21,14 @@ import (
 //     store, whose texts are the files of one project, has no limit.
 //  4. Save. The file holds what the command met, not what it only read. An
 //     unchanged store writes nothing.
+//  5. Save beside stores and staging files of every age. An unchanged store only
+//     records its use. A changed one removes what is past its age, never itself,
+//     a younger file or a folder. A file in place of the directory stays.
 //
 // @evidence contracts/testing.md#behavioral-verification The store and the per-file formatter run themselves; the identities, the remembered texts and the bytes on disk are what later commands read.
 // @evidence contracts/testing.md#independent-expectations What decides a formatted text is known from the formatter's inputs. The number of texts and the digest size give each expected size.
-// @evidence contracts/testing.md#distinguishing-cases Every premise changes alone. The refused texts stand beside one that settles, and the limit is met once and exceeded once.
-// @evidence contracts/testing.md#execution-ownership Two small files in a folder the test removes; everything else stays in memory.
+// @evidence contracts/testing.md#distinguishing-cases Every premise changes alone. The refused texts stand beside one that settles, and the limit is met once and exceeded once. Each age stands a second before and exactly at its limit.
+// @evidence contracts/testing.md#execution-ownership A few small files in folders the test removes, with supplied times and a supplied clock; everything else stays in memory.
 func TestSettledFormatsHoldOnlyWhatStillCounts(t *testing.T) {
   identify := func(name, text string, rules RuleConfig, options RuleOptionsMap) settledFormat {
     engine := NewEngineWithResolver(InlineRuleResolver{Rules: rules, Options: options})
@@ -100,18 +105,20 @@ func TestSettledFormatsHoldOnlyWhatStillCounts(t *testing.T) {
   }
 
   s := newSettledFormats()
-  s.path = filepath.Join(t.TempDir(), "format")
+  directory := filepath.Join(t.TempDir(), "formats")
+  s.path = filepath.Join(directory, "own")
   s.stored[numbered(1)], s.stored[numbered(2)] = struct{}{}, struct{}{}
   if !s.holds(numbered(1)) || !s.holds(numbered(2)) {
     t.Fatal("a stored text is not known")
   }
-  s.save()
+  now := time.Date(2030, time.March, 1, 0, 0, 0, 0, time.UTC)
+  s.save(now)
   if _, err := os.Stat(s.path); !os.IsNotExist(err) {
     t.Errorf("an unchanged store was written: %v", err)
   }
   clear(s.met)
   s.holds(numbered(1))
-  s.save()
+  s.save(now)
   body, err := os.ReadFile(s.path)
   if err != nil {
     t.Fatal(err)
@@ -119,5 +126,78 @@ func TestSettledFormatsHoldOnlyWhatStillCounts(t *testing.T) {
   met := numbered(1)
   if want := string(s.host[:]) + string(met[:]); string(body) != want {
     t.Errorf("the file holds %x, want %x", body, want)
+  }
+
+  day := 24 * time.Hour
+  ages := map[string]time.Duration{
+    "own":                 90 * day,
+    "used":                30*day - time.Second,
+    "unused":              30 * day,
+    ".lint-inc-writing":   time.Hour - time.Second,
+    ".lint-inc-abandoned": time.Hour,
+  }
+  for name, age := range ages {
+    file := filepath.Join(directory, name)
+    if err := os.WriteFile(file, body, 0o600); err != nil {
+      t.Fatal(err)
+    }
+    if err := os.Chtimes(file, now.Add(-age), now.Add(-age)); err != nil {
+      t.Fatal(err)
+    }
+  }
+  if err := os.Mkdir(filepath.Join(directory, "folder"), 0o755); err != nil {
+    t.Fatal(err)
+  }
+  if err := os.Chtimes(filepath.Join(directory, "folder"), now.Add(-90*day), now.Add(-90*day)); err != nil {
+    t.Fatal(err)
+  }
+  left := func() (names []string) {
+    entries, err := os.ReadDir(directory)
+    if err != nil {
+      t.Fatal(err)
+    }
+    for _, entry := range entries {
+      names = append(names, entry.Name())
+    }
+    return names
+  }
+  s.stored = map[settledFormat]struct{}{numbered(1): {}}
+  s.save(now)
+  if info, err := os.Stat(s.path); err != nil || !info.ModTime().Equal(now) {
+    t.Errorf("the unchanged store was used at %v, %v; want %v", info, err, now)
+  }
+  if got, want := left(), []string{".lint-inc-abandoned", ".lint-inc-writing", "folder", "own", "unused", "used"}; !slices.Equal(got, want) {
+    t.Errorf("an unchanged store left %q, want %q", got, want)
+  }
+  if err := os.Chtimes(s.path, now.Add(-90*day), now.Add(-90*day)); err != nil {
+    t.Fatal(err)
+  }
+  s.prune(directory, now)
+  if got, want := left(), []string{".lint-inc-writing", "folder", "own", "used"}; !slices.Equal(got, want) {
+    t.Errorf("the collection left %q, want %q", got, want)
+  }
+  abandoned := filepath.Join(directory, "unused")
+  if err := os.WriteFile(abandoned, body, 0o600); err != nil {
+    t.Fatal(err)
+  }
+  if err := os.Chtimes(abandoned, now.Add(-90*day), now.Add(-90*day)); err != nil {
+    t.Fatal(err)
+  }
+  s.add(numbered(3))
+  s.save(now)
+  if got, want := left(), []string{".lint-inc-writing", "folder", "own", "used"}; !slices.Equal(got, want) {
+    t.Errorf("a changed store left %q, want %q", got, want)
+  }
+
+  blocked := newSettledFormats()
+  file := filepath.Join(t.TempDir(), "formats")
+  if err := os.WriteFile(file, nil, 0o600); err != nil {
+    t.Fatal(err)
+  }
+  blocked.path = filepath.Join(file, "own")
+  blocked.add(numbered(1))
+  blocked.save(now)
+  if info, err := os.Lstat(file); err != nil || info.IsDir() || info.Size() != 0 {
+    t.Errorf("a file in place of the directory became %v, %v", info, err)
   }
 }

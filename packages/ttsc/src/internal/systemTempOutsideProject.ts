@@ -151,26 +151,30 @@ export namespace systemTempOutsideProject {
    * misnamed or non-directory component refuses the location.
    */
   export function installationTemp(projectRoot: string): string | undefined {
+    const modules = nearestInstallation(projectRoot);
+    return modules === undefined ? undefined : admitInstallationTemp(modules);
+  }
+
+  /**
+   * Return the {@link installationTemp} that exists already, without creating
+   * any of it, or `undefined`. A cleanup looks there and must leave nothing
+   * new.
+   */
+  export function presentInstallationTemp(
+    projectRoot: string,
+  ): string | undefined {
+    const modules = nearestInstallation(projectRoot);
+    if (modules === undefined) return undefined;
     let directory: string;
     try {
-      directory = RuntimeFilesystem.realpathWitness(projectRoot);
+      directory = path.join(
+        RuntimeFilesystem.realpathWitness(modules),
+        ...INSTALLATION_TEMP,
+      );
     } catch {
       return undefined;
     }
-    if (directory.includes("\0")) return undefined;
-    for (;;) {
-      const modules = path.join(directory, "node_modules");
-      let present = false;
-      try {
-        present = fs.statSync(modules).isDirectory();
-      } catch {
-        // An absent installation leaves the search to the next ancestor.
-      }
-      if (present) return admitInstallationTemp(modules);
-      const parent = path.dirname(directory);
-      if (parent === directory) return undefined;
-      directory = parent;
-    }
+    return withinInstallationTemp(directory) ? directory : undefined;
   }
 
   /**
@@ -287,6 +291,28 @@ function isInstallationName(name: string): boolean {
     (process.platform === "win32" ? name.toLowerCase() : name) ===
     "node_modules"
   );
+}
+
+/** The `node_modules` directory at or nearest above a project's physical root. */
+function nearestInstallation(projectRoot: string): string | undefined {
+  let directory: string;
+  try {
+    directory = RuntimeFilesystem.realpathWitness(projectRoot);
+  } catch {
+    return undefined;
+  }
+  if (directory.includes("\0")) return undefined;
+  for (;;) {
+    const modules = path.join(directory, "node_modules");
+    try {
+      if (fs.statSync(modules).isDirectory()) return modules;
+    } catch {
+      // An absent installation leaves the search to the next ancestor.
+    }
+    const parent = path.dirname(directory);
+    if (parent === directory) return undefined;
+    directory = parent;
+  }
 }
 
 /** Create and verify the private directory below one physical installation. */

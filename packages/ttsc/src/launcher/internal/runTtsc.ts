@@ -13,6 +13,7 @@ import { getString } from "../../flags/getString";
 import { parseFlags } from "../../flags/parseFlags";
 import { resolveFlagSpec } from "../../flags/resolveFlagSpec";
 import { cacheEntryExists } from "../../internal/cacheEntryExists";
+import { installationAnswerTargets } from "../../internal/installationAnswerTargets";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { isFilesystemPathIdentityWithin } from "../../internal/pathIdentity/isFilesystemPathIdentityWithin";
 import { resolveSafeCacheCleanupTargets } from "../../internal/resolveSafeCacheCleanupTargets";
@@ -231,6 +232,7 @@ function runCleanWithContext(
         // ttsx keeps single-root configs below the project's config whatever
         // the cache directory is.
         ...SingleRootConfigPlacement.cleanTargets(projectRoot),
+        ...installationAnswerTargets(projectRoot),
       ]
     : // Default / TTSC_CACHE_DIR: remove only ttsc-owned subdirectories (a
       // possibly-shared root is never deleted) plus the pre-0.17 machine-global
@@ -238,6 +240,7 @@ function runCleanWithContext(
       [
         ...resolveCleanTargets(projectRoot),
         ...SingleRootConfigPlacement.cleanTargets(projectRoot),
+        ...installationAnswerTargets(projectRoot),
         ...runtime.targets,
         ...legacyGlobalCacheTargets(),
       ];

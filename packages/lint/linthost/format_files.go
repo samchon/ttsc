@@ -6,6 +6,7 @@ import (
   "slices"
   "strings"
   "sync/atomic"
+  "time"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
@@ -147,7 +148,7 @@ func formatProject(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
   })
 
   outcome, work := formatter.publish(diskSources, results)
-  formatter.settled.save()
+  formatter.settled.save(time.Now())
   if formatObserved != nil {
     work.Loaded = int(loaded.Load())
     *formatObserved = work

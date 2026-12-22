@@ -9,7 +9,9 @@ import (
   "os"
   "path/filepath"
   "slices"
+  "strings"
   "sync"
+  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
 )
@@ -21,6 +23,17 @@ type settledFormat [sha256.Size]byte
 
 // settledFormatsLimit bounds the texts the editor daemon remembers.
 const settledFormatsLimit = 4096
+
+const (
+  // settledFormatsDirectory holds the stores of an installation's projects, one
+  // file each and nothing else. `ttsc clean` removes it by this name.
+  settledFormatsDirectory = "ttsc-formats"
+  // settledFormatsAge is how long a store stays after its last use.
+  settledFormatsAge = 30 * 24 * time.Hour
+  // settledFormatsStagingAge is the age at which a staging file belongs to no
+  // running writer.
+  settledFormatsStagingAge = time.Hour
+)
 
 // settledFormats remembers settled texts, so that formatting one again needs
 // neither a parse nor a walk (samchon/ttsc#2616). A nil store remembers nothing.
@@ -59,7 +72,7 @@ func openSettledFormats(location string) *settledFormats {
   }
   project := sha256.Sum256([]byte(location))
   s := newSettledFormats()
-  s.path = filepath.Join(directory, "format-"+hex.EncodeToString(project[:16]))
+  s.path = filepath.Join(directory, settledFormatsDirectory, hex.EncodeToString(project[:16]))
   s.host = sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%d", executable, build.Size(), build.ModTime().UnixNano()))
   body, err := os.ReadFile(s.path)
   if err != nil || len(body)%sha256.Size != 0 || !bytes.HasPrefix(body, s.host[:]) {
@@ -99,8 +112,21 @@ func (s *settledFormats) add(text settledFormat) {
 
 // save writes the texts this command met, unless the file holds exactly them.
 // A file that cannot be written only costs the next command its parses.
-func (s *settledFormats) save() {
-  if s == nil || s.path == "" || maps.Equal(s.stored, s.met) {
+//
+// The modification time of a store is its last use, so an unchanged one only
+// gets a new time. A changed one also ends the stores no command uses any more:
+// only a changed or new project adds one.
+func (s *settledFormats) save(now time.Time) {
+  if s == nil || s.path == "" {
+    return
+  }
+  if maps.Equal(s.stored, s.met) {
+    _ = os.Chtimes(s.path, now, now)
+    return
+  }
+  directory := filepath.Dir(s.path)
+  _ = os.Mkdir(directory, 0o755)
+  if entry, err := os.Lstat(directory); err != nil || !entry.IsDir() {
     return
   }
   body := make([]byte, 0, (len(s.met)+1)*sha256.Size)
@@ -109,6 +135,27 @@ func (s *settledFormats) save() {
     body = append(body, text[:]...)
   }
   _ = atomicWriteIncrementalFile(s.path, body)
+  s.prune(directory, now)
+}
+
+// prune removes the stores in directory that no command used for a month, whose
+// configs were moved or deleted, and the staging files of killed writers.
+// Removing one still in use costs its next command the parses.
+func (s *settledFormats) prune(directory string, now time.Time) {
+  entries, err := os.ReadDir(directory)
+  if err != nil {
+    return
+  }
+  for _, entry := range entries {
+    limit := settledFormatsAge
+    if strings.HasPrefix(entry.Name(), incrementalStagingPrefix) {
+      limit = settledFormatsStagingAge
+    }
+    file := filepath.Join(directory, entry.Name())
+    if info, err := entry.Info(); err == nil && file != s.path && info.Mode().IsRegular() && now.Sub(info.ModTime()) >= limit {
+      _ = os.Remove(file)
+    }
+  }
 }
 
 // settledFormatOf identifies text as the content of the file called name.

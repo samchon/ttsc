@@ -86,7 +86,7 @@ func TestFormatPassesOverSettledTexts(t *testing.T) {
     t.Fatalf("a generated wrapper: code %d, work %+v, want the answers of the config it stands for", code, work)
   }
 
-  stored, err := filepath.Glob(filepath.Join(root, "node_modules", ".cache", "ttsc", "temp", "format-*"))
+  stored, err := filepath.Glob(filepath.Join(root, "node_modules", ".cache", "ttsc", "temp", "ttsc-formats", "*"))
   if err != nil || len(stored) != 1 {
     t.Fatalf("stored answers = %v, %v; want one file", stored, err)
   }
