@@ -18,10 +18,12 @@ import type { createUnitRefusals } from "../../../utils/src/internal/createUnitR
  * 1. Load the graph's server source, a CommonJS module that calls typia, and
  *    require that loading alone is no refusal.
  * 2. Call it, and call typia from an ES module, and require both refusals.
+ * 3. Import ttsc from a module outside the checkout, which installed none, and
+ *    require that the loader does not lend it the checkout's own.
  *
  * @evidence contracts/testing.md#behavioral-verification The loader and guard of this very worker serve the product source and an authored module, and the case reads what the guard recorded.
  * @evidence contracts/testing.md#independent-expectations createServer.ts calls typia.llm.controller, and the module here calls typia.is; a refusal must name exactly those.
- * @evidence contracts/testing.md#distinguishing-cases A loaded source contrasts with a called one, and CommonJS with an ES module, which reach the stand-in in two ways.
+ * @evidence contracts/testing.md#distinguishing-cases A loaded source contrasts with a called one, and CommonJS with an ES module, which reach the stand-in in two ways. The module outside the checkout contrasts with every authored source that imports ttsc.
  * @evidence contracts/testing.md#execution-ownership An in-process unit. Ending a refused case that waits belongs to test_unit_worker_isolates_and_reports_each_file.
  */
 export async function test_unit_loader_refuses_a_call_the_transform_did_not_compile(): Promise<void> {
@@ -49,4 +51,11 @@ export async function test_unit_loader_refuses_a_call_the_transform_did_not_comp
     refusals().map((deed) => deed.split(",")[0]),
     ["call typia.llm.controller", "call typia.is"],
   );
+
+  // 3.
+  const foreign = path.join(path.dirname(file), "foreign.mts");
+  fs.writeFileSync(foreign, 'import "ttsc/tsconfig";\n');
+  await assert.rejects(import(pathToFileURL(foreign).href), {
+    code: "ERR_MODULE_NOT_FOUND",
+  });
 }
