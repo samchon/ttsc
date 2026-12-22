@@ -243,7 +243,6 @@ export const test_windows_directory_case_sensitivity_parser_is_locale_independen
         );
         assert.deepEqual(plan, {
           changes: authority === true ? [] : [source],
-          rearm: [],
           refresh: authority === true,
         });
       } catch (cause) {

@@ -11,17 +11,12 @@ import { compilerMayReadName } from "./compilerMayReadName";
 /**
  * Plan one compiler-directory event without relying on backend timing.
  *
- * A named content change of a tracked file is a candidate on every platform. On
- * POSIX the file has a watcher of its own too, and either can miss what the
- * other hears: on macOS a directory watch has heard a config edit its file
- * watch never delivered. Both are decided from the bytes
- * (`WatchTopology.compilerChangesToReport`), so the first to see the edit
- * reports it once. A named rename selects the surviving file for rearming; an
- * unnamed event conservatively selects every surviving tracked input below the
- * watch root as a change candidate and for non-Windows rearming. The caller
- * verifies actual content/owner movement before reporting; an event alone does
- * not prove inode replacement. The plan rearms no file on Windows, where only a
- * link has a watcher of its own and the topology rearms it itself. A named
+ * A named content change or rename of a tracked file is a candidate on every
+ * platform; its directory's watcher is the one source that hears it
+ * (samchon/ttsc#2268). An unnamed event conservatively selects every surviving
+ * tracked input below the watch root. The caller decides from the bytes and the
+ * owner whether a candidate moved (`WatchTopology.compilerChangesToReport`); an
+ * event alone proves neither an edit nor a replacement. A named
  * event for an untracked path refreshes membership only when that path could
  * move it (namedEventMayMoveMembership); a write the compiler never reads costs
  * no listing. Neither does a file the current program emits (`outputFiles`), as
@@ -49,10 +44,11 @@ import { compilerMayReadName } from "./compilerMayReadName";
  * Native case observations belong to `identities`, shared with the caller's
  * reconciliation or created fresh here. An exact indexed member is preferred; a
  * missing key conservatively routes eligible lexical aliases without merging
- * stored members. `platform` controls rearming, not filesystem case policy.
+ * stored members. `platform` names the event backend, not a filesystem case
+ * policy.
  *
- * @evidence contracts/common.md#principled-implementation A named tracked survivor is a content candidate; absent localization requires conservative coverage and membership refresh, while POSIX inode replacement additionally rearms per-file watches. A named untracked path refreshes membership when it holds members, is a directory a backend may not descend into, or carries a name the compiler or a member-proven mapper can read; an output the current program emits is not one, as in tsc's watch. On Windows and Linux, whose backends report structure as rename, a content event of an untracked file refreshes only when its modification or change time is at or after, or within the file time's granularity slack before (`changedBeforeRead`), the start of the listing behind the current membership, since a read moves neither time and every write moves the change time; a Windows directory's content event lists nothing because its recursive backend reports the entries; macOS can report a copy as change, so other platforms keep the name rules.
- * @evidence contracts/common.md#clear-and-simple-design Candidate selection precedes independent refresh/rearm policy with no backend-timing simulation.
+ * @evidence contracts/common.md#principled-implementation A named tracked survivor is a content candidate; absent localization requires conservative coverage and membership refresh. A named untracked path refreshes membership when it holds members, is a directory a backend may not descend into, or carries a name the compiler or a member-proven mapper can read; an output the current program emits is not one, as in tsc's watch. On Windows and Linux, whose backends report structure as rename, a content event of an untracked file refreshes only when its modification or change time is at or after, or within the file time's granularity slack before (`changedBeforeRead`), the start of the listing behind the current membership, since a read moves neither time and every write moves the change time; a Windows directory's content event lists nothing because its recursive backend reports the entries; macOS can report a copy as change, so other platforms keep the name rules.
+ * @evidence contracts/common.md#clear-and-simple-design Candidate selection precedes the independent refresh decision with no backend-timing simulation.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual tracked membership and existence qualify candidates instead of treating every notification as an edit or guessing missing filenames.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain directory-only events, replacement and unnamed notifications following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation The identity context selects path grammar and compatible indexes. The event platform selects backend policy; lexical key and conservative fallback matching use native parent-directory case observations, retaining sensitive and unknown names as distinct stored inputs.
@@ -129,11 +125,7 @@ export function planCompilerDirectoryWatchEvent(input: {
         ? [tracked]
         : matchingTrackedCandidates(input, identities);
   if (input.changed === undefined) {
-    return {
-      changes: candidates,
-      rearm: input.platform === "win32" ? [] : candidates,
-      refresh: true,
-    };
+    return { changes: candidates, refresh: true };
   }
   if (candidates.length === 0) {
     const changed = resolveFilesystemPath(input.changed, identities.platform);
@@ -144,28 +136,17 @@ export function planCompilerDirectoryWatchEvent(input: {
       changed,
       pathApi,
     );
-    if (!mayMove) return { changes: [], rearm: [], refresh: false };
+    if (!mayMove) return { changes: [], refresh: false };
     const directory = createdDirectory(input, identities, changed, pathApi);
     if (directory !== undefined)
       return {
         changes: [],
         ...(directory.holds ? {} : { observe: directory.directories }),
-        rearm: [],
         refresh: directory.holds,
       };
-    return {
-      changes: [],
-      rearm: [],
-      refresh: true,
-    };
+    return { changes: [], refresh: true };
   }
-  if (input.platform === "win32") {
-    return { changes: candidates, rearm: [], refresh: false };
-  }
-  if (input.event === "rename") {
-    return { changes: candidates, rearm: candidates, refresh: false };
-  }
-  return { changes: candidates, rearm: [], refresh: false };
+  return { changes: candidates, refresh: false };
 }
 
 /**

@@ -76,6 +76,8 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
   const after = () => Date.now() + 5_000;
   const before = () => Date.now() - 5_000;
 
+  /** The topology of the running step; each step closes its own. */
+  let current: WatchTopology | undefined;
   const open = (
     options: {
       library?: string[];
@@ -116,10 +118,11 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
         return answer;
       },
     );
+    current = topology;
     return { changes, library, listed, recorder, topology };
   };
   const settled = async () => {
-    await topology.whenIdle();
+    await current?.whenIdle();
   };
   const rebuilds = (changes: WatchInputChange[]) =>
     changes.some(

@@ -29,6 +29,8 @@ import type { TtscBuildOptions } from "../../../structures/internal/TtscBuildOpt
 import { resolveSingleFileOutput } from "../resolveSingleFileOutput";
 import { CompilerTrackedFilesIndex } from "./CompilerTrackedFilesIndex";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
+import type { FilesystemWatch } from "./FilesystemWatch";
+import { FseventsStreams } from "./FseventsStreams";
 import { ProjectInputDeclarationIndex } from "./ProjectInputDeclarationIndex";
 import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
@@ -63,6 +65,7 @@ import { reloadDirectoryEntryCounts } from "./reloadDirectoryEntryCounts";
 import { reloadInputsForFailedTopologyRefresh } from "./reloadInputsForFailedTopologyRefresh";
 import { syncWatchers } from "./syncWatchers";
 import { watchDirectory } from "./watchDirectory";
+import { watchFilesystem } from "./watchFilesystem";
 
 /**
  * Keeps the launcher watch set aligned with the compiler's current program.
@@ -78,11 +81,14 @@ import { watchDirectory } from "./watchDirectory";
  * resolution. Response files join the config reload set; these observations do
  * not pin files or detect a change restored in between.
  *
- * A watcher can go deaf without an error: a recursive Windows one at a link, any
- * other once a different directory stands at its path. Links therefore keep
- * watchers of their own, and an event naming a watched directory compares it
- * with the one its watcher was opened on (samchon/ttsc#2230,
- * samchon/ttsc#2233).
+ * Every member is heard through the watcher of its directory
+ * (samchon/ttsc#2268). A watcher can go deaf without an error: at a link, whose
+ * target belongs to another directory, or once a different directory stands at
+ * its path. Links therefore have watchers of their own, and an event naming a
+ * watched directory compares it with the one its watcher was opened on
+ * (samchon/ttsc#2230, samchon/ttsc#2233). A backend that may have lost events
+ * says so without a name, and the topology compares what it watches with what
+ * it last read (`recoverLostNames`).
  *
  * `TTSC_WATCH_DEBUG_INPUTS` reports the named event, observed population
  * deltas, reload decision and every compiler listing it starts. These
@@ -159,12 +165,15 @@ export class WatchTopology {
   >();
 
   /**
-   * The links the recursive Windows watchers stop at, and the tracked files
-   * that are links, by key. Both stay empty on every other platform, where each
-   * directory and file has a watcher of its own.
+   * The links a directory watcher stops at, and the tracked files that are
+   * links, by key. `linkHolders` is the population the index was last trimmed
+   * to.
    */
-  private readonly links = new WatchLinkIndex();
+  private readonly links = new WatchLinkIndex((location) =>
+    this.pathKey(location),
+  );
   private readonly linkedFiles = new Map<string, string>();
+  private linkHolders: ReadonlyMap<string, string> | undefined;
   private extraInputs: readonly string[] = [];
   private workspaceEntries: {
     anchor: string;
@@ -280,7 +289,7 @@ export class WatchTopology {
   private rekeyTopology = false;
   /** Lazily created strict physical identity context shared within one decision. */
   private physicalIdentities: ProjectInputPathIdentityContext | undefined;
-  private fileWatchers = new Map<string, fs.FSWatcher>();
+  private fileWatchers = new Map<string, DirectoryWatcher>();
   private fixedOutputFiles = new Map<string, string>();
   private observedDirectories = new Map<string, string>();
   /**
@@ -400,8 +409,9 @@ export class WatchTopology {
    * @param openDirectoryWatch The backend every directory watch goes through:
    *   `watchDirectory`, which chooses the platform's, unless the caller
    *   observes the watch set through another.
-   * @param openFileWatch File subscriptions use this owned observer; native
-   *   fs.watch by default.
+   * @param openFileWatch The watches of single files, and of plugin directories
+   *   whose names are read as bytes, use this owned observer; `watchFilesystem`
+   *   by default.
    * @param readDirectory Plugin-source enumeration and immediate
    *   reload-directory fingerprints use this reader; native readdirSync by
    *   default.
@@ -421,7 +431,7 @@ export class WatchTopology {
     private readonly options: WatchTopologyOptions,
     private readonly callbacks: WatchTopologyCallbacks,
     private readonly openDirectoryWatch: typeof watchDirectory = watchDirectory,
-    private readonly openFileWatch: typeof fs.watch = fs.watch,
+    private readonly openFileWatch: FilesystemWatch = watchFilesystem,
     private readonly readDirectory: typeof fs.readdirSync = fs.readdirSync,
     private readonly getCompilerInputs: typeof listCompilerInputs = listCompilerInputs,
     private readonly observeCaseSensitivity: typeof createCaseSensitivityObservations = createCaseSensitivityObservations,
@@ -1437,10 +1447,6 @@ export class WatchTopology {
    */
   private forgetReplacedDirectory(notification: PendingNotification): void {
     const { changed } = notification;
-    if (process.platform === "win32") {
-      if (changed === undefined || notification.gap) this.links.forget();
-      else if (notification.rename) this.links.doubt(changed);
-    }
     if (changed !== undefined) {
       if (
         !notification.rename &&
@@ -1472,12 +1478,24 @@ export class WatchTopology {
   }
 
   /**
+   * Doubt what is known of the links a batch of notifications may have moved,
+   * before any of them is decided. macOS can report a replacement as a change.
+   */
+  private doubtLinks(notifications: readonly PendingNotification[]): void {
+    this.beginLexicalTransaction();
+    for (const { changed, gap, lane, rename } of notifications) {
+      if (lane !== "compiler") continue;
+      if (changed === undefined || gap) return this.links.forget();
+      if (rename || process.platform === "darwin") this.links.doubt(changed);
+    }
+  }
+
+  /**
    * Bring what depends on links up to date with the entries events named since
    * the last call: the tracked files that are links, and the directories that
    * need a watcher of their own.
    */
   private settleLinks(): void {
-    if (process.platform !== "win32") return;
     const moved = this.links.settle();
     if (moved?.length === 0) return;
     this.outermost = undefined;
@@ -1569,10 +1587,19 @@ export class WatchTopology {
     if (named.length === 0) return;
     let covered = new Map<string, string>();
     let heard: ReadonlyMap<string, unknown> | undefined;
-    if (this.retireReplacedWatchers(this.directoryWatchers, named)) {
+    this.settleLinks();
+    if (
+      this.retireReplacedWatchers(this.directoryWatchers, named) ||
+      // An ordinary directory became a link, or the other way around.
+      (process.platform === "win32" && this.outermost === undefined)
+    ) {
       heard = new Map(this.directoryWatchers);
       this.syncDirectoryWatchers();
       covered = this.newlyCoveredDirectories(heard);
+      if (this.linkedFiles.size !== 0) {
+        const within = this.belowAny(named);
+        this.rearmFileWatchers([...this.linkedFiles.values()].filter(within));
+      }
     }
     const members =
       process.platform === "win32" && !compared
@@ -1635,7 +1662,6 @@ export class WatchTopology {
   private reviseMemberIndexes(previous: ReadonlyMap<string, string>): void {
     const added: string[] = [];
     const removed: string[] = [];
-    const windows = process.platform === "win32";
     for (const [key, file] of previous)
       if (this.files.get(key) !== file) {
         removed.push(file);
@@ -1644,7 +1670,7 @@ export class WatchTopology {
     for (const [key, file] of this.files)
       if (previous.get(key) !== file) {
         added.push(file);
-        if (windows && this.links.has(file)) this.linkedFiles.set(key, file);
+        if (this.links.has(file)) this.linkedFiles.set(key, file);
       }
     if (removed.length !== 0)
       for (const directory of this.heldCases.keys())
@@ -1672,12 +1698,15 @@ export class WatchTopology {
   }
 
   /**
-   * The tracked files that need a watcher of their own. On Windows the
-   * recursive directory watchers hear every other one; a link's target may lie
-   * where none of them reaches (samchon/ttsc#2230).
+   * The tracked files that need a watcher of their own. Every member's
+   * directory is watched and hears its edits, replacement and removal, so only
+   * a link needs one, whose target may lie where no directory watcher reaches
+   * (samchon/ttsc#2230, samchon/ttsc#2268). Where directory watchers can lose
+   * events without notice, every file has one as a second source.
    */
   private watchedFiles(): ReadonlyMap<string, string> {
-    if (process.platform !== "win32") return this.files;
+    if (process.platform === "darwin" && FseventsStreams.shared() === undefined)
+      return this.files;
     this.settleLinks();
     return this.linkedFiles;
   }
@@ -1798,6 +1827,10 @@ export class WatchTopology {
           next.set(key, location);
         }
       }
+      if (this.linkHolders !== this.directories) {
+        this.linkHolders = this.directories;
+        this.links.retain(next.values());
+      }
       if (process.platform === "win32") {
         const population = [...next.keys()].join("\0");
         const source =
@@ -1812,7 +1845,6 @@ export class WatchTopology {
             source,
           };
         } else {
-          this.links.retain(next.values());
           const outermost = WatchPaths.outermostDirectories(
             next,
             this.lexicalIdentities,
@@ -2031,6 +2063,7 @@ export class WatchTopology {
     if (this.closed) return;
     const refreshes: DirectoryRefresh[] = [];
     const batch: ProjectInputBatch = {};
+    this.doubtLinks(pending);
     for (const notification of pending) {
       if (notification.lane === "project-input") {
         this.refreshProjectInputs(
@@ -2261,13 +2294,9 @@ export class WatchTopology {
       trackedFiles: this.files,
       trackedIndex: this.trackedFilesIndex(),
     });
-    // The plan names no file to rearm on Windows, where only links have a
-    // watcher of their own. A rename naming one can have retargeted it.
-    this.rearmFileWatchers(
-      process.platform === "win32" && notification.rename
-        ? plan.changes
-        : plan.rearm,
-    );
+    // A file watcher stays with the file it was opened on, and a rename may
+    // have put another one there.
+    if (notification.rename) this.rearmFileWatchers(plan.changes);
     for (const file of this.compilerChangesToReport(plan.changes)) {
       this.reportCompilerFileChange(file);
     }

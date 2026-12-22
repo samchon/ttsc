@@ -265,14 +265,14 @@ async function verifyPositionalSelection(): Promise<void> {
   ): Promise<void> => {
     fs.writeFileSync(file, text);
     deliverWatchEvent(opened.recorder.watchers, file, "change");
-    await topology.whenIdle();
+    await opened.topology.whenIdle();
   };
 
   // 1. A refresh nothing reports asks the reader for the selected project.
   const listed = open();
   try {
     listed.topology.refresh(false);
-    await topology.whenIdle();
+    await listed.topology.whenIdle();
     assert.deepEqual(requests, [config]);
     assert.deepEqual(listed.changes, []);
     await edit(listed, source, "export const copy = 2;\n");
@@ -298,7 +298,7 @@ async function verifyPositionalSelection(): Promise<void> {
       undefined,
       Date.now() + 5_000,
     );
-    await topology.whenIdle();
+    await reported.topology.whenIdle();
     assert.deepEqual(requests, []);
     assert.deepEqual(reported.changes, []);
     await edit(reported, imported, "export const value = 3;\n");

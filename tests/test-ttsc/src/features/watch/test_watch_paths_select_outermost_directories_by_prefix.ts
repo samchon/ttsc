@@ -25,10 +25,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    require exactly the first directory behind each link.
  * 5. Repeat the selection, name entries, retarget a link and require that the link
  *    index lists each parent once and asks again only about what was named.
+ * 6. Ask about a non-ASCII name and about two names that differ only in case.
  *
  * @evidence contracts/testing.md#behavioral-verification The case calls outermostDirectories and the link index on real native directories and links and asserts the exact selected key sets and filesystem questions.
  * @evidence contracts/testing.md#independent-expectations The expected spellings are listed by hand from the created layout, and the pairwise reference uses the separate isPathWithin predicate the selection previously ran.
- * @evidence contracts/testing.md#distinguishing-cases a/b-c shares the a/b name prefix but is a sibling and stays selected; a/b/c and a/b/c/d are nested and drop; disjoint x stays; an insertion order with children before parents is covered. A directory below a linked one drops, one below an unlisted link stays, and an ordinary directory beside a link drops.
+ * @evidence contracts/testing.md#distinguishing-cases a/b-c shares the a/b name prefix but is a sibling and stays selected; a/b/c and a/b/c/d are nested and drop; disjoint x stays; an insertion order with children before parents is covered. A directory below a linked one drops, one below an unlisted link stays, and an ordinary directory beside a link drops. A name a listing can spell differently is confirmed by its metadata although nothing marks it, and a link does not answer for a directory whose name differs from it in case.
  * @evidence contracts/testing.md#execution-ownership Unit test under src/features/watch over TestProject-owned directories with the default native identity context; no watcher, compiler or process starts.
  */
 export function test_watch_paths_select_outermost_directories_by_prefix(): void {
@@ -83,6 +84,7 @@ export function test_watch_paths_select_outermost_directories_by_prefix(): void 
   const listed: string[] = [];
   const asked: string[] = [];
   const links = new WatchLinkIndex(
+    (location) => WatchPaths.pathKey(location, identities),
     ((location: fs.PathLike, options?: unknown) => {
       listed.push(String(location));
       return fs.readdirSync(location, options as never);
@@ -141,4 +143,22 @@ export function test_watch_paths_select_outermost_directories_by_prefix(): void 
     select(),
     [...outermost, at("x/linked"), at("x/y")].sort(),
   );
+
+  // A name the listing can spell differently is asked about itself, once.
+  asked.length = 0;
+  const accented = at("x/caf\u00e9");
+  fs.mkdirSync(accented);
+  assert.deepEqual([links.has(accented), links.has(accented)], [false, false]);
+  assert.deepEqual(asked, [accented]);
+
+  // Two entries that differ only in case are two answers where the keys say so.
+  const cased = new WatchLinkIndex(
+    (location) => location,
+    (() => [
+      { isSymbolicLink: () => true, name: "Data" },
+      { isSymbolicLink: () => false, name: "data" },
+    ]) as unknown as typeof fs.readdirSync,
+    () => true,
+  );
+  assert.deepEqual([cased.has(at("Data")), cased.has(at("data"))], [true, false]);
 }

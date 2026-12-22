@@ -16,7 +16,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Reject descendant creation and assert the ancestor stays open.
  * 2. Retry successfully and assert creation precedes ancestor closure.
- * 3. Reject the descendant root and assert retry selection falls back upward.
+ * 3. Refuse the second of three creations for lack of watches and assert one
+ *    report that names the limit, no third attempt and no lost watcher.
+ * 4. Reject the descendant root and assert retry selection falls back upward.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls syncWatchers with a fake watcher map and a creator that first throws then succeeds, asserting the ancestor stays open and in the map after the failure, "create descendant" precedes "close ancestor" after success, and the result flags; then calls projectInputAvailableWatchDirectory with a rejected descendant and asserts it returns the existing parent.
  * @evidence contracts/testing.md#independent-expectations The expected event order, map keys and boolean results are authored literals from the transactional contract (create before close, keep on failure), and the fallback directory is the parent created in the test and resolved with fs.realpathSync.native rather than computed by the function.
@@ -69,6 +71,30 @@ export function test_watch_topology_reconciles_project_input_watchers_transactio
   );
   assert.deepEqual(events, ["create descendant", "close ancestor"]);
   assert.deepEqual([...watchers.keys()], ["descendant"]);
+
+  // An exhausted system refuses every later path alike, so the pass ends.
+  for (const code of ["ENOSPC", "EMFILE"]) {
+    const attempts: string[] = [];
+    errors.length = 0;
+    assert.equal(
+      syncWatchers(
+        watchers,
+        new Map(["first", "second", "third"].map((name) => [name, name])),
+        (location) => {
+          attempts.push(location);
+          if (location === "first") return new FakeWatcher(() => undefined);
+          throw Object.assign(new Error(`${code}: no watch left`), { code });
+        },
+        (_location, error) => errors.push(error),
+      ),
+      false,
+    );
+    assert.deepEqual(attempts, ["first", "second"]);
+    assert.deepEqual([...watchers.keys()], ["descendant", "first"]);
+    assert.equal(errors.length, 1);
+    assert.match(String(errors[0]), new RegExp(`${code}.*Raise`));
+    watchers.delete("first");
+  }
 
   const root = TestProject.tmpdir("ttsc-project-input-watch-rollback-");
   const ancestor = path.join(root, "ancestor");

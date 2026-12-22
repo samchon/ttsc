@@ -1,6 +1,7 @@
 import fs from "node:fs";
 
 import type { DirectoryWatcher } from "./DirectoryWatcher";
+import type { FilesystemWatch } from "./FilesystemWatch";
 
 /**
  * Watch a directory through `fs.watch`, with the signature of `watchDirectory`:
@@ -35,7 +36,7 @@ export function watchDirectoryThroughFsWatch(
     filename: string | null,
     gap?: boolean,
   ) => void,
-  openWatch: typeof fs.watch = fs.watch,
+  openWatch: FilesystemWatch = fs.watch,
 ): DirectoryWatcher {
   return openWatch(location, { persistent: true, recursive }, (event, name) => {
     listener(

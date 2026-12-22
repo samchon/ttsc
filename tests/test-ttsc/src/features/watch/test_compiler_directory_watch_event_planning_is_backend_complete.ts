@@ -7,18 +7,19 @@ import { planCompilerDirectoryWatchEvent } from "../../../../../packages/ttsc/sr
 /**
  * Verifies compiler directory events map deterministically to watch actions.
  *
- * A named POSIX change is a candidate for the bytes to decide, since the file's
- * own watcher can miss it (samchon/ttsc#1583), named replacements rearm one
- * file, and filename-less events conservatively cover every surviving tracked
- * input on both POSIX and Windows. The supplied virtual path identity has no
- * aliases and unknown case policy; native case discovery is not exercised.
+ * A named change or rename of a tracked file is a candidate for the bytes to
+ * decide on every platform, since the directory's watcher is the one source
+ * that hears it (samchon/ttsc#1583, samchon/ttsc#2268), and filename-less
+ * events conservatively cover every surviving tracked input. The supplied
+ * virtual path identity has no aliases and unknown case policy; native case
+ * discovery is not exercised.
  *
- * 1. Plan a named POSIX change and rename for a tracked file and require its
- *    change, its rearm and no refresh; plan filename-less events on POSIX and
- *    Windows, also after an input disappeared, and require every surviving
- *    tracked input to change, with a refresh; plan a named change of an
- *    untracked file and require a refresh only.
- * 2. Contrast Windows named rename, missing/empty members and an outside root.
+ * 1. Plan a named change and rename of a tracked file on Linux, macOS and Windows
+ *    and require its change and no refresh; plan filename-less events there,
+ *    also after an input disappeared, and require every surviving tracked input
+ *    to change, with a refresh; plan a named change of an untracked file and
+ *    require a refresh only.
+ * 2. Contrast missing/empty members and an outside root.
  * 3. For named untracked paths, refresh only for compiler-readable names,
  *    member-holding paths, member-proven mapper extensions and directories a
  *    backend may not descend into (#1865).
@@ -27,9 +28,9 @@ import { planCompilerDirectoryWatchEvent } from "../../../../../packages/ttsc/sr
  *    #2018), and for a Linux directory. On macOS, whose FSEvents stream can
  *    report a copy as change, and on other platforms, keep the name rules.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the actual directory-event planner for named content changes, replacements and unnamed notifications, checking exact change, rearm and refresh plans.
+ * @evidence contracts/testing.md#behavioral-verification Calls the actual directory-event planner for named content changes, replacements and unnamed notifications, checking exact change and refresh plans.
  * @evidence contracts/testing.md#independent-expectations Literal arrays and booleans specify event policy independently of the planner; supplied membership, existence and virtual identity describe the input authority only.
- * @evidence contracts/testing.md#distinguishing-cases Named untracked logs (present or removed), package.json, a declaration moved in versus its content change on Windows, Linux and macOS, a removed member-holding directory, a recursive-backend directory change versus rename, a per-directory backend, an unclassified existing path, an unadmitted versus member-proven mapper extension, a member-holding directory's change on Windows, macOS and Linux, a darwin package.json with old times, an unknown platform keeping the name rules, a read versus a write of every source kind on each platform, and a package.json changed before, after or within the slack of the listing's start, whole-second times keeping FAT's slack and sub-second times a clock lag's (or with no time known), separate a listing from none. POSIX named content change differs from rename; Windows named rename and unnamed change never rearm. Named missing, empty membership and unrelated named events refresh without a candidate; unnamed events exclude a surviving member outside the subscribed root. Physical/case-alias policy is separately owned by identity units, not simulated as native watch delivery here.
+ * @evidence contracts/testing.md#distinguishing-cases Named untracked logs (present or removed), package.json, a declaration moved in versus its content change on Windows, Linux and macOS, a removed member-holding directory, a recursive-backend directory change versus rename, a per-directory backend, an unclassified existing path, an unadmitted versus member-proven mapper extension, a member-holding directory's change on Windows, macOS and Linux, a darwin package.json with old times, an unknown platform keeping the name rules, a read versus a write of every source kind on each platform, and a package.json changed before, after or within the slack of the listing's start, whole-second times keeping FAT's slack and sub-second times a clock lag's (or with no time known), separate a listing from none. A tracked file's named event differs from an unnamed one on each platform. Named missing, empty membership and unrelated named events refresh without a candidate; unnamed events exclude a surviving member outside the subscribed root. Physical/case-alias policy is separately owned by identity units, not simulated as native watch delivery here.
  * @evidence contracts/testing.md#execution-ownership Executes planner and identity policy in one source-unit process with supplied virtual filesystem operations; no native watch, filesystem case query, compiler or child process is needed.
  */
 export const test_compiler_directory_watch_event_planning_is_backend_complete =
@@ -49,60 +50,34 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
     const exists = (location: string): boolean =>
       location === source || location === config;
 
-    assert.deepEqual(
-      planCompilerDirectoryWatchEvent({
-        changed: source,
-        event: "change",
-        exists,
-        identities,
-        location: root,
-        platform: "linux",
-        trackedFiles,
-      }),
-      { changes: [source], rearm: [], refresh: false },
-    );
-    assert.deepEqual(
-      planCompilerDirectoryWatchEvent({
-        changed: source,
-        event: "rename",
-        exists,
-        identities,
-        location: root,
-        platform: "linux",
-        trackedFiles,
-      }),
-      { changes: [source], rearm: [source], refresh: false },
-    );
-    assert.deepEqual(
-      planCompilerDirectoryWatchEvent({
-        event: "rename",
-        exists,
-        identities,
-        location: root,
-        platform: "linux",
-        trackedFiles,
-      }),
-      {
-        changes: [source, config],
-        rearm: [source, config],
-        refresh: true,
-      },
-    );
-    assert.deepEqual(
-      planCompilerDirectoryWatchEvent({
-        event: "change",
-        exists,
-        identities,
-        location: root,
-        platform: "win32",
-        trackedFiles,
-      }),
-      {
-        changes: [source, config],
-        rearm: [],
-        refresh: true,
-      },
-    );
+    for (const platform of ["linux", "darwin", "win32"] as const)
+      for (const event of ["change", "rename"]) {
+        assert.deepEqual(
+          planCompilerDirectoryWatchEvent({
+            changed: source,
+            event,
+            exists,
+            identities,
+            location: root,
+            platform,
+            trackedFiles,
+          }),
+          { changes: [source], refresh: false },
+          `${platform}: a named ${event} of a tracked file`,
+        );
+        assert.deepEqual(
+          planCompilerDirectoryWatchEvent({
+            event,
+            exists,
+            identities,
+            location: root,
+            platform,
+            trackedFiles,
+          }),
+          { changes: [source, config], refresh: true },
+          `${platform}: an unnamed ${event}`,
+        );
+      }
     assert.deepEqual(
       planCompilerDirectoryWatchEvent({
         event: "rename",
@@ -112,7 +87,7 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
         platform: "linux",
         trackedFiles,
       }),
-      { changes: [config], rearm: [config], refresh: true },
+      { changes: [config], refresh: true },
     );
     assert.deepEqual(
       planCompilerDirectoryWatchEvent({
@@ -124,19 +99,7 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
         platform: "linux",
         trackedFiles,
       }),
-      { changes: [], rearm: [], refresh: true },
-    );
-    assert.deepEqual(
-      planCompilerDirectoryWatchEvent({
-        changed: source,
-        event: "rename",
-        exists,
-        identities,
-        location: root,
-        platform: "win32",
-        trackedFiles,
-      }),
-      { changes: [source], rearm: [], refresh: false },
+      { changes: [], refresh: true },
     );
     assert.deepEqual(
       planCompilerDirectoryWatchEvent({
@@ -148,7 +111,7 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
         platform: "linux",
         trackedFiles,
       }),
-      { changes: [], rearm: [], refresh: true },
+      { changes: [], refresh: true },
     );
     assert.deepEqual(
       planCompilerDirectoryWatchEvent({
@@ -159,7 +122,7 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
         platform: "linux",
         trackedFiles: new Map(),
       }),
-      { changes: [], rearm: [], refresh: true },
+      { changes: [], refresh: true },
     );
     // A named untracked path pays for a listing only when it can move
     // membership (#1865).
@@ -453,6 +416,6 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
           [outside, outside],
         ]),
       }),
-      { changes: [source], rearm: [source], refresh: true },
+      { changes: [source], refresh: true },
     );
   };

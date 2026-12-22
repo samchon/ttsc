@@ -20,8 +20,8 @@ const subscriptions = new WeakMap<WatchTopology, IRecordedWatcher[]>();
  *
  * Directory-level output exclusion is sound only for a product-only subtree.
  * The project root and its ancestors also contain source files, so applying
- * that exclusion there leaves no per-file watcher on POSIX and no tracked-file
- * match behind the recursive watcher on Windows.
+ * that exclusion there leaves no watcher of a source's directory on POSIX and
+ * no tracked-file match behind the recursive watcher on Windows.
  *
  * 1. Model output at the project root and prove source edits remain live.
  * 2. Model output at the project's parent and prove the same boundary.

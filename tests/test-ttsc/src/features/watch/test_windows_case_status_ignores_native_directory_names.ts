@@ -104,7 +104,6 @@ export function test_windows_case_status_ignores_native_directory_names():
         assert.equal(withinCandidate, sensitive === false);
         assert.deepEqual(plan, {
           changes: sensitive ? [] : [witness],
-          rearm: [],
           refresh: sensitive,
         });
         assert.equal(existingWitness.path, physical);

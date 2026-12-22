@@ -2,31 +2,33 @@ import fs from "node:fs";
 import path from "node:path";
 
 /**
- * Which entries of the watched directories are links, for a recursive backend.
+ * Which entries of the watched directories are links.
  *
- * `ReadDirectoryChangesW` hears everything below a directory except what lies
- * behind a junction or a symbolic link, so a directory or file behind one needs
- * a watcher of its own (samchon/ttsc#2230). Almost no entry is a link, and a
+ * A directory watch hears a change of its entries, but not one behind an entry
+ * that is a link: an edit of the target belongs to the target's own directory.
+ * A recursive Windows watch stops at a junction or a symbolic link for the same
+ * reason. So a file or directory behind a link needs a watcher of its own
+ * (samchon/ttsc#2230, samchon/ttsc#2268). Almost no entry is a link, and a
  * Program names thousands of them, so the index lists each parent directory
  * once and asks the filesystem again only about entries an event named.
  *
- * A listing marks every reparse point as a link, a cloud placeholder included.
- * A marked entry is therefore confirmed by its own metadata before it counts.
- * Names compare without case, since a spelling that differs from the disk in
- * case only must not hide a link; the confirmation decides.
+ * A Windows listing marks every reparse point as a link, a cloud placeholder
+ * included. A marked entry is therefore confirmed by its own metadata before it
+ * counts. A name the listing can spell differently, one with a non-ASCII letter
+ * or a Windows short name, is confirmed the same way whatever the listing says.
  *
- * @evidence contracts/common.md#principled-implementation The directory entry's own metadata decides whether a recursive watcher stops there. Nothing is concluded from a name or from two physical paths that look alike.
+ * @evidence contracts/common.md#principled-implementation The directory entry's own metadata decides whether a watcher stops there. Nothing is concluded from two physical paths that look alike.
  * @evidence contracts/common.md#clear-and-simple-design One question, one way to doubt an answer and one report of the answers that moved. The topology decides what to watch.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A reparse point that is no link is not treated as one, and a link is found whatever its name.
- * @evidence contracts/common.md#meaningful-documentation The prose names the backend limit, why a listing alone is not enough and how names compare.
- * @evidence contracts/portability.md#os-neutral-implementation Node's directory entries and link metadata cover junctions and symbolic links alike. Only a caller with a recursive backend asks.
- * @evidence contracts/performance.md#efficient-algorithms One listing per parent directory, one metadata read per marked or named entry.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A reparse point that is no link is not treated as one, and a name the listing may spell differently is not taken for an ordinary entry.
+ * @evidence contracts/common.md#meaningful-documentation The prose names the backend limit, why a listing alone is not enough and which names it does not settle.
+ * @evidence contracts/portability.md#os-neutral-implementation Node's directory entries and link metadata cover junctions and symbolic links alike. The caller's path keys decide which spellings name one entry.
+ * @evidence contracts/performance.md#efficient-algorithms One listing per parent directory, one metadata read per marked, unusual or named entry.
  * @evidence contracts/performance.md#reuse-equivalent-work Answers hold across memberships until an event names the entry or the caller forgets them.
  * @evidence contracts/performance.md#bound-retention-and-release-resources `retain` drops the parents no watched directory needs, and named entries are held until the next `settle`.
  */
 export class WatchLinkIndex {
   /**
-   * The marked entries of each listed parent, by lower-case path and name. An
+   * The marked entries of each listed parent, by the path keys of both. An
    * undefined answer still needs its confirmation.
    */
   private readonly parents = new Map<
@@ -39,11 +41,13 @@ export class WatchLinkIndex {
   private forgotten = false;
 
   /**
+   * @param keyOf The caller's path key, equal for spellings of one entry.
    * @param readDirectory The directory listing; native `readdirSync` by
    *   default.
    * @param isLink The confirmation of one entry; native `lstatSync` by default.
    */
   public constructor(
+    private readonly keyOf: (location: string) => string,
     private readonly readDirectory: typeof fs.readdirSync = fs.readdirSync,
     private readonly isLink: (location: string) => boolean = isSymbolicLink,
   ) {}
@@ -63,25 +67,25 @@ export class WatchLinkIndex {
   public has(location: string): boolean {
     const parent = path.dirname(location);
     if (parent === location) return false;
-    const key = parent.toLowerCase();
-    const name = path.basename(location).toLowerCase();
-    let entries = this.parents.get(key);
+    const parentKey = this.keyOf(parent);
+    let entries = this.parents.get(parentKey);
     if (entries === undefined) {
       entries = new Map();
       try {
         for (const entry of this.readDirectory(parent, { withFileTypes: true }))
           if (entry.isSymbolicLink())
-            entries.set(entry.name.toLowerCase(), undefined);
+            entries.set(this.keyOf(path.join(parent, entry.name)), undefined);
       } catch {
         return this.isLink(location);
       }
-      this.parents.set(key, entries);
+      this.parents.set(parentKey, entries);
     }
-    if (!entries.has(name)) return false;
-    const known = entries.get(name);
-    if (known !== undefined) return known;
-    const link = this.isLink(location);
-    entries.set(name, link);
+    const settled = !UNSETTLED_NAME.test(path.basename(location));
+    if (settled && entries.size === 0) return false;
+    const key = this.keyOf(location);
+    if (settled && !entries.has(key)) return false;
+    let link = entries.get(key);
+    if (link === undefined) entries.set(key, (link = this.isLink(location)));
     return link;
   }
 
@@ -94,25 +98,24 @@ export class WatchLinkIndex {
    * @evidence contracts/common.md#clear-and-simple-design The entry is marked, so the next question confirms it; the listings below it are dropped, so the next question lists them.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The old answer is kept beside the doubt instead of being trusted.
    * @evidence contracts/common.md#meaningful-documentation The summary states both effects.
-   * @evidence contracts/portability.md#os-neutral-implementation The same path split as the question, with the native separator bounding what lies below.
+   * @evidence contracts/portability.md#os-neutral-implementation The same path keys as the question, with the native separator bounding what lies below.
    * @evidence contracts/performance.md#efficient-algorithms Constant work for an entry, and none for one of a directory nobody asked about. Only an event naming a listed directory visits the listed parents.
    * @evidence contracts/performance.md#reuse-equivalent-work Repeated events for one entry leave one doubt, and listings elsewhere keep their answers.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Doubts are released by the next `settle`.
    */
   public doubt(location: string): void {
-    const own = location.toLowerCase();
-    if (this.parents.has(own)) {
+    const key = this.keyOf(location);
+    if (this.parents.has(key)) {
       for (const parent of this.parents.keys())
-        if (parent === own || parent.startsWith(own + path.sep))
+        if (parent === key || parent.startsWith(key + path.sep))
           this.parents.delete(parent);
       this.forgotten = true;
     }
-    const entries = this.parents.get(path.dirname(location).toLowerCase());
+    const entries = this.parents.get(this.keyOf(path.dirname(location)));
     if (entries === undefined) return;
-    const name = path.basename(location).toLowerCase();
     if (!this.named.has(location))
-      this.named.set(location, entries.has(name) ? entries.get(name) : false);
-    entries.set(name, undefined);
+      this.named.set(location, entries.has(key) ? entries.get(key) : false);
+    entries.set(key, undefined);
   }
 
   /**
@@ -168,20 +171,26 @@ export class WatchLinkIndex {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A dropped parent is listed again when it is asked about, never assumed to hold no link.
    * @evidence contracts/common.md#meaningful-documentation The summary states what survives.
    * @evidence contracts/portability.md#os-neutral-implementation Native `dirname` names the parents.
-   * @evidence contracts/performance.md#efficient-algorithms Two strings per watched directory and one lookup per listed parent.
+   * @evidence contracts/performance.md#efficient-algorithms Two path keys per watched directory and one lookup per listed parent.
    * @evidence contracts/performance.md#reuse-equivalent-work Every surviving parent keeps its answers.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The map holds at most two parents per watched directory afterwards.
    */
   public retain(directories: Iterable<string>): void {
     const wanted = new Set<string>();
     for (const directory of directories) {
-      wanted.add(directory.toLowerCase());
-      wanted.add(path.dirname(directory).toLowerCase());
+      wanted.add(this.keyOf(directory));
+      wanted.add(this.keyOf(path.dirname(directory)));
     }
     for (const parent of this.parents.keys())
       if (!wanted.has(parent)) this.parents.delete(parent);
   }
 }
+
+/**
+ * A name a listing can spell differently: one with a character past `}`, which
+ * covers every non-ASCII letter and the tilde of a Windows short name.
+ */
+const UNSETTLED_NAME = /[^ -}]/;
 
 function isSymbolicLink(location: string): boolean {
   try {

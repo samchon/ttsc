@@ -155,7 +155,7 @@ export function test_compiler_tracked_files_index_matches_unindexed_event_planni
       trackedFiles,
       trackedIndex: index,
     });
-    assert.deepEqual(logPlan, { changes: [], rearm: [], refresh: false });
+    assert.deepEqual(logPlan, { changes: [], refresh: false });
 
     const customExtPlan = planCompilerDirectoryWatchEvent({
       changed: untrackedCustom,

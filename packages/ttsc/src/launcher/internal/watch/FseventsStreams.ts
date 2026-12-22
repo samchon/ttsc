@@ -33,8 +33,27 @@ export class FseventsStreams {
   public constructor(private readonly binding: FseventsBinding) {}
 
   /**
-   * Load the optional binding, or warn and return `null` without it. The
-   * selecting watchDirectory owner calls this once for the process.
+   * The registry every macOS directory watch of this thread joins, or
+   * `undefined` where the optional binding is absent and directory watches go
+   * through `fs.watch`, which can lose events there without notice.
+   *
+   * @evidence contracts/common.md#principled-implementation Whether directory watches report what they lose follows from the binding that serves them, so the backend choice and its consequence share one answer.
+   * @evidence contracts/common.md#clear-and-simple-design One lazily loaded registry answers the selecting dispatcher and the owner deciding whether a second source is needed.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An absent binding stays absent; no registry is invented for it.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what an undefined answer means for the caller.
+   * @evidence contracts/portability.md#os-neutral-implementation Callers ask on macOS alone; no other platform loads the binding.
+   * @evidence contracts/performance.md#efficient-algorithms A field read after the first call.
+   * @evidence contracts/performance.md#reuse-equivalent-work The binding loads once per thread, and an absent one is not tried again.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One registry lives with its thread; each watch owns its subscription.
+   */
+  public static shared(): FseventsStreams | undefined {
+    if (registry === undefined) registry = FseventsStreams.load();
+    return registry ?? undefined;
+  }
+
+  /**
+   * Load the optional binding, or warn and return `null` without it. `shared`
+   * calls this once for the thread.
    *
    * @evidence contracts/common.md#principled-implementation A binding must expose the required watch function before the registry can use it; unavailable optional support is surfaced by a warning.
    * @evidence contracts/common.md#clear-and-simple-design One shape check constructs the registry or returns explicit unavailability.
@@ -218,6 +237,9 @@ type Stream = {
   stop: () => unknown;
   watches: Map<string, Set<Watch>>;
 };
+
+/** The registry `shared` answers, `null` once the binding proved absent. */
+let registry: FseventsStreams | null | undefined;
 
 /** FSEvents flags that say the stream may have lost events. */
 const GAP = 0x1 | 0x2 | 0x4 | 0x8 | 0x20 | 0x40 | 0x80;
