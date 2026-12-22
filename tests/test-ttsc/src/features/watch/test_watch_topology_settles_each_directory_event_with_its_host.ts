@@ -12,6 +12,7 @@ import {
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { waitFor } from "../../../../utils/src/internal/waitFor";
+import { crowdDirectory } from "../../internal/crowdDirectory";
 
 /**
  * Verifies what a directory event asks the resident host when it stands for
@@ -139,6 +140,7 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
     kind: "compiler",
     path: location,
   });
+  let release: () => void = () => {};
   try {
     topology.refresh(false);
     await build();
@@ -165,8 +167,7 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
     deliver(write(path.join(made, "deep", "c.ts")));
     await expect({ questions: [["c.ts"]] }, "a source below it later");
     const large = at("large");
-    for (let index = 0; index <= 1_024; ++index)
-      write(path.join(large, `${index}.txt`), "");
+    release = crowdDirectory(write(path.join(large, "note.txt"), ""), 1_024);
     respond = async () => "moved";
     deliver(large);
     await expect({ listings: 1 }, "too many entries to name");
@@ -284,5 +285,6 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
     await expect({ questions: [["next.ts"]] }, "the question after it");
   } finally {
     topology.close();
+    release();
   }
 }

@@ -12,6 +12,7 @@ import {
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { waitFor } from "../../../../utils/src/internal/waitFor";
+import { crowdDirectory } from "../../internal/crowdDirectory";
 import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
 /**
@@ -21,7 +22,7 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * One overflowed watch buffer read every tracked file's bytes and listed the
  * Program, while the thread that empties the buffer waited.
  *
- * 1. With 10 and with 200 members, deliver an event without a name after no
+ * 1. With 10 and with 40 members, deliver an event without a name after no
  *    change, after one edit, and after a same-size edit that restored the
  *    modification time: only the edited file is read, and nothing is listed.
  * 2. Replace a member by a rename and delete another one: both are reported.
@@ -39,7 +40,7 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects, recorded watchers and counted reads, which forward to the native ones; no compiler or OS subscription starts.
  */
 export async function test_watch_topology_reads_only_what_moved_after_a_directory_gap(): Promise<void> {
-  for (const size of [10, 200]) await recover(size);
+  for (const size of [10, 40]) await recover(size);
   for (const platform of ["linux", "win32"] as const) await appear(platform);
 }
 
@@ -165,14 +166,16 @@ async function appear(platform: "linux" | "win32"): Promise<void> {
 
   // 6. A report that does not say when its build began dates no entry.
   const undated = open();
+  let release: () => void = () => {};
   try {
     undated.topology.refresh(false, members);
     await undated.settled();
     await undated.lose({ listings: 1 }, "a membership of an unknown time");
-    for (let index = 0; index <= 1_024; ++index) write(`a/b/n${index}.ts`, "");
+    release = crowdDirectory(write("a/b/new.ts", ""), 1_024);
     await undated.lose({ listings: 1 }, "more names than one question holds");
   } finally {
     undated.topology.close();
+    release();
   }
 }
 

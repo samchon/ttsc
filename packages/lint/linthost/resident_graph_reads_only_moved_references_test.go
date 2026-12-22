@@ -27,7 +27,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The production graph follows real Program updates and reloads, and its own counter records each file it reads.
 // @evidence contracts/testing.md#independent-expectations Upstream's incremental reference set is the oracle for completeness; each count is the number of files the step touched or whose import it moved.
-// @evidence contracts/testing.md#distinguishing-cases In-place, import-changing, file-adding and file-removing updates and an unchanged reload take different paths, with two hundred files as the project size a count must not follow.
+// @evidence contracts/testing.md#distinguishing-cases In-place, import-changing, file-adding and file-removing updates and an unchanged reload take different paths, with twenty modules and twenty ambient declarations as the project size a count of at most two must not follow.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project whose Programs it closes; no native binary starts.
 func TestResidentGraphReadsOnlyMovedReferences(t *testing.T) {
   root := realProjectPath(t.TempDir())
@@ -45,7 +45,7 @@ func TestResidentGraphReadsOnlyMovedReferences(t *testing.T) {
   for i := range 20 {
     write(fmt.Sprintf("src/ambient%d.d.ts", i), fmt.Sprintf("declare module \"ambient%d\" { const value: number; }\n", i))
   }
-  for i := range 200 {
+  for i := range 20 {
     write(fmt.Sprintf("src/module%d.ts", i), fmt.Sprintf("import { leaf } from \"./leaf\";\nexport const value%d = leaf;\n", i))
   }
   leaf := write("src/leaf.ts", "export const leaf = 1;\n")

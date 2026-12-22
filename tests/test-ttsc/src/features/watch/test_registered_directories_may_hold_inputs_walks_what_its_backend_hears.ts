@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { registeredDirectoriesMayHoldInputs } from "../../../../../packages/ttsc/src/launcher/internal/watch/registeredDirectoriesMayHoldInputs";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { crowdDirectory } from "../../internal/crowdDirectory";
 
 /**
  * Verifies a registration's inspection walks what its watch backend hears, and
@@ -66,15 +67,22 @@ export function test_registered_directories_may_hold_inputs_walks_what_its_backe
       fs.utimesSync(directory, old, old);
     return { deepest, root };
   };
-  const crowd = (prefix: string, extension: string) => {
-    const crowded = tree(prefix);
-    for (let index = 0; index < 1_100; ++index) {
-      const file = path.join(crowded.deepest, `${index}${extension}`);
-      fs.writeFileSync(file, "");
-      fs.utimesSync(file, old, old);
+  const crowded = (
+    prefix: string,
+    extension: string,
+    verify: (tree: { deepest: string; root: string }) => void,
+  ): void => {
+    const created = tree(prefix);
+    const file = path.join(created.deepest, `older${extension}`);
+    fs.writeFileSync(file, "");
+    fs.utimesSync(file, old, old);
+    fs.utimesSync(created.deepest, old, old);
+    const release = crowdDirectory(file, 1_099);
+    try {
+      verify(created);
+    } finally {
+      release();
     }
-    fs.utimesSync(crowded.deepest, old, old);
-    return crowded;
   };
 
   // 1. A deep source or an unreadable file under a recursive backend.
@@ -95,34 +103,39 @@ export function test_registered_directories_may_hold_inputs_walks_what_its_backe
   assert.equal(inspect(unreadable.root, before, true), false);
 
   // 2. More older files than the walk visits, under a recursive backend.
-  assert.equal(
-    inspect(crowd("ttsc-registered-crowded-", ".ts").root, Date.now(), true),
-    true,
-    "a walk that cannot see every readable file answers that a listing is needed",
+  crowded("ttsc-registered-crowded-", ".ts", ({ root }) =>
+    assert.equal(
+      inspect(root, Date.now(), true),
+      true,
+      "a walk that cannot see every readable file answers that a listing is needed",
+    ),
   );
-  assert.equal(
-    inspect(crowd("ttsc-registered-unselected-", ".md").root, Date.now(), true),
-    false,
-    "files no listing selects neither count nor need a listing",
+  crowded("ttsc-registered-unselected-", ".md", ({ root }) =>
+    assert.equal(
+      inspect(root, Date.now(), true),
+      false,
+      "files no listing selects neither count nor need a listing",
+    ),
   );
 
   // 3. A per-directory backend hears a subdirectory only when it appears.
-  const installed = crowd("ttsc-registered-per-directory-", ".ts");
-  const since3 = Date.now();
-  fs.writeFileSync(path.join(installed.deepest, "created.ts"), "export {};\n");
-  assert.equal(
-    inspect(installed.root, since3, false),
-    false,
-    "nothing below an unchanged subdirectory reaches a per-directory backend",
-  );
-  const modules = path.join(installed.root, "node_modules", "pkg");
-  fs.mkdirSync(modules, { recursive: true });
-  fs.writeFileSync(path.join(modules, "index.d.ts"), "export {};\n");
-  assert.equal(
-    inspect(installed.root, since3, false),
-    true,
-    "a package installed after the read appeared where the backend hears it",
-  );
+  crowded("ttsc-registered-per-directory-", ".ts", ({ deepest, root }) => {
+    const since = Date.now();
+    fs.writeFileSync(path.join(deepest, "created.ts"), "export {};\n");
+    assert.equal(
+      inspect(root, since, false),
+      false,
+      "nothing below an unchanged subdirectory reaches a per-directory backend",
+    );
+    const modules = path.join(root, "node_modules", "pkg");
+    fs.mkdirSync(modules, { recursive: true });
+    fs.writeFileSync(path.join(modules, "index.d.ts"), "export {};\n");
+    assert.equal(
+      inspect(root, since, false),
+      true,
+      "a package installed after the read appeared where the backend hears it",
+    );
+  });
 
   // 4. Links are judged by their own time, never by their target.
   const linked = TestProject.physicalPath(

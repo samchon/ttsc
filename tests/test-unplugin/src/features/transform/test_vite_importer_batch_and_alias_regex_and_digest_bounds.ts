@@ -227,11 +227,14 @@ export async function test_vite_importer_batch_and_alias_regex_and_digest_bounds
     const dir = path.join(digestRoot, `p-${i}`);
     fs.mkdirSync(dir, { recursive: true });
     const goMod = path.join(dir, "go.mod");
-    const mainGo = path.join(dir, "main.go");
     fs.writeFileSync(goMod, `module example.com/p${i}\n\ngo 1.24\n`);
-    fs.writeFileSync(mainGo, `package main\nconst id = ${i}\n`);
     fs.utimesSync(goMod, past, past);
-    fs.utimesSync(mainGo, past, past);
+    // Only the first two are edited; the others fill the map.
+    if (i < 2) {
+      const mainGo = path.join(dir, "main.go");
+      fs.writeFileSync(mainGo, `package main\nconst id = ${i}\n`);
+      fs.utimesSync(mainGo, past, past);
+    }
     pluginDirs.push(dir);
   }
   const heldStats = new Map<string, fs.BigIntStats>();
