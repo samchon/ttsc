@@ -5348,8 +5348,8 @@ async function runResidentLoaderPool(): Promise<void> {
       assert.match(failed[1]!.callbackObservation!.errors[0]!, /index\.d\.ts/);
       assert.doesNotMatch(failed[1]!.callbackObservation!.errors[0]!, /\x1b\[/);
       assert.ok(
-        Object.hasOwn(JSON.parse(signal()).inputs, declaration),
-        "the actual record channel retains the reached declaration whose repair changes this failure",
+        Object.hasOwn(JSON.parse(recordText()).inputs, declaration),
+        "the actual record retains the reached declaration whose repair changes this failure",
       );
       const failedPublications = publications();
       assert.equal(
@@ -5361,7 +5361,7 @@ async function runResidentLoaderPool(): Promise<void> {
           JSON.stringify({
             publications: failedPublications,
             replies: failed,
-            record: JSON.parse(signal()),
+            record: JSON.parse(recordText()),
             invocationTrace: Object.entries(failureTrace()).flatMap(
               ([name, rows]) =>
                 rows
