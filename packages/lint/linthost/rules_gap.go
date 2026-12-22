@@ -234,7 +234,8 @@ func (noUnsafeFunctionType) Name() string           { return "typescript/no-unsa
 func (noUnsafeFunctionType) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindTypeReference} }
 func (noUnsafeFunctionType) Check(ctx *Context, node *shimast.Node) {
   ref := node.AsTypeReferenceNode()
-  if ref == nil || identifierText(ref.TypeName) != "Function" {
+  if ref == nil || identifierText(ref.TypeName) != "Function" ||
+    scopeShadowsGlobalType(node, "Function") {
     return
   }
   ctx.Report(node, "The Function type is unsafe. Use a specific function type instead.")
@@ -258,10 +259,10 @@ func (noWrapperObjectTypes) Check(ctx *Context, node *shimast.Node) {
     return
   }
   message := "Use primitive type keywords instead of wrapper object types."
-  // A file-scope type/interface/class can introduce its own wrapper name.
-  // This AST-local policy also conservatively suppresses reporting beside
-  // same-named value or import bindings, without resolving their type meaning.
-  if fileShadowsWrapperName(ctx.File, name) {
+  // An enclosing scope can introduce its own wrapper name. This AST-local
+  // policy also conservatively suppresses reporting beside same-named value or
+  // import bindings, without resolving their type meaning.
+  if scopeShadowsGlobalType(node, name) {
     return
   }
   // `Object` maps to `object` in ESLint's fix, but the semantics shift
@@ -283,16 +284,64 @@ func (noWrapperObjectTypes) Check(ctx *Context, node *shimast.Node) {
   )
 }
 
-// fileShadowsWrapperName reports whether the source file binds its own
-// `String`/`Number`/`Boolean`/`Symbol`/`BigInt`/`Object` at top level.
-// It classifies syntax, not the referenced type's resolved symbol.
-// Walks SourceFile.Statements once; no
-// memoization because the rule already runs once per TypeReference and
-// the average statement count per file dominates the cost over the inner
-// loop.
+// scopeShadowsGlobalType reports whether a scope around the type reference
+// `node` binds `name` itself: a type parameter, a class expression's own name,
+// or a statement of an enclosing block, namespace or file.
+// It classifies syntax, not the referenced type's resolved symbol, and runs
+// only for a reference that spells one of the few global names.
+func scopeShadowsGlobalType(node *shimast.Node, name string) bool {
+  for scope := node.Parent; scope != nil; scope = scope.Parent {
+    var parameters *shimast.NodeList
+    switch scope.Kind {
+    case shimast.KindSourceFile,
+      shimast.KindBlock,
+      shimast.KindModuleBlock:
+      if statementsBindName(scope.Statements(), name) {
+        return true
+      }
+    case shimast.KindCaseBlock:
+      if block := scope.AsCaseBlock(); block.Clauses != nil {
+        for _, clause := range block.Clauses.Nodes {
+          if statementsBindName(clause.Statements(), name) {
+            return true
+          }
+        }
+      }
+    case shimast.KindClassExpression:
+      if identifierText(scope.Name()) == name {
+        return true
+      }
+      parameters = scope.TypeParameterList()
+    case shimast.KindClassDeclaration,
+      shimast.KindInterfaceDeclaration,
+      shimast.KindTypeAliasDeclaration:
+      parameters = scope.TypeParameterList()
+    case shimast.KindMappedType:
+      if parameter := scope.AsMappedTypeNode().TypeParameter; parameter != nil &&
+        identifierText(parameter.Name()) == name {
+        return true
+      }
+    default:
+      if function := scope.FunctionLikeData(); function != nil {
+        parameters = function.TypeParameters
+      }
+    }
+    if parameters != nil {
+      for _, parameter := range parameters.Nodes {
+        if identifierText(parameter.Name()) == name {
+          return true
+        }
+      }
+    }
+  }
+  return false
+}
+
+// statementsBindName reports whether one of the statements declares `name` in
+// their shared scope.
 //
 // The guard is intentionally comprehensive: it returns true when the
-// wrapper name is bound by ANY file-scope declaration, because over-bailing
+// wrapper name is bound by ANY declaration, because over-bailing
 // (declining to rewrite a real global wrapper because a same-named binding
 // exists) suppresses this rule's finding as well as its fix. A same-named
 // value binding need not create a type, and an import's type meaning is not
@@ -300,15 +349,12 @@ func (noWrapperObjectTypes) Check(ctx *Context, node *shimast.Node) {
 //   - a `type` / `interface` / `class` / `enum` declaration,
 //   - a `function` declaration,
 //   - a `namespace` / `module` declaration,
-//   - a top-level `let` / `const` / `var` value declaration,
+//   - a `let` / `const` / `var` value declaration,
 //   - an import binding (default, namespace, or named — including an
 //     aliased `{ X as String }`, where the LOCAL name is what binds), or
 //   - an `import X = require(...)` / `import X = A.B` binding.
-func fileShadowsWrapperName(file *shimast.SourceFile, name string) bool {
-  if file == nil || file.Statements == nil {
-    return false
-  }
-  for _, stmt := range file.Statements.Nodes {
+func statementsBindName(statements []*shimast.Node, name string) bool {
+  for _, stmt := range statements {
     if stmt == nil {
       continue
     }
