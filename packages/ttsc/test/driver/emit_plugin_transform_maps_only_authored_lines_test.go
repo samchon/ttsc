@@ -55,7 +55,8 @@ func prependConstants(ec *shimprinter.EmitContext, source *shimast.SourceFile) *
 //     then with an inline map and a byte order mark.
 //  3. Require the leading bytes in order, and the preamble, the added statements
 //     and both strings in the script.
-//  4. Require mappings to every authored statement and to no later line.
+//  4. Require mappings to every authored statement and to no later line, from
+//     the script and from the declarations the compiler writes beside it.
 //
 // @evidence contracts/testing.md#behavioral-verification EmitWithPluginTransformer writes a Program loaded with a registered preamble plugin; the script and the decoded map are read.
 // @evidence contracts/testing.md#independent-expectations The authored source fixes its lines and strings. This package's own decoder reads the mappings, sharing nothing with the correction.
@@ -85,6 +86,8 @@ func TestEmitPluginTransformMapsOnlyAuthoredLines(t *testing.T) {
     "target": "es2020",
     "outDir": "bin",
     "strict": true,
+    "declaration": true,
+    "declarationMap": true,
     `+row.options+`
   },
   "files": ["index.ts"]
@@ -128,28 +131,30 @@ func TestEmitPluginTransformMapsOnlyAuthoredLines(t *testing.T) {
       t.Errorf("%s: the script ends with %q", row.options, last)
     }
 
-    var parsed struct {
-      Version  int      `json:"version"`
-      Sources  []string `json:"sources"`
-      Mappings string   `json:"mappings"`
-    }
-    if err := json.Unmarshal([]byte(mapText), &parsed); err != nil {
-      t.Fatalf("%s: the map is not JSON: %v\n%s", row.options, err, mapText)
-    }
-    if parsed.Version != 3 || len(parsed.Sources) != 1 || parsed.Sources[0] != "../index.ts" {
-      t.Errorf("%s: the map is of version %d over %v", row.options, parsed.Version, parsed.Sources)
-    }
-    seen := map[int]bool{}
-    for _, segment := range parseMappings(parsed.Mappings) {
-      seen[segment.srcLine] = true
-    }
-    for line := range seen {
-      if line < 0 || line > 5 {
-        t.Errorf("%s: a mapping leads to line %d of a source with lines 0 to 5", row.options, line)
+    for artifact, mapText := range map[string]string{"script": mapText, "declaration": emitted["index.d.ts.map"]} {
+      var parsed struct {
+        Version  int      `json:"version"`
+        Sources  []string `json:"sources"`
+        Mappings string   `json:"mappings"`
       }
-    }
-    if !seen[1] || !seen[2] || !seen[5] {
-      t.Errorf("%s: mappings lead only to lines %v", row.options, seen)
+      if err := json.Unmarshal([]byte(mapText), &parsed); err != nil {
+        t.Fatalf("%s: the %s map is not JSON: %v\n%s", row.options, artifact, err, mapText)
+      }
+      if parsed.Version != 3 || len(parsed.Sources) != 1 || parsed.Sources[0] != "../index.ts" {
+        t.Errorf("%s: the %s map is of version %d over %v", row.options, artifact, parsed.Version, parsed.Sources)
+      }
+      seen := map[int]bool{}
+      for _, segment := range parseMappings(parsed.Mappings) {
+        seen[segment.srcLine] = true
+      }
+      for line := range seen {
+        if line < 0 || line > 5 {
+          t.Errorf("%s: a %s mapping leads to line %d of a source with lines 0 to 5", row.options, artifact, line)
+        }
+      }
+      if !seen[1] || !seen[2] || !seen[5] {
+        t.Errorf("%s: %s mappings lead only to lines %v", row.options, artifact, seen)
+      }
     }
   }
 }

@@ -55,7 +55,7 @@ func TestTransformGraphReportsEveryInput(t *testing.T) {
     "ambient.d.ts": "declare const GLOBAL_FLAG: number;\n",
     "ref.d.ts":     "declare interface Referenced { flag: boolean }\n",
     "umd.d.ts":     "export as namespace Toolkit; export const version: string;\n",
-    "augment.d.ts": "import type { Value } from './bridge'; declare global { const shared: Value; }\n",
+    "augment.d.ts": "import type { Value } from './bridge'; import type { Value as Direct } from './value'; declare global { const shared: Value; const direct: Direct; }\n",
     "bridge.ts":    "export type { Value } from './value';\n",
     "value.d.ts":   "export type Value = number;\n",
 
@@ -109,6 +109,7 @@ func TestTransformGraphReportsEveryInput(t *testing.T) {
   if !slices.Contains(graph.ResolutionInputs, "value.ts") {
     t.Errorf("a new value.ts can replace the global type's value.d.ts: %v", graph.ResolutionInputs)
   }
+  // Two files of the global scope import value.d.ts, so its candidates come twice.
   if unique := slices.Compact(slices.Sorted(slices.Values(graph.ResolutionInputs))); !slices.Equal(graph.ResolutionInputs, unique) {
     t.Errorf("the resolution inputs are not sorted and unique: %v", graph.ResolutionInputs)
   }

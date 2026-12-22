@@ -6,7 +6,9 @@ import (
   "slices"
   "testing"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimprinter "github.com/microsoft/typescript-go/shim/printer"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -23,7 +25,8 @@ import (
 //  1. Load a project nested in the package it imports, with separate folders for
 //     scripts and declarations.
 //  2. Emit through every whole-program operation.
-//  3. Require exactly the four outputs of the project's own source.
+//  3. Require exactly the four outputs of the project's own source, and no plugin
+//     work on a source without one.
 //
 // @evidence contracts/testing.md#behavioral-verification EmitAllRaw, EmitAll, EmitWithPluginTransformers and EmitIncremental run over one Program, and every callback is recorded.
 // @evidence contracts/testing.md#independent-expectations The four paths are authored from the configured folders and the one source of the project.
@@ -76,7 +79,15 @@ func TestEmitConfinesOutputsToTheConfiguredDirectories(t *testing.T) {
       return diagnostics, err
     }},
     {"EmitWithPluginTransformers", func(write shimcompiler.WriteFile) ([]driver.Diagnostic, error) {
-      return prog.EmitWithPluginTransformers([]driver.PluginTransform{keptSource}, write)
+      var transformed []string
+      diagnostics, err := prog.EmitWithPluginTransformers([]driver.PluginTransform{func(ec *shimprinter.EmitContext, source *shimast.SourceFile) *shimast.SourceFile {
+        transformed = append(transformed, filepath.Base(string(source.FileName())))
+        return keptSource(ec, source)
+      }}, write)
+      if !slices.Equal(transformed, []string{"main.ts"}) {
+        t.Errorf("the plugin transformed %q, though only main.ts has an output", transformed)
+      }
+      return diagnostics, err
     }},
     {"EmitIncremental", func(write shimcompiler.WriteFile) ([]driver.Diagnostic, error) {
       // Its diagnostics are those of the whole Program, which rightly say that
