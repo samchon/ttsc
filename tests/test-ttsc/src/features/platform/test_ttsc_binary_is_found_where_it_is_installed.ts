@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 import { resolveBinary } from "../../../../../packages/ttsc/src/compiler/internal/resolveBinary";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies where the native helper is looked for on every platform.
@@ -23,51 +24,63 @@ import { resolveBinary } from "../../../../../packages/ttsc/src/compiler/interna
  * @evidence contracts/testing.md#execution-ownership Installed packages and files are supplied, so the unit depends on no installation and starts nothing.
  */
 export function test_ttsc_binary_is_found_where_it_is_installed(): void {
+  const ledger = new TestFailureLedger();
   for (const [platform, shipped, built] of [
     ["win32", "ttsc.exe", "ttsc-native.exe"],
     ["linux", "ttsc", "ttsc-native"],
     ["darwin", "ttsc", "ttsc-native"],
-  ] as const) {
-    const wanted = `@ttsc/${platform}-${process.arch}/bin/${shipped}`;
-    const find = (
-      env: NodeJS.ProcessEnv,
-      installed: boolean,
-      exists: boolean,
-    ) => {
-      const asked: string[] = [];
-      const answer = resolveBinary({
-        env,
-        exists: (file) => {
-          asked.push(path.basename(path.dirname(file)), path.basename(file));
-          return exists;
-        },
-        installed: (specifier) => {
-          asked.push(specifier);
-          if (!installed) throw new Error("Cannot find module");
-          return "installed";
-        },
-        platform,
-      });
-      return { answer: answer && path.basename(answer), asked };
-    };
+  ] as const)
+    ledger.row(platform, () => {
+      const wanted = `@ttsc/${platform}-${process.arch}/bin/${shipped}`;
+      const find = (
+        env: NodeJS.ProcessEnv,
+        installed: boolean,
+        exists: boolean,
+      ) => {
+        const asked: string[] = [];
+        const answer = resolveBinary({
+          env,
+          exists: (file) => {
+            asked.push(path.basename(path.dirname(file)), path.basename(file));
+            return exists;
+          },
+          installed: (specifier) => {
+            asked.push(specifier);
+            if (!installed) throw new Error("Cannot find module");
+            return "installed";
+          },
+          platform,
+        });
+        return { answer: answer && path.basename(answer), asked };
+      };
 
-    // 1.
-    const own = path.resolve("own");
-    const override = { answer: "own", asked: [] };
-    const package_ = { answer: "installed", asked: [wanted] };
-    assert.deepEqual(find({ TTSC_BINARY: own }, true, true), override);
-    assert.deepEqual(
-      find({ ttsc_binary: own }, true, true),
-      platform === "win32" ? override : package_,
-    );
-    // 2.
-    for (const env of [{}, { TTSC_BINARY: "" }, { TTSC_BINARY: "own" }])
-      assert.deepEqual(find(env, true, true), package_);
-    // 3.
-    for (const exists of [true, false])
-      assert.deepEqual(find({}, false, exists), {
-        answer: exists ? built : null,
-        asked: [wanted, "native", built],
-      });
-  }
+      const own = path.resolve("own");
+      const override = { answer: "own", asked: [] };
+      const package_ = { answer: "installed", asked: [wanted] };
+      const absent = [wanted, "native", built];
+      assert.deepEqual(
+        [
+          // 1.
+          find({ TTSC_BINARY: own }, true, true),
+          find({ ttsc_binary: own }, true, true),
+          // 2.
+          find({}, true, true),
+          find({ TTSC_BINARY: "" }, true, true),
+          find({ TTSC_BINARY: "own" }, true, true),
+          // 3.
+          find({}, false, true),
+          find({}, false, false),
+        ],
+        [
+          override,
+          platform === "win32" ? override : package_,
+          package_,
+          package_,
+          package_,
+          { answer: built, asked: absent },
+          { answer: null, asked: absent },
+        ],
+      );
+    });
+  ledger.throwIfFailed("a platform found the wrong helper");
 }

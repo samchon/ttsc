@@ -77,10 +77,11 @@ export function test_parsejsonc_reads_the_config_grammar_typescript_go_reads(): 
     ledger.row(JSON.stringify(text), () =>
       assert.deepEqual(parseJsonc(text), expected),
     );
-  assert.deepEqual(
-    Object.keys(parseJsonc('{"__proto__": {"x": 1}}') as object),
-    ["__proto__"],
-    "a __proto__ key stays an ordinary key",
+  ledger.row("a __proto__ key stays an ordinary key", () =>
+    assert.deepEqual(
+      Object.keys(parseJsonc('{"__proto__": {"x": 1}}') as object),
+      ["__proto__"],
+    ),
   );
 
   const rejected: [string, string][] = [

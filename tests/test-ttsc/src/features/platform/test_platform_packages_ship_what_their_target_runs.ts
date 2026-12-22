@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -111,15 +112,16 @@ export function test_platform_packages_ship_what_their_target_runs(): void {
       manifest: JSON.parse(fs.readFileSync(manifestFile, "utf8")),
     };
   };
-  const refused = (props: IBuild, reason: RegExp, name: string): IResult => {
+  const refused = (props: IBuild, reason: RegExp): IResult => {
     const result = build(props);
-    assert.match(result.error?.message ?? "nothing was refused", reason, name);
-    assert.equal(result.manifest.artifactManifestSHA256, undefined, name);
-    assert.ok(!result.files.some((f) => f.startsWith("artifacts/")), name);
+    assert.match(result.error?.message ?? "nothing was refused", reason);
+    assert.equal(result.manifest.artifactManifestSHA256, undefined);
+    assert.ok(!result.files.some((f) => f.startsWith("artifacts/")));
     return result;
   };
 
   // 1. ttsc and the graph depend on exactly the targets below.
+  const ledger = new TestFailureLedger();
   writeSdk(sdk, "");
   for (const [owner, prefix] of [
     ["ttsc", "@ttsc/"],
@@ -135,96 +137,90 @@ export function test_platform_packages_ship_what_their_target_runs(): void {
         .sort(),
       [...names].sort(),
     );
-    for (const [index, [os, cpu, go, file]] of TARGETS.entries()) {
-      const name = names[index]!;
-      const published = JSON.parse(
-        fs.readFileSync(
-          path.join(packages, `${owner}-${os}-${cpu}`, "package.json"),
-          "utf8",
-        ),
-      );
-      assert.deepEqual(
-        [published.name, published.os, published.cpu],
-        [name, [os], [cpu]],
-      );
-
-      const own = os === "linux" && cpu === "x64";
-      const graph = owner === "graph";
-      const exe = os === "win32" ? ".exe" : "";
-      const commands = graph
-        ? ["ttscgraph-7.1"]
-        : ["ttsc", "ttscserver", "ttsc-cache"];
-      const { bin, calls, error, files, manifest } = build({ name });
-      assert.equal(error, undefined, name);
-      const builds = calls.filter(({ args }) => args[0] === "build");
-      assert.deepEqual(
-        builds.map(({ args }) => args.slice(3)),
-        (graph
-          ? ["./cmd/ttscgraph"]
-          : ["./cmd/platform", "./cmd/ttscserver", "./cmd/ttsc-cache"]
-        ).map((from, at) => [
-          "-o",
-          path.join(bin, `${commands[at]}${exe}`),
-          from,
-        ]),
-        name,
-      );
-      for (const { args, command, cwd, env } of builds) {
-        assert.deepEqual(
-          [command, args[1], cwd],
-          ["go", "-trimpath", path.join(root, "packages", "ttsc")],
-          name,
-        );
-        assert.match(
-          args[2]!,
-          /^-ldflags=-s -w -X main\.version=1\.2\.3 -X main\.commit=abcdef123456 -X main\.date=\d{4}-\d\d-\d\dT[\d:.]+Z$/,
-          name,
+    for (const [index, [os, cpu, go, file]] of TARGETS.entries())
+      ledger.row(names[index]!, () => {
+        const name = names[index]!;
+        const published = JSON.parse(
+          fs.readFileSync(
+            path.join(packages, `${owner}-${os}-${cpu}`, "package.json"),
+            "utf8",
+          ),
         );
         assert.deepEqual(
-          [env!.KEPT, env!.CGO_ENABLED, env!.GOOS, env!.GOARCH],
-          ["yes", "0", ...go],
-          name,
+          [published.name, published.os, published.cpu],
+          [name, [os], [cpu]],
         );
-        if (cpu === "arm") assert.equal(env!.GOARM, "6", name);
-      }
 
-      // The graph package takes no SDK, and the host's own needs no download.
-      assert.deepEqual(
-        calls
-          .filter(({ command }) => /^(?:curl|tar|unzip)$/.test(command))
-          .map(({ args, command }) => [command, args.at(-1)]),
-        graph || own
-          ? []
-          : [
-              ["curl", "https://go.dev/dl/?mode=json&include=all"],
-              ["curl", `https://go.dev/dl/${file}`],
-              [
-                os === "win32" ? "unzip" : "tar",
-                file.replace(/^go1\.26\.0\.|\.zip$|\.tar\.gz$/g, ""),
+        const own = os === "linux" && cpu === "x64";
+        const graph = owner === "graph";
+        const exe = os === "win32" ? ".exe" : "";
+        const commands = graph
+          ? ["ttscgraph-7.1"]
+          : ["ttsc", "ttscserver", "ttsc-cache"];
+        const { bin, calls, error, files, manifest } = build({ name });
+        assert.equal(error, undefined);
+        const builds = calls.filter(({ args }) => args[0] === "build");
+        assert.deepEqual(
+          builds.map(({ args }) => args.slice(3)),
+          (graph
+            ? ["./cmd/ttscgraph"]
+            : ["./cmd/platform", "./cmd/ttscserver", "./cmd/ttsc-cache"]
+          ).map((from, at) => [
+            "-o",
+            path.join(bin, `${commands[at]}${exe}`),
+            from,
+          ]),
+        );
+        for (const { args, command, cwd, env } of builds) {
+          assert.deepEqual(
+            [command, args[1], cwd],
+            ["go", "-trimpath", path.join(root, "packages", "ttsc")],
+          );
+          assert.match(
+            args[2]!,
+            /^-ldflags=-s -w -X main\.version=1\.2\.3 -X main\.commit=abcdef123456 -X main\.date=\d{4}-\d\d-\d\dT[\d:.]+Z$/,
+          );
+          assert.deepEqual(
+            [env!.KEPT, env!.CGO_ENABLED, env!.GOOS, env!.GOARCH],
+            ["yes", "0", ...go],
+          );
+          if (cpu === "arm") assert.equal(env!.GOARM, "6");
+        }
+
+        // The graph package takes no SDK, and the host's own needs no download.
+        assert.deepEqual(
+          calls
+            .filter(({ command }) => /^(?:curl|tar|unzip)$/.test(command))
+            .map(({ args, command }) => [command, args.at(-1)]),
+          graph || own
+            ? []
+            : [
+                ["curl", "https://go.dev/dl/?mode=json&include=all"],
+                ["curl", `https://go.dev/dl/${file}`],
+                [
+                  os === "win32" ? "unzip" : "tar",
+                  file.replace(/^go1\.26\.0\.|\.zip$|\.tar\.gz$/g, ""),
+                ],
               ],
-            ],
-        name,
-      );
-      const programs = commands.map((command) => command + exe);
-      const bundled = graph
-        ? []
-        : KEPT.map((kept) => `go/${kept.replace("{exe}", exe)}`);
-      assert.deepEqual(files, [...programs, ...bundled].sort(), name);
-
-      const executables = [
-        ...commands,
-        ...(graph
+        );
+        const programs = commands.map((command) => command + exe);
+        const bundled = graph
           ? []
-          : [
-              "go/bin/go",
-              "go/bin/gofmt",
-              "go/pkg/tool/target/asm",
-              "go/pkg/tool/target/compile",
-            ]),
-      ];
-      assert.deepEqual(
-        manifest,
-        {
+          : KEPT.map((kept) => `go/${kept.replace("{exe}", exe)}`);
+        assert.deepEqual(files, [...programs, ...bundled].sort());
+
+        const executables = [
+          ...commands,
+          ...(graph
+            ? []
+            : [
+                "go/bin/go",
+                "go/bin/gofmt",
+                "go/pkg/tool/target/asm",
+                "go/pkg/tool/target/compile",
+              ]),
+        ];
+        assert.deepEqual(manifest, {
           name,
           publishConfig: {
             access: "public",
@@ -233,18 +229,18 @@ export function test_platform_packages_ship_what_their_target_runs(): void {
               : { executableFiles: executables.map((f) => `./bin/${f}`) }),
           },
           version: "1.2.3",
-        },
-        name,
-      );
-      if (os !== "win32" && process.platform !== "win32")
-        for (const shipped of files)
-          assert.equal(
-            (fs.statSync(path.join(bin, shipped)).mode & 0o111) === 0o111,
-            executables.includes(shipped),
-            `${name} ${shipped}`,
+        });
+        if (os !== "win32" && process.platform !== "win32")
+          assert.deepEqual(
+            files.filter(
+              (shipped) =>
+                (fs.statSync(path.join(bin, shipped)).mode & 0o111) === 0o111,
+            ),
+            [...executables].sort(),
           );
-    }
+      });
   }
+  ledger.throwIfFailed("a target's package is wrong");
   // Windows has no unzip; its tar reads the archive. No commit is no failure.
   const windows = build({
     host: ["win32", "arm64"],
@@ -258,10 +254,13 @@ export function test_platform_packages_ship_what_their_target_runs(): void {
     windows.calls.some(({ args }) => args[2]?.includes("main.commit=unknown ")),
   );
   for (const name of ["@ttsc/linux-ia32", "@ttsc/freebsd-x64", "ttsc"])
-    assert.deepEqual(
-      refused({ name }, /^unsupported platform package /, name).calls,
-      [],
+    ledger.row(name, () =>
+      assert.deepEqual(
+        refused({ name }, /^unsupported platform package /).calls,
+        [],
+      ),
     );
+  ledger.throwIfFailed("an unsupported package was built");
 
   // 2. A download is kept while its bytes are right, and never trusted before.
   const remote: IBuild = { name: "@ttsc/linux-arm64" };
@@ -279,19 +278,19 @@ export function test_platform_packages_ship_what_their_target_runs(): void {
   refused(
     { ...remote, download: "another archive" },
     /^checksum mismatch for go1\.26\.0\.linux-arm64\.tar\.gz$/,
-    "checksum",
   );
   refused(
     { ...remote, unlisted: true },
     /^official Go metadata has no checksum for go1\.26\.0\.linux-arm64\.tar\.gz$/,
-    "metadata",
   );
   for (const missing of ["bin/go", "src/fmt", "src/encoding/json"])
-    refused(
-      { ...remote, missing },
-      new RegExp(`^bundled Go compiler is missing ${missing}$`),
-      missing,
-    );
+    ledger.row(`without ${missing}`, () => {
+      refused(
+        { ...remote, missing },
+        new RegExp(`^bundled Go compiler is missing ${missing}$`),
+      );
+    });
+  ledger.throwIfFailed("an incomplete SDK was bundled");
 
   // 3. The operator's bytes ship only when they describe this very build.
   const files = {
@@ -348,24 +347,24 @@ export function test_platform_packages_ship_what_their_target_runs(): void {
   );
   const graph = build({ env, name: "@ttsc/graph-linux-x64" });
   assert.deepEqual(graph.files, ["ttscgraph-7.1"]);
-  refused({ env, name, unverified: true }, /^the verifier refused it$/, "seal");
+  refused({ env, name, unverified: true }, /^the verifier refused it$/);
 
   for (const key of Object.keys(env))
     for (const value of [undefined, "", "relative"])
-      refused(
-        { env: { ...env, [key]: value }, name },
-        /^release artifacts require absolute manifest and notices paths/,
-        `${key}=${value}`,
-      );
+      ledger.row(`${key}=${value}`, () => {
+        refused(
+          { env: { ...env, [key]: value }, name },
+          /^release artifacts require absolute manifest and notices paths/,
+        );
+      });
+  ledger.throwIfFailed("an incomplete artifact offer was used");
   refused(
     { env: { ...env, TTSC_RELEASE_ARTIFACT_SHA256: digest("") }, name },
     /^release artifact manifest differs from approved SHA-256$/,
-    "manifest digest",
   );
   refused(
     { env: { ...env, TTSC_RELEASE_ARTIFACT_NOTICES_SHA256: digest("") }, name },
     /^artifact notices differ from approved SHA-256$/,
-    "notices digest",
   );
   for (const [kind, limit, reason] of [
     ["manifest", 16 << 20, /^release artifact manifest is not an ordinary/],
@@ -381,11 +380,12 @@ export function test_platform_packages_ship_what_their_target_runs(): void {
           write(path.join(files[kind], "file"), "");
         },
       ],
-    ] as const) {
-      const offered = offer(approved);
-      damage();
-      refused({ env: offered, name }, reason, `${state} ${kind}`);
-    }
+    ] as const)
+      ledger.row(`${state} ${kind}`, () => {
+        const offered = offer(approved);
+        damage();
+        refused({ env: offered, name }, reason);
+      });
   for (const wrong of [
     { schema: 2 },
     { release: "1.2.4" },
@@ -399,11 +399,14 @@ export function test_platform_packages_ship_what_their_target_runs(): void {
     { packs: [...approved.packs, { url: "http://host/pack" }] },
     { packs: [{}] },
   ])
-    refused(
-      { env: offer({ ...approved, ...wrong }), name },
-      /^release artifact manifest does not describe this commit/,
-      JSON.stringify(wrong),
-    );
+    // The keys name a row whose wrong value is an absent one.
+    ledger.row(`${Object.keys(wrong)} ${JSON.stringify(wrong)}`, () => {
+      refused(
+        { env: offer({ ...approved, ...wrong }), name },
+        /^release artifact manifest does not describe this commit/,
+      );
+    });
+  ledger.throwIfFailed("an input the build cannot trust was used");
 }
 
 /** Each target: npm's names, Go's names and the official SDK archive. */

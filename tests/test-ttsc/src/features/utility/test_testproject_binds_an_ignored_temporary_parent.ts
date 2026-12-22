@@ -4,6 +4,8 @@ import type { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
+
 /**
  * Verifies an E2E run allocates below one physical, Gitignored folder of the
  * checkout, whatever temporary folder it inherited, and hides the checkout from
@@ -75,6 +77,7 @@ export function test_testproject_binds_an_ignored_temporary_parent(): void {
 
   const own = path.join(".cache", "actual");
   const replacing = [".cache", ".cache", ".cache"];
+  const ledger = new TestFailureLedger();
   for (const [inherited, selected, asked] of [
     [actual, actual, [own]],
     [alias, actual, [own]],
@@ -87,23 +90,22 @@ export function test_testproject_binds_an_ignored_temporary_parent(): void {
     [path.join(fallback, "missing"), fallback, replacing],
     [path.join(fallback, "file"), fallback, replacing],
     [path.join(fallback, "file", "child"), fallback, replacing],
-  ] as const) {
-    const bound = bind(inherited);
-    assert.equal(bound.selected, selected, inherited);
-    assert.deepEqual(bound.asked, asked, inherited);
-    assert.deepEqual(
-      bound.env,
-      {
+  ] as const)
+    ledger.row(`inherits ${inherited}`, () => {
+      const bound = bind(inherited);
+      assert.equal(bound.selected, selected);
+      assert.deepEqual(bound.asked, asked);
+      assert.deepEqual(bound.env, {
         OWN: "1",
         TEMP: selected,
         TMP: selected,
         TMPDIR: selected,
         GIT_CEILING_DIRECTORIES: posix(selected),
-      },
-      inherited,
-    );
-  }
-  assert.equal(fs.existsSync(path.join(fallback, "missing")), false);
+      });
+    });
+  ledger.row("no missing folder is created", () =>
+    assert.equal(fs.existsSync(path.join(fallback, "missing")), false),
+  );
 
   const entry = posix(actual);
   const foreign = ["/first", "", "/second"].join(path.delimiter);
@@ -113,11 +115,10 @@ export function test_testproject_binds_an_ignored_temporary_parent(): void {
     [entry + path.delimiter + foreign, entry + path.delimiter + foreign],
     [`${entry}/deeper`, `${entry}/deeper${path.delimiter}${entry}`],
   ] as const)
-    assert.equal(
-      bind(actual, ceiling).env.GIT_CEILING_DIRECTORIES,
-      expected,
-      ceiling,
+    ledger.row(`ceiling "${ceiling}"`, () =>
+      assert.equal(bind(actual, ceiling).env.GIT_CEILING_DIRECTORIES, expected),
     );
+  ledger.throwIfFailed("a run was bound to the wrong folder");
 
   // A fresh checkout gets its cache folder; a tracked or foreign one is refused.
   const fresh = path.join(parent, "fresh");

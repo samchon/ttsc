@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { inspect } from "node:util";
 
 import {
   captureNativeLintProducer,
@@ -9,6 +10,7 @@ import {
   linkNativeLintPackage,
   selectNativeLintSourceFiles,
 } from "../../../../utils/src/NativeLintProducer";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -147,23 +149,29 @@ export function test_native_lint_producer_snapshot_preserves_bytes_and_refuses_m
     ),
     selection,
   );
+  const ledger = new TestFailureLedger();
   for (const failure of [
     { status: 1 },
     { status: null },
     { signal: "SIGTERM" as const },
     { error: new Error("spawn unavailable") },
   ])
-    assert.throws(
-      () => decodeNativeLintGoSelection({ ...observation, ...failure }),
-      (error: unknown) =>
-        error instanceof Error &&
-        error.message.includes("Go selection failed") &&
-        error.message.includes(observation.stderr),
+    ledger.row(`Go ended with ${inspect(failure)}`, () =>
+      assert.throws(
+        () => decodeNativeLintGoSelection({ ...observation, ...failure }),
+        (error: unknown) =>
+          error instanceof Error &&
+          error.message.includes("Go selection failed") &&
+          error.message.includes(observation.stderr),
+      ),
     );
   for (const stdout of ["not JSON", "}", '{"Dir":}', "{"])
-    assert.throws(() =>
-      decodeNativeLintGoSelection({ ...observation, stdout }),
+    ledger.row(`Go printed ${stdout}`, () =>
+      assert.throws(() =>
+        decodeNativeLintGoSelection({ ...observation, stdout }),
+      ),
     );
+  ledger.throwIfFailed("a failed Go selection was decoded");
   assert.throws(
     () =>
       selectNativeLintSourceFiles(
@@ -192,10 +200,13 @@ export function test_native_lint_producer_snapshot_preserves_bytes_and_refuses_m
     { ...records[0]!, InvalidGoFiles: ["broken.go"] },
     { ...records[0]!, DepsErrors: [{ Err: "unresolved" }] },
   ])
-    assert.throws(
-      () => selectNativeLintSourceFiles(selected.sourceRoot, [invalid]),
-      /selection is incomplete/,
+    ledger.row(`selection with ${Object.keys(invalid).at(-1)}`, () =>
+      assert.throws(
+        () => selectNativeLintSourceFiles(selected.sourceRoot, [invalid]),
+        /selection is incomplete/,
+      ),
     );
+  ledger.throwIfFailed("an incomplete selection was used");
   assert.throws(
     () => selectNativeLintSourceFiles(selected.sourceRoot, []),
     /selection has no packages/,
@@ -227,27 +238,29 @@ export function test_native_lint_producer_snapshot_preserves_bytes_and_refuses_m
     /selection proof does not match/,
   );
 
-  for (const moved of [false, true]) {
-    const input = seed();
-    let changed = false;
-    assert.throws(
-      () =>
-        captureNativeLintProducer({
-          ...input,
-          copyFile: (source, target) => {
-            fs.copyFileSync(source, target);
-            if (!changed) {
-              fs.appendFileSync(moved ? source : target, "different bytes");
-              changed = true;
-            }
-          },
-        }),
-      {
-        message:
-          "Native lint producer changed during capture or its copied bytes differ",
-      },
-    );
-  }
+  for (const moved of [false, true])
+    ledger.row(moved ? "the source moved" : "the copy differs", () => {
+      const input = seed();
+      let changed = false;
+      assert.throws(
+        () =>
+          captureNativeLintProducer({
+            ...input,
+            copyFile: (source, target) => {
+              fs.copyFileSync(source, target);
+              if (!changed) {
+                fs.appendFileSync(moved ? source : target, "different bytes");
+                changed = true;
+              }
+            },
+          }),
+        {
+          message:
+            "Native lint producer changed during capture or its copied bytes differ",
+        },
+      );
+    });
+  ledger.throwIfFailed("a moved or damaged capture was accepted");
   const linked = seed();
   const outside = TestProject.tmpdir("ttsc-lint-snapshot-external-");
   fs.symlinkSync(

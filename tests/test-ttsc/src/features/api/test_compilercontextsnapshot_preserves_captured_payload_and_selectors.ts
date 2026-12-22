@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { CompilerContextSnapshot } from "../../../../../packages/ttsc/src/internal/CompilerContextSnapshot";
 import type { ITtscCompilerContext } from "../../../../../packages/ttsc/src/structures/ITtscCompilerContext";
 import type { ITtscProjectPluginConfig } from "../../../../../packages/ttsc/src/structures/ITtscProjectPluginConfig";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Distinguishes captured plugin JSON from host selection and worker pairing.
@@ -90,29 +91,39 @@ export function test_compilercontextsnapshot_preserves_captured_payload_and_sele
       { transform: "absent-plugin" },
     ],
   };
-  for (const copy of [
-    CompilerContextSnapshot.clone(captured),
-    CompilerContextSnapshot.restorePlugins(workerContext, channel),
-    CompilerContextSnapshot.restorePlugins(captured, undefined),
-  ]) {
-    assert.ok(copy.plugins !== undefined && copy.plugins !== false);
-    assert.deepEqual(
-      [
-        copy.plugins[0]!.enabled,
-        copy.plugins[0]!.transform,
-        copy.plugins[0]!.configFile,
-      ],
-      [true, "host-plugin", "host.json"],
-    );
-    assert.deepEqual(CompilerContextSnapshot.serializePlugins(copy), [
-      wire,
-      undefined,
-    ]);
-    assert.equal(JSON.stringify(copy.plugins[0]), wire);
-    assert.equal(JSON.stringify(copy.plugins[1]), undefined);
-    assert.notEqual(copy.env, captured.env);
-    assert.deepEqual(copy.env, { PRESENT: "original", ABSENT: undefined });
-  }
+  const ledger = new TestFailureLedger();
+  for (const [name, take] of [
+    ["clone", () => CompilerContextSnapshot.clone(captured)],
+    [
+      "restore in a worker",
+      () => CompilerContextSnapshot.restorePlugins(workerContext, channel),
+    ],
+    [
+      "restore without a channel",
+      () => CompilerContextSnapshot.restorePlugins(captured, undefined),
+    ],
+  ] as const)
+    ledger.row(name, () => {
+      const copy = take();
+      assert.ok(copy.plugins !== undefined && copy.plugins !== false);
+      assert.deepEqual(
+        [
+          copy.plugins[0]!.enabled,
+          copy.plugins[0]!.transform,
+          copy.plugins[0]!.configFile,
+        ],
+        [true, "host-plugin", "host.json"],
+      );
+      assert.deepEqual(CompilerContextSnapshot.serializePlugins(copy), [
+        wire,
+        undefined,
+      ]);
+      assert.equal(JSON.stringify(copy.plugins[0]), wire);
+      assert.equal(JSON.stringify(copy.plugins[1]), undefined);
+      assert.notEqual(copy.env, captured.env);
+      assert.deepEqual(copy.env, { PRESENT: "original", ABSENT: undefined });
+    });
+  ledger.throwIfFailed("a copy lost the captured payload or a selector");
   assert.equal(conversions, 1);
   assert.equal(undefinedConversions, 1);
   assert.equal(

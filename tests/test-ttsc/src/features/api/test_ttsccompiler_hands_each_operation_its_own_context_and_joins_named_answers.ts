@@ -180,6 +180,7 @@ export async function test_ttsccompiler_hands_each_operation_its_own_context_and
           cacheDir: place(cache),
         });
     });
+  ledger.throwIfFailed("an operation had the wrong context");
   new TtscCompiler({ cacheDir: "cache" }, lanes).compile();
   assert.equal(
     contexts.at(-1)!.cacheDir,
@@ -269,7 +270,7 @@ export async function test_ttsccompiler_hands_each_operation_its_own_context_and
         assert.equal((result.error as Error).message, message);
       }
     });
-  ledger.throwIfFailed("an operation had the wrong context or end");
+  ledger.throwIfFailed("an operation ended in the wrong form");
   assert.throws(
     () =>
       new TtscCompiler(

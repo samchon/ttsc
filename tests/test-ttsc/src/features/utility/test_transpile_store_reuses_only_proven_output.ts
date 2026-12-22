@@ -118,6 +118,7 @@ export async function test_transpile_store_reuses_only_proven_output(): Promise<
       expect(label, source, "1.0.0:esm:two", 1);
       assert.equal(fs.readFileSync(entry, "utf8"), intact);
     });
+  ledger.throwIfFailed("a damaged entry was served or kept");
 
   expect("other compiler", source, "2.0.0:esm:two", 1, { version: "2.0.0" });
   assert.equal(entries().length, 1, "a new compiler retires the old entries");
@@ -135,7 +136,7 @@ export async function test_transpile_store_reuses_only_proven_output(): Promise<
       expect(label, file, `2.0.0:esm:${label}`, 1, { version: "2.0.0" });
       expect(label, file, `2.0.0:esm:${label}`, 1, { version: "2.0.0" });
     });
-  ledger.throwIfFailed("the store kept or served the wrong output");
+  ledger.throwIfFailed("a temporary source was served from the store");
   assert.equal(entries().length, 1, "temporary sources leave no entry");
   expect("unwritable store", source, "1.0.0:esm:two", 1, {
     directory: source,

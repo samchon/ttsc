@@ -5,6 +5,7 @@ import path from "node:path";
 import { TtscService } from "../../../../../packages/ttsc/src/TtscService";
 import { readProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/readProjectConfig";
 import type { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
 import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
@@ -129,6 +130,7 @@ export async function test_ttscservice_asks_its_one_host_for_exactly_what_it_was
   // 3. What is no answer is a failure, never an absent file or a refusal. An
   // answer of the wrong shape costs its own request; after a line that is no
   // object, or the end of the host, nothing is asked again.
+  const ledger = new TestFailureLedger();
   for (const [reply, ask, message, survives] of [
     ["{", (held) => held.transformFile(main), /malformed reply: \{/, false],
     [{ updated: true }, (held) => held.transformFile(main), /reply/, true],
@@ -140,20 +142,24 @@ export async function test_ttscservice_asks_its_one_host_for_exactly_what_it_was
     (held: TtscService) => Promise<unknown>,
     RegExp,
     boolean,
-  ][]) {
-    const failing = open();
-    const label = JSON.stringify(reply);
-    await assert.rejects(() => said(reply, () => ask(failing)), message, label);
-    lines.length = 0;
-    const next = () =>
-      said({ found: true, typescript: "next" }, () =>
-        failing.transformFile(main),
-      );
-    if (survives) assert.equal(await next(), "next", label);
-    else await assert.rejects(next, message, label);
-    assert.equal(lines.length, survives ? 1 : 0, label);
-    failing.dispose();
-  }
+  ][])
+    await ledger.rowAsync(JSON.stringify(reply), async () => {
+      const failing = open();
+      try {
+        await assert.rejects(() => said(reply, () => ask(failing)), message);
+        lines.length = 0;
+        const next = () =>
+          said({ found: true, typescript: "next" }, () =>
+            failing.transformFile(main),
+          );
+        if (survives) assert.equal(await next(), "next");
+        else await assert.rejects(next, message);
+        assert.equal(lines.length, survives ? 1 : 0);
+      } finally {
+        failing.dispose();
+      }
+    });
+  ledger.throwIfFailed("a wrong answer was not a failure of its own");
 
   // 4. A request cancelled beforehand leaves the host to the others.
   await assert.rejects(
