@@ -388,7 +388,7 @@ export function runExternalEmitProvenance(options: {
     for (const output of written) emittedSourceProofFailures[output] = failure!;
   const programFiles =
     options.reportProgramFiles === true && !observed && listed.length !== 0
-      ?listed.map((file) => path.resolve(file))
+      ? listed.map((file) => path.resolve(file))
       : undefined;
   return {
     ...result,
