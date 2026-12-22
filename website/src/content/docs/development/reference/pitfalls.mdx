@@ -267,19 +267,9 @@ npx ttsc clean
 
 ## A Patch of the Installed `ttsc` Has No Effect
 
-`ttsc`, `ttsx` and `ttscserver` load their modules from one file, `lib/pack.js`. The separate `lib/**/*.js` files hold the same code. A module whose separate file was edited runs from that file. All modules run from their separate files when a patch tool left its mark:
+Patch the separate `lib/**/*.js` files of `ttsc`, never `lib/pack.js`. `ttsc`, `ttsx` and `ttscserver` load their modules from `lib/pack.js`, which holds the same code in one file. A module whose separate file was edited runs from that file.
 
-- the folder name `pnpm patch` or Yarn's `patch:` protocol gives the package
-- the entry `ttsc@patch:` in `node_modules/.yarn-state.yml`, which Yarn writes with `nodeLinker: node-modules`
-- the `.bun-tag-*` file of `bun patch`
-- a patch file of `ttsc` in the `patches` folder beside the `node_modules` that holds the package, such as `patches/ttsc+1.0.0.patch` of `patch-package`
-
-Always patch the separate file, never `lib/pack.js`. An edit without a mark, by hand or with another `--patch-dir` of `patch-package`, has two limits:
-
-- It is not seen when it keeps the length of the file and its modification time is at most two seconds later than that of `lib/pack.js`.
-- Builds that the unedited `ttsc` stored are still reused. Run `npx ttsc clean` after the edit.
-
-Create a file named `.patched` beside the `package.json` of `ttsc`, and make it part of the patch, to remove both limits.
+The edit may come from any patch tool or from an editor. It needs no mark and no `npx ttsc clean`: builds that `ttsc` stored before the edit are not reused.
 
 ## `version` is a smoke verb
 

@@ -1,8 +1,10 @@
-// Writes `lib/pack.js`, the one file the executable entries load.
+// Writes `lib/pack.js`, the one file the executable entries load, and
+// `lib/contents.js`, which tells whether a separate file still holds the text
+// that was packed.
 //
 // A process that starts from the plain compiler output resolves, reads and
 // compiles about 300 small files before any work. The pack holds the same
-// modules without their documentation, so a start reads the entry and the pack.
+// modules without their documentation, so a start reads the entry and these two.
 //
 // Every separate module file stays, with its path and its content. Only the
 // entries change: their first line replaces `require` by the one of the pack.
@@ -39,11 +41,11 @@ const COMPANIONS = [
 ];
 
 const PACK = "lib/pack.js";
+const CONTENTS = "lib/contents.js";
 
 /** Tells who patches the installed package which copy runs. */
 const NOTICE = `// Generated. Do not patch this file. Patch the separate file of the module: it
-// runs in place of its copy here. A file named .patched beside package.json makes
-// every module run from its separate file.
+// runs in place of its copy in lib/pack.js.
 `;
 
 /**
@@ -54,33 +56,6 @@ const NOTICE = `// Generated. Do not patch this file. Patch the separate file of
  * @param {readonly string[]} companions Extra modules, below `root`.
  */
 function pack(root, entries, companions) {
-  const sources = {};
-  const stamps = {};
-  const modules = fs
-    .readdirSync(path.join(root, "lib"), { recursive: true })
-    .map((file) => `lib/${file.split(path.sep).join("/")}`)
-    .filter((file) => file.endsWith(".js"))
-    .sort();
-  for (const file of [...modules, ...companions])
-    if (file !== PACK && !entries.includes(file)) {
-      const bytes = fs.readFileSync(path.join(root, file));
-      sources[file] = strip(file, bytes.toString("utf8"));
-      stamps[file] = [
-        bytes.length,
-        crypto.createHash("sha256").update(bytes).digest("base64"),
-      ];
-    }
-
-  // Text beyond ASCII would make V8 keep the whole pack in two-byte strings.
-  const table = JSON.stringify(sources, null, 1).replace(
-    /[^\0-\x7f]/g,
-    (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
-  fs.writeFileSync(
-    path.join(root, PACK),
-    `"use strict";\n${NOTICE}module.exports = (${load.toString()})(require, module, ${table}, ${JSON.stringify(stamps)});\n`,
-  );
-
   const directive = /^"use strict";/m;
   for (const file of entries) {
     const location = path.join(root, file);
@@ -98,6 +73,41 @@ function pack(root, entries, companions) {
       ),
     );
   }
+
+  const sources = {};
+  const digests = {};
+  const modules = fs
+    .readdirSync(path.join(root, "lib"), { recursive: true })
+    .map((file) => `lib/${file.split(path.sep).join("/")}`)
+    .filter(
+      (file) => file.endsWith(".js") && file !== PACK && file !== CONTENTS,
+    )
+    .sort();
+  for (const file of [...modules, ...companions]) {
+    const bytes = fs.readFileSync(path.join(root, file));
+    digests[file] = crypto.createHash("sha256").update(bytes).digest("base64");
+    if (!entries.includes(file))
+      sources[file] = strip(file, bytes.toString("utf8"));
+  }
+
+  // Text beyond ASCII would make V8 keep the whole pack in two-byte strings.
+  const table = JSON.stringify(sources, null, 1).replace(
+    /[^\0-\x7f]/g,
+    (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  const generate = (file, body, ...values) =>
+    fs.writeFileSync(
+      path.join(root, file),
+      `"use strict";\n${NOTICE}module.exports = (${body.toString()})(require, module, ${values.join(", ")});\n`,
+    );
+  generate(PACK, load, table);
+  generate(
+    CONTENTS,
+    contents,
+    JSON.stringify(digests, null, 1),
+    "Date.now",
+    "process.env.TTSC_CACHE_DIR",
+  );
 }
 
 /**
@@ -152,59 +162,16 @@ function strip(file, source) {
  * its real filename. A module already loaded from its file is therefore shared,
  * and a later load of the file finds the packed one.
  *
- * WARNING (samchon/ttsc#2522): the pack is a copy, so an edit of a separate file
- * did nothing. A patched package therefore gets Node's own `require`. pnpm and
- * Yarn name the folder of a patched package after the patch, and Bun leaves a
- * file in the package. `patch-package`, and pnpm with hoisted packages, leave
- * nothing there, so the `patches` folder beside the `node_modules` tells. Yarn's
- * `node-modules` linker names the patch only in the state file of the project.
- * Both hold for every copy of ttsc there. The stores name a patched package by
- * the same marks (`packageBuildLabel`); change both together.
- *
- * WARNING (samchon/ttsc#2483): an edit by hand, or by a tool with a patch folder
- * of another name, leaves no mark. Each module therefore asks once for the size
- * and time of its separate file before it runs from the pack, one request where
- * Node's loader makes several and reads the file. Another size is an edit. A
- * file written later than the pack is compared by content. The slack covers an
- * installer that writes the files one after another, and a file beyond it costs
- * one read. So one edit stays unseen: same length, and no later than the slack.
+ * WARNING (samchon/ttsc#2483): the pack is a copy, so an edit of a separate file
+ * by a patch tool or by hand did nothing. Each module therefore runs from its
+ * separate file when `contents` finds another text there.
  */
-function load(native, owner, sources, stamps) {
+function load(native, owner, sources) {
   const Module = native("node:module");
   const path = native("node:path");
   const vm = native("node:vm");
-  const fs = native("node:fs");
+  const { edited } = native("./contents.js");
   const root = path.dirname(path.dirname(owner.filename)) + path.sep;
-  const patched = () => {
-    if (
-      /[\\/](?:[^\\/]*_patch_hash=|ttsc-patch-)[^\\/]*[\\/]/.test(root) ||
-      fs
-        .readdirSync(root)
-        .some((name) =>
-          /^\.(?:patched$|patch-package\.json$|bun-tag-)/.test(name),
-        )
-    )
-      return true;
-    let folder = path.dirname(root);
-    while (folder !== path.dirname(folder)) {
-      const installed = path.basename(folder) === "node_modules";
-      folder = path.dirname(folder);
-      const patches = path.join(folder, "patches");
-      if (
-        installed &&
-        fs.statSync(patches, { throwIfNoEntry: false })?.isDirectory() &&
-        fs
-          .readdirSync(patches)
-          .some((name) => /(?:^|\+\+)ttsc[+@.].*patch$/.test(name))
-      )
-        return true;
-      const state = path.join(folder, "node_modules", ".yarn-state.yml");
-      if (fs.existsSync(state))
-        return fs.readFileSync(state, "utf8").includes('\n"ttsc@patch:');
-    }
-    return false;
-  };
-  if (patched()) return Module.createRequire;
   // Behind the load hooks of another preload, some Node releases give an
   // imported module a `require` without its cache.
   const cache = native.cache ?? Module.createRequire(owner.filename).cache;
@@ -222,30 +189,12 @@ function load(native, owner, sources, stamps) {
     return undefined;
   };
 
-  const SLACK = 2_000;
-  let written;
-  /** Whether the separate file of a packed module no longer holds its text. */
-  const edited = (filename, key) => {
-    const stat = fs.statSync(filename, { throwIfNoEntry: false });
-    if (stat === undefined) return false;
-    const [size, digest] = stamps[key];
-    if (stat.size !== size) return true;
-    written ??= fs.statSync(owner.filename).mtimeMs;
-    return (
-      stat.mtimeMs > written + SLACK &&
-      native("node:crypto")
-        .createHash("sha256")
-        .update(fs.readFileSync(filename))
-        .digest("base64") !== digest
-    );
-  };
-
   const evaluate = (filename) => {
     const cached = cache[filename];
     if (cached !== undefined) return cached.exports;
     const key = filename.slice(root.length).split(path.sep).join("/");
     // Node loads the edited file, and what that file requires, from the disk.
-    if (edited(filename, key)) return native(filename);
+    if (edited(key)) return native(filename);
     const module = new Module(filename, owner);
     module.filename = filename;
     module.paths = owner.paths;
@@ -298,7 +247,144 @@ function load(native, owner, sources, stamps) {
   return requireFrom;
 }
 
-module.exports = { ENTRIES, pack };
+/**
+ * Body of `lib/contents.js`, written there as text like the pack.
+ *
+ * It answers from the content of the separate files alone. No mark of a patch
+ * tool and no time tells an edit: tools leave no common mark, and they write
+ * right behind the installer, often without changing the length of a file.
+ *
+ * WARNING (samchon/ttsc#2483): reading every file on every start would cost what
+ * the pack saves. A content is therefore kept with the size, the modification
+ * time and the change time of its file, and an unchanged file costs one `stat`.
+ * A program cannot set the change time. A file changed within the last two
+ * seconds could change again without moving it, so its content is not kept.
+ *
+ * The contents are kept in the `identities` part of the ttsc cache, whose
+ * collection and `ttsc clean` then cover them: the absolute `TTSC_CACHE_DIR`, or
+ * the default cache of the outermost `node_modules` that holds the package.
+ * Where nothing can be written, each process reads the files it asks about.
+ *
+ * `label` names every edit together, for whoever stores what this code made.
+ */
+function contents(native, owner, digests, now, configured) {
+  const fs = native("node:fs");
+  const path = native("node:path");
+  const root = path.dirname(path.dirname(owner.filename));
+  const hash = () => native("node:crypto").createHash("sha256");
+
+  const parts = root.split(path.sep);
+  const outermost = parts.indexOf("node_modules");
+  const modules =
+    outermost === -1
+      ? path.join(root, "node_modules")
+      : parts.slice(0, outermost + 1).join(path.sep);
+  const cache = configured || path.join(modules, ".cache", "ttsc");
+  const identities = path.join(cache, "identities");
+  const name = path.relative(modules, root).replace(/[^\w.@+-]/g, "_");
+  const record = path.join(identities, `package.${name.slice(-120)}.json`);
+  const keepable = path.isAbsolute(cache);
+
+  let kept;
+  const keptFiles = () => {
+    if (!keepable) return {};
+    try {
+      const read = JSON.parse(fs.readFileSync(record, "utf8"));
+      return read.root === root ? { ...read.files } : {};
+    } catch {
+      return {};
+    }
+  };
+  let unkept = false;
+  const keep = () => {
+    if (!unkept || !keepable) return;
+    unkept = false;
+    // Creates no parent of its own, and follows no link below `node_modules`.
+    const directory = (location) => {
+      try {
+        fs.mkdirSync(location);
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+      }
+      if (!fs.lstatSync(location).isDirectory())
+        throw new Error(`${location} is no directory.`);
+    };
+    const staged = `${record}.${process.pid}-${Math.random()}.tmp`;
+    try {
+      if (!configured) {
+        directory(path.dirname(cache));
+        directory(cache);
+        // The mark by which `SourceBuildCacheLayout` knows a default cache.
+        try {
+          fs.writeFileSync(path.join(cache, ".workspace-root"), "1\n", {
+            flag: "wx",
+          });
+        } catch (error) {
+          if (error.code !== "EEXIST") throw error;
+        }
+      }
+      directory(identities);
+      fs.writeFileSync(staged, JSON.stringify({ root, files: kept }), {
+        flag: "wx",
+      });
+      fs.renameSync(staged, record);
+    } catch {
+      // The next process reads the files again.
+      try {
+        fs.rmSync(staged, { force: true });
+      } catch {}
+    }
+  };
+
+  const known = new Map();
+  /** Digest of a separate file; undefined for one that is gone. */
+  const digestOf = (key) => {
+    if (known.has(key)) return known.get(key);
+    const file = path.join(root, key);
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    let digest;
+    if (stat !== undefined) {
+      const stamp = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+      kept ??= keptFiles();
+      if (kept[key]?.[0] === stamp) digest = kept[key][1];
+      else {
+        digest = hash().update(fs.readFileSync(file)).digest("base64");
+        if (now() - stat.ctimeMs > 2_000) {
+          kept[key] = [stamp, digest];
+          unkept = true;
+        }
+      }
+    }
+    known.set(key, digest);
+    return digest;
+  };
+  const isEdited = (key) => ![undefined, digests[key]].includes(digestOf(key));
+  const edits = () => {
+    const keys = Object.keys(digests).filter(isEdited);
+    keep();
+    return keys;
+  };
+
+  return {
+    /** Whether the separate file of a module no longer holds the packed text. */
+    edited: (key) => {
+      const answer = isEdited(key);
+      // One write then serves every module of the later starts.
+      if (unkept && keepable) edits();
+      return answer;
+    },
+    /** Digest of all edits together; undefined without one. */
+    label: () => {
+      const keys = edits();
+      if (keys.length === 0) return undefined;
+      const all = hash();
+      for (const key of keys) all.update(`${key}\0${digestOf(key)}\0`);
+      return all.digest("hex");
+    },
+  };
+}
+
+module.exports = { ENTRIES, contents, pack };
 
 if (require.main === module)
   pack(path.resolve(__dirname, ".."), ENTRIES, COMPANIONS);
