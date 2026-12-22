@@ -255,16 +255,26 @@ func deprecatedJSDocTagOf(node *shimast.Node) *shimast.Node {
 // jsdocDeprecatedComment returns the reason written behind `@deprecated`, on one
 // line. Empty when the tag has none.
 func jsdocDeprecatedComment(tag *shimast.Node) string {
+  file := shimast.GetSourceFileOfNode(tag)
+  // The parser drops the white space behind the name of a link and the line
+  // break behind the link, so the source tells whether the next word is apart.
+  // `{@link https://a.b}` has the name `https`.
+  separator := func(end int) string {
+    if file != nil && end < len(file.Text()) && strings.IndexByte(" \t\r\n", file.Text()[end]) >= 0 {
+      return " "
+    }
+    return ""
+  }
   var reason strings.Builder
   for _, part := range tag.Comments() {
-    text := shimast.NodeText(part)
-    if part.Kind != shimast.KindJSDocText {
-      // `{@link name label}` keeps its name apart from its text.
-      if name := part.Name(); name != nil {
-        text = shimast.NodeText(name) + text
-      }
+    if part.Kind == shimast.KindJSDocText {
+      reason.WriteString(shimast.NodeText(part))
+      continue
     }
-    reason.WriteString(text)
+    if name := part.Name(); name != nil {
+      reason.WriteString(shimast.NodeText(name) + separator(name.End()))
+    }
+    reason.WriteString(shimast.NodeText(part) + separator(part.End()))
   }
   return strings.Join(strings.Fields(reason.String()), " ")
 }

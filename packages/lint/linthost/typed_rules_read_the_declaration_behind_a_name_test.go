@@ -63,11 +63,12 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-deprecated", source: "/** @deprecated */\nconst { a, b: [c] } = { a: 1, b: [2] };\na;\nc;", lines: []int{3, 4}, texts: []string{"a", "c"}},
     {rule: "no-deprecated", source: "/** @deprecated Use {@link next} instead. */\nfunction old() {}\nfunction next() {}\nold();", lines: []int{4}, message: "`old` is deprecated. Use next instead."},
     {rule: "no-deprecated", source: "/** @deprecated */\nfunction Old(p: {}) { return null; }\nconst x = <Old></Old>;\nconst y = <Old />;", lines: []int{3, 4}, texts: []string{"Old", "Old"}, tsx: true},
-    {rule: "no-deprecated", source: "declare namespace a { /** @deprecated */ function Old(p: {}): null; }\nconst x = <a.Old></a.Old>;", lines: []int{2}, texts: []string{"Old"}, tsx: true},
+    {rule: "no-deprecated", source: "declare namespace a {\n  /** @deprecated */\n  function Old(p: {}): null;\n}\nconst x = <a.Old></a.Old>;", lines: []int{5}, texts: []string{"Old"}, tsx: true},
     {rule: "no-deprecated", source: "class C {\n  m(a: string): void;\n  /** @deprecated */\n  m(a: number): void;\n  m(a: unknown) {}\n}\ndeclare const c: C;\nc.m('a'); (c.m)('a'); c.m!('a');\nc.m(1);\n(c.m)(1);\nc.m!(1);", lines: []int{9, 10, 11}, texts: []string{"m", "m", "m"}},
     {rule: "no-deprecated", source: "declare function t(a: TemplateStringsArray): void;\n/** @deprecated */\ndeclare function t(a: TemplateStringsArray, b: number): void;\nt`a`;\nt`${1}`;", lines: []int{5}, texts: []string{"t"}},
     {rule: "no-deprecated", source: "/** @deprecated */\ndeclare const f: () => void;\nf();", lines: []int{3}, texts: []string{"f"}},
     {rule: "no-deprecated", source: "/**\n * @deprecated Use {@link next the next}\n * instead.\n */\nfunction old() {}\nfunction next() {}\nold();", lines: []int{7}, message: "`old` is deprecated. Use next the next instead."},
+    {rule: "no-deprecated", source: "/** @deprecated See {@link https://a.b/c}. */\nfunction old() {}\nold();", lines: []int{3}, message: "`old` is deprecated. See https://a.b/c."},
     {rule: "no-deprecated", source: "import old, { lib } from './star';\nold();\nlib.newFn();\nlib.oldFn();", lines: []int{2, 4}, texts: []string{"old", "oldFn"}},
     {rule: "no-deprecated", source: "import { ring } from './ring-a';\nring;"},
 
@@ -174,7 +175,7 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
 
   // The two ring modules take one name from each other, so it stands for nothing.
   files := map[string]string{
-    "src/lib.ts":    "/** @deprecated Use newFn instead. */\nexport function oldFn(): number { return 1; }\nexport function newFn(): number { return 1; }\nexport const box = { /** @deprecated */ oldField: 1, freshField: 2 };\n",
+    "src/lib.ts":    "/** @deprecated Use newFn instead. */\nexport function oldFn(): number { return 1; }\nexport function newFn(): number { return 1; }\nexport const box = {\n  /** @deprecated */\n  oldField: 1,\n  freshField: 2,\n};\n",
     "src/again.ts":  "/** @deprecated Import it from lib. */\nexport { newFn as movedFn } from './lib';\nexport { oldFn as passedFn } from './lib';\n",
     "src/star.ts":   "export * as lib from './lib';\n/** @deprecated */\nexport default function old() {}\n",
     "src/ring-a.ts": "export { ring } from './ring-b';\n",
