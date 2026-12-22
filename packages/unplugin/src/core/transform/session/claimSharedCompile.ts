@@ -167,6 +167,8 @@ const MARKING = new Map<string, Promise<void>>();
  *   payload; a replacement still requires the caller's full proof.
  * @param options.io Filesystem operations on manifests and payloads; tests
  *   count and order them.
+ * @param options.pause Waits between two looks at a held lock; a timer by
+ *   default.
  * @evidence contracts/common.md#principled-implementation
  *   Filesystem directory creation coordinates independent workers, and owned
  *   tokens distinguish a claim from another holder at the same pathname.
@@ -248,9 +250,14 @@ export async function claimSharedCompile(
   ) & {
     limits?: Partial<SharedCompileStoreLimits>;
     io?: SharedCompilePayloads.IO;
+    pause?: (milliseconds: number) => Promise<unknown>;
   },
 ): Promise<TtscSharedCompileClaim | undefined> {
   const io = options.io ?? fs.promises;
+  const pause =
+    options.pause ??
+    ((milliseconds: number) =>
+      new Promise((resolve) => setTimeout(resolve, milliseconds)));
   const name = `${identity}-${state}`;
   const publication = path.join(store, `${name}.json`);
   const lock = path.join(store, `${name}.lock`);
@@ -324,7 +331,7 @@ export async function claimSharedCompile(
         await reclaim(lock, stale);
         continue;
       }
-      await new Promise((resolve) => setTimeout(resolve, wait));
+      await pause(wait);
       wait = Math.min(wait * 2, MAX_WAIT_MS);
     }
   } catch {
