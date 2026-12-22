@@ -11,7 +11,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Seed a real output and associate it with its listed source.
  * 2. Admit both upstream file version forms and reject missing versions.
  * 3. Deny pending owners, malformed lists and aliases still awaiting emit.
- * 4. Drop the outputs of a removed source, and every output of a failed check.
+ * 4. Refuse an output with two owners, a moved or unreadable owner, another hard
+ *    link's version, or no ordinary file of its own.
+ * 5. Drop the outputs of a removed source, and every output of a failed check.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production carry verifier over private source, output and build info files.
  * @evidence contracts/testing.md#independent-expectations The fixture fixes the owner and the one-based upstream file IDs.
@@ -25,7 +27,14 @@ export function test_runtime_incremental_requires_file_versions(): void {
   const buildInfoFile = path.join(dir, ".ttsc.tsbuildinfo");
   fs.writeFileSync(source, "export const a = 1;");
   fs.writeFileSync(output, "exports.a = 1;");
-  const accepts = (fields: Record<string, unknown>) => {
+  type Carry = Parameters<
+    typeof RuntimeIncrementalState.verifyCarriedOutputs
+  >[0];
+  const accepts = (
+    fields: Record<string, unknown>,
+    change: Partial<Carry> = {},
+    owners: string[] = [source],
+  ) => {
     fs.writeFileSync(
       buildInfoFile,
       JSON.stringify({
@@ -39,7 +48,7 @@ export function test_runtime_incremental_requires_file_versions(): void {
       emitDir: dir,
       seed: {
         previousEmitDir: dir,
-        emittedSources: { [output]: [source] },
+        emittedSources: { [output]: owners },
         seededFiles: ["a.js"],
         buildInfoFile,
       },
@@ -48,6 +57,7 @@ export function test_runtime_incremental_requires_file_versions(): void {
       predictOutputs: () => [output],
       status: 0,
       skipDiagnosticsCheck: false,
+      ...change,
     }).ok;
   };
   assert.equal(accepts({}), true);
@@ -104,6 +114,60 @@ export function test_runtime_incremental_requires_file_versions(): void {
     },
   ])
     assert.equal(accepts(fields), false, JSON.stringify(fields));
+
+  // A second source of the program: its state leaves the first one's alone,
+  // but a list that names no such file says nothing about either.
+  const other = path.join(dir, "b.ts");
+  fs.writeFileSync(other, "export const b = 1;");
+  const both = { fileNames: ["./a.ts", "./b.ts"], fileInfos: ["v1", "v2"] };
+  for (const [fields, expected] of [
+    [{ changeFileSet: [2] }, true],
+    [{ affectedFilesPendingEmit: [2, [2], [2, 1]] }, true],
+    [{ changeFileSet: [3] }, false],
+    [{ changeFileSet: [1.5] }, false],
+    [{ affectedFilesPendingEmit: [3] }, false],
+    [{ affectedFilesPendingEmit: 2 }, false],
+    [{ affectedFilesPendingEmit: [[2, 1, 1]] }, false],
+    [{ affectedFilesPendingEmit: [[2, "1"]] }, false],
+    [{ version: "" }, false],
+    [{ version: 7 }, false],
+    [{ fileNames: "./a.ts" }, false],
+    [{ fileInfos: { 0: "v1" } }, false],
+  ] as const)
+    assert.equal(
+      accepts({ ...both, ...fields }),
+      expected,
+      JSON.stringify(fields),
+    );
+
+  // A version proves the name it was read under, not another hard link.
+  fs.linkSync(source, path.join(dir, "copy.ts"));
+  assert.equal(accepts({ fileNames: ["./copy.ts"] }), false);
+  assert.equal(
+    accepts({ fileNames: ["./copy.ts", "./a.ts"], fileInfos: ["v1", "v1"] }),
+    true,
+  );
+
+  // One output has one owner, before and now.
+  assert.equal(accepts(both, { listed: [source, source] }), true);
+  assert.equal(accepts(both, { listed: [source, other] }), false);
+  assert.equal(accepts(both, {}, [source, other]), false);
+  assert.equal(accepts(both, {}, [other]), false, "the owner moved");
+  assert.equal(
+    accepts(both, { listed: [source, path.join(dir, "absent.ts")] }),
+    false,
+    "a listed source that cannot be read may own the output",
+  );
+  assert.equal(
+    accepts({ changeFileSet: [1] }, { written: new Set([output]) }),
+    true,
+    "a file this build wrote needs no proof",
+  );
+  fs.unlinkSync(output);
+  assert.equal(accepts({}), false, "a missing output");
+  fs.mkdirSync(output);
+  assert.equal(accepts({}), false, "a folder in place of an output");
+  fs.rmdirSync(output);
 
   // The next build carries only what the current Program still emits.
   const file = (name: string): string => path.join(dir, name);

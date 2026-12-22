@@ -89,6 +89,54 @@ export function test_runtime_check_state_reaches_only_its_own_next_check(): void
     "damaged",
     "upstream rejects it and checks everything",
   );
+  // Every list and option that names a source moves; an absolute name stays.
+  const absolute = path.join(root, "types").split(path.sep).join("/");
+  const named = JSON.parse(
+    RuntimeIncrementalState.relocateBuildInfo(
+      JSON.stringify({
+        packageJsons: ["../../package.json"],
+        missingPackageJsons: ["../../src/package.json"],
+        options: {
+          baseUrl: "../..",
+          pathsBasePath: "../..",
+          typeRoots: ["../../types", absolute],
+          rootDirs: ["../../src"],
+          declarationDir: "./types",
+        },
+      }),
+      from,
+      to,
+      { outputsTravel: false },
+    ),
+  ) as {
+    packageJsons: string[];
+    missingPackageJsons: string[];
+    options: Record<string, string | string[]>;
+  };
+  const resolved = (value: string | string[]): string[] =>
+    [value].flat().map((name) => path.resolve(to, name));
+  assert.deepEqual(
+    [
+      named.packageJsons,
+      named.missingPackageJsons,
+      named.options.baseUrl!,
+      named.options.pathsBasePath!,
+      named.options.typeRoots!,
+      named.options.rootDirs!,
+      named.options.declarationDir!,
+    ].map(resolved),
+    [
+      [path.join(root, "package.json")],
+      [path.join(root, "src", "package.json")],
+      [root],
+      [root],
+      [path.join(root, "types"), path.join(root, "types")],
+      [path.join(root, "src")],
+      [path.join(from, "types")],
+    ],
+  );
+  assert.equal(named.options.typeRoots![1], absolute);
+
   const [stored] = fs.readdirSync(directory);
   fs.appendFileSync(path.join(directory, stored!), " ");
   assert.equal(seeds("same", "a"), false, "a damaged document seeds nothing");
@@ -124,4 +172,11 @@ export function test_runtime_check_state_reaches_only_its_own_next_check(): void
   assert.deepEqual([next.state, other.state], ["linted", undefined]);
   next.cleanup();
   other.cleanup();
+  const [session] = fs
+    .readdirSync(directory)
+    .filter((name) => name.startsWith("b."));
+  fs.appendFileSync(path.join(directory, session!), " ");
+  const damaged = open("same");
+  assert.equal(damaged.state, undefined, "a damaged session state is not read");
+  damaged.cleanup();
 }
