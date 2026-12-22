@@ -30,7 +30,18 @@ import { PluginDescriptorInputReport } from "./PluginDescriptorInputReport";
  * @evidence contracts/performance.md#bound-retention-and-release-resources The recorder lives as long as the isolated evaluator and holds one record per distinct input; open resolutions leave the stack when they settle.
  */
 export namespace PluginDescriptorInputRecorder {
-  /** One resolution this hook records, or `undefined` when it does not. */
+  /**
+   * One open resolution: the request it answers and the recorder's token.
+   *
+   * @evidence contracts/common.md#principled-implementation The request pair is what an inner hook compares to recognize the resolution an outer hook records, and the token ties the end to its beginning.
+   * @evidence contracts/common.md#clear-and-simple-design Three fields carry what the nesting check and the settlement read.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The token stays opaque, so no hook can alter what the recorder observed.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what the record stands for.
+   * @evidence contracts/portability.md#os-neutral-implementation Specifier and parent keep the spelling the hook received.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A record type runs no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A record type reuses no work.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The stack of open resolutions owns the lifetime.
+   */
   export type Resolution = {
     readonly specifier: string;
     readonly parent: string | undefined;
@@ -44,6 +55,14 @@ export namespace PluginDescriptorInputRecorder {
    * @param parent The importer, a path or a file URL, if there is one.
    * @returns The open resolution to {@link end}, or `undefined` when recording is
    *   suspended or an outer hook already records this one.
+   * @evidence contracts/common.md#principled-implementation The observation precedes the resolver, and a request equal to the innermost open one is the same resolution seen by a lower hook.
+   * @evidence contracts/common.md#clear-and-simple-design The nesting check, the observation and the push are the whole operation.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A recorder failure withdraws completeness instead of returning a resolution that proves nothing.
+   * @evidence contracts/common.md#meaningful-documentation The prose states when it runs, and the return tag when nothing is opened.
+   * @evidence contracts/portability.md#os-neutral-implementation A parent path or file URL passes unchanged to the recorder, which interprets it natively.
+   * @evidence contracts/performance.md#efficient-algorithms One comparison with the innermost entry decides nesting; the recorder owns the search.
+   * @evidence contracts/performance.md#reuse-equivalent-work A nested hook opens nothing, so each resolution is searched once.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The entry it pushes leaves the stack in end.
    */
   export function begin(
     specifier: string,
@@ -64,6 +83,15 @@ export namespace PluginDescriptorInputRecorder {
   /**
    * Settle what {@link begin} returned with the selected module, a path or a
    * file URL, or with `undefined` when the resolution failed.
+   *
+   * @evidence contracts/common.md#principled-implementation A failed resolution settles too, because the paths it found missing decide its outcome as well.
+   * @evidence contracts/common.md#clear-and-simple-design It closes the entry, hands the selection to the recorder and reports the difference.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Recording failures refuse completeness and never replace the resolver's outcome.
+   * @evidence contracts/common.md#meaningful-documentation The prose states both outcomes a caller passes.
+   * @evidence contracts/portability.md#os-neutral-implementation The selection keeps its path or URL spelling for the recorder.
+   * @evidence contracts/performance.md#efficient-algorithms The entry is found from the innermost end of the stack, and only added or withdrawn inputs are reported.
+   * @evidence contracts/performance.md#reuse-equivalent-work Inputs an earlier resolution reported are not reported again.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The open entry is removed before the recorder runs, so a failure leaves none behind.
    */
   export function end(
     resolution: Resolution | undefined,
@@ -77,7 +105,18 @@ export namespace PluginDescriptorInputRecorder {
     });
   }
 
-  /** Record a file the evaluation loads outside a resolution. */
+  /**
+   * Record a file the evaluation loads outside a resolution.
+   *
+   * @evidence contracts/common.md#principled-implementation A file loaded without a resolution decides the evaluation as much as a resolved module does.
+   * @evidence contracts/common.md#clear-and-simple-design One recorder call and one report.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable file is recorded as the recorder observes it, and a failure refuses completeness.
+   * @evidence contracts/common.md#meaningful-documentation The sentence states which files need this entry.
+   * @evidence contracts/portability.md#os-neutral-implementation The path passes unchanged to the recorder.
+   * @evidence contracts/performance.md#efficient-algorithms One input is observed and only the difference is reported.
+   * @evidence contracts/performance.md#reuse-equivalent-work The shared ledger answers a path a resolution already read.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The recorder owns the record; this call retains nothing.
+   */
   export function recordFile(file: string): void {
     attempt((recorder) => {
       recorder.recordFile(file);
@@ -88,6 +127,15 @@ export namespace PluginDescriptorInputRecorder {
   /**
    * Re-read every input once the evaluation ended, report those that moved, and
    * return the proof of the others.
+   *
+   * @evidence contracts/common.md#principled-implementation The second reading proves that an input held during the evaluation; one that moved is reported and left out of the proof.
+   * @evidence contracts/common.md#clear-and-simple-design The recorder compares, this operation reports and returns its result.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Suspended or failed recording returns an incomplete, empty proof, never a guessed one.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the second reading and what the result excludes.
+   * @evidence contracts/portability.md#os-neutral-implementation The recorder owns native path and metadata reading.
+   * @evidence contracts/performance.md#efficient-algorithms Each distinct input is read once more, however many resolutions used it.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The final reading has to be new; reusing the first would prove nothing.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The result belongs to the caller, and the recorder keeps the process's lifetime.
    */
   export function finish(): ReturnType<
     createResolutionInputRecorder.Recorder["finish"]
