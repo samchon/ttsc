@@ -164,8 +164,8 @@ export async function test_strip_config_evaluation_answers_for_every_export(): P
       broken,
     );
     assert.equal(code, 1);
-    const [printed, ...rest] = steps.filter((step) => step !== "observe");
-    assert.ok(printed?.startsWith(`stderr ${stack}`), printed);
+    const [printed = "", ...rest] = steps.filter((step) => step !== "observe");
+    assert.ok(printed.startsWith(`stderr ${stack}`), printed);
     // The reader of an Error gets its stack.
     assert.equal(/\n +at /.test(printed), /^\w*Error: /.test(stack), printed);
     assert.deepEqual(rest, [
