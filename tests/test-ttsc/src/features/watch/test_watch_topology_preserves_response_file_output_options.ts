@@ -52,7 +52,9 @@ export async function test_watch_topology_preserves_response_file_output_options
     "selected",
     "final",
     "types",
+    "types/src",
     "nested",
+    "src",
     "@literal",
   ];
   for (const directory of directories) {
@@ -104,7 +106,9 @@ export async function test_watch_topology_preserves_response_file_output_options
     after?: string[];
     config?: Record<string, unknown>;
     emit?: boolean;
-    positional?: boolean;
+    /** The Program's files, the first of which is edited; `view.tsx` alone. */
+    members?: readonly string[];
+    positional?: readonly string[];
     encoding?: "utf8-bom" | "utf16le" | "utf16be";
     expected: readonly (readonly [string, boolean])[];
   }[] = [
@@ -259,7 +263,7 @@ export async function test_watch_topology_preserves_response_file_output_options
     {
       name: "positional copy retains launcher destination",
       text: "--outDir selected --jsx react --noEmit",
-      positional: true,
+      positional: ["view.tsx"],
       expected: [
         ["configured/view.jsx", false],
         ["selected/view.js", true],
@@ -269,9 +273,105 @@ export async function test_watch_topology_preserves_response_file_output_options
     {
       name: "positional wrapper noEmit remains copy authority",
       text: "--noEmit false",
-      positional: true,
+      positional: ["view.tsx"],
       emit: false,
       expected: [["configured/view.jsx", true]],
+    },
+    {
+      name: "a configured noEmit copies no positional file",
+      text: "--strict",
+      config: { noEmit: true },
+      positional: ["view.tsx"],
+      expected: [["configured/view.jsx", true]],
+    },
+    {
+      name: "several positional files copy none",
+      text: "--strict",
+      members: ["view.tsx", "other.ts"],
+      positional: ["view.tsx", "other.ts"],
+      expected: [["configured/view.jsx", true]],
+    },
+    {
+      name: "wrapper emit overrides what the config withholds",
+      text: "--strict",
+      config: {
+        declaration: true,
+        emitDeclarationOnly: true,
+        noEmit: true,
+        outDir: null,
+      },
+      emit: true,
+      expected: [
+        ["view.jsx", false],
+        ["view.d.ts", false],
+      ],
+    },
+    {
+      name: "configured inline map",
+      text: "--strict",
+      config: { inlineSourceMap: true, outDir: null, sourceMap: true },
+      expected: [
+        ["view.jsx", false],
+        ["view.jsx.map", true],
+      ],
+    },
+    {
+      name: "null clears every configured place",
+      text: "--declarationDir null --rootDir null --tsBuildInfoFile null",
+      config: {
+        declaration: true,
+        declarationDir: "types",
+        incremental: true,
+        outDir: ".",
+        rootDir: "src",
+        tsBuildInfoFile: "selected/state.tsbuildinfo",
+      },
+      members: ["src/main.ts"],
+      expected: [
+        ["src/main.js", false],
+        ["main.js", true],
+        ["src/main.d.ts", false],
+        ["types/src/main.d.ts", true],
+        ["tsconfig.tsbuildinfo", false],
+        ["selected/state.tsbuildinfo", true],
+      ],
+    },
+    {
+      name: "default build-info follows the config's place below rootDir",
+      text: "--strict",
+      config: { incremental: true, rootDir: "src" },
+      members: ["src/main.ts"],
+      expected: [["tsconfig.tsbuildinfo", false]],
+    },
+    {
+      name: "module formats beside their sources",
+      text: "--strict",
+      config: {
+        allowJs: true,
+        declaration: true,
+        outDir: null,
+        sourceMap: true,
+      },
+      members: ["mod.mts", "com.cts", "own.mjs", "old.cjs"],
+      expected: [
+        ["mod.mjs", false],
+        ["mod.d.mts", false],
+        ["com.cjs", false],
+        ["com.d.cts", false],
+        ["own.d.mts", false],
+        ["old.d.cts", false],
+        ["mod.js", true],
+        // A script without `outDir` is no output of itself.
+        ["own.mjs.map", true],
+      ],
+    },
+    {
+      // samchon/ttsc#2751
+      name: "a JSON member is no copy of itself",
+      text: "--strict",
+      config: { outDir: "." },
+      members: ["view.tsx", "data.json"],
+      expected: [["data.json", true]],
     },
   ];
   for (const [index, profile] of profiles.entries()) {
@@ -282,11 +382,14 @@ export async function test_watch_topology_preserves_response_file_output_options
     let changeResponseDuringRead = false;
     const observed = recordWatchers(watchDirectoryThroughFsWatch);
     const passthrough = ["@flags.rsp", ...(profile.after ?? [])];
+    const names = profile.members ?? ["view.tsx"];
+    const members = names.map((name) => path.join(root, name));
+    const edited = members[0]!;
     const topology = new WatchTopology(
       {
         cwd: root,
         tsconfig: path.join(root, "tsconfig.json"),
-        files: profile.positional ? [source] : [],
+        files: (profile.positional ?? []).map((name) => path.join(root, name)),
         emit: profile.emit,
         passthrough,
       },
@@ -303,10 +406,12 @@ export async function test_watch_topology_preserves_response_file_output_options
         assert.deepEqual(options.passthrough, passthrough);
         if (changeResponseDuringRead)
           fs.writeFileSync(response, "--outDir final");
-        return [source];
+        return members;
       },
     );
     try {
+      for (const member of members)
+        fs.writeFileSync(member, "export const view = 1;\n");
       fs.writeFileSync(
         path.join(root, "tsconfig.json"),
         JSON.stringify({
@@ -315,7 +420,7 @@ export async function test_watch_topology_preserves_response_file_output_options
             jsx: "preserve",
             ...profile.config,
           },
-          files: ["view.tsx"],
+          files: names,
         }),
       );
       fs.writeFileSync(nested, "--outDir selected");
@@ -395,14 +500,14 @@ export async function test_watch_topology_preserves_response_file_output_options
         topology.refresh(false);
       }
       const beforeSource = changes.length;
-      fs.writeFileSync(source, `export const view = ${index + 2};\n`);
-      deliverWatchEvent(observed.watchers, source, "change");
+      fs.writeFileSync(edited, `export const view = ${index + 2};\n`);
+      deliverWatchEvent(observed.watchers, edited, "change");
       await topology.whenIdle();
       assert.ok(
         changes
           .slice(beforeSource)
           .some(
-            (change) => change.kind === "compiler" && change.path === source,
+            (change) => change.kind === "compiler" && change.path === edited,
           ),
       );
     } catch (cause) {

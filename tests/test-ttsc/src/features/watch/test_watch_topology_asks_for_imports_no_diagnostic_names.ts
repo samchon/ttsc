@@ -58,6 +58,10 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
     path.join(installed, "typed", "jsx-runtime.d.ts"),
     "export {};\n",
   );
+  const react = write(
+    path.join(installed, "react", "jsx-runtime.d.ts"),
+    "export {};\n",
+  );
   // Each has one member, which its manifest makes the entry or does not.
   const entries = Object.entries({
     "by-condition": { exports: { import: { types: "./d/entry.d.mts" } } },
@@ -97,7 +101,7 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
     const recorder = recordWatchers(watchDirectoryThroughFsWatch);
     const changes: WatchInputChange[] = [];
     let asked = 0;
-    const members = [main, own, typed, runtime, scoped, ...entries];
+    const members = [main, own, typed, runtime, react, scoped, ...entries];
     const topology = new WatchTopology(
       { cwd: root, files: [], passthrough, projectRoot: root, tsconfig },
       {
@@ -180,7 +184,13 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
       binding,
       ["--strict"],
     ],
-    ["an unchecked script", true, { allowJs: true }, "main.js", binding],
+    ...["js", "cjs", "mjs", "jsx"].map((extension): (typeof rows)[number] => [
+      `an unchecked .${extension} script`,
+      true,
+      { allowJs: true },
+      `main.${extension}`,
+      binding,
+    ]),
     [
       "a checked script",
       false,
@@ -188,13 +198,13 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
       "main.js",
       binding,
     ],
-    [
-      "an unchecked declaration",
+    ...["ts", "mts", "css.ts"].map((extension): (typeof rows)[number] => [
+      `an unchecked .d.${extension} declaration`,
       true,
       { skipLibCheck: true },
-      "main.d.ts",
+      `main.d.${extension}`,
       binding,
-    ],
+    ]),
     ["a checked declaration", false, {}, "main.d.ts", binding],
     ["an import for its effect", true, {}, "main.ts", 'import "untyped";\n'],
     [
@@ -234,6 +244,20 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
       "an untyped JSX runtime",
       true,
       { jsx: "react-jsx", jsxImportSource: "untyped", strict: false },
+      "main.tsx",
+      "export const value = <a />;\n",
+    ],
+    [
+      "a development JSX runtime beside the typed one",
+      true,
+      { jsx: "react-jsxdev", jsxImportSource: "typed", strict: false },
+      "main.tsx",
+      "export const value = <a />;\n",
+    ],
+    [
+      "the default JSX runtime",
+      false,
+      { jsx: "react-jsx", strict: false },
       "main.tsx",
       "export const value = <a />;\n",
     ],

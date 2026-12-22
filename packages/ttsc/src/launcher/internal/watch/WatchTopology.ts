@@ -491,9 +491,9 @@ export class WatchTopology {
    * @param openFileWatch The watches of single files, and of plugin directories
    *   whose names are read as bytes, use this owned observer; `watchFilesystem`
    *   by default.
-   * @param readDirectory Plugin-source enumeration and immediate
-   *   reload-directory fingerprints use this reader; native readdirSync by
-   *   default.
+   * @param readDirectory Plugin-source enumeration, declared-glob walks and
+   *   immediate reload-directory fingerprints use this reader; native
+   *   readdirSync by default.
    * @param getCompilerInputs Read each resolved project's absolute compiler
    *   membership; the default invokes the native compiler. Readers throw
    *   listing failures and retain ownership of their returned array, which this
@@ -5370,7 +5370,7 @@ export class WatchTopology {
         const { directory: current, parts } = stack.pop()!;
         let entries: fs.Dirent[];
         try {
-          entries = fs.readdirSync(current, { withFileTypes: true });
+          entries = this.readDirectory(current, { withFileTypes: true });
         } catch (error) {
           if (WatchFileSnapshot.vanished(error)) continue;
           throw error;
@@ -6465,13 +6465,12 @@ function inferPerSourceCompilerOutputs(
       return path.resolve(directory, path.relative(sourceRoot, stem));
     };
     if (extension === ".json") {
-      if (
-        emit.javascript &&
-        emit.resolveJsonModule &&
-        emit.outDir !== undefined
-      ) {
+      // The compiler copies every JSON member to `outDir`, whichever option
+      // admitted it, but never onto itself.
+      if (emit.javascript && emit.outDir !== undefined) {
         const jsonStem = mappedStem(emit.outDir, false);
-        if (jsonStem !== undefined) outputs.add(`${jsonStem}.json`);
+        if (jsonStem !== undefined && jsonStem !== path.resolve(stem))
+          outputs.add(`${jsonStem}.json`);
       }
       continue;
     }
@@ -6532,7 +6531,6 @@ type EffectiveCompilerEmit = {
   javascript: boolean;
   jsx?: unknown;
   outDir?: string;
-  resolveJsonModule: boolean;
   rootDir?: string;
   sourceMap: boolean;
   tsBuildInfoFile?: string;
@@ -6623,9 +6621,6 @@ function effectiveCompilerEmit(
             : typeof compilerOptions.outDir === "string"
               ? path.resolve(compilerOptions.outDir)
               : undefined,
-    resolveJsonModule:
-      passthroughBooleanOption(passthrough, "--resolveJsonModule") ??
-      compilerOptions.resolveJsonModule === true,
     rootDir:
       cliRootDir === null
         ? undefined

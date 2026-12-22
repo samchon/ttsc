@@ -172,9 +172,9 @@ async function verifyJsonCopyIsProduct(): Promise<void> {
   fs.writeFileSync(json, '{"value":1}\n');
   writeConfig(root, {
     compilerOptions: {
+      // Resolves JSON without `resolveJsonModule` (samchon/ttsc#2751).
       module: "nodenext",
       outDir: "..",
-      resolveJsonModule: true,
     },
     files: ["src/main.ts", "src/data.json"],
   });
