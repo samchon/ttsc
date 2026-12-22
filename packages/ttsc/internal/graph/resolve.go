@@ -199,19 +199,39 @@ func (m meaning) admits(kind NodeKind) bool {
   }
 }
 
+// flags are the symbol flags that state the meaning. anyMeaning needs none.
+func (m meaning) flags() shimast.SymbolFlags {
+  switch m {
+  case valueMeaning:
+    return shimast.SymbolFlagsValue
+  case typeMeaning:
+    return shimast.SymbolFlagsType
+  default:
+    return 0
+  }
+}
+
 // endpoint returns the kind of node a reference with the wanted meaning
 // reaches, and the target at the declaration that has it. `interface Foo` and
 // `const Foo` are one symbol but two nodes, so the kind and the location must
-// come from the same declaration. A symbol with no such declaration keeps the
-// kind of its first one.
+// come from the same declaration.
+//
+// Without such a declaration the symbol keeps the kind of its first one, as a
+// class that extends a constant does. The kind is "" when the symbol has the
+// meaning all the same: `const { Foo } = source` and a namespace declare no
+// node, and their use must not reach the type of that name.
 func (t *Target) endpoint(wanted meaning) (NodeKind, *Target) {
   declaration := preferredDeclaration(t.Symbol, func(declaration *shimast.Node) bool {
     return wanted.admits(declarationKind(declaration))
   })
-  if declaration == nil {
-    return symbolNodeKind(t.Symbol), t
+  if declaration != nil {
+    return declarationKind(declaration), targetAt(t.Symbol, declaration)
   }
-  return declarationKind(declaration), targetAt(t.Symbol, declaration)
+  kind := symbolNodeKind(t.Symbol)
+  if !wanted.admits(kind) && shimast.SymbolFlagsOf(t.Symbol)&wanted.flags() != 0 {
+    return "", t
+  }
+  return kind, t
 }
 
 // targetAt locates symbol at one of its declarations.

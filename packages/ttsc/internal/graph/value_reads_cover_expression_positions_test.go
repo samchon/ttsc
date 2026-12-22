@@ -17,7 +17,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification A name that is both a value and a type must give each use the node of its meaning and export both. Build must record accesses to num, Props.label and Color from every authored reader, while preserving call edges without duplicate accesses and excluding type-only syntax.
 // @evidence contracts/testing.md#independent-expectations Each literal function body independently determines whether it reads the named module value or property. Expected relationships are authored pairs rather than a snapshot of the extractor's output.
-// @evidence contracts/testing.md#distinguishing-cases Return, arithmetic, condition, array, object, shorthand, template, assignment, anonymous closure, destructured aliases/defaults/parameters, JSX and enum uses contrast declaration names, labels, shadowed locals, type queries and direct calls. Shared names cover either declaration order, `typeof`, import types, both heritage forms, a library global and a class of a declaration file that the project augments. Existing tests own ordinary dotted and bracket access, dispatch and external leaves.
+// @evidence contracts/testing.md#distinguishing-cases Return, arithmetic, condition, array, object, shorthand, template, assignment, anonymous closure, destructured aliases/defaults/parameters, JSX and enum uses contrast declaration names, labels, shadowed locals, type queries and direct calls. Shared names cover either declaration order, `typeof`, import types, both heritage forms, a class that extends a plain constant, a destructured name and a namespace that have no node of their own, a library global and a class of a declaration file that the project augments. Existing tests own ordinary dotted and bracket access, dispatch and external leaves.
 // @evidence contracts/testing.md#execution-ownership This Go unit owns a temporary TSX project, loads and closes its compiler Program and calls Build directly; no native binary, installed consumer or agent query is launched.
 func TestValueReadsCoverExpressionPositions(t *testing.T) {
   t.Setenv(driver.LinkedPluginsEnv, "")
@@ -64,6 +64,16 @@ export class Coin implements Money { amount = 1; }
 interface Shape { side: number }
 const Shape = null as unknown as new () => Shape;
 export class Square extends Shape {}
+const Mixed = null as unknown as new () => Props;
+export class Blend extends Mixed {}
+export const { Bound } = { Bound: 1 };
+export type Bound = { amount: number };
+export function readBound() { return Bound; }
+export function takeBound(input: Bound): void {}
+export namespace Area { export const unit = 1; }
+export interface Area { size: number }
+export function readArea() { return Area; }
+export function takeArea(input: Area): void {}
 export function takeError(cause: Error): void {}
 export function makeError() { return new Error("made"); }
 export function takeLoaded(input: Loaded): void {}
@@ -137,6 +147,9 @@ declare global { interface Loaded { more: number } }
     {"Coin", NodeClass, string(file), "Money", NodeInterface, NodeVariable, EdgeHeritage},
     {"Square", NodeClass, string(file), "Shape", NodeInterface, NodeVariable, EdgeHeritage},
     {"Square", NodeClass, string(file), "Shape", NodeVariable, NodeInterface, EdgeValueAccess},
+    {"Blend", NodeClass, string(file), "Mixed", NodeVariable, NodeInterface, EdgeHeritage},
+    {"takeBound", NodeFunction, string(file), "Bound", NodeTypeAlias, NodeVariable, EdgeTypeRef},
+    {"takeArea", NodeFunction, string(file), "Area", NodeInterface, NodeVariable, EdgeTypeRef},
     {"takeError", NodeFunction, library, "Error", NodeInterface, NodeVariable, EdgeTypeRef},
     {"makeError", NodeFunction, library, "Error", NodeVariable, NodeInterface, EdgeValueCall},
     {"takeLoaded", NodeFunction, string(file), "Loaded", NodeInterface, NodeClass, EdgeTypeRef},
@@ -145,6 +158,15 @@ declare global { interface Loaded { more: number } }
     from := nodeID(string(file), use.from, use.fromKind)
     if !hasEdge(g, from, nodeID(use.file, use.name, use.kind), use.edge) || hasEdge(g, from, nodeID(use.file, use.name, use.other), use.edge) {
       t.Errorf("%s: %s edge does not reach only the %s %s", use.from, use.edge, use.kind, use.name)
+    }
+  }
+  // A destructured name and a namespace have no node, and the type is not theirs.
+  for from, to := range map[string]string{
+    "readBound": nodeID(string(file), "Bound", NodeTypeAlias),
+    "readArea":  nodeID(string(file), "Area", NodeInterface),
+  } {
+    if hasEdge(g, nodeID(string(file), from, NodeFunction), to, EdgeValueAccess) {
+      t.Errorf("%s: a value read reaches the type %s", from, to)
     }
   }
   for _, exported := range []struct {
