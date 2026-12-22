@@ -47,6 +47,8 @@ type ServerLaunchSpec = {
   id: string;
   launcher: string;
   name: string;
+  /** Version of the installed launcher, empty for a configured path. */
+  version: string;
   workspaceFolder: WorkspaceFolder;
 };
 
@@ -73,7 +75,8 @@ const IDLE_TIMEOUT = 5 * 60_000;
  * nor the restart command.
  *
  * A project whose last document closed keeps its server for a while, unless its
- * root overlaps a project in use, whose documents both servers would answer.
+ * root overlaps a project in use, whose documents both servers would answer. If
+ * ttsc was upgraded meanwhile, its next document starts the new version.
  *
  * An editor event reads the project of the active document from disk and keeps
  * the known projects of the other open directories. A different answer for the
@@ -190,10 +193,12 @@ export function createExtension<C extends EditorClient>(props: {
       }
       const config = workspace.getConfiguration("ttsc", Uri.file(candidate.cwd));
       const explicit = config.get<string>("serverPath", "").trim();
-      const launcher =
-        resolveConfiguredServerPath(explicit, candidate.cwd) ??
-        resolveTtscServerLauncher(candidate.resolveFrom);
-      if (!launcher) {
+      const configured = resolveConfiguredServerPath(explicit, candidate.cwd);
+      const server =
+        configured === undefined
+          ? resolveTtscServerLauncher(candidate.resolveFrom)
+          : { launcher: configured, version: "" };
+      if (!server) {
         continue;
       }
       seen.add(key);
@@ -201,7 +206,7 @@ export function createExtension<C extends EditorClient>(props: {
         candidate,
         cwd: candidate.cwd,
         id: key,
-        launcher,
+        ...server,
         name: `ttsc (${path.basename(candidate.cwd)})`,
         workspaceFolder: workspaceFolderFor(candidate.cwd, specs.length),
       });
@@ -544,7 +549,7 @@ export function createExtension<C extends EditorClient>(props: {
       const spec = resolveServerLaunchSpecForUri(uri);
       if (!spec || registry?.find(spec.cwd)) return;
       await stopClientRoots(rootsToStopForTarget(clientRoots(), spec.cwd));
-      startClient(spec, traceChannel, true);
+      await startClient(spec, traceChannel, true);
     });
   }
 
@@ -616,15 +621,16 @@ export function createExtension<C extends EditorClient>(props: {
       ),
     );
     await stopClientRoots([...conflicting]);
-    await registry?.idle(
-      clientEntries(unplanned.filter((root) => !conflicting.has(root))),
-    );
     for (const root of plannedRoots) {
       const spec = specs.get(rootKey(root, process.platform, identities));
       if (spec) {
-        startClient(spec, traceChannel, retry);
+        await startClient(spec, traceChannel, retry);
       }
     }
+    // After the starts, which must still see which clients were unused.
+    await registry?.idle(
+      clientEntries(unplanned.filter((root) => !conflicting.has(root))),
+    );
   }
 
   /**
@@ -697,14 +703,14 @@ export function createExtension<C extends EditorClient>(props: {
     );
   }
 
-  function startClient(
+  async function startClient(
     spec: ServerLaunchSpec,
     traceChannel: LogOutputChannel,
     retry: boolean,
-  ): void {
-    registry?.open({
+  ): Promise<void> {
+    await registry?.open({
       id: spec.id,
-      launcher: spec.launcher,
+      launcher: `${spec.launcher}\0${spec.version}`,
       root: spec.cwd,
       retry,
       create: () => {
@@ -879,6 +885,7 @@ function isSameLaunch(
   return (
     left?.id === right?.id &&
     left?.launcher === right?.launcher &&
+    left?.version === right?.version &&
     left?.candidate.tsconfig === right?.candidate.tsconfig
   );
 }

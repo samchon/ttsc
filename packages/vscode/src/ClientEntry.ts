@@ -36,6 +36,9 @@ export type ClientEntry<C extends ManagedClient> = {
   /** Physical identity key of the root when the entry was created. */
   id: string;
 
+  /** Path and version of the launcher that started the client. */
+  launcher: string;
+
   /**
    * Settles with the first start. The registry already reports a rejection, so
    * a reader may ignore it.

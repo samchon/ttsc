@@ -110,8 +110,10 @@ export class ClientRegistry<C extends ManagedClient> {
   /**
    * Start a client for a root that has none, without waiting for its server.
    *
-   * After a failed start, the same launcher is tried again only with `retry`,
-   * which stands for a decision of the user.
+   * `launcher` names one version of the server. After a failed start, the same
+   * one is tried again only with `retry`, which stands for a decision of the
+   * user. An unused client of another one ends first, so an upgrade takes
+   * effect when a project is opened again, as if its server had not stayed.
    *
    * @evidence contracts/common.md#principled-implementation
    *   The entry is registered before its start settles, so a stop or a request
@@ -124,33 +126,46 @@ export class ClientRegistry<C extends ManagedClient> {
    *   A failed start is reported unless this registry ended the client.
    *
    * @evidence contracts/common.md#meaningful-documentation
-   *   JSDoc states that the start is not awaited and what retry means.
+   *   JSDoc states that the start is not awaited, what retry means and when an
+   *   open client is replaced.
    *
    * @evidenceExclude contracts/portability.md#os-neutral-implementation
    *   It uses the identity key and launcher that the caller resolved.
    *
    * @evidence contracts/performance.md#efficient-algorithms
-   *   Two map lookups decide whether a client is created.
+   *   Map lookups decide whether a client is created or replaced.
    *
    * @evidence contracts/performance.md#reuse-equivalent-work
-   *   An open root keeps its client, also while that client starts.
+   *   An open root keeps its client, also while that client starts. Only an
+   *   unused client of another launcher is not reused.
    *
    * @evidence contracts/performance.md#bound-retention-and-release-resources
    *   A failed start removes its entry and releases its resources once.
    */
-  public open(props: {
+  public async open(props: {
     create: () => Pick<ClientEntry<C>, "client" | "release">;
     id: string;
     launcher: string;
     retry: boolean;
     root: string;
-  }): void {
+  }): Promise<void> {
     const { id, launcher, root } = props;
-    if (this.entries.has(id)) return;
+    const present = this.entries.get(id);
+    if (present !== undefined) {
+      if (!this.unused.has(present) || present.launcher === launcher) return;
+      await this.stop([present]);
+    }
     if (!props.retry && this.failures.get(id) === launcher) return;
     const { client, release } = props.create();
     const ready = client.launch();
-    const entry: ClientEntry<C> = { client, id, ready, release, root };
+    const entry: ClientEntry<C> = {
+      client,
+      id,
+      launcher,
+      ready,
+      release,
+      root,
+    };
     this.entries.set(id, entry);
     ready.then(
       () => {

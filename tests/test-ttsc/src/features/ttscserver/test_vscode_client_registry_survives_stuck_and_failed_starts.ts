@@ -53,7 +53,7 @@ export const test_vscode_client_registry_survives_stuck_and_failed_starts =
     ): ScriptedClient => {
       const root = `/ttsc-missing/${name}`;
       const client = new ScriptedClient(name, log, options.stuck ?? false);
-      target.open({
+      void target.open({
         id: root,
         root,
         launcher: options.launcher ?? "launcher.js",

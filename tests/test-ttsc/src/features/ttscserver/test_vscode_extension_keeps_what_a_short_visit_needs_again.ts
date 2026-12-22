@@ -16,10 +16,11 @@ import { AuthoredEditor } from "../../internal/AuthoredEditor";
  * 2. Leave two projects, then open one inside a project that is in use.
  * 3. Switch between open documents and count the discoveries.
  * 4. Add a project on disk and switch to it, then restart.
+ * 5. Upgrade ttsc while a project is unused and while it is in use.
  *
  * @evidence contracts/testing.md#behavioral-verification The real extension factory runs on an in-memory editor and clock. The clients it created and stopped and the discoveries that read the disk are asserted after each event.
  * @evidence contracts/testing.md#independent-expectations One unused server for five minutes is the documented limit, and the discoveries follow from which authored directory is active or changed.
- * @evidence contracts/testing.md#distinguishing-cases A return in time against an expired absence, one against two unused projects, and a separate against an overlapping root; a known, a new and a changed directory, no active document and a restart.
+ * @evidence contracts/testing.md#distinguishing-cases A return in time against an expired absence, one against two unused projects, and a separate against an overlapping root; a known, a new and a changed directory, no active document and a restart; an unused against a used server of a replaced version.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no editor and no server and waits for no time. What each event does with one plan is owned by test_vscode_extension_serves_documents_and_protects_unsaved_ones.
  */
 export const test_vscode_extension_keeps_what_a_short_visit_needs_again =
@@ -114,4 +115,32 @@ export const test_vscode_extension_keeps_what_a_short_visit_needs_again =
     await tabs.command("ttsc.server.restart");
     assert.deepEqual(tabs.discoveries, ["src", "src", "a", "b"]);
     await tabs.deactivate();
+
+    // 5. The path of the launcher stays, so only its version tells the upgrade.
+    const upgraded = new AuthoredEditor();
+    const show = async (shown: AuthoredEditor.Document): Promise<string[]> => {
+      upgraded.documents = [shown];
+      upgraded.active = shown;
+      await upgraded.fire("active", { document: shown });
+      return upgraded.take();
+    };
+    const install = (version: string): void =>
+      TestProject.writeFiles(root, {
+        "node_modules/ttsc/package.json": JSON.stringify({
+          version,
+          bin: { ttscserver: "server.js" },
+        }),
+      });
+    upgraded.documents = [a];
+    upgraded.active = a;
+    await upgraded.activate();
+    assert.deepEqual(await show(b), []);
+    install("2.0.0");
+    assert.deepEqual(await show(a), stopped("a"));
+    assert.deepEqual(upgraded.running(), ["ttsc (a)", "ttsc (b)"]);
+    assert.equal(upgraded.clients.length, 3);
+    install("3.0.0");
+    assert.deepEqual(await show(a), [], "a project in use keeps its server");
+    assert.equal(upgraded.clients.length, 3);
+    await upgraded.deactivate();
   };

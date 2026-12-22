@@ -18,12 +18,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Lay out one workspace: an app with its own `ttsc`, a package with every
  *    config name, one with a variant only, and one with none, below a directory
  *    that holds a config.
- * 2. Resolve the launcher from the app's source directory, the app and the root.
+ * 2. Resolve the launcher from the app's source directory, the app and the root,
+ *    then through one link before and after an upgrade moved it.
  * 3. Resolve candidates for the configured packages and keep one owner per file.
  *
- * @evidence contracts/testing.md#behavioral-verification resolveTtscServerLauncher returns the app's launcher from two anchors and nothing from the root; createResolutionCandidates returns the literal cwd, resolveFrom and tsconfig of each package; findProjectRoot stops at the workspace; filterNonOverlappingCandidates keeps the nested root alone.
+ * @evidence contracts/testing.md#behavioral-verification resolveTtscServerLauncher returns the app's launcher from two anchors, nothing from the root, and the version that a moved link names now; createResolutionCandidates returns the literal cwd, resolveFrom and tsconfig of each package; findProjectRoot stops at the workspace; filterNonOverlappingCandidates keeps the nested root alone.
  * @evidence contracts/testing.md#independent-expectations Expected paths are literals of the authored layout. Node itself refuses the deep launcher import with ERR_PACKAGE_PATH_NOT_EXPORTED, and the CLI's default config name is tsconfig.json.
- * @evidence contracts/testing.md#distinguishing-cases A nested install against a bare root, an exported manifest against a blocked subpath, the canonical config beside its variants against a variant alone, and an unconfigured package below a config outside the workspace.
+ * @evidence contracts/testing.md#distinguishing-cases A nested install against a bare root, an exported manifest against a blocked subpath, a link that Node has already resolved against its new target, the canonical config beside its variants against a variant alone, and an unconfigured package below a config outside the workspace.
  * @evidence contracts/testing.md#execution-ownership This unit runs the authored resolution functions in process over one temporary tree; no language client, launcher or compiler starts.
  */
 export function test_vscode_server_resolution_finds_the_launcher_and_the_project() {
@@ -79,10 +80,30 @@ export function test_vscode_server_resolution_finds_the_launcher_and_the_project
     [workspace, undefined],
   ] as const)
     assert.equal(
-      normalize(mod.resolveTtscServerLauncher(anchor)),
+      normalize(mod.resolveTtscServerLauncher(anchor)?.launcher),
       expected,
       `launcher from ${anchor}`,
     );
+
+  // A package manager upgrades by pointing the same link at another directory.
+  const link = path.join(variant, "node_modules", "ttsc");
+  fs.mkdirSync(path.dirname(link));
+  for (const version of ["1.0.0", "2.0.0"]) {
+    const stored = path.join(container, "store", version);
+    TestProject.writeFiles(stored, {
+      "package.json": JSON.stringify({
+        version,
+        bin: { ttscserver: "server.js" },
+      }),
+      "server.js": "",
+    });
+    if (version !== "1.0.0") fs.unlinkSync(link);
+    fs.symlinkSync(stored, link, "junction");
+    assert.deepEqual(mod.resolveTtscServerLauncher(variant), {
+      launcher: path.join(stored, "server.js"),
+      version,
+    });
+  }
 
   const candidateOf = (project: string) =>
     mod.createResolutionCandidates({
