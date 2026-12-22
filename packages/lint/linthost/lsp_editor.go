@@ -203,7 +203,8 @@ func (s *editorLintState) syncOverlays(overlays []serveOverlay) {
 
 // applyKnownSources updates cached programs for paths they already contain.
 // An unknown path stays on the overlay until a load can see it; it does not
-// drop the Program the way a config edit does.
+// drop the Program the way a config edit does. A buffer of a known file that
+// decides resolution, such as an imported package.json, does drop it.
 func (c *residentProgramCache) applyKnownSources(paths []string) []string {
   if c == nil || len(paths) == 0 {
     return nil
@@ -212,7 +213,7 @@ func (c *residentProgramCache) applyKnownSources(paths []string) []string {
   defer c.mu.Unlock()
   applied := make([]string, 0, len(paths))
   seen := map[string]struct{}{}
-  for _, prog := range c.entries {
+  for key, prog := range c.entries {
     known := make([]string, 0, len(paths))
     for _, path := range paths {
       if prog.sourceFileByPath(path) == nil {
@@ -224,8 +225,12 @@ func (c *residentProgramCache) applyKnownSources(paths []string) []string {
         seen[path] = struct{}{}
       }
     }
-    if len(known) > 0 {
-      prog.applyChangedSources(known, nil)
+    if len(known) == 0 {
+      continue
+    }
+    if _, _, ok := prog.applyChangedSources(known, nil); !ok {
+      prog.close()
+      delete(c.entries, key)
     }
   }
   return applied
