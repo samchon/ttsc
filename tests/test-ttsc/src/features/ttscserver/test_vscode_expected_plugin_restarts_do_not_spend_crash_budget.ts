@@ -16,6 +16,7 @@ import * as mod from "../../../../../packages/vscode/src/expectedServerRestart";
  * 4. Send one unannounced close and one error and assert both delegate.
  * 5. Close before the first start succeeded and after the client was retired, and
  *    assert both end without a restart.
+ * 6. Launch over starts that fail and succeed, and ask for messages in each phase.
  *
  * @evidence contracts/testing.md#behavioral-verification Builds the controller with createExpectedServerRestartHandler around a counting fallback, calls expectRestart then errorHandler.closed() six times, then one unannounced closed() and one error(), and asserts the returned actions and the fallback call counters.
  * @evidence contracts/testing.md#independent-expectations Supported language-client action values are authored literals: CloseAction.Restart is 2, CloseAction.DoNotRestart and ErrorAction.Continue are 1. Each announced close returns the supplied restart object by identity; unannounced closes and errors return distinct fallback objects and literal call counts.
@@ -60,7 +61,23 @@ export async function test_vscode_expected_plugin_restarts_do_not_spend_crash_bu
   );
   assert.equal(await controller.errorHandler.closed(), end);
   assert.equal(closes, 0, "a failed first start is not a crash");
-  controller.phase = "running";
+  assert.equal(controller.notification("force"), false);
+
+  // The library resolves the first start although the server is gone.
+  let starts = 0;
+  const gone = new Error("connection closed");
+  await assert.rejects(
+    controller.launch(() => (++starts === 1 ? Promise.resolve() : Promise.reject(gone))),
+    gone,
+  );
+  assert.equal(starts, 2);
+  assert.equal(controller.phase, "starting", "a failed start is not running");
+  // A rejection of the first call must not stay unhandled.
+  starts = 0;
+  await controller.launch(() => (++starts === 1 ? Promise.reject(gone) : Promise.resolve()));
+  assert.equal(controller.phase, "running");
+  assert.equal(controller.notification("force"), "force");
+  assert.equal(controller.notification(undefined), undefined);
   for (let index = 0; index < 6; index++) {
     controller.expectRestart();
     assert.equal(await controller.errorHandler.closed(), restart);
@@ -78,4 +95,7 @@ export async function test_vscode_expected_plugin_restarts_do_not_spend_crash_bu
   controller.phase = "retired";
   assert.equal(await controller.errorHandler.closed(), end);
   assert.equal(closes, 1, "a client that was given up never restarts");
+  assert.equal(controller.notification(true), false);
+  await controller.launch(() => Promise.resolve());
+  assert.equal(controller.phase, "retired", "a late start revives no client");
 }

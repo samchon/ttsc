@@ -53,9 +53,7 @@ class TtscLanguageClient extends LanguageClient implements EditorClient {
     super.error(
       message,
       data,
-      expectedRestartHandlers.get(this)?.phase === "running"
-        ? showNotification
-        : false,
+      expectedRestartHandlers.get(this)?.notification(showNotification) ?? false,
     );
   }
 
@@ -63,14 +61,9 @@ class TtscLanguageClient extends LanguageClient implements EditorClient {
     expectedRestartHandlers.get(this)?.expectRestart();
   }
 
-  public async launch(): Promise<void> {
-    // When the connection closes early, the library forgets the start it is
-    // running and that call resolves as if the server were ready. A second call
-    // returns the start in progress itself, which does reject.
-    this.start().catch(() => undefined);
-    await this.start();
-    const controller = expectedRestartHandlers.get(this);
-    if (controller?.phase === "starting") controller.phase = "running";
+  public launch(): Promise<void> {
+    // The base constructor always creates the controller.
+    return expectedRestartHandlers.get(this)!.launch(() => this.start());
   }
 
   public retire(): void {

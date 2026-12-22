@@ -87,6 +87,76 @@ export type ExpectedServerRestartHandler = {
   expectRestart(): void;
 
   /**
+   * Start the client and make it running, unless it was retired meanwhile.
+   *
+   * When the connection closes early, the library forgets the start it is
+   * running and that call resolves as if the server were ready. A second call
+   * returns the start in progress itself, which does reject.
+   *
+   * @evidence contracts/common.md#principled-implementation
+   *   Both calls use the library's public start method, whose second call is
+   *   documented to return the start in progress.
+   *
+   * @evidence contracts/common.md#clear-and-simple-design
+   *   One operation owns the transition from starting to running.
+   *
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts
+   *   A failed start rejects to the caller; only the first call's duplicate
+   *   rejection is dropped.
+   *
+   * @evidence contracts/common.md#meaningful-documentation
+   *   JSDoc states the transition and why start is called twice.
+   *
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation
+   *   It calls the supplied start and touches no path or process.
+   *
+   * @evidenceExclude contracts/performance.md#efficient-algorithms
+   *   It makes two calls and one assignment.
+   *
+   * @evidence contracts/performance.md#reuse-equivalent-work
+   *   The second call joins the start in progress and starts no other server.
+   *
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
+   *   It keeps no handle; the client owns its transport.
+   */
+  launch(start: () => Promise<void>): Promise<void>;
+
+  /**
+   * Whether an error may raise an editor message, given what the library asks.
+   *
+   * The owner reports a failed start once, where the library would raise three
+   * messages.
+   *
+   * @evidence contracts/common.md#principled-implementation
+   *   The phase decides; a running client keeps the library's own request.
+   *
+   * @evidence contracts/common.md#clear-and-simple-design
+   *   One pure decision next to the phase that it reads.
+   *
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts
+   *   The error itself is still logged by the caller; only its message is
+   *   suppressed.
+   *
+   * @evidence contracts/common.md#meaningful-documentation
+   *   JSDoc states the answer and the reason for silence outside of running.
+   *
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation
+   *   It returns a value and touches no path or process.
+   *
+   * @evidenceExclude contracts/performance.md#efficient-algorithms
+   *   It makes one comparison.
+   *
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work
+   *   It computes nothing that another request could share.
+   *
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
+   *   It keeps nothing.
+   */
+  notification(
+    requested: boolean | "force" | undefined,
+  ): boolean | "force" | undefined;
+
+  /**
    * Lifetime of the client, which its owner advances. Only a running client
    * follows the fallback crash policy and raises editor messages. Before the
    * first start succeeded and after the client was given up, the owner reports
@@ -166,6 +236,13 @@ export function createExpectedServerRestartHandler(
     expectRestart: () => {
       expected = true;
     },
+    launch: async (start) => {
+      start().catch(() => undefined);
+      await start();
+      if (controller.phase === "starting") controller.phase = "running";
+    },
+    notification: (requested) =>
+      controller.phase === "running" ? requested : false,
     phase: "starting",
   };
   return controller;

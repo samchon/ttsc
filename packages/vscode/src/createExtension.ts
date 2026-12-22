@@ -17,6 +17,9 @@ import {
   workspaceEditChangesTouchDirtyURI,
 } from "./commandEdits";
 import { resolveWithDirectoryMemo } from "./resolveWithDirectoryMemo";
+import {
+  createDocumentSelectorPattern,
+  createResolutionCandidates,
   createServerExecutable,
   createServerRootPathIdentityContext,
   executeCommandIDPrefix,
@@ -689,7 +692,7 @@ export function createExtension<C extends EditorClient>(props: {
     });
   }
 
-  async function activate(context: ExtensionContext): Promise<void> {
+  async function activate(context: vscode.ExtensionContext): Promise<void> {
     registry = new ClientRegistry({
       onStartFailure: (root, error) =>
         void window.showErrorMessage(
