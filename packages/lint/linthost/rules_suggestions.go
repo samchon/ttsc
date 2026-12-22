@@ -923,8 +923,9 @@ func staysUndefined(ctx *Context, declaration *shimast.Node) bool {
   return binding == nil || binding.declaration == declaration && len(writesTo(ctx, binding)) == 0
 }
 
-// noUndefined: literal `undefined` (vs `void 0`). Easier to misuse
-// because it's writable in older environments.
+// noUndefined: the name `undefined` (vs `void 0`), read or declared. Easier to
+// misuse because it's writable in older environments.
+// https://eslint.org/docs/latest/rules/no-undefined
 type noUndefined struct{}
 
 func (noUndefined) Name() string           { return "no-undefined" }
@@ -937,13 +938,10 @@ func (noUndefined) Check(ctx *Context, node *shimast.Node) {
   if parent == nil {
     return
   }
-  // Don't flag a declaration *named* `undefined` (noShadowRestrictedNames
-  // covers that), or a member-access / object-key position
-  // (`x.undefined`, `{ undefined: 1 }`).
+  // Don't flag a member-access / object-key position (`x.undefined`,
+  // `{ undefined: 1 }`), or the name an export has in another module.
   switch parent.Kind {
-  case shimast.KindParameter,
-    shimast.KindVariableDeclaration,
-    shimast.KindPropertyAccessExpression,
+  case shimast.KindPropertyAccessExpression,
     shimast.KindPropertyAssignment,
     shimast.KindPropertyDeclaration,
     shimast.KindPropertySignature,
@@ -956,9 +954,22 @@ func (noUndefined) Check(ctx *Context, node *shimast.Node) {
     if parent.Name() == node {
       return
     }
+  case shimast.KindParameter:
+    if declaresNothing(parent) {
+      return
+    }
   case shimast.KindBindingElement:
     // `{ undefined: x }` reads a property, `{ undefined }` declares the name.
-    if parent.AsBindingElement().PropertyName == node || parent.Name() == node {
+    if parent.PropertyName() == node || parent.Name() == node && declaresNothing(parent) {
+      return
+    }
+  case shimast.KindImportSpecifier:
+    if parent.PropertyName() == node {
+      return
+    }
+  case shimast.KindExportSpecifier:
+    if parent.Name() == node && parent.PropertyName() != nil ||
+      parent.Parent.Parent.AsExportDeclaration().ModuleSpecifier != nil {
       return
     }
   }

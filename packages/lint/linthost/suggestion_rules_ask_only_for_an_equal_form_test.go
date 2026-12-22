@@ -64,7 +64,8 @@ func TestSuggestionRulesAskOnlyForAnEqualForm(t *testing.T) {
 
     {"no-undefined", "f(undefined, { undefined, [undefined]: 1, a: undefined });", "", []string{"undefined", "undefined", "undefined", "undefined"}},
     {"no-undefined", "a.undefined; f({ undefined: 1 }); class A { undefined = 1; } class B { undefined() {} } class C { get undefined() { return 1; } } enum E { undefined } interface I { undefined: 1; }", "", nil},
-    {"no-undefined", "const { undefined: a } = b; let c: undefined; function f(undefined) {}", "", nil},
+    {"no-undefined", "function f(undefined) {} const undefined = 'a'; import { undefined } from 'b'; const { c: undefined } = d; class undefined {} f(({ undefined }) => 1);", "", []string{"undefined", "undefined", "undefined", "undefined", "undefined", "undefined"}},
+    {"no-undefined", "const { undefined: a } = b; let c: undefined; import { undefined as d } from 'e'; export { a as undefined }; export { undefined as f } from 'e'; type G = (undefined: string, { h: undefined }: any) => void;", "", nil},
 
     {"no-shadow-restricted-names", "const { a: NaN, eval } = b; const [Infinity] = b; f(function arguments() {}); try {} catch (undefined) {}", "", []string{"a: NaN", "eval", "Infinity", "function arguments() {}", "undefined"}},
     {"no-shadow-restricted-names", "import NaN, { a as Infinity } from 'a'; import * as undefined from 'b'; class eval {}", "", []string{"NaN, { a as Infinity }", "a as Infinity", "* as undefined", "class eval {}"}},
