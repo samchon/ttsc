@@ -20,7 +20,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Real check-serve cycles run a registered type-scoped rule, which records every file it is asked to check.
 // @evidence contracts/testing.md#independent-expectations Each list follows from the fixture's imports and the edited declaration; the reply is compared with a cold check.
-// @evidence contracts/testing.md#distinguishing-cases Body, comment, private and unexported edits are told apart from written, inferred, internal and private-member type changes, for a provider that depends on the type and one that does not.
+// @evidence contracts/testing.md#distinguishing-cases Body, comment, private and unexported edits are told apart from written, inferred, internal and private-member type changes, for a provider that depends on the type and one that does not. One file gains and then loses its own global.
 // @evidence contracts/testing.md#execution-ownership In-process resident state over temporary projects; each case closes its state and no native binary starts.
 func TestCheckServeEditLintsOnlyFilesItAffects(t *testing.T) {
   everything := []string{"a.ts", "m.ts", "p.ts", "u.ts", "x.ts"}
@@ -90,6 +90,8 @@ func TestCheckServeEditLintsOnlyFilesItAffects(t *testing.T) {
       }
       edit("provider's body", "p.ts", provider("return 2;"), []string{"p.ts"})
       edit("unrelated file", "x.ts", "export const x: string = \"x\";\n", []string{"x.ts"})
+      edit("a file that gains a global", "x.ts", "export const x: string = \"x\";\ndeclare global { var extra: number; }\n", everything)
+      edit("a file that loses its global", "x.ts", "export const x: string = \"x\";\n", everything)
       if got := resident.cycle("no edit", serveCheckRequest{}); len(got) != 0 {
         t.Fatalf("a cycle without changes ran rules on %v", got)
       }

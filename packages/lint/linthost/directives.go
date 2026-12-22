@@ -78,7 +78,7 @@ type lintInlineDirectives struct {
 // lintDisableState tracks the cumulative suppress/allow state as
 // lintDirectiveEvents are replayed in order up to a finding's position.
 // `all` means every rule is suppressed. `rules` is the set of individually
-// suppressed rules. `enabledInAll` is the set of rules that were
+// suppressed rules and wins over `enabledInAll`, the set of rules that were
 // re-enabled via `eslint-enable <rule>` while `all` was active.
 type lintDisableState struct {
   all          bool
@@ -218,15 +218,12 @@ func (s *lintDisableState) apply(event lintDirectiveEvent) {
     }
     for rule := range event.rules.rules {
       s.rules[rule] = struct{}{}
-      delete(s.enabledInAll, rule)
     }
     return
   }
 
   if event.rules.all {
-    s.all = false
-    s.rules = nil
-    s.enabledInAll = nil
+    *s = lintDisableState{}
     return
   }
   for rule := range event.rules.rules {
@@ -353,12 +350,11 @@ type parsedDirectivePayload struct {
 
 // parseDirectivePayload converts the payload (the text after the directive
 // marker) into the directive's rule scope plus the raw list the engine reports
-// unknown names from. The `--` separator strips an optional human-readable
-// description. An empty rule list means "all rules".
+// unknown names from. A word that starts with `--` begins an optional
+// human-readable description, while a rule name such as `no--foo` may hold one.
+// An empty rule list means "all rules".
 func parseDirectivePayload(payload string) parsedDirectivePayload {
-  ruleText := stripDirectiveDescription(payload)
-  ruleText = strings.ReplaceAll(ruleText, ",", " ")
-  fields := strings.Fields(ruleText)
+  fields := strings.Fields(strings.ReplaceAll(payload, ",", " "))
   rules := make(map[string]struct{}, len(fields))
   ruleList := make([]string, 0, len(fields))
   for _, field := range fields {
@@ -378,25 +374,6 @@ func parseDirectivePayload(payload string) parsedDirectivePayload {
     rules:    lintDirectiveRules{rules: rules},
     ruleList: ruleList,
   }
-}
-
-// stripDirectiveDescription returns the portion of `payload` before the
-// first ` -- ` token (ESLint's description separator). The separator must
-// be surrounded by whitespace or be at a string boundary to avoid
-// stripping `--` from rule names like `no--foo`.
-func stripDirectiveDescription(payload string) string {
-  for i := 0; i < len(payload)-1; i++ {
-    if payload[i] != '-' || payload[i+1] != '-' {
-      continue
-    }
-    prevOK := i == 0 || payload[i-1] == ' ' || payload[i-1] == '\t'
-    next := i + 2
-    nextOK := next >= len(payload) || payload[next] == ' ' || payload[next] == '\t'
-    if prevOK && nextOK {
-      return strings.TrimSpace(payload[:i])
-    }
-  }
-  return strings.TrimSpace(payload)
 }
 
 // normalizeDirectiveRuleName strips common ESLint namespace prefixes while

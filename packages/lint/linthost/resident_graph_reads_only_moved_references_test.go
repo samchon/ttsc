@@ -2,6 +2,7 @@ package linthost
 
 import (
   "fmt"
+  "os"
   "path/filepath"
   "testing"
 
@@ -89,7 +90,7 @@ func TestResidentGraphReadsOnlyMovedReferences(t *testing.T) {
   // directives.ts names a path, whose target does not depend on resolved names
   // alone, so it is read whenever the Program is reconstructed.
   reads("import change", 2)
-  write("src/added.ts", "import \"./leaf\";\n")
+  added := write("src/added.ts", "import \"./leaf\";\n")
   reload := func() {
     next := load()
     prog.close()
@@ -100,6 +101,11 @@ func TestResidentGraphReadsOnlyMovedReferences(t *testing.T) {
   reload()
   reads("unchanged reload", 1)
   reads("same generation", 0)
+  if err := os.Remove(added); err != nil {
+    t.Fatal(err)
+  }
+  reload()
+  reads("removed file", 1)
 }
 
 func userFiles(program *shimcompiler.Program) []*shimast.SourceFile {
@@ -114,13 +120,18 @@ func userFiles(program *shimcompiler.Program) []*shimast.SourceFile {
 
 // assertGraphCoversUpstream requires an edge for every reference upstream's
 // incremental engine reports, except to a file with program-wide declarations,
-// and no edge to a file that only declares ambient modules.
+// and no edge to a file that only declares ambient modules or from one that left.
 func assertGraphCoversUpstream(t *testing.T, label string, program *shimcompiler.Program, graph *residentProgramGraph) {
   t.Helper()
   for _, file := range userFiles(program) {
     node := graph.nodes[shimast.SourceFilePathKey(file)]
     if node == nil || node.file != file {
       t.Fatalf("%s: no current node for %s", label, file.FileName())
+    }
+    for importer := range node.importers {
+      if graph.nodes[importer.key] != importer {
+        t.Fatalf("%s: %s keeps the importer %s that left", label, file.FileName(), importer.file.FileName())
+      }
     }
     targets := make(map[*graphNode]struct{})
     for _, target := range node.targets {

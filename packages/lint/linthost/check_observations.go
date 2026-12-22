@@ -242,11 +242,7 @@ func (p *program) compilerObservations() (observations map[string]transformInput
   if p == nil || p.tsProgram == nil || p.inputObserver == nil {
     return nil, false
   }
-  complete = true
-  if p.hosts != nil {
-    dependencies, err := p.hosts.Dependencies()
-    complete = len(dependencies) == 0 && err == nil
-  }
+  complete = declaresNoInputs(p.hosts)
   paths := p.inputObserver.observedPaths()
   observations = make(map[string]transformInputObservation, len(paths))
   for _, name := range paths {
@@ -258,6 +254,14 @@ func (p *program) compilerObservations() (observations map[string]transformInput
     observations[name] = observation
   }
   return observations, complete
+}
+
+// declaresNoInputs reports whether the content mappers of a Program are known to
+// read nothing that its filesystem did not observe. A nil *ProjectHosts has no
+// mapper.
+func declaresNoInputs(mappers interface{ Dependencies() ([]string, error) }) bool {
+  dependencies, err := mappers.Dependencies()
+  return len(dependencies) == 0 && err == nil
 }
 
 // writeCheckObservations publishes before the owning Program is released.

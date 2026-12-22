@@ -18,7 +18,8 @@ import (
 //
 //  1. Author a package.json with production and development sections.
 //  2. Resolve its config through the rule's loader, then publish observations.
-//  3. Assert each variable the loader consulted is listed, set or unset.
+//  3. Assert each variable the loader consulted is listed, set or unset, and
+//     that two variables of this test alone keep their value and their absence.
 //
 // @evidence contracts/testing.md#behavioral-verification The production loader reads a real package.json and the production writer publishes the observation file this process would hand to ttsc; the decoded environmentInputs are observed directly.
 // @evidence contracts/testing.md#independent-expectations Upstream browserslist consults BROWSERSLIST and BROWSERSLIST_CONFIG before discovery, then BROWSERSLIST_ENV and NODE_ENV to pick a section, so those four names are expected independently of the ledger.
@@ -44,6 +45,13 @@ func TestCheckObservationsRecordBrowserslistEnvironmentReads(t *testing.T) {
     t.Fatalf("loader returned %v, %v, %v", queries, found, err)
   }
 
+  // Only this test reads these two, so their recorded values are its own.
+  const set, unset = "TTSC_LINT_TEST_SET_VARIABLE", "TTSC_LINT_TEST_UNSET_VARIABLE"
+  t.Setenv(set, "value")
+  if got := lintGetenv(set) + "|" + lintGetenv(unset); got != "value|" {
+    t.Fatalf("the reads returned %q", got)
+  }
+
   observations := filepath.Join(root, "observations.json")
   var p *program
   if err := p.writeCheckObservations(observations); err != nil {
@@ -63,5 +71,11 @@ func TestCheckObservationsRecordBrowserslistEnvironmentReads(t *testing.T) {
     if _, listed := decoded.EnvironmentInputs[name]; !listed {
       t.Errorf("%s is not listed: %s", name, data)
     }
+  }
+  if value := decoded.EnvironmentInputs[set]; value == nil || *value != "value" {
+    t.Errorf("a set variable is recorded as %v: %s", value, data)
+  }
+  if value, listed := decoded.EnvironmentInputs[unset]; !listed || value != nil {
+    t.Errorf("an unset variable is recorded as %v, listed = %t: %s", value, listed, data)
   }
 }

@@ -103,6 +103,9 @@ func TestPhysicalPathsResolveEachDirectoryOnce(t *testing.T) {
   plainFiles := []string{filepath.Join(plain, "file0.ts"), filepath.Join(plain, "file1.ts")}
   index.advance()
   check("an added file and an added directory", append(plainFiles, added, fresh), under(nil), 1, 1)
+  if len(index.directories) != 2 || index.directories[plain] == nil || index.directories[filepath.Dir(fresh)] == nil {
+    t.Fatalf("the index keeps %d directories, want the two that still hold files", len(index.directories))
+  }
 
   relink(alias, second)
   index.advance()

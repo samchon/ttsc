@@ -27,7 +27,9 @@ import (
 //  3. Create, one at a time and removed again, an included source, the missing
 //     sibling, a nearer file that precedes the resolved one, a nearer package
 //     directory, and an automatic type directive; rewrite the manifest the
-//     resolution read; delete a member. Each answers `moved`.
+//     resolution read; delete a member; point a package link at an equal copy;
+//     create an included folder. Each answers `moved`. A relative path answers
+//     `unknown`.
 //  4. After an edit that keeps the Program's imports and one that adds a missing
 //     import, the new lookup is known too.
 //  5. Every answer leaves the Program load count where the check left it.
@@ -54,8 +56,8 @@ func TestCheckServeAnswersMembershipCandidates(t *testing.T) {
   }
   main := at("src", "main.ts")
   manifest := at("node_modules", "kept", "package.json")
-  source := "// @ts-ignore\nimport \"./missing\";\nimport { near } from \"./near\";\nimport { kept } from \"kept\";\nexport const total: number = near + kept;\n"
-  write(at("tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true,"module":"esnext","moduleResolution":"bundler","types":["*"]},"include":["src"],"exclude":["src/excluded"]}`)
+  source := "// @ts-ignore\nimport \"./missing\";\nimport { near } from \"./near\";\nimport { kept } from \"kept\";\nimport { linked } from \"linked\";\nexport const total: number = near + kept + linked;\n"
+  write(at("tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true,"module":"esnext","moduleResolution":"bundler","types":["*"]},"include":["src","late"],"exclude":["src/excluded"]}`)
   write(at("lint.config.json"), `{"rules":{}}`)
   write(at("node_modules", "@types", "present", "index.d.ts"), "declare const present: number;\n")
   write(manifest, `{"name":"kept","types":"index.d.ts"}`)
@@ -63,6 +65,19 @@ func TestCheckServeAnswersMembershipCandidates(t *testing.T) {
   write(at("src", "near.d.ts"), "export declare const near: number;\n")
   write(at("src", "member.ts"), "export const member = 1;\n")
   write(at("src", "excluded", "present.ts"), "export const present = 1;\n")
+  link := at("node_modules", "linked")
+  for _, copied := range []string{"one", "two"} {
+    write(at("store", copied, "package.json"), `{"name":"linked","types":"index.d.ts"}`)
+    write(at("store", copied, "index.d.ts"), "export declare const linked: number;\n")
+  }
+  linkWorkspaceDirectory(t, link, at("store", "one"))
+  relink := func(target string) {
+    t.Helper()
+    if err := os.Remove(link); err != nil {
+      t.Fatal(err)
+    }
+    linkWorkspaceDirectory(t, link, target)
+  }
   write(main, source)
 
   base, err := parseSubcommandFlagsWithIO("check-serve", nil, &bytes.Buffer{}, &bytes.Buffer{})
@@ -150,6 +165,19 @@ func TestCheckServeAnswersMembershipCandidates(t *testing.T) {
   }
   expect("a deleted member", membershipMoved, member)
   write(member, "export const member = 1;\n")
+
+  // A link whose new target answers every other question as the old one did.
+  relink(at("store", "two"))
+  expect("a package link to an equal copy", membershipMoved, link)
+  relink(at("store", "one"))
+  expect("the package link as it was", membershipSame, link)
+  // The included folder itself did not exist, and no pattern names it.
+  write(at("late", "inner.ts"), "export {};\n")
+  expect("an included folder", membershipMoved, at("late"))
+  if err := os.RemoveAll(at("late")); err != nil {
+    t.Fatal(err)
+  }
+  expect("a relative path among others", membershipUnknown, main, filepath.Join("src", "new.ts"))
 
   // 4. Lookups of later generations.
   write(main, source+"export const later = 1;\n")
