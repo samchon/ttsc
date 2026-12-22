@@ -13,8 +13,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A branch that does not compile spends one runner instead of seven. For the
+  # cache and test campaign; goes away with experiment.yml.
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter ttsc run build
+      - name: Check the types of the test packages
+        run: |
+          $failed = @()
+          foreach ($name in '@ttsc/testing', '@ttsc/test-ttsc') {
+            pnpm --filter $name exec tsc --noEmit -p .
+            if ($LASTEXITCODE -ne 0) { $failed += $name }
+          }
+          if ($failed) { throw "Types: $failed" }
+      # One cheap analyzer compiles every package with its tests and links none.
+      - name: Compile the Go packages and their tests
+        if: ${{ !cancelled() }}
+        run: go vet -buildtag ./packages/banner/... ./packages/evidence/... ./packages/lint/... ./packages/paths/... ./packages/strip/... ./packages/ttsc/... ./packages/wasm/...
+
   test:
     name: test (${{ matrix.platform }})
+    needs: compile
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -136,6 +173,7 @@ jobs:
 
   boundaries:
     name: boundaries (${{ matrix.cell }})
+    needs: compile
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -207,8 +245,8 @@ jobs:
 
   boundary-receipts:
     name: verify boundary receipts
-    needs: [test, boundaries]
-    if: ${{ !cancelled() }}
+    needs: [compile, test, boundaries]
+    if: ${{ !cancelled() && needs.compile.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

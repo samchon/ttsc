@@ -4,6 +4,7 @@ name: automovie
 # watch regressions.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       lint_only_fixture:
@@ -58,8 +59,11 @@ defaults:
     shell: pwsh
 
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.experiment != 'none' && inputs.experiment && github.run_id || github.ref }}
-  cancel-in-progress: true
+  # Each worker of the campaign has one lane: one run at a time, and a newer
+  # dispatch replaces the waiting one. The label starts with the worker's name.
+  group: >-
+    ${{ github.workflow }}-${{ (!inputs.experiment || inputs.experiment == 'none') && github.ref || startsWith(inputs.label, 'unit-runner') && 'unit-runner' || startsWith(inputs.label, 'unit-cases') && 'unit-cases' || startsWith(inputs.label, 'watch') && 'watch' || startsWith(inputs.label, 'ttsx') && 'ttsx' || startsWith(inputs.label, 'plugin') && 'plugin' || startsWith(inputs.label, 'locks') && 'locks' || startsWith(inputs.label, 'bundler') && 'bundler' || startsWith(inputs.label, 'driver') && 'driver' || startsWith(inputs.label, 'graph') && 'graph' || startsWith(inputs.label, 'lint') && 'lint' || startsWith(inputs.label, 'format') && 'format' || startsWith(inputs.label, 'utility') && 'utility' || startsWith(inputs.label, 'editor') && 'editor' || startsWith(inputs.label, 'e2e') && 'e2e' || github.run_id }}
+  cancel-in-progress: ${{ !inputs.experiment || inputs.experiment == 'none' }}
 
 jobs:
   experiment:
@@ -67,7 +71,9 @@ jobs:
     uses: ./.github/workflows/experiment.yml
 
   watch:
-    if: ${{ !inputs.experiment || inputs.experiment == 'none' }}
+    # A draft leaves its runners to the test suite, and marking it ready starts
+    # this. The condition on the draft goes away with experiment.yml.
+    if: ${{ (!inputs.experiment || inputs.experiment == 'none') && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.isolate && 120 || 60 }}
     env:
