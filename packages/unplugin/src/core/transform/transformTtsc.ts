@@ -385,19 +385,16 @@ async function runTransformTtsc(
             ? undefined
             : TRANSFORM_CACHE_CASE_POLICIES.get(cache)?.get(key),
         // The resident host answers the project's next compile with what
-        // differs from its last accepted one (samchon/ttsc#2162), and a
-        // persistent session leases it past its idle time (samchon/ttsc#2168).
-        predecessor: (() => {
-          const cached = TtscTransformPredecessors.get(cache, key);
-          return cached === undefined
-            ? undefined
-            : {
-                cached,
-                ...(cache !== undefined && epoch === undefined
-                  ? { lease: TtscTransformPredecessors.owner(cache, key) }
-                  : {}),
-              };
-        })(),
+        // differs from its last accepted one (samchon/ttsc#2162).
+        predecessor: TtscTransformPredecessors.get(cache, key),
+        // A session that will compile again leases the host past its idle time
+        // from its first compile on (samchon/ttsc#2168). A pass boundary does
+        // not end a watch, so only a host that declares one build does without.
+        lease:
+          cache !== undefined &&
+          (epoch === undefined || hooks?.watching !== false)
+            ? TtscTransformPredecessors.owner(cache, key)
+            : undefined,
         // A cache without a list of its own takes the names the project's
         // record carries from an earlier process (samchon/ttsc#1743).
         witnessedDependencies:

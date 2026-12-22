@@ -51,7 +51,9 @@ async function assertStates(): Promise<void> {
       projectRoot: project.root,
       tsconfig: path.join(project.root, "tsconfig.json"),
     });
-    assert.equal(first.reuse, undefined, "nothing was compiled before");
+    const lease = first.reuse?.lease;
+    assert.ok(lease, "a persistent cache leases its host");
+    assert.deepEqual(first.reuse, { lease }, "nothing was compiled before");
     assert.equal(first.scratch, true, "the scratch exists while it compiles");
     assert.equal(env!.TEMP, env!.TMPDIR);
     assert.equal(env!.TMP, env!.TMPDIR);
@@ -73,11 +75,11 @@ async function assertStates(): Promise<void> {
     );
     const [edited, ...repeated] = project.asked();
     assert.equal(repeated.length, 0);
-    assert.equal(edited!.reuse?.previous.type, "success");
+    assert.equal(edited!.reuse?.previous?.type, "success");
     assert.deepEqual(edited!.reuse?.changed, [project.file("a.ts")]);
     assert.equal(edited!.reuse?.complete, true);
     assert.equal(edited!.reuse?.invalidate, undefined);
-    assert.ok(edited!.reuse?.lease, "a persistent cache leases its host");
+    assert.equal(edited!.reuse?.lease, lease, "one project, one lease");
     await project.request("b.ts");
     assert.equal(project.asked().length, 0, "the sibling joins the edit");
 
@@ -95,11 +97,12 @@ async function assertStates(): Promise<void> {
 
     await project.request("a.ts", { compilerOptions: { strict: true } });
     const [overlaid] = project.asked();
-    assert.equal(
-      overlaid!.reuse,
-      undefined,
+    assert.deepEqual(
+      Object.keys(overlaid!.reuse ?? {}),
+      ["lease"],
       "another overlay, another project",
     );
+    assert.notEqual(overlaid!.reuse?.lease, lease);
     assert.notEqual(overlaid!.context.tsconfig, context.tsconfig);
     assert.equal(overlaid!.context.pluginConfigDir, project.root);
     assert.equal(

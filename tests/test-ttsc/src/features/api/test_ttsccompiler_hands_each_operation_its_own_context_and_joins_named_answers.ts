@@ -380,6 +380,8 @@ export async function test_ttsccompiler_hands_each_operation_its_own_context_and
   assert.equal(orphan.kind, "host");
   const stale = await ask({ delta: { base: "g1" } }, { previous: second });
   assert.equal(stale.type, "exception", "a difference from an older answer");
+  // A caller can hold the host before it holds a result.
+  await ask({}, { lease });
   assert.deepEqual(requests, [
     undefined,
     {
@@ -393,6 +395,7 @@ export async function test_ttsccompiler_hands_each_operation_its_own_context_and
     { programGeneration: "g1" },
     {},
     { generation: "g2" },
+    { lease },
   ]);
   assert.equal((requests[1] as { lease: object }).lease, lease);
 }

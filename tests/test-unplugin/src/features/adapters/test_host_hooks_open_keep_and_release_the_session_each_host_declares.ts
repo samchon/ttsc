@@ -23,7 +23,8 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  *
  * A pass boundary taken for a session end compiles the project again on every
  * rebuild (samchon/ttsc#1300, samchon/ttsc#1301), and an end taken for a pass
- * boundary keeps every watcher open. Each host names the two differently.
+ * boundary keeps every watcher open. Each host names the two differently. A
+ * watch that does not hold its compiler loads the project again after a pause.
  *
  * 1. Build once and again with Rollup, Rolldown and Vite, without a watcher.
  * 2. Run two passes of each watching build, and close its watcher.
@@ -178,6 +179,7 @@ async function assertBuilds(): Promise<void> {
       await once.transform(context, "b.ts");
       const [request, ...others] = once.project.asked();
       assert.equal(others.length, 0, `${framework}: one compile a build`);
+      assert.equal(request!.reuse, undefined, "one build holds no compiler");
       const alias: string[] | undefined = JSON.parse(request!.config)
         .compilerOptions?.paths?.["@lib"];
       assert.equal(
@@ -246,7 +248,10 @@ async function assertBuilds(): Promise<void> {
         "bridge register 1",
       ]);
       assert.deepEqual(watching.watched(), [watching.record, watching.record]);
-      assert.equal(watching.asked(), 1);
+      const [opened, ...more] = watching.project.asked();
+      assert.equal(more.length, 0);
+      const lease = opened!.reuse?.lease;
+      assert.ok(lease, `${framework}: a watch holds its compiler at once`);
       if (answered) {
         const ask = (): unknown =>
           run(block.shouldTransformCachedModule, context, {
@@ -272,7 +277,8 @@ async function assertBuilds(): Promise<void> {
       );
       const [rebuilt, ...repeated] = watching.project.asked();
       assert.equal(repeated.length, 0);
-      assert.equal(rebuilt!.reuse?.previous.type, "success", framework);
+      assert.equal(rebuilt!.reuse?.previous?.type, "success", framework);
+      assert.equal(rebuilt!.reuse?.lease, lease, `${framework}: and keeps it`);
 
       await run(block.closeWatcher, context);
       assert.deepEqual(watching.calls(), [...ended, "bridge close"], framework);
@@ -356,7 +362,13 @@ async function assertServers(): Promise<void> {
         `/* compiled */ ${session.project.read("b.ts")}`,
       );
       assert.deepEqual(session.calls(), heard("b.ts", 2));
-      assert.equal(session.asked(), 1, "the scan shares the generation");
+      const requests = session.project.asked();
+      assert.equal(requests.length, 1, "the scan shares the generation");
+      assert.equal(
+        requests[0]!.reuse?.lease !== undefined,
+        watch !== null,
+        "only a server that hears edits holds its compiler",
+      );
       if (watch !== null) {
         session.project.write("a.ts", "export const a = 22;\n");
         await session.transform(old, "a.ts");
@@ -452,7 +464,9 @@ async function assertCompilers(): Promise<void> {
         TTSC_SOURCE_MAP_STASH.delete(loaderContext);
         await session.transform(context, "b.ts");
         assert.equal(TTSC_SOURCE_MAP_STASH.has(loaderContext), false);
-        assert.equal(session.asked(), 1);
+        const requests = project.asked();
+        assert.equal(requests.length, 1);
+        assert.equal(requests[0]!.reuse?.lease !== undefined, watchMode);
         assert.deepEqual(dependencies, [session.record, session.record]);
         assert.deepEqual(
           session.calls(),

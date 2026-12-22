@@ -298,7 +298,7 @@ export class TtscCompiler {
   ): Promise<ITtscCompilerTransformation> {
     try {
       const held =
-        reuse === undefined ? undefined : LINEAGE.get(reuse.previous);
+        reuse?.previous === undefined ? undefined : LINEAGE.get(reuse.previous);
       const { generation, ...output } = await this.lanes.transformAsync(
         this.compilerContext(),
         reuse === undefined

@@ -14,7 +14,7 @@ The response field `generation` is the identifier the next request sends back.
 
 `publishSnapshot: false` keeps the compilation snapshot in memory.
 
-A leased host is not retired by the idle timer.
+A leased host is not retired by the idle timer. Every session that can compile again leases its host from its first compile until its cache is released, whether or not its bundler opens passes. A host that declares a single build takes no lease (samchon/ttsc#2638).
 
 A coherent compiler verdict describes the source snapshot its Program read. Current delivery and permission to reuse that verdict are separate: a disk edit invalidates reuse without invalidating captured compiler text. Everything below exists to answer one question per module delivery, `transform/transformTtsc.ts`: is the generation the cache holds still that verdict, and if not, which inputs must the host hear about so it asks again.
 

@@ -207,17 +207,21 @@ export async function captureTransformGeneration(props: {
   witnessedDependencies?: readonly string[];
 
   /**
-   * The project's last accepted generation and the owner that leases the
-   * resident hosts, for a persistent cache. The compile names the generation's
-   * result to the resident transform host; `certify` also sends the files
-   * changed since, which the first attempt does and a retry, whose earlier
-   * answer failed its proof, does not (samchon/ttsc#2164).
+   * The project's last accepted generation. The compile names its result to the
+   * resident transform host; `certify` also sends the files changed since,
+   * which the first attempt does and a retry, whose earlier answer failed its
+   * proof, does not (samchon/ttsc#2164).
    */
   predecessor?: {
     cached: TtscCachedProjectTransform;
     certify: boolean;
-    lease?: object;
   };
+
+  /**
+   * The owner that leases the resident host this compile reaches, for a session
+   * that will compile again (samchon/ttsc#2168).
+   */
+  lease?: object;
 
   /**
    * The case policy an earlier compile of this project reported
@@ -484,20 +488,20 @@ export async function captureTransformGeneration(props: {
         };
         const reuse =
           props.predecessor === undefined
-            ? undefined
+            ? props.lease === undefined
+              ? undefined
+              : { lease: props.lease }
             : props.predecessor.certify
               ? TtscTransformPredecessors.certify(
                   props.predecessor.cached,
                   before,
                   projectRoot,
-                  props.predecessor.lease,
+                  props.lease,
                 )
               : {
                   previous: props.predecessor.cached.result,
                   invalidate: true,
-                  ...(props.predecessor.lease === undefined
-                    ? {}
-                    : { lease: props.predecessor.lease }),
+                  ...(props.lease === undefined ? {} : { lease: props.lease }),
                 };
         result = await (props.filesystem.compile === undefined
           ? new TtscCompiler(context).transformAsync(reuse)
