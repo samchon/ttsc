@@ -17,9 +17,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Lay the recorded trace over a real tree of the same shape.
  * 2. Require the missing files, directories and manifest of the unresolved
  *    imports, and nothing of the resolved one or above the project's tree.
- * 3. Require the declarations a JavaScript package lacks, unless its script is a
+ * 3. Read an unresolved type reference directive beside a directory of its name:
+ *    the directory counts only when it came after the run began. Read a missing
+ *    extended config.
+ * 4. Require the declarations a JavaScript package lacks, unless its script is a
  *    member of the Program.
- * 4. Read the recorded errors of missing references, printed from the project's
+ * 5. Read the recorded errors of missing references, printed from the project's
  *    directory and from the one above: exactly the named files are awaited, the
  *    listed extensions of a bare name, and the configuration a directory would
  *    hold (samchon/ttsc#2395).
@@ -89,6 +92,43 @@ export function test_unresolved_import_places_follow_the_compilers_trace(): void
     assert.doesNotMatch(place, /present/, "a resolved import waits nowhere");
     assert.doesNotMatch(place, /^\.\./, "nothing above the tree is awaited");
   }
+
+  assert.ok(named("directory").includes("node_modules/absent-package"));
+  assert.ok(named("directory").includes("project/node_modules"));
+
+  // A directory beside the missing file was entered in vain, unless it came
+  // while the compiler ran. Lines before a section belong to none.
+  fs.mkdirSync(at("shared", "entered"));
+  const directive = [
+    `File '${at("shared", "stray.ts")}' does not exist.`,
+    `======== Resolving type reference directive 'entered', containing file '${at("project", "src", "main.ts")}', root directory '${at("shared")}'. ========`,
+    `File '${at("shared", "entered.d.ts")}' does not exist.`,
+    `Directory '${at("types")}' does not exist, skipping all lookups in it.`,
+    "======== Type reference directive 'entered' was not resolved. ========",
+  ];
+  for (const [since, directories] of [
+    [Date.now() + 5_000, [at("types")]],
+    [0, [at("types"), at("shared", "entered")]],
+  ] as const)
+    assert.deepEqual(
+      unresolvedImportPlaces(directive, at("project"), since),
+      [
+        ...directories.map((location) => ({
+          kind: "directory",
+          path: location,
+        })),
+        { kind: "file", path: at("shared", "entered.d.ts") },
+      ],
+    );
+  assert.deepEqual(
+    unresolvedImportPlaces(
+      ["error TS6053: File '../base/tsconfig.json' not found."],
+      at("project"),
+      0,
+    ),
+    [{ kind: "file", path: at("base", "tsconfig.json") }],
+    "a config that is extended and missing",
+  );
 
   // With `allowJs` the same file is a member and needs no declarations.
   for (const place of unresolvedImportPlaces(
