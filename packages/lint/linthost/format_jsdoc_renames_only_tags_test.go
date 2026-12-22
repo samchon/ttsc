@@ -10,8 +10,8 @@ import (
 //
 // Built-in and configured synonyms become one name. Text that only looks like
 // a tag stays: an address, a longer name, the body of an example, code between
-// backticks and a string literal. A
-// configured name that is no tag name is ignored, so the built-in one applies.
+// backticks and a string literal. A configured name that is no tag name is
+// ignored, so the built-in one applies.
 //
 //  1. Write synonyms, canonical tags and lookalikes, with a synonym beside
 //     each lookalike.
@@ -50,6 +50,8 @@ func TestFormatJsdocRenamesOnlyTags(t *testing.T) {
       src:     "/**\n * @property name\n * @return greeting\n */\nexport function greet(): string { return \"hi\"; }\n",
       want:    "/**\n * @prop name\n * @returns greeting\n */\nexport function greet(): string { return \"hi\"; }\n",
     },
+    {name: "method", src: "/** @method run */\n", want: "/** @function run */\n"},
+    {name: "configured as itself", options: `{"tagSynonyms":{"return":"return"}}`, src: "/** @return one */\n"},
     {
       name: "canonical tags",
       src:  "/**\n * @param name The name.\n * @returns The greeting.\n * @description Builds a greeting.\n */\nexport function greet(name: string): string { return name; }\n",
