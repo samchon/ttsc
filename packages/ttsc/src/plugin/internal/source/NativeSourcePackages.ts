@@ -860,7 +860,7 @@ function recallSelection(
   moduleRoot: string,
   count: number,
 ): NativeSourcePackages.Package[] | undefined {
-  if (!Array.isArray(value) || value.length !== count) return undefined;
+  if (!Array.isArray(value)) return undefined;
   try {
     const packages = NativeSourcePackages.parse(
       value.map((input) => JSON.stringify(input)).join("\n"),

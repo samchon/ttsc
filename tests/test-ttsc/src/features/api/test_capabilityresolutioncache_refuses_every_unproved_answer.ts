@@ -364,6 +364,12 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
       },
     }));
     assert.notEqual(read(), null, "the bytes are read again");
+    const state = pluginSourceState(module, { environment: "recorded" });
+    assert.deepEqual(
+      write({ [module]: state })?.pluginSources,
+      { [module]: { state } },
+      "nor does the writer record one",
+    );
   });
   check("a state that never held is refused", () => {
     assert.notEqual(

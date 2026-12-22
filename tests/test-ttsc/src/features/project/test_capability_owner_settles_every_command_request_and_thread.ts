@@ -115,6 +115,12 @@ export async function test_capability_owner_settles_every_command_request_and_th
     throw failure;
   };
   await assert.rejects(run(commands), (e) => e === failure);
+  // An operation may end with a cancellation of its own making.
+  const own = new DOMException("stopped", "AbortError");
+  execute = async () => {
+    throw own;
+  };
+  await assert.rejects(run(commands), (e) => e === own);
   execute = async () => output;
   assert.equal(await run(commands), output, "a failure closes nothing");
   await assert.rejects(commands.close(), (error: AggregateError) => {

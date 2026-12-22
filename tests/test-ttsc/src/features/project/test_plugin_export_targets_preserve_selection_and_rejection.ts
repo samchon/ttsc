@@ -247,6 +247,22 @@ export async function test_plugin_export_targets_preserve_selection_and_rejectio
       ["the longer prefix", patterns, "plugins/a.cjs", "/plugins/a"],
       ["the shortest prefix", patterns, "runtime.cjs", "/other/a"],
       ["the named subpath", patterns, "descriptor.cjs", "/plugins/named"],
+      [
+        "the longer prefix of the shorter key",
+        {
+          "./*.longsuffix": { ttsc: "./runtime.cjs" },
+          "./plugins/*": { ttsc: "./plugins/a.cjs" },
+        },
+        "plugins/a.cjs",
+        "/plugins/a.longsuffix",
+      ],
+      // One "x" cannot be the prefix and the suffix at once.
+      ["a request below its pattern", { "./x*x": descriptorOnly }, hidden, "/x"],
+      [
+        "a parent the URL parser reveals",
+        { ".": { ttsc: "./.\t./outside.cjs" } },
+        invalid,
+      ],
       ["two stars", { "./*/*": descriptorOnly }, hidden, "/plugins/a"],
       [
         "a pattern through every branch",

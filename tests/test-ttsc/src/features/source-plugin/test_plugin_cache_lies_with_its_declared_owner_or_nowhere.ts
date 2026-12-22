@@ -41,6 +41,12 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
   };
   const cacheOf = (owner: string): string =>
     path.join(owner, "node_modules", ".cache", "ttsc");
+  const link = (target: string, at: string): void =>
+    fs.symlinkSync(
+      target,
+      at,
+      process.platform === "win32" ? "junction" : "dir",
+    );
 
   // 1. Who owns the cache of `p/a`.
   const filled = { workspaces: ["p/*"] };
@@ -109,6 +115,52 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
     );
   });
 
+  // Without a workspace: the nearest installation, or the package itself.
+  const legacy = "node_modules/.cache/ttsc/plugins/key";
+  for (const [name, files, owner] of [
+    [
+      "an installation in an installation",
+      {
+        "node_modules/x/index.js": "",
+        "p/a/node_modules/x/index.js": "",
+        "p/a/package.json": "{}",
+        "package.json": "{}",
+      },
+      "p/a",
+    ],
+    [
+      "a cache above the package",
+      { [legacy]: "", "p/a/package.json": "{}" },
+      "p/a",
+    ],
+    [
+      "a linked installation that holds only a cache",
+      {
+        [legacy]: "",
+        [`other/${legacy}`]: "",
+        "p/a/index.js": "",
+        "package.json": "{}",
+      },
+      "other",
+    ],
+  ] as [string, Record<string, string>, string][])
+    check(name, (directory) => {
+      TestProject.writeFiles(directory, files);
+      if (owner === "other")
+        link(
+          path.join(directory, "other", "node_modules"),
+          path.join(directory, "p", "a", "node_modules"),
+        );
+      assert.equal(
+        resolveSourceBuildCachePaths(
+          path.join(directory, "p", "a"),
+          undefined,
+          {},
+        ).root,
+        cacheOf(path.join(directory, owner)),
+      );
+    });
+
   // 2. Named places.
   check("named", (directory) => {
     fs.writeFileSync(path.join(directory, "package.json"), "{}");
@@ -154,12 +206,6 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
   });
 
   // 3. The default location.
-  const link = (target: string, at: string): void =>
-    fs.symlinkSync(
-      target,
-      at,
-      process.platform === "win32" ? "junction" : "dir",
-    );
   const unsafe = { code: "TTSC_UNSAFE_NODE_MODULES_CACHE" };
   for (const [name, prepare, expected] of [
     ["nothing installed", () => undefined, "app"],

@@ -214,6 +214,13 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
       request: "./dir",
       read: ["dir.cts", "dir.json", "dir.mts", "dir/esm", "dir/index.mts"],
     },
+    // Node finds none, and in which order the ttsx hooks look is their own.
+    "a path only the ttsx hooks serve": {
+      files: { "gone.mts": "" },
+      request: "./gone",
+      chosen: "gone.mts",
+      read: ["gone.ts", "gone.mts", "gone.cts", "gone.json"],
+    },
     "a file the resolver refused": {
       files: { "data.cjs": "" },
       request: "./data",

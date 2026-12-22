@@ -672,7 +672,7 @@ export namespace PluginPackageResolution {
         );
       }
       for (const [key, value] of entries) {
-        if (key !== "default" && !conditions.has(key)) continue;
+        if (!conditions.has(key)) continue;
         const resolved = resolvePackageTarget(
           value,
           conditions,
