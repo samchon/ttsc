@@ -7,16 +7,16 @@ import { TtscGraphSessionState } from "../../../../packages/graph/src/model/Ttsc
  * Verifies graph ownership waits for a retired transport's release.
  *
  * Request failure is immediate, but recovery and terminal release need the
- * declared transport completion. A rejected release never admits a
- * replacement.
+ * declared transport completion. A release that fails while the session closes
+ * is an error of that close.
  *
  * 1. Admit a request and supply an explicit caller-owned failure event.
  * 2. Keep its release pending and assert recovery opens no replacement.
  * 3. Resolve or reject release, checking terminal idempotence and failure truth.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual state admission rejects the first request while replacement and close wait for the declared release promise; a rejected release blocks replacement and rejects close.
+ * @evidence contracts/testing.md#behavioral-verification Actual state admission rejects the first request while replacement and close wait for the declared release promise; a release rejected during close rejects that close, and the waiting request learns that the session is closed.
  * @evidence contracts/testing.md#independent-expectations Deferred promises are authored operation inputs, with literal opener counts and errors independently defining release ordering; no native response is synthesized.
- * @evidence contracts/testing.md#distinguishing-cases Successful pending release and rejected release preserve separate recovery outcomes; repeated close shares one promise and future graph calls reject.
+ * @evidence contracts/testing.md#distinguishing-cases Successful pending release and rejected release preserve separate close outcomes; repeated close shares one promise and future graph calls reject.
  * @evidence contracts/testing.md#execution-ownership The matching src/features entry directly runs the owning state with declared transport operations, without OS children, installation or native build.
  */
 export async function test_graph_session_waits_for_retirement_before_recovery_and_close(): Promise<void> {
@@ -72,12 +72,7 @@ export async function test_graph_session_waits_for_retirement_before_recovery_an
       assert.equal(joined, false);
       if (outcome === "resolved") release();
       else refuse(new Error("authored release failure"));
-      await assert.rejects(
-        recovery,
-        outcome === "resolved"
-          ? /session is closed/
-          : /authored release failure/,
-      );
+      await assert.rejects(recovery, /session is closed/);
       if (outcome === "resolved") await closing;
       else
         await assert.rejects(closing, (error) => {

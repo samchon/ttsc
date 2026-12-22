@@ -23,7 +23,8 @@ import { SuppliedChild, suppliedGraphHost } from "./internal/suppliedGraphHost";
  *    publication and its admission.
  * 4. Change sources that can add to the set, or cannot, while the set is filled,
  *    emptied or stays empty.
- * 5. Let a sidecar end by a signal, and a resolver fail to close.
+ * 5. Let replaced sidecars end by a signal, then the last one at the close, and a
+ *    resolver fail to close.
  *
  * @evidence contracts/testing.md#behavioral-verification The public session drives its real publication, daemon, transport and state owners; the log holds every start, question, server request and end in the order they happened.
  * @evidence contracts/testing.md#independent-expectations Each log is written out from the rule it shows: a changed sidecar is gone before its successor starts, and a set is asked for once more only when a source that can add to it changed. The server's answers are the recorded ones of the shared contract.
@@ -231,15 +232,24 @@ export async function test_ttscgraph_session_retires_what_a_publication_replaces
     }
     await ask("filled", [...questions("docs"), "serve a set"]);
 
-    // 5. An end nobody could join stops the session, and its close says so.
+    // 5. How a replaced sidecar ended concerns no request, replaced by another
+    // configuration or by another publisher. An end the close asked for does.
     signal = "SIGTERM";
     plugins = [{ ...docs, manifest: "[{}]" }];
-    await assert.rejects(session.graph(), {
-      message: "@ttsc/graph: artifact publication failed",
-    });
-    const asked = discoveries;
-    await assert.rejects(session.graph(), { message: /signal=SIGTERM/u });
-    assert.equal(discoveries, asked, "it went on without the old sidecar");
+    await ask("ended by a signal", [
+      "gone docs",
+      "start docs",
+      ...questions("docs"),
+      "serve a set",
+    ]);
+    plugins = [lint];
+    await ask("dropped by a signal", [
+      "start lint",
+      ...questions("lint"),
+      "gone docs",
+      "serve a set",
+    ]);
+    await ask("afterwards", [...questions("lint"), "serve a set"]);
     await assert.rejects(session.close(), (error: AggregateError) =>
       sidecarFailure(error, /signal=SIGTERM/u),
     );

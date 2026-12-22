@@ -5,8 +5,8 @@ import { TtscGraphLinePeer } from "./TtscGraphLinePeer";
  * FIFO reply correlation and direct-command fallback for one lint daemon.
  *
  * Replies have no request id, so admission is serialized. Null means the
- * resident protocol cannot answer after successful retirement; callers retain
- * their direct verb fallback. Failed joined shutdown rejects instead.
+ * resident protocol cannot answer and its process is retired; callers retain
+ * their direct verb fallback.
  *
  * @evidence contracts/common.md#principled-implementation Serialized requests and FIFO replies preserve the sidecar protocol; failed and unsupported answers permanently retire this owner.
  * @evidence contracts/common.md#clear-and-simple-design Line parsing and queue/failure transitions are local; the declared opener owns actual process transport.
@@ -64,8 +64,8 @@ export class TtscLintDaemonState {
   /**
    * Stop the sidecar. Safe to call more than once, and after a failure.
    *
-   * Reply callbacks settle null. Their asks switch to the direct command only
-   * after successful retirement; a shutdown failure propagates to the caller.
+   * Reply callbacks settle null. Their asks switch to the direct command after
+   * retirement; a shutdown failure belongs to the caller of this method.
    *
    * @evidence contracts/common.md#principled-implementation Marking failed before settling requests prevents new daemon work while reader and child ownership are cleared.
    * @evidence contracts/common.md#clear-and-simple-design One shutdown operation is shared by explicit disposal and transport failure.
@@ -91,10 +91,7 @@ export class TtscLintDaemonState {
     verb: string,
     invalidate: boolean,
   ): Promise<ITtscLintDaemonAnswer | null> {
-    if (this.failed) {
-      await this.closing;
-      return null;
-    }
+    if (this.failed) return this.retire();
     const child = this.start();
     if (child === undefined) return null;
     const reply = await new Promise<IReply | null>((resolve) => {
@@ -109,10 +106,20 @@ export class TtscLintDaemonState {
       // "unknown verb" from "the rule failed". Closing rather than retrying
       // through the daemon is what makes the caller fall back to the direct
       // command, where a real failure surfaces the same way it always did.
-      await this.close();
-      return null;
+      return this.retire();
     }
     return reply.answer;
+  }
+
+  /**
+   * Hand the question to the direct command once the sidecar is gone. How it
+   * ended does not matter to that command, and is not an error of a later
+   * shutdown either.
+   */
+  private async retire(): Promise<null> {
+    await this.close().catch(() => undefined);
+    this.closing = Promise.resolve();
+    return null;
   }
 
   private start(): TtscGraphLinePeer.Connection | undefined {

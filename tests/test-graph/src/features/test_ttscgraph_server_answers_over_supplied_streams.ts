@@ -23,8 +23,9 @@ import {
  * 1. Shake hands, list the tool and send an escape over supplied streams.
  * 2. Ask about a declaration of the shared contract twice.
  * 3. End the input: the native session is asked to end and joined.
- * 4. Repeat with a session that ends by a signal, one that refuses the project and
- *    an installation without a producer.
+ * 4. Repeat with a session that ends by a signal, one whose process dies under
+ *    every other question or every one, one that refuses the project and an
+ *    installation without a producer.
  * 5. Ping and list the tool while a question waits for a plugin's cold build, then
  *    finish the build, or end the input before it finished.
  *
@@ -56,8 +57,18 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
       env,
       spawn: () => {
         const child = new SuppliedChild();
-        child.onWrite = () =>
-          child.stdout.write(`${answers[child.written.length - 1]}\n`);
+        // A program without a further answer dies under the request.
+        child.onWrite = (line) => {
+          const answer = answers[child.written.length - 1];
+          if (answer === undefined) {
+            child.stdin.emit("error", new Error("write EPIPE"));
+            child.close(null, "SIGKILL");
+          } else {
+            const { id } = JSON.parse(line);
+            const response = { ...JSON.parse(answer), id };
+            child.stdout.write(`${JSON.stringify(response)}\n`);
+          }
+        };
         child.onEnd = () => end(child);
         return child;
       },
@@ -151,6 +162,26 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
     while (killed.supplied.statuses.length === 0) await settle(1);
     assert.deepEqual(killed.supplied.statuses, [1]);
     assert.match(killed.supplied.written.stderr, /signal=SIGKILL/u);
+
+    // A native process that dies under a question leaves the server working.
+    const dying = serve([initial]);
+    for (const started of [1, 2, 3]) {
+      const answer = await dying.call("details", model);
+      assert.ok(!answer.isError, JSON.stringify(answer));
+      assert.equal(dying.supplied.started.length, started);
+    }
+    const dead = serve([]);
+    for (const started of [1, 2]) {
+      const answer = await dead.call("details", model);
+      assert.equal(answer.isError, true);
+      assert.match(JSON.stringify(answer), /native session failed/u);
+      assert.equal(dead.supplied.started.length, started);
+    }
+    for (const { input, supplied } of [dying, dead]) {
+      input.end();
+      await settle();
+      assert.deepEqual(supplied.statuses, []);
+    }
 
     const refusal = contract.steps.find(
       (step) => step.response.error,

@@ -183,12 +183,11 @@ export class TtscGraphSessionState {
     const error = new Error("@ttsc/graph: native session closed");
     if (this.child !== undefined) this.failChild(this.child, error);
     else this.failPending(error);
+    // No peer opens any more, and an ended retirement leaves the set.
+    const retirements = [...this.retirements];
     this.closing = (async () => {
       await this.queue;
-      const results = await Promise.allSettled([
-        hostClose,
-        ...this.retirements,
-      ]);
+      const results = await Promise.allSettled([hostClose, ...retirements]);
       const failures = results
         .filter(
           (result): result is PromiseRejectedResult =>
@@ -207,7 +206,7 @@ export class TtscGraphSessionState {
 
   private async refresh(signal?: AbortSignal): Promise<TtscGraphMemory> {
     if (this.closed) throw new Error("@ttsc/graph: native session is closed");
-    await Promise.all(this.retirements);
+    await this.joinRetired();
     if (this.closed) throw new Error("@ttsc/graph: native session is closed");
     // The protocol version and envelope shape were settled by the host decoder,
     // before this frame was ever routed here.
@@ -224,7 +223,7 @@ export class TtscGraphSessionState {
   /** Ask the native session once and apply what it answers. */
   private async advance(signal?: AbortSignal): Promise<TtscGraphMemory> {
     if (this.closed) throw new Error("@ttsc/graph: native session is closed");
-    const response = await this.request(signal);
+    const response = await this.exchange(signal);
     this.assertResponseSemantics(response);
     if (response.error !== undefined) {
       throw new Error(`@ttsc/graph: ${response.error}`);
@@ -321,7 +320,32 @@ export class TtscGraphSessionState {
     throw error;
   }
 
-  private request(signal?: AbortSignal): Promise<ITtscGraphSnapshot> {
+  /**
+   * Ask the peer, and once more a fresh one when a peer that had answered
+   * before turns out dead: it may have ended since the last request. A peer
+   * that dies on its first request would die again, so that request fails and
+   * the next one decides anew.
+   */
+  private async exchange(signal?: AbortSignal): Promise<ITtscGraphSnapshot> {
+    const answered = this.current !== undefined;
+    try {
+      return await this.request(signal);
+    } catch (error) {
+      if (!answered || !(error instanceof LostPeerError)) throw error;
+    }
+    await this.joinRetired();
+    return this.request(signal);
+  }
+
+  /**
+   * Wait until no retired peer runs beside its successor. How one ended was the
+   * error of the request it left, and decides nothing for the next request.
+   */
+  private async joinRetired(): Promise<void> {
+    await Promise.allSettled(this.retirements);
+  }
+
+  private async request(signal?: AbortSignal): Promise<ITtscGraphSnapshot> {
     if (signal?.aborted) throw cancelledError(signal);
     const child = this.ensureChild();
     const id = ++this.nextId;
@@ -353,7 +377,7 @@ export class TtscGraphSessionState {
           if (this.pending.get(id) !== pending) return;
           this.failChild(
             child,
-            new Error(
+            new LostPeerError(
               `@ttsc/graph: could not request native snapshot: ${error.message}`,
             ),
           );
@@ -379,12 +403,14 @@ export class TtscGraphSessionState {
       error: (error) =>
         this.failChild(
           child,
-          new Error(`@ttsc/graph: native session failed: ${error.message}`),
+          new LostPeerError(
+            `@ttsc/graph: native session failed: ${error.message}`,
+          ),
         ),
       exit: (code, signal) =>
         this.failChild(
           child,
-          new Error(
+          new LostPeerError(
             `@ttsc/graph: native session exited (code=${String(code)}, signal=${String(signal)})${stderrSuffix(child)}`,
           ),
         ),
@@ -458,10 +484,8 @@ export class TtscGraphSessionState {
     // Even an exited process must join its stdio before release is known.
     const retirement = Promise.resolve(child.close(true));
     this.retirements.add(retirement);
-    void retirement.then(
-      () => this.retirements.delete(retirement),
-      () => undefined,
-    );
+    const forget = () => void this.retirements.delete(retirement);
+    void retirement.then(forget, forget);
   }
 
   private failPending(
@@ -621,6 +645,9 @@ export namespace TtscGraphSessionState {
     close(): void | Promise<void>;
   }
 }
+
+/** The peer ended or can no longer be written to; nothing it said is wrong. */
+class LostPeerError extends Error {}
 
 function cancelledError(signal?: AbortSignal): Error {
   const error = new Error(

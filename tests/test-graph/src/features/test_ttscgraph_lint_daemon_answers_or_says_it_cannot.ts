@@ -57,16 +57,16 @@ const admitted = async (
  * 1. Ask two supported verbs and check each reply's content, the invalidate flag
  *    written for each, and the lint argv builder's flags.
  * 2. Decline a verb, or end or fail the transport without a reply; require pending
- *    and later asks to wait for release, then return null only after joined
- *    completion, or preserve an unjoined failure with no new port.
+ *    and later asks to wait for its end, joined or refused, then return null with
+ *    no new port.
  * 3. Ask two verbs at once and require the second request line to be written only
  *    after the first reply arrives.
  * 4. Reply with no object, fail the start and the write, and send a line nobody
  *    waits for: each asks for the direct command and none throws.
  *
- * @evidence contracts/testing.md#behavioral-verification TtscLintDaemonState.ask returns parsed supported code-0 replies and literal invalidate flags, while a code-1 reply retires once and yields null. An unsupported-sidecar exit(2, null) keeps pending and queued fallback asks unsettled until release resolves, then yields null without another port; rejected release propagates the original Error to pending, queued and subsequent asks and close. Concurrent supported asks write one at a time. Native lint arguments retain lsp-serve and the four target/config/plugin/context flags.
- * @evidence contracts/testing.md#independent-expectations Verbs, servedBy marker, flags, reply/exit codes, null results, opener/close count one and unchanged write count one are authored literals. Deferred release and original unjoined Error are declared transport inputs; replies are authored JSON lines, not daemon output. Null is the owning fallback signal, not proof of actual direct-command execution.
- * @evidence contracts/testing.md#distinguishing-cases Served, declined, malformed, no-numeric-code and concurrent replies remain covered. Exit without a reply now contrasts delayed joined numeric-nonzero release with unjoined rejection; neither publishes fallback nor writes a queued ask before release. A separate retirement decision case qualifies zero/nonzero, signal, forced, unknown and transport-error coordinates. A failed start, a failed write, a JSON null and a line no request waits for are rows of their own.
+ * @evidence contracts/testing.md#behavioral-verification TtscLintDaemonState.ask returns parsed supported code-0 replies and literal invalidate flags, while a code-1 reply retires once and yields null. An unsupported-sidecar exit(2, null) keeps pending and queued fallback asks unsettled until release settles either way, then yields null without another port. Concurrent supported asks write one at a time. Native lint arguments retain lsp-serve and the four target/config/plugin/context flags.
+ * @evidence contracts/testing.md#independent-expectations Verbs, servedBy marker, flags, reply/exit codes, null results, opener/close count one and unchanged write count one are authored literals. Deferred release and its refusal are declared transport inputs; replies are authored JSON lines, not daemon output. Null is the owning fallback signal, not proof of actual direct-command execution.
+ * @evidence contracts/testing.md#distinguishing-cases Served, declined, malformed, no-numeric-code and concurrent replies remain covered. Exit without a reply contrasts a delayed joined release with a refused one; neither publishes fallback nor writes a queued ask before it settles. A separate retirement decision case qualifies zero/nonzero, signal, forced, unknown and transport-error coordinates. A failed start, a failed write, a JSON null and a line no request waits for are rows of their own.
  * @evidence contracts/testing.md#execution-ownership Runs TtscLintDaemonState and TtscGraphNativeArguments.lint in the test process against recorded line ports that the test feeds JSON lines and exit events through the declared events; no lint sidecar process, direct-command fallback or real transport is involved.
  */
 export async function test_ttscgraph_lint_daemon_answers_or_says_it_cannot(): Promise<void> {
@@ -192,23 +192,14 @@ async function verifyMissingServe(): Promise<void> {
       assert.equal(settlements, 0, "fallback published before release");
       assert.equal(port.writes.length, 1, "queued ask reached failed daemon");
       assert.equal(port.closed, 1);
-      if (outcome !== "unjoined") {
-        release();
-        assert.equal(await first, null);
-        assert.equal(await later, null);
-        assert.equal(await daemon.ask("project-inputs", true), null);
-        await daemon.close();
-      } else {
-        const unjoined = new Error("authored lint release could not be joined");
-        refuse(unjoined);
-        await assert.rejects(first, (error) => error === unjoined);
-        await assert.rejects(later, (error) => error === unjoined);
-        await assert.rejects(
-          daemon.ask("project-inputs", true),
-          (error) => error === unjoined,
-        );
-        await assert.rejects(daemon.close(), (error) => error === unjoined);
-      }
+      // However it ended, the direct command can answer once it is gone.
+      if (outcome === "unjoined")
+        refuse(new Error("authored lint release could not be joined"));
+      else release();
+      assert.equal(await first, null);
+      assert.equal(await later, null);
+      assert.equal(await daemon.ask("project-inputs", true), null);
+      await daemon.close();
       assert.equal(ports.length, 1);
       assert.equal(port.closed, 1);
       assert.equal(port.writes.length, 1);

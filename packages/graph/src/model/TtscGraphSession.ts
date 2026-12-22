@@ -232,7 +232,7 @@ export class TtscGraphSession {
         ? this.shutdown.signal
         : AbortSignal.any([signal, this.shutdown.signal]);
     active.throwIfAborted();
-    await Promise.all(this.retiredDaemons);
+    await Promise.allSettled(this.retiredDaemons);
     active.throwIfAborted();
     return active;
   }
@@ -260,9 +260,9 @@ export class TtscGraphSession {
       );
       for (const [binary, daemon] of this.daemons) {
         if (publishers.has(binary)) continue;
-        await this.retireDaemon(daemon);
         this.daemons.delete(binary);
         this.daemonIdentities.delete(binary);
+        await Promise.allSettled([this.retireDaemon(daemon)]);
       }
       active.throwIfAborted();
       // Successful absence replaces the old overlay too. The exact old proof
@@ -340,10 +340,8 @@ export class TtscGraphSession {
       this.daemonIdentities.get(plugin.binary) === identity
     )
       return open;
-    if (open !== undefined) {
-      const closing = this.retireDaemon(open);
-      await closing;
-    }
+    // The successor waits for the end of the old sidecar, however it ends.
+    if (open !== undefined) await Promise.allSettled([this.retireDaemon(open)]);
     this.shutdown.signal.throwIfAborted();
     const created = new TtscLintDaemon(
       plugin,
@@ -357,14 +355,12 @@ export class TtscGraphSession {
     return created;
   }
 
-  /** Keep failures visible to shutdown, releasing fulfilled historical owners. */
+  /** Close a sidecar, tracking it for its successor and for shutdown. */
   private retireDaemon(daemon: TtscLintDaemon): Promise<void> {
     const closing = daemon.close();
     this.retiredDaemons.add(closing);
-    void closing.then(
-      () => this.retiredDaemons.delete(closing),
-      () => undefined,
-    );
+    const forget = () => void this.retiredDaemons.delete(closing);
+    void closing.then(forget, forget);
     return closing;
   }
 
