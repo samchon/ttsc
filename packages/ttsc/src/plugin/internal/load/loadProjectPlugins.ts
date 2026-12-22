@@ -494,7 +494,7 @@ export namespace loadProjectPlugins {
     };
     const loadedEntries = withPluginLoaderEnv(
       () =>
-        entries.map((entry) => {
+        loadDescriptors(entries, descriptorCache, (entry) => {
           const specifier = entry.config.transform;
           if (typeof specifier !== "string" || specifier.length === 0) {
             throw new Error(
@@ -1705,6 +1705,29 @@ function orderNativePlugins(
   ];
 }
 
+/**
+ * Load every entry under one evaluator and prove it once more at the end.
+ *
+ * Every recorded answer of the load was read between those two observations, so
+ * one closing proof serves them all (samchon/ttsc#2482). When the evaluator
+ * moved, the entries a record answered are evaluated by the one selected now.
+ */
+function loadDescriptors<E, T extends { recorded: boolean }>(
+  entries: readonly E[],
+  cache: DescriptorCacheOptions,
+  load: (entry: E) => T,
+): T[] {
+  const loaded = entries.map(load);
+  if (!loaded.some((entry) => entry.recorded)) return loaded;
+  const { authority, known } = cache.evaluator!;
+  if (PluginDescriptorEvaluationCache.holds(known!, authority)) return loaded;
+  cache.evaluator = undefined;
+  cache.unrecorded = true;
+  return loaded.map((entry, index) =>
+    entry.recorded ? load(entries[index]!) : entry,
+  );
+}
+
 function loadPluginEntry(
   entry: ITtscProjectPluginConfig,
   base: Omit<ITtscPluginFactoryContext, "dirname" | "filename">,
@@ -1717,6 +1740,7 @@ function loadPluginEntry(
   hostInputs: string[];
   observationsComplete: boolean;
   plugin: ITtscPlugin;
+  recorded: boolean;
   verifiedPhase?: HostInputObservationPhase.Phase;
 } {
   const specifier = entry.transform;
@@ -1751,6 +1775,7 @@ function loadPluginEntry(
     hostInputs: loaded.inputs,
     observationsComplete: loaded.observationsComplete,
     plugin,
+    recorded: loaded.recorded === true,
     verifiedPhase: loaded.verifiedPhase,
   };
 }
@@ -1827,6 +1852,28 @@ interface DescriptorCacheOptions {
 
   /** This ttsc build's version. */
   version: string;
+
+  /** The evaluator every entry of this load shares, once one was asked for. */
+  evaluator?: DescriptorEvaluator;
+
+  /** Evaluate without a record, after the evaluator moved during the load. */
+  unrecorded?: boolean;
+}
+
+/** The runtimes that evaluate the descriptors of one load. */
+interface DescriptorEvaluator {
+  /** What `known` was observed from. */
+  authority: PluginDescriptorEvaluationCache.IEvaluatorProps;
+  capabilities: ReturnType<typeof javascriptRuntimeCapabilities>;
+
+  /** Environment of the evaluators, without an enclosing run's preloads. */
+  env: NodeJS.ProcessEnv;
+
+  /** The proven evaluator, or `null` when no answer may be recorded. */
+  known: PluginDescriptorEvaluationCache.IEvaluator | null;
+  node: string | undefined;
+  runtime: string;
+  ttsx: string | undefined;
 }
 
 interface IsolatedPluginDescriptor {
@@ -1835,6 +1882,9 @@ interface IsolatedPluginDescriptor {
   hostInputRealpaths: Record<string, string | null>;
   inputs: string[];
   observationsComplete: boolean;
+
+  /** Whether a record answered, which the closing proof must still cover. */
+  recorded?: true;
   verifiedPhase?: HostInputObservationPhase.Phase;
 }
 
@@ -1888,6 +1938,72 @@ function keepDescriptorEvaluation(
   );
 }
 
+/** Select, probe and prove the runtimes of one load's descriptor evaluations. */
+function prepareDescriptorEvaluator(
+  loadEnv: NodeJS.ProcessEnv,
+  descriptorCache: DescriptorCacheOptions,
+  additionalProjectRoots: readonly string[],
+): DescriptorEvaluator {
+  // The evaluator is ttsc's own helper: inside a ttsx run it gets the user's
+  // NODE_OPTIONS, not ttsx's preloads, which would refuse the descriptor cache
+  // and run in every evaluation (#1740). The runtime probe below does the same.
+  const env = TtsxNodeOptions.forHelpers(loadEnv);
+  const runtime = pluginDescriptorRuntimeBinary(env);
+  const ttsx = env.TTSC_TTSX_BINARY ?? process.env.TTSC_TTSX_BINARY;
+  const capabilities = javascriptRuntimeCapabilities(
+    runtime,
+    env,
+    descriptorCache.projectRoot,
+    descriptorCache.identities,
+    undefined,
+    additionalProjectRoots,
+  );
+  const node =
+    !capabilities.bun &&
+    capabilities.registerHooks &&
+    capabilities.executable !== undefined
+      ? capabilities.executable
+      : resolveNodeBinary(
+          env,
+          descriptorCache.projectRoot,
+          descriptorCache.identities,
+          additionalProjectRoots,
+        );
+  const authority: PluginDescriptorEvaluationCache.IEvaluatorProps = {
+    additionalRuntime: node,
+    cacheDir: descriptorCache.cacheDir,
+    identities: descriptorCache.identities,
+    // Factory context anchors the consumer; the evaluator runs at the source root.
+    cwd: descriptorCache.projectRoot,
+    // Everything the child receives besides the per-evaluation output paths.
+    env: {
+      ...descriptorRecordEnvironment(env, descriptorCache.identities?.root),
+      ...(node === undefined ? {} : { TTSC_NODE_BINARY: node }),
+      TTSC_TTSX_BINARY: ttsx,
+    },
+    projectRoot: descriptorCache.projectRoot,
+    runtime,
+    version: descriptorCache.version,
+  };
+  let known: DescriptorEvaluator["known"] = null;
+  try {
+    // A wrapper can consult inputs before the descriptor recorder starts.
+    // Only a probe that actually ran the selected executable proves the
+    // runtime authority this key can represent.
+    if (
+      descriptorCache.unrecorded !== true &&
+      path.isAbsolute(runtime) &&
+      capabilities.executable !== undefined &&
+      fs.realpathSync.native(runtime) ===
+        fs.realpathSync.native(capabilities.executable)
+    )
+      known = PluginDescriptorEvaluationCache.evaluator(authority);
+  } catch {
+    // Unproved runtime identity still permits an uncached actual evaluation.
+  }
+  return { authority, capabilities, env, known, node, runtime, ttsx };
+}
+
 /**
  * Evaluate one CommonJS descriptor in a fresh runtime module-cache generation.
  *
@@ -1909,88 +2025,42 @@ function loadCommonJsDescriptor(
   loadEnv: NodeJS.ProcessEnv,
   descriptorCache: DescriptorCacheOptions,
 ): IsolatedPluginDescriptor {
-  // The evaluator is ttsc's own helper: inside a ttsx run it gets the user's
-  // NODE_OPTIONS, not ttsx's preloads, which would refuse the descriptor cache
-  // and run in every evaluation (#1740). The runtime probe below does the same.
-  const effectiveEnv = TtsxNodeOptions.forHelpers(loadEnv);
-  const runtime = pluginDescriptorRuntimeBinary(effectiveEnv);
-  const ttsx = effectiveEnv.TTSC_TTSX_BINARY ?? process.env.TTSC_TTSX_BINARY;
   const additionalProjectRoots = descriptorConsumerRoots(
     descriptorCache,
     context,
   );
-  const runtimeCapabilities = javascriptRuntimeCapabilities(
+  const {
+    authority,
+    capabilities: runtimeCapabilities,
+    env: effectiveEnv,
+    known,
+    node,
     runtime,
-    effectiveEnv,
-    descriptorCache.projectRoot,
-    descriptorCache.identities,
-    undefined,
+    ttsx,
+  } = (descriptorCache.evaluator ??= prepareDescriptorEvaluator(
+    loadEnv,
+    descriptorCache,
     additionalProjectRoots,
-  );
-  const node =
-    !runtimeCapabilities.bun &&
-    runtimeCapabilities.registerHooks &&
-    runtimeCapabilities.executable !== undefined
-      ? runtimeCapabilities.executable
-      : resolveNodeBinary(
-          effectiveEnv,
-          descriptorCache.projectRoot,
-          descriptorCache.identities,
-          additionalProjectRoots,
-        );
-  const cacheAuthority = {
-    additionalRuntime: node,
-    cacheDir: descriptorCache.cacheDir,
-    identities: descriptorCache.identities,
-    context,
-    // Factory context anchors the consumer; the evaluator runs at the source root.
-    cwd: descriptorCache.projectRoot,
-    // Everything the child receives besides the per-evaluation output paths.
-    env: {
-      ...descriptorRecordEnvironment(
-        effectiveEnv,
-        descriptorCache.identities?.root,
-      ),
-      ...(node === undefined ? {} : { TTSC_NODE_BINARY: node }),
-      TTSC_TTSX_BINARY: ttsx,
-    },
-    projectRoot: descriptorCache.projectRoot,
-    request,
-    runtime,
-    version: descriptorCache.version,
-  };
-  let cacheFile: string | null = null;
-  try {
-    // A wrapper can consult inputs before the descriptor recorder starts.
-    // Only a probe that actually ran the selected executable proves the
-    // runtime authority this key can represent.
-    if (
-      path.isAbsolute(runtime) &&
-      runtimeCapabilities.executable !== undefined &&
-      fs.realpathSync.native(runtime) ===
-        fs.realpathSync.native(runtimeCapabilities.executable)
-    )
-      cacheFile = PluginDescriptorEvaluationCache.locate(cacheAuthority);
-  } catch {
-    // Unproved runtime identity still permits an uncached actual evaluation.
-  }
-  const cachedPhase = HostInputObservationPhase.create();
-  const cached =
-    cacheFile === null
-      ? null
-      : PluginDescriptorEvaluationCache.read(cacheFile, cachedPhase);
-  if (
-    cached !== null &&
-    PluginDescriptorEvaluationCache.locate(cacheAuthority) === cacheFile
-  )
-    return {
-      ...cached,
-      verifiedPhase: cachedPhase,
-    };
+  ));
   const entry: DescriptorCacheEntry | undefined =
-    cacheFile === null
+    known === null
       ? undefined
-      : { authority: cacheAuthority, file: cacheFile };
+      : {
+          authority: { ...authority, context, request },
+          file: PluginDescriptorEvaluationCache.entry(known, {
+            context,
+            request,
+          }),
+        };
+  if (entry !== undefined) {
+    const verifiedPhase = HostInputObservationPhase.create();
+    const cached = PluginDescriptorEvaluationCache.read(
+      entry.file,
+      verifiedPhase,
+    );
+    // `loadDescriptors` proves the evaluator again before the load uses this.
+    if (cached !== null) return { ...cached, recorded: true, verifiedPhase };
+  }
   const dir = createProjectTempDirectory(
     "ttsc-plugin-descriptor-",
     descriptorCache.projectRoot,

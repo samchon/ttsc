@@ -117,15 +117,37 @@ export namespace PluginDescriptorEvaluationCache {
    *
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The locator stores no handle or historical entry population; executable observation owns its transient descriptor/close attempt and returns an unproved result on failure. Serialized key/context and returned path transfer without freezing mutable caller authority; persistence/pruning own stored entry lifetime.
    */
-  export function locate(props: {
+  export function locate(
+    props: IEvaluatorProps & {
+      /** Complete JSON-serializable factory context passed to evaluation. */
+      context: unknown;
+
+      /** Resolved descriptor entry module whose evaluation is cached. */
+      request: string;
+    },
+  ): string | null {
+    const selected = evaluator(props);
+    return selected === null ? null : entry(selected, props);
+  }
+
+  /**
+   * Everything an entry is named under besides the descriptor and its context.
+   *
+   * @evidence contracts/common.md#principled-implementation The fields are what the evaluator child receives and what selects its storage.
+   * @evidence contracts/common.md#clear-and-simple-design One record serves every descriptor of a load.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Paths and variables are the real evaluation's, never defaults assumed here.
+   * @evidence contracts/common.md#meaningful-documentation Each member names its part of the evaluation.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The functions that read the record own native semantics.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A record type runs no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The functions that read the record own reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the record.
+   */
+  export interface IEvaluatorProps {
     /** Additional actual Node authority used by the descriptor host. */
     additionalRuntime?: string;
 
     /** Explicit caller-owned cache root, or default workspace policy. */
     cacheDir: string | undefined;
-
-    /** Complete JSON-serializable factory context passed to evaluation. */
-    context: unknown;
 
     /** Actual evaluator working directory, independent of its factory context. */
     cwd: string;
@@ -135,9 +157,6 @@ export namespace PluginDescriptorEvaluationCache {
 
     /** Project anchoring cache-root selection. */
     projectRoot: string;
-
-    /** Resolved descriptor entry module whose evaluation is cached. */
-    request: string;
 
     /** Executable that runs evaluation, identified by actual bytes and paths. */
     runtime: string;
@@ -153,7 +172,114 @@ export namespace PluginDescriptorEvaluationCache {
 
     /** Sorted startup module paths reported by the evaluator at publication. */
     expectedPreloadGraph?: readonly unknown[];
-  }): string | null {
+  }
+
+  /**
+   * One proven evaluator: the part of an entry's name every descriptor of a
+   * load shares, and the store that holds the entries.
+   *
+   * @evidence contracts/common.md#principled-implementation The identity digests the runtimes, options, environment and directory as they were observed once.
+   * @evidence contracts/common.md#clear-and-simple-design Two fields carry what an entry's path needs.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The value claims nothing about a later moment; `holds` observes again.
+   * @evidence contracts/common.md#meaningful-documentation Members state what they were computed from.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The functions that build it own native semantics.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A record type runs no algorithm.
+   * @evidence contracts/performance.md#reuse-equivalent-work Every descriptor of one load is named from this one observation.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Two strings owned by the load.
+   */
+  export interface IEvaluator {
+    /** Digest of the format, version, directory, environment and runtimes. */
+    readonly identity: string;
+
+    /** Cache root that holds the entries. */
+    readonly root: string;
+  }
+
+  /**
+   * Observe the evaluator of a load, or `null` for each reason `locate` names.
+   *
+   * WARNING (samchon/ttsc#2482): a load asks once and names every descriptor
+   * from the answer. Asking per descriptor proved the same runtimes and
+   * searched the same root twice for each plugin.
+   *
+   * @evidence contracts/common.md#principled-implementation Options, both runtimes and the environment are observed together; one that cannot be proven yields no evaluator.
+   * @evidence contracts/common.md#clear-and-simple-design The identity and the root are selected separately, so a later proof repeats only the identity.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unproven state means an uncached evaluation, never a weaker name.
+   * @evidence contracts/common.md#meaningful-documentation The warning states the repetition this function removes.
+   * @evidence contracts/portability.md#os-neutral-implementation Root selection and executable identity stay with their native owners.
+   * @evidence contracts/performance.md#efficient-algorithms One proof of each distinct runtime, one serialization of the environment and one root search.
+   * @evidence contracts/performance.md#reuse-equivalent-work The caller keeps the answer for the descriptors of one load and closes it with `holds`.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained here.
+   */
+  export function evaluator(props: IEvaluatorProps): IEvaluator | null {
+    const identity = evaluatorIdentity(props);
+    if (identity === null) return null;
+    try {
+      return {
+        identity,
+        root: resolveSourceBuildCachePaths(
+          props.projectRoot,
+          props.cacheDir,
+          SidecarEnvironment.merge(props.env),
+        ).root,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Whether the evaluator is still the one that was observed. An answer read
+   * between the observation and this proof belongs to that evaluator.
+   *
+   * @evidence contracts/common.md#principled-implementation A new observation of the same authorities must give the same identity.
+   * @evidence contracts/common.md#clear-and-simple-design One comparison closes the bracket around every answer of a load.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The runtimes are observed again, not assumed.
+   * @evidence contracts/common.md#meaningful-documentation The comment states what the proof covers.
+   * @evidence contracts/portability.md#os-neutral-implementation Executable identity stays with its native owner.
+   * @evidence contracts/performance.md#efficient-algorithms The cost of one identity, without the root search.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A proof must observe anew.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function holds(known: IEvaluator, props: IEvaluatorProps): boolean {
+    return evaluatorIdentity(props) === known.identity;
+  }
+
+  /**
+   * The entry of one descriptor under an evaluator.
+   *
+   * @evidence contracts/common.md#principled-implementation The name digests the evaluator, the resolved request and the whole factory context.
+   * @evidence contracts/common.md#clear-and-simple-design A pure function of its arguments.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No part of the context is left out as irrelevant.
+   * @evidence contracts/common.md#meaningful-documentation The comment names both parts.
+   * @evidence contracts/portability.md#os-neutral-implementation Native path operations form the request and the entry.
+   * @evidence contracts/performance.md#efficient-algorithms One digest of the request and its context; no filesystem call.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The evaluator carries the shared part.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function entry(
+    known: IEvaluator,
+    props: { context: unknown; request: string },
+  ): string {
+    const key = crypto
+      .createHash("sha256")
+      .update(
+        JSON.stringify([
+          known.identity,
+          path.resolve(props.request),
+          props.context,
+        ]),
+      )
+      .digest("hex");
+    return path.join(
+      known.root,
+      SourceBuildCacheLayout.DESCRIPTOR_CACHE_DIRNAME,
+      `${key}.json`,
+    );
+  }
+
+  /** The digest `IEvaluator.identity` holds, or `null` when it is unproven. */
+  function evaluatorIdentity(props: IEvaluatorProps): string | null {
     const environment = SidecarEnvironment.merge(props.env);
     const preloadKey = TrustedNodeOptions.key({
       cwd: props.cwd,
@@ -172,24 +298,12 @@ export namespace PluginDescriptorEvaluationCache {
           ? runtime
           : runtimeIdentity(props.additionalRuntime, props.identities);
     if (additionalRuntime === null) return null;
-    let root: string;
-    try {
-      root = resolveSourceBuildCachePaths(
-        props.projectRoot,
-        props.cacheDir,
-        environment,
-      ).root;
-    } catch {
-      return null;
-    }
-    const key = crypto
+    return crypto
       .createHash("sha256")
       .update(
         JSON.stringify([
           FORMAT,
           props.version,
-          path.resolve(props.request),
-          props.context,
           path.resolve(props.cwd),
           // A ttsx child carries its run's own channels, which name that run's
           // directories; keying them missed every evaluation of every run
@@ -210,11 +324,6 @@ export namespace PluginDescriptorEvaluationCache {
         ]),
       )
       .digest("hex");
-    return path.join(
-      root,
-      SourceBuildCacheLayout.DESCRIPTOR_CACHE_DIRNAME,
-      `${key}.json`,
-    );
   }
 
   /**
@@ -330,7 +439,7 @@ export namespace PluginDescriptorEvaluationCache {
       evaluation.hostInputRealpaths,
     ])
       if (Object.keys(observations).some((file) => !recorded.has(file))) return;
-    const entry: IEntry = {
+    const stored: IEntry = {
       descriptor: evaluation.descriptor,
       format: FORMAT,
       inputs: inputs.map((file) =>
@@ -370,7 +479,7 @@ export namespace PluginDescriptorEvaluationCache {
       fs.mkdirSync(path.dirname(output), { recursive: true });
       // Written beside the entry and renamed, so a reader never sees a partial
       // entry that happens to parse.
-      fs.writeFileSync(staging, JSON.stringify(entry), "utf8");
+      fs.writeFileSync(staging, JSON.stringify(stored), "utf8");
       fs.renameSync(staging, output);
     } catch {
       // The cache is an optimization over an evaluation that still works.

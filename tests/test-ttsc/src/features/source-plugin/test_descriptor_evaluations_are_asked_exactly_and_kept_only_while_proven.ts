@@ -29,6 +29,7 @@ type Reply = answerCommands.IReply | void;
  * 2. Answer with every failure and every unproven success of either evaluator;
  *    none is kept, each names its cause, and no scratch folder stays.
  * 3. Keep a proven answer, then move one thing it depends on at a time.
+ * 4. Load two descriptors and replace the runtime between their answers.
  *
  * @evidence contracts/testing.md#behavioral-verification The production loader runs whole, with its real recorder reading real files; each load ends at the declared source that does not exist, whose name comes from the answered descriptor.
  * @evidence contracts/testing.md#independent-expectations Requests are literals of the evaluator protocol. The number of evaluations per load follows from what each row withholds or edits.
@@ -479,4 +480,30 @@ export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_whil
   fs.appendFileSync(file("plugin/index.cjs"), "// moved\n");
   assert.equal(load("index.cjs", reported).count, 1);
   assert.equal(load("index.cjs").count, 0, "the report's own proof suffices");
+
+  // 4. One closing proof covers every recorded answer of a load.
+  const names = ["first.cjs", "second.cjs"];
+  for (const name of names)
+    fs.writeFileSync(file(`plugin/${name}`), "// descriptor\n");
+  const pair = (change?: (evaluation: Evaluation) => Reply): string[] =>
+    load("index.cjs", change, undefined, {
+      entries: names.map((name) => ({ transform: `./plugin/${name}` })),
+    }).evaluations.map(({ command }) =>
+      path.basename(command.env.TTSC_PLUGIN_ENTRY!),
+    );
+  assert.deepEqual(pair(), names);
+  assert.deepEqual(pair(), []);
+  fs.appendFileSync(file("plugin/second.cjs"), "// edited\n");
+  assert.deepEqual(pair(), ["second.cjs"], "the evaluator stands");
+  fs.appendFileSync(file("plugin/second.cjs"), "// edited again\n");
+  assert.deepEqual(
+    pair(({ command }) => {
+      if (command.env.TTSC_PLUGIN_ENTRY === file("plugin/second.cjs"))
+        fs.writeFileSync(node, "another authored node");
+    }),
+    ["second.cjs", "first.cjs"],
+    "an answer of the replaced runtime is not served",
+  );
+  assert.deepEqual(pair(), names, "nothing was kept across the replacement");
+  assert.deepEqual(pair(), []);
 }
