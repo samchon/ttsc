@@ -1,8 +1,8 @@
 /**
  * How many Go commands this process has started.
  *
- * A Go command can take long and can change what a toolchain observation saw, so
- * observations may be shared only between two points that no Go command
+ * A Go command can take long and can change what a toolchain observation saw,
+ * so observations may be shared only between two points that no Go command
  * separates. The one owner of Go launches (`spawnGoTool`) counts here, and a
  * holder of shared observations compares the count.
  *

@@ -134,7 +134,10 @@ export namespace SourcePackageArtifacts {
       throw new Error(
         `ttsc: publisher package receipts failed: ${listed.error?.message ?? goCommandFailure(listed)}`,
       );
-    if (Buffer.byteLength(listed.stdout, "utf8") > (opts.maximumListingBytes ?? 256 << 20))
+    if (
+      Buffer.byteLength(listed.stdout, "utf8") >
+      (opts.maximumListingBytes ?? 256 << 20)
+    )
       throw new Error("ttsc: publisher package receipts exceed 256 MiB");
     fs.writeFileSync(packages, listed.stdout, { encoding: "utf8", flag: "wx" });
     const program = [helper, "-root", path.join(directory, "overlay")]
@@ -568,7 +571,6 @@ export namespace SourcePackageArtifacts {
    * or malformed optional receipt never changes build success.
    *
    * @param write Receives the diagnostic line; standard error by default.
-   *
    * @evidence contracts/common.md#principled-implementation The Go helper alone counts exact get outcomes and publishes its receipt after close; preparation counts are not substituted for package hits.
    * @evidence contracts/common.md#clear-and-simple-design A single post-build read emits bounded hit/miss diagnostics and removes the one-use receipt.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing receipt is reported as unavailable, not as zero misses or complete publisher coverage.
@@ -689,10 +691,7 @@ export namespace SourcePackageArtifacts {
             `${counts.overlayHits} local hits, ${counts.misses} misses, ${counts.puts} puts.\n`,
         );
     } catch {
-      if (!quiet)
-        write(
-          "ttsc: package artifact usage receipt unavailable.\n",
-        );
+      if (!quiet) write("ttsc: package artifact usage receipt unavailable.\n");
     } finally {
       try {
         fs.rmSync(location, { force: true });

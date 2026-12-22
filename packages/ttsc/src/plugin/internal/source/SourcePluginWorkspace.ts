@@ -823,8 +823,8 @@ export namespace SourcePluginWorkspace {
   }
 
   /**
-   * A parse of `go mod edit -json`, fresh or recorded, or `undefined` when
-   * the value does not have its shape.
+   * A parse of `go mod edit -json`, fresh or recorded, or `undefined` when the
+   * value does not have its shape.
    */
   function recallGoModInfo(value: unknown): GoModInfo | undefined {
     if (typeof value !== "object" || value === null) return undefined;

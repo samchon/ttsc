@@ -11,6 +11,12 @@ import { SourceBuildCacheLayout } from "../source/SourceBuildCacheLayout";
  * the other volumes. A parent that refuses the allocation leaves the rest
  * eligible.
  *
+ * @param props.source Folder of the descriptor.
+ * @param props.candidates Qualified temporary folders, best first, read lazily.
+ * @param props.recordParent Qualified folder of the record store, if any.
+ * @param props.allocate Creates the evaluation's folder in a parent.
+ * @param props.paths Path rules, those of the running system by default.
+ * @returns The new folder, or `undefined` when there was no parent at all.
  * @evidence contracts/common.md#principled-implementation The order follows what the generated entry can reach; only the refusals of a protected location advance to another parent.
  * @evidence contracts/common.md#clear-and-simple-design The caller supplies qualified parents and the allocation, so this function holds the order alone.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Any other failure is thrown at once, and the first refusal is reported when every parent refused.
@@ -19,13 +25,6 @@ import { SourceBuildCacheLayout } from "../source/SourceBuildCacheLayout";
  * @evidence contracts/performance.md#efficient-algorithms Each parent is tried once, and the record store's is computed only when it is needed.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each evaluation owns a new folder.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The allocated folder passes to the caller, which removes it.
- *
- * @param props.source Folder of the descriptor.
- * @param props.candidates Qualified temporary folders, best first, read lazily.
- * @param props.recordParent Qualified folder of the record store, if any.
- * @param props.allocate Creates the evaluation's folder in a parent.
- * @param props.paths Path rules, those of the running system by default.
- * @returns The new folder, or `undefined` when there was no parent at all.
  */
 export function allocateEvaluationDirectory(props: {
   source: string;

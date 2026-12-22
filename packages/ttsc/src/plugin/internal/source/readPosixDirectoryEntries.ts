@@ -7,9 +7,8 @@ import fs from "node:fs";
  * child is omitted if the parent is still a directory.
  *
  * @param directory The directory to read.
- * @param system Whether Bun runs, and its two native reads; the running system by
- *   default.
- *
+ * @param system Whether Bun runs, and its two native reads; the running system
+ *   by default.
  * @evidence contracts/common.md#principled-implementation Both the typed listing and the separate lookup use byte operands. Bun's combined buffer and typed options can omit the name.
  * @evidence contracts/common.md#clear-and-simple-design Source snapshots and SDK traversal share the native reader.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A child disappearance does not make a live directory disappear. Uncertain kind lookups still fail the listing.

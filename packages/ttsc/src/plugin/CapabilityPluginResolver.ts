@@ -300,53 +300,58 @@ export class CapabilityPluginResolver {
             }
             let retirement: "joined" | "not-started" | "unknown" =
               "not-started";
-            const operation = this.edge.execute(
-              reply.command,
-              reply.args,
-              reply.options,
-              nativeController.signal,
-              (state, _reason, observation) => {
-                retirement = state;
-                if (state === "unknown") this.closed = true;
-                if (process.env.TTSC_E2E_TRACE) {
-                  E2ETrace.capabilityResolution("native-command-retired", {
-                    taskToken,
-                    boundary: reply.boundary,
-                    retirement: state,
-                    ...observation,
+            const operation = this.edge
+              .execute(
+                reply.command,
+                reply.args,
+                reply.options,
+                nativeController.signal,
+                (state, _reason, observation) => {
+                  retirement = state;
+                  if (state === "unknown") this.closed = true;
+                  if (process.env.TTSC_E2E_TRACE) {
+                    E2ETrace.capabilityResolution("native-command-retired", {
+                      taskToken,
+                      boundary: reply.boundary,
+                      retirement: state,
+                      ...observation,
+                    });
+                  }
+                },
+              )
+              .then(
+                (result) =>
+                  publishCommandReply(reply, {
+                    retirement,
+                    result: {
+                      ...result,
+                      ...(result.error === undefined
+                        ? {}
+                        : { error: serializeCompilerError(result.error) }),
+                    },
+                  }),
+                (error: unknown) => {
+                  const cancelled =
+                    nativeController.signal.aborted &&
+                    error === nativeController.signal.reason;
+                  if (!cancelled) this.rememberFailure(error);
+                  // The worker needs a cancellation classification, while the
+                  // caller's arbitrary reason stays on its original main thread.
+                  publishCommandReply(reply, {
+                    retirement,
+                    thrown: serializeCompilerError(
+                      cancelled
+                        ? Object.assign(
+                            new Error("ttsc: operation cancelled"),
+                            {
+                              name: "AbortError",
+                            },
+                          )
+                        : error,
+                    ),
                   });
-                }
-              },
-            ).then(
-              (result) =>
-                publishCommandReply(reply, {
-                  retirement,
-                  result: {
-                    ...result,
-                    ...(result.error === undefined
-                      ? {}
-                      : { error: serializeCompilerError(result.error) }),
-                  },
-                }),
-              (error: unknown) => {
-                const cancelled =
-                  nativeController.signal.aborted &&
-                  error === nativeController.signal.reason;
-                if (!cancelled) this.rememberFailure(error);
-                // The worker needs a cancellation classification, while the
-                // caller's arbitrary reason stays on its original main thread.
-                publishCommandReply(reply, {
-                  retirement,
-                  thrown: serializeCompilerError(
-                    cancelled
-                      ? Object.assign(new Error("ttsc: operation cancelled"), {
-                          name: "AbortError",
-                        })
-                      : error,
-                  ),
-                });
-              },
-            );
+                },
+              );
             commands.add(operation);
             this.native.add(operation);
             // Keep every command in this request until its final join, including

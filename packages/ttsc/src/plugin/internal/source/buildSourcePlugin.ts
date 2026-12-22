@@ -166,7 +166,8 @@ export function buildSourcePlugin(opts: {
 
   /**
    * What names the ttsc code that composes this build, `ttscVersion` by
-   * default. A patch of the installation moves it, so the key takes it (#2707).
+   * default. A patch of the installation moves it, so the key takes it
+   * (#2707).
    */
   buildLabel?: string;
 
