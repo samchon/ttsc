@@ -20,7 +20,9 @@ import { assert, fs, path } from "../../internal/script-unit";
  * 2. Assert writes and cleanup remain below the original physical parent.
  * 3. Reject invalid prefixes, non-directory parents/children and escaped
  *    postflights.
- * 4. Distinguish a POSIX byte path from a legitimate U+FFFD sibling before
+ * 4. Select record-backed storage outside a project and in its managed cache, and
+ *    refuse it anywhere else inside the project.
+ * 5. Distinguish a POSIX byte path from a legitimate U+FFFD sibling before
  *    allocating directly or selecting ambient or record-backed storage.
  *
  * @evidence contracts/testing.md#behavioral-verification createCanonicalTempDirectory pins its physical parent across alias retargeting and rejects invalid layouts. Descriptor output capture falls back to system storage when a record-backed parent has no usable string path.
@@ -131,6 +133,20 @@ export function test_createcanonicaltempdirectory_retains_physical_cleanup_path(
         }),
       /escaped its physical parent/,
     );
+    // Evaluator files stay out of a project, except in its managed cache.
+    for (const [records, selected] of [
+      [path.join(root, "records"), true],
+      [path.join(project, "records"), false],
+      [path.join(project, "node_modules", ".cache", "ttsc"), true],
+    ] as const) {
+      const identities = path.join(records, "identities");
+      fs.mkdirSync(identities, { recursive: true });
+      assert.equal(
+        selectedRecordIdentityTempParent(records, [project]),
+        selected ? identities : undefined,
+        records,
+      );
+    }
     if (process.platform === "linux") verifyRawParent(root, project);
   } finally {
     fs.rmSync(root, { force: true, recursive: true });
