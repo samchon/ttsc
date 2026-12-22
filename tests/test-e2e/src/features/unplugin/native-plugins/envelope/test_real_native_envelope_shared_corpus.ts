@@ -5,7 +5,6 @@ import path from "node:path";
 
 import { hostToolDirectory } from "../../../../../../../packages/unplugin/lib/core/bridge/hostToolDirectory.js";
 import { projectRecordFile } from "../../../../../../../packages/unplugin/lib/core/bridge/projectRecordFile.js";
-import { projectSignals } from "../../../../../../../packages/unplugin/lib/core/bridge/projectSignals.js";
 import { observeReloadEvents } from "../../../../internal/unplugin/internal/adapter-vite-serve/observeReloadEvents";
 import type { IRealNativeEnvelopeApi } from "../../../../internal/unplugin/internal/real-native-envelope/IRealNativeEnvelopeApi";
 import type { IRealNativeEnvelopeFixture } from "../../../../internal/unplugin/internal/real-native-envelope/IRealNativeEnvelopeFixture";
@@ -817,18 +816,17 @@ async function test_real_native_envelope_terminal_verdict_batch(
  * recovers from failed loads.
  *
  * Esbuild's own `watchFiles` cannot observe directory membership, so a type
- * package appearing or vanishing reaches it only through the signal files beside
- * the project's record, which the adapter's observer moves; a failed load must
- * name them too, so a repair reaches the same context without manual
- * invalidation.
+ * package appearing or vanishing reaches it only through the project's record,
+ * which the adapter's observer moves; a failed load must name it too, so a
+ * repair reaches the same context without manual invalidation.
  *
  * One esbuild build keeps one watch state per path, taken from the last loader
  * result that named it, so a later module's result masks an earlier module's
  * edit, and a file read of an absent path overwrites its directory read. No
  * compiler dependency is therefore handed to esbuild by the adapter: each goes
- * to the bridge, and the adapter reports only the module, its signal and the
- * project's (samchon/ttsc#1463). Esbuild may separately watch the runtime JavaScript
- * dependencies it resolves from this larger corpus.
+ * to the bridge, and the adapter reports only the module and the project's
+ * record (samchon/ttsc#1463). Esbuild may separately watch the runtime
+ * JavaScript dependencies it resolves from this larger corpus.
  *
  * The larger corpus retains paths and rootDirs imports. Vite uses its public
  * alias configuration and esbuild uses its public onResolve hook for the
@@ -836,15 +834,15 @@ async function test_real_native_envelope_terminal_verdict_batch(
  * scenario does not claim esbuild implements native rootDirs resolution.
  *
  * 1. Add and remove automatic type packages and their parent directory, asserting
- *    every build hands esbuild nothing but each module and its signals.
+ *    every build hands esbuild nothing but each module and the project's record.
  * 2. Check shared compilation and reuse across an unchanged rebuild.
  * 3. Recover from deleted, initially broken, and initially absent declarations.
  *
  * Behavioral verification: Actual esbuild watch contexts rebuild after
  * automatic type-package and parent-directory changes, reuse an unchanged
  * rebuild, and recover after deleted, syntactically broken and initially absent
- * dependencies. Traced loader results must expose only modules and their
- * signals, with no path in both watch channels; each expected result also checks
+ * dependencies. Traced loader results must expose only modules and the
+ * record, with no path in both watch channels; each expected result also checks
  * error status. Independent expectations: Type-root membership and package
  * resolution require new native Programs, while unchanged explicit rebuild
  * requires none. Literal invocation counts, deliberate source deletion and
@@ -861,7 +859,7 @@ async function test_real_native_envelope_terminal_verdict_batch(
  * and retain the count and error checks; waiting times bound actual
  * asynchronous host completion rather than create separate test identities.
  * Necessary boundary: Real native directory and failure proofs reach an actual
- * esbuild watcher through the adapter's signal files. Synthetic hook calls
+ * esbuild watcher through the project's record. Synthetic hook calls
  * cannot show that esbuild observes changes, avoids colliding directory/file
  * watch channels, or recovers without manually invalidating its context. Shared
  * execution: One esbuild context batches all successful-history mutations and
@@ -1004,16 +1002,12 @@ async function test_real_native_envelope_esbuild_observes_directories_and_recove
         !file.includes("node_modules"),
     );
     const record = projectRecordFile(hostToolDirectory(root), options.project);
-    const signals = new Set([
-      projectSignals.ofProject(record),
-      ...modules.map((file) => projectSignals.ofModule(record, file)),
-    ]);
     assert.deepEqual(
-      handed.filter(
-        (file) => !modules.includes(file) && !signals.has(path.resolve(file)),
-      ),
-      [],
-      "esbuild is handed nothing but each module and the signals that run it",
+      handed
+        .filter((file) => !modules.includes(file))
+        .map((file) => path.resolve(file)),
+      [record],
+      "esbuild is handed nothing but each module and the project's record",
     );
   };
   const observe = async (change: () => void, failed = false) => {
