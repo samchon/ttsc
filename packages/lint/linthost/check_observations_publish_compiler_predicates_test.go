@@ -29,7 +29,7 @@ func TestCheckObservationsPublishCompilerPredicates(t *testing.T) {
   for name, body := range map[string][]byte{
     "index.ts":         index,
     "dependency.ts":    dependency,
-    "tsconfig.json":    []byte(`{"compilerOptions":{"strict":true,"noEmit":true},"files":["index.ts"]}`),
+    "tsconfig.json":    []byte(`{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["index.ts"]}`),
     "lint.config.json": []byte(`{"rules":{}}`),
   } {
     if err := os.WriteFile(filepath.Join(root, name), body, 0o644); err != nil {

@@ -25,7 +25,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership In-process resident state over temporary projects; each case closes its state and no native binary starts.
 func TestCheckServeReloadLintsOnlyFilesItAffects(t *testing.T) {
   files := map[string]string{
-    "tsconfig.json":           `{"compilerOptions":{"target":"ES2022","lib":["ES2022"],"module":"NodeNext","moduleResolution":"NodeNext","strict":false,"noEmit":true,"types":[],"allowUmdGlobalAccess":true},"include":["src"]}`,
+    "tsconfig.json":           `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","lib":["ES2022"],"module":"NodeNext","moduleResolution":"NodeNext","strict":false,"noEmit":true,"types":[],"allowUmdGlobalAccess":true},"include":["src"]}`,
     "package.json":            `{"name":"app","type":"module","imports":{"#pick":"./src/one.ts"}}`,
     "src/leaf.ts":             "export const leaf: number = 1;\n",
     "src/chain.ts":            "export { leaf } from \"./leaf.js\";\n",
@@ -57,7 +57,7 @@ func TestCheckServeReloadLintsOnlyFilesItAffects(t *testing.T) {
     {"an inert package field", []change{{"package.json", `{"name":"app","type":"module","imports":{"#pick":"./src/one.ts"},"scripts":{"a":"b"}}`}}, nil},
     {"a moved imports target", []change{{"package.json", `{"name":"app","type":"module","imports":{"#pick":"./src/two.ts"}}`}}, []string{"shadowed.ts"}},
     {"a moved module format", []change{{"src/format/package.json", `{"type":"commonjs"}`}}, []string{"formatted.ts"}},
-    {"another option", []change{{"tsconfig.json", `{"compilerOptions":{"target":"ES2022","lib":["ES2022"],"module":"NodeNext","moduleResolution":"NodeNext","strict":true,"noEmit":true,"types":[],"allowUmdGlobalAccess":true},"include":["src"]}`}}, everything},
+    {"another option", []change{{"tsconfig.json", `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","lib":["ES2022"],"module":"NodeNext","moduleResolution":"NodeNext","strict":true,"noEmit":true,"types":[],"allowUmdGlobalAccess":true},"include":["src"]}`}}, everything},
     {"a global script", []change{{"src/script.d.ts", "declare var script: number;\n"}}, with("script.d.ts")},
     {"a global augmentation", []change{{"src/global.ts", "export {};\ndeclare global { var extra: number; }\n"}}, with("global.ts")},
     {"a module augmentation", []change{{"src/augment.ts", "import \"./leaf.js\";\ndeclare module \"./leaf.js\" { interface Extra { extra: number } }\n"}}, with("augment.ts")},

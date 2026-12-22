@@ -35,8 +35,8 @@ func TestResidentGraphReadsOnlyMovedReferences(t *testing.T) {
     writeFile(t, path, text)
     return path
   }
-  write("tsconfig.json", `{"compilerOptions":{"target":"ES2022","lib":["ES2022"],"module":"ESNext","moduleResolution":"Bundler","jsx":"react-jsx","types":["typed"],"noEmit":true},"include":["src"],"references":[{"path":"./referenced"}]}`)
-  write("referenced/tsconfig.json", `{"compilerOptions":{"composite":true,"target":"ES2022","lib":["ES2022"],"module":"ESNext","moduleResolution":"Bundler","types":[]},"files":["library.ts"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","lib":["ES2022"],"module":"ESNext","moduleResolution":"Bundler","jsx":"react-jsx","types":["typed"],"noEmit":true},"include":["src"],"references":[{"path":"./referenced"}]}`)
+  write("referenced/tsconfig.json", `{"compilerOptions":{"skipDefaultLibCheck":true,"composite":true,"target":"ES2022","lib":["ES2022"],"module":"ESNext","moduleResolution":"Bundler","types":[]},"files":["library.ts"]}`)
   write("referenced/library.ts", "export const library = 1;\n")
   write("node_modules/typed/index.d.ts", "declare const typed: number;\n")
   write("node_modules/@types/named/index.d.ts", "export const named: number;\n")

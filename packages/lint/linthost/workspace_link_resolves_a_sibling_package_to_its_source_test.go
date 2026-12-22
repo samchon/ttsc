@@ -41,6 +41,7 @@ func TestWorkspaceLinkResolvesASiblingPackageToItsSource(t *testing.T) {
   writeFile(t, filepath.Join(api, "src", "index.ts"), siblingSource)
   writeFile(t, filepath.Join(consumer, "tsconfig.json"), `{
   "compilerOptions": {
+    "skipDefaultLibCheck": true,
     "target": "ES2022",
     "module": "commonjs",
     "strict": true,

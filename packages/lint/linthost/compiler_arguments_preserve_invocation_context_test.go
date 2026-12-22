@@ -23,7 +23,7 @@ func TestCompilerArgumentsPreserveInvocationContext(t *testing.T) {
   root := t.TempDir()
   a, b := filepath.Join(root, "A"), filepath.Join(root, "B")
   writeFile(t, filepath.Join(a, "args.rsp"), "--outDir one --rootDir ../B\n")
-  writeFile(t, filepath.Join(b, "tsconfig.json"), `{"compilerOptions":{"outDir":"configured"},"files":["main.ts"]}`)
+  writeFile(t, filepath.Join(b, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"outDir":"configured"},"files":["main.ts"]}`)
   writeFile(t, filepath.Join(b, "main.ts"), "export const value = 1;\n")
   seedLintRules(t, b, map[string]string{"no-var": "error"})
   t.Setenv(tsgoArgsEnv, `["@args.rsp"]`)

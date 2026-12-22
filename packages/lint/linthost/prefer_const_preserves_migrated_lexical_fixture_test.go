@@ -54,6 +54,7 @@ console.log(
   writeFile(t, filepath.Join(root, "src", "unused.ts"), "declare const tag: (strings: TemplateStringsArray) => string;\n// expect: no-unused-expressions error\ntag`value`;\n")
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "skipDefaultLibCheck": true,
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",

@@ -322,10 +322,11 @@ func seedLintSiblingSourceProject(
   sibling := filepath.Join(workspace, "api", "src", "index.ts")
   config, err := json.MarshalIndent(map[string]any{
     "compilerOptions": map[string]any{
-      "target": "ES2022",
-      "module": "commonjs",
-      "strict": true,
-      "noEmit": true,
+      "skipDefaultLibCheck": true,
+      "target":              "ES2022",
+      "module":              "commonjs",
+      "strict":              true,
+      "noEmit":              true,
     },
     "files": []string{"src/main.ts"},
   }, "", "  ")
@@ -341,15 +342,20 @@ func seedLintSiblingSourceProject(
 // seedLintProjectFile is seedLintProject with a caller-selected source name.
 // Snapshot tests use it when the filename controls TypeScript's grammar, while
 // command-frontdoor tests keep the main.ts default above.
+//
+// skipDefaultLibCheck leaves out the check of TypeScript's own lib.*.d.ts files,
+// which every command would otherwise repeat for a source of a few lines. The
+// fixture's own declaration files are still checked, as skipLibCheck would not.
 func seedLintProjectFile(t *testing.T, fileName, source string) string {
   t.Helper()
   root := t.TempDir()
   compilerOptions := map[string]any{
-    "target":  "ES2022",
-    "module":  "commonjs",
-    "strict":  true,
-    "rootDir": "src",
-    "outDir":  "dist",
+    "skipDefaultLibCheck": true,
+    "target":              "ES2022",
+    "module":              "commonjs",
+    "strict":              true,
+    "rootDir":             "src",
+    "outDir":              "dist",
   }
   if strings.EqualFold(filepath.Ext(fileName), ".tsx") {
     compilerOptions["jsx"] = "preserve"

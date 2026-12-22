@@ -28,6 +28,7 @@ func TestImportedTsxSourceJoinsTheReadScope(t *testing.T) {
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "skipDefaultLibCheck": true,
     "jsx": "preserve",
     "module": "commonjs",
     "strict": true,

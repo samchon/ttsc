@@ -55,7 +55,7 @@ func TestCheckServeAnswersMembershipCandidates(t *testing.T) {
   main := at("src", "main.ts")
   manifest := at("node_modules", "kept", "package.json")
   source := "// @ts-ignore\nimport \"./missing\";\nimport { near } from \"./near\";\nimport { kept } from \"kept\";\nexport const total: number = near + kept;\n"
-  write(at("tsconfig.json"), `{"compilerOptions":{"strict":true,"module":"esnext","moduleResolution":"bundler","types":["*"]},"include":["src"],"exclude":["src/excluded"]}`)
+  write(at("tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true,"module":"esnext","moduleResolution":"bundler","types":["*"]},"include":["src"],"exclude":["src/excluded"]}`)
   write(at("lint.config.json"), `{"rules":{}}`)
   write(at("node_modules", "@types", "present", "index.d.ts"), "declare const present: number;\n")
   write(manifest, `{"name":"kept","types":"index.d.ts"}`)

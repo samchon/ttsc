@@ -39,7 +39,7 @@ func TestCheckServeReportsWorkspaceDelegationPerRequest(t *testing.T) {
   writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), manifest)
   writeFile(t, filepath.Join(root, "package.json"), `{"name":"workspace-root"}`)
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{"files":["app/src/main.ts"]}`)
-  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"strict":true},"files":["src/main.ts"]}`)
+  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true},"files":["src/main.ts"]}`)
   writeFile(t, filepath.Join(app, "src", "main.ts"), `export { value } from "../../packages/api/src/index";`)
   siblingManifest := filepath.Join(sibling, "package.json")
   writeFile(t, siblingManifest, `{"name":"api"}`)

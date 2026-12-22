@@ -79,7 +79,7 @@ func TestLoadRuleConfigExtendsWithIgnoresAndRulesIgnoresGlobally(t *testing.T) {
 
   nextRoot := t.TempDir()
   writeFile(t, filepath.Join(nextRoot, "tsconfig.json"), `{
-    "compilerOptions":{"target":"ES2022","module":"commonjs","strict":true,"noEmit":true,"plugins":[{"transform":"@ttsc/lint"}]},
+    "compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"commonjs","strict":true,"noEmit":true,"plugins":[{"transform":"@ttsc/lint"}]},
     "include":["next-env.d.ts",".next/types/**/*.ts","src"]
   }`)
   writeFile(t, filepath.Join(nextRoot, "base.config.json"), `{"rules":{"no-var":"error","typescript/triple-slash-reference":"error"}}`)

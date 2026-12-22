@@ -61,7 +61,7 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
       writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), test.manifest)
       writeFile(t, filepath.Join(root, "package.json"), `{"name":"workspace-root"}`)
       writeFile(t, filepath.Join(root, "tsconfig.json"), `{"files":["app/src/main.ts"]}`)
-      writeFile(t, appConfig, `{"compilerOptions":{"strict":true},"files":["src/main.ts"]}`)
+      writeFile(t, appConfig, `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true},"files":["src/main.ts"]}`)
       authored := filepath.Join(sibling, "src", "index.ts")
       writeFile(t, authored, `export var value = 1;`)
       selected := authored
@@ -127,7 +127,7 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
     writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), manifest)
     writeFile(t, filepath.Join(root, "package.json"), `{"name":"workspace-root"}`)
     writeFile(t, filepath.Join(root, "tsconfig.json"), `{"files":["app/src/main.ts"]}`)
-    writeFile(t, appConfig, `{"compilerOptions":{"module":"NodeNext","strict":true},"files":["src/main.ts"]}`)
+    writeFile(t, appConfig, `{"compilerOptions":{"skipDefaultLibCheck":true,"module":"NodeNext","strict":true},"files":["src/main.ts"]}`)
     writeFile(t, filepath.Join(app, "src", "main.ts"), "export { value } from \"api\";\n")
     seedLintRules(t, app, map[string]string{"no-var": "error"})
 
@@ -231,7 +231,7 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
     writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), manifest)
     writeFile(t, filepath.Join(root, "package.json"), `{"name":"workspace-root"}`)
     writeFile(t, filepath.Join(root, "tsconfig.json"), `{"files":["app/src/main.ts"]}`)
-    writeFile(t, appConfig, `{"compilerOptions":{"module":"NodeNext","strict":true},"files":["src/main.ts"]}`)
+    writeFile(t, appConfig, `{"compilerOptions":{"skipDefaultLibCheck":true,"module":"NodeNext","strict":true},"files":["src/main.ts"]}`)
     writeFile(t, filepath.Join(app, "src", "main.ts"), "export { declared } from \"fixture-types\";\n")
     seedLintRules(t, app, map[string]string{"no-var": "error"})
 
@@ -264,9 +264,9 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
 
     writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), manifest)
     writeFile(t, filepath.Join(root, "package.json"), `{"name":"fixture-consumer"}`)
-    writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"strict":true},"files":["default-only.ts"]}`)
+    writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true},"files":["default-only.ts"]}`)
     writeFile(t, filepath.Join(root, "default-only.ts"), "export function invalid(value) { return value; }\n")
-    writeFile(t, checkConfig, `{"compilerOptions":{"module":"NodeNext","strict":false},"files":["src/main.ts"]}`)
+    writeFile(t, checkConfig, `{"compilerOptions":{"skipDefaultLibCheck":true,"module":"NodeNext","strict":false},"files":["src/main.ts"]}`)
     writeFile(t, filepath.Join(root, "src", "main.ts"), "export { value } from \"api\";\n")
     writeFile(t, filepath.Join(root, "src", "cycle.ts"), "export var cycle = 1;\n")
     seedLintRules(t, root, map[string]string{"no-var": "error"})

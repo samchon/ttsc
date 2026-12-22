@@ -97,7 +97,7 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   imported := filepath.Join(api, "src", "index.ts")
   writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages: [app, 'packages/*']\n")
   writeFile(t, filepath.Join(app, "package.json"), `{"name":"app","devDependencies":{"@ttsc/lint":"*"}}`)
-  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler"},"include":["src"]}`)
+  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"ESNext","moduleResolution":"Bundler"},"include":["src"]}`)
   writeFile(t, filepath.Join(api, "package.json"), `{"name":"api","devDependencies":{"@ttsc/lint":"*"}}`)
   writeFile(t, filepath.Join(api, "tsconfig.json"), `{"include":["src"]}`)
   writeFile(t, main, "export { api } from \"../../packages/api/src/index\";\n")

@@ -53,7 +53,7 @@ func TestResidentApplyChangeMatchesColdLoad(t *testing.T) {
 
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
-  "compilerOptions": { "target": "ES2022", "module": "commonjs", "strict": true },
+  "compilerOptions": { "skipDefaultLibCheck": true, "target": "ES2022", "module": "commonjs", "strict": true },
   "files": ["a.ts", "b.ts"]
 }
 `)

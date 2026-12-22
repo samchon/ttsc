@@ -24,7 +24,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership The Go unit owns temporary config/response/package files and direct/resident Programs; restored environment channels select real upstream parsing. A marker checks that no mapper protocol method ran; this case does not certify external process startup/joins or an installed consumer.
 func TestLSPMapperPermissionReachesDirectAndResidentLoads(t *testing.T) {
   root := t.TempDir()
-  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"noEmit":true,"target":"ESNext","module":"Preserve","moduleResolution":"bundler"},"contentMappers":[{"package":"unused-mapper","extensions":[".data"]}],"files":["main.ts","query.data"]}`)
+  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"noEmit":true,"target":"ESNext","module":"Preserve","moduleResolution":"bundler"},"contentMappers":[{"package":"unused-mapper","extensions":[".data"]}],"files":["main.ts","query.data"]}`)
   writeFile(t, filepath.Join(root, "main.ts"), "export const value = 1;\n")
   writeFile(t, filepath.Join(root, "query.data"), "export const mapped: number = 1;\n")
   marker := filepath.Join(root, "node_modules", "unused-mapper", "mapper-used")

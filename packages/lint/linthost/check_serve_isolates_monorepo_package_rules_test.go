@@ -43,17 +43,17 @@ func TestCheckServeIsolatesMonorepoPackageRules(t *testing.T) {
   gamma := filepath.Join(root, "packages", "gamma")
 
   writeFile(t, filepath.Join(alpha, "package.json"), `{"name":"alpha"}`+"\n")
-  writeFile(t, filepath.Join(alpha, "tsconfig.json"), `{"compilerOptions":{"strict":true,"noEmit":true},"files":["src/index.ts"]}`+"\n")
+  writeFile(t, filepath.Join(alpha, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["src/index.ts"]}`+"\n")
   writeFile(t, filepath.Join(alpha, "src", "index.ts"), "export { betaVal } from \"../../beta/src/index\";\nexport var alphaVal = 1;\nconsole.log(alphaVal);\n")
   seedLintRules(t, alpha, map[string]string{"no-var": "error"})
 
   writeFile(t, filepath.Join(beta, "package.json"), `{"name":"beta"}`+"\n")
-  writeFile(t, filepath.Join(beta, "tsconfig.json"), `{"compilerOptions":{"strict":true,"noEmit":true},"files":["src/index.ts"]}`+"\n")
+  writeFile(t, filepath.Join(beta, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["src/index.ts"]}`+"\n")
   writeFile(t, filepath.Join(beta, "src", "index.ts"), "debugger;\nexport var betaVal = 2;\nconsole.log(betaVal);\n")
   seedLintRules(t, beta, map[string]string{"no-debugger": "error"})
 
   writeFile(t, filepath.Join(gamma, "package.json"), `{"name":"gamma"}`+"\n")
-  writeFile(t, filepath.Join(gamma, "tsconfig.json"), `{"compilerOptions":{"strict":true,"noEmit":true},"files":["src/index.ts"]}`+"\n")
+  writeFile(t, filepath.Join(gamma, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["src/index.ts"]}`+"\n")
   writeFile(t, filepath.Join(gamma, "src", "index.ts"), "export var gammaVal = 3;\nconsole.log(gammaVal);\n")
 
   makeOpts := func(pkgDir string, extra ...string) *subcommandOpts {

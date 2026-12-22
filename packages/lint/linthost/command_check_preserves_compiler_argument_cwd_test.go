@@ -22,7 +22,7 @@ func TestCommandCheckPreservesCompilerArgumentCwd(t *testing.T) {
   root := t.TempDir()
   a, b := filepath.Join(root, "A"), filepath.Join(root, "B")
   for _, dir := range []string{a, b} {
-    writeFile(t, filepath.Join(dir, "base.json"), `{"compilerOptions":{"module":"commonjs","target":"ES2022","rootDir":".","outDir":"configured"}}`)
+    writeFile(t, filepath.Join(dir, "base.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"module":"commonjs","target":"ES2022","rootDir":".","outDir":"configured"}}`)
     writeFile(t, filepath.Join(dir, "tsconfig.json"), `{"extends":"./base.json","files":["main.ts"]}`)
   }
   writeFile(t, filepath.Join(a, "main.ts"), "export const value = 1;\n")

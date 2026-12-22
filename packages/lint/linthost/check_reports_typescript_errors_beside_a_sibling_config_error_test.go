@@ -41,7 +41,7 @@ func TestCheckReportsTypeScriptErrorsBesideASiblingConfigError(t *testing.T) {
   for name, directory := range map[string]string{"app": app, "api": api} {
     writeFile(t, filepath.Join(directory, "package.json"), `{"name":"`+name+`","type":"module","devDependencies":{"@ttsc/lint":"workspace:*"}}`)
   }
-  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","noEmit":true,"types":[]},"files":["src/main.ts"]}`)
+  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","noEmit":true,"types":[]},"files":["src/main.ts"]}`)
   writeFile(t, filepath.Join(app, "src", "main.ts"), "import { value } from \"../../packages/api/src/index.js\";\nexport const broken: string = 1;\nexport const run = async () => { await value; };\n")
   seedLintRules(t, app, map[string]string{"typescript/await-thenable": "error"})
   writeFile(t, filepath.Join(api, "tsconfig.json"), `{"files":["src/index.ts"]}`)

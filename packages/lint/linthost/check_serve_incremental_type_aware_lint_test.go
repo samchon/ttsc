@@ -97,7 +97,7 @@ func TestCheckServeIncrementalTypeAwareLint(t *testing.T) {
 
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
-    "compilerOptions": {"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true},
+    "compilerOptions": {"skipDefaultLibCheck": true, "target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true},
     "files": ["src/main.ts", "src/unrelated.ts", "src/augment.ts"]
   }`)
   leafFile := filepath.Join(root, "src", "leaf.ts")

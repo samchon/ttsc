@@ -64,7 +64,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
     writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages: [app, packages/*]\n")
     writeFile(t, filepath.Join(root, "package.json"), `{"name":"workspace-root","private":true}`)
     writeFile(t, filepath.Join(app, "package.json"), `{"name":"app","type":"module","devDependencies":{"@ttsc/lint":"workspace:*"}}`)
-    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"module":"NodeNext","moduleResolution":"NodeNext","strict":true,"noEmit":true},"files":["src/main.ts"]}`)
+    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"module":"NodeNext","moduleResolution":"NodeNext","strict":true,"noEmit":true},"files":["src/main.ts"]}`)
     writeFile(t, filepath.Join(app, "src", "main.ts"), strings.Join([]string{
       `import { apiValue } from "../../packages/api/src/index.js";`,
       `import { quietValue } from "../../packages/quiet/src/index.js";`,
@@ -75,7 +75,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
 
     // CommonJS sibling with @ttsc/lint in devDependencies and its own AST + type-aware rules.
     writeFile(t, filepath.Join(api, "package.json"), `{"name":"api","devDependencies":{"@ttsc/lint":"workspace:*"}}`)
-    writeFile(t, filepath.Join(api, "tsconfig.json"), `{"compilerOptions":{"module":"CommonJS","strict":true},"files":["src/index.ts"]}`)
+    writeFile(t, filepath.Join(api, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"module":"CommonJS","strict":true},"files":["src/index.ts"]}`)
     writeFile(t, filepath.Join(api, "src", "index.ts"), strings.Join([]string{
       `export var apiValue = 1;`,
       `export async function runApi() {`,
@@ -91,12 +91,12 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
 
     // Sibling without @ttsc/lint at all: must not be linted by consumer rules or delegated.
     writeFile(t, filepath.Join(quiet, "package.json"), `{"name":"quiet"}`)
-    writeFile(t, filepath.Join(quiet, "tsconfig.json"), `{"compilerOptions":{"module":"CommonJS"},"files":["src/index.ts"]}`)
+    writeFile(t, filepath.Join(quiet, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"module":"CommonJS"},"files":["src/index.ts"]}`)
     writeFile(t, filepath.Join(quiet, "src", "index.ts"), "export var quietValue = 2;\ndebugger;\n")
 
     // Sibling with @ttsc/lint in package.json but enabled: false in tsconfig.json.
     writeFile(t, filepath.Join(disabled, "package.json"), `{"name":"disabled","dependencies":{"@ttsc/lint":"workspace:*"}}`)
-    writeFile(t, filepath.Join(disabled, "tsconfig.json"), `{"compilerOptions":{"module":"CommonJS","plugins":[{"transform":"@ttsc/lint","enabled":false}]},"files":["src/index.ts"]}`)
+    writeFile(t, filepath.Join(disabled, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"module":"CommonJS","plugins":[{"transform":"@ttsc/lint","enabled":false}]},"files":["src/index.ts"]}`)
     writeFile(t, filepath.Join(disabled, "src", "index.ts"), "export var disabledValue = 3;\ndebugger;\n")
     seedLintRules(t, disabled, map[string]string{"no-debugger": "error"})
 
@@ -197,11 +197,12 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
     writeFile(t, filepath.Join(root, "tsconfig.base.json"), `{
       // Base config with explicit @ttsc/lint and custom configFile.
       "compilerOptions": {
+        "skipDefaultLibCheck": true,
         "plugins": [{"transform": "@ttsc/lint", "configFile": "./custom-lint.json"}],
       }
     }`)
     writeFile(t, filepath.Join(app, "package.json"), `{"name":"app"}`)
-    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"strict":true},"files":["src/main.ts"]}`)
+    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true},"files":["src/main.ts"]}`)
     writeFile(t, filepath.Join(app, "src", "main.ts"), `export { apiValue } from "../../packages/api/src/index";`+"\n")
     // Consumer is AST-only (prog.checker starts nil!).
     seedLintRules(t, app, map[string]string{"no-var": "error"})
@@ -284,7 +285,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
     writeFile(t, filepath.Join(root, "package.json"), `{"name":"workspace-root"}`)
     writeFile(t, filepath.Join(root, "tsconfig.json"), `{"files":["app/src/main.ts"]}`)
     writeFile(t, filepath.Join(app, "package.json"), `{"name":"app"}`)
-    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"strict":true},"files":["src/main.ts"]}`)
+    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true},"files":["src/main.ts"]}`)
     writeFile(t, filepath.Join(app, "src", "main.ts"), strings.Join([]string{
       `export { customVal } from "../../packages/custom/src/index";`,
       `export { typoVal } from "../../packages/typo/src/index";`,

@@ -24,7 +24,7 @@ func TestResidentHeritageUpdateRebuildsChecker(t *testing.T) {
   root := t.TempDir()
   main := filepath.Join(root, "main.ts")
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
-    "compilerOptions":{"target":"ES2022","module":"commonjs","strict":true},
+    "compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"commonjs","strict":true},
     "files":["main.ts"]
   }`)
   writeFile(t, filepath.Join(root, "string-default.ts"), "export interface Box<T = string> {}\n")

@@ -59,7 +59,7 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
   source := []byte(`import { dependency } from "./dependency"; const value: number = "wrong"; export { value, dependency };`)
   write("index.ts", source)
   write("dependency.ts", []byte(`export const dependency = 1;`))
-  write("tsconfig.json", []byte(`{"compilerOptions":{"strict":true,"noEmit":true},"files":["index.ts"]}`))
+  write("tsconfig.json", []byte(`{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["index.ts"]}`))
   config := append([]byte{0xef, 0xbb, 0xbf}, []byte(`{"rules":{}}`)...)
   write("lint.config.json", config)
   output := filepath.Join(root, "check.json")

@@ -610,12 +610,13 @@ func materializeCorpusProject(root string, entry corpusEntry) error {
     }
   }
   compilerOptions := map[string]any{
-    "target":  "ES2022",
-    "module":  "commonjs",
-    "strict":  true,
-    "noEmit":  true,
-    "rootDir": "src",
-    "plugins": []any{map[string]any{"transform": "@ttsc/lint"}},
+    "skipDefaultLibCheck": true,
+    "target":              "ES2022",
+    "module":              "commonjs",
+    "strict":              true,
+    "noEmit":              true,
+    "rootDir":             "src",
+    "plugins":             []any{map[string]any{"transform": "@ttsc/lint"}},
   }
   if usesTSX {
     compilerOptions["jsx"] = "react-jsx"

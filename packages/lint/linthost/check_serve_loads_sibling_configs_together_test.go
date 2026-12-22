@@ -62,7 +62,7 @@ export default { rules: { "no-var": "error" } };
     writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages: [app, packages/*]\n")
     writeFile(t, filepath.Join(root, "package.json"), `{"name":"workspace-root","private":true}`)
     writeFile(t, filepath.Join(app, "package.json"), `{"name":"app","type":"module","devDependencies":{"@ttsc/lint":"workspace:*"}}`)
-    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"target":"ES2022","lib":["ES5"],"module":"NodeNext","moduleResolution":"NodeNext","noEmit":true,"types":[]},"files":["src/main.ts"]}`)
+    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","lib":["ES5"],"module":"NodeNext","moduleResolution":"NodeNext","noEmit":true,"types":[]},"files":["src/main.ts"]}`)
     seedLintRules(t, app, map[string]string{"no-var": "error"})
     main := ""
     for i := range count {

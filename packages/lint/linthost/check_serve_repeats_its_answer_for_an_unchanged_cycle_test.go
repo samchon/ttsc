@@ -29,7 +29,7 @@ import (
 func TestCheckServeRepeatsItsAnswerForAnUnchangedCycle(t *testing.T) {
   root := seedLintProject(t, "declare const resource: { [Symbol.dispose](): void };\nexport function run(): void {\n  using held = resource;\n}\nexport const beta: number = \"beta\";\n")
   writeFile(t, filepath.Join(root, "tsconfig.json"),
-    `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true,"lib":["es2022"],"types":[]},"files":["src/main.ts"]}`+"\n")
+    `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"commonjs","strict":true,"lib":["es2022"],"types":[]},"files":["src/main.ts"]}`+"\n")
   seedLintRules(t, root, map[string]string{})
   args := []string{"--cwd", root, "--plugins-json", lintManifest(t)}
   base, err := parseSubcommandFlagsWithIO("check-serve", args, nil, nil)

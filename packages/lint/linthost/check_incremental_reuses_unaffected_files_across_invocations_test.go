@@ -70,7 +70,7 @@ func TestCheckIncrementalReusesUnaffectedFilesAcrossInvocations(t *testing.T) {
     }
   })
 
-  write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"target":"es2022","module":"esnext","types":[]},"include":["src"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true,"noEmit":true,"target":"es2022","module":"esnext","types":[]},"include":["src"]}`)
   write("lint.config.json", `{"rules":{"no-var":"error","@typescript-eslint/no-floating-promises":"error","test/incremental-project-counter":"error"}}`)
   write("src/model.ts", "export interface Shape { value: number; }\n")
   write("src/consumer.ts", "import type { Shape } from './model';\nimport { leaf } from './leaf';\nexport const item: Shape = { value: 1 };\nexport const leafValue = leaf();\n")
@@ -181,7 +181,7 @@ func TestCheckIncrementalReusesUnaffectedFilesAcrossInvocations(t *testing.T) {
   }
 
   // 7. Compiler option change rechecks and relints the whole project.
-  write("tsconfig.json", `{"compilerOptions":{"strict":false,"noEmit":true,"target":"es2022","module":"esnext","types":[]},"include":["src"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":false,"noEmit":true,"target":"es2022","module":"esnext","types":[]},"include":["src"]}`)
   optionEdit := run("option-edit")
   if optionEdit.status != 0 || optionEdit.checkedFiles != cold.checkedFiles || optionEdit.lintedFiles != 5 {
     t.Fatalf("option edit expected full check=%d lint=5, got status=%d checked=%d linted=%d", cold.checkedFiles, optionEdit.status, optionEdit.checkedFiles, optionEdit.lintedFiles)

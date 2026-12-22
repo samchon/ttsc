@@ -33,6 +33,7 @@ func TestLSPExecuteCommandMaterializesJunctionedDirectoryWithoutMutatingOriginal
   source := "var legacy = 1;\nJSON.stringify(legacy);\nexport {};\n"
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "skipDefaultLibCheck": true,
     "target": "ES2022",
     "module": "commonjs",
     "strict": true

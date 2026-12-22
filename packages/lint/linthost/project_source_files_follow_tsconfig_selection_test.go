@@ -28,6 +28,7 @@ func TestProjectSourceFilesFollowTsconfigSelection(t *testing.T) {
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "skipDefaultLibCheck": true,
     "allowJs": true,
     "module": "commonjs",
     "resolveJsonModule": true,
