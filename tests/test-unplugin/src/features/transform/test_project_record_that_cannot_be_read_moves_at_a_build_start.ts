@@ -44,7 +44,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    each becomes a bare signal. Then signal what cannot be written, and assert
  *    a host that required the move is stopped.
  * 6. Signal a record in private storage, with its mark and without it, and assert
- *    both end as the marked record one signal later.
+ *    both end as the marked record one signal later, told once a signal of all
+ *    modules moved with it.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls record writing, signaling and refresh with and without openHostWatchBridge; asserts truncated records become bare signals, both refresh paths change those bytes while remaining unreadable, and signaling a removed file does not recreate it. Readable signal 0, 9, 9007199254740992 and Number.MAX_VALUE each receive two requests; bytes must move each time while the record stays finite/readable with unchanged project proof. A 4,000-input record in unsorted order with refused evidence keeps every byte but the digits and its inode, which neither a decode nor a full rewrite would leave.
  * @evidence contracts/testing.md#independent-expectations An unreadable record cannot establish cache validity, so the watched signal must move at the next build start. Distinct raw bytes and undefined decoded records express that requirement without reconstructing the signal algorithm. Every finite signal is accepted by the disk schema, so large finite values cannot silently suppress invalidation; immediate before/after raw-byte inequality is the oracle, not a computed successor.
@@ -225,11 +226,16 @@ function assertSignalTouchesOnlyTheEnd(root: string): void {
   }
   assert.equal(fs.existsSync(absent), false);
   assert.equal(fs.readFileSync(file, "utf8"), before);
+
+  // Hosts depend on the project's signal, so its move counts without the record.
+  projectSignals.ensure(projectSignals.ofProject(directory), "");
+  assert.equal(signalProjectRecordFile(directory), true);
 }
 
 /**
  * A marked record in private storage moves in place. One that lost its mark is
- * written whole, with the mark its storage requires.
+ * written whole, with the mark its storage requires. Either way it says that all
+ * modules were told once their signal moved.
  */
 function assertPrivateRecordsKeepTheirMark(root: string): void {
   const toolDirectory = fallbackToolDirectoryLocation(root);
@@ -248,12 +254,16 @@ function assertPrivateRecordsKeepTheirMark(root: string): void {
     });
     const marked = fs.readFileSync(file, "utf8");
     assert.ok(marked.includes(mark));
-    const moved = marked.replace('"signal":6,', '"signal":7,');
-    assert.notEqual(moved, marked);
-    for (const before of [marked, marked.replace(mark, "")]) {
-      fs.writeFileSync(file, before);
-      assert.equal(signalProjectRecordFile(file, true), true);
-      assert.equal(fs.readFileSync(file, "utf8"), moved);
+    for (const told of ["", '"told":true,']) {
+      if (told !== "")
+        projectSignals.ensure(projectSignals.ofProject(file), "", true);
+      const moved = marked.replace('"signal":6,', `"signal":7,${told}`);
+      assert.notEqual(moved, marked);
+      for (const before of [marked, marked.replace(mark, "")]) {
+        fs.writeFileSync(file, before);
+        assert.equal(signalProjectRecordFile(file, true), true);
+        assert.equal(fs.readFileSync(file, "utf8"), moved);
+      }
     }
   } finally {
     fs.rmSync(toolDirectory, { force: true, recursive: true });

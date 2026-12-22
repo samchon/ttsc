@@ -177,7 +177,6 @@ export function openHostWatchBridge(
         anonymous: false,
         changed: NOTHING,
         due: false,
-        listed: false,
         modules: new Map(),
         owed: new Map(),
         privateStorage: false,
@@ -227,21 +226,21 @@ export function openHostWatchBridge(
     }
   };
   /** Learn of the signals that other sessions and workers created meanwhile. */
-  const list = (record: string, project: BridgeProject): void => {
+  const list = (record: string, project: BridgeProject): void =>
     projectSignals.list(record, project.signals, () =>
       (project.inputs ?? [])
         .filter((input) => input.evidence?.missing === false)
         .map((input) => input.file),
     );
-    project.listed = true;
-  };
   /**
    * Move what makes the host run the modules `keys` name, and those of the
    * `restored` signals.
    *
    * If these are all the project's modules, its own signal runs the same ones
-   * with one write (samchon/ttsc#2831). Inside a build it would also run the
-   * modules this build has still to reach once more.
+   * with one write (samchon/ttsc#2831). Every change lists the signals before it
+   * moves any, and a delivery never asks for its own module, so an equal count
+   * means all. Inside a build it would also run the modules this build has still
+   * to reach once more.
    */
   const move = (
     record: string,
@@ -266,10 +265,7 @@ export function openHostWatchBridge(
         moveSignal(project, projectSignals.ofProject(record), "", owed);
     } else if (
       host.modules !== true ||
-      (!building &&
-        project.listed &&
-        count > 1 &&
-        count === project.signals.size)
+      (!building && count > 1 && count === project.signals.size)
     )
       moveSignal(
         project,
@@ -863,9 +859,6 @@ interface BridgeProject {
   /** What the observer was last given, and the pass token it was given with. */
   inputs?: readonly TtscWatchInput[];
   startedAt?: number | undefined;
-
-  /** Whether `signals` has held those that this session did not create. */
-  listed: boolean;
 
   modules: Map<string, BridgeModule>;
 

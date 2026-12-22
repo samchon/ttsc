@@ -40,7 +40,8 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  * 3. Two worker processes with the same modules: assert that the delivery of one
  *    ends the requests of the other.
  * 4. Session restored from the host's cache: assert that its first change runs the
- *    whole project once and later ones the modules they reach.
+ *    whole project once and later ones the modules they reach. Let two compilers
+ *    share a generation: assert that only the first tells a restored module.
  * 5. Assert what stands in for a signal that cannot be created, and that a
  *    vanished module's signal is removed.
  * 6. Change what all modules read, with one host and with two workers: assert that
@@ -50,7 +51,9 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  *    (samchon/ttsc#2831).
  * 7. Let the module that is to compile a change leave the build, then all of them,
  *    and let a change reach restored modules only by the new graph: assert
- *    which signals move in its place.
+ *    which signals move in its place. Deliver a module for the first time after
+ *    the change it reads, then delete both: assert that it owes a run, and that
+ *    nothing is due afterwards.
  *
  * @evidence contracts/testing.md#behavioral-verification The real bridge, registration and signal files run over a temporary project. Every assertion reads the files a host would watch.
  * @evidence contracts/testing.md#independent-expectations Each expected list is written from the import relations above, and each moment from when a host takes its baseline.
@@ -62,6 +65,7 @@ export async function test_watch_bridge_runs_only_the_modules_a_change_reaches()
   await assertProjectSignal();
   await assertPooledWorkers();
   await assertRestoredSession();
+  await assertSharedGeneration();
   await assertProjectWideChange();
   await assertUnopenedSignals();
   await assertUnreadChange();
@@ -233,10 +237,12 @@ function openHost(project: Project, host: Host) {
       generation = project.compile();
     },
     bridge,
-    /** Compile the files as they are now, inside the build that runs. */
-    compile: (): void => {
-      generation = project.compile();
-    },
+    /**
+     * Compile the files as they are now, inside the build that runs, or take
+     * the generation another compiler of the process has.
+     */
+    compile: (shared = project.compile()): typeof generation =>
+      (generation = shared),
     deliver,
     /** One build that delivers `names` and reports its end. */
     build: (...names: Module[]): Map<Module, string | undefined> => {
@@ -531,6 +537,32 @@ async function assertRestoredSession(): Promise<void> {
   }
 }
 
+/** Compilers that share a generation tell its restored modules once. */
+async function assertSharedGeneration(): Promise<void> {
+  const project = createProject();
+  const last = openHost(project, { modules: true, passes: true });
+  last.build(...MODULES);
+  await last.bridge.close();
+  const compilers = [0, 1].map(() =>
+    openHost(project, { modules: true, passes: true }),
+  );
+  try {
+    for (const compiler of compilers) compiler.build("a.ts");
+    project.moved();
+    project.edit("types.d.ts");
+    const generation = project.compile();
+    for (const [index, told] of [["b.ts"], []].entries()) {
+      const compiler = compilers[index]!;
+      compiler.begin();
+      compiler.compile(generation);
+      compiler.deliver("a.ts");
+      assert.deepEqual(project.moved(), told, `compiler ${index}`);
+    }
+  } finally {
+    for (const compiler of compilers) await compiler.bridge.close();
+  }
+}
+
 /** A change that reaches all modules costs one write, not one per module. */
 async function assertProjectWideChange(): Promise<void> {
   const project = createProject();
@@ -628,6 +660,28 @@ async function assertUnreadChange(): Promise<void> {
     }
   } finally {
     await host.bridge.close();
+  }
+
+  // A module that the running build reaches first after the change was heard.
+  const fresh = createProject();
+  const late = openHost(fresh, { modules: true, passes: true });
+  try {
+    late.begin();
+    late.deliver("a.ts");
+    assert.deepEqual(late.hear("types.d.ts"), [], "b is not known yet");
+    assert.equal(late.deliver("b.ts"), undefined, "delivered before the change");
+    late.build(...MODULES);
+    fresh.moved();
+
+    // The declaration vanishes with its only reader, so no compile is due.
+    assert.deepEqual(late.hear("types.d.ts"), ["b.ts"]);
+    for (const name of ["types.d.ts", "b.ts"])
+      fs.unlinkSync(fresh.source(name));
+    late.bridge.changed(fresh.source("types.d.ts"));
+    assert.deepEqual(fresh.moved(), []);
+    assert.deepEqual(late.advance(LONG), []);
+  } finally {
+    await late.bridge.close();
   }
 
   // A host that reports no build is asked for one more module each time.

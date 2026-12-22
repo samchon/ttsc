@@ -35,12 +35,14 @@ import { createGraphProject } from "../../internal/transform-project-cache/creat
  *    a file, and compile after each step.
  * 5. Restate the record without a config that only routed a restored module,
  *    before and after that config changed. Restate it without the list of its
- *    globals. Assert which signals moved in each step.
+ *    globals, with a signal that names no module, and with a matcher that
+ *    throws. Assert which signals moved in each step.
  * 6. Let a start tell all modules, take the edit back and deliver one module from
  *    the kept generation. Assert that the record no longer counts them as told.
  * 7. Assert that only a difference no start told lists the signals, and that a
  *    module deleted while nothing ran loses its signal without a listing
- *    (samchon/ttsc#2852).
+ *    (samchon/ttsc#2852). Delete the project's config, and assert that a start
+ *    removes the record with every signal.
  *
  * @evidence contracts/testing.md#behavioral-verification Real deliveries write real records and signals, and the case compares the bytes a host's snapshot would.
  * @evidence contracts/testing.md#independent-expectations Which modules import the edited type follows from their sources.
@@ -241,10 +243,23 @@ export async function test_a_new_record_tells_the_modules_cached_from_the_old_on
     const { globals, ...unlisted } = without;
     assert.deepEqual(globals, []);
     const others = Object.fromEntries(Object.entries(without.inputs).slice(1));
-    const added = (previous: TtscProjectRecord) =>
-      moved(() => restoredModules.tell(record, previous, without, () => false));
+    const added = (previous: TtscProjectRecord, affected = () => false) =>
+      moved(() => restoredModules.tell(record, previous, without, affected));
+    // A signal that names no module may be any module's.
+    const unnamed = projectSignals.ofModule(record, project.file("unnamed.ts"));
+    projectSignals.ensure(unnamed, "");
+    const token = fs.readFileSync(unnamed, "utf8");
     assert.deepEqual(await added({ ...without, inputs: others }), []);
+    assert.notEqual(fs.readFileSync(unnamed, "utf8"), token);
+    projectSignals.discard(unnamed);
     assert.deepEqual(await added({ ...unlisted, inputs: others }), modules);
+    assert.deepEqual(
+      await added({ ...without, inputs: others }, () => {
+        throw new Error("the generation is gone");
+      }),
+      modules,
+      "a matcher that cannot answer",
+    );
 
     const environment = { ...without, environmentInputs: { MODE: "other" } };
     assert.deepEqual(await tell(without, environment), modules);
@@ -274,6 +289,14 @@ export async function test_a_new_record_tells_the_modules_cached_from_the_old_on
     await deliver(["leaf.ts"]);
     assert.equal(fs.existsSync(gone), false, "a deleted module");
     assert.equal(fs.existsSync(stray), true, "by its name");
+
+    fs.unlinkSync(project.tsconfig);
+    prove();
+    assert.deepEqual(
+      fs.readdirSync(path.dirname(record)),
+      [],
+      "a project that is gone leaves neither record nor signal",
+    );
   } finally {
     project.release();
   }
