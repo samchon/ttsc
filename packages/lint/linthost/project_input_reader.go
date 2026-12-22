@@ -141,6 +141,7 @@ func (r *projectInputReader) ReadFile(name string) ([]byte, error) {
 // Stat records native target kind and resolved spelling beside its actual
 // result. Nonregular unsupported kinds and non-absence errors withdraw proof.
 func (r *projectInputReader) Stat(name string) (os.FileInfo, error) {
+  physical := configevaluations.PhysicalPath(name)
   info, err := os.Stat(name)
   if err != nil {
     if os.IsNotExist(err) {
@@ -156,15 +157,18 @@ func (r *projectInputReader) Stat(name string) (os.FileInfo, error) {
   } else if !info.Mode().IsRegular() {
     r.Unavailable()
   }
-  r.observeEntry(name, &kind)
+  r.observeEntry(name, &kind, physical)
   return info, err
 }
 
 // observeEntry records the kind of an existing input, when the call asked for
 // it, with the physical path Node and the compiler name. filepath.EvalSymlinks
 // does not follow Windows junctions, so its answer could not be compared.
-func (r *projectInputReader) observeEntry(name string, kind *string) {
-  physical := configevaluations.PhysicalPath(name)
+//
+// The caller resolves physical before it asks for its answer. A link that moves
+// in between then leaves the old path here, which a later comparison refuses.
+// The other order would certify the new target with an answer from the old one.
+func (r *projectInputReader) observeEntry(name string, kind, physical *string) {
   if physical == nil {
     r.Unavailable()
     return
@@ -175,6 +179,7 @@ func (r *projectInputReader) observeEntry(name string, kind *string) {
 // Lstat preserves entry metadata; a link entry cannot be represented by the
 // compiler's target-kind predicate, so it returns normally but withdraws proof.
 func (r *projectInputReader) Lstat(name string) (os.FileInfo, error) {
+  physical := configevaluations.PhysicalPath(name)
   info, err := os.Lstat(name)
   if err != nil {
     if os.IsNotExist(err) {
@@ -196,7 +201,7 @@ func (r *projectInputReader) Lstat(name string) (os.FileInfo, error) {
   } else if !info.Mode().IsRegular() {
     r.Unavailable()
   }
-  r.observeEntry(name, &kind)
+  r.observeEntry(name, &kind, physical)
   return info, err
 }
 
@@ -319,13 +324,14 @@ func (r *projectInputReader) Readlink(name string) (string, error) {
 // EvalSymlinks returns the caller's native result spelling while recording the
 // physical path; an unresolved native path never becomes a proof.
 func (r *projectInputReader) EvalSymlinks(name string) (string, error) {
-  physical, err := filepath.EvalSymlinks(name)
+  physical := configevaluations.PhysicalPath(name)
+  resolved, err := filepath.EvalSymlinks(name)
   if err != nil {
     r.Unavailable()
-    return physical, err
+    return resolved, err
   }
-  r.observeEntry(name, nil)
-  return physical, err
+  r.observeEntry(name, nil, physical)
+  return resolved, err
 }
 
 // WalkDir mirrors filepath.WalkDir using this reader's actual Lstat and ReadDir
