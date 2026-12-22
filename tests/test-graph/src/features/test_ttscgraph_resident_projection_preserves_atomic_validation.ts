@@ -13,13 +13,15 @@ import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structur
  * validation identical for immutable and mutable consumers.
  *
  * 1. Start from one valid committed population and collect malformed delta cases.
- * 2. Throw an original cancellation or projection error after validation.
- * 3. Apply the same valid successor and require the old model and base coordinates
- *    to remain intact.
+ * 2. Contradict a shard the delta does not touch: own its node, or drop a node its
+ *    edge still names (samchon/ttsc#2217).
+ * 3. Throw an original cancellation or projection error after validation.
+ * 4. Apply a valid successor of the same base after each refusal and require the
+ *    old model and base coordinates to remain intact.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual store rejects digest, manifest, base, source/edge/config/duplicate ownership failures and callback refusals, then accepts the valid successor without partial state.
  * @evidence contracts/testing.md#independent-expectations Authored malformed fields and original thrown object identities define rejection; literal old/new signatures and successful unchanged-base successor prove atomicity.
- * @evidence contracts/testing.md#distinguishing-cases Stale coordinate, digest and generation corruption, repeated manifest, duplicate node, foreign source attribution, absent edge target, configuration mismatch and callback cancellation/refusal.
+ * @evidence contracts/testing.md#distinguishing-cases Stale coordinate, digest and generation corruption, repeated manifest, duplicate node, foreign source attribution, absent edge target, configuration mismatch, an owner or a remaining edge in an untouched shard, and callback cancellation/refusal.
  * @evidence contracts/testing.md#execution-ownership The matching source-unit export calls actual shard validation and model projection with explicitly authored protocol inputs in-process; no worker, compiler, native host, install or build runs. Computed fixture hashes qualify inputs but do not independently prove digest encoding.
  */
 
@@ -96,6 +98,86 @@ export function test_ttscgraph_resident_projection_preserves_atomic_validation()
         project(store, valid, first).node(source.nodes[0]!.id)!.signature,
         "(): number",
       );
+    } catch (error) {
+      failures.push(new Error(name, { cause: error }));
+    }
+  }
+  // A contradiction between a touched shard and one the delta leaves alone.
+  const caller = shard("src/caller.ts", "Caller"),
+    callee = shard("src/callee.ts", "Callee"),
+    moved = structuredClone(callee),
+    broken = structuredClone(caller),
+    added = shard("src/added.ts", "Added");
+  caller.edges.push({
+    from: caller.nodes[0]!.id,
+    to: callee.nodes[0]!.id,
+    kind: "calls",
+  });
+  moved.nodes[0]!.id = "src/callee.ts#Moved:function";
+  broken.edges.push({
+    from: broken.nodes[0]!.id,
+    to: "src/gone.ts#Gone:function",
+    kind: "calls",
+  });
+  added.nodes[0]!.id = callee.nodes[0]!.id;
+  const contradictions: [string, Shard[], Shard[], string[], RegExp][] = [
+    [
+      "owner in a retained shard",
+      [caller, callee, added],
+      [added],
+      [],
+      /Callee:function is owned by both src\/callee\.ts and src\/added\.ts/u,
+    ],
+    [
+      "target no shard owns",
+      [broken, callee],
+      [broken],
+      [],
+      /target is absent from the generation: src\/gone\.ts#Gone/u,
+    ],
+    [
+      "retained edge to a replaced node",
+      [caller, moved],
+      [moved],
+      [],
+      /target is absent from the generation: src\/callee\.ts#Callee/u,
+    ],
+    [
+      "retained edge to a deleted shard",
+      [caller],
+      [],
+      [callee.key],
+      /target is absent from the generation: src\/callee\.ts#Callee/u,
+    ],
+  ];
+  for (const [name, population, changed, deletes, message] of contradictions) {
+    try {
+      const store = new TtscGraphShardStore(),
+        initial = transaction([caller, callee], 1),
+        first = project(store, initial);
+      assert.throws(
+        () =>
+          project(
+            store,
+            transaction(population, 2, initial, changed, deletes),
+            first,
+          ),
+        { message },
+      );
+      // The refused delta left no owner or reference behind: the callee may go
+      // once its caller lets go of it, and its node id may move elsewhere.
+      const released = structuredClone(caller);
+      released.edges = [];
+      const valid = transaction(
+        [released, added],
+        2,
+        initial,
+        [released, added],
+        [callee.key],
+      );
+      const second = project(store, valid, first);
+      assert.equal(second.node(added.nodes[0]!.id)!.name, "Added");
+      assert.equal(second.incoming(added.nodes[0]!.id).length, 1);
     } catch (error) {
       failures.push(new Error(name, { cause: error }));
     }
@@ -217,7 +299,7 @@ function project(
   input: ITtscGraphSnapshot.ITransaction,
   previous?: TtscGraphMemory,
 ): TtscGraphMemory {
-  return store.applyProjection(input, (dump) =>
-    TtscGraphMemory.fromResident(dump, previous),
+  return store.applyProjection(input, (dump, delta) =>
+    TtscGraphMemory.fromResident(dump, previous, delta),
   );
 }

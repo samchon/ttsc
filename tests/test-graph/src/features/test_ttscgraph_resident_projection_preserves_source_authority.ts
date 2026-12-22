@@ -174,7 +174,7 @@ function project(
   input: ITtscGraphSnapshot.ITransaction,
   previous?: TtscGraphMemory,
 ): TtscGraphMemory {
-  return store.applyProjection(input, (dump) =>
-    TtscGraphMemory.fromResident(dump, previous),
+  return store.applyProjection(input, (dump, delta) =>
+    TtscGraphMemory.fromResident(dump, previous, delta),
   );
 }

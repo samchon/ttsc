@@ -4,6 +4,7 @@ import { ITtscGraphNode } from "../structures/ITtscGraphNode";
 import { TtscGraphEdgeKind } from "../structures/TtscGraphEdgeKind";
 import { TtscGraphProjection } from "./TtscGraphProjection";
 import { type TtscGraphReadonly } from "./TtscGraphReadonly";
+import type { TtscGraphShardStore } from "./TtscGraphShardStore";
 import { TtscGraphSourceReader } from "./TtscGraphSourceReader";
 
 type SnapshotNode = TtscGraphReadonly<ITtscGraphNode>;
@@ -34,10 +35,7 @@ type SnapshotEdge = TtscGraphReadonly<ITtscGraphEdge>;
  * @evidenceExclude contracts/portability.md#os-neutral-implementation an in-memory index over parsed facts; the source reader it owns is the only file reader.
  */
 export class TtscGraphMemory {
-  private readonly nodeKeys: Map<
-    SnapshotNode,
-    { symbols: readonly string[]; targets: readonly string[] }
-  >;
+  private readonly nodeKeys: Map<SnapshotNode, NodeKeys>;
 
   private readonly byId: Map<string, SnapshotNode>;
   private readonly outEdges: Map<string, readonly SnapshotEdge[]>;
@@ -68,6 +66,7 @@ export class TtscGraphMemory {
       | undefined,
     private readonly projection?: TtscGraphProjection.State,
     previous?: TtscGraphMemory,
+    advance?: ReturnType<typeof TtscGraphProjection.advance>,
   ) {
     this.project = project;
     this.nodes = nodes;
@@ -83,24 +82,59 @@ export class TtscGraphMemory {
             sources: provenance.sources.map((source) => ({ ...source })),
           },
     );
+    if (previous !== undefined && advance !== undefined) {
+      const { removed, added } = advance;
+      this.byId = new Map(previous.byId);
+      this.nodeKeys = new Map(previous.nodeKeys);
+      for (const node of removed.nodes) {
+        this.byId.delete(node.id);
+        this.nodeKeys.delete(node);
+      }
+      for (const node of added.nodes) {
+        this.byId.set(node.id, node);
+        this.nodeKeys.set(node, keysOf(node));
+      }
+      const touchedNodes = [...removed.nodes, ...added.nodes];
+      const touchedEdges = [...removed.edges, ...added.edges];
+      const keys = (node: SnapshotNode): NodeKeys =>
+        this.nodeKeys.get(node) ?? previous.nodeKeys.get(node)!;
+      this.byNameIndex = reindex(
+        previous.byNameIndex,
+        nodes,
+        touchedNodes,
+        (node) => node.name,
+      );
+      this.bySymbolIndex = reindex(
+        previous.bySymbolIndex,
+        nodes,
+        touchedNodes,
+        (node) => keys(node).symbols,
+      );
+      this.byDocTagTarget = reindex(
+        previous.byDocTagTarget,
+        nodes,
+        touchedNodes,
+        (node) => keys(node).targets,
+      );
+      this.outEdges = reindex(
+        previous.outEdges,
+        edges,
+        touchedEdges,
+        (edge) => edge.from,
+      );
+      this.inEdges = reindex(
+        previous.inEdges,
+        edges,
+        touchedEdges,
+        (edge) => edge.to,
+      );
+      Object.freeze(this);
+      return;
+    }
     this.byId = new Map(nodes.map((node) => [node.id, node]));
     this.nodeKeys = new Map();
-    for (const node of nodes) {
-      const retained = previous?.nodeKeys.get(node);
-      this.nodeKeys.set(
-        node,
-        retained ?? {
-          symbols:
-            node.kind === "file"
-              ? []
-              : node.qualifiedName !== undefined &&
-                  node.qualifiedName !== node.name
-                ? [node.name, node.qualifiedName]
-                : [node.name],
-          targets: docTagTargetsOf(node),
-        },
-      );
-    }
+    for (const node of nodes)
+      this.nodeKeys.set(node, previous?.nodeKeys.get(node) ?? keysOf(node));
     this.byNameIndex = index(nodes, (node) => node.name, previous?.byNameIndex);
     this.bySymbolIndex = index(
       nodes,
@@ -144,20 +178,31 @@ export class TtscGraphMemory {
    * model owns new index maps and a new source reader; unchanged facts and
    * ordered index buckets may be shared with the previous immutable model.
    *
+   * With the store's delta from the generation previous was built from, only the
+   * facts of the touched files and the index buckets they belong to are built.
+   * Without one, or with a delta from another generation, every fact is compared.
+   *
    * @evidence contracts/common.md#principled-implementation Validated frozen fact identity and complete projection dependencies qualify component reuse; construction never mutates the preceding model.
    * @evidence contracts/common.md#clear-and-simple-design The projection owner handles synthesis components and this model owns ordered query indexes and source authority.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts This internal path requires the store's complete validation; public from still detaches caller DTOs and no graph facts or validation are omitted.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the validated-input premise, staged commit and per-generation source-reader boundary.
-   * @evidence contracts/performance.md#efficient-algorithms Projection scans references and rebuilds only invalidated components; index scans retain equal buckets without allocating their arrays, while maps and generation arrays remain linear in facts.
-   * @evidence contracts/performance.md#reuse-equivalent-work Same-file owner/module dependencies and metadata qualify immutable components; exact ordered reference equality qualifies node/relation/citation buckets. New source adjudication is intentionally independent.
+   * @evidence contracts/performance.md#efficient-algorithms A delta synthesizes its own files and collects only the buckets their facts belong to, in one pass over the generation per index; the index maps are copied. Without a delta, projection and index scans compare every reference.
+   * @evidence contracts/performance.md#reuse-equivalent-work Same-file owner/module dependencies qualify immutable components; a bucket no touched fact belongs to is the previous one, and exact ordered reference equality retains the others. New source adjudication is intentionally independent.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Each model retains only its current components, facts, indexes and source reader; unchanged values may also belong to retained old models, without a link retaining prior model generations.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Processes only frozen in-memory facts; source IO remains with the per-generation reader.
    */
   static fromResident(
     dump: TtscGraphReadonly<ITtscGraphDump>,
     previous?: TtscGraphMemory,
+    delta?: TtscGraphShardStore.IDelta,
   ): TtscGraphMemory {
-    const projection = TtscGraphProjection.create(dump, previous?.projection);
+    const advance =
+      delta !== undefined && previous?.projection !== undefined
+        ? TtscGraphProjection.advance(dump, previous.projection, delta)
+        : undefined;
+    const projection =
+      advance?.state ??
+      TtscGraphProjection.create(dump, previous?.projection);
     return new TtscGraphMemory(
       dump.project,
       projection.nodes,
@@ -165,6 +210,7 @@ export class TtscGraphMemory {
       dump.provenance,
       projection,
       previous,
+      advance,
     );
   }
 
@@ -300,6 +346,24 @@ export class TtscGraphMemory {
   }
 }
 
+/** The symbol handles and citation addresses one node is found under. */
+interface NodeKeys {
+  readonly symbols: readonly string[];
+  readonly targets: readonly string[];
+}
+
+function keysOf(node: SnapshotNode): NodeKeys {
+  return {
+    symbols:
+      node.kind === "file"
+        ? []
+        : node.qualifiedName !== undefined && node.qualifiedName !== node.name
+          ? [node.name, node.qualifiedName]
+          : [node.name],
+    targets: docTagTargetsOf(node),
+  };
+}
+
 /**
  * The address each of a node's documentation tags names, deduplicated.
  *
@@ -390,6 +454,44 @@ export function leadingToken(text: string | undefined): string | undefined {
   }
   const stop = trimmed.search(/\s/u);
   return stop < 0 ? trimmed : trimmed.slice(0, stop);
+}
+
+/**
+ * Copy an index, replacing only the buckets the touched values belong to.
+ *
+ * Touched values are those the previous generation lost and those the new one
+ * gained. Every other bucket holds the same values in the same order, so it is
+ * the previous one. A replaced bucket takes its order from values.
+ */
+function reindex<T>(
+  previous: ReadonlyMap<string, readonly T[]>,
+  values: readonly T[],
+  touched: readonly T[],
+  keys: (value: T) => string | readonly string[],
+): Map<string, readonly T[]> {
+  const result = new Map(previous);
+  const buckets = new Map<string, T[]>();
+  for (const value of touched) {
+    const selected = keys(value);
+    if (typeof selected === "string") buckets.set(selected, []);
+    else for (const key of selected) buckets.set(key, []);
+  }
+  if (buckets.size === 0) return result;
+  for (const value of values) {
+    const selected = keys(value);
+    if (typeof selected === "string") buckets.get(selected)?.push(value);
+    else for (const key of selected) buckets.get(key)?.push(value);
+  }
+  for (const [key, bucket] of buckets) {
+    const old = previous.get(key);
+    if (bucket.length === 0) result.delete(key);
+    else if (
+      old?.length !== bucket.length ||
+      bucket.some((value, position) => value !== old[position])
+    )
+      result.set(key, Object.freeze(bucket));
+  }
+  return result;
 }
 
 /**

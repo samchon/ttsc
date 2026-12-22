@@ -219,7 +219,8 @@ export class TtscGraphSessionState {
         try {
           this.current = this.shardStore.applyProjection(
             response.snapshot,
-            (dump) => TtscGraphMemory.fromResident(dump, this.current),
+            (dump, delta) =>
+              TtscGraphMemory.fromResident(dump, this.current, delta),
           );
         } catch (error) {
           const failure = asError(error);

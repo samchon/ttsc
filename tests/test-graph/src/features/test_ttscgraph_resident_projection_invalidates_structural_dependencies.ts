@@ -15,12 +15,12 @@ import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structur
  *    source.
  * 2. Change merged owner ambiguity and artifact containment, then remove an
  *    export; compare full projection.
- * 3. Delete/rename sources and change universe metadata, preserving unrelated
- *    reuse only when its dependencies still qualify.
+ * 3. Delete/rename sources, then change only the build universe, which no component
+ *    is synthesized from, and require the unrelated facts to stay.
  *
  * @evidence contracts/testing.md#behavioral-verification Real component synthesis preserves the initial module export anchor and changes property refinement, exact dotted owner containment, artifact parents and export deletion while complete nodes/edges/indexes equal fresh full construction.
  * @evidence contracts/testing.md#independent-expectations Literal owner IDs, file containment after ambiguous handles, module-to-file export anchor, artifact parent and deleted-node absence define expected answers independently of reuse.
- * @evidence contracts/testing.md#distinguishing-cases Same-file merged class/interface collision, quoted dotted member, bracket member, cross-file exports, artifact metadata, deletion/rename and broad universe invalidation.
+ * @evidence contracts/testing.md#distinguishing-cases Same-file merged class/interface collision, quoted dotted member, bracket member, cross-file exports, artifact metadata, deletion/rename and a universe change without a changed shard.
  * @evidence contracts/testing.md#execution-ownership The matching source-unit export calls actual shard validation and model projection with explicitly authored protocol inputs in-process; no worker, compiler, native host, install or build runs. Computed fixture hashes qualify inputs but do not independently prove digest encoding.
  */
 
@@ -156,7 +156,7 @@ export function test_ttscgraph_resident_projection_invalidates_structural_depend
   const beforeUniverse = model;
   model = project(store, universeTx, model);
   equivalent(model, TtscGraphMemory.from(fullStore.apply(universeTx)));
-  assert.notEqual(
+  assert.equal(
     model.node(stable.nodes[0]!.id),
     beforeUniverse.node(stable.nodes[0]!.id),
   );
@@ -249,8 +249,8 @@ function project(
   input: ITtscGraphSnapshot.ITransaction,
   previous?: TtscGraphMemory,
 ): TtscGraphMemory {
-  return store.applyProjection(input, (dump) =>
-    TtscGraphMemory.fromResident(dump, previous),
+  return store.applyProjection(input, (dump, delta) =>
+    TtscGraphMemory.fromResident(dump, previous, delta),
   );
 }
 function equivalent(actual: TtscGraphMemory, full: TtscGraphMemory): void {
