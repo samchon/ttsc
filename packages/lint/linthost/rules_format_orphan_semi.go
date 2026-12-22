@@ -76,19 +76,8 @@ func (formatOrphanSemi) Check(ctx *Context, node *shimast.Node) {
 
   // Find the next significant byte. A comment in the gap is left alone
   // (the merge would have to reposition it).
-  i := semiEnd
-  for i < len(src) {
-    c := src[i]
-    if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-      i++
-      continue
-    }
-    if c == '/' && i+1 < len(src) && (src[i+1] == '/' || src[i+1] == '*') {
-      return
-    }
-    break
-  }
-  if i >= len(src) {
+  i := shimscanner.SkipTrivia(src, semiEnd)
+  if i >= len(src) || gapHasComment(src, semiEnd, i) {
     return
   }
   // Merge only when the next statement begins with an ASI-hazard token,

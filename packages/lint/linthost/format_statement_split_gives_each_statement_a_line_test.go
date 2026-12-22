@@ -65,6 +65,7 @@ func TestFormatStatementSplitGivesEachStatementALine(t *testing.T) {
   assertFormatRuleCases(t, "format/orphan-semi", []formatRuleCase{
     {name: "guard of a parenthesis", options: off, src: "// guard\n;\n(bar as Baz).qux()\n", want: "// guard\n;(bar as Baz).qux()\n"},
     {name: "guard of a bracket", options: off, src: ";\n[1, 2].forEach(visit)\n", want: ";[1, 2].forEach(visit)\n"},
+    {name: "guard before another space", options: off, src: ";\n\u00a0(bar as Baz).qux()\n", want: ";(bar as Baz).qux()\n"},
     {name: "guard of a template", options: off, src: ";\n`value`\n", want: ";`value`\n"},
     {
       name: "guards in every statement list", options: off,

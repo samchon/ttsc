@@ -165,6 +165,20 @@ func TestFormatTrailingCommaFollowsTheModeForEveryList(t *testing.T) {
     {name: "block comment", src: "const xs = [\n  1,\n  2/* note */\n];\n", want: "const xs = [\n  1,\n  2,/* note */\n];\n"},
     {name: "block comment before the bracket", src: "const xs = [\n  1,\n  2/* note */];\n"},
 
+    // Other spaces and line ends of the language.
+    {name: "comma behind another space", src: "const xs = [\n  1\u00a0,\n];\nf(\n  1 // c\u2028  ,\n);\n"},
+    {
+      name:    "none behind another space",
+      options: `{"mode":"none"}`,
+      src:     "const xs = [\n  1\u00a0,\n];\n",
+      want:    "const xs = [\n  1\u00a0\n];\n",
+    },
+    {
+      name: "bracket behind another space",
+      src:  "function f(\n  a\n\u00a0) {}\nconst xs = [\u2028  1\u2028];\n",
+      want: "function f(\n  a,\n\u00a0) {}\nconst xs = [\u2028  1,\u2028];\n",
+    },
+
     // "es5" keeps the lists ES5 and TypeScript allow a comma in.
     {
       name:    "es5 enum",

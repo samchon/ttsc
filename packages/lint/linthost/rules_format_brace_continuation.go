@@ -67,9 +67,7 @@ type braceContinuation struct {
   // keyword is the exact lexeme expected at the right edge of the gap. The
   // following node cannot bound the scan: a catch clause and a finally block
   // both start at the preceding clause's end, so their Pos() is the gap's left
-  // edge, not its right. Matching the lexeme instead is also what makes a
-  // comment in the gap detectable, since the first non-whitespace byte is then
-  // the comment rather than the keyword.
+  // edge, not its right.
   keyword string
 }
 
@@ -138,15 +136,11 @@ func placeBraceContinuation(
   if gapStart < 0 || gapStart > len(src) {
     return
   }
-  // The gap is the whitespace run after the preceding clause. The bytes that
-  // follow it must be the continuation keyword itself: a comment there is
-  // content the rewrite would delete, and it shows up as a first non-whitespace
-  // byte that is not the keyword.
-  keywordStart := gapStart
-  for keywordStart < len(src) && isBraceContinuationGapByte(src[keywordStart]) {
-    keywordStart++
-  }
-  if !braceContinuationKeywordAt(src, keywordStart, continuation.keyword) {
+  // The gap reaches to the continuation keyword. A comment in it is content the
+  // rewrite would delete.
+  keywordStart := shimscanner.SkipTrivia(src, gapStart)
+  if gapHasComment(src, gapStart, keywordStart) ||
+    !braceContinuationKeywordAt(src, keywordStart, continuation.keyword) {
     return
   }
 
@@ -230,12 +224,6 @@ func braceContinuationKeywordAt(src string, offset int, keyword string) bool {
 func isBraceContinuationIdentifierByte(c byte) bool {
   return c == 0x5f || c == 0x24 ||
     (c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a) || (c >= 0x30 && c <= 0x39)
-}
-
-// isBraceContinuationGapByte reports whether `c` is whitespace that may appear
-// between a clause and the keyword continuing it.
-func isBraceContinuationGapByte(c byte) bool {
-  return c == ' ' || c == '\t' || c == '\r' || c == '\n'
 }
 
 func init() {

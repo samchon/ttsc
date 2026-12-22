@@ -5,6 +5,8 @@ import (
   "slices"
   "strings"
   "testing"
+  "unicode"
+  "unicode/utf8"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -348,18 +350,18 @@ func syntaxUnits(file *shimast.SourceFile) []syntaxUnit {
     rest, end := text[i:], i+1
     comment := false
     switch {
-    case strings.ContainsRune(" \t\r\n", rune(text[i])):
-      i++
+    case syntaxSpace(rest) > 0:
+      i += syntaxSpace(rest)
       continue
     case strings.HasPrefix(rest, "//"), i == 0 && strings.HasPrefix(rest, "#!"):
       comment, end = true, len(text)
-      if line := strings.IndexByte(rest, '\n'); line >= 0 {
+      if line := lineBreakIndex(rest); line >= 0 {
         end = i + line
       }
     case strings.HasPrefix(rest, "/*"):
       comment, end = true, i+strings.Index(rest, "*/")+2
     case isSyntaxWord(text[i]):
-      for end < len(text) && isSyntaxWord(text[end]) {
+      for end < len(text) && isSyntaxWord(text[end]) && syntaxSpace(text[end:]) == 0 {
         end++
       }
     }
@@ -376,6 +378,14 @@ func syntaxUnits(file *shimast.SourceFile) []syntaxUnit {
     i = end
   }
   return units
+}
+
+// syntaxSpace returns the size of the space or line end that text starts with.
+func syntaxSpace(text string) int {
+  if r, size := utf8.DecodeRuneInString(text); unicode.IsSpace(r) || r == '\ufeff' {
+    return size
+  }
+  return 0
 }
 
 // isSyntaxWord reports whether c belongs to a name, a keyword or a number.

@@ -3,6 +3,7 @@ package linthost
 import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcore "github.com/microsoft/typescript-go/shim/core"
+  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
 // formatTrailingComma normalizes trailing commas on governed lists. It adds a
@@ -318,7 +319,7 @@ func normalizeTrailingComma(ctx *Context, list *shimast.NodeList, closeBracketPo
     )
     return
   }
-  if !want || !rangeSpansMultipleLines(src, last.End(), closeBracketPos) {
+  if !want || !sliceContainsNewline(src, last.End(), closeBracketPos) {
     return
   }
   ctx.ReportRangeFix(
@@ -433,95 +434,18 @@ func lastParameterIsRest(list *shimast.NodeList) bool {
 // parameter and produce a syntax error like `a, =>`. Bailing on any
 // non-trivia byte cleanly suppresses the rule in those cases.
 func findCloseTokenAfter(src string, start int, target byte) int {
-  for i := start; i < len(src); i++ {
-    c := src[i]
-    if c == target {
-      return i
-    }
-    if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-      continue
-    }
-    if c == '/' && i+1 < len(src) {
-      if src[i+1] == '/' {
-        for i < len(src) && src[i] != '\n' {
-          i++
-        }
-        continue
-      }
-      if src[i+1] == '*' {
-        i += 2
-        for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
-          i++
-        }
-        if i+1 < len(src) {
-          i++ // step past '*/'
-        }
-        continue
-      }
-    }
-    return -1
+  if pos := shimscanner.SkipTrivia(src, start); pos < len(src) && src[pos] == target {
+    return pos
   }
   return -1
-}
-
-// rangeSpansMultipleLines reports whether the source between two byte
-// offsets contains at least one `\n`.
-func rangeSpansMultipleLines(src string, a, b int) bool {
-  if a > b {
-    a, b = b, a
-  }
-  if a < 0 {
-    a = 0
-  }
-  if b > len(src) {
-    b = len(src)
-  }
-  for i := a; i < b; i++ {
-    if src[i] == '\n' {
-      return true
-    }
-  }
-  return false
 }
 
 // trailingCommaPos returns the offset of the comma immediately following a
 // list's final item, skipping whitespace and comments. It deliberately does
 // not scan through another token, so it cannot remove an item separator.
 func trailingCommaPos(src string, start, end int) int {
-  if start < 0 {
-    start = 0
-  }
-  if end > len(src) {
-    end = len(src)
-  }
-  for i := start; i < end; {
-    c := src[i]
-    if c == ',' {
-      return i
-    }
-    if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-      i++
-      continue
-    }
-    if c == '/' && i+1 < end {
-      if src[i+1] == '/' {
-        for i < end && src[i] != '\n' {
-          i++
-        }
-        continue
-      }
-      if src[i+1] == '*' {
-        i += 2
-        for i+1 < end && !(src[i] == '*' && src[i+1] == '/') {
-          i++
-        }
-        if i+1 < end {
-          i += 2
-        }
-        continue
-      }
-    }
-    return -1
+  if pos := shimscanner.SkipTrivia(src, start); pos < end && src[pos] == ',' {
+    return pos
   }
   return -1
 }

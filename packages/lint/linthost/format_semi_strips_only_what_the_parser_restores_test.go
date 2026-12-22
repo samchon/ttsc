@@ -39,6 +39,8 @@ func TestFormatSemiStripsOnlyWhatTheParserRestores(t *testing.T) {
     {name: "before a plus", src: "a;\n+b;\n", want: "a;\n+b\n"},
     {name: "before a minus", src: "a;\n-b;\n", want: "a;\n-b\n"},
     {name: "before jsx", ext: ".tsx", src: "a;\n<b />;\n", want: "a;\n<b />\n"},
+    {name: "before a parenthesis behind other spaces", src: "a;\n\u00a0\ufeff(b);\n", want: "a;\n\u00a0\ufeff(b)\n"},
+    {name: "behind a line separator", src: "a; // c\u2028(b); // d\u2028c;\n", want: "a; // c\u2028(b) // d\u2028c\n"},
     {
       name: "object literal accessor",
       src:  "const holder = {\n  get first(): string {\n    return \"first\";\n  },\n};\n",

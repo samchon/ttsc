@@ -233,47 +233,10 @@ func nextStatementHasASIHazard(src string, end int) bool {
 // A block comment that spans lines counts as a crossed line: per
 // ECMA-262 (Comments), a multi-line comment containing a line
 // terminator is treated as a line terminator for ASI, so the decision
-// keys on comment content, not comment kind. `\r` counts as a line
-// terminator on its own, which also covers CRLF sources.
+// keys on comment content, not comment kind.
 func scanPastTrivia(src string, pos int) (next int, sawNewline bool) {
-  i := pos
-  for i < len(src) {
-    c := src[i]
-    if c == '\n' || c == '\r' {
-      sawNewline = true
-      i++
-      continue
-    }
-    if c == ' ' || c == '\t' {
-      i++
-      continue
-    }
-    if c == '/' && i+1 < len(src) {
-      if src[i+1] == '/' {
-        for i < len(src) && src[i] != '\n' && src[i] != '\r' {
-          i++
-        }
-        continue
-      }
-      if src[i+1] == '*' {
-        i += 2
-        for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
-          if src[i] == '\n' || src[i] == '\r' {
-            sawNewline = true
-          }
-          i++
-        }
-        if i+1 < len(src) {
-          i += 2 // step past '*/'
-        } else {
-          i = len(src) // unterminated block comment swallows the rest
-        }
-        continue
-      }
-    }
-    return i, sawNewline
-  }
-  return len(src), sawNewline
+  next = shimscanner.SkipTrivia(src, pos)
+  return next, hasLineBreak(src[pos:next])
 }
 
 // isTypeMemberKind reports whether `kind` is an interface or

@@ -82,25 +82,20 @@ func (formatArrowParens) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  // A comment in the parameter region makes the whitespace-only scans an
-  // insufficient ownership test for a repair. Abstain before those scans:
-  // removing the enclosing span could delete a comment. Prettier's parameter
-  // and dangling-comment checks likewise prevent parenthesis omission, not
-  // all formatting changes to the arrow.
+  // Removing the enclosing span could delete a comment in it. Prettier's
+  // parameter and dangling-comment checks likewise prevent parenthesis
+  // omission, not all formatting changes to the arrow.
   if arrowParamRegionHasComment(src, param.Pos(), nameStart, nameEnd) {
     return
   }
 
-  // Is the parameter already wrapped in `(` … `)`? Scan over whitespace on
-  // each side; the sole parameter of an arrow is delimited by the
-  // parameter-list parens when present. The forward scan starts at the
-  // parameter *list*'s end, not the name's: the list span covers a legal
-  // trailing comma (`(x,)` — that is how the AST records HasTrailingComma),
-  // so a trailing-comma list is classified as wrapped instead of the `,`
-  // byte aborting the scan and mis-reporting a bare name.
-  openParen := scanBackForByte(src, nameStart, '(')
-  closeParen := scanForwardForByte(src, arrow.Parameters.End(), ')')
-  wrapped := openParen >= 0 && closeParen >= 0
+  // A node starts where the token before it ends, so the parenthesis stands
+  // right before the parameter. Behind it, the search starts at the end of the
+  // list and not of the name, because the list covers a trailing comma. The
+  // `(` of `f(x => x)` belongs to the call, which the missing `)` tells.
+  openParen := param.Pos() - 1
+  closeParen := findCloseTokenAfter(src, arrow.Parameters.End(), ')')
+  wrapped := openParen >= 0 && src[openParen] == '(' && closeParen >= 0
 
   switch prefer {
   case "avoid":
@@ -155,78 +150,24 @@ func isBareIdentifierParam(param *shimast.Node) bool {
   return name != nil && name.Kind == shimast.KindIdentifier
 }
 
-// scanBackForByte returns the offset of the nearest `target` byte at or
-// before `from`-1, scanning over whitespace only; -1 if a non-whitespace,
-// non-target byte is reached first.
-func scanBackForByte(src string, from int, target byte) int {
-  for i := from - 1; i >= 0; i-- {
-    c := src[i]
-    if c == target {
-      return i
-    }
-    if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
-      return -1
-    }
-  }
-  return -1
-}
-
-// scanForwardForByte returns the offset of the nearest `target` byte at or
-// after `from`, scanning over whitespace only; -1 if a non-whitespace,
-// non-target byte is reached first.
-func scanForwardForByte(src string, from int, target byte) int {
-  for i := from; i < len(src); i++ {
-    c := src[i]
-    if c == target {
-      return i
-    }
-    if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
-      return -1
-    }
-  }
-  return -1
-}
-
-// arrowParamRegionHasComment reports whether a `//` or `/*` comment sits in the
-// single parameter's region — its leading trivia (`[paramPos, nameStart)`) or
-// the trailing trivia after the name up to the first real token (`)` or `=>`).
-// The byte scan is safe here because a bare-identifier parameter region holds
-// only comments, whitespace, the identifier, and parentheses (no strings:
-// typed/defaulted params are already excluded by isBareIdentifierParam).
+// arrowParamRegionHasComment reports whether a comment stands before the name
+// of the single parameter or between it and `=>`, beside the comma and the
+// parenthesis there. Prettier keeps the parentheses for a comment behind them
+// too (`(x) /* c */ => x`).
 func arrowParamRegionHasComment(src string, paramPos, nameStart, nameEnd int) bool {
-  for i := paramPos; i+1 < nameStart && i+1 < len(src); i++ {
-    if src[i] == '/' && (src[i+1] == '*' || src[i+1] == '/') {
+  if gapHasComment(src, paramPos, nameStart) {
+    return true
+  }
+  for pos := nameEnd; ; pos++ {
+    next := shimscanner.SkipTrivia(src, pos)
+    if gapHasComment(src, pos, next) {
       return true
     }
+    if next >= len(src) || src[next] != ',' && src[next] != ')' {
+      return false
+    }
+    pos = next
   }
-  // Trailing trivia after the identifier, up to `=>`. Tolerate one closing
-  // paren so a comment between `)` and `=>` (`(x) /* c */ => x`) — which in
-  // "avoid" mode is deliberately retained by this rule — is also detected.
-  // Prettier retains parens when that comment is attached as dangling.
-  // Likewise tolerate one trailing comma before the paren so a
-  // comment on either side of it (`(x /* c */,) => x`, `(x, /* c */) => x`) —
-  // which the "avoid" deletion would destroy — is also detected.
-  sawComma := false
-  sawParen := false
-  for i := nameEnd; i+1 < len(src); i++ {
-    c := src[i]
-    if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-      continue
-    }
-    if c == '/' && (src[i+1] == '*' || src[i+1] == '/') {
-      return true
-    }
-    if c == ',' && !sawComma && !sawParen {
-      sawComma = true
-      continue
-    }
-    if c == ')' && !sawParen {
-      sawParen = true
-      continue
-    }
-    break
-  }
-  return false
 }
 
 func init() {

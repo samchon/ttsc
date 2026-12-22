@@ -33,6 +33,7 @@ func TestFormatBraceContinuationPlacesEveryKeyword(t *testing.T) {
       src:     "if (a) {\n  x();\n}else {\n  y();\n}\n",
       want:    "if (a) {\n  x();\n} else {\n  y();\n}\n",
     },
+    {name: "else behind another space", options: tab, src: "if (a) {\n}\u00a0else {\n}\n", want: "if (a) {\n} else {\n}\n"},
     {
       name:    "catch and finally",
       options: tab,
