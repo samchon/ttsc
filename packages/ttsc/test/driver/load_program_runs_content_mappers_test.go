@@ -6,6 +6,8 @@ import (
   "strings"
   "testing"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
@@ -23,10 +25,12 @@ import (
 //  2. Edit query.sql in a session and require the remapped column to replace
 //     `name`, which index.ts then fails to read.
 //  3. Close the session and require one closeProject for each opened project.
+//  4. Load for source output under a projecting plugin and a snapshot document,
+//     and require the mapped text again.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls LoadProgram and NewSession with forwarded `--runExternalCode`, requiring zero diagnostics and `name: string` in the mapped text, then TS2339 and `label: string` after Session.Apply of query.sql, then one closeProject request per opened project after Close.
 // @evidence contracts/testing.md#independent-expectations The mapper's output is a fixed function of the fixture's column name, so `name: string`, `label: string` and the TS2339 read of `name` follow from the fixture rather than from compiler output.
-// @evidence contracts/testing.md#distinguishing-cases A host without the mapper project loads query.sql empty and fails step 1; a session host that drops the project fails the remap in step 2; a Close that keeps the mapper fails step 3.
+// @evidence contracts/testing.md#distinguishing-cases A host without the mapper project loads query.sql empty and fails step 1; a session host that drops the project fails the remap in step 2; a Close that keeps the mapper fails step 3; a projection admitted beside a mapper reads query.sql unmapped and fails step 4.
 // @evidence contracts/testing.md#execution-ownership The owning driver unit loads in-process Programs over a private temporary project and answers for its own mapper; it closes every Program and Session it opens.
 func TestLoadProgramRunsContentMappersUnderRunExternalCode(t *testing.T) {
   root := writeContentMapperProject(t)
@@ -115,5 +119,22 @@ func TestLoadProgramRunsContentMappersUnderRunExternalCode(t *testing.T) {
   }
   if opened, closed := log.Count("openProject"), log.Count("closeProject"); opened != 2 || closed != opened {
     t.Fatalf("the Program and the session opened %d mapper projects and closed %d, want 2 of each: %s", opened, closed, log.Methods())
+  }
+
+  // A source projection reads through a host of its own, which maps nothing.
+  snapshot := filepath.Join(t.TempDir(), "inputs.json")
+  if err := os.WriteFile(snapshot, []byte(`{"version":1,"id":"mapper","reads":{},"files":{},"directories":{},"entries":{},"realpaths":{},"stats":{}}`), 0o644); err != nil {
+    t.Fatal(err)
+  }
+  t.Setenv("TTSC_COMPILATION_SNAPSHOT", snapshot)
+  options.SourceOutput = true
+  options.LinkedPlugins = linkedPlugins(exportProjectionPlugin{func(*shimast.SourceFile) {}})
+  projected, diags, err := driver.LoadProgram(root, "tsconfig.json", options)
+  if err != nil || len(diags) != 0 {
+    t.Fatalf("load under a projecting plugin: %v %#v", err, diags)
+  }
+  defer projected.Close()
+  if file := projected.SourceFile(filepath.Join(root, "query.sql")); file == nil || !strings.Contains(file.Text(), "name: string") {
+    t.Fatalf("a projecting plugin turned the mapper off: %#v", file)
   }
 }
