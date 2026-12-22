@@ -15,9 +15,16 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 // all other tests run beside the engine's. Listed last, the playground compiled
 // alone for a minute after the last test. The two drivers follow by length. A
 // pattern below adds no package twice, and a missing folder fails the command.
+//
+// The playground ships as one js/wasm program (website/build/compiler.cjs), so a
+// native test stands in for that program on every system alike. Only Linux
+// compiles typia's forty packages for it, which follow every edit of the driver.
+const playground = process.platform === "linux" ? ["./website/compiler/..."] : [];
+if (playground.length === 0)
+  console.log("The playground is tested on Linux: go test ./website/compiler/...");
 const longest = [
   "./packages/lint/linthost",
-  "./website/compiler/cmd/playground",
+  ...playground,
   "./packages/ttsc/test/driver",
   "./packages/ttsc/driver",
 ];
@@ -26,7 +33,6 @@ const firstParty = [
   ...["banner", "evidence", "lint", "paths", "strip", "ttsc", "wasm"].map(
     (name) => `./packages/${name}/...`,
   ),
-  "./website/compiler/...",
 ];
 // A unit test finds no program by name, so none runs Go, Node or a built host.
 // Go splits -exec itself, without a shell. Forward slashes and quoted words
