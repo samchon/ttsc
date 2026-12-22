@@ -2957,7 +2957,8 @@ function linkNearestNodeModules(tempDir: string, sourceDir: string): void {
  * input capture may retain a strict external ancestor as its historical system
  * temp. Every system and ambient temp candidate must also lie outside marked
  * project trees, the boundary the shared selector applies (#1888), so a TEMP
- * inside a user's repository never receives evaluator files. No safe
+ * inside a user's repository never receives evaluator files. The
+ * descriptor-load flag and the ambient temps come from `environment`. No safe
  * same-volume directory is an error.
  *
  * @evidence contracts/common.md#principled-implementation Native realpath and the returned canonical child must share the config's lexical volume; a rejected empty child is removed by its physical path. A system temp overlapping a physical project or config ancestor yields to an authoritative identity store, and descriptor-load children retain conservative ancestor handling. Descriptor identities need physical child and config-ancestor checks, and alternate user temp candidates must already exist outside the config tree. System and ambient candidates inside marked project ancestry are refused like the shared selector refuses them.
@@ -2970,6 +2971,7 @@ export function createConfigLoaderTempDirectory(
   systemTemp: string = os.tmpdir(),
   recordRoot: string | undefined = process.env.TTSC_PLUGIN_RECORD_ROOT,
   projectRoot?: string,
+  environment: NodeJS.ProcessEnv = process.env,
 ): string {
   const prefix = "ttsc-lint-cfg-";
   const configVolume = path.parse(configPath).root;
@@ -3041,7 +3043,7 @@ export function createConfigLoaderTempDirectory(
     (systemTempOutsideProjects ??=
       physicalSystemTemp !== undefined &&
       systemTempOutsideProject.outsideProjectTrees(physicalSystemTemp));
-  const independentEvaluation = process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD !== "1";
+  const independentEvaluation = environment.TTSC_PLUGIN_DESCRIPTOR_LOAD !== "1";
   if (
     systemTempOnConfigVolume &&
     !systemTempInsideProjectOrConfig &&
@@ -3089,11 +3091,11 @@ export function createConfigLoaderTempDirectory(
   }
 
   const ambient = [
-    process.env.TMPDIR,
-    process.env.TMP,
-    process.env.TEMP,
-    process.env.LOCALAPPDATA
-      ? path.join(process.env.LOCALAPPDATA, "Temp")
+    environment.TMPDIR,
+    environment.TMP,
+    environment.TEMP,
+    environment.LOCALAPPDATA
+      ? path.join(environment.LOCALAPPDATA, "Temp")
       : undefined,
   ];
   const seen = new Set<string>();

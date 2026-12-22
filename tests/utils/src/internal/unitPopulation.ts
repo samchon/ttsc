@@ -18,16 +18,7 @@ export const unitPopulation: {
     test_javascriptruntimecapabilities_does_not_cache_mutable_wrappers: [
       "win32",
     ],
-    test_lint_config_loader_uses_preexisting_cache_directory: [
-      "linux",
-      "darwin",
-    ],
-    test_lint_typed_config_keeps_lexical_volume_through_project_junction: [
-      "linux",
-      "darwin",
-    ],
-    test_lint_typed_config_uses_lexical_volume_when_temp_junction_crosses_drive:
-      ["linux", "darwin"],
+    test_lint_config_scratch_keeps_the_drive_of_the_config: ["linux", "darwin"],
     test_materialize_makes_read_only_source_copies_writable_and_removable: [
       "win32",
     ],
