@@ -8,6 +8,7 @@ import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/
 import { pluginSourceState } from "../../../../../packages/unplugin/src/core/transform/inputs/pluginSourceState";
 import { preparePluginBuildEnvironments } from "../../../../../packages/unplugin/src/core/transform/inputs/preparePluginBuildEnvironments";
 import type { TtscProjectMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/TtscProjectMutationTracker";
+import { TtscGenerationProof } from "../../../../../packages/unplugin/src/core/transform/validation/TtscGenerationProof";
 import type { TtscHostInputValidation } from "../../../../../packages/unplugin/src/core/transform/validation/TtscHostInputValidation";
 import { matchesUniversalHostInputTrees } from "../../../../../packages/unplugin/src/core/transform/validation/matchesUniversalHostInputTrees";
 import { trackerProvesInputUnchanged } from "../../../../../packages/unplugin/src/core/transform/validation/trackerProvesInputUnchanged";
@@ -118,6 +119,24 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
       0,
       "qualified sibling deliveries must reuse source proof",
     );
+    // A watching delivery with the same proof needs no preparation at all.
+    const current = () => TtscGenerationProof.currentWatch(cached, main);
+    const admitted = current();
+    assert.equal(admitted?.cached, cached);
+    assert.equal(admitted?.groupedWatchInputs, true);
+    assert.deepEqual(admitted?.environments, new Map([[source, environment]]));
+    assert.equal(reads, 0);
+    const sourceless = {
+      projectRoot: root,
+      result: { type: "success", typescript: {} },
+    } as unknown as TtscCachedProjectTransform;
+    TRANSFORM_RESULT_FILESYSTEM.set(sourceless.result, filesystem);
+    assert.equal(
+      TtscGenerationProof.currentWatch(sourceless, main)?.cached,
+      sourceless,
+      "a generation without plugin sources has nothing to prepare",
+    );
+
     cached.deliveryEpoch = 2;
     await Promise.all(
       Array.from({ length: 2 }, () =>
@@ -181,6 +200,7 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
       withdraw();
       reads = 0;
       try {
+        assert.equal(current(), undefined, name);
         await preparePluginBuildEnvironments(result, filesystem, cached);
         assert.ok(reads > 0, `${name} must restore direct source proof`);
       } finally {
@@ -251,10 +271,24 @@ export async function test_plugin_preparation_reuses_only_qualified_source_witne
       withdraw();
       try {
         assert.equal(trackerProvesInputUnchanged(tracker, source), false, name);
+        assert.equal(current(), undefined, name);
       } finally {
         restore();
       }
     }
+
+    // The admission's own location check can find a replaced directory.
+    assert.ok(current());
+    tracker.verifyLocations = () => {
+      tracker.changes.add(main);
+    };
+    assert.equal(current(), undefined, "a change found while admitting");
+    tracker.verifyLocations = undefined;
+    tracker.changes.clear();
+    host.label = "moved";
+    assert.equal(current(), undefined, "an environment moved since its proof");
+    host.label = environment;
+    assert.ok(current());
 
     // A change during the asynchronous preparation boundary loses reuse too.
     reads = 0;
