@@ -4,6 +4,7 @@ import path from "node:path";
 
 import type { ResidentCheckWatchChange } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchChange";
 import { ResidentCheckWatchSession } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchSession";
+import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
 import type { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -33,6 +34,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    for another cycle, and for none without the edit (samchon/ttsc#2506).
  * 8. Certify an edit of a known source: the packages are not walked again. They
  *    are after a lost Program and an uncertified edit (samchon/ttsc#2716).
+ * 9. Load plugins of the entry: the watch is told of its Go sources and those of
+ *    the packages together, once for each change of the set.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, plan and compiler lane run whole cycles over a real workspace; the compiler, the host and the plugin load are supplied and recorded.
  * @evidence contracts/testing.md#independent-expectations Every start follows from the authored packages and the files each compile reports.
@@ -80,15 +83,23 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
   let listed: readonly string[] | undefined;
   let whileCompiling: (() => void) | undefined;
   let stale = 0;
+  /** Whether the last compile found its own state of an earlier one. */
+  let kept = false;
+  /** The Go sources the watch was told of, with the workspaces they come from. */
+  const published: [sources: string[], workspaces: string[] | undefined][] = [];
+  const workspace = (name: string) => ({ [at(name)]: { entries: [] } });
   const session = new ResidentCheckWatchSession(undefined, {
     node: () => process.execPath,
-    plugins: function* ({ tsconfig, workspaceOwner }) {
-      if (workspaceOwner !== true)
+    plugins: function* ({ onWatchInputs, tsconfig, workspaceOwner }) {
+      if (workspaceOwner !== true) {
+        yield onWatchInputs?.([at("lint")], undefined, workspace("lint"));
         return { nativePlugins: [] } as unknown as ReturnType<
           typeof loadProjectPlugins
         >;
+      }
       const directory = path.dirname(tsconfig!);
       log.push(`load ${path.basename(directory)}`);
+      yield onWatchInputs?.([transform.source], undefined, workspace("plugin"));
       return {
         descriptorReadsDeclared: true,
         discoveryInputsComplete: true,
@@ -134,7 +145,12 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
       assert.equal(binary, compiler);
       const lists = args.includes("--listFilesOnly");
       log.push(lists ? "list" : "compile");
-      if (!lists) whileCompiling?.();
+      if (!lists) {
+        const state = args.find((arg) => arg.endsWith("emit.tsbuildinfo"))!;
+        kept = fs.existsSync(state);
+        fs.writeFileSync(state, "{}");
+        whileCompiling?.();
+      }
       const files = lists
         ? (listed ?? program)
         : compile.reports
@@ -152,8 +168,9 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
   });
   const save = async (
     change: ResidentCheckWatchChange = { changed: [entry] },
+    plugins?: RunBuildOptions["plugins"],
   ): Promise<{ log: string[]; stdout: string }> => {
-    log.length = 0;
+    log.length = published.length = 0;
     const { stdout } = await session.run(
       {
         binary: compiler,
@@ -163,7 +180,14 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
         onStaleWatchInputs: () => {
           ++stale;
         },
-        onWatchInputs: () => {},
+        onWatchInputs: (sources, _identities, workspaces) => {
+          published.push([
+            sources.map((source) => path.basename(source)),
+            workspaces &&
+              Object.keys(workspaces).map((file) => path.basename(file)),
+          ]);
+        },
+        plugins,
         quiet: true,
         tsconfig: at("tsconfig.json"),
       },
@@ -182,6 +206,7 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
     // 1. The compile's own report spares every later listing.
     assert.deepEqual(await steps(), ["list", "compile"]);
     assert.deepEqual(await steps(), ["compile"]);
+    assert.equal(kept, true);
 
     // 2. A package with a transform joins and leaves.
     program = [engine, entry];
@@ -192,6 +217,7 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
     program = [entry];
     assert.deepEqual(await steps(), ["host engine"]);
     assert.deepEqual(await steps(), ["compile"]);
+    assert.equal(kept, false, "the host wrote the outputs since");
 
     // 3. An unproved list stands for nothing.
     compile = { reports: false, status: 1 };
@@ -242,6 +268,13 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
       await steps({ changed: [document], external: [document] }),
       ["compile"],
     );
+    // What the entry imported before a host took its edits is no longer known.
+    assert.deepEqual(await edit('import "absent";'), listing);
+    program = [engine, entry, helper];
+    assert.deepEqual(await steps(), ["compile", "load engine", "host engine"]);
+    program = [entry, helper];
+    assert.deepEqual(await steps(), ["host engine"]);
+    assert.deepEqual(await steps(), listing);
 
     // 7. A new session's compile finds the source its listing missed, so the
     // plan runs twice and reads the workspace before and after the compile.
@@ -272,6 +305,27 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
     fs.writeFileSync(config, "{}");
     assert.deepEqual(await steps(certified), ["compile"]);
     assert.deepEqual(await steps(), ["load engine", "host engine"]);
+
+    // 9. The entry's own sources stay beside those of the packages.
+    const own: (typeof published)[number] = [["lint"], ["lint"]];
+    const joint: typeof own = [
+      ["lint", "plugin"],
+      ["lint", "plugin"],
+    ];
+    for (const [step, files, expected] of [
+      ["a joined package", [engine, entry], [own, joint]],
+      ["the same package", [engine, entry], []],
+      ["the host's last emit", [entry], []],
+      ["a left package", [entry], [own]],
+      ["none any more", [entry], []],
+    ] satisfies [string, string[], typeof published][]) {
+      program = files;
+      await save(
+        { changed: [entry], reload: step === "a joined package" },
+        [{ transform: "lint" }],
+      );
+      assert.deepEqual(published, expected, step);
+    }
   } finally {
     await session.close();
   }

@@ -31,19 +31,29 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    answers, and the next cycle starts one new host. A failure without the
  *    host's TypeScript report runs the compiler once.
  * 4. Refuse the exit: nothing follows it, in this cycle or the next.
- * 5. Publish project inputs: an equal population keeps the hosts, a moved one
- *    loads the plugins and starts the hosts again.
+ * 5. Publish project inputs: an equal population keeps the hosts, one that moved
+ *    in any part loads the plugins and starts the hosts again. What decided the
+ *    workspace's owners stays published, and one that moved asks for a cycle.
  * 6. Emit through a resident build: it hears the changes of a cycle whose check
  *    failed, the one-shot build follows only a broken transport, and other
  *    arguments end the former host.
  * 7. Emit beside a check that reports no TypeScript errors: one compiler run
  *    checks and emits in every cycle, and writes nothing on an error (#2487).
+ *    Its state goes once a transform wrote the outputs.
  * 8. Check inside the host of a transform: one process answers both through a
  *    warning, an error and its repair, no compiler runs beside it, and another
  *    selected binary starts only after the former host ended.
  * 9. Fail the plugin setup: the compiler still checks, and the next cycle sets the
  *    plugins up again, whatever changed.
  * 10. Report a file a transform plugin read: every lane has it watched.
+ * 11. Offer a pool: the check host that serves several projects is asked for
+ *     there, with its identity and project, and no other host is.
+ * 12. Use a cached plugin: every cycle records the use, and a removed binary loads
+ *     the plugins again.
+ * 13. Let a one-shot check name a workspace project: the watch checks it, for a
+ *     host that never stays and for one that broke.
+ * 14. Fix, format, print the config or name an unreadable response file: one
+ *     command runs and no host starts.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session runs whole cycles; hosts, native commands and the plugin load are supplied and record what they were asked.
  * @evidence contracts/testing.md#independent-expectations Each change's delivery, each start and each one-shot command follow from the authored answers.
@@ -65,6 +75,8 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
   for (const file of [a, b, c]) fs.writeFileSync(file, "export {};\n");
   // Read by a transform plugin, and absent.
   const schema = at("schema.json");
+  // A workspace project whose check a host leaves to the watch.
+  const sibling = path.join(base, "sibling", "tsconfig.json");
   const executable = (name: string): string => {
     const file = path.join(base, name);
     fs.writeFileSync(file, "");
@@ -105,7 +117,10 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     JSON.stringify(request, (_key, value: unknown) =>
       typeof value === "string" ? path.basename(value) : value,
     );
-  const open = (plugins: ITtscLoadedNativePlugin[]) => {
+  const open = (
+    plugins: ITtscLoadedNativePlugin[],
+    pool?: ResidentCheckProcessPool,
+  ) => {
     log.length = 0;
     const replies = new Map<string, Reply[]>();
     const starts: ResidentCheckProcessOptions[] = [];
@@ -167,7 +182,13 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
       },
       spawn: (binary, args) => {
         const verb = binary === compiler ? flags(args) : args[0];
-        log.push(`${path.basename(binary)} runs ${verb}`);
+        // The compiler's private state, which it writes and later reads again.
+        const state = args.find((arg) => arg.endsWith(".tsbuildinfo"));
+        const kept = state !== undefined && fs.existsSync(state);
+        log.push(
+          `${path.basename(binary)} runs ${verb}${kept ? " again" : ""}`,
+        );
+        if (state !== undefined) fs.writeFileSync(state, "{}");
         // A host that can report what it read does so in the file it is given.
         const report = args.find((arg) =>
           arg.startsWith(
@@ -181,6 +202,9 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
               hostInputHashes: { [schema]: null },
               hostInputRealpaths: {},
               hostInputs: [schema],
+              ...(args.includes("--workspace-projects")
+                ? { workspaceConfigs: [sibling] }
+                : {}),
             }),
           );
         return {
@@ -196,7 +220,7 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
         };
       },
     };
-    const session = new ResidentCheckWatchSession(undefined, edges);
+    const session = new ResidentCheckWatchSession(pool, edges);
     const cycle = async (
       change: Parameters<ResidentCheckWatchSession["run"]>[1],
       options: RunBuildOptions = {},
@@ -263,6 +287,8 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     assert.equal(failed.status, 1);
     assert.equal(failed.stderr, "lint error\n");
     assert.deepEqual(log, ['lint {"changed":["a.ts"]}']);
+    // A host that never declared to answer about membership is not asked.
+    watch.answer("audit", { programFiles: [a] });
     await watch.cycle({ changed: [b], external: [c], invalidate: true });
     assert.deepEqual(log, [
       'lint {"changed":["b.ts"],"external":["c.ts"],"invalidate":true}',
@@ -298,6 +324,10 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
       'lint {"changed":["b.ts"]}',
       "tsc runs check",
     ]);
+    // It named no Program, so it holds none to answer from.
+    log.length = 0;
+    assert.equal(await watch.session.membership([c]), "unknown");
+    assert.deepEqual(log, []);
     await watch.cycle({ reload: true });
     assert.deepEqual(log.splice(0, 2).sort(), ["audit exits", "lint exits"]);
     assert.deepEqual(log, [
@@ -370,8 +400,84 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
       "lint {}",
     ]);
     assert.deepEqual(published.at(-1)!.sort(), ["more.json", "rules.json"]);
+    // Each part of the population counts, though its size stays.
+    let current = population(at("rules.json"), at("more.json"));
+    const moves: Partial<ITtscProjectInputSnapshot>[] = [
+      {
+        globs: [`${at("one")}/*.md`],
+        reloadDirectories: [at("one")],
+        reloadDirectoryEntries: { [at("one")]: ["first"] },
+        reloadFiles: [at("one.mjs")],
+      },
+      { files: [at("rules.json"), at("other.json")] },
+      { globs: [`${at("two")}/*.md`] },
+      { reloadFiles: [at("two.mjs")] },
+      { reloadDirectoryEntries: { [at("one")]: ["second"] } },
+      { reloadDirectoryEntries: undefined },
+      { reloadDirectories: [at("two")] },
+    ];
+    for (const moved of moves) {
+      const name = Object.keys(moved).join();
+      current = { ...current, ...moved };
+      rules.snapshots.push(current);
+      await rules.cycle({ external: [at("rules.json")] }, options);
+      assert.ok(log.includes("load"), name);
+      await rules.cycle({ external: [at("rules.json")] }, options);
+      assert.ok(!log.includes("load"), name);
+    }
   } finally {
     await rules.session.close();
+  }
+
+  // What decided the workspace's owners is watched beside the rules' inputs.
+  const owned = open([
+    {
+      ...lint,
+      capabilities: { ...lint.capabilities, projectInputs: true },
+    },
+  ]);
+  try {
+    const [manifest, packages] = [at("pnpm-workspace.yaml"), at("packages")];
+    const published: string[][] = [];
+    let stale = 0;
+    const options: RunBuildOptions = {
+      onProjectInputs: ({ files }) => {
+        published.push(files.map((file) => path.basename(file)).sort());
+      },
+      onStaleWatchInputs: () => {
+        ++stale;
+      },
+    };
+    const inputs = { [manifest]: "missing" };
+    owned.snapshots.push({ files: [at("rules.json")], globs: [], root });
+    owned.answer(
+      "lint",
+      { ...reported, workspaceInputs: inputs },
+      { ...reported, workspaceInputs: inputs },
+      // No folder lies there any more.
+      {
+        ...reported,
+        workspaceInputs: { ...inputs, [packages]: "directory" },
+      },
+    );
+    const both = ["pnpm-workspace.yaml", "rules.json"];
+    for (const [change, expected, moved] of [
+      [{}, [["rules.json"], both], 0],
+      [{ delegated: true }, [], 0],
+      [{ external: [at("rules.json")] }, [both], 0],
+      [{ changed: [a] }, [["packages", ...both]], 1],
+    ] satisfies [
+      Parameters<ResidentCheckWatchSession["run"]>[1],
+      string[][],
+      number,
+    ][]) {
+      published.length = 0;
+      await owned.cycle(change, options);
+      assert.deepEqual(published, expected, JSON.stringify(change));
+      assert.equal(stale, moved, JSON.stringify(change));
+    }
+  } finally {
+    await owned.session.close();
   }
 
   // 6. The emitting host hears what a failed check kept from it.
@@ -443,7 +549,8 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
   }
 
   // 7. One compiler run checks and emits.
-  const plain = open([audit]);
+  const chain = [audit];
+  const plain = open(chain);
   try {
     await plain.cycle({}, { emit: true });
     assert.deepEqual(log, [
@@ -455,8 +562,15 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     await plain.cycle({ changed: [a] }, { emit: true });
     assert.deepEqual(log, [
       'audit {"changed":["a.ts"]}',
-      "tsc runs emit guarded emit.tsbuildinfo",
+      "tsc runs emit guarded emit.tsbuildinfo again",
     ]);
+    // Its state tells nothing of the outputs a transform wrote since.
+    chain.push(compile);
+    await plain.cycle({ reload: true }, { emit: true });
+    assert.equal(log.at(-1), "compile {}");
+    chain.pop();
+    await plain.cycle({ reload: true }, { emit: true });
+    assert.equal(log.at(-1), "tsc runs emit guarded emit.tsbuildinfo");
   } finally {
     await plain.session.close();
   }
@@ -569,5 +683,122 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     } finally {
       await reading.session.close();
     }
+  }
+
+  // 11. Only a check host that serves several projects is taken from the pool.
+  const taken: {
+    key: string | undefined;
+    options: ResidentCheckProcessOptions;
+    project: readonly string[];
+  }[] = [];
+  const pool: Pick<ResidentCheckProcessPool, "acquire"> = {
+    // The pool's process serves this project already.
+    acquire: (key, options, project) => {
+      taken.push({ key, options, project });
+      return undefined;
+    },
+  };
+  const shares = <T extends ITtscLoadedNativePlugin>(host: T): T => ({
+    ...host,
+    capabilities: { ...host.capabilities, residentCheckProjects: true },
+  });
+  const leasing = open(
+    [shares(lint), audit, shares(compile)],
+    pool as ResidentCheckProcessPool,
+  );
+  const lastUsed = path.join(base, ".last-used");
+  try {
+    await leasing.cycle({}, { emit: true });
+    assert.deepEqual(
+      leasing.starts.map(({ args, binary }) => [
+        path.basename(binary),
+        args[0],
+      ]),
+      [
+        ["lint", "check-serve"],
+        ["audit", "check-serve"],
+        ["compile", "build-serve"],
+      ],
+    );
+    assert.equal(taken.length, 1);
+    const [{ key, options, project }] = taken as [(typeof taken)[0]];
+    assert.equal(options, leasing.starts[0]);
+    assert.deepEqual(project, options.args.slice(1));
+    const [executable, , name, env] = JSON.parse(key!) as [
+      string,
+      unknown,
+      string,
+      [string, string][],
+    ];
+    assert.deepEqual([executable, name], [lint.binary, "lint"]);
+    assert.equal(new Map(env).get("TTSC_TSGO_BINARY"), compiler);
+
+    // 12. A cached plugin counts as used in every cycle, and one that the cache
+    // removed is loaded again.
+    fs.writeFileSync(lastUsed, "");
+    await leasing.cycle({ changed: [a] }, { emit: true });
+    assert.match(fs.readFileSync(lastUsed, "utf8"), /^\d+\n$/);
+    assert.ok(!log.includes("load"));
+    fs.rmSync(audit.binary);
+    await leasing.cycle({ changed: [a] }, { emit: true });
+    assert.ok(log.includes("load"), log.join("\n"));
+    assert.ok(log.includes("audit starts check-serve"), log.join("\n"));
+  } finally {
+    fs.rmSync(lastUsed, { force: true });
+    fs.writeFileSync(audit.binary, "");
+    await leasing.session.close();
+  }
+
+  // 13. A one-shot check delegates as a resident one does, also in its place.
+  const delegating = {
+    ...lint.capabilities,
+    checkObservations: true,
+    workspaceProjectChecks: true,
+  } as const;
+  for (const residentCheck of [false, true]) {
+    const lane = open([
+      { ...lint, capabilities: { ...delegating, residentCheck } },
+    ]);
+    const checked: (readonly string[])[] = [];
+    try {
+      lane.answer("lint", new Error("pipe closed"));
+      const { status } = await lane.cycle(
+        {},
+        {
+          checkWorkspaceProjectsAsync: async (_consumer, configs) => {
+            checked.push(configs);
+            return { diagnostics: [], status: 1, stderr: "", stdout: "" };
+          },
+        },
+      );
+      assert.equal(log.at(-1), "lint runs check");
+      assert.deepEqual(checked, [[sibling]], `resident: ${residentCheck}`);
+      assert.equal(status, 1, `resident: ${residentCheck}`);
+    } finally {
+      await lane.session.close();
+    }
+  }
+
+  // 14. A command that writes, only prints or cannot be read keeps no host.
+  const alone = open([lint]);
+  try {
+    for (const [options, verb] of [
+      [{ fix: true }, "lint runs fix"],
+      [{ format: true }, "lint runs format"],
+      [{ passthrough: ["--showConfig"] }, "lint runs check"],
+    ] satisfies [RunBuildOptions, string][]) {
+      await alone.cycle({ reload: true }, options);
+      assert.deepEqual(log.slice(0, 2), ["load", verb]);
+      assert.deepEqual(alone.starts, [], verb);
+    }
+    const unread = await alone.cycle(
+      { reload: true },
+      { emit: true, passthrough: ["@absent.rsp"] },
+    );
+    assert.equal(unread.status, 2);
+    assert.match(unread.stderr, /project selection unavailable/);
+    assert.equal(log.length, 1, log.join("\n"));
+  } finally {
+    await alone.session.close();
   }
 }
