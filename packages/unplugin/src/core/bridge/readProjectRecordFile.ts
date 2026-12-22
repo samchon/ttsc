@@ -61,6 +61,7 @@ export function readProjectRecordFile(
     (candidate.recoveryTree !== undefined &&
       !isRecoveryTree(candidate.recoveryTree)) ||
     (candidate.routed !== undefined && !isStrings(candidate.routed)) ||
+    (candidate.told !== undefined && candidate.told !== true) ||
     (candidate.workspaceReplayRequired !== undefined &&
       candidate.workspaceReplayRequired !== true)
   ) {
@@ -91,6 +92,7 @@ export function readProjectRecordFile(
       : {}),
     root: candidate.root,
     signal: candidate.signal,
+    ...(candidate.told === true ? { told: true as const } : {}),
     tsconfig: candidate.tsconfig,
   };
 }

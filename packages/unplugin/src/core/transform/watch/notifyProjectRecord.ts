@@ -52,11 +52,17 @@ const HANDED = new WeakMap<
 
     /**
      * The records written, one per host root the generation reached, each with
-     * the digest of the bytes written.
+     * the digest of the bytes written and the file's stamp when it was last
+     * seen to stand for this generation.
      */
     written: Map<
       string,
-      { digest: string; revision: number; privateStorage: boolean }
+      {
+        digest: string;
+        revision: number;
+        privateStorage: boolean;
+        stamp: string | undefined;
+      }
     >;
   }
 >();
@@ -91,7 +97,9 @@ const HANDED = new WeakMap<
  * before initial handoff. Later deliveries reuse that accepted revision while
  * its path still resolves to a regular file. A missing or unavailable record
  * loses acceptance and enters persistence again without rereading generation
- * inputs. Hosts and bridge readers own current byte proof, including concurrent
+ * inputs. So does a record that was marked since: its modules were all told to
+ * run, and once one is delivered again, the next change has to be told anew
+ * (`TtscProjectRecord.told`). Hosts and bridge readers own current byte proof, including concurrent
  * changes and unreadable/torn bytes; availability here cannot exclude removal
  * after the check. A host that keeps no snapshot of the file, Rollup's cache,
  * is handed the digest of the bytes written for the generation to compare
@@ -133,7 +141,7 @@ const HANDED = new WeakMap<
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A fresh-only result cannot manufacture persistent proof from current bytes or an older record; an unavailable accepted record loses persistence acceptance and is recovered by the existing writer rather than forcing a new compile. Fallback remains an explicit host capability, and unavailable records preserve the supported volatility or watching error path.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain snapshot expansion, host roots, write-before-registration, fallback and watching failure; parameters and separated tags follow documentation guidance.
  * @evidence contracts/portability.md#os-neutral-implementation Record paths come from host-owned directories and actual write/existence outcomes; observation identities use the shared native filesystem context without OS-wide permission or case assumptions.
- * @evidence contracts/performance.md#efficient-algorithms First handoff scans/maps generation inputs and observes current host bytes/native identities for entries lacking state. Every delivery scans selection spellings, with key-text cost; expansion copies the growing union and derives membership. An accepted revision pays one native path stat, without serialization or byte reads. New/unaccepted or unavailable host revisions build records, scan membership, sort/encode nested dictionary keys, hash/compare persisted bytes and perform native path/parent/write work. Input/policy/text/query populations determine temporary storage and bytes, while registration callback work remains a delivery effect even for accepted revisions.
+ * @evidence contracts/performance.md#efficient-algorithms First handoff scans/maps generation inputs and observes current host bytes/native identities for entries lacking state. Every delivery scans selection spellings, with key-text cost; expansion copies the growing union and derives membership. An accepted revision pays one native path stat, without serialization or byte reads, and one read of the record after somebody else wrote it. New/unaccepted or unavailable host revisions build records, scan membership, sort/encode nested dictionary keys, hash/compare persisted bytes and perform native path/parent/write work. Input/policy/text/query populations determine temporary storage and bytes, while registration callback work remains a delivery effect even for accepted revisions.
  * @evidence contracts/performance.md#reuse-equivalent-work Retained generation evidence and accepted per-host snapshot digests are shared while input-set revision agrees and the path resolves to a regular file, under fixed generation/root/policy and caller nonmutation. Selection expansion or lost availability invalidates the host's persistence acceptance without suppressing registration effects or discarding generation evidence. An available accepted version skips persistence here, so this memo does not prove current on-disk bytes; record readers and host digest/snapshot comparison own that proof.
  * @evidence contracts/performance.md#bound-retention-and-release-resources WeakMap state retains unique lexical inputs/evidence, spelling keys and one digest/revision per reached host record path without a capacity or byte cap. Expansion replaces arrays, but registration closures and borrowers can retain earlier snapshots after replacement or generation release. Native record files also outlive the generation and this operation supplies no historical on-disk reclamation policy; no live watcher handle is owned here.
  */
@@ -192,10 +200,10 @@ export function notifyProjectRecord(
       privateStorage,
     }),
   );
-  const available = (candidate: (typeof records)[number]): boolean =>
-    candidate.privateStorage
-      ? privateProjectRecordAvailable(candidate.file)
-      : recordAvailable(candidate.file);
+  const stampOf = (candidate: (typeof records)[number]): string | undefined =>
+    candidate.privateStorage && !privateProjectRecordAvailable(candidate.file)
+      ? undefined
+      : recordStamp(candidate.file);
   let record: (typeof records)[number] | undefined;
   let refused: unknown;
   for (const candidate of records) {
@@ -205,7 +213,12 @@ export function notifyProjectRecord(
       accepted?.revision === handed.revision &&
       accepted.privateStorage === privateStorage
     ) {
-      if (available(candidate)) {
+      const stamp = stampOf(candidate);
+      if (
+        stamp !== undefined &&
+        (stamp === accepted.stamp || readProjectRecordFile(file)?.told !== true)
+      ) {
+        accepted.stamp = stamp;
         record = candidate;
         break;
       }
@@ -227,6 +240,7 @@ export function notifyProjectRecord(
         digest: writeProjectRecordFile(file, next),
         privateStorage,
         revision: handed.revision,
+        stamp: stampOf(candidate),
       });
       record = candidate;
       break;
@@ -234,7 +248,7 @@ export function notifyProjectRecord(
       refused ??= error;
     }
   }
-  record ??= records.find(available);
+  record ??= records.find((candidate) => stampOf(candidate) !== undefined);
   if (record === undefined) {
     const primary = records[0]!.file;
     warnUnwritableProjectRecord(primary, refused);
@@ -250,7 +264,6 @@ export function notifyProjectRecord(
     written.privateStorage === record.privateStorage
       ? written.digest
       : undefined;
-  restoredModules.delivered(record.file);
   project.register({
     ...(digest === undefined ? {} : { digest }),
     ...(affected === undefined ? {} : { affected }),
@@ -314,15 +327,20 @@ function observeRouting(
 }
 
 /**
- * Availability of the host's file, following linked targets without changing
- * lexical spelling. Byte readability and generation proof remain with readers;
- * an unavailable path must re-enter writing and the host's fallback policy.
+ * What tells one writing of the host's file from the next, following linked
+ * targets without changing lexical spelling, or nothing for a file that is not
+ * available. Byte readability and generation proof remain with readers; an
+ * unavailable path must re-enter writing and the host's fallback policy.
+ *
+ * The mark `told` makes a record longer, so a clock too coarse to separate two
+ * writes cannot hide it.
  */
-function recordAvailable(file: string): boolean {
+function recordStamp(file: string): string | undefined {
   try {
-    return fs.statSync(file).isFile();
+    const stat = fs.statSync(file);
+    return stat.isFile() ? `${stat.size}:${stat.mtimeMs}` : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 

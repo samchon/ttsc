@@ -125,6 +125,14 @@ export interface TtscProjectRecord {
    */
   signal: number;
 
+  /**
+   * Every module of the project was told to run since this state was written,
+   * and none has been delivered from it since. Whoever writes the next state
+   * need not tell them again (`restoredModules`). The project's signal sets it
+   * (`signalProjectRecordFile`), and a delivery writes the record without it.
+   */
+  told?: true;
+
   /** The tsconfig the record belongs to, as the adapter names it. */
   tsconfig: string;
 }

@@ -39,7 +39,8 @@ let bare = 0;
  * later signals remain retryable.
  *
  * The project's signal file moves with it (`projectSignals`), first, because
- * that is the file the module hosts depend on.
+ * that is the file the module hosts depend on. Once it moved, the record says
+ * that all modules were told (`TtscProjectRecord.told`).
  *
  * @returns Whether either file moved, which a host that does not watch them is
  *   then told (`openHostWatchBridge`).
@@ -63,7 +64,7 @@ export function signalProjectRecordFile(
     if (privateStorage && !privateProjectRecordAvailable(file))
       throw new Error(`unavailable private project record: ${file}`);
     moved = projectSignals.move(projectSignals.ofProject(file), privateStorage);
-    if (advanceInPlace(file, privateStorage)) return true;
+    if (advanceInPlace(file, privateStorage, moved)) return true;
     const record = readProjectRecordFile(file);
     if (record === undefined) {
       bare = bare < Number.MAX_SAFE_INTEGER ? bare + 1 : 0;
@@ -83,6 +84,7 @@ export function signalProjectRecordFile(
       ...record,
       ...(privateStorage ? { privateStorage: true as const } : {}),
       signal: following(record.signal),
+      ...(moved ? { told: true as const } : {}),
     });
     return true;
   } catch (cause) {
@@ -99,7 +101,7 @@ export function signalProjectRecordFile(
 
 /**
  * The most bytes read from the end of a record: the number and the members the
- * writer sorts after it, one path and one flag. A longer path takes the full
+ * writer sorts after it, one path and two flags. A longer path takes the full
  * decode.
  */
 const TAIL_BYTES = 16_384;
@@ -113,12 +115,20 @@ const SIGNAL_MEMBER = ',"signal":';
 /** The mark of a record in private storage, a member sorted before the number. */
 const PRIVATE_MEMBER = ',"privateStorage":true,';
 
+/** The mark of a record whose modules were all told, right after the number. */
+const TOLD_MEMBER = ',"told":true';
+
 /**
- * Advance the signal in the record's last bytes. Answers false, having written
- * nothing, for a file that does not end as the writer ends a record or that
- * lacks the private mark its storage requires.
+ * Advance the signal in the record's last bytes, and mark the record if its
+ * modules were `told`. Answers false, having written nothing, for a file that
+ * does not end as the writer ends a record or that lacks the private mark its
+ * storage requires.
  */
-function advanceInPlace(file: string, privateStorage: boolean): boolean {
+function advanceInPlace(
+  file: string,
+  privateStorage: boolean,
+  told: boolean,
+): boolean {
   if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() !== true)
     return false;
   // The managed directory components are checked as the full writer does.
@@ -153,9 +163,9 @@ function advanceInPlace(file: string, privateStorage: boolean): boolean {
     )
       return false;
     const number = SIGNAL_MEMBER.length - 1;
-    const bytes = Buffer.from(
-      `${following(members.signal)}${tail.slice(tail.indexOf(",", number))}`,
-    );
+    const rest = tail.slice(tail.indexOf(",", number));
+    const mark = told && !rest.startsWith(TOLD_MEMBER) ? TOLD_MEMBER : "";
+    const bytes = Buffer.from(`${following(members.signal)}${mark}${rest}`);
     const offset = start + at + SIGNAL_MEMBER.length;
     if (fs.writeSync(handle, bytes, 0, bytes.length, offset) !== bytes.length)
       throw new Error(`incomplete project record signal: ${file}`);

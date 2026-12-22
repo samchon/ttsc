@@ -85,6 +85,7 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
     root: "/root",
     routed: ["/root/routing.json"],
     signal: 1,
+    told: true,
     tsconfig: "/root/tsconfig.json",
     workspaceReplayRequired: true,
   };
@@ -190,6 +191,7 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
     "recoveryTree.file": [...text, "compiler"],
     root: text,
     signal: ["1", null, true],
+    told: [false, 1, null],
     tsconfig: text,
   };
 

@@ -5,6 +5,7 @@ import path from "node:path";
 import { fallbackToolDirectoryLocation } from "../../../../../packages/unplugin/src/core/bridge/fallbackToolDirectoryLocation";
 import { openHostWatchBridge } from "../../../../../packages/unplugin/src/core/bridge/openHostWatchBridge";
 import { projectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/projectRecordFile";
+import { projectSignals } from "../../../../../packages/unplugin/src/core/bridge/projectSignals";
 import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/readProjectRecordFile";
 import { refreshProjectRecordFiles } from "../../../../../packages/unplugin/src/core/bridge/refreshProjectRecordFiles";
 import { signalProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/signalProjectRecordFile";
@@ -37,7 +38,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    binary64 successor cannot be obtained by adding one. Each of two requests
  *    must move bytes and preserve readable finite signal/project evidence. Then
  *    signal a record of thousands of inputs a full decode would refuse and
- *    assert only the digits change (samchon/ttsc#2333).
+ *    assert only the digits change (samchon/ttsc#2333), and, beside a signal that
+ *    runs every module, the mark that all were told (samchon/ttsc#2669).
  * 5. Signal bytes that hold a signal member without ending as a record, and assert
  *    each becomes a bare signal. Then signal what cannot be written, and assert
  *    a host that required the move is stopped.
@@ -171,6 +173,22 @@ function assertSignalTouchesOnlyTheEnd(root: string): void {
     );
     assert.equal(fs.statSync(file, { bigint: true }).ino, inode);
   }
+
+  // Once a file that runs every module moved with it, the record says so, once.
+  const modules = projectSignals.ofProject(file);
+  projectSignals.ensure(modules, "");
+  const end = ',"tsconfig":"/a.json"}';
+  fs.writeFileSync(file, `${head},"signal":8${end}`);
+  for (const signal of [9, 10]) {
+    assert.equal(signalProjectRecordFile(file), true);
+    assert.equal(
+      fs.readFileSync(file, "utf8") ===
+        `${head},"signal":${signal},"told":true${end}`,
+      true,
+      `signal ${signal} marks the record`,
+    );
+  }
+  projectSignals.discard(modules);
 
   // Bytes that hold a signal member and still do not end as a record does.
   for (const [label, text] of [

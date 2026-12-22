@@ -36,7 +36,9 @@ import { createGraphProject } from "../../internal/transform-project-cache/creat
  * 5. Restate the record without a config that only routed a restored module,
  *    before and after that config changed. Restate it without the list of its
  *    globals. Assert which signals moved in each step.
- * 6. Assert that only a difference no start told lists the signals, and that a
+ * 6. Let a start tell all modules, take the edit back and deliver one module from
+ *    the kept generation. Assert that the record no longer counts them as told.
+ * 7. Assert that only a difference no start told lists the signals, and that a
  *    module deleted while nothing ran loses its signal without a listing
  *    (samchon/ttsc#2852).
  *
@@ -52,11 +54,16 @@ export async function test_a_new_record_tells_the_modules_cached_from_the_old_on
   const modules = project.modules();
   const deliver = async (
     names: readonly string[],
-    host: { namesModules?: false; signalsModules?: true } = {},
+    host: {
+      /** The cache of a process that already ran, or a new process. */
+      cache?: ReturnType<typeof project.worker>["cache"];
+      namesModules?: false;
+      signalsModules?: true;
+    } = {},
   ): Promise<void> => {
-    const { cache } = project.worker(
-      TestProject.tmpdir("ttsc-unplugin-record-writer-"),
-    );
+    const cache =
+      host.cache ??
+      project.worker(TestProject.tmpdir("ttsc-unplugin-record-writer-")).cache;
     for (const name of names) {
       const file = project.file(name);
       await transformTtsc(
@@ -241,11 +248,22 @@ export async function test_a_new_record_tells_the_modules_cached_from_the_old_on
 
     const environment = { ...without, environmentInputs: { MODE: "other" } };
     assert.deepEqual(await tell(without, environment), modules);
-    restoredModules.toldAll(record);
-    assert.deepEqual(await tell(without, environment), [], "told by a start");
-    // The delivery may have left the record's bytes as they were.
-    restoredModules.delivered(record);
-    assert.deepEqual(await tell(without, environment), modules, "delivered");
+    assert.deepEqual(await tell({ ...without, told: true }, environment), []);
+
+    // An edit that is taken back leaves the generation valid. Its next delivery
+    // writes no new state, and a cache holds that module from the present one.
+    const { cache } = project.worker(
+      TestProject.tmpdir("ttsc-unplugin-record-writer-"),
+    );
+    await deliver(modules, { cache });
+    project.write("types.ts", "export type T = 1 | 6;\n");
+    prove();
+    assert.equal(readProjectRecordFile(record)?.told, true, "told by a start");
+    project.write("types.ts", "export type T = 1 | 5;\n");
+    project.asked();
+    await deliver(["a.ts"], { cache });
+    assert.equal(project.asked().length, 0, "nothing is compiled for it");
+    assert.equal(readProjectRecordFile(record)?.told, undefined, "delivered");
 
     // The older record names a module that is gone, so nothing is listed for it.
     const gone = projectSignals.ofModule(record, project.file("gone.ts"));
