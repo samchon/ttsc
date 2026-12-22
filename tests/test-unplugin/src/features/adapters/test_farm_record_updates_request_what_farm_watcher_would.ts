@@ -24,7 +24,9 @@ import { unplugin } from "../../../../../packages/unplugin/src/core/unplugin";
  *    its own `farm watch` loop passes, then the resource write.
  * 3. Assert nothing is requested before Farm hands over a compiler, from a dev
  *    server without HMR, or for a record the compiler holds no module for.
- * 4. Fail an update and assert Farm's logger reports it, as Farm's loop does.
+ * 4. Fail an update in each way and assert Farm's logger reports it, as Farm's loop
+ *    does, and that the next move is requested again. Replace the compiler while
+ *    a request waits, and assert only the new one is asked.
  * 5. Request while the compiler compiles, twice, and assert nothing reaches Farm
  *    until it is idle, and then one request, for Farm 1's recheck and Farm 2's
  *    readiness promise alike.
@@ -34,7 +36,7 @@ import { unplugin } from "../../../../../packages/unplugin/src/core/unplugin";
  *
  * @evidence contracts/testing.md#behavioral-verification Drives createFarmRecordUpdates with recording Farm compiler and server doubles shaped like Farm 1.7.11's and 2.0.1's public APIs, and reads the factory's Farm hooks from unplugin.raw.
  * @evidence contracts/testing.md#independent-expectations The expected calls are the ones Farm's own watchers make for a changed path, read from Farm 1.7.11's and 2.0.1's published sources; the absent key is the one Farm 2's strict plugin schema refuses.
- * @evidence contracts/testing.md#distinguishing-cases Both majors in both modes, a server without HMR, a compiler that holds no module for the record, no compiler yet, a rejected update, a compiler still compiling with repeated moves, and the server hook a plugin gains from each major's compiler.
+ * @evidence contracts/testing.md#distinguishing-cases Both majors in both modes, a server without HMR, a compiler that holds no module for the record, no compiler yet, a rejected, thrown or bare-string update failure, a failed wait, a replaced compiler, a compiler still compiling with repeated moves, and the server hook a plugin gains from each major's compiler.
  * @evidence contracts/testing.md#execution-ownership A source unit with in-memory doubles; it awaits each request's settled work before asserting, and no Farm host runs.
  */
 export async function test_farm_record_updates_request_what_farm_watcher_would(): Promise<void> {
@@ -161,6 +163,51 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
     /Farm update error: type error in main\.ts/,
   );
   assert.deepEqual(failing.logged[0]![1], { exit: false });
+
+  // A failure may also be thrown, be no `Error`, or end the wait. None of them
+  // holds the record, so its next move is requested again.
+  for (const [message, members] of [
+    [
+      "update refused",
+      {
+        update: () => {
+          throw new Error("update refused");
+        },
+      },
+    ],
+    ["a bare string", { update: () => Promise.reject("a bare string") }],
+    [
+      "compile aborted",
+      {
+        compiling: true,
+        waitForCompileFinish: () => Promise.reject(new Error("compile aborted")),
+      },
+    ],
+  ] as const) {
+    const host = farm(2);
+    const updates = createFarmRecordUpdates();
+    updates.hooks.configureCompiler.call({}, { ...host.compiler, ...members });
+    for (const reports of [1, 2]) {
+      updates.request(record);
+      await settle();
+      assert.equal(host.logged.length, reports, message);
+    }
+    assert.equal(
+      host.logged[0]![0],
+      `@ttsc/unplugin: Farm update error: ${message}`,
+    );
+  }
+
+  // A compiler Farm replaced while a request waited is not asked.
+  const replaced = farm(2);
+  const current = farm(2);
+  const replacing = createFarmRecordUpdates();
+  replacing.hooks.configureCompiler.call({}, replaced.compiler);
+  replacing.request(record);
+  replacing.hooks.configureCompiler.call({}, current.compiler);
+  await settle();
+  assert.deepEqual(replaced.calls, []);
+  assert.equal(current.calls.length, 3, "the current compiler is asked");
 
   // 5. A request waits for an idle compiler, and moves made meanwhile are one.
   for (const major of [1, 2] as const) {
