@@ -11,54 +11,57 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-type alternatingFormatRule struct{}
+// alternatingFormatRule replaces the digit of `const x = `. Two of them oppose
+// each other.
+type alternatingFormatRule struct{ name, from, to string }
 
-func init() { publicrule.Register(alternatingFormatRule{}) }
+var (
+  alternatingForth = alternatingFormatRule{name: "test/alternating-format-forth", from: "0", to: "1"}
+  alternatingBack  = alternatingFormatRule{name: "test/alternating-format-back", from: "1", to: "0"}
+)
 
-func (alternatingFormatRule) Name() string   { return "test/alternating-format" }
+func init() {
+  publicrule.Register(alternatingForth)
+  publicrule.Register(alternatingBack)
+}
+
+func (r alternatingFormatRule) Name() string { return r.name }
 func (alternatingFormatRule) IsFormat() bool { return true }
 func (alternatingFormatRule) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 
-func (alternatingFormatRule) Check(ctx *publicrule.Context, node *shimast.Node) {
-  if strings.HasPrefix(ctx.File.Text(), "const y = ") {
-    pos := len("const y = ")
-    ctx.ReportRangeFix(pos, pos, "grow", publicrule.TextEdit{Pos: pos, End: pos, Text: "1"})
-    return
-  }
-  if strings.HasPrefix(ctx.File.Text(), "const z = ") {
-    ctx.ReportRangeFix(0, 5, "restate", publicrule.TextEdit{Pos: 0, End: 5, Text: "const"})
-    return
-  }
+func (r alternatingFormatRule) Check(ctx *publicrule.Context, node *shimast.Node) {
   const pos = len("const x = ")
-  if len(ctx.File.Text()) <= pos || !strings.HasPrefix(ctx.File.Text(), "const x = ") {
-    return
+  text := ctx.File.Text()
+  switch {
+  case strings.HasPrefix(text, "const x = "+r.from):
+    ctx.ReportRangeFix(pos, pos+1, "toggle", publicrule.TextEdit{Pos: pos, End: pos + 1, Text: r.to})
+  case r == alternatingForth && strings.HasPrefix(text, "const y = "):
+    ctx.ReportRangeFix(pos, pos, "grow", publicrule.TextEdit{Pos: pos, End: pos, Text: "1"})
+  case r == alternatingForth && strings.HasPrefix(text, "const z = "):
+    ctx.ReportRangeFix(0, 5, "restate", publicrule.TextEdit{Pos: 0, End: 5, Text: "const"})
   }
-  next := "0"
-  if ctx.File.Text()[pos] == '0' {
-    next = "1"
-  }
-  ctx.ReportRangeFix(pos, pos+1, "toggle", publicrule.TextEdit{Pos: pos, End: pos + 1, Text: next})
 }
 
 // TestCommandFormatPassLimit verifies that a faulty contributor cannot keep
 // formatting indefinitely or hide the file and rule behind the failure.
 //
-//  1. Take a rule that toggles one file and grows another.
+//  1. Take two rules that oppose each other in one file, one of which grows
+//     another file.
 //  2. Run it through the passes over one file and through the project cascade.
 //  3. Require the last permitted text and a failure that names each writer.
 //
 // @evidence contracts/testing.md#behavioral-verification Both pass loops of the format command run a public contributor, and the outcome's own report gives the status and the message.
-// @evidence contracts/testing.md#independent-expectations Ten toggles restore zero and ten insertions yield eleven ones. Only the toggle repeats. The failure must identify the configured rule and main.ts, excluding the semicolon rule that settles earlier.
+// @evidence contracts/testing.md#independent-expectations Ten toggles restore zero and ten insertions yield eleven ones. Only the toggle repeats, and its last two passes belong to different rules. The failure must identify each pass's rule, excluding the semicolon rule that settles earlier.
 // @evidence contracts/testing.md#distinguishing-cases A continuing writer reaches the cap even when another rule settles. TestCommandFormatIndexedReflow covers successful convergence.
 // @evidence contracts/testing.md#execution-ownership The cascade reads and writes a project by contract, so two files stand in a folder the test removes. No command, build or process runs.
 func TestCommandFormatPassLimit(t *testing.T) {
   root := t.TempDir()
-  name := alternatingFormatRule{}.Name()
+  forth, back := alternatingForth.name, alternatingBack.name
   rules, err := collectConfigStore(map[string]any{
     "format": map[string]any{},
-    "rules":  map[string]any{name: "error"},
+    "rules":  map[string]any{forth: "error", back: "error"},
   }, root, "")
   if err != nil {
     t.Fatal(err)
@@ -72,10 +75,11 @@ func TestCommandFormatPassLimit(t *testing.T) {
   }
   files := []struct {
     path, src, want string
+    last            string
     repeats         bool
   }{
-    {path: filepath.Join(root, "growing.ts"), src: "const y = 1;\n", want: "const y = 11111111111;\n"},
-    {path: filepath.Join(root, "main.ts"), src: "const x = 0\n", want: "const x = 0;\n", repeats: true},
+    {path: filepath.Join(root, "growing.ts"), src: "const y = 1;\n", want: "const y = 11111111111;\n", last: forth},
+    {path: filepath.Join(root, "main.ts"), src: "const x = 0\n", want: "const x = 0;\n", last: back, repeats: true},
   }
   report := func(outcome formatOutcome) {
     t.Helper()
@@ -87,7 +91,7 @@ func TestCommandFormatPassLimit(t *testing.T) {
     code := outcome.report(&subcommandOpts{cwd: root}, &stdout, &stderr)
     want := "@ttsc/lint: format cascade did not converge after 10 passes\n"
     for _, file := range files {
-      want += "  " + filepath.Base(file.path) + ": pass 10 [" + name + "], pass 9 [" + name + "]"
+      want += "  " + filepath.Base(file.path) + ": pass 10 [" + file.last + "], pass 9 [" + forth + "]"
       if file.repeats {
         want += " (two-pass repeat)"
       }

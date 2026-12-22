@@ -11,7 +11,8 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-// breakingFormatRule gives a file a syntax error.
+// breakingFormatRule gives a file a syntax error once another rule has
+// terminated its statement, so in the second pass.
 type breakingFormatRule struct{}
 
 func init() { publicrule.Register(breakingFormatRule{}) }
@@ -23,7 +24,7 @@ func (breakingFormatRule) Visits() []shimast.Kind {
 }
 
 func (breakingFormatRule) Check(ctx *publicrule.Context, node *shimast.Node) {
-  if text := ctx.File.Text(); strings.HasPrefix(text, "const broken") {
+  if text := ctx.File.Text(); strings.HasPrefix(text, "const broken") && strings.HasSuffix(text, ";\n") {
     ctx.ReportRangeFix(0, 0, "open", publicrule.TextEdit{Pos: 0, End: 0, Text: "("})
   }
 }
@@ -122,7 +123,7 @@ func TestCommandFormatLeavesUnparsableFilesUntouched(t *testing.T) {
     t.Fatal(err)
   }
   breaking := fileFormatter{engine: engine, currentDirectory: "/project", cycle: &cycleMemo{}}
-  const source = "const broken = 1;\n"
+  const source = "const broken = 1\n"
   result := breaking.format(parseSourceText(t, "/project/broken.ts", source))
   if result.text != source || result.edits != 0 || result.unsettled != nil || result.corrupted == nil {
     t.Fatalf("a rule that breaks its file: %+v, want the original text", result)

@@ -80,8 +80,9 @@ func (o formatOutcome) report(opts *subcommandOpts, stdout, stderr io.Writer) in
 // formatsAlone reports whether every rule of a format engine decides a file
 // from that file's own syntax and text, as the built-in format rules do. A
 // contributor's format rule can read types, project results and other files.
+// Without one, a format engine leaves every other rule out.
 func (e *Engine) formatsAlone() bool {
-  return !e.hasContributorFileRules && !e.hasActiveProjectRules && !e.needsTypeChecker
+  return !e.hasContributorFileRules
 }
 
 // formatObserved receives the work of the last format command that ran without
