@@ -11,7 +11,7 @@ import type { IPlaygroundExecutionAttempt } from "./PlaygroundExecutionLifecycle
  * An attempt prints until it is superseded, not until its program body returns,
  * because timers and promises of the program run later (samchon/ttsc#2825).
  *
- * @evidence contracts/common.md#principled-implementation The attempt decides both when a message is taken and when its batch is published, so a superseded program can add nothing. A timer runs after every promise callback that is already due, which joins the messages of an asynchronous loop too.
+ * @evidence contracts/common.md#principled-implementation The attempt decides when a batch is published, so a superseded program can add nothing. A timer runs after every promise callback that is already due, which joins the messages of an asynchronous loop too.
  * @evidence contracts/common.md#clear-and-simple-design This class owns the messages between two publications; the shell owns the shown list.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Every message of a current attempt is published in order, and none is dropped to save work.
  * @evidence contracts/common.md#meaningful-documentation Native prose names both faults that the batch and the lifetime prevent.
@@ -33,11 +33,10 @@ export class PlaygroundConsole {
    *
    * @evidence contracts/common.md#principled-implementation The first message of an empty batch starts its timer, so no batch waits without one and none starts two.
    * @evidence contracts/common.md#clear-and-simple-design One method serves every console level.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A superseded attempt is refused by its own state.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A superseded attempt's messages leave with their batch.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the operation.
    */
   public push(type: IConsoleMessage["type"], args: unknown[]): void {
-    if (!this.attempt.isCurrent()) return;
     this.pending.push({ type, value: args });
     if (this.pending.length === 1)
       setTimeout(() => {
