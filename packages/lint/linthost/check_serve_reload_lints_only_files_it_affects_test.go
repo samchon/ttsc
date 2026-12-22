@@ -24,8 +24,9 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Files that nothing imports, that resolve, shadow or lose an import, and package fields that are inert, move a module format or move an exports target, contrast with options of the project and of one it references, libraries, a global script that leaves and new global, ambient, augmenting and UMD declarations.
 // @evidence contracts/testing.md#execution-ownership In-process resident state over temporary projects; each case closes its state and no native binary starts.
 func TestCheckServeReloadLintsOnlyFilesItAffects(t *testing.T) {
+  runBesideOthers(t)
   config := func(strict, references string) string {
-    return `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","lib":["ES2022"],"module":"NodeNext","moduleResolution":"NodeNext","strict":` + strict + `,"noEmit":true,"types":[],"allowUmdGlobalAccess":true},"include":["src"],"references":[` + references + `]}`
+    return `{"compilerOptions":{"checkers":1,"skipDefaultLibCheck":true,"target":"ES2022","lib":["ES2022"],"module":"NodeNext","moduleResolution":"NodeNext","strict":` + strict + `,"noEmit":true,"types":[],"allowUmdGlobalAccess":true},"include":["src"],"references":[` + references + `]}`
   }
   referenced := func(strict string) string {
     return `{"compilerOptions":{"skipDefaultLibCheck":true,"composite":true,"target":"ES2022","lib":["ES2022"],"module":"NodeNext","moduleResolution":"NodeNext","strict":` + strict + `,"types":[]},"files":["library.ts"]}`
@@ -80,6 +81,7 @@ func TestCheckServeReloadLintsOnlyFilesItAffects(t *testing.T) {
     {"a removed global script", []change{{"src/gone.d.ts", ""}}, slices.DeleteFunc(slices.Clone(everything), func(name string) bool { return name == "gone.d.ts" })},
   } {
     t.Run(c.name, func(t *testing.T) {
+      t.Parallel()
       root := t.TempDir()
       for name, text := range files {
         writeFile(t, filepath.Join(root, filepath.FromSlash(name)), text)

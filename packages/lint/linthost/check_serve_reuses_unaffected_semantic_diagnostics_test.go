@@ -34,6 +34,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases An independent edit keeps every other object; an exported type change re-checks its importer and removes that error while the unrelated file stays reused; a rebuilt Program must not reuse diagnostics of re-parsed files. A lost reuse, a stale importer or a stale SourceFile each fail a different assertion.
 // @evidence contracts/testing.md#execution-ownership Whitebox Go unit in package linthost over one temporary project; no daemon, stdin framing or built binary starts.
 func TestCheckServeReusesUnaffectedSemanticDiagnostics(t *testing.T) {
+  runBesideOthers(t)
   root := seedLintProject(t, "import \"./alpha\";\nimport \"./beta\";\nimport \"./importer\";\n")
   src := filepath.Join(root, "src")
   alpha := filepath.Join(src, "alpha.ts")

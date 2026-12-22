@@ -26,7 +26,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases No import connects the consumer to the edited file, so only the global carries the type edit. The body edit has the same reach and changes no declaration. Providers within one package belong to TestCheckServeEditLintsProviderKinds.
 // @evidence contracts/testing.md#execution-ownership In-process resident state over a temporary workspace.
 func TestCheckServeEditLintsProvidersAcrossPackages(t *testing.T) {
-  t.Setenv(pluginConfigDirEnv, "")
+  runBesideOthers(t)
   root := realProjectPath(t.TempDir())
   app, api := filepath.Join(root, "app"), filepath.Join(root, "packages", "api")
   edited := filepath.Join(api, "src", "a.ts")
@@ -40,8 +40,8 @@ func TestCheckServeEditLintsProvidersAcrossPackages(t *testing.T) {
   writeFile(t, filepath.Join(app, "src", "main.ts"), "import \"../../packages/api/src/p\";\nexport const main = 1;\n")
   writeFile(t, filepath.Join(app, "src", "u.ts"), "export const read = async () => { await shared; };\n")
 
-  recorder := registerTypeRuleRecorder(t)
-  rules := `{"rules":{"typescript/await-thenable":"error","` + recorder.name + `":"error"}}`
+  recorder := recordTypeRule(t, root)
+  rules := `{"rules":{"typescript/await-thenable":"error","` + recordedTypeRuleName + `":"error"}}`
   writeFile(t, filepath.Join(app, "lint.config.json"), rules)
   writeFile(t, filepath.Join(api, "lint.config.json"), rules)
   args := []string{"--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects"}

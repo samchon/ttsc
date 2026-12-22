@@ -27,14 +27,15 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The first check runs on every file; the body edit runs on one.
 // @evidence contracts/testing.md#execution-ownership In-process Programs over a temporary project; both are closed.
 func TestCheckLoadedProgramLintsOnlyFilesItAffects(t *testing.T) {
+  runBesideOthers(t)
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true,"types":[]},"include":["src"]}`)
   edited := filepath.Join(root, "src", "a.ts")
   writeFile(t, edited, "export function value(): number { return 1; }\n")
   writeFile(t, filepath.Join(root, "src", "b.ts"), "import { value } from \"./a\";\nexport const next = value();\n")
   writeFile(t, filepath.Join(root, "src", "x.ts"), "export const other = 1;\n")
-  recorder := registerTypeRuleRecorder(t)
-  writeFile(t, filepath.Join(root, "lint.config.json"), `{"rules":{"`+recorder.name+`":"error"}}`)
+  recorder := recordTypeRule(t, root)
+  writeFile(t, filepath.Join(root, "lint.config.json"), `{"rules":{"`+recordedTypeRuleName+`":"error"}}`)
   args := []string{"--cwd", root, "--plugins-json", lintManifest(t)}
   load := func() *program {
     t.Helper()

@@ -12,30 +12,64 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-// typeRuleRecorder is a type-scoped contributor rule that records each file it
-// runs on, which is the work a resident cycle did not reuse.
+// recordedTypeRule is a type-scoped contributor rule that reports nothing and
+// tells the recorder of the project which files it runs on. TestMain registers
+// it once: a test that registered a rule of its own could not run beside others.
+type recordedTypeRule struct{}
+
+const recordedTypeRuleName = "test/recorded-type-rule"
+
+func (recordedTypeRule) Name() string { return recordedTypeRuleName }
+
+func (recordedTypeRule) Visits() []shimast.Kind {
+  return []shimast.Kind{shimast.KindSourceFile}
+}
+
+func (recordedTypeRule) NeedsTypeChecker() bool { return true }
+
+func (recordedTypeRule) FileCacheScope() publicrule.FileCacheScope {
+  return publicrule.FileCacheTypes
+}
+
+func (recordedTypeRule) Check(ctx *publicrule.Context, _ *shimast.Node) {
+  name := string(ctx.File.FileName())
+  typeRuleRecorders.Range(func(root, recorder any) bool {
+    if !strings.HasPrefix(typeRuleRecorderKey(name), root.(string)+"/") {
+      return true
+    }
+    recorder.(*typeRuleRecorder).add(filepath.Base(name))
+    return false
+  })
+}
+
+func registerRecordedTypeRule() error {
+  meta, err := inspectContributor(recordedTypeRule{})
+  if err != nil {
+    return err
+  }
+  registered.rules[recordedTypeRuleName] = newContributorAdapter(meta)
+  invalidateRuntimeRuleCodes()
+  return nil
+}
+
+// typeRuleRecorders holds the running recorders by the root of their project.
+var typeRuleRecorders sync.Map
+
+func typeRuleRecorderKey(path string) string {
+  return strings.ToLower(filepath.ToSlash(path))
+}
+
+// typeRuleRecorder collects the files of one project that recordedTypeRule ran
+// on, which is the work a resident cycle did not reuse.
 type typeRuleRecorder struct {
-  name  string
   mu    sync.Mutex
   files []string
 }
 
-func (r *typeRuleRecorder) Name() string { return r.name }
-
-func (r *typeRuleRecorder) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindSourceFile}
-}
-
-func (r *typeRuleRecorder) NeedsTypeChecker() bool { return true }
-
-func (r *typeRuleRecorder) FileCacheScope() publicrule.FileCacheScope {
-  return publicrule.FileCacheTypes
-}
-
-func (r *typeRuleRecorder) Check(ctx *publicrule.Context, _ *shimast.Node) {
+func (r *typeRuleRecorder) add(file string) {
   r.mu.Lock()
   defer r.mu.Unlock()
-  r.files = append(r.files, filepath.Base(string(ctx.File.FileName())))
+  r.files = append(r.files, file)
 }
 
 // take returns the files recorded since the last call, sorted.
@@ -48,25 +82,16 @@ func (r *typeRuleRecorder) take() []string {
   return files
 }
 
-// registerTypeRuleRecorder registers a recorder under a name of the calling
-// test for that test's duration.
-func registerTypeRuleRecorder(t *testing.T) *typeRuleRecorder {
+// recordTypeRule records the files below root that recordedTypeRule runs on
+// until the test ends, whether the compiler names them as given or physically.
+func recordTypeRule(t *testing.T, root string) *typeRuleRecorder {
   t.Helper()
-  name := "test/" + strings.ToLower(strings.ReplaceAll(t.Name(), "/", "-"))
-  if LookupRule(name) != nil {
-    t.Fatalf("test rule %q already registered", name)
+  recorder := &typeRuleRecorder{}
+  for _, spelling := range []string{root, realProjectPath(root)} {
+    key := typeRuleRecorderKey(spelling)
+    typeRuleRecorders.Store(key, recorder)
+    t.Cleanup(func() { typeRuleRecorders.Delete(key) })
   }
-  recorder := &typeRuleRecorder{name: name}
-  meta, err := inspectContributor(recorder)
-  if err != nil {
-    t.Fatal(err)
-  }
-  registered.rules[name] = newContributorAdapter(meta)
-  invalidateRuntimeRuleCodes()
-  t.Cleanup(func() {
-    delete(registered.rules, name)
-    invalidateRuntimeRuleCodes()
-  })
   return recorder
 }
 
@@ -83,8 +108,8 @@ type residentLint struct {
 // await-thenable rule, whose finding depends on a type.
 func newResidentLint(t *testing.T, root string) *residentLint {
   t.Helper()
-  recorder := registerTypeRuleRecorder(t)
-  writeFile(t, filepath.Join(root, "lint.config.json"), `{"rules":{"typescript/await-thenable":"error","`+recorder.name+`":"error"}}`)
+  recorder := recordTypeRule(t, root)
+  writeFile(t, filepath.Join(root, "lint.config.json"), `{"rules":{"typescript/await-thenable":"error","`+recordedTypeRuleName+`":"error"}}`)
   args := []string{"--cwd", root, "--plugins-json", lintManifest(t)}
   base, err := parseSubcommandFlagsWithIO("check-serve", args, nil, nil)
   if err != nil {

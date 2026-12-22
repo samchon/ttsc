@@ -50,13 +50,15 @@ func (h fixtureLibraryHost) GetSourceFile(options shimast.SourceFileParseOptions
 }
 
 // loadFixtureProgram loads the tsconfig.json of root as loadProgram does, with
-// one checker in the Program's pool.
+// one checker in the Program's pool. The Program belongs to its test, which
+// therefore runs beside others.
 //
 // The compiler makes four otherwise, and each merges every global of the default
 // libraries before it reads the few lines of a fixture. A case about the pool
 // calls loadProgram instead.
 func loadFixtureProgram(t *testing.T, root string, options loadProgramOptions) (*program, []*shimast.Diagnostic, error) {
   t.Helper()
+  runBesideOthers(t)
   if options.checkers == 0 {
     options.checkers = 1
   }

@@ -26,7 +26,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Stable inputs reuse the first discovery, including exclusions. A manifest or link change refreshes once. Closing a state releases its cache. The borrowed Program reports different native directory predicates before and after link creation.
 // @evidence contracts/testing.md#execution-ownership Resident state in process over a temporary workspace with a supplied package list. The workspace watch E2E case runs the real helper.
 func TestCheckServeReusesWorkspacePackageDiscovery(t *testing.T) {
-  t.Setenv(pluginConfigDirEnv, "")
+  runBesideOthers(t)
   packages, listings := countedPackages()
 
   root := realProjectPath(t.TempDir())

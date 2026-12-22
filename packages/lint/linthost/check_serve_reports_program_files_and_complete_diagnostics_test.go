@@ -25,6 +25,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Owns the new reply fields across a failing report, a membership change and a pre-report failure; TestCheckServeReusesProgramAndMatchesColdCycles owns reuse telemetry and cold equivalence.
 // @evidence contracts/testing.md#execution-ownership Drives residentCheckState in the Go test process against a temporary project; no daemon process or built binary is started.
 func TestCheckServeReportsProgramFilesAndCompleteDiagnostics(t *testing.T) {
+  runBesideOthers(t)
   root := seedLintProject(t, "var legacy = 1;\nJSON.stringify(legacy);\n")
   seedLintRules(t, root, map[string]string{"no-var": "error"})
   base, err := parseSubcommandFlagsWithIO(

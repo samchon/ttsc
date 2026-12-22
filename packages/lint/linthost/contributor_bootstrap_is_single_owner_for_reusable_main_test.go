@@ -189,7 +189,19 @@ func TestMain(m *testing.M) {
     fmt.Fprintf(os.Stderr, "contributor bootstrap lifecycle: %v\n", err)
     os.Exit(1)
   }
+  if err := registerRecordedTypeRule(); err != nil {
+    fmt.Fprintf(os.Stderr, "recorded type rule: %v\n", err)
+    os.Exit(1)
+  }
   contributedRules = len(registered.rules) + len(registeredProjectRules)
+  // No test inherits a launcher's channels, so only one that sets them runs
+  // alone.
+  for _, name := range []string{pluginConfigDirEnv, "TTSC_LINT_DISABLE_CONFIG_CACHE"} {
+    if err := os.Unsetenv(name); err != nil {
+      fmt.Fprintln(os.Stderr, err)
+      os.Exit(1)
+    }
+  }
   code := m.Run()
   if code == 0 && shouldVerifyRecordedBehavioralWitnessCoverage() {
     if err := verifyRecordedBehavioralWitnessCoverage(); err != nil {

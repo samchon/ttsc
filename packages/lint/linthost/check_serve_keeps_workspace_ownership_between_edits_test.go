@@ -32,7 +32,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Body edits, known and new directories, every manifest name, a nested workspace, a config, workspace patterns, a package link and an uncertified request separate reuse from each invalidation.
 // @evidence contracts/testing.md#execution-ownership In-process requests over a temporary workspace with a supplied package list.
 func TestCheckServeKeepsWorkspaceOwnershipBetweenEdits(t *testing.T) {
-  t.Setenv(pluginConfigDirEnv, "")
+  runBesideOthers(t)
   root := realProjectPath(t.TempDir())
   app, web := filepath.Join(root, "app"), filepath.Join(root, "packages", "web")
   manifest := filepath.Join(root, "pnpm-workspace.yaml")
@@ -48,7 +48,7 @@ func TestCheckServeKeepsWorkspaceOwnershipBetweenEdits(t *testing.T) {
     writeFile(t, main, text.String())
   }
   writeFile(t, manifest, "packages: [app, 'packages/*']\n")
-  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"]},"files":["src/main.ts"]}`)
+  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"checkers":1,"skipDefaultLibCheck":true,"lib":["ES2022"]},"files":["src/main.ts"]}`)
   writeFile(t, filepath.Join(app, "package.json"), `{"name":"app"}`)
   writeFile(t, filepath.Join(web, "package.json"), `{"name":"web"}`)
   writeFile(t, filepath.Join(web, "tsconfig.json"), `{"files":["src/index.ts"]}`)

@@ -31,7 +31,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A session without the flag lints the sibling with the consumer's rule. The warm Program reclaims the sibling when it loses its config or package manifest, then restores sibling ownership when a YAML manifest appears. A request failing before any report carries no earlier workspace observations.
 // @evidence contracts/testing.md#execution-ownership Drives residentCheckState in the Go test process against a temporary workspace; no daemon process or built binary is started.
 func TestCheckServeReportsWorkspaceDelegationPerRequest(t *testing.T) {
-  t.Setenv(pluginConfigDirEnv, "")
+  runBesideOthers(t)
   root := t.TempDir()
   manifest := "packages: [app, packages/*]\n"
   app := filepath.Join(root, "app")

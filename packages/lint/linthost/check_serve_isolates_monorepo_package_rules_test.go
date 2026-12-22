@@ -31,8 +31,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Contrasts two packages with distinct local configs, a third package initially inheriting a parent root config, creation of a nearer package config, creation of an ambiguous sibling config, and editing one package's config without perturbing siblings.
 // @evidence contracts/testing.md#execution-ownership Invokes residentCheckState in process over a temporary multi-package workspace with real compiler programs and config discovery.
 func TestCheckServeIsolatesMonorepoPackageRules(t *testing.T) {
-  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
-  t.Setenv(pluginConfigDirEnv, "")
+  runBesideOthers(t)
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n")
   writeFile(t, filepath.Join(root, "package.json"), `{"name":"monorepo-root","private":true}`+"\n")
@@ -43,17 +42,17 @@ func TestCheckServeIsolatesMonorepoPackageRules(t *testing.T) {
   gamma := filepath.Join(root, "packages", "gamma")
 
   writeFile(t, filepath.Join(alpha, "package.json"), `{"name":"alpha"}`+"\n")
-  writeFile(t, filepath.Join(alpha, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["src/index.ts"]}`+"\n")
+  writeFile(t, filepath.Join(alpha, "tsconfig.json"), `{"compilerOptions":{"checkers":1,"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["src/index.ts"]}`+"\n")
   writeFile(t, filepath.Join(alpha, "src", "index.ts"), "export { betaVal } from \"../../beta/src/index\";\nexport var alphaVal = 1;\nconsole.log(alphaVal);\n")
   seedLintRules(t, alpha, map[string]string{"no-var": "error"})
 
   writeFile(t, filepath.Join(beta, "package.json"), `{"name":"beta"}`+"\n")
-  writeFile(t, filepath.Join(beta, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["src/index.ts"]}`+"\n")
+  writeFile(t, filepath.Join(beta, "tsconfig.json"), `{"compilerOptions":{"checkers":1,"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["src/index.ts"]}`+"\n")
   writeFile(t, filepath.Join(beta, "src", "index.ts"), "debugger;\nexport var betaVal = 2;\nconsole.log(betaVal);\n")
   seedLintRules(t, beta, map[string]string{"no-debugger": "error"})
 
   writeFile(t, filepath.Join(gamma, "package.json"), `{"name":"gamma"}`+"\n")
-  writeFile(t, filepath.Join(gamma, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["src/index.ts"]}`+"\n")
+  writeFile(t, filepath.Join(gamma, "tsconfig.json"), `{"compilerOptions":{"checkers":1,"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["src/index.ts"]}`+"\n")
   writeFile(t, filepath.Join(gamma, "src", "index.ts"), "export var gammaVal = 3;\nconsole.log(gammaVal);\n")
 
   makeOpts := func(pkgDir string, extra ...string) *subcommandOpts {

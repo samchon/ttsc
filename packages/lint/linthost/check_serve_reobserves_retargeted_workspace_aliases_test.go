@@ -22,7 +22,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Both targets contain a package manifest. Only the first supplies the imported source. The retargeted reply must neither delegate to the unrelated package nor stop observing the alias.
 // @evidence contracts/testing.md#execution-ownership The Go lint test owns its fixtures and removes the link before the runner removes its temporary directories. It drives the resident state in process without starting a watch daemon.
 func TestCheckServeReobservesRetargetedWorkspaceAliases(t *testing.T) {
-  t.Setenv(pluginConfigDirEnv, "")
+  runBesideOthers(t)
   root := realProjectPath(t.TempDir())
   app := filepath.Join(root, "app")
   members := realProjectPath(t.TempDir())

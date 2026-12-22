@@ -23,6 +23,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Body, comment, private and unexported edits are told apart from written, inferred, internal and private-member type changes, for a provider that depends on the type and one that does not. One file gains and then loses its own global.
 // @evidence contracts/testing.md#execution-ownership In-process resident state over temporary projects; each case closes its state and no native binary starts.
 func TestCheckServeEditLintsOnlyFilesItAffects(t *testing.T) {
+  runBesideOthers(t)
   everything := []string{"a.ts", "m.ts", "p.ts", "u.ts", "x.ts"}
   type shape struct{ size, body, inferred, internal, private string }
   source := func(s shape) string {
@@ -59,6 +60,7 @@ func TestCheckServeEditLintsOnlyFilesItAffects(t *testing.T) {
     {"global names a primitive", "number", []string{"a.ts", "m.ts", "p.ts"}},
   } {
     t.Run(c.name, func(t *testing.T) {
+      t.Parallel()
       provider := func(body string) string {
         return "import { Shape } from \"./m\";\nexport function unused(): number { " + body + " }\nexport type Used = Shape;\ndeclare global { var shared: " + c.global + "; }\n"
       }

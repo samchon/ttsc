@@ -18,6 +18,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The request names the import edit before the dropped source. Processing b.ts after its import is gone is the order that reached the Program update with a source the new Program no longer contains.
 // @evidence contracts/testing.md#execution-ownership Drives the Go resident request operations in process with a temporary compiler project. The real Program supplies source selection and update telemetry.
 func TestCheckServeSkipsSourcesDroppedByEarlierUpdates(t *testing.T) {
+  runBesideOthers(t)
   root := seedLintProject(t, "import \"./a\";\nconst main = 1;\n")
   a := filepath.Join(root, "src", "a.ts")
   b := filepath.Join(root, "src", "b.ts")
