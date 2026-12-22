@@ -120,6 +120,14 @@ func TestPreparePacks(t *testing.T) {
         if err != nil || second.Requests != 0 || requests != 1 {
           t.Fatalf("repeat fetched a complete pack: %+v %v requests=%d", second, err, requests)
         }
+        // The marker says which pack was admitted, so another one is no proof.
+        marker := "base/packs/base-" + manifest.Packs[0].SHA256 + "/.complete"
+        if err := store.root.WriteFile(marker, []byte(outputID+"\n"), 0600); err != nil {
+          t.Fatal(err)
+        }
+        if _, _, found, err := store.get(actionID); err == nil || found {
+          t.Fatalf("a pack with another marker was served: %v %v", found, err)
+        }
       } else {
         if err == nil {
           t.Fatal("invalid pack was admitted")

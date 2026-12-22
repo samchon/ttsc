@@ -57,8 +57,8 @@ func TestArtifactStore(t *testing.T) {
   if _, err := store.put(action, digest(first), int64(len(second)), bytes.NewReader(second)); err == nil {
     t.Fatal("wrong OutputID accepted")
   }
-  if _, err := store.put(action, digest(first), int64(len(first)), bytes.NewReader(first[:3])); err == nil {
-    t.Fatal("truncated body accepted")
+  if _, err := store.put(action, digest(first[:3]), int64(len(first)), bytes.NewReader(first[:3])); err == nil || !strings.Contains(err.Error(), "incomplete") {
+    t.Fatalf("truncated body was refused with %v", err)
   }
   if _, err := store.put(strings.Repeat("b", 64), digest(second), int64(len(second)), bytes.NewReader(second)); err != nil {
     t.Fatal(err)
@@ -124,6 +124,26 @@ func TestArtifactStore(t *testing.T) {
   }
   if err := os.Remove(secondPath); err != nil {
     t.Fatal(err)
+  }
+  // A link in a body's place is refused even where it leads to the same bytes.
+  duplicate := filepath.Join(root, "receipts", "copy")
+  if err := os.WriteFile(duplicate, second, 0600); err != nil {
+    t.Fatal(err)
+  }
+  if err := os.Symlink(filepath.Join("..", "..", "receipts", "copy"), secondPath); err == nil {
+    linked, err := openArtifactStore(root, nil)
+    if err != nil {
+      t.Fatal(err)
+    }
+    if _, _, found, err := linked.get(action); err == nil || found {
+      t.Fatalf("a linked body was served: %v %v", found, err)
+    }
+    if err := linked.close(); err != nil {
+      t.Fatal(err)
+    }
+    if err := os.Remove(secondPath); err != nil {
+      t.Fatal(err)
+    }
   }
   recovering, err := openArtifactStore(root, nil)
   if err != nil {
