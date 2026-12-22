@@ -83,6 +83,7 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
     return { name, hostInputHashes: {}, ...descriptors[name] };
   });
   const go = new AuthoredGoTool(file("sdk"));
+  go.authorOverlay();
   AuthoredGoTool.settle();
 
   // What Go builds: the entry, and the linked packages in the order of the
@@ -113,6 +114,14 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
         undefined,
         name,
       );
+    // Only ttsc's own host has the ttsc module without an overlay.
+    assert.equal(
+      fs
+        .readFileSync(path.join(query.cwd, "go.work"), "utf8")
+        .includes("replace github.com/samchon/ttsc/packages/ttsc v0.0.0 => "),
+      entry !== "./cmd/utility-host",
+      entry,
+    );
     builds.push(build);
     fs.writeFileSync(
       path.join(query.cwd, query.args[query.args.indexOf("-o") + 1]!),

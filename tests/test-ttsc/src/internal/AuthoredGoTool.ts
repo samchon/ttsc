@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { SidecarEnvironment } from "../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
+import { SourcePluginWorkspace } from "../../../../packages/ttsc/src/plugin/internal/source/SourcePluginWorkspace";
 import { nextFilesystemTick } from "../../../utils/src/internal/nextFilesystemTick";
 import { answerCommands } from "./answerCommands";
 
@@ -35,6 +36,9 @@ export class AuthoredGoTool {
 
   /** What `go env` reports for a name no variable or settings file carries. */
   public readonly defaults: Record<string, string>;
+
+  /** The module every build gets in place of ttsc's own overlay, if any. */
+  private overlay: string | undefined;
 
   /**
    * Install the tool at `<sdk>/bin/go`.
@@ -72,12 +76,37 @@ export class AuthoredGoTool {
     nextFilesystemTick();
   }
 
+  /**
+   * Give every build of this tool a one-file ttsc module in place of ttsc's own
+   * overlay, which is some hundred files per build. A case that judges what a
+   * load builds calls this before it settles. The host ttsc itself links
+   * plugins into still builds from its real source.
+   */
+  public authorOverlay(): void {
+    this.overlay = path.join(path.dirname(this.sdk), "ttsc-overlay");
+    fs.mkdirSync(this.overlay);
+    fs.writeFileSync(
+      path.join(this.overlay, "go.mod"),
+      "module github.com/samchon/ttsc/packages/ttsc\n",
+    );
+  }
+
   /** Run one synchronous task whose Go commands this tool answers. */
   public run<T>(task: () => T): T {
-    return answerCommands((query) => {
-      this.commands.push([...query.args]);
-      return this.reply(query) ?? this.answer(query);
-    }, task);
+    const { overlay } = this;
+    const { findTtscOverlayDirs } = SourcePluginWorkspace;
+    if (overlay !== undefined)
+      Object.assign(SourcePluginWorkspace, {
+        findTtscOverlayDirs: () => [overlay],
+      });
+    try {
+      return answerCommands((query) => {
+        this.commands.push([...query.args]);
+        return this.reply(query) ?? this.answer(query);
+      }, task);
+    } finally {
+      Object.assign(SourcePluginWorkspace, { findTtscOverlayDirs });
+    }
   }
 
   /** Run a task and report the Go subcommands it started, in order. */

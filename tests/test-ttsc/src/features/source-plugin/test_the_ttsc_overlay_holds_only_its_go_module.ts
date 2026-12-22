@@ -18,7 +18,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * build again.
  *
  * 1. Find the package's Go sources by walking it, and require exactly those and
- *    four named files in the population of the package root.
+ *    four named files in the population of the package root. Require the root and
+ *    every shim and bridge module as the overlay.
  * 2. Copy the root and require the same files and the same digest.
  * 3. Give a foreign module the same names and require all of its files.
  * 4. Judge each kind of entry below a root that is ttsc's and one that is not.
@@ -43,6 +44,22 @@ export function test_the_ttsc_overlay_holds_only_its_go_module(): void {
       "go.mod",
       "go.sum",
       "internal/pnpm-workspace.cjs",
+    ].sort(),
+  );
+
+  // A build gets the root beside every shim and bridge module.
+  assert.deepEqual(
+    listed(ttsc, SourcePluginWorkspace.findTtscOverlayDirs()),
+    [
+      "",
+      ...["bridge", "shim"].flatMap((tree) =>
+        fs
+          .readdirSync(path.join(ttsc, tree), { encoding: "utf8", recursive: true })
+          .filter((file) => path.basename(file) === "go.mod")
+          .map((file) =>
+            path.posix.join(tree, ...path.dirname(file).split(path.sep)),
+          ),
+      ),
     ].sort(),
   );
 

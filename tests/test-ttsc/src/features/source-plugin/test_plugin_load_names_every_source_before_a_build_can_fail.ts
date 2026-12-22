@@ -66,6 +66,7 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
     return { hostInputHashes: {}, name, ...descriptors[name] };
   });
   const go = new AuthoredGoTool(file("sdk"));
+  go.authorOverlay();
   AuthoredGoTool.settle();
   let ending: { name: string; reply: answerCommands.IReply } | undefined;
   let builds = 0;

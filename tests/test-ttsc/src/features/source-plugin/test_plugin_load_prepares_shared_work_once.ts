@@ -64,6 +64,7 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     return { name, hostInputHashes: {}, source: file(name), stage: "check" };
   });
   const go = new AuthoredGoTool(file("sdk"));
+  go.authorOverlay();
   let builds = 0;
   go.reply = (query) => {
     if (query.binary !== go.binary) return evaluator.answer(query);

@@ -61,6 +61,7 @@ export function test_prepare_builds_what_clean_removes_and_neither_goes_further(
     stage: "transform",
   }));
   const go = new AuthoredGoTool(file("sdk"));
+  go.authorOverlay();
   AuthoredGoTool.settle();
   let builds = 0;
   let failure: answerCommands.IReply | undefined;
