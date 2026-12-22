@@ -26,6 +26,7 @@ import (
   "bytes"
   "encoding/json"
   "fmt"
+  "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -37,10 +38,27 @@ type unicornConsistentFunctionScopingOptions struct {
   checkArrowFunctions bool
 }
 
+// unicornConsistentFunctionScopingAnalysis holds the references of one file.
 type unicornConsistentFunctionScopingAnalysis struct {
-  ctx                *Context
-  referencesBySymbol map[*shimast.Symbol][]*shimast.Node
-  unresolvedPrivate  []*shimast.Node
+  ctx *Context
+  // references follow the order of the walk, so those inside a function are
+  // neighbours.
+  references []unicornConsistentFunctionScopingReference
+  // starts gives the first reference that can lie inside a function.
+  starts map[*shimast.Node]int
+  // uses tells which scopes use a symbol directly.
+  uses map[unicornConsistentFunctionScopingUse]struct{}
+}
+
+type unicornConsistentFunctionScopingReference struct {
+  node *shimast.Node
+  // symbol is nil for a private name the checker cannot resolve.
+  symbol *shimast.Symbol
+}
+
+type unicornConsistentFunctionScopingUse struct {
+  symbol *shimast.Symbol
+  scope  *shimast.Node
 }
 
 type unicornConsistentFunctionScopingScopeSet struct {
@@ -74,10 +92,12 @@ func (unicornConsistentFunctionScoping) Check(ctx *Context, node *shimast.Node) 
     return
   }
 
-  analysis := newUnicornConsistentFunctionScopingAnalysis(ctx, node)
-  walkDescendants(node, func(function *shimast.Node) {
-    if !unicornConsistentFunctionScopingIsCandidate(function) ||
-      (function.Kind == shimast.KindArrowFunction && !options.checkArrowFunctions) {
+  if !fileHasNodeOf(ctx, unicornConsistentFunctionScopingKinds...) {
+    return
+  }
+  analysis := newUnicornConsistentFunctionScopingAnalysis(ctx)
+  forEachFileNodeOf(ctx, unicornConsistentFunctionScopingKinds, func(function *shimast.Node) {
+    if function.Kind == shimast.KindArrowFunction && !options.checkArrowFunctions {
       return
     }
     scopes, ok := unicornConsistentFunctionScopingParentScopes(function)
@@ -131,22 +151,28 @@ func decodeUnicornConsistentFunctionScopingOptions(
   return options, nil
 }
 
-func newUnicornConsistentFunctionScopingAnalysis(
-  ctx *Context,
-  source *shimast.Node,
-) *unicornConsistentFunctionScopingAnalysis {
+func newUnicornConsistentFunctionScopingAnalysis(ctx *Context) *unicornConsistentFunctionScopingAnalysis {
   analysis := &unicornConsistentFunctionScopingAnalysis{
-    ctx:                ctx,
-    referencesBySymbol: make(map[*shimast.Symbol][]*shimast.Node),
+    ctx:    ctx,
+    starts: make(map[*shimast.Node]int),
+    uses:   make(map[unicornConsistentFunctionScopingUse]struct{}),
   }
-  walkDescendants(source, func(node *shimast.Node) {
+  kinds := append([]shimast.Kind{
+    shimast.KindIdentifier,
+    shimast.KindPrivateIdentifier,
+  }, unicornConsistentFunctionScopingKinds...)
+  forEachFileNodeOf(ctx, kinds, func(node *shimast.Node) {
+    if unicornConsistentFunctionScopingIsCandidate(node) {
+      analysis.starts[node] = len(analysis.references)
+      return
+    }
     if !analysis.isReference(node) {
       return
     }
     symbol := unicornConsistentFunctionScopingSymbol(ctx, node)
     if symbol == nil {
       if node.Kind == shimast.KindPrivateIdentifier {
-        analysis.unresolvedPrivate = append(analysis.unresolvedPrivate, node)
+        analysis.references = append(analysis.references, unicornConsistentFunctionScopingReference{node: node})
       }
       return
     }
@@ -154,9 +180,26 @@ func newUnicornConsistentFunctionScopingAnalysis(
       unicornConsistentFunctionScopingIsDeclarationName(node, symbol) {
       return
     }
-    analysis.referencesBySymbol[symbol] = append(analysis.referencesBySymbol[symbol], node)
+    analysis.references = append(analysis.references, unicornConsistentFunctionScopingReference{node: node, symbol: symbol})
+    analysis.uses[unicornConsistentFunctionScopingUse{
+      symbol: symbol,
+      scope:  unicornConsistentFunctionScopingScopeOwner(node),
+    }] = struct{}{}
   })
   return analysis
+}
+
+// inside returns the references of function, and of no other part of the file.
+func (analysis *unicornConsistentFunctionScopingAnalysis) inside(
+  function *shimast.Node,
+) []unicornConsistentFunctionScopingReference {
+  rest := analysis.references[analysis.starts[function]:]
+  for i, reference := range rest {
+    if !noLoopFuncNodeContains(function, reference.node) {
+      return rest[:i]
+    }
+  }
+  return rest
 }
 
 // The checker resolves every plain `arguments` reference to one shared
@@ -293,42 +336,33 @@ func (analysis *unicornConsistentFunctionScopingAnalysis) capturesParentScope(
     analysis.arrowCapturesLexicalEnvironment(function) {
     return true
   }
-  for _, private := range analysis.unresolvedPrivate {
-    if noLoopFuncNodeContains(function, private) {
+  checked := map[*shimast.Symbol]struct{}{}
+  for _, reference := range analysis.inside(function) {
+    symbol := reference.symbol
+    if symbol == nil {
       return true
     }
-  }
-
-  for symbol, references := range analysis.referencesBySymbol {
-    usedInside := false
-    privateReference := false
-    for _, reference := range references {
-      if noLoopFuncNodeContains(function, reference) {
-        usedInside = true
-        privateReference = privateReference || reference.Kind == shimast.KindPrivateIdentifier
-      }
-    }
-    if !usedInside {
+    if _, done := checked[symbol]; done {
       continue
     }
+    checked[symbol] = struct{}{}
 
     // Upstream keeps a nested function beside direct uses of the same binding
     // in the surrounding scope, and it applies this check before the
     // recursive-name exemption, so an outer call of a self-recursive function
     // pins it in place. Require an exact scope owner so a sibling closure
-    // does not masquerade as its parent.
-    for _, reference := range references {
-      if noLoopFuncNodeContains(function, reference) {
-        continue
-      }
-      if scopes.contains(unicornConsistentFunctionScopingScopeOwner(reference)) {
+    // does not masquerade as its parent. The scopes surround the function, and
+    // a use inside it belongs to the function or a deeper scope.
+    for scope := range scopes.owners {
+      if _, used := analysis.uses[unicornConsistentFunctionScopingUse{symbol: symbol, scope: scope}]; used {
         return true
       }
     }
     if unicornConsistentFunctionScopingSymbolDeclaredInside(symbol, function) {
       continue
     }
-    if privateReference || unicornConsistentFunctionScopingSymbolDeclaredInScopes(symbol, scopes) {
+    if reference.node.Kind == shimast.KindPrivateIdentifier ||
+      unicornConsistentFunctionScopingSymbolDeclaredInScopes(symbol, scopes) {
       return true
     }
   }
@@ -573,15 +607,15 @@ func (analysis *unicornConsistentFunctionScopingAnalysis) isImplicitArgumentsRef
   return symbol == nil || unicornConsistentFunctionScopingIsImplicitArguments(node, symbol)
 }
 
+// unicornConsistentFunctionScopingKinds are the functions the rule can move.
+var unicornConsistentFunctionScopingKinds = []shimast.Kind{
+  shimast.KindFunctionDeclaration,
+  shimast.KindFunctionExpression,
+  shimast.KindArrowFunction,
+}
+
 func unicornConsistentFunctionScopingIsCandidate(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression, shimast.KindArrowFunction:
-    return true
-  }
-  return false
+  return node != nil && slices.Contains(unicornConsistentFunctionScopingKinds, node.Kind)
 }
 
 func unicornConsistentFunctionScopingParentScopes(
