@@ -201,27 +201,28 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[*ast.Sourc
   return output, len(owners)
 }
 
-// replayedTexts reads each file once for all replays of one graph. The compiler
-// filesystem caches metadata only, and the manifest of a package is asked for
-// by every importer (samchon/ttsc#2777). Its observer still compares that read
-// with the compiler's own.
+// replayedTexts reads and digests each file once for all replays of one graph.
+// The compiler filesystem caches metadata only, and the manifest of a package
+// is asked for by every importer (samchon/ttsc#2777). Each observer still
+// compares that read with the compiler's own.
 type replayedTexts struct {
   shimvfs.FS
   reads map[shimtspath.RootedFilePath]replayedText
 }
 
 type replayedText struct {
-  text  string
-  found bool
+  text        string
+  observation *TransformInputReadObservation
 }
 
-func (t *replayedTexts) ReadFile(file shimtspath.RootedFilePath) (string, bool) {
-  read, known := t.reads[file]
+// read returns one shared observation per file. Observers never write to it.
+func (t *replayedTexts) read(file shimtspath.RootedFilePath) (string, *TransformInputReadObservation) {
+  held, known := t.reads[file]
   if !known {
-    read.text, read.found = t.FS.ReadFile(file)
-    t.reads[file] = read
+    held.text, held.observation = readObserved(t.FS, file)
+    t.reads[file] = held
   }
-  return read.text, read.found
+  return held.text, held.observation
 }
 
 func sameResolutionTaskOwner(left, right shimcompiler.ProgramResolutionTask) bool {

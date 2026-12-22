@@ -224,25 +224,32 @@ func (fs *inputObservationFS) FileExists(file shimtspath.RootedFilePath) bool {
 }
 
 func (fs *inputObservationFS) ReadFile(file shimtspath.RootedFilePath) (string, bool) {
-  contents, ok := fs.FS.ReadFile(file)
-  path := shimtspath.RootedPath(file)
-  if ok {
-    digest := sha256.Sum256([]byte(contents))
-    hash := hex.EncodeToString(digest[:])
-    fs.observe(path, observedInput{
-      proof: TransformInputObservation{
-        ReadFile: &TransformInputReadObservation{OK: true, Hash: hash},
-        Realpath: fs.currentRealpath(path),
-      },
-    })
+  var contents string
+  var read *TransformInputReadObservation
+  if texts, shared := fs.FS.(*replayedTexts); shared {
+    contents, read = texts.read(file)
   } else {
-    fs.observe(path, observedInput{
-      proof: TransformInputObservation{
-        ReadFile: &TransformInputReadObservation{OK: false},
-      },
-    })
+    contents, read = readObserved(fs.FS, file)
   }
-  return contents, ok
+  path := shimtspath.RootedPath(file)
+  proof := TransformInputObservation{ReadFile: read}
+  if read.OK {
+    proof.Realpath = fs.currentRealpath(path)
+  }
+  fs.observe(path, observedInput{proof: proof})
+  return contents, read.OK
+}
+
+// readObserved reads file and digests its text. observe records absolute paths
+// only, so the text of a bundled library gets no digest (samchon/ttsc#2782).
+func readObserved(disk vfs.FS, file shimtspath.RootedFilePath) (string, *TransformInputReadObservation) {
+  contents, ok := disk.ReadFile(file)
+  read := &TransformInputReadObservation{OK: ok}
+  if ok && filepath.IsAbs(string(file)) {
+    digest := sha256.Sum256([]byte(contents))
+    read.Hash = hex.EncodeToString(digest[:])
+  }
+  return contents, read
 }
 
 func (fs *inputObservationFS) DirectoryExists(directory shimtspath.RootedDirectoryPath) bool {
