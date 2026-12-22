@@ -322,6 +322,9 @@ func TestServeRestoresAProvenAnswer(t *testing.T) {
     t.Errorf("the file grew from %d to %d bytes", sizes[0], largest)
   }
   restores("the edits of a loaded session")
+  // The next request must name the generation as the file does. Another name
+  // would make it write the file anew and heal it by accident.
+  first(host)
   torn, err := os.ReadFile(stored)
   if err != nil {
     t.Fatal(err)
