@@ -1,15 +1,20 @@
 "use strict";
 /**
- * Refuses every process start, every connection off this machine and every
- * write into the checkout, the user's home or a shared temporary folder in
- * this thread. `UnitWorkerPool` preloads it with `--require`, which also runs
- * in every worker thread; `--import` does not reach a thread that evaluates its
+ * Refuses every process start, every connection off this machine, every write
+ * into the checkout, the user's home or a shared temporary folder and every
+ * replacement of a timer, the clock, the runtime's identity or a standard
+ * stream in this thread. `fetch` is not among them, because `bootTtsc` runs on
+ * the globals of a web worker, which its cases have to supply; the connection
+ * guard covers the real one.
+ *
+ * `UnitWorkerPool` preloads the module with `--require`, which also runs in
+ * every worker thread; `--import` does not reach a thread that evaluates its
  * source. A thread with flags of its own inherits none, so it gets the preload
  * added. A thread gets the folders its process computed, because a case may
  * have changed the environment by then. Node itself strips the types below,
  * because the loaders are not registered yet.
  *
- * @evidence contracts/common.md#principled-implementation One guard covers the thread's only node:child_process, node:net and node:fs, for ESM and CommonJS importers alike.
+ * @evidence contracts/common.md#principled-implementation One guard covers the thread's only node:child_process, node:net and node:fs, for ESM and CommonJS importers alike, and its shared globals.
  * @evidence contracts/common.md#clear-and-simple-design The module installs the guards as it loads. Its worker opens cases with enterCase, and the unit loader's own guard refuses with refuse.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Each installation is proven by an attempt through the module object, so an unguarded worker runs no case.
  * @evidence contracts/common.md#meaningful-documentation The comment states who loads it, why as a CommonJS preload and what a thread gets.
@@ -29,6 +34,7 @@ const workerThreads = require("node:worker_threads");
 const { answerDirectoryCaseQuery } = require("./answerDirectoryCaseQuery.ts");
 const { createUnitRefusals } = require("./createUnitRefusals.ts");
 const { guardUnitConnections } = require("./guardUnitConnections.ts");
+const { guardUnitGlobals } = require("./guardUnitGlobals.ts");
 const { guardUnitProcesses } = require("./guardUnitProcesses.ts");
 const { guardUnitWrites } = require("./guardUnitWrites.ts");
 
@@ -74,6 +80,23 @@ guardUnitWrites(
   workerThreads.getEnvironmentData(PLACES) ?? places(),
   refuse,
 );
+guardUnitGlobals(
+  [
+    [
+      "globalThis",
+      globalThis,
+      ["Timeout", "Interval", "Immediate"].flatMap((name) => [
+        `set${name}`,
+        `clear${name}`,
+      ]),
+    ],
+    ["Date", Date, ["now"]],
+    ["process", process, ["arch", "execPath", "platform"]],
+    ["process.stdout", process.stdout, ["write"]],
+    ["process.stderr", process.stderr, ["write"]],
+  ],
+  refuse,
+);
 const { Worker } = workerThreads;
 workerThreads.Worker = class extends Worker {
   constructor(file, options) {
@@ -95,12 +118,13 @@ for (const attempt of [
   () => childProcess.spawnSync("ttsc-unit-guard"),
   () => new net.Socket().connect(1, "ttsc-unit-guard.invalid"),
   () => fs.unlinkSync(path.join(checkout, "ttsc-unit-guard")),
+  () => (Date.now = Date.now),
 ])
   try {
     attempt();
   } catch {
     // Expected; an unguarded attempt would only miss its target.
   }
-if (refusals().length !== 3) throw new Error("The unit guard is not active");
+if (refusals().length !== 4) throw new Error("The unit guard is not active");
 
 module.exports = { enterCase: enter, refuse };
