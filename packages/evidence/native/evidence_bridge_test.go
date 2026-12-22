@@ -14,6 +14,7 @@ import (
   "time"
 
   "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver/resolutioninputs"
 )
 
 /**
@@ -30,8 +31,8 @@ import (
  *  4. Let a process outlive its time and write past its limit, and require the limits both bridges carry.
  *  5. Check one graph with both kinds, and let the registered bridge refuse an absent program.
  *
- * @evidence contracts/testing.md#behavioral-verification Both inventory loaders run the program of bridge.cjs once with the project as directory and argument, their loader's name and the JSON request on standard input. A success is remembered, and nothing else is: a missing Node.js, a silent or explained exit, a signal, unreadable output, a timeout and an overflow each name their reason in one diagnostic.
- * @evidence contracts/testing.md#independent-expectations The command, the request bytes and every message are literals. Only the program text is read from its file.
+ * @evidence contracts/testing.md#behavioral-verification Both inventory loaders run the program of bridge.cjs once with the project as directory and argument, their loader's name, and the JSON request before the recorder on standard input. A success is remembered, and nothing else is: a missing Node.js, a silent or explained exit, a signal, unreadable output, a timeout and an overflow each name their reason in one diagnostic.
+ * @evidence contracts/testing.md#independent-expectations The command, the request bytes and every message are literals. Only the texts of the program and of the recorder are read from their owners.
  * @evidence contracts/testing.md#distinguishing-cases A reason on standard error replaces the exit status, which stays the reason of a silent end. Node.js named by the environment is not looked up. A timeout is told from another failure by the deadline and not by the error of the process.
  * @evidence contracts/testing.md#execution-ownership The loaders run in the Go test process over temporary files. The process is a supplied function, and the last step names a program that no search finds, so nothing starts.
  */
@@ -156,8 +157,9 @@ func TestEvidenceBridge(t *testing.T) {
           if !reflect.DeepEqual(command.Args, want) {
             t.Errorf("%s: command %q", kind.kind, command.Args)
           }
-          if input, err := io.ReadAll(command.Stdin); err != nil || string(input) != kind.request {
-            t.Errorf("%s: request %s err=%v, want %s", kind.kind, input, err, kind.request)
+          if input, err := io.ReadAll(command.Stdin); err != nil || string(input) != kind.request+"\n"+resolutioninputs.Recorder {
+            request, _, _ := strings.Cut(string(input), "\n")
+            t.Errorf("%s: request %s and %d bytes in all, err=%v, want %s and the recorder", kind.kind, request, len(input), err, kind.request)
           }
           // The process inherits the environment as it is.
           if command.Dir != root || command.Env != nil {
@@ -251,6 +253,9 @@ func TestEvidenceBridge(t *testing.T) {
   }
   if reflect.ValueOf(native.run).Pointer() != reflect.ValueOf((*exec.Cmd).Run).Pointer() {
     t.Fatal("the registered rule does not run its process to the end")
+  }
+  if native.now == nil {
+    t.Error("the registered rule keeps no answer for the next launch")
   }
   if _, err := native.lookPath("ttsc-absent-program"); !errors.Is(err, exec.ErrNotFound) {
     t.Errorf("an absent program was looked up: %v", err)

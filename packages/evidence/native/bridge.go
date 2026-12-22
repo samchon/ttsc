@@ -11,6 +11,8 @@ import (
   "os/exec"
   "strings"
   "time"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/resolutioninputs"
 )
 
 // evidenceBridgeProgram is the CommonJS source of the process every bridge
@@ -43,10 +45,20 @@ type evidenceBridgeEdge struct {
   lookPath func(name string) (string, error)
   // run starts a prepared process and waits for its end.
   run func(command *exec.Cmd) error
+  // now dates the answers kept for the next launch. nil keeps none.
+  now func() time.Time
 }
 
 func nativeEvidenceBridgeEdge() evidenceBridgeEdge {
-  return evidenceBridgeEdge{lookPath: exec.LookPath, run: (*exec.Cmd).Run}
+  return evidenceBridgeEdge{lookPath: exec.LookPath, run: (*exec.Cmd).Run, now: time.Now}
+}
+
+// node names the Node.js executable a bridge starts.
+func (edge evidenceBridgeEdge) node() (string, error) {
+  if node := os.Getenv("TTSC_NODE_BINARY"); node != "" {
+    return node, nil
+  }
+  return edge.lookPath("node")
 }
 
 // ask sends one request to the bridge and decodes the answer into result.
@@ -73,14 +85,11 @@ func (bridge evidenceBridge) ask(
     observed["bridge"], observed["root"], observed["nativeLookup"] = bridge.kind, root, trace.nativeLookup
     trace.record("bridge-request", os.Getpid(), observed)
   }
-  node := os.Getenv("TTSC_NODE_BINARY")
-  if node == "" {
-    node, err = edge.lookPath("node")
-    if err != nil {
-      failure := errors.New("Node.js executable was not found")
-      trace.preparationFailure(failure)
-      return failure
-    }
+  node, err := edge.node()
+  if err != nil {
+    failure := errors.New("Node.js executable was not found")
+    trace.preparationFailure(failure)
+    return failure
   }
   ctx, cancel := context.WithTimeout(context.Background(), bridge.timeout)
   defer cancel()
@@ -90,7 +99,8 @@ func (bridge evidenceBridge) ask(
     root, bridge.loader,
   )
   command.Dir = root
-  command.Stdin = bytes.NewReader(input)
+  // JSON has no line break outside its strings, and escapes those inside.
+  command.Stdin = bytes.NewReader(append(append(input, '\n'), resolutioninputs.Recorder...))
   stdout := &limitedBuffer{Limit: bridge.outputLimit}
   stderr := &limitedBuffer{Limit: bridge.errorLimit}
   command.Stdout = stdout

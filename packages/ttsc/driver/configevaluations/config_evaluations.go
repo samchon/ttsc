@@ -113,12 +113,12 @@ func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluatio
   environment := environmentDigest(os.Environ(), runtime.GOOS)
   s.mu.Lock()
   defer s.mu.Unlock()
-  if kept, found := s.entries[key]; found && kept.environment == environment && kept.evaluation.current() {
+  if kept, found := s.entries[key]; found && kept.environment == environment && kept.evaluation.Current() {
     return kept.evaluation, nil
   }
   delete(s.entries, key)
   loaded, err := load()
-  if err == nil && loaded.proven() {
+  if err == nil && loaded.Proven() {
     if s.entries == nil {
       s.entries = map[request]entry{}
     }
@@ -157,8 +157,19 @@ func environmentDigest(environment []string, goos string) string {
   return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(kept, "\x00"))))
 }
 
-// proven reports that every input of the evaluation was observed with its state.
-func (e Evaluation) proven() bool {
+// Proven reports that every input of the evaluation was observed with its state,
+// so that Current can judge the value later. An evaluation without inputs is
+// unproven.
+//
+// @evidence contracts/common.md#principled-implementation Each input needs a digest and a physical path that agree on whether it exists, which is what the recorder withdraws from an input that moved.
+// @evidence contracts/common.md#clear-and-simple-design One predicate serves Store and a plugin that keeps evaluations itself.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An incomplete observation is never read as an evaluation without inputs.
+// @evidence contracts/common.md#meaningful-documentation The comment states what a proof permits and the answer for no inputs.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The paths are compared as map keys and nothing is asked of the system.
+// @evidence contracts/performance.md#efficient-algorithms Two map accesses per input.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer decides whether a value may be reused and is asked once for it.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is acquired or retained.
+func (e Evaluation) Proven() bool {
   if !e.Complete || len(e.Inputs) == 0 {
     return false
   }
@@ -172,8 +183,18 @@ func (e Evaluation) proven() bool {
   return true
 }
 
-// current reports that every input still has the state the evaluation saw.
-func (e Evaluation) current() bool {
+// Current reports that every input of a proven evaluation still has the state it
+// saw.
+//
+// @evidence contracts/common.md#principled-implementation Content, existence and physical path are read again and compared with the observation.
+// @evidence contracts/common.md#clear-and-simple-design One comparison serves an evaluation of this process and one read back from a file.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No timestamp or size stands in for the content.
+// @evidence contracts/common.md#meaningful-documentation The comment names the question and its precondition.
+// @evidence contracts/portability.md#os-neutral-implementation Absence includes a path below a file, and PhysicalPath follows junctions.
+// @evidence contracts/performance.md#efficient-algorithms One reading per input, ended by the first that changed.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is an observation of the present state, so an earlier one cannot replace it.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No handle outlives the call and nothing is retained.
+func (e Evaluation) Current() bool {
   for _, input := range e.Inputs {
     if !inputIsCurrent(input, e.Hashes[input], e.Realpaths[input]) {
       return false

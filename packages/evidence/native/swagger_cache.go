@@ -3,6 +3,7 @@ package evidence
 import (
   "crypto/sha256"
   "encoding/hex"
+  "slices"
   "strings"
   "sync"
   "unicode/utf8"
@@ -197,13 +198,48 @@ func rememberSwaggerDocument(
     }
     return
   }
-  if digest == "" {
-    return
+  swaggerDocuments.store(swaggerDocumentKey(root, source, digest, outcome.References), outcome)
+}
+
+// swaggerDocumentKey is what a local outcome is remembered under, and empty for
+// one without a digest.
+func swaggerDocumentKey(root string, source string, digest string, references []swaggerReference) string {
+  if digest == "" || len(references) == 0 {
+    return digest
   }
-  if len(outcome.References) != 0 {
-    digest = locatedSwaggerDigest(root, source, digest)
+  return locatedSwaggerDigest(root, source, digest)
+}
+
+// lastingSwaggerOutcomes selects what the next launch may read of one answer, by
+// its key. A document that is or refers to a URL is fetched by each launch, and
+// a refused one is asked again.
+func lastingSwaggerOutcomes(root string, result swaggerNormalizationResult) map[string]any {
+  lasting := map[string]any{}
+  for _, document := range result.Documents {
+    if document.Digest == "" || isRemoteSwaggerSource(document.Source) || slices.ContainsFunc(document.References, func(reference swaggerReference) bool {
+      return isRemoteSwaggerSource(reference.Location)
+    }) {
+      continue
+    }
+    lasting[swaggerDocumentKey(root, document.Source, document.Digest, document.References)] = swaggerDocumentOutcome{
+      Operations: document.Operations,
+      References: document.References,
+    }
   }
-  swaggerDocuments.store(digest, outcome)
+  return lasting
+}
+
+// recallSwaggerDocument puts the outcome an earlier launch kept into memory,
+// where lookupSwaggerDocument judges the files it refers to.
+func recallSwaggerDocument(kept *bridgeAnswers, root string, source string, digest string) bool {
+  for _, key := range []string{digest, locatedSwaggerDigest(root, source, digest)} {
+    outcome := swaggerDocumentOutcome{}
+    if kept.find(key, &outcome) {
+      swaggerDocuments.store(key, outcome)
+      return true
+    }
+  }
+  return false
 }
 
 // locatedSwaggerDigest keys a document that refers to other files. The same

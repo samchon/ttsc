@@ -8,6 +8,7 @@ import (
   "regexp"
   "sort"
   "strings"
+  "sync"
   "time"
 
   "github.com/samchon/ttsc/packages/lint/rule"
@@ -31,6 +32,7 @@ type swaggerNormalizationRequest struct {
 type swaggerNormalizationResult struct {
   Documents []swaggerDocumentInventory `json:"documents"`
   Problems  []swaggerDocumentProblem   `json:"problems"`
+  Observed  bridgeObservation          `json:"observed"`
 }
 
 // swaggerDocumentInventory is one normalized document.
@@ -128,6 +130,10 @@ func loadSwaggerInventories(
   }
   pending := []string{}
   problems := graphDiagnostics{}
+  // Opened by the first document that memory does not hold.
+  kept := sync.OnceValue(func() *bridgeAnswers {
+    return openBridgeAnswers(config.bridge, swaggerBridge, root)
+  })
   for _, source := range sources {
     // A remote answer expires with time, which no read shows.
     if isRemoteSwaggerSource(source) {
@@ -144,6 +150,9 @@ func loadSwaggerInventories(
       continue
     }
     outcome, hit := lookupSwaggerDocument(root, source, digests[source], config.inputs)
+    if !hit && digests[source] != "" && recallSwaggerDocument(kept(), root, source, digests[source]) {
+      outcome, hit = lookupSwaggerDocument(root, source, digests[source], config.inputs)
+    }
     if !hit {
       if trace != nil {
         _, present := digests[source]
@@ -192,6 +201,7 @@ func loadSwaggerInventories(
     }
     return inventories, problems.add(pendingSeverity, message)
   }
+  kept().keep(result.Observed, lastingSwaggerOutcomes(root, result))
   return inventories, append(problems, settleSwaggerAnswer(root, config, inventories, pending, result)...)
 }
 

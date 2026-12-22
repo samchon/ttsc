@@ -10,6 +10,7 @@ import { loadSwaggerOperations } from "../../../../packages/evidence/src/interna
 
 interface IHost {
   argv: string[];
+  execPath: string;
   exitCode?: number;
   stderr: { write(text: string): void };
   stdin: Readable;
@@ -25,19 +26,31 @@ interface IHost {
  * here. The Go case `TestEvidenceBridge` proves that the graph sends exactly this
  * file, what it passes and how it reads each end.
  *
- * 1. Ask a loader of an installed package, with a request whose characters are split between chunks.
+ * 1. Ask a loader of an installed package, with a request whose characters are split between chunks, and require what the supplied recorder observed beside the answer.
  * 2. Fail the installation, the loader's name, the request and the loader, and require the reason and the exit code.
  * 3. Require the package to export both loaders under the names the graph asks for.
  *
  * @evidence contracts/testing.md#behavioral-verification The authored program resolves @ttsc/evidence from the project of its first argument, passes the decoded request to the loader of its second and writes the JSON of the awaited result. Every failure leaves standard output empty, its message on standard error and exit code 1.
  * @evidence contracts/testing.md#independent-expectations The installed loaders are small modules of this case that return or throw literals, and the request is compared as the object that was sent.
- * @evidence contracts/testing.md#distinguishing-cases An absent package, an absent loader, a request that is no JSON, a rejected promise and a thrown value that is no Error fail at different steps. A Korean word split inside a character arrives whole.
+ * @evidence contracts/testing.md#distinguishing-cases An absent package, an absent loader, a request that is no JSON, a rejected promise and a thrown value that is no Error fail at different steps. A Korean word split inside a character arrives whole. Only the .wasm file beside a loaded module is recorded, not another file there or a .wasm file elsewhere.
  * @evidence contracts/testing.md#execution-ownership The matching src/features function calls the program in the source-unit process over a temporary directory that is removed in finally. Nothing is started.
  */
 export async function test_evidence_bridge_answers_one_request(): Promise<void> {
   const { runEvidenceBridge } = createRequire(import.meta.url)(
     "../../../../packages/evidence/native/bridge.cjs",
   ) as { runEvidenceBridge(host: IHost): Promise<void> };
+  // A recorder that hooks nothing and reports the order of its calls.
+  const recorder = `"use strict";
+const calls = [];
+module.exports = {
+  createResolutionInputRecorder: () => ({
+    recordFile: (file) => calls.push(require("node:path").basename(file)),
+    finish: () => ({ complete: true, inputs: calls }),
+  }),
+  observeResolutions: (recorder) =>
+    calls.push(typeof recorder.finish === "function" ? "observed" : "lost"),
+};
+`;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-evidence-bridge-"));
   const ask = async (
     project: string,
@@ -45,9 +58,10 @@ export async function test_evidence_bridge_answers_one_request(): Promise<void> 
     request: string,
   ): Promise<{ code?: number; stderr: string; stdout: string }> => {
     const written = { stderr: "", stdout: "" };
-    const bytes = Buffer.from(request);
+    const bytes = Buffer.from(`${request}\n${recorder}`);
     const host: IHost = {
       argv: ["node", project, loader],
+      execPath: "/the/runtime",
       stderr: { write: (text) => void (written.stderr += text) },
       // One byte a chunk splits every character that has more.
       stdin: Readable.from(
@@ -77,6 +91,9 @@ export async function test_evidence_bridge_answers_one_request(): Promise<void> 
         path.join(internal, `${name}.js`),
         `exports.${name} = ${body};`,
       );
+    for (const name of ["parser.wasm", "parser.d.ts"])
+      fs.writeFileSync(path.join(internal, name), "");
+    fs.writeFileSync(path.join(installed, "elsewhere.wasm"), "");
     const project = path.join(home, "project");
     fs.mkdirSync(project);
 
@@ -84,7 +101,14 @@ export async function test_evidence_bridge_answers_one_request(): Promise<void> 
     assert.deepEqual(await ask(project, "echo", JSON.stringify(request)), {
       code: undefined,
       stderr: "",
-      stdout: JSON.stringify({ request }),
+      stdout: JSON.stringify({
+        request,
+        observed: {
+          executable: "/the/runtime",
+          complete: true,
+          inputs: ["observed", "parser.wasm"],
+        },
+      }),
     });
 
     for (const [loader, body, reason] of [

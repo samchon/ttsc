@@ -103,7 +103,11 @@ export function test_single_root_kept_configs_are_collected_and_cleaned(): void 
       ["--cache-dir", path.join(root, "elsewhere")],
     ]) {
       fs.mkdirSync(kept, { recursive: true });
-      for (const name of ["ttsc-formats", "ttsc-lint-config-cache"])
+      for (const name of [
+        "ttsc-evidence-answers",
+        "ttsc-formats",
+        "ttsc-lint-config-cache",
+      ])
         fs.mkdirSync(path.join(temporary, name));
       const cli = withCapturedTtscCacheCommand(root, [
         "clean",
