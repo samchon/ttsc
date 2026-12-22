@@ -24,6 +24,8 @@ func (r reactRule) Visits() []shimast.Kind {
       shimast.KindPrefixUnaryExpression,
       shimast.KindPostfixUnaryExpression,
       shimast.KindDeleteExpression,
+      shimast.KindForInStatement,
+      shimast.KindForOfStatement,
     }
   case "no-unescaped-entities":
     return []shimast.Kind{shimast.KindJsxText}
@@ -173,6 +175,10 @@ func checkReactNoDirectMutationState(ctx *Context, node *shimast.Node) {
     if expr.OperatorToken == nil || !isAssignmentOperator(expr.OperatorToken.Kind) || reactIsConstructorThisStateInitialization(node) {
       return
     }
+    // The assignment around a pattern reports the target of a default in it.
+    if isDestructuringAssignmentTarget(node) {
+      return
+    }
     target = expr.Left
   case shimast.KindPrefixUnaryExpression:
     expr := node.AsPrefixUnaryExpression()
@@ -184,10 +190,14 @@ func checkReactNoDirectMutationState(ctx *Context, node *shimast.Node) {
     target = node.AsPostfixUnaryExpression().Operand
   case shimast.KindDeleteExpression:
     target = node.AsDeleteExpression().Expression
+  case shimast.KindForInStatement, shimast.KindForOfStatement:
+    target = node.AsForInOrOfStatement().Initializer
   }
-  if reactIsThisStateAccess(target) {
-    ctx.Report(target, "Do not mutate this.state directly.")
-  }
+  forEachAssignmentTarget(target, func(written *shimast.Node) {
+    if reactIsThisStateAccess(written) {
+      ctx.Report(written, "Do not mutate this.state directly.")
+    }
+  })
 }
 
 func checkReactNoFindDOMNode(ctx *Context, node *shimast.Node) {

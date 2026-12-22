@@ -584,7 +584,11 @@ func assignmentTargetIdentifiers(node *shimast.Node) []*shimast.Node {
     return []*shimast.Node{node}
   }
   var identifiers []*shimast.Node
-  collectAssignmentTargetIdentifiers(node, &identifiers)
+  forEachAssignmentTarget(node, func(target *shimast.Node) {
+    if target.Kind == shimast.KindIdentifier {
+      identifiers = append(identifiers, target)
+    }
+  })
   return identifiers
 }
 
@@ -739,72 +743,42 @@ func isDestructuringAssignmentTarget(node *shimast.Node) bool {
   return false
 }
 
-// collectAssignmentTargetIdentifiers appends to `identifiers` every identifier in a
-// destructuring-assignment target. It descends only through write-target
-// positions so reads (object property keys, computed-member expressions)
-// never count as reassignments.
-func collectAssignmentTargetIdentifiers(node *shimast.Node, identifiers *[]*shimast.Node) {
+// forEachAssignmentTarget visits every reference that an assignment target
+// writes: the identifiers and members at the ends of a destructuring pattern, or
+// the target itself. It descends only through write-target positions, so a
+// property key, a computed member or a default value is never visited.
+func forEachAssignmentTarget(node *shimast.Node, visit func(*shimast.Node)) {
+  node = unwrapReferenceExpression(node)
   if node == nil {
     return
   }
   switch node.Kind {
-  case shimast.KindIdentifier:
-    *identifiers = append(*identifiers, node)
-  case shimast.KindParenthesizedExpression:
-    collectAssignmentTargetIdentifiers(stripParens(node), identifiers)
-  case shimast.KindNonNullExpression:
-    if expression := node.AsNonNullExpression(); expression != nil {
-      collectAssignmentTargetIdentifiers(expression.Expression, identifiers)
-    }
-  case shimast.KindAsExpression:
-    if expression := node.AsAsExpression(); expression != nil {
-      collectAssignmentTargetIdentifiers(expression.Expression, identifiers)
-    }
-  case shimast.KindTypeAssertionExpression:
-    if expression := node.AsTypeAssertion(); expression != nil {
-      collectAssignmentTargetIdentifiers(expression.Expression, identifiers)
-    }
-  case shimast.KindSatisfiesExpression:
-    if expression := node.AsSatisfiesExpression(); expression != nil {
-      collectAssignmentTargetIdentifiers(expression.Expression, identifiers)
-    }
+  case shimast.KindIdentifier, shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
+    visit(node)
   case shimast.KindArrayLiteralExpression:
-    if arr := node.AsArrayLiteralExpression(); arr != nil && arr.Elements != nil {
-      for _, el := range arr.Elements.Nodes {
-        collectAssignmentTargetIdentifiers(el, identifiers)
-      }
+    for _, element := range node.AsArrayLiteralExpression().Elements.Nodes {
+      forEachAssignmentTarget(element, visit)
     }
   case shimast.KindObjectLiteralExpression:
-    if obj := node.AsObjectLiteralExpression(); obj != nil && obj.Properties != nil {
-      for _, prop := range obj.Properties.Nodes {
-        collectAssignmentTargetIdentifiers(prop, identifiers)
-      }
+    for _, property := range node.AsObjectLiteralExpression().Properties.Nodes {
+      forEachAssignmentTarget(property, visit)
     }
   case shimast.KindSpreadElement:
-    if spread := node.AsSpreadElement(); spread != nil {
-      collectAssignmentTargetIdentifiers(spread.Expression, identifiers)
-    }
+    forEachAssignmentTarget(node.AsSpreadElement().Expression, visit)
   case shimast.KindSpreadAssignment:
-    if spread := node.AsSpreadAssignment(); spread != nil {
-      collectAssignmentTargetIdentifiers(spread.Expression, identifiers)
-    }
+    forEachAssignmentTarget(node.AsSpreadAssignment().Expression, visit)
   case shimast.KindShorthandPropertyAssignment:
-    // `{a}` and `{a = 1}` — the property name is the write target; any
-    // ObjectAssignmentInitializer is a default value, not a target.
-    if short := node.AsShorthandPropertyAssignment(); short != nil {
-      collectAssignmentTargetIdentifiers(short.Name(), identifiers)
-    }
+    // `{a}` and `{a = 1}`: the property name is the write target, and an
+    // ObjectAssignmentInitializer is a default value.
+    forEachAssignmentTarget(node.AsShorthandPropertyAssignment().Name(), visit)
   case shimast.KindPropertyAssignment:
-    // `{key: target}` — only the value (initializer) is written to.
-    if assignment := node.AsPropertyAssignment(); assignment != nil {
-      collectAssignmentTargetIdentifiers(assignment.Initializer, identifiers)
-    }
+    // `{key: target}`: only the value is written to.
+    forEachAssignmentTarget(node.AsPropertyAssignment().Initializer, visit)
   case shimast.KindBinaryExpression:
     // A default inside a pattern (`[a = 1]`, `{key: a = 1}`) parses as an
     // `=` BinaryExpression; only its left side is the write target.
-    if expr := node.AsBinaryExpression(); expr != nil &&
-      expr.OperatorToken != nil && expr.OperatorToken.Kind == shimast.KindEqualsToken {
-      collectAssignmentTargetIdentifiers(expr.Left, identifiers)
+    if expression := node.AsBinaryExpression(); expression.OperatorToken.Kind == shimast.KindEqualsToken {
+      forEachAssignmentTarget(expression.Left, visit)
     }
   }
 }

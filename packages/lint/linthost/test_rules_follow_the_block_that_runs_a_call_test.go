@@ -81,6 +81,7 @@ func TestTestRulesFollowTheBlockThatRunsACall(t *testing.T) {
     {"testing-library/prefer-find-by", library + "wf(() => { screen.getByText('a'); }); wf(() => { screen.queryByText('b'); });", []string{"wf"}},
 
     {"storybook/await-interactions", "const user = userEvent.setup(); async function play() { userEvent.click(a); await Promise.all([userEvent.click(b), waitFor(c)]); expect(d).not.toBe(1); expect(e).toBe(1); await expect(f).toBe(1); return expect(g).toBe(1); }", []string{"userEvent.click(a)", "expect(d).not.toBe(1)", "expect(e).toBe(1)"}},
+    {"storybook/await-interactions", "async function play() { const p = userEvent.click(a); await p; await (userEvent.click(b) as any); userEvent.click(c).then(f); await (x ? userEvent.click(d) : 0); const q = userEvent.click(e); }", []string{"userEvent.click(e)"}},
     {"storybook/prefer-pascal-case", "export default { includeStories: /^STORY/i }; export const storyOne = {}; export const data = {};", []string{"storyOne"}},
     {"storybook/prefer-pascal-case", "export default { includeStories: /ory/y }; export const story = {}; export const oryx = {};", []string{"oryx"}},
     {"storybook/prefer-pascal-case", "export default { includeStories: ['one', /^t/], excludeStories: 'two' }; export const one = {}; export const two = {}; export const three = {}; export const four = {};", []string{"one", "three"}},

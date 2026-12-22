@@ -25,20 +25,7 @@ func (storybookAwaitInteractions) Visits() []shimast.Kind {
 }
 func (storybookAwaitInteractions) Check(ctx *Context, node *shimast.Node) {
   forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
-    promise := child
-    if _, array := outsideWrappers(child); array != nil && array.Kind == shimast.KindArrayLiteralExpression {
-      if combined := promiseCombinatorOf(array); combined != nil {
-        promise = combined
-      }
-    }
-    if storybookCallIsAwaited(promise) || storybookCallIsReturned(promise) {
-      return
-    }
-    call := child.AsCallExpression()
-    if call == nil {
-      return
-    }
-    if method := storybookAwaitedMethodName(call); method != "" {
+    if method := storybookAwaitedMethodName(child.AsCallExpression()); method != "" && !isPromiseHandled(ctx, child) {
       ctx.Report(child, "Interaction should be awaited: "+method+".")
     }
   })
@@ -1268,22 +1255,6 @@ func storybookShouldAwaitName(name string) bool {
     return true
   }
   return false
-}
-
-func storybookCallIsAwaited(node *shimast.Node) bool {
-  parent := node.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    parent = parent.Parent
-  }
-  return parent != nil && parent.Kind == shimast.KindAwaitExpression
-}
-
-func storybookCallIsReturned(node *shimast.Node) bool {
-  parent := node.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    parent = parent.Parent
-  }
-  return parent != nil && (parent.Kind == shimast.KindReturnStatement || parent.Kind == shimast.KindArrowFunction)
 }
 
 func storybookNameFromExport(name string) string {
