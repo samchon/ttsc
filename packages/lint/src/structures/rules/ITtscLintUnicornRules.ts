@@ -317,8 +317,11 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-hex-escape"?: TtscLintRuleSetting;
 
   /**
-   * Reject mutating a value on the same expression that produces it
-   * (`[...x].push(y)`); separate the construction and the mutation.
+   * Reject changing a variable directly after its assignment (`const a = [1];
+   * a.push(2);`); write the change into the assigned value.
+   *
+   * Covers array and object literals and new Set, WeakSet, Map and WeakMap. A
+   * change that reads the variable itself is retained.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-immediate-mutation.md
    */
@@ -357,8 +360,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-keyword-prefix"?: TtscLintRuleSetting;
 
   /**
-   * Reject `if` as the only statement inside an `else` block; use `else if`
-   * instead.
+   * Reject `if` as the only statement inside an `if` without `else`; join the
+   * conditions with `&&`. The core `no-lonely-if` covers `else` blocks.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-lonely-if.md
    */

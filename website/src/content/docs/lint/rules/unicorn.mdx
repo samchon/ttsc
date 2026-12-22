@@ -36,12 +36,12 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/no-empty-file`](#rule-unicorn-no-empty-file): Reject source files whose only content is whitespace and/or comments.
 - [`unicorn/no-for-loop`](#rule-unicorn-no-for-loop): Prefer `for...of` over index-based `for` loops over arrays.
 - [`unicorn/no-hex-escape`](#rule-unicorn-no-hex-escape): Prefer Unicode escape over hexadecimal escape.
-- [`unicorn/no-immediate-mutation`](#rule-unicorn-no-immediate-mutation): Reject mutating a value on the same expression.
+- [`unicorn/no-immediate-mutation`](#rule-unicorn-no-immediate-mutation): Reject changing a variable directly after its assignment.
 - [`unicorn/no-instanceof-builtins`](#rule-unicorn-no-instanceof-builtins): Reject `instanceof Array`, `instanceof Error`, `instanceof Map`, etc., they fail across realms and for subclasses.
 - [`unicorn/no-invalid-fetch-options`](#rule-unicorn-no-invalid-fetch-options): Reject GET / HEAD `fetch()` calls that also set a request `body`.
 - [`unicorn/no-invalid-remove-event-listener`](#rule-unicorn-no-invalid-remove-event-listener): Reject `removeEventListener` calls whose handler argument is a fresh function reference.
 - [`unicorn/no-keyword-prefix`](#rule-unicorn-no-keyword-prefix): Reject identifiers that start with a reserved word.
-- [`unicorn/no-lonely-if`](#rule-unicorn-no-lonely-if): Reject `if` as the only statement inside an `else` block.
+- [`unicorn/no-lonely-if`](#rule-unicorn-no-lonely-if): Reject `if` as the only statement inside an `if` without `else`.
 - [`unicorn/no-magic-array-flat-depth`](#rule-unicorn-no-magic-array-flat-depth): Reject magic-number depth arguments to `Array#flat`.
 - [`unicorn/no-named-default`](#rule-unicorn-no-named-default): Reject re-importing or re-exporting a default binding under a name.
 - [`unicorn/no-negated-condition`](#rule-unicorn-no-negated-condition): Reject negated conditions in `if`/`else` and ternaries.
@@ -758,13 +758,16 @@ const s = "\xA9";
 
 ### `unicorn/no-immediate-mutation`
 
-Reject mutating a value on the same expression that produces it (`[...x].push(y)`); separate the construction and the mutation.
+Reject changing a variable directly after its assignment; write the change into the assigned value.
+
+The rule covers `push` and `unshift` on an array literal, property assignments and `Object.assign` on an object literal, `add` on a new `Set` or `WeakSet`, and `set` on a new `Map` or `WeakMap`. A change that reads the variable itself is not reported.
 
 Example:
 
 ```ts
+const values = [1, 2, 3];
 // reports: unicorn/no-immediate-mutation (error)
-const last = [1, 2, 3].push(4);
+values.push(4);
 ```
 
 <a id="rule-unicorn-no-instanceof-builtins"></a>
@@ -827,14 +830,12 @@ const newFoo = 1;
 
 ### `unicorn/no-lonely-if`
 
-Reject `if` as the only statement inside an `else` block; use `else if` instead.
+Reject `if` as the only statement inside an `if` without `else`; join the conditions with `&&`. An `if` alone in an `else` block belongs to the core `no-lonely-if` rule.
 
 Example:
 
 ```ts
 if (1 === 1) {
-  void 0;
-} else {
   // reports: unicorn/no-lonely-if (error)
   if (2 === 2) {
     void 0;

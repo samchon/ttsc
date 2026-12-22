@@ -121,6 +121,11 @@ func TestUnicornRulesReadTheMeaningOfANameAndItsPlace(t *testing.T) {
     {"unicorn/empty-brace-spaces", "const a = {}; if (b) { /* c */ } f(() => {}); if (d) { ; }", nil},
     {"unicorn/expiring-todo-comments", "// TODO: a\n/* FIXME b */\nf();", []string{"// TODO: a", "/* FIXME b */"}},
     {"unicorn/expiring-todo-comments", "const a = '// TODO: a'; const b = `/* TODO b */`; const c = /[/* TODO c]/; // TODO [2027-01-01]: d", nil},
+
+    {"unicorn/no-immediate-mutation", "const a = [1]; a.push(2); let b; b = []; b.unshift(...c); const d = {}; d.e = 1; const f = { g }; Object.assign(f, h); const i = new Set(); i.add(1); const j = new Map([k]); j.set(1, 2); const l = 1, m = []; m['push'](n.m); switch (o) { case 1: p = []; p.push(1); } { const q = new WeakMap; (q.set(r, 1)); }", []string{"a.push(2)", "b.unshift(...c)", "d.e = 1", "Object.assign(f, h)", "i.add(1)", "j.set(1, 2)", "m['push'](n.m)", "p.push(1)", "q.set(r, 1)"}},
+    {"unicorn/no-immediate-mutation", "const a = [1]; f(); a.push(2); const b = [1]; b.push(b.length); const c = [1]; c.push(); c.pop(); const d = {}; d.e = () => d; const g = {}; g.h += 1; const i = {}; Object.assign(i, ...j); const k = new Set(l); k.add(1); const m = new Map(); m.set(1); const n = new Set(); n?.add(1); const o = p; o.push(1); const q = [], r = []; q.push(1); { class Set {} const s = new Set(); s.add(1); } const u = []; if (v) u.push(1);", nil},
+    {"unicorn/no-lonely-if", "if (a) { if (b) c(); } if (d) if (e) { f(); } if (g) {} else if (h) { if (i) {} }", []string{"if (b) c();", "if (e) { f(); }", "if (i) {}"}},
+    {"unicorn/no-lonely-if", "if (a) {} else { if (b) {} } if (c) { if (d) {} else {} } if (e) { if (f) {} } else {} if (g) { if (h) {} i(); } { if (j) {} } while (k) { if (l) {} }", nil},
     {"unicorn/no-abusive-eslint-disable", "const a = '// eslint-disable-line'; const b = `/* eslint-disable */`; const c = /[/* eslint-disable]/;", nil},
   }
   run := func(rule, file, source string) []string {
