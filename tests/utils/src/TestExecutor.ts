@@ -224,6 +224,8 @@ export namespace TestExecutor {
     const size = Math.min(MAXIMUM_WORKERS, os.availableParallelism());
     const settled = new Map<UnitWorkerPool.ICase, number>();
     const results: UnitWorkerPool.IResult[] = [];
+    // Suites overlap in the pool, so each one's cost is the sum of its cases.
+    const costs = new Map<string, { cases: number; milliseconds: number }>();
     await edge.run({
       cases,
       size,
@@ -234,8 +236,12 @@ export namespace TestExecutor {
       onSettled: (unit, outcomes, output) => {
         settled.set(unit, (settled.get(unit) ?? 0) + 1);
         print(output);
+        const cost = costs.get(unit.directory) ?? { cases: 0, milliseconds: 0 };
+        costs.set(unit.directory, cost);
         for (const outcome of outcomes) {
           results.push(outcome);
+          ++cost.cases;
+          cost.milliseconds += outcome.milliseconds;
           const { name, status } = outcome;
           const mustSkip =
             population.skips[name]?.includes(owner.platform) ?? false;
@@ -284,6 +290,11 @@ export namespace TestExecutor {
         .slice(0, SLOWEST))
         say(`  ${milliseconds.toLocaleString()} ms ${name}`);
     }
+    if (costs.size) say("Case time by suite");
+    for (const [directory, { cases: count, milliseconds }] of costs)
+      say(
+        `  ${milliseconds.toLocaleString()} ms ${path.basename(directory)}, ${count} case(s)`,
+      );
     say(failures.length ? "Failed" : "Success");
     for (const failure of failures) say(`  - ${failure}`);
     const skipped = results.filter(({ status }) => status === "skipped").length;

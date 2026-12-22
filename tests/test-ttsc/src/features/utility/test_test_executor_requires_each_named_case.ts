@@ -112,6 +112,12 @@ export async function test_test_executor_requires_each_named_case(): Promise<voi
   assert.match(healthy.printed, /<test_plain>.*test_plain.*1,234 ms/);
   assert.match(healthy.printed, /test_skip: SKIPPED/);
   assert.match(healthy.printed, /^1 case\(s\) skipped; no coverage claimed/m);
+  assert.ok(
+    healthy.printed.includes(
+      "Case time by suite\n  4,936 ms current, 4 case(s)\n  1,234 ms two, 1 case(s)\nSuccess\n",
+    ),
+    healthy.printed,
+  );
   assert.deepEqual(
     healthy.request.cases
       .map(({ file, directory }) => [path.relative(root, file), directory])
