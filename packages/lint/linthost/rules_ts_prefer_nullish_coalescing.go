@@ -10,9 +10,10 @@
 //
 // Type-aware. `??` on a value that is never `null` or `undefined` never
 // evaluates its right side, so `a > 1 || b > 1` and `name || "none"` for a
-// `string` are left alone. Without `strictNullChecks` no type tells whether
-// a value is missing, and the rule stays silent. So it does where only the
-// truthiness of the result counts: `if (a || b)`, `!(a || b)`.
+// `string` are left alone. Without `strictNullChecks` a declared type does not
+// tell whether a value is missing, so only `any`, `unknown` and a type parameter
+// without a constraint are still reported. The rule also stays silent where only
+// the truthiness of the result counts: `if (a || b)`, `!(a || b)`.
 // https://typescript-eslint.io/rules/prefer-nullish-coalescing/
 package linthost
 

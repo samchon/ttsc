@@ -190,7 +190,7 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "prefer-reduce-type-parameter", source: "declare const xs: string[] | undefined;\nxs?.reduce((s, x) => s, {} as Record<string, number>);", lines: []int{2}},
     {rule: "prefer-reduce-type-parameter", source: "interface S { a: number }\ndeclare const xs: string[];\nxs.reduce((s, x) => s, {} as S); xs.reduce((s, x) => s, 'a' as const);"},
     {rule: "promise-function-async", source: promise + "function a(x: boolean) {\n  return x ? p() : 1;\n}\nconst b = () => p();", lines: []int{2, 5}},
-    {rule: "promise-function-async", source: promise + "declare function q(): PromiseLike<number>;\nfunction a(): PromiseLike<number> { return q(); } function b() { return q(); }\nfunction c(x: boolean): Promise<number> | number { return x ? p() : 1; }"},
+    {rule: "promise-function-async", source: promise + "declare function q(): PromiseLike<number>;\nfunction a(): PromiseLike<number> { return q(); } function b() { return q(); }\nfunction c(x: boolean): Promise<number> | number { return x ? p() : 1; }\nfunction d(x: boolean, s: Promise<string>): Promise<number> | Promise<string> { return x ? p() : s; }"},
     {rule: "non-nullable-type-assertion-style", source: "declare const a: 'x' | 'y' | null;\na as 'x' | 'y';", lines: []int{2}},
     {rule: "non-nullable-type-assertion-style", source: "declare const a: string | undefined, b: any[] | undefined, c: { x?: 1 } | null;\na as any; b as string[]; c as {}; a as string | number;"},
     {rule: "no-unsafe-enum-comparison", source: "enum F { A, B }\ndeclare const g: F | string;\ng === 1;\nfunction f<T extends F>(t: T) { return t === 1; }", lines: []int{3, 4}},

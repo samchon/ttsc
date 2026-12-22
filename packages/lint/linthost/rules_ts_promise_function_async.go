@@ -14,12 +14,14 @@
 //   - abstract methods and overload signatures (no body to wrap — the
 //     `async` keyword can only be applied to the implementation);
 //   - functions that declare another return type, such as
-//     `PromiseLike<T>` or `Promise<T> | T`, which the compiler rejects
-//     on an `async` function;
+//     `PromiseLike<T>`, `Promise<T> | T` or `Promise<T> | Promise<U>`,
+//     which the compiler rejects on an `async` function;
 //   - functions without a declared type that return no Promise.
 package linthost
 
 import (
+  "slices"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
@@ -75,21 +77,23 @@ func (promiseFunctionAsync) Check(ctx *Context, node *shimast.Node) {
 
 // promiseFunctionAsyncApplies reports whether a function that returns t may
 // become `async`. The compiler accepts no declared return type but the global
-// `Promise` there. Without a declaration one Promise among the results is
-// enough, because `async` wraps the others.
+// `Promise` itself there, not even a union of two Promises. Without a
+// declaration one Promise among the results is enough, because `async` wraps
+// the others.
 func promiseFunctionAsyncApplies(ctx *Context, t *shimchecker.Type, declared bool) bool {
   global := ctx.Checker.GetGlobalSymbol("Promise", shimast.SymbolFlagsType, nil)
   if global == nil {
     return false
   }
   global = ctx.Checker.GetMergedSymbol(global)
-  for _, part := range promiseUnionParts(t) {
-    symbol := part.Symbol()
-    if isPromise := symbol != nil && ctx.Checker.GetMergedSymbol(symbol) == global; isPromise != declared {
-      return isPromise
-    }
+  isPromise := func(t *shimchecker.Type) bool {
+    symbol := t.Symbol()
+    return symbol != nil && ctx.Checker.GetMergedSymbol(symbol) == global
   }
-  return declared
+  if declared {
+    return isPromise(t)
+  }
+  return slices.ContainsFunc(promiseUnionParts(t), isPromise)
 }
 
 func init() {
