@@ -290,6 +290,13 @@ func referencedTypeName(node *shimast.Node) *shimast.Node {
   return nil
 }
 
+// isHeritageType reports whether node is an entry of an `extends` or
+// `implements` clause, where only a name can stand: neither `T[]` nor a
+// primitive. The parser makes such an entry a type reference like any other.
+func isHeritageType(node *shimast.Node) bool {
+  return node.Parent != nil && node.Parent.Kind == shimast.KindHeritageClause
+}
+
 // noWrapperObjectTypes: prefer primitive type keywords over boxed object
 // type names such as `String` and `Boolean`.
 // typescript-eslint recommended: https://typescript-eslint.io/rules/no-wrapper-object-types/
@@ -317,7 +324,7 @@ func (noWrapperObjectTypes) Check(ctx *Context, node *shimast.Node) {
   // enough (boxed object vs lower-case object type) that we surface the
   // diagnostic without a fix and leave the rewrite to the author. A heritage
   // clause cannot name a primitive at all.
-  if name == "Object" || node.Kind != shimast.KindTypeReference {
+  if name == "Object" || isHeritageType(node) {
     ctx.Report(node, message)
     return
   }

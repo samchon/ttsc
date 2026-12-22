@@ -158,7 +158,9 @@ export interface ITtscLintTypeScriptRules {
    * import has no runtime cost.
    *
    * Default, namespace and named imports are read alike. An import that the file
-   * does not use, re-exports, or names in a decorated signature is accepted.
+   * does not use, re-exports, or names in a decorated signature is accepted. In
+   * a file with JSX, so is one that may import the JSX factory: `React`, a name
+   * without a written use, or one that qualifies a type, as `h` in `h.JSX`.
    *
    * @reference https://typescript-eslint.io/rules/consistent-type-imports
    */

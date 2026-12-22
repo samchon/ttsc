@@ -558,7 +558,7 @@ func (functionalPreferReadonlyType) Check(ctx *Context, node *shimast.Node) {
       ctx.Report(node, "Only readonly tuples allowed.")
     }
   case shimast.KindTypeReference:
-    if isMutableTypeReference(node) {
+    if isMutableTypeReference(node) && !isHeritageType(node) {
       if functionalShouldIgnore(ctx, opts.functionalPatternOptions, node, functionalIdentifierTexts(node)...) {
         return
       }
@@ -665,7 +665,7 @@ func (functionalReadonlyType) Check(ctx *Context, node *shimast.Node) {
   }
   switch node.Kind {
   case shimast.KindTypeReference:
-    if prefer == "keyword" && identifierText(node.AsTypeReferenceNode().TypeName) == "ReadonlyArray" {
+    if prefer == "keyword" && !isHeritageType(node) && identifierText(node.AsTypeReferenceNode().TypeName) == "ReadonlyArray" {
       ctx.Report(node, "Use the readonly keyword instead of ReadonlyArray<T>.")
     }
   case shimast.KindTypeOperator:

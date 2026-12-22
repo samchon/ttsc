@@ -350,7 +350,7 @@ export { OnlyType };
 
 ### `typescript/consistent-type-imports`
 
-Require imports that only reference types to use `import type {}` so the import has no runtime cost.
+Require imports that only reference types to use `import type {}` so the import has no runtime cost. In a file with JSX, an import that may be the JSX factory passes: `React`, a name without a written use, or one that qualifies a type, as `h` in `h.JSX`.
 
 Example:
 

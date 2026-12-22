@@ -17,7 +17,7 @@ import (
 //
 //  1. Run each rule on the forms it must report and on their nearest twins.
 //  2. Require the exact text of every finding, in order.
-//  3. Apply the fixes that delete one of two assertions.
+//  3. Apply the fixes that delete one of two assertions or name a primitive.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine runs each registered rule on parsed source and returns its findings, and the fixer applies the edits.
 // @evidence contracts/testing.md#independent-expectations The meaning of each authored form in TypeScript decides its row, as the upstream rules document it.
@@ -99,6 +99,9 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/no-empty-object-type", "type A<T> = T & {}; type B = { c: 1 };", nil},
     {"typescript/array-type", "let a: Array<B>; let c: ReadonlyArray<B>;", []string{"Array<B>", "ReadonlyArray<B>"}},
     {"typescript/array-type", "interface Array<T> {} let a: Array<B>; let c: d.ReadonlyArray<B>;", nil},
+    {"typescript/array-type", "interface A extends Array<B> {} class C implements ReadonlyArray<B> {} interface D extends E<Array<B>> {}", []string{"Array<B>"}},
+    {"functional/prefer-readonly-type", "interface A extends Array<B> {} class C implements Map<B, B> {} interface D extends E<Set<B>> {}", []string{"Set<B>"}},
+    {"functional/readonly-type", "interface A extends ReadonlyArray<B> {} interface D extends E<ReadonlyArray<B>> {}", []string{"ReadonlyArray<B>"}},
     {"typescript/consistent-indexed-object-style", "type A = { [b: string]: C };", []string{"{ [b: string]: C }"}},
     {"typescript/consistent-indexed-object-style", "type A = { [b: string]: A }; type B = C[]; type C = { [d: string]: B }; type E = { [f: string]: 1; g: 1 };", nil},
     {"typescript/ban-tslint-comment", "// tslint:disable-next-line\n/* tslint:enable */ a;", []string{"// tslint:disable-next-line", "/* tslint:enable */"}},
@@ -150,7 +153,33 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     }
   }
 
+  // JSX may read an import that no identifier of the file names.
+  engine, err := newRuleSnapshotEngine("typescript/consistent-type-imports", nil)
+  if err != nil {
+    t.Fatal(err)
+  }
+  for _, row := range []struct {
+    source string
+    want   int
+  }{
+    {"import React from 'r'; let a: React.FC; const b = <div />;", 0},
+    {"import * as React from 'r'; let a: React.FC; const b = <></>;", 0},
+    {"import { React } from 'r'; let a: React; const b = <div></div>;", 0},
+    {"import { h, A } from 'h'; let a: A; const b = <div />;", 0},
+    {"import { h } from 'h'; let a: h.JSX.A; const b = <div />;", 0},
+    {"import { A } from 'a'; let a: A; const b = <div />;", 1},
+    {"import React from 'r'; let a: React.FC;", 1},
+  } {
+    if got := engine.Run([]*shimast.SourceFile{parseTSXFile(t, "/virtual/test.tsx", row.source)}, nil); len(got) != row.want {
+      t.Errorf("consistent-type-imports reports %d imports of %q, want %d", len(got), row.source, row.want)
+    }
+  }
+
   assertFixSnapshot(t, "typescript/no-extra-non-null-assertion",
     "a!?.b; a!?.[b]; a!?.(); (a!)?.b; (a!)!;\n",
     "a?.b; a?.[b]; a?.(); (a)?.b; (a!);\n")
+  // No primitive can stand in a heritage clause.
+  assertFixSnapshot(t, "typescript/no-wrapper-object-types",
+    "let a: String; interface B extends Number {} class C implements Boolean {}\n",
+    "let a: string; interface B extends Number {} class C implements Boolean {}\n")
 }

@@ -591,7 +591,7 @@ func (preferFunctionType) Check(ctx *Context, node *shimast.Node) {
   }
   // Every function type extends `Function` anyway.
   if bases := interfaceBases(node); len(bases) > 1 ||
-    len(bases) == 1 && identifierText(bases[0].Expression()) != "Function" {
+    len(bases) == 1 && identifierText(referencedTypeName(bases[0])) != "Function" {
     return
   }
   if mergesWithType(node) {
@@ -739,7 +739,8 @@ func (noArrayDelete) Check(ctx *Context, node *shimast.Node) {
 // The file must use a name of the import as a type and none of its names as a
 // value. A re-export counts as a value, because the syntax does not tell what
 // it passes on. So does the type of a decorated signature, which
-// `emitDecoratorMetadata` reads at run time.
+// `emitDecoratorMetadata` reads at run time, and a name that JSX of the file may
+// have as its factory.
 type consistentTypeImports struct{}
 
 func (consistentTypeImports) Name() string { return "typescript/consistent-type-imports" }
@@ -828,6 +829,24 @@ func importedNameUses(ctx *Context) map[string]importedNameUse {
     }
     uses[name] = use
   })
+  if len(uses) != 0 && fileHasNodeOf(ctx,
+    shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement, shimast.KindJsxOpeningFragment) {
+    // A classic JSX transform reads its factory, which no identifier shows and
+    // only the compiler options name. It is `React` unless they say otherwise.
+    // Any other factory is a name without a written use, or one that qualifies
+    // the types of its library.
+    for name, use := range uses {
+      if name == "React" || !use.typed {
+        uses[name] = importedNameUse{value: true}
+      }
+    }
+    forEachFileNode(ctx, shimast.KindQualifiedName, func(node *shimast.Node) {
+      name := identifierText(node.AsQualifiedName().Left)
+      if _, imported := uses[name]; imported {
+        uses[name] = importedNameUse{value: true}
+      }
+    })
+  }
   ctx.setFileValue(importedNameUsesKey{}, uses)
   return uses
 }
@@ -937,7 +956,7 @@ func (arrayType) Name() string           { return "typescript/array-type" }
 func (arrayType) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindTypeReference} }
 func (arrayType) Check(ctx *Context, node *shimast.Node) {
   ref := node.AsTypeReferenceNode()
-  if ref == nil || ref.TypeName == nil {
+  if ref == nil || ref.TypeName == nil || isHeritageType(node) {
     return
   }
   name := identifierText(ref.TypeName)
