@@ -126,19 +126,7 @@ export class RuntimeEmitBundle {
    * @evidence contracts/performance.md#reuse-equivalent-work One inspection serves the lookup's validation and the chosen restore's eligibility.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor is closed in finally; the returned strings belong to the caller.
    */
-  public static inspect(file: string): {
-    /** Owner text stored by {@link archive}. */
-    annex: string;
-
-    /** Whether a run may use the document as its artifact unchanged. */
-    bundleable: boolean;
-
-    /** Every stored relative output coordinate. */
-    names: string[];
-
-    /** The validated index, which {@link open} can use for the same file. */
-    index: InspectedIndex;
-  } {
+  public static inspect(file: string): InspectedDocument {
     const stat = fs.lstatSync(file, { bigint: true });
     if (
       !stat.isFile() ||
@@ -159,7 +147,7 @@ export class RuntimeEmitBundle {
         annex,
         bundleable,
         names: rows.map(([name]) => name),
-        index: { annex, dev, ino, rows, size, start },
+        index: { dev, ino, rows, size, start },
       };
     } finally {
       fs.closeSync(fd);
@@ -173,6 +161,11 @@ export class RuntimeEmitBundle {
    * name there; the caller then restores ordinary files. Each output's parent
    * directory is created, since module coordinates resolve through it.
    *
+   * Every body of the artifact is then verified, and a damaged one, or a
+   * document published for another record meanwhile, throws. The index needs no
+   * second reading while the artifact is the inspected file itself
+   * (samchon/ttsc#2837).
+   *
    * Only a name starting with a dot can fold to the artifact's own, whose first
    * character has no other case or normalization form, and only a name with a
    * tilde can be a short-name alias of it. Those names alone are asked of the
@@ -180,17 +173,22 @@ export class RuntimeEmitBundle {
    *
    * @param file A document {@link inspect} reported as bundleable.
    * @param root The run's empty private output directory.
-   * @param names The document's output coordinates, from {@link inspect}.
+   * @param document What {@link inspect} answered for `file`.
    * @evidence contracts/common.md#principled-implementation The link names the document's immutable bytes and a copy is byte-identical, so the run artifact carries the document's index and hashes; native identity of the created file against each first output component that could alias it detects a name collision before any reader trusts the layout.
-   * @evidence contracts/common.md#clear-and-simple-design One operation places the artifact, decides collisions and undoes its own placement.
+   * @evidence contracts/common.md#clear-and-simple-design One operation places the artifact, decides collisions, verifies what it placed and undoes its own placement.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An existing artifact is never replaced, and refusal removes the link or copy.
    * @evidence contracts/common.md#meaningful-documentation The prose states the link, the refusal, the caller's fallback and which names are asked.
    * @evidence contracts/portability.md#os-neutral-implementation Exclusive native link or copy and lstat identity carry the host's alias rules; no case policy is assumed.
-   * @evidence contracts/performance.md#efficient-algorithms One native link, or a copy of B bytes where links are refused, and one directory creation per distinct output parent; no body is decoded or hashed here.
-   * @evidence contracts/performance.md#reuse-equivalent-work The run owns its name for the bytes, so collection of the document cannot remove an executing emit.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources No descriptor is opened; a refused or failed placement is unlinked.
+   * @evidence contracts/performance.md#efficient-algorithms One native link, or a copy of B bytes where links are refused, one directory creation per distinct output parent and one hash of each body; no body is decoded.
+   * @evidence contracts/performance.md#reuse-equivalent-work The run owns its name for the bytes, so collection of the document cannot remove an executing emit. The inspected index serves the same native file, and the opened artifact stays known to this process.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The verifying descriptor closes before the return; a refused or failed placement is unlinked.
    */
-  public static restore(file: string, root: string, names: string[]): boolean {
+  public static restore(
+    file: string,
+    root: string,
+    document: InspectedDocument,
+  ): boolean {
+    const { names } = document;
     const artifact = path.join(root, this.filename);
     try {
       // A published document is immutable: it is replaced by renaming a new
@@ -220,6 +218,8 @@ export class RuntimeEmitBundle {
         names.map((name) => path.dirname(path.join(root, name))),
       ))
         fs.mkdirSync(directory, { recursive: true });
+      if (this.opened(root, true, false, document) === undefined)
+        throw new Error("restored runtime bundle is missing");
       placed = true;
       return true;
     } finally {
@@ -362,13 +362,7 @@ export class RuntimeEmitBundle {
   }
 
   /**
-   * Validate complete run storage, returning undefined only for absence. A
-   * restored document must still carry the expected record digest.
-   *
-   * A restore has just inspected the document it linked here. While the
-   * artifact is that same file, its `inspected` index stands and only the
-   * bodies are read (samchon/ttsc#2837). A copy or another run's newer document
-   * has its own index read.
+   * Validate complete run storage, returning undefined only for absence.
    *
    * @evidence contracts/common.md#principled-implementation Regular-file kind, size, magic, metadata checksums, contained native coordinates and ranges covering the whole body are validated before all output hashes are streamed and compared.
    * @evidence contracts/common.md#clear-and-simple-design One opener returns the index only after the complete artifact is admitted; no partial population escapes.
@@ -376,28 +370,27 @@ export class RuntimeEmitBundle {
    * @evidence contracts/common.md#meaningful-documentation The prose distinguishes absence from validation failure and promises complete storage validation.
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat rejects links and path grammar rejects absolute, parent, dot and drive-relative coordinates.
    * @evidence contracts/performance.md#efficient-algorithms Opening reads all B body bytes through one reusable 64 KiB buffer and parses N index entries; it retains no decoded body population.
-   * @evidence contracts/performance.md#reuse-equivalent-work An inspected index serves only the same native file, size and record, and each body it names is still hashed. The returned index serves the immutable run-owned artifact across module requests without retaining their text.
+   * @evidence contracts/performance.md#reuse-equivalent-work The returned index serves the same immutable run-owned artifact across module requests without retaining their text.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Finally attempts descriptor closure; a close failure propagates without certifying release. Bounded metadata and validation buffers are temporary, while only the range index belongs to the returned owner.
    */
-  public static open(
-    root: string,
-    expectedAnnex?: string,
-    inspected?: InspectedIndex,
-  ): RuntimeEmitBundle | undefined {
-    return this.opened(root, true, false, expectedAnnex, inspected);
+  public static open(root: string): RuntimeEmitBundle | undefined {
+    return this.opened(root, true, false);
   }
 
   /**
    * {@link open}, hashing every body only when `whole`. Without it the header,
    * the checksummed index and its ranges over exactly the body are still
    * validated.
+   *
+   * With `inspected`, the artifact must carry that document's annex. The index
+   * already read from the document serves while the artifact is the same native
+   * file; a copy or a newer document has its own index read.
    */
   private static opened(
     root: string,
     whole: boolean,
     reuse: boolean,
-    expectedAnnex?: string,
-    inspected?: InspectedIndex,
+    inspected?: InspectedDocument,
   ): RuntimeEmitBundle | undefined {
     let file: string;
     let stat: fs.BigIntStats;
@@ -429,12 +422,11 @@ export class RuntimeEmitBundle {
     try {
       const { rows, start } =
         inspected !== undefined &&
-        inspected.annex === expectedAnnex &&
-        inspected.dev === stat.dev &&
-        inspected.ino === stat.ino &&
-        inspected.size === stat.size
-          ? inspected
-          : this.readIndex(fd, size, expectedAnnex);
+        inspected.index.dev === stat.dev &&
+        inspected.index.ino === stat.ino &&
+        inspected.index.size === stat.size
+          ? inspected.index
+          : this.readIndex(fd, size, inspected?.annex);
       if (whole && rows.length !== 0) {
         const buffer = Buffer.alloc(64 * 1024);
         for (const [, offset, size, expected] of rows) {
@@ -685,12 +677,23 @@ export class RuntimeEmitBundle {
 /** An output's name, the offset and size of its body, and its hash. */
 type OutputRange = [name: string, offset: number, size: number, hash: string];
 
-/** A document's validated index, and the native file it was read from. */
-interface InspectedIndex {
+/** What {@link RuntimeEmitBundle.inspect} proved of a persistent document. */
+interface InspectedDocument {
+  /** Owner text stored by {@link RuntimeEmitBundle.archive}. */
   annex: string;
-  dev: bigint;
-  ino: bigint;
-  rows: OutputRange[];
-  size: bigint;
-  start: number;
+
+  /** Whether a run may use the document as its artifact unchanged. */
+  bundleable: boolean;
+
+  /** Every stored relative output coordinate. */
+  names: string[];
+
+  /** The validated index, and the native file it was read from. */
+  index: {
+    dev: bigint;
+    ino: bigint;
+    rows: OutputRange[];
+    size: bigint;
+    start: number;
+  };
 }

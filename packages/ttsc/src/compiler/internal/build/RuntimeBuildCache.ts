@@ -557,27 +557,15 @@ export namespace RuntimeBuildCache {
         recordCacheFileUse(file);
         recordCacheFileUse(bodies);
         if (candidate.set !== undefined) recordCacheFileUse(candidate.set);
-        const bundleFile = path.join(props.emitDir, RuntimeEmitBundle.filename);
+        // The run owns one complete file, so collection of the persistent
+        // document cannot remove an active child's bytes. A restore verifies
+        // every body against the index, so a damaged document is a miss here
+        // rather than an error in whoever reads the artifact next.
         const bundled =
           props.bundle === true &&
           document.bundleable &&
-          RuntimeEmitBundle.restore(bodies, props.emitDir, document.names);
-        if (bundled) {
-          // The run owns one complete file, so collection of the persistent
-          // document cannot remove an active child's bytes. Opening it
-          // verifies every copied body against the index, so a damaged
-          // document is a miss here rather than an error in whoever reads the
-          // artifact next.
-          restored.push(bundleFile);
-          if (
-            RuntimeEmitBundle.open(
-              props.emitDir,
-              record.hash,
-              document.index,
-            ) === undefined
-          )
-            throw new Error("restored runtime bundle is missing");
-        } else
+          RuntimeEmitBundle.restore(bodies, props.emitDir, document);
+        if (!bundled)
           RuntimeEmitBundle.extract(
             bodies,
             props.emitDir,

@@ -21,7 +21,7 @@ export function placeRunBundle(
     return RuntimeEmitBundle.restore(
       document,
       directory,
-      outputs.map(([name]) => name),
+      RuntimeEmitBundle.inspect(document),
     );
   } finally {
     fs.unlinkSync(document);
