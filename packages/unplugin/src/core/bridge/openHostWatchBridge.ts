@@ -13,10 +13,12 @@ import { watchInputEvidenceMatchesDisk } from "../transform/watch/watchInputEvid
 import type { HostWatchBridge } from "./HostWatchBridge";
 import type { HostWatchBridgeOperations } from "./HostWatchBridgeOperations";
 import { differingWatchInputs } from "./differingWatchInputs";
+import { membershipRecordDigest } from "./membershipRecordDigest";
 import { projectRecordWatchInputs } from "./projectRecordWatchInputs";
 import { projectSignals } from "./projectSignals";
 import { readProjectRecordFile } from "./readProjectRecordFile";
 import { signalProjectRecordFile } from "./signalProjectRecordFile";
+import { writeProjectRecordFile } from "./writeProjectRecordFile";
 
 /**
  * Open the watch bridge for one watching build session: the adapter's own
@@ -192,13 +194,20 @@ export function openHostWatchBridge(
     project.signals.delete(signal);
   };
 
-  /** Move one signal; a write that fails is tried again on the schedule. */
+  /**
+   * Move one signal; a write that fails is tried again on the schedule. A
+   * signal of a delivered `module`, or of the project, whose name is then
+   * empty, is created again if `ttsc clean` removed it from a running session.
+   */
   const moveSignal = (
     project: BridgeProject,
     file: string,
+    module: string | undefined,
     owed: () => boolean,
   ): void => {
     try {
+      if (module !== undefined)
+        projectSignals.ensure(file, module, project.privateStorage);
       if (projectSignals.move(file, project.privateStorage))
         announce?.(file, owed);
     } catch {
@@ -223,18 +232,20 @@ export function openHostWatchBridge(
       ) {
         announce?.(record, owed);
         announce?.(projectSignals.ofProject(record), owed);
-      }
+      } else if ([...project.modules.keys()].some((key) => fs.existsSync(key)))
+        moveSignal(project, projectSignals.ofProject(record), "", owed);
     } else if (host.modules !== true)
       moveSignal(
         project,
         projectSignals.ofProject(record),
+        "",
         () => project.owed.size !== 0,
       );
     else
       for (const key of keys) {
         const module = project.modules.get(key);
         if (module !== undefined)
-          moveSignal(project, module.signal, () => project.owed.has(key));
+          moveSignal(project, module.signal, key, () => project.owed.has(key));
       }
   };
   const schedule = (
@@ -307,7 +318,8 @@ export function openHostWatchBridge(
       host.modules !== true && (building ? !settled : changed.length !== 0);
     if (!waits) {
       move(record, project, fresh);
-      for (const file of restored) moveSignal(project, file, () => true);
+      for (const file of restored)
+        moveSignal(project, file, undefined, () => true);
     }
     if (!project.watched) {
       // No watcher of this host observes the project. A compile that comes to
@@ -415,6 +427,7 @@ export function openHostWatchBridge(
       project.inputs?.map((input) => path.resolve(input.file)),
     );
     const inputs: TtscWatchInput[] = [];
+    const walks: Parameters<typeof recordWithout>[2] = new Map();
     for (const input of project.inputs ?? []) {
       if (files.has(path.resolve(input.file))) continue;
       const state = input.evidence?.state;
@@ -428,6 +441,7 @@ export function openHostWatchBridge(
         walked.files.some((file) => !known.has(path.resolve(file)))
       )
         return false;
+      walks.set(state.digest, walked.directories);
       inputs.push({
         evidence: {
           ...input.evidence,
@@ -442,6 +456,7 @@ export function openHostWatchBridge(
     }
     project.inputs = inputs;
     observer.replace(record, inputs, false, observer.begin());
+    recordWithout(record, files, walks);
     return true;
   };
 
@@ -774,6 +789,43 @@ function recordedInputs(
           );
         });
   return current ? projectRecordWatchInputs(record) : undefined;
+}
+
+/**
+ * Let a record state its project without the vanished `files` that reached no
+ * module. The next session would otherwise find the project moved and run every
+ * module once.
+ *
+ * @param walks The directories of the present walk, under the membership digest
+ *   it replaces. A record with another digest belongs to another generation, or
+ *   another compiler has restated it.
+ */
+function recordWithout(
+  file: string,
+  files: ReadonlySet<string>,
+  walks: Map<string, ReturnType<typeof walkProjectInputs>["directories"]>,
+): void {
+  try {
+    const record = readProjectRecordFile(file);
+    const directories =
+      record?.membership && walks.get(record.membership.digest);
+    if (!record?.membership || !directories) return;
+    writeProjectRecordFile(file, {
+      ...record,
+      inputs: Object.fromEntries(
+        Object.entries(record.inputs).filter(
+          ([input]) => !files.has(path.resolve(input)),
+        ),
+      ),
+      membership: {
+        digest: membershipRecordDigest(record.membership.policy, directories),
+        directories: directories.map((directory) => directory.path),
+        policy: record.membership.policy,
+      },
+    });
+  } catch {
+    // The next session then runs the modules, which is only slower.
+  }
 }
 
 /** A matcher that cannot answer reaches the module. */

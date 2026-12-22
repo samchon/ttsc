@@ -319,6 +319,11 @@ async function assertModuleSignals(): Promise<void> {
     fs.unlinkSync(project.source("b.ts"));
     settled("a deleted module");
     assert.equal(readProjectRecordFile(project.record)?.signal, 1);
+
+    // `ttsc clean` beside the running session takes the files, not the runs.
+    host.build("a.ts", "c.ts");
+    fs.rmSync(path.dirname(project.record), { recursive: true });
+    assert.deepEqual(host.hear("a.ts"), ["c.ts"]);
   } finally {
     await host.bridge.close();
   }
@@ -386,6 +391,8 @@ async function assertProjectSignal(): Promise<void> {
     assert.equal(host.bridge.owes(project.record), false);
     assert.deepEqual(host.advance(LONG), []);
     assert.equal(ask("b.ts"), true, "it runs when it returns");
+    fs.rmSync(path.dirname(project.record), { recursive: true });
+    assert.deepEqual(host.hear("types.d.ts"), ["project"], "after a clean");
   } finally {
     await host.bridge.close();
   }
