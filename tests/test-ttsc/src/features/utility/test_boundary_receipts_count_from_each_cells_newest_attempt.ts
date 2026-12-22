@@ -12,7 +12,8 @@ import { pathToFileURL } from "node:url";
  *
  * 1. Name the artifacts of a second attempt that repeated one of two cells.
  * 2. Require the second attempt for that cell and the first for the other.
- * 3. Refuse an artifact of an attempt that has not run yet.
+ * 3. Refuse an artifact of an attempt that has not run yet, and one without an
+ *    attempt.
  *
  * @evidence contracts/testing.md#behavioral-verification The function the workflow's script prints from receives names as the download step gives them.
  * @evidence contracts/testing.md#independent-expectations Literal attempts per cell state which folder each cell left last.
@@ -45,5 +46,9 @@ export async function test_boundary_receipts_count_from_each_cells_newest_attemp
   assert.throws(
     () => selectBoundaryAttempts(artifacts, 1),
     /linux-x64-2 is newer than attempt 1/,
+  );
+  assert.throws(
+    () => selectBoundaryAttempts(["boundary-observations-linux-x64"], 1),
+    /Unexpected artifact boundary-observations-linux-x64$/,
   );
 }
