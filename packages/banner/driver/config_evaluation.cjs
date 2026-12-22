@@ -23,12 +23,13 @@ function runBannerScriptConfigLoader(resolutions, host) {
 }
 
 // runBannerConfigLoader writes one JSON answer to the host's standard output: the
-// value of the config with the inputs its evaluation read, or the reason of a
-// failure. `load` imports the config, and `entry` names a config that no
+// value of the config or the reason of a failure, with the inputs the evaluation
+// read. `load` imports the config, and `entry` names a config that no
 // resolution leads to.
 async function runBannerConfigLoader(resolutions, host, load, entry) {
+  let recorder;
   try {
-    const recorder = resolutions.createResolutionInputRecorder();
+    recorder = resolutions.createResolutionInputRecorder();
     if (entry !== undefined) recorder.recordFile(entry);
     // Every resolution the config makes is recorded: through a resolve hook,
     // and on a runtime whose require.resolve bypasses the hooks, through the
@@ -36,10 +37,7 @@ async function runBannerConfigLoader(resolutions, host, load, entry) {
     resolutions.observeResolutions(recorder);
     const value = await evaluateBannerConfig(await load());
     // The inputs are complete only after the whole evaluation.
-    const { complete, hashes, inputs, realpaths } = recorder.finish();
-    host.stdout.write(
-      JSON.stringify({ value, complete, hashes, inputs, realpaths }),
-    );
+    host.stdout.write(JSON.stringify({ value, ...observationsOf(recorder) }));
   } catch (error) {
     // The stack is for the reader and goes to stderr. The reason is for the
     // parent, which reads stdout as the payload channel either way. The exit
@@ -48,14 +46,27 @@ async function runBannerConfigLoader(resolutions, host, load, entry) {
     // pipe write.
     host.stderr.write(error && error.stack ? error.stack : String(error));
     host.exitCode = 1;
+    // A failure stands until one of its inputs changes, and the broken file can
+    // be one the config imports (samchon/ttsc#2839). An answer without
+    // observations tells the parent that the inputs are unknown.
+    let observations;
+    try {
+      observations = observationsOf(recorder);
+    } catch {}
     host.stdout.write(
       JSON.stringify({
         __ttscLoaderError:
           error && error.message ? String(error.message) : String(error),
+        ...observations,
       }),
       () => host.exit(1),
     );
   }
+}
+
+function observationsOf(recorder) {
+  const { complete, hashes, inputs, realpaths } = recorder.finish();
+  return { complete, hashes, inputs, realpaths };
 }
 
 // evaluateBannerConfig unwraps the default export of a module and of a

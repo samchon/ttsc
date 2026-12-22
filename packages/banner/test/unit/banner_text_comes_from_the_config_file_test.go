@@ -17,7 +17,7 @@ import (
 // because the format of the file does not take part in it.
 //
 // 1. Reject a "configFile" that is no path or names no banner config.
-// 2. Resolve explicit files: a usable one, one with a byte order mark, and each unusable kind.
+// 2. Resolve explicit files: a usable one, one with a byte order mark, and each unusable kind, and compare the inputs each one reports.
 // 3. Resolve discovered files, and reject an empty search and an ambiguous directory.
 //
 // @evidence contracts/testing.md#behavioral-verification The banner resolver loads tsconfig-relative and discovered JSON text, accepts a byte order mark and names the reason for a wrong pointer type, a blank pointer, a foreign file name, a missing file, malformed JSON, a value without text, a bare string and empty text. An empty search names every supported suffix and the configFile remedy.
@@ -36,11 +36,34 @@ func TestBannerTextComesFromTheConfigFile(t *testing.T) {
       t.Fatalf("configFile %#v: %v", pointer, err)
     }
   }
-  if _, err := shared.BannerResolveBannerText(map[string]any{"configFile": "other.json"}, root, tsconfig); err == nil || !strings.Contains(err.Error(), "config file must be named") {
-    t.Fatalf("foreign config name: %v", err)
+  // resolve also returns what a host keeps the answer by.
+  resolve := func(configFile string) (string, string, error) {
+    reports := ""
+    proof := func(kind string) func(string, *string) {
+      return func(_ string, value *string) {
+        if value == nil {
+          kind = "no " + kind
+        }
+        reports += ", " + kind
+      }
+    }
+    text, err := shared.BannerResolveBannerTextWithReporters(
+      shared.ConfigLoaderEdge{}, map[string]any{"configFile": configFile}, root, tsconfig,
+      func(file string) { reports += "input " + filepath.Base(filepath.Dir(file)) }, proof("hash"), proof("path"),
+      func() { reports += ", incomplete" },
+    )
+    return text, reports, err
   }
-  if _, err := shared.BannerResolveBannerText(map[string]any{"configFile": "missing/banner.config.json"}, root, tsconfig); err == nil || !strings.Contains(err.Error(), "read config file") {
-    t.Fatalf("missing config: %v", err)
+  // A directory that wears the name cannot be read, and is there.
+  shared.WriteFile(t, filepath.Join(project, "unreadable", "banner.config.json", "child"), "")
+  for _, scenario := range []struct{ configFile, failure, reports string }{
+    {"other.json", "config file must be named", ""},
+    {"missing/banner.config.json", "read config file", "input missing, no hash, no path"},
+    {"unreadable/banner.config.json", "read config file", "input unreadable"},
+  } {
+    if _, reports, err := resolve(scenario.configFile); err == nil || !strings.Contains(err.Error(), scenario.failure) || reports != scenario.reports {
+      t.Errorf("%s: reported %q err=%v, want %q and an error with %q", scenario.configFile, reports, err, scenario.reports, scenario.failure)
+    }
   }
 
   for name, scenario := range map[string]struct{ body, text, failure string }{
@@ -52,7 +75,10 @@ func TestBannerTextComesFromTheConfigFile(t *testing.T) {
     "empty-text":  {body: `{"text":""}`, failure: "must be a non-empty string"},
   } {
     shared.WriteFile(t, filepath.Join(project, name, "banner.config.json"), scenario.body)
-    text, err := shared.BannerResolveBannerText(map[string]any{"configFile": name + "/banner.config.json"}, root, tsconfig)
+    text, reports, err := resolve(name + "/banner.config.json")
+    if want := "input " + name + ", hash, path"; reports != want {
+      t.Errorf("%s: reported %q, want %q", name, reports, want)
+    }
     if scenario.failure == "" && (err != nil || text != scenario.text) {
       t.Errorf("%s: text=%q err=%v, want %q", name, text, err, scenario.text)
     }

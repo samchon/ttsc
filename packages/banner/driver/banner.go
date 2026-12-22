@@ -6,7 +6,9 @@ import (
   "crypto/sha256"
   _ "embed"
   "encoding/json"
+  "errors"
   "fmt"
+  "io/fs"
   "os"
   "os/exec"
   "path/filepath"
@@ -62,7 +64,8 @@ func validateBannerConfig(config map[string]any) error {
 // SourcePreamble resolves the banner text from the plugin config and returns it
 // formatted as JSDoc source for the host to prepend before parsing.
 //
-// Failure returns no preamble and does not report dependency completeness.
+// Failure returns no preamble and does not report dependency completeness. It
+// does report the config inputs that led to it.
 // Successful evaluation reports universal config inputs because the same banner
 // text applies to every file. The host invokes this operation once per Program,
 // then its filesystem wrapper injects the returned text and applies emit policy.
@@ -183,11 +186,14 @@ func resolveBannerText(edge configLoaderEdge, config map[string]any, cwd, tsconf
     }
     location = discovered
   }
+  // A failure has inputs too. A watching host waits for one of them to change,
+  // so it must hear about the imported file that is to be repaired
+  // (samchon/ttsc#2839).
   loaded, err := loadBannerConfigFileWithInputs(edge, location, resolutionRoot)
+  reportBannerConfigInputs(loaded, reporter)
   if err != nil {
     return "", err
   }
-  reportBannerConfigInputs(loaded, reporter)
   text, ok, err := bannerTextFromConfigValue(loaded.Value, filepath.Base(location))
   if err != nil {
     return "", err
@@ -291,21 +297,27 @@ func tsconfigBaseDir(cwd, tsconfigPath string) string {
 // run under Node, TypeScript variants compile and run via ttsx in a temp
 // directory, and JSON files are parsed natively. A process starts only when
 // edge.evaluations holds no current value. The value is validated by
-// bannerTextFromConfigValue, not here.
+// bannerTextFromConfigValue, not here. An error comes with the inputs that led
+// to it, and with an incomplete observation when they are unknown.
 //
 // resolutionRoot is the project directory the TypeScript branch anchors its
 // toolchain resolution on when the config file's own ancestry answers nothing;
 // see configToolAnchors. The JSON and JS branches spawn no ttsx and ignore it.
 func loadBannerConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (configevaluations.Evaluation, error) {
   if !isBannerConfigFileName(filepath.Base(location)) {
-    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: config file must be named banner.config.{ts,cts,mts,js,cjs,mjs,json}: %s", location)
+    // The plugin entry alone decides this, and nothing was read.
+    return configevaluations.Evaluation{Complete: true}, fmt.Errorf("@ttsc/banner: config file must be named banner.config.{ts,cts,mts,js,cjs,mjs,json}: %s", location)
   }
   ext := strings.ToLower(filepath.Ext(location))
   switch ext {
   case ".json":
     body, err := os.ReadFile(location)
     if err != nil {
-      return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: read config file %s: %w", location, err)
+      unread := configevaluations.Evaluation{Complete: true, Inputs: []string{location}}
+      if errors.Is(err, fs.ErrNotExist) {
+        unread.Hashes, unread.Realpaths = map[string]*string{location: nil}, map[string]*string{location: nil}
+      }
+      return unread, fmt.Errorf("@ttsc/banner: read config file %s: %w", location, err)
     }
     value, err := parseBannerJSONConfigFile(location, body)
     digest := fmt.Sprintf("%x", sha256.Sum256(body))
@@ -441,17 +453,17 @@ func bannerScriptConfigLoaderCommand(location string) *exec.Cmd {
 // The loader's stack already reached this process's stderr as it ran. What it
 // could not put there is a reason a caller can act on, so that arrives through
 // the payload channel instead, and only a process without one is described by
-// how it ended.
+// how it ended. The inputs the loader observed come with either error.
 func settleBannerConfigLoader(kind, location string, output []byte, failure error) (configevaluations.Evaluation, error) {
+  loaded, err := decodeBannerConfigLoaderOutput(output)
   if failure != nil {
     if reason := loaderFailureReason(output); reason != "" {
-      return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: load %s %s: %s", kind, location, reason)
+      return loaded, fmt.Errorf("@ttsc/banner: load %s %s: %s", kind, location, reason)
     }
-    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: load %s %s: %w", kind, location, failure)
+    return loaded, fmt.Errorf("@ttsc/banner: load %s %s: %w", kind, location, failure)
   }
-  loaded, err := decodeBannerConfigLoaderOutput(output)
   if err != nil {
-    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: parse %s %s output: %w", kind, location, err)
+    return loaded, fmt.Errorf("@ttsc/banner: parse %s %s output: %w", kind, location, err)
   }
   return loaded, nil
 }
@@ -459,7 +471,8 @@ func settleBannerConfigLoader(kind, location string, output []byte, failure erro
 // decodeBannerConfigLoaderOutput requires the value and recorder snapshot from
 // the executed loader. Accepting a bare value would report complete dependency
 // observations even though no observations were returned. Missing probe values
-// remain legitimate nullable entries inside the snapshot maps.
+// remain legitimate nullable entries inside the snapshot maps. The error of a
+// loader that named its failure comes with the snapshot it sent.
 func decodeBannerConfigLoaderOutput(output []byte) (configevaluations.Evaluation, error) {
   var envelope struct {
     Complete *bool `json:"complete"`
@@ -473,17 +486,20 @@ func decodeBannerConfigLoaderOutput(output []byte) (configevaluations.Evaluation
   if err := json.Unmarshal(output, &envelope); err != nil {
     return configevaluations.Evaluation{}, err
   }
-  if envelope.Error != "" {
-    return configevaluations.Evaluation{}, fmt.Errorf("%s", envelope.Error)
+  observed := configevaluations.Evaluation{}
+  if envelope.Complete != nil && envelope.Inputs != nil && envelope.Hashes != nil && envelope.Realpaths != nil {
+    observed = configevaluations.Evaluation{Complete: *envelope.Complete, Hashes: envelope.Hashes, Inputs: envelope.Inputs, Realpaths: envelope.Realpaths}
   }
-  if len(envelope.Value) == 0 || envelope.Complete == nil || envelope.Inputs == nil || envelope.Hashes == nil || envelope.Realpaths == nil {
+  if envelope.Error != "" {
+    return observed, fmt.Errorf("%s", envelope.Error)
+  }
+  if len(envelope.Value) == 0 || observed.Inputs == nil {
     return configevaluations.Evaluation{}, fmt.Errorf("config loader must return a value with dependency observations")
   }
-  var value any
-  if err := json.Unmarshal(envelope.Value, &value); err != nil {
+  if err := json.Unmarshal(envelope.Value, &observed.Value); err != nil {
     return configevaluations.Evaluation{}, err
   }
-  return configevaluations.Evaluation{Complete: *envelope.Complete, Hashes: envelope.Hashes, Inputs: envelope.Inputs, Realpaths: envelope.Realpaths, Value: value}, nil
+  return observed, nil
 }
 
 // loadBannerTypeScriptConfigFileWithInputs compiles and runs a TypeScript banner

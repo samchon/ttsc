@@ -33,7 +33,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The production resolver sends the exact command, stdin program, NODE_PATH, loader directory files and streams, and turns each supplied end of the process into the text with its reported inputs or into the error a user reads. Failing preparations start nothing and leave no directory.
 // @evidence contracts/testing.md#independent-expectations Arguments, the loader module and the stdin program are written out here, with only the embedded sources read from their files. Answers are literal bytes of the loader's protocol, and errors are literal texts.
-// @evidence contracts/testing.md#distinguishing-cases Three script and three TypeScript extensions take different commands. A failed process with a reason, without one, with unreadable output, killed or never found differ, and so does an answer that lacks one observation from an incomplete one and a moved input without proof. The record store variable alone decides where the loader directory lies.
+// @evidence contracts/testing.md#distinguishing-cases Three script and three TypeScript extensions take different commands. A failed process with a reason and its inputs, with a reason alone, without one, with unreadable output, killed or never found differ, and so does an answer that lacks one observation from an incomplete one and a moved input without proof. The record store variable alone decides where the loader directory lies.
 // @evidence contracts/testing.md#execution-ownership The driver runs in the Go test process over ordinary files. The process is a supplied function, and the last step refuses an absent program before any process exists.
 func TestConfigLoaderProcess(t *testing.T) {
   shared.ShedConfigToolEnvironment(t)
@@ -195,6 +195,7 @@ func TestConfigLoaderProcess(t *testing.T) {
       ended  error
       want   string
     }{
+      {strings.Replace(answer, `"value":{"text":"evaluated"}`, `"__ttscLoaderError":"the reason"`, 1), exit, "load KIND: the reason"},
       {`{"__ttscLoaderError":"the reason"}`, exit, "load KIND: the reason"},
       {``, exit, "load KIND: exit status 7"},
       {`half an ans`, exit, "load KIND: exit status 7"},
@@ -212,8 +213,14 @@ func TestConfigLoaderProcess(t *testing.T) {
     } {
       got, err := load(answering(scenario.output, scenario.ended), format.config)
       want := "@ttsc/banner: " + strings.Replace(scenario.want, "KIND", format.kind+" "+format.config, 1)
-      if err == nil || err.Error() != want || !reflect.DeepEqual(got, outcome{}) {
-        t.Errorf("answer %q with %v: got %+v err=%v, want %q", scenario.output, scenario.ended, got, err, want)
+      // The inputs of a failure are what the loader observed, or unknown.
+      reported := outcome{incomplete: 1}
+      if strings.Contains(scenario.output, `"the reason","complete"`) {
+        reported = evaluated
+        reported.text = ""
+      }
+      if err == nil || err.Error() != want || !reflect.DeepEqual(got, reported) {
+        t.Errorf("answer %q with %v: got %+v err=%v, want %+v and %q", scenario.output, scenario.ended, got, err, reported, want)
       }
       if scenario.ended != nil && !strings.Contains(scenario.output, "Error") && !errors.Is(err, scenario.ended) {
         t.Errorf("answer %q lost its cause %v", scenario.output, scenario.ended)
