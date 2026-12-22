@@ -3,7 +3,6 @@ package driver_test
 import (
   "encoding/json"
   "testing"
-  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -20,9 +19,9 @@ import (
 // 3. Request a custom source action.
 // 4. Assert the result is empty and no upstream frame is sent.
 //
-// @evidence contracts/testing.md#behavioral-verification Proxy.Run answers dirty custom actions locally with no upstream frame in 150ms.
+// @evidence contracts/testing.md#behavioral-verification Proxy.Run answers dirty custom actions locally; the next message upstream receives is the one sent after them.
 // @evidence contracts/testing.md#independent-expectations Disabled upstream provider and unsaved disk-backed work cannot serve the request.
-// @evidence contracts/testing.md#distinguishing-cases Dirty custom action with disabled provider is covered; the bounded window cannot prove permanent silence.
+// @evidence contracts/testing.md#distinguishing-cases Dirty custom action with disabled provider is covered; a clean document has its own case.
 // @evidence contracts/testing.md#execution-ownership Go unit TestLSPProxyDirtyDocumentCustomCodeActionWithoutUpstreamProviderIsLocal in test/driver invokes NewProxy and Proxy.Run on in-memory pipes with injected sources/providers. No installed editor, sidecar or upstream process is launched.
 func TestLSPProxyDirtyDocumentCustomCodeActionWithoutUpstreamProviderIsLocal(t *testing.T) {
   h := newProxyHarness(t, &stubSource{})
@@ -35,8 +34,8 @@ func TestLSPProxyDirtyDocumentCustomCodeActionWithoutUpstreamProviderIsLocal(t *
   _ = h.recvUpstream()
 
   h.sendEditor([]byte(`{"jsonrpc":"2.0","id":2,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"file:///a.ts"},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"context":{"diagnostics":[],"only":["source.custom"]}}}`))
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
   body := h.recvEditor()
+  h.expectNoUpstreamFrame()
   var decoded struct {
     ID     int                    `json:"id"`
     Result []driver.LSPCodeAction `json:"result"`

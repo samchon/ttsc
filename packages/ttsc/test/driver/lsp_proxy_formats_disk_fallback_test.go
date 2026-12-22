@@ -3,7 +3,6 @@ package driver_test
 import (
   "encoding/json"
   "testing"
-  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -93,7 +92,7 @@ func TestLSPProxyFormatsPatchedBufferAfterIncrementalDidChange(t *testing.T) {
     "options":      map[string]any{"tabSize": 2, "insertSpaces": true},
   })
   h.sendEditor(request(11, "textDocument/formatting", formatParams))
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
+  h.expectNoUpstreamFrame()
 
   drainFormattingResponse(t, h, 11)
   if gotContent == diskContent {
@@ -147,7 +146,7 @@ func TestLSPProxyFormatsDiskAfterRangedDidChangeWithoutBase(t *testing.T) {
     "options":      map[string]any{"tabSize": 2, "insertSpaces": true},
   })
   h.sendEditor(request(14, "textDocument/formatting", formatParams))
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
+  h.expectNoUpstreamFrame()
 
   drainFormattingResponse(t, h, 14)
   if gotContent != diskContent {
@@ -206,7 +205,7 @@ func TestLSPProxyPatchesRangedDidChangeWithUTF16Offsets(t *testing.T) {
     "options":      map[string]any{"tabSize": 2, "insertSpaces": true},
   })
   h.sendEditor(request(15, "textDocument/formatting", formatParams))
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
+  h.expectNoUpstreamFrame()
 
   drainFormattingResponse(t, h, 15)
   if gotContent != patchedBuffer {
@@ -237,7 +236,7 @@ func TestLSPProxyFormatsDiskOnCacheMiss(t *testing.T) {
     "options":      map[string]any{"tabSize": 2, "insertSpaces": true},
   })
   h.sendEditor(request(12, "textDocument/formatting", formatParams))
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
+  h.expectNoUpstreamFrame()
 
   drainFormattingResponse(t, h, 12)
   if gotContent != diskContent {
@@ -280,7 +279,7 @@ func TestLSPProxyFormatsDiskAfterDidClose(t *testing.T) {
     "options":      map[string]any{"tabSize": 2, "insertSpaces": true},
   })
   h.sendEditor(request(13, "textDocument/formatting", formatParams))
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
+  h.expectNoUpstreamFrame()
 
   drainFormattingResponse(t, h, 13)
   if gotContent != diskContent {

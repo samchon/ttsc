@@ -4,6 +4,7 @@ import (
   "fmt"
   "sync"
   "testing"
+  "testing/synctest"
   "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -22,11 +23,15 @@ import (
 // 3. Release the stale plugin run.
 // 4. Assert no stale plugin publish reaches the editor.
 //
-// @evidence contracts/testing.md#behavioral-verification Proxy.Run forwards version 2 and sends no stale follow-up during 150ms.
+// @evidence contracts/testing.md#behavioral-verification Proxy.Run forwards version 2 and sends no stale follow-up once the released run has settled.
 // @evidence contracts/testing.md#independent-expectations Authored versions 1 then 2 establish stale ownership.
-// @evidence contracts/testing.md#distinguishing-cases Blocked older work contrasts with newer upstream publication; the silence observation is bounded.
+// @evidence contracts/testing.md#distinguishing-cases Blocked older work contrasts with newer upstream publication.
 // @evidence contracts/testing.md#execution-ownership Go unit TestLSPProxyDropsStaleAsyncPluginDiagnostics in test/driver invokes NewProxy and Proxy.Run on in-memory pipes with injected sources/providers. No installed editor, sidecar or upstream process is launched.
 func TestLSPProxyDropsStaleAsyncPluginDiagnostics(t *testing.T) {
+  synctest.Test(t, verifyStaleAsyncPluginDiagnosticsAreDropped)
+}
+
+func verifyStaleAsyncPluginDiagnosticsAreDropped(t *testing.T) {
   release := make(chan struct{})
   started := make(chan struct{}, 1)
   var releaseCallbackOnce sync.Once
@@ -62,5 +67,5 @@ func TestLSPProxyDropsStaleAsyncPluginDiagnostics(t *testing.T) {
     t.Fatalf("newer upstream publication was not forwarded unchanged:\n%s", got)
   }
   releaseCallback()
-  h.expectNoEditorFrame(150 * time.Millisecond)
+  h.expectNoEditorFrame()
 }

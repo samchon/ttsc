@@ -4,7 +4,7 @@ import (
   "encoding/json"
   "strconv"
   "testing"
-  "time"
+  "testing/synctest"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -27,7 +27,7 @@ import (
 //  3. Send documentSymbol and references requests and assert each reaches
 //     upstream verbatim while the editor receives no locally produced frame.
 //
-// @evidence contracts/testing.md#behavioral-verification Actual proxy dispatch over in-memory frames: the initialize response's documentSymbolProvider and referencesProvider values, the verbatim upstream bytes of both requests, and the absence of an editor frame within the authored 150 ms window.
+// @evidence contracts/testing.md#behavioral-verification Actual proxy dispatch over in-memory frames: the initialize response's documentSymbolProvider and referencesProvider values, the verbatim upstream bytes of both requests, and the absence of an editor frame once the proxy has settled.
 // @evidence contracts/testing.md#independent-expectations Upstream ownership follows from the proxy owning neither method; expected capability values are the literal values the simulated upstream sent, and expected requests are the editor's own bytes.
 // @evidence contracts/testing.md#distinguishing-cases The advertised and not-advertised initialize results differ only in the two capabilities. The not-advertised case is the one where a local fallback would add the capability and answer locally, so it distinguishes forwarding from fallback; the advertised case guards against dropping or rewriting an advertised value.
 // @evidence contracts/testing.md#execution-ownership A unit test in ./test/driver drives the in-process Go proxy through the shared in-memory harness with NullPluginSource; no upstream process, compiler Program, installed consumer or editor runs.
@@ -46,7 +46,7 @@ func TestLSPProxyForwardsSymbolQueriesWhetherOrNotUpstreamAdvertises(t *testing.
     },
   }
   for _, testCase := range cases {
-    t.Run(testCase.name, func(t *testing.T) {
+    verify := func(t *testing.T) {
       h := newProxyHarness(t, nil)
 
       h.sendEditor([]byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}`))
@@ -100,8 +100,9 @@ func TestLSPProxyForwardsSymbolQueriesWhetherOrNotUpstreamAdvertises(t *testing.
           t.Fatalf("%s was not forwarded verbatim:\ngot:  %s\nwant: %s", request.method, got, body)
         }
       }
-      h.expectNoEditorFrame(150 * time.Millisecond)
-    })
+      h.expectNoEditorFrame()
+    }
+    t.Run(testCase.name, func(t *testing.T) { synctest.Test(t, verify) })
   }
 }
 

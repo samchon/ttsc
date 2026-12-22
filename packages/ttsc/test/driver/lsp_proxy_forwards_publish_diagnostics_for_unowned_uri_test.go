@@ -3,7 +3,7 @@ package driver_test
 import (
   "bytes"
   "testing"
-  "time"
+  "testing/synctest"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -19,13 +19,17 @@ import (
 // 1. Configure a source that contributes only for /a.ts.
 // 2. Send upstream publishDiagnostics for /b.ts.
 // 3. Assert the editor receives the original bytes.
-// 4. Assert no further editor frame arrives within a short window.
+// 4. Assert no further editor frame arrives once the merge has settled.
 //
-// @evidence contracts/testing.md#behavioral-verification Proxy.Run forwards the upstream /b.ts publication unchanged and emits no additional frame within 150ms when the plugin contributes only for /a.ts.
+// @evidence contracts/testing.md#behavioral-verification Proxy.Run forwards the upstream /b.ts publication unchanged and emits no additional frame when the plugin contributes only for /a.ts.
 // @evidence contracts/testing.md#independent-expectations The authored upstream bytes and distinct URI ownership establish that /b.ts has no plugin merge to publish.
-// @evidence contracts/testing.md#distinguishing-cases Owned /a.ts source data versus unowned /b.ts input is the contrast; the trailing bounded silence check detects a spurious second publication.
+// @evidence contracts/testing.md#distinguishing-cases Owned /a.ts source data versus unowned /b.ts input is the contrast; the trailing silence check detects a spurious second publication.
 // @evidence contracts/testing.md#execution-ownership The Go test/driver pipe harness runs the proxy against a URI-keyed diagnostic stub, without a real sidecar.
 func TestLSPProxyForwardsPublishDiagnosticsForUnownedURI(t *testing.T) {
+  synctest.Test(t, verifyPublishDiagnosticsForUnownedURI)
+}
+
+func verifyPublishDiagnosticsForUnownedURI(t *testing.T) {
   source := &stubSource{
     diagnostics: map[string][]driver.LSPDiagnostic{
       "file:///a.ts": {{Message: "only-for-a"}},
@@ -38,5 +42,5 @@ func TestLSPProxyForwardsPublishDiagnosticsForUnownedURI(t *testing.T) {
   if got := h.recvEditor(); !bytes.Equal(got, upstream) {
     t.Fatalf("non-targeted URI was rewritten:\ngot:  %s\nwant: %s", got, upstream)
   }
-  h.expectNoEditorFrame(150 * time.Millisecond)
+  h.expectNoEditorFrame()
 }

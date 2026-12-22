@@ -3,6 +3,7 @@ package driver_test
 import (
   "sync"
   "testing"
+  "testing/synctest"
   "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -68,11 +69,15 @@ func (s *slowExternalProjectDiagnosticsSource) InvalidateResidentProgramsForWatc
 //  2. Report a newer event before releasing the stale computation.
 //  3. Observe only the empty publication from the queued latest generation.
 //
-// @evidence contracts/testing.md#behavioral-verification Proxy.Run performs two external refresh calls, publishes only the empty current result at the config URI, and produces no further frame within 150ms.
+// @evidence contracts/testing.md#behavioral-verification Proxy.Run performs two external refresh calls, publishes only the empty current result at the config URI, and produces no further frame once all work has settled.
 // @evidence contracts/testing.md#independent-expectations The controlled first callback contributes stale while its successor is empty; a later watched event must make the first publication ineligible.
-// @evidence contracts/testing.md#distinguishing-cases A second event during blocked first work exercises coalesced rerun and exact two-call count; the trailing silence check has a bounded window.
+// @evidence contracts/testing.md#distinguishing-cases A second event during blocked first work exercises coalesced rerun and exact two-call count.
 // @evidence contracts/testing.md#execution-ownership Go test/driver drives watched-file frames through the pipe proxy with an in-memory project diagnostic source, not a filesystem watcher service.
 func TestLSPProxyExternalProjectDiagnosticsDiscardStaleGeneration(t *testing.T) {
+  synctest.Test(t, verifyExternalProjectDiagnosticsDiscardStaleGeneration)
+}
+
+func verifyExternalProjectDiagnosticsDiscardStaleGeneration(t *testing.T) {
   const externalURI = "file:///project/docs/spec.md"
   source := &slowExternalProjectDiagnosticsSource{
     externalURI: externalURI,
@@ -111,7 +116,7 @@ func TestLSPProxyExternalProjectDiagnosticsDiscardStaleGeneration(t *testing.T) 
     publication.Diagnostics == nil || len(publication.Diagnostics) != 0 {
     t.Fatalf("latest project publication = %#v", publication)
   }
-  h.expectNoEditorFrame(150 * time.Millisecond)
+  h.expectNoEditorFrame()
   source.mu.Lock()
   defer source.mu.Unlock()
   if source.calls != 2 {

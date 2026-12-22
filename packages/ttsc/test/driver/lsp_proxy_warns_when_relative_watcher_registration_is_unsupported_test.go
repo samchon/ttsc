@@ -4,7 +4,7 @@ import (
   "bytes"
   "path/filepath"
   "testing"
-  "time"
+  "testing/synctest"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -21,13 +21,17 @@ import (
 //     pattern support, while a declared input sits outside the project.
 //  2. Complete the initialize handshake.
 //  3. Assert the proxy logs the unsupported-capability notice.
-//  4. Observe no further editor frame within 100ms.
+//  4. Observe no further editor frame once all work has settled.
 //
-// @evidence contracts/testing.md#behavioral-verification Proxy.Run logs unsupported relative-pattern capability and sends no registration during 100ms.
+// @evidence contracts/testing.md#behavioral-verification Proxy.Run logs unsupported relative-pattern capability and sends no registration.
 // @evidence contracts/testing.md#independent-expectations The client lacks relative support and the authored input is outside its project.
-// @evidence contracts/testing.md#distinguishing-cases Dynamic registration true with relative support false differs from supported registration; silence is bounded.
+// @evidence contracts/testing.md#distinguishing-cases Dynamic registration true with relative support false differs from supported registration.
 // @evidence contracts/testing.md#execution-ownership Go unit TestLSPProxyWarnsWhenRelativeWatcherRegistrationIsUnsupported in test/driver invokes NewProxy and Proxy.Run on in-memory pipes with injected sources/providers. No installed editor, sidecar or upstream process is launched.
 func TestLSPProxyWarnsWhenRelativeWatcherRegistrationIsUnsupported(t *testing.T) {
+  synctest.Test(t, verifyUnsupportedRelativeWatcherRegistrationWarns)
+}
+
+func verifyUnsupportedRelativeWatcherRegistrationWarns(t *testing.T) {
   root := t.TempDir()
   external := t.TempDir()
   source := &projectInputRegistrationSource{
@@ -51,5 +55,5 @@ func TestLSPProxyWarnsWhenRelativeWatcherRegistrationIsUnsupported(t *testing.T)
     !bytes.Contains(notice, []byte(`dynamic relative file-pattern`)) {
     t.Fatalf("unsupported client notice = %s", notice)
   }
-  h.expectNoEditorFrame(100 * time.Millisecond)
+  h.expectNoEditorFrame()
 }

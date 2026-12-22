@@ -4,12 +4,11 @@ import (
   "encoding/json"
   "strings"
   "testing"
-  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
-// TestLSPProxyReportsNotHandledOwnedCommandError Verifies that an advertised command returning ErrCommandNotHandled produces a local error with advertised but not handled and no fallback during 150 milliseconds.
+// TestLSPProxyReportsNotHandledOwnedCommandError Verifies that an advertised command returning ErrCommandNotHandled produces a local error with advertised but not handled and no fallback upstream.
 //
 // Owned failed routing contrasts with unowned forwarding and owned no-op success.
 //
@@ -18,10 +17,10 @@ import (
 // 3. Assert the editor sees an error response.
 // 4. Assert upstream sees no fallback frame.
 //
-// @evidence contracts/testing.md#behavioral-verification An advertised command returning ErrCommandNotHandled produces a local error with advertised but not handled and no fallback during the 150ms observation window.
+// @evidence contracts/testing.md#behavioral-verification An advertised command returning ErrCommandNotHandled produces a local error with advertised but not handled and no fallback before a later message reaches upstream.
 // @evidence contracts/testing.md#independent-expectations Advertising a command commits local ownership; the authored stub failure must not replay upstream.
 // @evidence contracts/testing.md#distinguishing-cases Owned failed routing contrasts with unowned forwarding and owned no-op success.
-// @evidence contracts/testing.md#execution-ownership The Go callback and pipe proxy execute locally, with upstream silence observed for 150 milliseconds. Go discovers TestLSPProxyReportsNotHandledOwnedCommandError under ./test/driver.
+// @evidence contracts/testing.md#execution-ownership The Go callback and pipe proxy execute locally, with upstream observed by what it receives next. Go discovers TestLSPProxyReportsNotHandledOwnedCommandError under ./test/driver.
 func TestLSPProxyReportsNotHandledOwnedCommandError(t *testing.T) {
   source := &stubSource{
     commands: []string{"ttsc.lint.fix"},
@@ -41,5 +40,5 @@ func TestLSPProxyReportsNotHandledOwnedCommandError(t *testing.T) {
   if !strings.Contains(string(body), `advertised but not handled`) {
     t.Fatalf("not-handled detail missing:\n%s", body)
   }
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
+  h.expectNoUpstreamFrame()
 }

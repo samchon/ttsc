@@ -6,6 +6,7 @@ import (
   "sync"
   "sync/atomic"
   "testing"
+  "testing/synctest"
   "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -23,11 +24,15 @@ import (
 // 3. Release the first run.
 // 4. Assert the older result is dropped.
 //
-// @evidence contracts/testing.md#behavioral-verification Proxy.Run publishes only new from the second versionless save and suppresses the released first old result during the 150ms window.
+// @evidence contracts/testing.md#behavioral-verification Proxy.Run publishes only new from the second versionless save and suppresses the released first old result.
 // @evidence contracts/testing.md#independent-expectations Later same-URI generation wins independently of a version field; authored old/new messages identify which computation reached the editor.
-// @evidence contracts/testing.md#distinguishing-cases A blocked first save and completed second save exercise out-of-order completion; absence of a later old frame is observed for a bounded interval.
+// @evidence contracts/testing.md#distinguishing-cases A blocked first save and completed second save exercise out-of-order completion; absence of a later old frame is observed once the released work has settled.
 // @evidence contracts/testing.md#execution-ownership The Go test/driver pipe harness and controlled diagnostic callback execute the real proxy in process without sidecars.
 func TestLSPProxyDropsOlderVersionlessPluginDiagnosticsGeneration(t *testing.T) {
+  synctest.Test(t, verifyOlderVersionlessPluginDiagnosticsAreDropped)
+}
+
+func verifyOlderVersionlessPluginDiagnosticsAreDropped(t *testing.T) {
   firstStarted := make(chan struct{})
   releaseFirst := make(chan struct{})
   var calls atomic.Int32
@@ -80,5 +85,5 @@ func TestLSPProxyDropsOlderVersionlessPluginDiagnosticsGeneration(t *testing.T) 
     t.Fatalf("newest publication did not contain only the new finding:\n%s", body)
   }
   releaseCallback()
-  h.expectNoEditorFrame(150 * time.Millisecond)
+  h.expectNoEditorFrame()
 }

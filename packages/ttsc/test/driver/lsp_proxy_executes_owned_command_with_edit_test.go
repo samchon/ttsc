@@ -4,7 +4,6 @@ import (
   "encoding/json"
   "strings"
   "testing"
-  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -12,16 +11,16 @@ import (
 // TestLSPProxyExecutesOwnedCommandWithEdit Verifies the local dispatch
 // path for ttsc-owned executeCommand requests when the source returns a
 // WorkspaceEdit. The proxy must respond directly to the editor with the
-// edit in the result field; the harness observes no forwarded request within
-// its 150ms window. This local dispatch lets plugin commands work
+// edit in the result field and never forward the request: a message sent after
+// it reaches upstream first. This local dispatch lets plugin commands work
 // without an upstream code action provider.
 //
 // 1. Configure a source that owns "ttsc.lint.fix" and returns a WorkspaceEdit.
 // 2. Send an executeCommand request for that command.
 // 3. Assert the editor sees the WorkspaceEdit in result.
-// 4. Assert upstream sees no frame within a short window.
+// 4. Assert the next frame upstream sees is a later message.
 //
-// @evidence contracts/testing.md#behavioral-verification Proxy.Run returns the owned command edit with changes, newText X and id 5, and sends no upstream frame within 150ms.
+// @evidence contracts/testing.md#behavioral-verification Proxy.Run returns the owned command edit with changes, newText X and id 5, and forwards nothing before a later message.
 // @evidence contracts/testing.md#independent-expectations The stub owns ttsc.lint.fix and supplies the literal edit, so local dispatch must return that edit for the same request id.
 // @evidence contracts/testing.md#distinguishing-cases An owned request with a non-nil WorkspaceEdit owns the success branch; notifications, malformed params and unowned commands are separate cases.
 // @evidence contracts/testing.md#execution-ownership The Go test/driver pipe harness invokes the real proxy against a stub source; no tsgo process is required for the local-dispatch semantics.
@@ -75,5 +74,5 @@ func TestLSPProxyExecutesOwnedCommandWithEdit(t *testing.T) {
     t.Fatalf("response did not echo request id:\n%s", body)
   }
 
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
+  h.expectNoUpstreamFrame()
 }

@@ -3,7 +3,6 @@ package driver_test
 import (
   "encoding/json"
   "testing"
-  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -17,9 +16,9 @@ import (
 //
 // 1. Mark a document dirty with didChange.
 // 2. Request a ttsc-only source action for that URI.
-// 3. Observe an empty local action array and no upstream frame within 150ms.
+// 3. Observe an empty local action array and a later message as upstream's next frame.
 //
-// @evidence contracts/testing.md#behavioral-verification Proxy.Run returns an empty action result and sends no upstream frame within 150ms for a dirty fix-all URI.
+// @evidence contracts/testing.md#behavioral-verification Proxy.Run returns an empty action result for a dirty fix-all URI and forwards nothing before a later message.
 // @evidence contracts/testing.md#independent-expectations A plugin-only saved-file action must not be supplied for unsaved text, and this action kind has no upstream fallback.
 // @evidence contracts/testing.md#distinguishing-cases An already dirty document with context.only source.fixAll.ttsc owns this empty local response branch.
 // @evidence contracts/testing.md#execution-ownership Go test/driver runs the pipe proxy with configured stub actions; the test asserts the returned empty set, not a direct callback count.
@@ -33,8 +32,8 @@ func TestLSPProxySuppressesDirtyDocumentPluginOnlyCodeAction(t *testing.T) {
   _ = h.recvUpstream()
 
   h.sendEditor([]byte(`{"jsonrpc":"2.0","id":1,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"file:///a.ts"},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"context":{"diagnostics":[],"only":["source.fixAll.ttsc"]}}}`))
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
   body := h.recvEditor()
+  h.expectNoUpstreamFrame()
   var decoded struct {
     Result []driver.LSPCodeAction `json:"result"`
   }

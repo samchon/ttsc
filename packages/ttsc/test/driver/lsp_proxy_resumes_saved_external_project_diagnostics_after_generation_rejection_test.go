@@ -3,6 +3,7 @@ package driver_test
 import (
   "sync"
   "testing"
+  "testing/synctest"
   "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -70,6 +71,10 @@ func (*savedExternalProjectDiagnosticsRaceSource) InvalidateResidentProgramsForW
 // @evidence contracts/testing.md#distinguishing-cases Dirty deferral, blocked resumed refresh, newer publication, and retry form one transition chain.
 // @evidence contracts/testing.md#execution-ownership A specialized Go stub and pipe proxy use mutex counters and channel-controlled release without a native producer. Go discovers TestLSPProxyResumesSavedExternalProjectDiagnosticsAfterGenerationRejection under ./test/driver.
 func TestLSPProxyResumesSavedExternalProjectDiagnosticsAfterGenerationRejection(t *testing.T) {
+  synctest.Test(t, verifyRejectedProjectClearIsRetriedAfterSave)
+}
+
+func verifyRejectedProjectClearIsRetriedAfterSave(t *testing.T) {
   const externalURI = "file:///project/docs/spec.md"
   const documentURI = "file:///project/src/dirty.ts"
   source := &savedExternalProjectDiagnosticsRaceSource{
@@ -99,7 +104,8 @@ func TestLSPProxyResumesSavedExternalProjectDiagnosticsAfterGenerationRejection(
   h.sendEditor([]byte(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///project/src/dirty.ts","version":1,"languageId":"typescript","text":"unsaved"}}}`))
   _ = h.recvUpstream()
   sendWatchedFileChange(t, h, externalURI)
-  time.Sleep(150 * time.Millisecond)
+  time.Sleep(time.Second)
+  synctest.Wait()
   source.mu.Lock()
   callsWhileDirty := source.calls
   source.mu.Unlock()

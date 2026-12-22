@@ -4,7 +4,6 @@ import (
   "encoding/json"
   "errors"
   "testing"
-  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -25,7 +24,7 @@ var errFormatterBoom = errors.New("formatter boom")
 // @evidence contracts/testing.md#behavioral-verification Proxy.Run dispatches formatting locally, passes const dirty=2 with hasContent true and returns the one authored TextEdit with id 7.
 // @evidence contracts/testing.md#independent-expectations The last editor buffer is authoritative for formatting, and the literal stub edit must be projected onto the requested URI response.
 // @evidence contracts/testing.md#distinguishing-cases A didOpen followed by dirty full-text didChange owns cached nonempty content; empty and populated-disk contrasts are separate cases.
-// @evidence contracts/testing.md#execution-ownership Go test/driver runs the pipe proxy with an injected content formatter, without a formatter sidecar; local routing is observed for 150ms.
+// @evidence contracts/testing.md#execution-ownership Go test/driver runs the pipe proxy with an injected content formatter, without a formatter sidecar; local routing is observed by what upstream receives next.
 func TestLSPProxyFormatsCachedBuffer(t *testing.T) {
   const uri = "file:///a.ts"
   var gotContent string
@@ -53,7 +52,7 @@ func TestLSPProxyFormatsCachedBuffer(t *testing.T) {
   _ = h.recvUpstream()
 
   h.sendEditor([]byte(`{"jsonrpc":"2.0","id":7,"method":"textDocument/formatting","params":{"textDocument":{"uri":"file:///a.ts"},"options":{"tabSize":2,"insertSpaces":true}}}`))
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
+  h.expectNoUpstreamFrame()
 
   body := h.recvEditor()
   var resp struct {
@@ -133,7 +132,7 @@ func TestLSPProxyFormatsEmptyCachedBufferNotDisk(t *testing.T) {
     "options":      map[string]any{"tabSize": 2, "insertSpaces": true},
   })
   h.sendEditor(request(21, "textDocument/formatting", formatParams))
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
+  h.expectNoUpstreamFrame()
 
   drainFormattingResponse(t, h, 21)
   if !called {
@@ -189,7 +188,7 @@ func TestLSPProxyFormatsDirtyBufferOverPopulatedDisk(t *testing.T) {
     "options":      map[string]any{"tabSize": 2, "insertSpaces": true},
   })
   h.sendEditor(request(22, "textDocument/formatting", formatParams))
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
+  h.expectNoUpstreamFrame()
 
   drainFormattingResponse(t, h, 22)
   if !gotHasContent {

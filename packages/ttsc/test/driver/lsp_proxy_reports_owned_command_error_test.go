@@ -5,7 +5,6 @@ import (
   "errors"
   "strings"
   "testing"
-  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -22,9 +21,9 @@ import (
 // 3. Assert the editor sees an error response with code -32603.
 // 4. Assert upstream sees no frame.
 //
-// @evidence contracts/testing.md#behavioral-verification Proxy.Run returns local error -32603 and the injected message with no upstream frame during 150ms.
+// @evidence contracts/testing.md#behavioral-verification Proxy.Run returns local error -32603 and the injected message and forwards nothing before a later message.
 // @evidence contracts/testing.md#independent-expectations The independent failure sentinel and JSON-RPC internal-error code determine the result.
-// @evidence contracts/testing.md#distinguishing-cases Ordinary owned failure contrasts with stale-error suppression; permanent silence is not proved.
+// @evidence contracts/testing.md#distinguishing-cases Ordinary owned failure contrasts with stale-error suppression.
 // @evidence contracts/testing.md#execution-ownership Go unit TestLSPProxyReportsOwnedCommandError in test/driver invokes NewProxy and Proxy.Run on in-memory pipes with injected sources/providers. No installed editor, sidecar or upstream process is launched.
 func TestLSPProxyReportsOwnedCommandError(t *testing.T) {
   failure := errors.New("ttsc fix failed")
@@ -49,5 +48,5 @@ func TestLSPProxyReportsOwnedCommandError(t *testing.T) {
   if !strings.Contains(string(body), `ttsc fix failed`) {
     t.Fatalf("error message lost:\n%s", body)
   }
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
+  h.expectNoUpstreamFrame()
 }

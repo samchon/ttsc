@@ -4,6 +4,7 @@ import (
   "encoding/json"
   "sync"
   "testing"
+  "testing/synctest"
   "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -24,7 +25,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Proxy.Run reads the request and the cancellation from an editor pipe; the framed replies are compared.
 // @evidence contracts/testing.md#independent-expectations Error -32800 is LSP's RequestCancelled, and the held code action reply is the literal upstream body.
-// @evidence contracts/testing.md#distinguishing-cases A local code action, a command and a formatting have no other answer, while an augmented code action has upstream's. The blocked plugin separates an immediate reply from a late one. The silence after release has a finite window.
+// @evidence contracts/testing.md#distinguishing-cases A local code action, a command and a formatting have no other answer, while an augmented code action has upstream's. The blocked plugin separates an immediate reply from a late one.
 // @evidence contracts/testing.md#execution-ownership Go test/driver runs the in-process proxy over io.Pipe with callbacks as the plugin; no process starts.
 func TestLSPProxyAnswersCancelledRequests(t *testing.T) {
   const (
@@ -39,7 +40,7 @@ func TestLSPProxyAnswersCancelledRequests(t *testing.T) {
     {"command", `{"jsonrpc":"2.0","id":7,"method":"workspace/executeCommand","params":{"command":"ttsc.lint.fixAll","arguments":["file:///a.ts"]}}`, ""},
     {"formatting", `{"jsonrpc":"2.0","id":7,"method":"textDocument/formatting","params":{"textDocument":{"uri":"file:///a.ts"}}}`, ""},
   } {
-    t.Run(c.name, func(t *testing.T) {
+    verify := func(t *testing.T) {
       started, release := make(chan struct{}, 1), make(chan struct{})
       releasePlugin := sync.OnceFunc(func() { close(release) })
       block := func() {
@@ -90,7 +91,8 @@ func TestLSPProxyAnswersCancelledRequests(t *testing.T) {
         t.Fatalf("upstream received %s", method)
       }
       releasePlugin()
-      h.expectNoEditorFrame(50 * time.Millisecond)
-    })
+      h.expectNoEditorFrame()
+    }
+    t.Run(c.name, func(t *testing.T) { synctest.Test(t, verify) })
   }
 }

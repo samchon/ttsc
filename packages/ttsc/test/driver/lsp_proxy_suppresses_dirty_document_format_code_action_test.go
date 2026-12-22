@@ -3,21 +3,20 @@ package driver_test
 import (
   "encoding/json"
   "testing"
-  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
-// TestLSPProxySuppressesDirtyDocumentFormatCodeAction Verifies an empty local source.format array and no upstream frame within 150ms for a dirty document.
+// TestLSPProxySuppressesDirtyDocumentFormatCodeAction Verifies an empty local source.format array and no forwarded request for a dirty document.
 //
 // didChange makes the document dirty before its source.format-only request.
 //
 // 1. Configure a plugin source that owns `ttsc.format.document`.
 // 2. Mark a document dirty with didChange.
 // 3. Request only `source.format` for that URI.
-// 4. Observe an empty local array and no upstream frame within 150ms.
+// 4. Observe an empty local array and a later message as upstream's next frame.
 //
-// @evidence contracts/testing.md#behavioral-verification Dirty-document source.format receives a nonnil empty action array and no upstream frame within 150ms.
+// @evidence contracts/testing.md#behavioral-verification Dirty-document source.format receives a nonnil empty action array and is not forwarded before a later message.
 // @evidence contracts/testing.md#independent-expectations A disk-based plugin action cannot safely target an unsaved generation.
 // @evidence contracts/testing.md#distinguishing-cases didChange makes the document dirty before its source.format-only request.
 // @evidence contracts/testing.md#execution-ownership A format-command-owning Go stub and pipe proxy exercise suppression without a formatter process. Go discovers TestLSPProxySuppressesDirtyDocumentFormatCodeAction under ./test/driver.
@@ -31,8 +30,8 @@ func TestLSPProxySuppressesDirtyDocumentFormatCodeAction(t *testing.T) {
   _ = h.recvUpstream()
 
   h.sendEditor([]byte(`{"jsonrpc":"2.0","id":1,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"file:///a.ts"},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"context":{"diagnostics":[],"only":["source.format"]}}}`))
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
   body := h.recvEditor()
+  h.expectNoUpstreamFrame()
   var decoded struct {
     Result []driver.LSPCodeAction `json:"result"`
   }

@@ -10,6 +10,7 @@ import (
   "path/filepath"
   "sync"
   "testing"
+  "testing/synctest"
   "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -215,39 +216,48 @@ func (h *proxyHarness) readWithTimeout(fr *driver.FrameReader, label string) []b
   }
 }
 
-// expectNoUpstreamFrame asserts that no frame is sitting in the upstream
-// buffer within a short window. Used by intercept tests to confirm
-// locally-handled requests do not leak through to the upstream tsgo
-// server. The window is generous enough to absorb goroutine scheduling
-// jitter while keeping failures fast.
-func (h *proxyHarness) expectNoUpstreamFrame(window time.Duration) {
+// expectNoUpstreamFrame asserts that nothing the editor sent so far reached the
+// upstream tsgo server. The proxy decides over editor messages one by one, so
+// a later message that arrives first proves the earlier ones were kept. A reply
+// the proxy writes before it reads on, such as a refusal for a dirty document,
+// must have been received already.
+func (h *proxyHarness) expectNoUpstreamFrame() {
   h.t.Helper()
-  h.expectNoFrame(h.upstreamInFR, "upstream", window)
-}
-
-func (h *proxyHarness) expectNoEditorFrame(window time.Duration) {
-  h.t.Helper()
-  h.expectNoFrame(h.editorOutFR, "editor", window)
-}
-
-func (h *proxyHarness) expectNoFrame(fr *driver.FrameReader, label string, window time.Duration) {
-  h.t.Helper()
-  type readResult struct {
-    body []byte
-    err  error
-  }
-  done := make(chan readResult, 1)
+  const marker = `{"jsonrpc":"2.0","method":"$/marker"}`
+  arrived := make(chan []byte, 1)
   go func() {
-    _, body, err := fr.Read()
-    done <- readResult{body, err}
+    _, body, _ := h.upstreamInFR.Read()
+    arrived <- body
   }()
+  go func() { _ = driver.WriteFrame(h.editorInW, []byte(marker)) }()
   select {
-  case r := <-done:
-    if r.err != nil {
-      return
+  case body := <-arrived:
+    if string(body) != marker {
+      h.t.Fatalf("upstream received a frame it should not have:\n%s", body)
     }
-    h.t.Fatalf("%s received a frame it should not have:\n%s", label, r.body)
-  case <-time.After(window):
+  case <-time.After(proxyHarnessFrameTimeout):
+    h.t.Fatal("the proxy stopped forwarding the editor's messages")
+  }
+}
+
+// expectNoEditorFrame asserts that the proxy sends the editor nothing more once
+// all it started has settled and its timers have run out. The clock is that of
+// the test's synctest bubble, so the window costs no time and cannot be too
+// short for a slow host.
+func (h *proxyHarness) expectNoEditorFrame() {
+  h.t.Helper()
+  arrived := make(chan []byte, 1)
+  go func() {
+    if _, body, err := h.editorOutFR.Read(); err == nil {
+      arrived <- body
+    }
+  }()
+  time.Sleep(time.Second)
+  synctest.Wait()
+  select {
+  case body := <-arrived:
+    h.t.Fatalf("editor received a frame it should not have:\n%s", body)
+  default:
   }
 }
 

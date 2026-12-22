@@ -3,7 +3,6 @@ package driver_test
 import (
   "encoding/json"
   "testing"
-  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -39,7 +38,7 @@ func TestLSPProxyDoesNotPrefixUnownedCodeActionCommands(t *testing.T) {
   })
 
   h.sendEditor([]byte(`{"jsonrpc":"2.0","id":1,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"file:///a.ts"},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"context":{"diagnostics":[],"only":["source.custom.ttsc"]}}}`))
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
+  h.expectNoUpstreamFrame()
   actions := h.recvEditor()
   var decodedActions struct {
     Result []driver.LSPCodeAction `json:"result"`

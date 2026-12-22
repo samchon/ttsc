@@ -3,7 +3,6 @@ package driver_test
 import (
   "encoding/json"
   "testing"
-  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -25,7 +24,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Proxy.Run handles the fix-all request locally and the sole decoded action.command.command equals the literal ttsc.lint.fixAll, excluding a prefixed or unrelated ID.
 // @evidence contracts/testing.md#independent-expectations A suppressed extension-owned wrapper remains addressable by its contributed command id; the literal original and prefixed ids form independent controls.
 // @evidence contracts/testing.md#distinguishing-cases Suppression combined with a nonempty namespace prefix owns this exception; unowned command rewriting has a separate case.
-// @evidence contracts/testing.md#execution-ownership Go test/driver uses ProxyOptions and the pipe harness with stub actions; the 150ms upstream check observes local dispatch without a VS Code process.
+// @evidence contracts/testing.md#execution-ownership Go test/driver uses ProxyOptions and the pipe harness with stub actions; the upstream order check observes local dispatch without a VS Code process.
 func TestLSPProxyDoesNotPrefixSuppressedCodeActionCommands(t *testing.T) {
   const prefix = "ttsc.vscode.root."
   h := newProxyHarnessWithOptions(t, &stubSource{
@@ -44,7 +43,7 @@ func TestLSPProxyDoesNotPrefixSuppressedCodeActionCommands(t *testing.T) {
   })
 
   h.sendEditor([]byte(`{"jsonrpc":"2.0","id":1,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"file:///a.ts"},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"context":{"diagnostics":[],"only":["source.fixAll.ttsc"]}}}`))
-  h.expectNoUpstreamFrame(150 * time.Millisecond)
+  h.expectNoUpstreamFrame()
   actions := h.recvEditor()
   var decodedActions struct {
     Result []driver.LSPCodeAction `json:"result"`

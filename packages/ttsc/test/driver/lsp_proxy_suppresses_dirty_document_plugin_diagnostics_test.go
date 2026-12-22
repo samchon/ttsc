@@ -5,13 +5,13 @@ import (
   "encoding/json"
   "strings"
   "testing"
-  "time"
+  "testing/synctest"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
 // TestLSPProxySuppressesDirtyDocumentPluginDiagnostics Verifies saved plugin
-// findings are cleared and no plugin follow-up is observed within 150ms for a dirty buffer.
+// findings are cleared and no plugin follow-up is published for a dirty buffer.
 //
 // Native plugin sidecars currently reload files from disk. After a didChange,
 // publishing plugin diagnostics would stamp saved-file findings onto the live
@@ -21,13 +21,17 @@ import (
 // 1. Publish and observe an initial merged plugin diagnostic.
 // 2. Mark the document dirty with didChange.
 // 3. Publish upstream diagnostics for the dirty version.
-// 4. Observe no plugin follow-up frame within 150ms, without counting callbacks.
+// 4. Observe no plugin follow-up frame, without counting callbacks.
 //
-// @evidence contracts/testing.md#behavioral-verification Proxy.Run clears saved findings at dirty version 2 then forwards upstream-only output without a follow-up in 150ms.
+// @evidence contracts/testing.md#behavioral-verification Proxy.Run clears saved findings at dirty version 2 then forwards upstream-only output without a follow-up.
 // @evidence contracts/testing.md#independent-expectations Explicit didChange establishes live-buffer ownership over the authored saved-file diagnostic.
-// @evidence contracts/testing.md#distinguishing-cases Clean-to-dirty transition, versioned clear and later upstream publication are covered with bounded silence.
+// @evidence contracts/testing.md#distinguishing-cases Clean-to-dirty transition, versioned clear and later upstream publication are covered.
 // @evidence contracts/testing.md#execution-ownership Go unit TestLSPProxySuppressesDirtyDocumentPluginDiagnostics in test/driver invokes NewProxy and Proxy.Run on in-memory pipes with injected sources/providers. No installed editor, sidecar or upstream process is launched.
 func TestLSPProxySuppressesDirtyDocumentPluginDiagnostics(t *testing.T) {
+  synctest.Test(t, verifyDirtyDocumentPluginDiagnosticsAreSuppressed)
+}
+
+func verifyDirtyDocumentPluginDiagnosticsAreSuppressed(t *testing.T) {
   source := &stubSource{
     diagnostics: map[string][]driver.LSPDiagnostic{
       "file:///a.ts": {{
@@ -75,5 +79,5 @@ func TestLSPProxySuppressesDirtyDocumentPluginDiagnostics(t *testing.T) {
   if got := h.recvEditor(); !bytes.Equal(got, dirty) {
     t.Fatalf("dirty upstream diagnostics mismatch:\ngot:  %s\nwant: %s", got, dirty)
   }
-  h.expectNoEditorFrame(150 * time.Millisecond)
+  h.expectNoEditorFrame()
 }
