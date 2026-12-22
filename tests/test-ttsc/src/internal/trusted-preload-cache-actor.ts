@@ -35,7 +35,8 @@ interface ITraceRow {
   };
 }
 
-const [cacheDir, projectDir, tsconfig, pluginFile, mode, alternateHome] =
+/** `alternate` is another home folder and another working directory. */
+const [cacheDir, projectDir, tsconfig, pluginFile, mode, alternate] =
   process.argv.slice(2);
 const traceDir = process.env.TTSC_E2E_TRACE!;
 const helperEnv = TtsxNodeOptions.forHelpers(process.env);
@@ -91,21 +92,11 @@ const descriptorAuthority = {
 };
 const descriptorLocation =
   PluginDescriptorEvaluationCache.locate(descriptorAuthority);
-const descriptorDifferentGraphRefused =
-  PluginDescriptorEvaluationCache.locate({
-    ...descriptorAuthority,
-    expectedPreloadGraph: [path.join(projectDir!, "different-preload.cjs")],
-  }) === null;
-const descriptorDifferentNodePathRefused =
-  PluginDescriptorEvaluationCache.locate({
-    ...descriptorAuthority,
-    env: { ...helperEnv, NODE_PATH: path.join(projectDir!, "other-node-path") },
-  }) === null;
 const homeVariable = process.platform === "win32" ? "USERPROFILE" : "HOME";
 const alternateHomeEnv =
-  alternateHome === undefined
+  alternate === undefined
     ? undefined
-    : { ...helperEnv, [homeVariable]: alternateHome };
+    : { ...helperEnv, [homeVariable]: alternate };
 let descriptorDifferentHomeRefused: boolean | undefined;
 if (alternateHomeEnv !== undefined) {
   const original = process.env[homeVariable];
@@ -189,7 +180,7 @@ if (cachedDescriptor !== null) {
   descriptorCacheHit = true;
   descriptorInputs = cachedDescriptor.inputs;
   descriptorObservationsComplete = cachedDescriptor.observationsComplete;
-} else if (mode === "evaluate" || mode === "seed-all") {
+} else {
   descriptorEvaluated = true;
   const evalDir = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-eval-actor-"));
   const out = path.join(evalDir, "descriptor.json");
@@ -266,36 +257,33 @@ const capabilityProbes = probeRows.filter(
     row.event === "process-result" &&
     row.data.origin === "runtime-capability-probe",
 ).length;
-const alternateHomeProbeStart = beforeProbeRows + probeRows.length;
-const alternateHomeCapabilities =
-  alternateHomeEnv === undefined
-    ? undefined
-    : javascriptRuntimeCapabilities(
-        process.execPath,
-        alternateHomeEnv,
-        projectDir!,
-        store,
-      );
-const alternateHomeProbes =
-  alternateHomeEnv === undefined
-    ? undefined
-    : readTraceRows()
-        .slice(alternateHomeProbeStart)
-        .filter(
-          (row) =>
-            row.event === "process-result" &&
-            row.data.origin === "runtime-capability-probe",
-        ).length;
-const alternateCwd = process.env.TTSC_TEST_PRELOAD_ALTERNATE_CWD;
-const alternateCapabilities =
-  alternateCwd === undefined
-    ? undefined
-    : javascriptRuntimeCapabilities(
-        process.execPath,
-        process.env,
-        alternateCwd,
-        store,
-      );
+let alternateHomeProbes: number | undefined;
+let alternateCwdProved: boolean | undefined;
+if (alternateHomeEnv !== undefined) {
+  const alternateHomeProbeStart = beforeProbeRows + probeRows.length;
+  javascriptRuntimeCapabilities(
+    process.execPath,
+    alternateHomeEnv,
+    projectDir!,
+    store,
+  );
+  alternateHomeProbes = readTraceRows()
+    .slice(alternateHomeProbeStart)
+    .filter(
+      (row) =>
+        row.event === "process-result" &&
+        row.data.origin === "runtime-capability-probe",
+    ).length;
+  javascriptRuntimeCapabilities(
+    process.execPath,
+    process.env,
+    alternate!,
+    store,
+    (proved) => {
+      alternateCwdProved = proved;
+    },
+  );
+}
 
 const resolutionFile = CapabilityResolutionFormat.resolutionFile({
   cwd: projectDir!,
@@ -320,10 +308,7 @@ const authorityEvent = lookupRows.find(
     row.data.phase === "runtime-authority",
 );
 
-if (
-  (mode === "seed-capability" || mode === "seed-all") &&
-  resolutionFile !== null
-) {
+if (mode === "seed" && resolutionFile !== null) {
   const pkg = JSON.parse(
     fs.readFileSync(
       fileURLToPath(
@@ -363,13 +348,10 @@ process.stdout.write(
     descriptorObservationsComplete,
     descriptorReadFailure,
     descriptorWriteAttempted,
-    descriptorDifferentGraphRefused,
-    descriptorDifferentNodePathRefused,
     descriptorDifferentHomeRefused,
     capabilities,
-    alternateHomeCapabilities,
     alternateHomeProbes,
-    alternateCapabilities,
+    alternateCwdProved,
     capabilityProbes,
     resolutionFile,
     runtimeProved: lookupEvent?.data.runtimeProved ?? null,

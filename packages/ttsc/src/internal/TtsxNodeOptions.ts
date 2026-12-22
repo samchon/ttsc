@@ -9,10 +9,11 @@ import { SidecarEnvironment } from "../compiler/internal/sharedHost/SidecarEnvir
  * the program starts inherits the source loader. ttsc's own helper processes,
  * the runtime capability probe and the plugin descriptor evaluator, are not the
  * program's. They must neither run those preloads nor count them as a user's
- * startup code: both helpers refuse their caches for any non-empty
- * `NODE_OPTIONS`, so ttsx's own preloads re-probed Node and re-evaluated every
+ * startup code: both helpers refuse their caches for a preload the user did not
+ * list as trusted, so ttsx's own preloads re-probed Node and re-evaluated every
  * descriptor on every plugin load of a run (samchon/ttsc#1740). A user's own
- * `NODE_OPTIONS` still reaches the helpers and still disables both caches.
+ * `NODE_OPTIONS` still reaches the helpers and decides both caches
+ * (`TrustedNodeOptions`).
  *
  * The record travels to every descendant of the program, and a descendant may
  * set its own `NODE_OPTIONS`. So the received value is restored only while

@@ -22,13 +22,13 @@ import { spawnSyncWithLowDescriptors } from "./spawnSyncWithLowDescriptors";
  * Successful absolute candidates can be reused only while their actual bytes,
  * lexical link and physical target agree. Untrusted preloaded, relative and
  * wrapper candidates are probed anew because those inputs can select mutable
- * behavior. Trusted `--require`/`-r` preloads (`TrustedNodeOptions`) enter the
- * key by the observed `require.cache` `module.children` graph's content
- * digests, startup options and the child lookup context. The child must report
- * the same graph before the probe can publish an answer. The caller vouches for
- * stability during execution and for inputs outside that graph.
- * Cache-ineligible candidates do not acquire executable proofs used only by
- * cache lookup and publication.
+ * behavior. `NODE_OPTIONS` that load no code enter the key verbatim. Trusted
+ * `--require`/`-r` preloads (`TrustedNodeOptions`) enter it by the observed
+ * `require.cache` `module.children` graph's content digests, startup options
+ * and the child lookup context. The child must report the same graph before the
+ * probe can publish an answer. The caller vouches for stability during
+ * execution and for inputs outside that graph. Cache-ineligible candidates do
+ * not acquire executable proofs used only by cache lookup and publication.
  *
  * With a record store, the executable identity is proven from metadata and a
  * probe answer recorded for that identity is reused by a later process (#1723);
@@ -41,7 +41,7 @@ import { spawnSyncWithLowDescriptors } from "./spawnSyncWithLowDescriptors";
  * @param onProof Receives whether the returned answer qualifies for reuse by
  *   the surrounding runtime resolution.
  * @param additionalProjectRoots Consumer roots excluded from probe scratch.
- * @evidence contracts/common.md#principled-implementation A child reports its own feature availability and executable; byte-aware before/after identity and same-executable proof authorize reuse only for a stable absolute runtime with empty NODE_OPTIONS or trusted `--require` preloads keyed by their observed module-graph digests, in process or through an answer recorded under that identity.
+ * @evidence contracts/common.md#principled-implementation A child reports its own feature availability and executable; byte-aware before/after identity and same-executable proof authorize reuse only for a stable absolute runtime whose NODE_OPTIONS name no preload or only trusted `--require` preloads keyed by their observed module-graph digests, in process or through an answer recorded under that identity.
  * @evidence contracts/common.md#clear-and-simple-design One probe owner coordinates identity, spawning and parsing; the shared fingerprint helper owns file-content proof and the low-descriptor helper owns the POSIX launch distinction.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Feature availability comes from the actual interpreter rather than its name; descriptor fallback handles a supported kernel constraint and failures produce unsupported capabilities, not fabricated success.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain measured capabilities, reuse restrictions and freshness, with comments separating platform launch and cache permission from tags.
@@ -280,8 +280,9 @@ function sameRuntimeExecutable(candidate: string, executable: string): boolean {
 }
 
 /**
- * Stable cache key for an absolute runtime with empty `NODE_OPTIONS` or only
- * trusted `--require`/`-r` preloads (`TrustedNodeOptions`).
+ * Stable cache key for an absolute runtime whose `NODE_OPTIONS` pass
+ * `TrustedNodeOptions`. Non-empty options follow a NUL, and the probe then
+ * reports the startup modules it found.
  */
 function runtimeCapabilityCacheKey(
   runtime: string,

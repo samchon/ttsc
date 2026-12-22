@@ -83,8 +83,9 @@ export namespace CapabilityResolutionFormat {
   /**
    * Where the entry for this project lives, or `null` when no cache root can be
    * resolved, the descriptor runtime cannot be identified, or `NODE_OPTIONS`
-   * carries anything other than trusted `--require`/`-r` preloads whose
-   * observed module graph can be digested (`TrustedNodeOptions`).
+   * carries anything other than options that load no code and trusted
+   * `--require`/`-r` preloads whose observed module graph can be digested
+   * (`TrustedNodeOptions`).
    *
    * Keyed on the project rather than on the capability: the walk it replaces
    * discovers every configured plugin, so one entry answers for all of them and

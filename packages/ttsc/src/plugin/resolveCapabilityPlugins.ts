@@ -328,14 +328,15 @@ function capabilityRecordStore(
  * A direct hook-capable Node executable selects itself for both direct and ttsx
  * evaluation. Bun, wrappers and untrusted or unobservable startup preloads
  * introduce additional authorities that this cache format does not observe, so
- * they are not reused. Trusted `--require`/`-r` preloads (`TrustedNodeOptions`)
- * are admitted and keyed by their observed `require.cache` `module.children`
- * graph digests alongside `NODE_OPTIONS` and `TTSC_CACHE_TRUSTED_PRELOADS`. The
- * caller vouches for the graph's stability during execution and for inputs
- * outside it. Native environment-name lookup preserves Windows aliases on
- * direct and worker calls. POSIX names remain case-sensitive. Private tracing
- * reports this operation's existing decision and preserves short-circuited
- * comparisons as unobserved, without repeating native queries.
+ * they are not reused. `NODE_OPTIONS` that load no code are admitted by their
+ * text. Trusted `--require`/`-r` preloads (`TrustedNodeOptions`) are admitted
+ * and keyed by their observed `require.cache` `module.children` graph digests
+ * alongside `NODE_OPTIONS` and `TTSC_CACHE_TRUSTED_PRELOADS`. The caller
+ * vouches for the graph's stability during execution and for inputs outside it.
+ * Native environment-name lookup preserves Windows aliases on direct and worker
+ * calls. POSIX names remain case-sensitive. Private tracing reports this
+ * operation's existing decision and preserves short-circuited comparisons as
+ * unobserved, without repeating native queries.
  */
 function capabilityRuntimeAuthorityComplete(
   cwd: string,
