@@ -19,9 +19,12 @@ import { AuthoredProgram } from "../../internal/AuthoredProgram";
  *
  * 1. Load a stale JavaScript twin, two spellings of one stem, files outside
  *    `include`, a file the program writes, a referenced project's file, a
- *    workspace package and installed sources in one ES module program.
- * 2. Load what does not exist, and what does not compile.
- * 3. Edit the workspace package and run again.
+ *    workspace package and installed sources in one ES module program. Take the
+ *    exports of CommonJS modules through others, and the line of an error from
+ *    each kind of owner.
+ * 2. Load what does not exist, what does not compile, and what the compiler
+ *    answers with no output or two.
+ * 3. Edit the workspace package and run again, then run without a cache.
  * 4. Run a CommonJS program through a link, under other preloads and with a
  *    forwarded module kind, and a JavaScript program.
  *
@@ -150,6 +153,7 @@ export const under = COMPILED_UNDER;
 `,
   );
   write("packages/shared/src/inner.ts", "export const inner = 1;\n");
+  write("packages/shared/src/inner.js", 'exports.inner = "stale";\n');
   fs.symlinkSync(at("packages/shared"), at("node_modules/shared"), "junction");
   // Installed sources are run, not checked.
   write("node_modules/raw/package.json", { name: "raw", main: "./index.ts" });
@@ -181,6 +185,58 @@ export const under = COMPILED_UNDER;
     exports: "./index.ts",
   });
   write("node_modules/loose/index.ts", 'export const loose = "one";\n');
+  // A compiler that gives nothing for such a source leaves it to Node, and one
+  // that gives two outputs proves neither of them.
+  for (const [name, count] of [
+    ["bare", 0],
+    ["split", 2],
+  ] as const) {
+    write(`node_modules/${name}/package.json`, {
+      name,
+      type: "module",
+      exports: "./index.ts",
+    });
+    write(
+      `node_modules/${name}/index.ts`,
+      `// emits ${count} files\nexport const ${name}: number = 3;\n`,
+    );
+  }
+  // An imported CommonJS module names its exports before it runs, also those it
+  // takes from another module: of the entry's project as CommonJS and as an ES
+  // module, of another project, of no project, and of JavaScript.
+  write("node_modules/free/package.json", { name: "free", main: "./index.ts" });
+  write("node_modules/free/index.ts", 'export const free = "one";\n');
+  write("packages/shared/src/names.ts", 'export const first = "one";\n');
+  write("packages/shared/src/barrel.ts", 'module.exports = require("./names");\n');
+  for (const [file, target] of [
+    ["gate.cts", "./common.cjs"],
+    ["turn.cts", "./esm.mjs"],
+    ["free.cts", "free"],
+    ["again.cjs", "./legacy.cjs"],
+  ] as const)
+    write(`src/${file}`, `module.exports = require("${target}");\n`);
+  write("src/only.ts", 'export const only = "source";\n');
+  write(
+    "src/legacy.cjs",
+    'exports.cached = typeof require.cache;\nexports.only = require("./only").only;\n',
+  );
+  // The look ahead for names leaves a failure to the statement that meets it.
+  write(
+    "src/late.cts",
+    'report("reached");\nmodule.exports = require("../tools/wrong.ts");\n',
+  );
+  // The authored compiler maps all it writes to the first line of the source,
+  // which holds no code here.
+  const line =
+    "// one\n// two\nexport const line = Number(/:(\\d+):\\d+\\)?$/m.exec(new Error().stack)[1]);\n";
+  const lines = ["src", "tools", "packages/shared/src", "node_modules/loose"];
+  for (const folder of lines) write(`${folder}/line.ts`, line);
+  // This project selects nothing, so it has no output of its own.
+  write("empty/tsconfig.json", {
+    compilerOptions: { module: "nodenext", target: "es2018" },
+    include: ["none"],
+  });
+  write("empty/main.ts", "export const under = COMPILED_UNDER;\n");
   const lowered = ({ commands }: AuthoredProgram.IResult): number =>
     commands.filter((args) => args[0] === at("node_modules/loose/index.ts"))
       .length;
@@ -218,6 +274,17 @@ export const under = COMPILED_UNDER;
     ["raw"],
     ["owned"],
     ["loose"],
+    ["bare"],
+    ["split"],
+    ["../packages/shared/src/barrel.ts"],
+    ["./gate.cjs"],
+    ["./turn.cjs"],
+    ["./free.cjs"],
+    ["./legacy.cjs"],
+    ["./again.cjs"],
+    ["./late.cjs"],
+    ...lines.map((folder) => [`../${folder}/line.ts`]),
+    ["../empty/main.ts"],
     ["absent-package"],
     ["./absent"],
     ["./absent.js"],
@@ -266,6 +333,21 @@ export const under = COMPILED_UNDER;
     ["raw", { raw: "text", under: ["es2022", null] }],
     ["owned", { owned: "text", under: ["es2020", null] }],
     ["loose", { loose: "one" }],
+    ["bare", { bare: 3 }],
+    [
+      "split",
+      `ttsx: isolated emit of ${at("node_modules/split/index.ts")} produced 2 executable outputs; single-input ownership cannot be established`,
+    ],
+    ["../packages/shared/src/barrel.ts", { first: "one" }],
+    ["./gate.cjs", { found: "cts" }],
+    ["./turn.cjs", { found: "mts" }],
+    ["./free.cjs", { free: "one" }],
+    ["./legacy.cjs", { cached: "object", only: "source" }],
+    ["./again.cjs", { cached: "object", only: "source" }],
+    "reached",
+    ["./late.cjs", refused("tools/wrong.ts")],
+    ...lines.map((folder) => [`../${folder}/line.ts`, { line: 1 }]),
+    ["../empty/main.ts", { under: ["es2018", null] }],
     ["absent-package", "ERR_MODULE_NOT_FOUND"],
     ["./absent", "ERR_MODULE_NOT_FOUND"],
     ["./absent.js", "ERR_MODULE_NOT_FOUND"],
@@ -295,7 +377,9 @@ export const under = COMPILED_UNDER;
         JSON.parse(fs.readFileSync(path.join(configs, name), "utf8")) as {
           compilerOptions: { typeRoots: string[] };
         },
-    );
+    )
+    // The project that selects nothing declares no type roots.
+    .filter(({ compilerOptions }) => compilerOptions.typeRoots !== undefined);
   assert.notEqual(kept.length, 0);
   for (const { compilerOptions } of kept)
     assert.deepEqual(
@@ -337,6 +421,22 @@ export const under = COMPILED_UNDER;
   assert.deepEqual(third.reports, [expected[0], ["loose", { loose: "two" }]]);
   assert.equal(lowered(third), 1);
 
+  // A run without a cache takes nothing from the store and leaves nothing.
+  const store = at("node_modules/.cache/ttsc/runtime-builds");
+  const stored = fs.readdirSync(store).sort();
+  const uncached = await launch(["--no-cache", "src/main.ts", '[["owned"]]']);
+  assert.deepEqual(uncached.reports, [
+    expected[0],
+    ["owned", { owned: "text", under: ["es2020", null] }],
+  ]);
+  assert.equal(uncached.compiled, 1);
+  assert.equal(
+    uncached.commands.filter((args) => args.includes("--listEmittedFiles"))
+      .length,
+    1,
+  );
+  assert.deepEqual(fs.readdirSync(store).sort(), stored);
+
   // A source saved while it is lowered runs once and is not kept under the
   // text it had before.
   const saved =
@@ -366,19 +466,23 @@ export const under = COMPILED_UNDER;
   ]);
   fs.writeFileSync(compiler.binary, installed);
 
-  // A project owns what its `files` name, also outside its own folder.
+  // A project owns what its `files` name, also outside its own folder. The
+  // compiler emits an imported workspace package with it, which still runs under
+  // the options of its own project.
   write("config/tsconfig.json", {
     compilerOptions: { module: "nodenext", target: "es2019" },
     files: ["../place/main.ts"],
   });
   write(
     "place/main.ts",
-    'import { near } from "./near.js";\nreport([near, COMPILED_UNDER]);\n',
+    'import { near } from "./near.js";\nimport { under } from "shared";\nreport([near, COMPILED_UNDER, under]);\n',
   );
   write("place/near.ts", 'export const near = "source";\n');
   write("place/near.js", 'export const near = "stale";\n');
   const outside = await launch(["-P", "config/tsconfig.json", "place/main.ts"]);
-  assert.deepEqual(outside.reports, [["source", ["es2019", null]]]);
+  assert.deepEqual(outside.reports, [
+    ["source", ["es2019", null], ["es2021", null]],
+  ]);
   assert.equal(outside.compiled, 1);
 
   // 4. A CommonJS entry is the main module of its program. Its format comes

@@ -266,6 +266,15 @@ export class AuthoredCompiler {
         ].join("\n"),
       );
       if (map) outputs.set(`${output}.map`, sourceMap);
+      // A source can state that a compiler answers it with another number of
+      // files than one.
+      const count = /^\/\/ emits (0|2) files$/m.exec(text)?.[1];
+      if (count === "0") outputs.delete(output);
+      if (count === "2")
+        outputs.set(
+          path.join(path.dirname(output), `second-${path.basename(output)}`),
+          outputs.get(output)!,
+        );
     }
 
     const lines: string[] = [];

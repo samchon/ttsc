@@ -49,6 +49,9 @@ function become(root: string): void {
   runtime("../../../plugin/internal/load/createResolutionInputRecorder");
   const compiler = new Compiler(root, true);
 
+  // The unit loader maps error stacks. The runtime has to ask for that itself.
+  process.setSourceMapsEnabled(false);
+
   // The runtime asks Node about the shape of a module it ships as JavaScript.
   const shipped = registerHooks({
     resolve: (specifier, context, next) =>
