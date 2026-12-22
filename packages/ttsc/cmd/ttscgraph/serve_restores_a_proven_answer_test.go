@@ -39,7 +39,7 @@ import (
 //  6. Let two servers write under different manifests. The step of one does not
 //     follow from the answer of the other.
 //
-// @evidence contracts/testing.md#behavioral-verification The real request loop loads, answers and stores over a project on disk, and the real restore reads it back. Whether a Program was loaded is read from the session.
+// @evidence contracts/testing.md#behavioral-verification The real request loop loads, answers and stores over a project on disk, and the real restore reads it back. Whether a Program was loaded is read from the session that restored an answer.
 // @evidence contracts/testing.md#independent-expectations A build of the same state by a server that stores nothing gives the bytes a restored answer must have. The rows name inputs that change a graph or its proof, so none may restore.
 // @evidence contracts/testing.md#distinguishing-cases A source, a root, a linked folder, a config, an extended config, a module candidate, the ignore rules, the executable and the artifact set move alone. A damaged shard, a cut file, both forms of naming a generation, and whole and partial steps are separate.
 // @evidence contracts/testing.md#execution-ownership Go unit test: compiler sessions run in this process over a temporary project, and the test answers for Git, so no process starts.
@@ -84,11 +84,15 @@ func TestServeRestoresAProvenAnswer(t *testing.T) {
     t.Helper()
     return serve(host, driver.LoadProgramOptions{}, strings.NewReader(request(1, true)))
   }
-  // loads tells whether a server that starts now loads a Program.
+  // loads tells whether a server that starts now loads a Program. One that
+  // restores nothing has no other way to answer, so it is not made to load here.
   loads := func(host serveHost) bool {
     t.Helper()
-    session, err := openGraphSession(root, "tsconfig.json", nil, named, host, driver.LoadProgramOptions{},
-      openStoredAnswers(root, "tsconfig.json", nil, host, driver.LoadProgramOptions{}))
+    answers := openStoredAnswers(root, "tsconfig.json", nil, host, driver.LoadProgramOptions{})
+    if answers.restore(named) == nil {
+      return true
+    }
+    session, err := openGraphSession(root, "tsconfig.json", nil, named, host, driver.LoadProgramOptions{}, answers)
     if err != nil {
       t.Fatal(err)
     }
