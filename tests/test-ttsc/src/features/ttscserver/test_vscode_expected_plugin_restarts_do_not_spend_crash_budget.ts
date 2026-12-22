@@ -67,14 +67,18 @@ export async function test_vscode_expected_plugin_restarts_do_not_spend_crash_bu
   let starts = 0;
   const gone = new Error("connection closed");
   await assert.rejects(
-    controller.launch(() => (++starts === 1 ? Promise.resolve() : Promise.reject(gone))),
+    controller.launch(() =>
+      ++starts === 1 ? Promise.resolve() : Promise.reject(gone),
+    ),
     gone,
   );
   assert.equal(starts, 2);
   assert.equal(controller.phase, "starting", "a failed start is not running");
   // A rejection of the first call must not stay unhandled.
   starts = 0;
-  await controller.launch(() => (++starts === 1 ? Promise.reject(gone) : Promise.resolve()));
+  await controller.launch(() =>
+    ++starts === 1 ? Promise.reject(gone) : Promise.resolve(),
+  );
   assert.equal(controller.phase, "running");
   assert.equal(controller.notification("force"), "force");
   assert.equal(controller.notification(undefined), undefined);

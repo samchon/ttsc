@@ -82,6 +82,12 @@ export const test_vscode_extension_keeps_what_a_short_visit_needs_again =
     await preview(document("a", "inner", "src", "main.ts"));
     assert.deepEqual(editor.take(), stopped("a"));
     assert.deepEqual(editor.running(), ["ttsc (c)", "ttsc (inner)"]);
+    // With both open, the shown document decides which of the two runs.
+    editor.documents = [...editor.documents, a];
+    editor.active = a;
+    await editor.fire("active", { document: a });
+    assert.deepEqual(editor.take(), stopped("inner"));
+    assert.deepEqual(editor.running(), ["ttsc (a)", "ttsc (c)"]);
     await editor.deactivate();
     assert.deepEqual(editor.running(), []);
     assert.equal(editor.timers.size, 0);

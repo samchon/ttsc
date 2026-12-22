@@ -25,7 +25,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification resolveTtscServerLauncher returns the app's launcher from two anchors, nothing from the root, and the version that a moved link names now; createResolutionCandidates returns the literal cwd, resolveFrom and tsconfig of each package; findProjectRoot stops at the workspace; filterNonOverlappingCandidates keeps the nested root alone.
  * @evidence contracts/testing.md#independent-expectations Expected paths are literals of the authored layout. Node itself refuses the deep launcher import with ERR_PACKAGE_PATH_NOT_EXPORTED, and the CLI's default config name is tsconfig.json.
- * @evidence contracts/testing.md#distinguishing-cases A nested install against a bare root, an exported manifest against a blocked subpath, a link that Node has already resolved against its new target, the canonical config beside its variants against a variant alone, and an unconfigured package below a config outside the workspace.
+ * @evidence contracts/testing.md#distinguishing-cases A nested install against a bare root, an exported manifest against a blocked subpath, a link that Node has already resolved against its new target, the canonical config beside its variants against a variant beside a directory of the canonical name, and an unconfigured package, the workspace itself and a start outside it below a config outside the workspace.
  * @evidence contracts/testing.md#execution-ownership This unit runs the authored resolution functions in process over one temporary tree; no language client, launcher or compiler starts.
  */
 export function test_vscode_server_resolution_finds_the_launcher_and_the_project() {
@@ -59,6 +59,8 @@ export function test_vscode_server_resolution_finds_the_launcher_and_the_project
     [path.join(canonical, "tsconfig.json"), "{}\n"],
     [path.join(variant, "src", "main.ts"), "export {};\n"],
     [path.join(variant, "tsconfig.app.json"), "{}\n"],
+    // A directory with the name of a config is none.
+    [path.join(variant, "tsconfig.json", "keep.txt"), ""],
     [path.join(unconfigured, "main.ts"), "export {};\n"],
   ];
   for (const [file, text] of files) {
@@ -144,7 +146,22 @@ export function test_vscode_server_resolution_finds_the_launcher_and_the_project
     );
     assert.equal(normalize(candidate.tsconfig), path.join(project, config));
   }
+  // The config above the workspace folder serves neither a file without one,
+  // nor the folder itself, nor a start outside the folder.
   assert.equal(mod.findProjectRoot(unconfigured, workspace), undefined);
+  assert.equal(mod.findProjectRoot(container, workspace), undefined);
+  assert.deepEqual(
+    mod.createResolutionCandidates({
+      activeFile: path.join(unconfigured, "main.ts"),
+      activeWorkspaceRoot: workspace,
+      workspaceRoots: [workspace],
+    }),
+    [unconfigured, workspace].map((resolveFrom) => ({
+      cwd: workspace,
+      resolveFrom,
+      tsconfig: undefined,
+    })),
+  );
 
   // With a config of its own, the workspace becomes a second, outer candidate.
   fs.writeFileSync(path.join(workspace, "tsconfig.json"), "{}\n");

@@ -19,10 +19,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Compute the command-ID prefix for two different project roots.
  * 4. Assert the command/args shapes, verbatim flags, shim environment and prefixes
  *    match the extension contract.
+ * 5. Compare the command of each other launcher kind, and quote a configured
+ *    launcher that holds backslashes before a quote.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls createServerLaunchCommand for a JS launcher, a native launcher and a Windows .cmd launcher, plus executeCommandIDPrefix for two roots, and asserts command, args, windowsVerbatimArguments, the cmd /d /s /c payload and the full commandShimEnvironment.
  * @evidence contracts/testing.md#independent-expectations The expected argument vectors are authored literals (--stdio, --cwd=, the suppressed command IDs ttsc.lint.fixAll,ttsc.format.document, --execute-command-id-prefix=, --tsconfig=), the shim payload is the literal six-placeholder string, and the prefix is only required to match ttsc.vscode.<16 hex>. and to differ between roots.
- * @evidence contracts/testing.md#distinguishing-cases The JavaScript launcher runs through process.execPath with the script as first argument and the native launcher runs directly, neither with verbatim arguments; the .cmd launcher runs through cmd.exe /d /s /c with pre-quoted environment slots and verbatim arguments; two project roots must get different prefixes. A candidate without a tsconfig is not covered.
+ * @evidence contracts/testing.md#distinguishing-cases The JavaScript launcher runs through process.execPath with the script as first argument and the native launcher runs directly, neither with verbatim arguments; the .cmd launcher runs through cmd.exe /d /s /c with pre-quoted environment slots and verbatim arguments; two project roots must get different prefixes. Every script extension runs through Node, both batch extensions in any letter case through the shell that ComSpec names or cmd.exe, and only on Windows. A candidate without a tsconfig is not covered.
  * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/ttscserver; it calls the pure serverResolution launch-planning functions and spawns nothing: no VS Code host, language client, cmd.exe or ttscserver process runs.
  */
 export function test_vscode_server_launch_command_uses_command_mode() {
@@ -106,4 +108,35 @@ export function test_vscode_server_launch_command_uses_command_mode() {
     TTSC_VSCODE_COMMAND_SHIM_ARG_4: `"--execute-command-id-prefix=${parsed.prefix}"`,
     TTSC_VSCODE_COMMAND_SHIM_ARG_5: `"--tsconfig=${tsconfig}"`,
   });
+
+  const commandOf = (
+    launcher: string,
+    platform: NodeJS.Platform,
+    env: NodeJS.ProcessEnv = {},
+  ) =>
+    mod.createServerLaunchCommand(
+      launcher,
+      { cwd, resolveFrom: cwd },
+      platform,
+      env,
+    );
+  const kinds: [string, NodeJS.Platform, NodeJS.ProcessEnv, string][] = [
+    ["server.cjs", "linux", {}, process.execPath],
+    ["server.mjs", "win32", {}, process.execPath],
+    ["server.bat", "win32", {}, "cmd.exe"],
+    ["SERVER.CMD", "win32", { ComSpec: "D:\\cmd.exe" }, "D:\\cmd.exe"],
+    ["server.cmd", "linux", {}, "server.cmd"],
+  ];
+  assert.deepEqual(
+    kinds.map(([launcher, platform, env]) => [
+      launcher,
+      commandOf(launcher, platform, env).command,
+    ]),
+    kinds.map(([launcher, , , command]) => [launcher, command]),
+  );
+  assert.equal(
+    commandOf('a\\"b.cmd', "win32").commandShimEnvironment!
+      .TTSC_VSCODE_COMMAND_SHIM_ARG_0,
+    '"a\\\\\\"b.cmd"',
+  );
 }

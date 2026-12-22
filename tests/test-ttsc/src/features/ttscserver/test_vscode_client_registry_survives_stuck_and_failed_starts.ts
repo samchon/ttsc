@@ -20,7 +20,7 @@ import type { ManagedClient } from "../../../../../packages/vscode/src/ManagedCl
  *
  * @evidence contracts/testing.md#behavioral-verification ClientRegistry runs plans while a start is pending, ends the old client before the plan opens its successor, reports a failed start once and opens it again only on request, and releases every client's resources once.
  * @evidence contracts/testing.md#independent-expectations The ordered log of launches, stops, releases and reports is written by the authored clients and compared with literals that follow from the documented lifetime.
- * @evidence contracts/testing.md#distinguishing-cases A pending against a ready, a failed and a late start; a stop that ends the start, one that comes too late and one that never does; a start that failed against one that was stopped; the same against another launcher.
+ * @evidence contracts/testing.md#distinguishing-cases A pending against a ready, a failed and a late start; a stop that ends the start, one that comes too late and one that never does; a start that failed against one that was stopped; the same against another launcher; an open against a stopped entry; a plan that runs while the registry closes against one that comes later.
  * @evidence contracts/testing.md#execution-ownership This unit runs the real registry with scripted clients in process. No editor, client library or server starts, and the one timeout is a millisecond on a promise that never settles.
  */
 export const test_vscode_client_registry_survives_stuck_and_failed_starts =
@@ -122,12 +122,22 @@ export const test_vscode_client_registry_survives_stuck_and_failed_starts =
       "launch c",
     ]);
 
+    // The start that succeeded forgets the failure of the first launcher.
+    await registry.stop([registry.find("/ttsc-missing/c")!]);
+    open(registry, "c").succeed();
+    assert.deepEqual(take(), ["retire c", "stop c", "release c", "launch c"]);
+
     // A server that becomes ready while it is stopped gets an ordinary stop.
+    // An entry that is gone is neither stopped again nor kept as unused.
     const late = open(registry, "d", { stuck: true });
-    const stopping = registry.stop([registry.find("/ttsc-missing/d")!]);
+    const gone = registry.find("/ttsc-missing/d")!;
+    const stopping = registry.stop([gone]);
     await settle();
     late.succeed();
     await stopping;
+    await registry.stop([gone]);
+    await registry.idle([gone]);
+    assert.equal(timers.size, 0);
     assert.deepEqual(take(), [
       "launch d",
       "retire d",
@@ -179,22 +189,35 @@ export const test_vscode_client_registry_survives_stuck_and_failed_starts =
       "start failed /ttsc-missing/f: no compiler",
     ]);
 
-    // A closed registry stops what is open and runs no further plan.
+    // A closed registry stops what is open, also what the running plan still
+    // opens, and runs no further plan.
     kept.client.refuse = true;
     await registry.idle([kept]);
-    await registry.close();
+    let finish!: () => void;
+    void registry.enqueue(async () => {
+      await new Promise<void>((resolve) => (finish = resolve));
+      open(registry, "g").succeed();
+    });
+    await settle();
+    const closing = registry.close();
+    finish();
+    await closing;
     assert.equal(timers.size, 0);
     await registry.enqueue(async () => assert.fail("closed"));
     assert.deepEqual(registry.list(), []);
     assert.deepEqual(
       take().sort(),
       [
+        "launch g",
         "release a",
         "release c",
+        "release g",
         "retire a",
         "retire c",
+        "retire g",
         "stop c",
         "stop failed /ttsc-missing/a: timed out",
+        "stop g",
       ].sort(),
     );
   };

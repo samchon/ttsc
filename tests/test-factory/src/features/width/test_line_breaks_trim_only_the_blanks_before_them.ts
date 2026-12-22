@@ -17,7 +17,8 @@ import {
  * end read that run again from each of its blanks, so printing one line took
  * the square of its length.
  *
- * 1. Break lines behind text, behind fragments of blanks alone and behind raw text.
+ * 1. Break lines behind text, behind fragments of blanks alone and behind raw
+ *    text.
  * 2. Break a line behind text with a million blanks inside, within a limit that a
  *    repeated reading cannot keep.
  *

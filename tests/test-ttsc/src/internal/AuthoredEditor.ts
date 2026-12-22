@@ -23,8 +23,14 @@ export class AuthoredEditor {
   /** What `applyEdit` answers. */
   public applies = true;
 
+  /** Whether the next clients can be created. */
+  public creates = true;
+
   /** Whether the next clients become ready. */
   public starts = true;
+
+  /** Commands, listeners and channels that the extension left behind. */
+  public readonly undisposed = new Set<string>();
 
   /** What a client answers to `workspace/executeCommand`. */
   public answer: () => Promise<unknown> = async () => null;
@@ -40,12 +46,14 @@ export class AuthoredEditor {
     (argument?: unknown) => Promise<void>
   >();
   private readonly events = new Map<string, (event: unknown) => void>();
+  private subscriptions: { dispose: () => void }[] = [];
   private readonly extension: ReturnType<typeof createExtension>;
 
   public constructor() {
     this.extension = createExtension<EditorClient>({
       editor: this.api() as unknown as Props["editor"],
       createClient: (name, server, options) => {
+        if (!this.creates) throw new Error("no client");
         const client = new AuthoredEditor.Client(this, name, server, options);
         this.clients.push(client);
         return client as unknown as EditorClient;
@@ -58,14 +66,18 @@ export class AuthoredEditor {
   }
 
   public async activate(): Promise<void> {
-    await this.extension.activate({ subscriptions: [] } as unknown as Parameters<
-      typeof this.extension.activate
-    >[0]);
+    const context = { subscriptions: this.subscriptions };
+    await this.extension.activate(
+      context as unknown as Parameters<typeof this.extension.activate>[0],
+    );
     await this.settle();
   }
 
+  /** The editor disposes the subscriptions after the extension ended. */
   public async deactivate(): Promise<void> {
     await this.extension.deactivate();
+    for (const subscription of this.subscriptions.splice(0))
+      subscription.dispose();
   }
 
   /** Run a registered command. */
@@ -108,9 +120,13 @@ export class AuthoredEditor {
   }
 
   private api(): object {
+    const disposable = (name: string) => {
+      this.undisposed.add(name);
+      return { dispose: () => void this.undisposed.delete(name) };
+    };
     const register = (name: string) => (listener: (event: unknown) => void) => {
       this.events.set(name, listener);
-      return { dispose: () => {} };
+      return disposable(name);
     };
     const show = (level: string) => (message: string) => {
       this.log.push(`${level}: ${message}`);
@@ -133,7 +149,7 @@ export class AuthoredEditor {
           run: (argument?: unknown) => Promise<void>,
         ) => {
           this.commands.set(name, run);
-          return { dispose: () => {} };
+          return disposable(name);
         },
       },
       window: {
@@ -143,9 +159,9 @@ export class AuthoredEditor {
         showErrorMessage: show("error"),
         showInformationMessage: show("info"),
         showWarningMessage: show("warning"),
-        createOutputChannel: () => ({
+        createOutputChannel: (name: string) => ({
           appendLine: (line: string) => this.log.push(`trace: ${line}`),
-          dispose: () => {},
+          ...disposable(name),
         }),
         onDidChangeActiveTextEditor: register("active"),
       },

@@ -376,13 +376,12 @@ export class ClientRegistry<C extends ManagedClient> {
    *   It ends ownership and computes nothing.
    *
    * @evidence contracts/performance.md#bound-retention-and-release-resources
-   *   No entry or failure record survives it.
+   *   No entry survives it, and the failure records go with the registry.
    */
   public async close(): Promise<void> {
     this.closed = true;
     await this.queue;
     await this.stop(this.list());
-    this.failures.clear();
   }
 
   /** Cancel the end of an unused entry, which is needed again or gone. */

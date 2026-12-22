@@ -53,7 +53,8 @@ class TtscLanguageClient extends LanguageClient implements EditorClient {
     super.error(
       message,
       data,
-      expectedRestartHandlers.get(this)?.notification(showNotification) ?? false,
+      expectedRestartHandlers.get(this)?.notification(showNotification) ??
+        false,
     );
   }
 

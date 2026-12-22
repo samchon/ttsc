@@ -298,7 +298,7 @@ export function findProjectConfig(
 
 /**
  * Order resolution candidates with the active file first and workspace roots
- * afterward, deduplicating equal base/cwd pairs.
+ * afterward. One project can appear twice; root planning keeps its first.
  *
  * The active file resolves modules from its directory but launches from its
  * nearest project or workspace root. Config discovery uses the same workspace
@@ -306,13 +306,11 @@ export function findProjectConfig(
  *
  * @evidence contracts/common.md#principled-implementation
  *   Node dirname and the owning project finder supply cwd/tsconfig decisions.
- *   A Set deduplicates literal base/cwd pairs while preserving input order;
- *   later root planning applies physical identity.
+ *   Later root planning applies physical identity and removes repetitions.
  *
  * @evidence contracts/common.md#clear-and-simple-design
- *   One push helper preserves candidate order and pair deduplication. The
- *   owning finder handles project discovery, while this function keeps editor
- *   priority and workspace fallback construction together.
+ *   The owning finder handles project discovery, while this function keeps
+ *   editor priority and workspace fallback construction together.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   Both active-file and workspace paths use the same usable-file finder;
@@ -325,16 +323,14 @@ export function findProjectConfig(
  *   protocol URI or lowercased by OS name.
  *
  * @evidence contracts/common.md#meaningful-documentation
- *   JSDoc separates active-file module base from project cwd, describes
- *   ordered deduplication and identifies the discovery policy it inherits.
+ *   JSDoc separates active-file module base from project cwd, says who removes
+ *   repetitions and identifies the discovery policy it inherits.
  *   Purpose, conditions and reasons use separate native paragraphs under the
  *   documentation skill; member comments remain beside their fields.
  *
  * @evidence contracts/performance.md#efficient-algorithms
  *   W workspace entries plus the optional active file require O(W) local
- *   iteration and candidate/Set storage, with one delegated config walk per
- *   entry. Set membership preserves first-seen base/cwd order without
- *   rescanning the accumulated candidates.
+ *   iteration and candidate storage, with one delegated config walk per entry.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work
  *   This function keeps no result across calls. The extension owns
@@ -348,18 +344,10 @@ export function createResolutionCandidates(
   input: ResolutionCandidateInput,
 ): ResolutionCandidate[] {
   const candidates: ResolutionCandidate[] = [];
-  const seen = new Set<string>();
-  const push = (candidate: ResolutionCandidate) => {
-    const key = `${candidate.resolveFrom}\0${candidate.cwd}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    candidates.push(candidate);
-  };
-
   if (input.activeFile) {
     const resolveFrom = path.dirname(input.activeFile);
     const tsconfig = findProjectConfig(resolveFrom, input.activeWorkspaceRoot);
-    push({
+    candidates.push({
       cwd: tsconfig
         ? path.dirname(tsconfig)
         : (input.activeWorkspaceRoot ?? resolveFrom),
@@ -369,7 +357,7 @@ export function createResolutionCandidates(
   }
   for (const root of input.workspaceRoots ?? []) {
     const tsconfig = findProjectConfig(root, root);
-    push({
+    candidates.push({
       cwd: tsconfig ? path.dirname(tsconfig) : root,
       resolveFrom: root,
       tsconfig,
@@ -972,8 +960,8 @@ export function rootsToStopForTarget(
  * Select existing roots whose filesystem identity is absent from the complete
  * planned-root set.
  *
- * An empty plan selects every existing root. Identity aliases already present in
- * the plan remain active. The caller decides when each selected root ends.
+ * An empty plan selects every existing root. Identity aliases already present
+ * in the plan remain active. The caller decides when each selected root ends.
  *
  * @evidence contracts/common.md#principled-implementation
  *   A set of planned physical keys implements exact plan membership. Existing

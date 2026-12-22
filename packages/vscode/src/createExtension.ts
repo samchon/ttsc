@@ -156,22 +156,22 @@ export function createExtension<C extends EditorClient>(props: {
   /**
    * Resolve the ttscserver launcher the extension should spawn. The extension
    * intentionally ships no binary of its own: every project already owns a ttsc
-   * version that pins the right shim of tsgo, so the extension just discovers the
-   * workspace's installed launcher.
+   * version that pins the right shim of tsgo, so the extension just discovers
+   * the workspace's installed launcher.
    *
    * Resolution order:
    *
    * 1. `ttsc.serverPath` setting (absolute path, used verbatim).
-   * 2. Resolve `ttsc/package.json` from the active text editor's directory and each
-   *    workspace folder, then use that exported anchor to locate
+   * 2. Resolve `ttsc/package.json` from the active text editor's directory and
+   *    each workspace folder, then use that exported anchor to locate
    *    `bin.ttscserver`.
    *
    * No bare-module fallback: the VSIX bundle ships nothing under
-   * `node_modules/ttsc` (the extension declares ttsc as a devDependency for types
-   * and for the `ttsc/path-identity` source that esbuild bundles into
-   * `lib/extension.js`), so the fallback would always fail with an opaque "Cannot
-   * find module" inside vscode-languageclient. An empty result lets `activate`
-   * surface a clean, actionable message.
+   * `node_modules/ttsc` (the extension declares ttsc as a devDependency for
+   * types and for the `ttsc/path-identity` source that esbuild bundles into
+   * `lib/extension.js`), so the fallback would always fail with an opaque
+   * "Cannot find module" inside vscode-languageclient. An empty result lets
+   * `activate` surface a clean, actionable message.
    */
   function resolveServerLaunchSpecs(): ServerLaunchSpec[] {
     const candidates = filterNonOverlappingCandidates(
@@ -191,7 +191,10 @@ export function createExtension<C extends EditorClient>(props: {
       if (seen.has(key)) {
         continue;
       }
-      const config = workspace.getConfiguration("ttsc", Uri.file(candidate.cwd));
+      const config = workspace.getConfiguration(
+        "ttsc",
+        Uri.file(candidate.cwd),
+      );
       const explicit = config.get<string>("serverPath", "").trim();
       const configured = resolveConfiguredServerPath(explicit, candidate.cwd);
       const server =
@@ -291,10 +294,10 @@ export function createExtension<C extends EditorClient>(props: {
 
   /**
    * Build the list of candidate project roots used for module resolution and
-   * server cwd selection. The active document takes priority so a nested package
-   * in a multi-root workspace resolves its own ttsc install, but the server cwd
-   * is the nearest tsconfig/jsconfig root rather than the document's `src/`
-   * directory.
+   * server cwd selection. The active document takes priority so a nested
+   * package in a multi-root workspace resolves its own ttsc install, but the
+   * server cwd is the nearest tsconfig/jsconfig root rather than the document's
+   * `src/` directory.
    */
   function collectResolutionCandidates() {
     const active = window.activeTextEditor?.document.uri;
@@ -315,8 +318,8 @@ export function createExtension<C extends EditorClient>(props: {
   }
 
   /**
-   * Build the `vscode-languageclient` options that configure which documents the
-   * client handles and how it synchronises configuration with the server.
+   * Build the `vscode-languageclient` options that configure which documents
+   * the client handles and how it synchronises configuration with the server.
    *
    * Vscode-languageclient 10 uses the channel's log level and structured trace
    * methods, so the shared trace sink must be a `LogOutputChannel`.
@@ -399,10 +402,13 @@ export function createExtension<C extends EditorClient>(props: {
       return; // The registry has reported the failed start.
     }
     try {
-      const result = await entry.client.sendRequest("workspace/executeCommand", {
-        command,
-        arguments: [target.toString()],
-      });
+      const result = await entry.client.sendRequest(
+        "workspace/executeCommand",
+        {
+          command,
+          arguments: [target.toString()],
+        },
+      );
       if (!result || typeof result !== "object") {
         return;
       }
@@ -533,9 +539,7 @@ export function createExtension<C extends EditorClient>(props: {
     return window.activeTextEditor?.document.uri;
   }
 
-  function clientEntryForUri(
-    uri: Uri,
-  ): ClientEntry<C> | undefined {
+  function clientEntryForUri(uri: Uri): ClientEntry<C> | undefined {
     if (uri.scheme !== "file") return undefined;
     const root = selectDeepestRootForPath(uri.fsPath, clientRoots());
     return root ? registry?.find(root) : undefined;
@@ -815,7 +819,9 @@ export function createExtension<C extends EditorClient>(props: {
             workspace.textDocuments,
             traceChannel,
             [],
-            document && isSupportedDocument(document) ? document.uri : undefined,
+            document && isSupportedDocument(document)
+              ? document.uri
+              : undefined,
           ),
         );
       }),
@@ -860,7 +866,11 @@ export function createExtension<C extends EditorClient>(props: {
     );
 
     await registry.enqueue(() =>
-      reconcileClientsForDocuments(workspace.textDocuments, traceChannel, specs),
+      reconcileClientsForDocuments(
+        workspace.textDocuments,
+        traceChannel,
+        specs,
+      ),
     );
   }
 

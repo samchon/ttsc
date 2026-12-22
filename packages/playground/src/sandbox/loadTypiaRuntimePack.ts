@@ -28,6 +28,9 @@ const packCaches = new WeakMap<
   Map<string, RuntimePackEntry>
 >();
 
+/** One function for every load, called as the browser requires its fetch. */
+const globalFetch: PlaygroundFetch = (input, init) => fetch(input, init);
+
 /**
  * Fetches the prebuilt runtime pack once per URL and transport.
  *
@@ -62,14 +65,12 @@ export function loadTypiaRuntimePack(
   url: string,
   options: ILoadTypiaRuntimePackOptions = {},
 ): Promise<Record<string, string>> {
-  const transport = options.fetch ?? globalThis.fetch;
-  let packCache = packCaches.get(transport);
+  const fetchPack = options.fetch ?? globalFetch;
+  let packCache = packCaches.get(fetchPack);
   if (!packCache) {
     packCache = new Map();
-    packCaches.set(transport, packCache);
+    packCaches.set(fetchPack, packCache);
   }
-  // The browser refuses its fetch without the global as receiver.
-  const fetchPack = options.fetch ?? transport.bind(globalThis);
   const cached = packCache.get(url);
   if (cached) {
     attachRuntimePackCancellation(cached, options.signal);

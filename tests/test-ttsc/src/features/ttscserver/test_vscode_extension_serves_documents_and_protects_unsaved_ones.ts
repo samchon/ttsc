@@ -11,19 +11,20 @@ const UNSAVED =
 /**
  * Verifies what the extension does for each event and command of the editor.
  *
- * A fix computed from the saved file and applied to an unsaved one destroys what
- * the user typed, so both command paths refuse unsaved documents before the
- * request and before the edit.
+ * A fix computed from the saved file and applied to an unsaved one destroys
+ * what the user typed, so both command paths refuse unsaved documents before
+ * the request and before the edit.
  *
  * 1. Activate without a project, then with two; compare the clients' options.
  * 2. Close, open and select documents, and change the workspace folders.
- * 3. Run the commands against each answer of the server and each target.
+ * 3. Run the commands against each answer of the server and each target, also
+ *    where the server is not running yet.
  * 4. Pass server commands through the middleware.
  * 5. Configure server paths, fail starts, restart and deactivate.
  *
  * @evidence contracts/testing.md#behavioral-verification The real extension factory runs on an in-memory editor; its messages, edits, requests, client options and client lifetimes are asserted in order.
  * @evidence contracts/testing.md#independent-expectations The messages and command names are the ones the package documents, the edits are authored protocol answers, and the expected servers follow from which authored projects install ttsc and have open documents.
- * @evidence contracts/testing.md#distinguishing-cases A saved, unsaved, foreign, untitled and unsupported document; an answer that is empty, an edit, an edit of an unsaved file, a refused edit and a rejection; a target given as nothing, a path, a URI and an object; own and foreign server commands; an absolute, relative and missing server path; ready and failed starts.
+ * @evidence contracts/testing.md#distinguishing-cases A saved, unsaved, foreign, untitled and unsupported document; an answer that is empty, an edit, an edit of an unsaved file, a refused edit and a rejection; a target given as nothing, a path, a URI and an object; own and foreign server commands; an absolute, relative and missing server path; ready and failed starts, and a client that cannot be created.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no editor and no server. How long an unused server stays is owned by test_vscode_extension_keeps_what_a_short_visit_needs_again, the client library's own crash policy by test_vscode_expected_plugin_restarts_do_not_spend_crash_budget, and slow or stuck servers by test_vscode_client_registry_survives_stuck_and_failed_starts.
  */
 export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
@@ -62,7 +63,9 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
       "error: ttsc: could not resolve ttscserver from the active file or any workspace folder. Set ttsc.serverPath to an absolute path.",
     ]);
     assert.equal(editor.clients.length, 0);
+    assert.ok(editor.undisposed.has("ttsc (trace)"));
     await editor.deactivate();
+    assert.deepEqual([...editor.undisposed], []);
 
     const main = document(at("a", "src", "main.ts"));
     const other = document(at("a", "src", "other.ts"));
@@ -80,13 +83,11 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
         ...filter,
         pattern: { ...filter.pattern },
       })),
-      [
-        "typescript",
-        "typescriptreact",
-        "javascript",
-        "javascriptreact",
-      ].map((language) => ({ scheme: "file", language, pattern })),
+      ["typescript", "typescriptreact", "javascript", "javascriptreact"].map(
+        (language) => ({ scheme: "file", language, pattern }),
+      ),
     );
+    assert.ok(options.synchronize?.fileEvents, "config files are watched");
     assert.equal(options.workspaceFolder?.uri.fsPath, at("a"));
     assert.equal(options.synchronize?.configurationSection, "ttsc");
     assert.equal(options.initializationFailedHandler?.(new Error()), false);
@@ -106,6 +107,8 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
     assert.deepEqual(editor.take(), []);
     await editor.expire();
     assert.deepEqual(editor.take(), ["stop ttsc (a)", `unwatch a/${watched}`]);
+    editor.active = inB;
+    editor.discoveries.length = 0;
     for (const ignored of [
       document(at("a", "README.md"), "markdown"),
       { ...main, uri: AuthoredEditor.Uri.parse("untitled:one") },
@@ -113,6 +116,7 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
       await editor.fire("open", ignored);
       await editor.fire("close", ignored);
     }
+    assert.deepEqual(editor.discoveries, [], "an ignored file reads no disk");
     assert.deepEqual(editor.running(), ["ttsc (b)"]);
     editor.documents = [inB, main];
     await editor.fire("open", main);
@@ -123,14 +127,18 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
     await editor.expire();
     assert.deepEqual(editor.running(), ["ttsc (a)"]);
     editor.documents = [main];
+    editor.active = undefined;
     editor.folders = [at("b")];
+    editor.take();
     await editor.fire("folders", {
       removed: [{ uri: AuthoredEditor.Uri.file(at("a")) }],
       added: [{ uri: AuthoredEditor.Uri.file(at("b")) }],
     });
-    assert.ok(editor.running().includes("ttsc (b)"), "an added folder");
+    assert.deepEqual(editor.take(), ["stop ttsc (a)", `unwatch a/${watched}`]);
+    assert.deepEqual(editor.running(), ["ttsc (b)"], "an added folder alone");
     editor.folders = [at("a"), at("b")];
     editor.documents = [main, other];
+    editor.active = main;
     await editor.fire("open", main);
     await editor.expire();
     assert.deepEqual(editor.running(), ["ttsc (a)"]);
@@ -239,11 +247,47 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
         [],
       );
 
+    // A command starts the server of its file, and one failure is told once.
+    editor.answer = async () => null;
+    for (const [expected, creates, starts] of [
+      [
+        [
+          `unwatch b/${watched}`,
+          "error: ttsc: language server planning failed: Error: no client",
+          "warning: ttsc language server is not running for this file.",
+        ],
+        false,
+        true,
+      ],
+      [
+        [
+          `unwatch b/${watched}`,
+          `error: ttsc: the language server for ${at("b")} did not start: Error: no compiler. See the ttsc output, then run "ttsc: Restart language server".`,
+        ],
+        true,
+        false,
+      ],
+      [[], true, true],
+    ] as [string[], boolean, boolean][]) {
+      Object.assign(editor, { creates, starts });
+      await run(expected, undefined, inB.uri);
+    }
+    assert.deepEqual(editor.clients.at(-1)!.requests, [
+      [
+        "workspace/executeCommand",
+        { command: "ttsc.lint.fixAll", arguments: [inB.uri.toString()] },
+      ],
+    ]);
+
     // 4. Commands that the editor sends for code actions.
     const middleware = client.options.middleware!.executeCommand!;
     const own = `${executeCommandIDPrefix(at("a"))}ttsc.lint.fix`;
-    // The spelling of a server, which encodes no colon.
-    const spelled = main.uri.toString().replace("%3A", ":");
+    // A server encodes other characters than the editor: no colon, which only
+    // Windows paths have, and here a letter that needs no encoding.
+    const spelled = main.uri
+      .toString()
+      .replace("%3A", ":")
+      .replace(/main\.ts$/, "%6Dain.ts");
     const send = async (
       command: string,
       result: unknown,
@@ -278,6 +322,10 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
     assert.deepEqual(await send(own, edit), [null, 0]);
     assert.deepEqual(editor.take(), [UNSAVED]);
     assert.deepEqual(await send("other.command", edit), [edit, 1]);
+    main.isDirty = false;
+    // The edit of a saved file is refused too when the target was changed.
+    await send(own, changes(other), () => (main.isDirty = true));
+    assert.deepEqual(editor.take(), [UNSAVED]);
     main.isDirty = false;
     other.isDirty = true;
     await send(own, changes(other));
@@ -343,6 +391,7 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
     editor.take();
     await editor.deactivate();
     assert.deepEqual(editor.take(), ["stop ttsc (a)", `unwatch a/${watched}`]);
+    assert.deepEqual([...editor.undisposed], []);
     await editor.fire("open", main);
     assert.deepEqual(editor.running(), []);
   };

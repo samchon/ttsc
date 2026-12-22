@@ -223,6 +223,12 @@ export const test_vscode_install_script_uses_windows_command_shim = () => {
       [`cmd.exe /d /s /c ${payload.replace(/ %[^ ]*3%/, "")}`],
       /^"samchon\.ttsc"\nVS Code CLI exited with status 4\.$/,
     ],
+    [
+      { argv: ["uninstall"], platform: "win32", answers: [missing] },
+      1,
+      [`cmd.exe /d /s /c ${payload.replace(/ %[^ ]*3%/, "")}`],
+      /not found on PATH(?![^]*exited with status)/,
+    ],
     [{ argv: ["remove"] }, 1, [], /^Usage: /],
   ] as [Parameters<typeof run>[0], number, string[], RegExp][]) {
     const answer = run(props);
