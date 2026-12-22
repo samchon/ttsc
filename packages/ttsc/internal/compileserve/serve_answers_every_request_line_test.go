@@ -7,12 +7,16 @@ import (
   "io"
   "os"
   "path/filepath"
+  "reflect"
   "runtime/debug"
   "strings"
   "testing"
+  "testing/synctest"
+  "time"
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
 // TestServeAnswersEveryRequestLine verifies each request line gets one answer,
@@ -118,6 +122,82 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
   if code := serve(&state{foreign: true}, brokenStream{}, io.Discard, &stderr); code != 2 || !strings.Contains(stderr.String(), "read error") {
     t.Errorf("a broken input: %d %q", code, stderr.String())
   }
+}
+
+// TestServeRestsTheIdleCompilation verifies the host gives up the checkers of
+// its Program once no request came for the idle period, and not before.
+//
+//  1. Ask for a build and let the idle period pass but for a moment: the
+//     Program is the one that was built.
+//  2. Let the moment pass: another Program stands in its place, and the next
+//     request is answered from it without a load.
+//
+// @evidence contracts/testing.md#behavioral-verification The actual request loop runs with the release it makes for itself, over a real project.
+// @evidence contracts/testing.md#independent-expectations residentmemory.IdlePeriod states when a host is idle; a Program keeps its checkers for life, so only another one is without them.
+// @evidence contracts/testing.md#distinguishing-cases One moment before and after the period separate a release that never comes, one that comes at once and one that drops the Program.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit in a synctest bubble, so the period costs no time; no process starts.
+func TestServeRestsTheIdleCompilation(t *testing.T) {
+  root := t.TempDir()
+  config := filepath.Join(root, "tsconfig.json")
+  for file, text := range map[string]string{
+    config:                         `{"compilerOptions":{"noLib":true,"types":[],"noEmit":true},"files":["main.ts"]}`,
+    filepath.Join(root, "main.ts"): "const main = 1;\n",
+  } {
+    if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+      t.Fatal(err)
+    }
+  }
+  synctest.Test(t, func(t *testing.T) {
+    held := &state{options: shimcompiler.ResidentCompilationOptions{
+      Args:             []string{"-p", config},
+      CurrentDirectory: root,
+      LibraryDirectory: root,
+      FS:               osvfs.FS(),
+    }}
+    in, requests := io.Pipe()
+    answers, out := io.Pipe()
+    done := make(chan int)
+    go func() { done <- serve(held, in, out, io.Discard) }()
+    decoder := json.NewDecoder(answers)
+    ask := func(line string) (answer response) {
+      if _, err := io.WriteString(requests, line+"\n"); err != nil {
+        t.Fatal(err)
+      }
+      if err := decoder.Decode(&answer); err != nil {
+        t.Fatal(err)
+      }
+      synctest.Wait()
+      return answer
+    }
+    program := func() uintptr {
+      return reflect.ValueOf(held.compilation).Elem().FieldByName("program").Pointer()
+    }
+    if first := ask("{}"); first.Declined || first.Telemetry.ProgramLoads != 1 {
+      t.Fatalf("the build: %+v", first)
+    }
+    built := program()
+    time.Sleep(residentmemory.IdlePeriod - time.Millisecond)
+    synctest.Wait()
+    if program() != built {
+      t.Error("the host rested before it was idle")
+    }
+    time.Sleep(time.Millisecond)
+    synctest.Wait()
+    if now := program(); now == built || now == 0 {
+      t.Errorf("the idle host holds the Program %#x, built as %#x", now, built)
+    }
+    if next := ask(`{"complete":true}`); !next.Telemetry.Reused || next.Telemetry.ProgramLoads != 1 || next.Telemetry.CheckedFiles != 0 {
+      t.Errorf("after the rest: %+v", next)
+    }
+    if err := requests.Close(); err != nil {
+      t.Fatal(err)
+    }
+    if code := <-done; code != 0 {
+      t.Errorf("exit status %d", code)
+    }
+    // The last answer scheduled a release, which the bubble waits for.
+    time.Sleep(residentmemory.IdlePeriod)
+  })
 }
 
 // TestRunServesOnlyTheInstalledCompiler verifies the host answers for the

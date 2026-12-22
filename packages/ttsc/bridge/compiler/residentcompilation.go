@@ -152,7 +152,7 @@ type ResidentCompilationResult struct {
 // @evidence contracts/portability.md#os-neutral-implementation Every file operation goes through the given filesystem and path identity through its case policy.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Compile owns the processing strategy.
 // @evidence contracts/performance.md#reuse-equivalent-work Program structure, parsed files, diagnostics and emit state move from one compile to the next under upstream's own proofs.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The host holds one parsed config and one Program with its incremental state, as tsc --watch does; each compile's filesystem cache ends with it.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The host holds one parsed config and one Program with its incremental state, as tsc --watch does; each compile's filesystem cache ends with it, and Rest ends the checkers of the last one.
 type ResidentCompilation struct {
   options ResidentCompilationOptions
   command *innertsoptions.ParsedCommandLine
@@ -162,6 +162,8 @@ type ResidentCompilation struct {
   // broken is true after a config that could not be read. The held Program then
   // belongs to the config before it.
   broken bool
+  // rested is true while the held Program has made no checker since Rest.
+  rested bool
   // recorded is the project's own build information as the last compile left it.
   recorded fileStamp
 }
@@ -196,6 +198,7 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked, and the cached answers of the disk are dropped on return.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
+  c.rested = false
   var output bytes.Buffer
   disk := cachedvfs.From(c.options.FS)
   defer disk.DisableAndClearCache()
@@ -268,6 +271,53 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     Parsed:       int(host.parsed.Load()),
     Checked:      checked,
   }
+}
+
+// Rest gives up the checkers of the held Program, which hold every type the last
+// compile resolved. An owner calls it when no request waits. The parsed files,
+// the resolutions and the incremental state stay, so the next compile answers
+// as it would have and checks the same files.
+//
+// No later compile reads those types: upstream gives each generation checkers of
+// its own. Only the declaration signature of a file that is edited for the first
+// time is computed on the held Program, whose checkers are then made again.
+//
+// @evidence contracts/common.md#principled-implementation A checker belongs to one Program generation, so upstream's own reuse of a Program over the same files yields the same generation without them.
+// @evidence contracts/common.md#clear-and-simple-design The compilation replaces its Program and has the state follow; when to rest is the owner's decision.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No checker is emptied in place, and a Program upstream refuses to reuse stays as it is.
+// @evidence contracts/common.md#meaningful-documentation Native prose states what goes, what stays and the one later use that makes checkers again.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Nothing is read from the disk.
+// @evidence contracts/performance.md#efficient-algorithms One copy of the Program's file list and index; no file is parsed, bound or checked.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Compile owns what is reused.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The former Program and its checkers become unreachable from the host.
+func (c *ResidentCompilation) Rest() {
+  if c.program == nil || c.rested {
+    return
+  }
+  c.rested = true
+  if fresh := withoutCheckers(c.program); fresh != nil {
+    c.state.replaceProgram(c.program, fresh)
+    c.program = fresh
+  }
+}
+
+// withoutCheckers returns a Program over program's files that has made no
+// checker yet, or nil when upstream does not reuse program.
+func withoutCheckers(program *Program) *Program {
+  host := program.Host()
+  // The host of an earlier replacement answers one file of that one.
+  if replaced, ok := host.(*parsedFileHost); ok {
+    host = replaced.CompilerHost
+  }
+  for _, file := range program.GetSourceFiles() {
+    if file.ContentMapper() != "" {
+      continue
+    }
+    if fresh, _, ok := program.ReuseProgram(file.PathKey(), &parsedFileHost{CompilerHost: host, file: file}, nil, nil); ok {
+      return fresh
+    }
+  }
+  return nil
 }
 
 // follow moves the held Program to change, or returns nil when only the config

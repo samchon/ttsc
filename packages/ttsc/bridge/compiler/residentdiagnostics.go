@@ -87,7 +87,7 @@ import (
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The state performs no filesystem or process operation; path keys come from the compiler.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Diagnostics owns the processing strategy.
 // @evidence contracts/performance.md#reuse-equivalent-work Per-file semantic and declaration diagnostics move between generations under upstream's version, reference and signature proof.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state keeps one generation's Program, checkers included, until the next generation's wrapper is built; pending global changes hold path keys and hashes only.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state keeps one generation's Program until the next generation's wrapper is built, and its checkers until then or until a resting host exchanges the Program; pending global changes hold path keys and hashes only.
 type ResidentDiagnostics struct {
   // BeforeQuery, when set, runs after the new generation's wrapper replaced the
   // previous one and before any file is checked. Nothing the state owns reaches
@@ -438,6 +438,19 @@ func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program)
     }
     return found
   })
+}
+
+// replaceProgram has the current generation answer from next in place of program.
+// Both hold the same files and resolutions, so every stored result stands. It
+// does nothing when program is not the current generation.
+func (s *ResidentDiagnostics) replaceProgram(program, next *Program) {
+  if s.wrapper == nil || s.fromBuildInfo || s.wrapper.GetProgram() != program {
+    return
+  }
+  if s.settled == weak.Make(program) {
+    s.settled = weak.Make(next)
+  }
+  *(**Program)(unsafe.Add(unsafe.Pointer(s.wrapper), incrementalLayout().program)) = next
 }
 
 // begin makes program the current generation and releases the previous one, so
@@ -938,11 +951,11 @@ type incrementalSnapshot struct {
 }
 
 // incrementalLayout holds the offsets of the unexported fields read through
-// incrementalSnapshot. A field that is absent or has another type is a compiler
-// this file was not updated for, which stops the first use instead of reading
-// unrelated memory.
+// incrementalSnapshot and of the Program replaceProgram exchanges. A field that
+// is absent or has another type is a compiler this file was not updated for,
+// which stops the first use instead of reading unrelated memory.
 var incrementalLayout = sync.OnceValue(func() (layout struct {
-  snapshot, fileInfos, semanticDiagnostics, emitDiagnostics, changedFiles, references, signature, diagnostics, buildInfoEmitPending uintptr
+  program, snapshot, fileInfos, semanticDiagnostics, emitDiagnostics, changedFiles, references, signature, diagnostics, buildInfoEmitPending uintptr
 }) {
   wrapper := reflect.TypeFor[incremental.Program]()
   field := func(owner reflect.Type, name string, want reflect.Type) reflect.StructField {
@@ -953,6 +966,7 @@ var incrementalLayout = sync.OnceValue(func() (layout struct {
     return found
   }
   diagnosticsMap := reflect.TypeFor[collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName]]()
+  layout.program = field(wrapper, "program", reflect.TypeFor[*Program]()).Offset
   pointer := field(wrapper, "snapshot", nil)
   layout.snapshot = pointer.Offset
   snapshot := pointer.Type.Elem()

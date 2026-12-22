@@ -90,7 +90,8 @@ var residentSources = map[string][]string{
 //     ResidentCompilation says its build information has otherwise. The files
 //     the last load named are those tsc lists.
 //  3. For the steps in place require how many files were parsed and checked.
-//  4. Take further steps at random over the same files.
+//  4. Take further steps at random over the same files, and rest the host after
+//     every other one.
 //  5. Repeat under each kind of build: emitting, checking only, incremental with
 //     and without declarations, composite, without outputs after an error, with
 //     a coloured report, and without a check, as a watch emits what @ttsc/lint
@@ -187,6 +188,9 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
           change.Paths = append(change.Paths, project.edit(name, random.IntN(len(residentSources[name])+1)-1))
         }
         project.compile(fmt.Sprintf("random %d", index), change)
+        if index%2 != 0 {
+          project.host.Rest()
+        }
       }
     })
   }
@@ -219,6 +223,8 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //     Ask for statistics: the lines are those of tsc, but for the config that an
 //     update does not read. Turn `incremental` on and off between two compiles.
 //  5. Edit in place and load again: the previous Program is garbage afterwards.
+//     Rest the host: the Program that was checked is garbage too, nothing is
+//     asked of the disk, and the next compile answers as before.
 //  6. Name an edited file as somebody else's input: the Program does not move,
 //     unless the file is a manifest.
 //     Leave an edit untold in an incomplete change: it is found. Edit a file
@@ -481,6 +487,8 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     project.disk.refused = []string{project.buildInformation()}
     project.compile("refused", ResidentChange{Complete: true, Paths: []string{project.edit("src/value.ts", 2)}})
     project.disk.refused = nil
+    // The refusal left no state that could follow the rest.
+    project.host.Rest()
     project.compile("allowed", ResidentChange{Complete: true})
   })
   t.Run("letter case", func(t *testing.T) {
@@ -564,12 +572,16 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     // A new tsc process checks no file here, so it meets no such report and
     // takes the word that there are errors out of the build information, which
     // holds the report itself. A watch leaves the file alone.
-    project.disk.asked = nil
-    if settled := project.host.Compile(ResidentChange{Complete: true}); settled.Output != moved.Output || settled.Status != moved.Status {
-      t.Errorf("nothing changed, but the answer: %d %q", settled.Status, settled.Output)
-    }
-    if index := slices.IndexFunc(project.disk.asked, func(act string) bool { return strings.HasPrefix(act, "write ") }); index >= 0 {
-      t.Errorf("nothing changed, but %s", project.disk.asked[index])
+    // The checkers that raised the report are gone after a rest.
+    for _, rest := range []func(){func() {}, project.host.Rest} {
+      rest()
+      project.disk.asked = nil
+      if settled := project.host.Compile(ResidentChange{Complete: true}); settled.Output != moved.Output || settled.Status != moved.Status {
+        t.Errorf("nothing changed, but the answer: %d %q", settled.Status, settled.Output)
+      }
+      if index := slices.IndexFunc(project.disk.asked, func(act string) bool { return strings.HasPrefix(act, "write ") }); index >= 0 {
+        t.Errorf("nothing changed, but %s", project.disk.asked[index])
+      }
     }
   })
   t.Run("statistics", func(t *testing.T) {
@@ -625,6 +637,27 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
       if previous.Value() != nil {
         t.Errorf("%s: the previous Program is still held", c.name)
       }
+    }
+    for range 2 {
+      previous := weak.Make(project.host.program)
+      project.disk.asked = nil
+      project.host.Rest()
+      runtime.GC()
+      if previous.Value() != nil {
+        t.Error("the rested host still holds the Program that was checked")
+      }
+      if len(project.disk.asked) != 0 {
+        t.Errorf("the rest did %q", project.disk.asked)
+      }
+      rested := project.host.program
+      if project.host.Rest(); project.host.program != rested {
+        t.Error("a second rest replaced a Program without checkers")
+      }
+      // A watch may rest any number of times between two edits.
+      if _, nested := rested.Host().(*parsedFileHost).CompilerHost.(*parsedFileHost); nested {
+        t.Error("the hosts of two rests pile up")
+      }
+      project.compile("after the rest", ResidentChange{Complete: true})
     }
   })
   t.Run("foreign input", func(t *testing.T) {
@@ -751,11 +784,12 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
 //  2. Edit the config: every file is read once and none is parsed.
 //  3. Repeat without outputs, with build information, which is asked for before
 //     and after each compile, and as a composite project, which writes no
-//     declaration that stayed the same.
+//     declaration that stayed the same. A host that rests before every compile
+//     does the same work.
 //
 // @evidence contracts/testing.md#behavioral-verification The disk records every operation of the actual ResidentCompilation, and each compile is also compared with tsc.
 // @evidence contracts/testing.md#independent-expectations The paths follow from the authored sources: which file is edited, who imports it and which outputs the options name.
-// @evidence contracts/testing.md#distinguishing-cases Six kinds of change under four kinds of build separate a repeated read, a needless check, a needless write and a listing.
+// @evidence contracts/testing.md#distinguishing-cases Six kinds of change under four kinds of build, two of them also with a resting host, separate a repeated read, a needless check, a needless write and a listing.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory disk; no process starts.
 func TestResidentCompilationCostsWhatTheEditMoved(t *testing.T) {
   const source, config = "/project/src/value.ts", "/project/tsconfig.json"
@@ -766,11 +800,15 @@ func TestResidentCompilationCostsWhatTheEditMoved(t *testing.T) {
     // writes says that outputs are written, records that build information is,
     // and skips that an equal declaration is not.
     writes, records, skips bool
+    // rests has the host rest before every compile.
+    rests bool
   }{
     {name: "emit", writes: true},
     {name: "no emit", args: []string{"--noEmit"}},
     {name: "incremental", options: `,"incremental":true`, writes: true, records: true},
     {name: "composite", options: `,"composite":true`, writes: true, records: true, skips: true},
+    {name: "rested", writes: true, rests: true},
+    {name: "rested composite", options: `,"composite":true`, writes: true, records: true, skips: true, rests: true},
   } {
     project := newResidentProject(t, c.args)
     project.configure(`"strict":true` + c.options)
@@ -817,6 +855,9 @@ func TestResidentCompilationCostsWhatTheEditMoved(t *testing.T) {
         if s.checked != 0 {
           want = append(want, "write "+information)
         }
+      }
+      if c.rests {
+        project.host.Rest()
       }
       result := project.compile(c.name+", "+s.name, change)
       if result.Loaded || result.Parsed != min(s.checked, 1) || result.Checked != s.checked {

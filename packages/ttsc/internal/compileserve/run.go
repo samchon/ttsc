@@ -10,6 +10,7 @@ import (
   "os"
   "runtime/debug"
   "strings"
+  "sync"
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
@@ -54,6 +55,8 @@ type response struct {
 
 // state holds the compilation and counts how it was served.
 type state struct {
+  // mutex keeps a release, which starts on its own goroutine, out of a request.
+  mutex sync.Mutex
   // foreign is true when the installed compiler is not the one linked here.
   foreign     bool
   options     shimcompiler.ResidentCompilationOptions
@@ -82,7 +85,7 @@ type state struct {
 // @evidence contracts/portability.md#os-neutral-implementation The executable's links are resolved by the compiler's own filesystem, as the compiler does to find its libraries.
 // @evidence contracts/performance.md#efficient-algorithms Beside the compile, a cycle decodes and encodes one line.
 // @evidence contracts/performance.md#reuse-equivalent-work One compilation serves every cycle of a watch.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation and returns an answer's garbage to the system once it idles.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation. Once it idles, the compilation gives up its checkers and the freed memory returns to the system.
 func Run(args []string, in io.Reader, out io.Writer, stderr io.Writer) int {
   if len(args) < 4 {
     fmt.Fprintln(stderr, "ttsc compile-serve: needs the compiler's executable, version, commit and arguments")
@@ -145,7 +148,10 @@ func libraryDirectory(disk shimvfs.FS, executable shimtspath.RootedPath) string 
 // serve runs the request loop for one command.
 func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
   // A running release is not joined on return: exit returns the memory anyway.
-  memory := residentmemory.New(nil, residentmemory.IdlePeriod)
+  memory := residentmemory.New(func() {
+    held.rest()
+    debug.FreeOSMemory()
+  }, residentmemory.IdlePeriod)
   encoder := json.NewEncoder(out)
   reader := bufio.NewReader(in)
   for {
@@ -168,9 +174,21 @@ func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
   }
 }
 
+// rest drops what the last compile left and no later one reads. A request that
+// arrives meanwhile waits for it, but not for the collection that follows.
+func (s *state) rest() {
+  s.mutex.Lock()
+  defer s.mutex.Unlock()
+  if s.compilation != nil {
+    s.compilation.Rest()
+  }
+}
+
 // handle answers one request line. A line that is no request, or a compile that
 // panics, is declined and leaves nothing loaded.
 func (s *state) handle(line string, stderr io.Writer) (answer response) {
+  s.mutex.Lock()
+  defer s.mutex.Unlock()
   defer func() {
     if recovered := recover(); recovered != nil {
       fmt.Fprintf(stderr, "ttsc compile-serve: request panicked: %v\n", recovered)
