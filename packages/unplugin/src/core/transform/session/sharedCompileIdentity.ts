@@ -13,11 +13,12 @@ import { unpluginVersion } from "./unpluginVersion";
  * The ordered JSON tuple groups sharing candidates by spelled config and source
  * root, serialized compiler-option/alias/plugin payloads, reported versions,
  * binary platform and the variables that select a compile, the compiler
- * arguments among them (`compilerEnvironment`). Supported option values must preserve their meaning through JSON; omitted or unsupported
- * JavaScript values are not independent key dimensions. This is a truncated
- * digest, not a complete filesystem or output equivalence proof. Claim
- * publication and adoption separately establish the recorded input/stability
- * premises for a reused compile.
+ * arguments among them (`compilerEnvironment`). Supported option values must
+ * preserve their meaning through JSON; omitted or unsupported JavaScript values
+ * are not independent key dimensions. This is a truncated digest, not a
+ * complete filesystem or output equivalence proof. Claim publication and
+ * adoption separately establish the recorded input/stability premises for a
+ * reused compile.
  *
  * A compile is kept beyond the process that published it, so a dev server
  * started again adopts what the last one compiled (samchon/ttsc#1483). The

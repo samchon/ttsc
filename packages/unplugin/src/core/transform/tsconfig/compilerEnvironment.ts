@@ -92,7 +92,9 @@ export namespace compilerEnvironment {
               !runtimeBuildEnvironment.unkeyed(name),
           )
           .map(([name, value]) => [nameOf(name), value!] as const)
-          .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
+          .sort(([left], [right]) =>
+            left < right ? -1 : left > right ? 1 : 0,
+          ),
       ),
     );
   }

@@ -14,8 +14,8 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  *
  * The store outlives a session, so the next one can run under other variables.
  * It served the output of another compiler, and that of a plugin that had read
- * a variable without saying so. Comparing every variable for every project would
- * compile again in each new terminal instead.
+ * a variable without saying so. Comparing every variable for every project
+ * would compile again in each new terminal instead.
  *
  * 1. Store a compile, and capture again under each changed variable.
  * 2. Do the same for a compile whose plugins do not declare their reads.

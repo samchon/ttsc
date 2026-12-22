@@ -15,9 +15,9 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
 
 /**
  * A new delivery can answer a changed condition while a large wave yields. The
- * old registration's delayed report must not resurrect its owed signal. A bridge
- * that observes the project again without a compile answers nothing, and must
- * not lose the report.
+ * old registration's delayed report must not resurrect its owed signal. A
+ * bridge that observes the project again without a compile answers nothing, and
+ * must not lose the report.
  *
  * @evidence contracts/testing.md#behavioral-verification The real bridge observes deleted files through its actual observer and writes actual records. A current replacement during the first yield must leave its record unowed and unmoved after the wave finishes; unchanged and stale-registration controls must still be signalled.
  * @evidence contracts/testing.md#independent-expectations Literal file-existence predicates describe the disk before and after deletion. A changed final padding condition establishes wave completion independently of its internal quota; record signal zero and owed false express a delivery that already answered the change.

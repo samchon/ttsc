@@ -31,8 +31,8 @@ import { createGraphProject } from "../../internal/transform-project-cache/creat
  * 2. Edit the type between a build start's proof and the first compile.
  * 3. Compile an equal state, a state all modules were already told of, and one
  *    whose session has a bridge for the modules.
- * 4. Let a file declare a global, stop declaring it and change again. Then delete a
- *    file, and compile after each step.
+ * 4. Let a file declare a global, stop declaring it and change again. Then delete
+ *    a file, and compile after each step.
  * 5. Restate the record without a config that only routed a restored module,
  *    before and after that config changed. Restate it without the list of its
  *    globals. Assert which signals moved in each step.

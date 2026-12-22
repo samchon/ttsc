@@ -116,8 +116,8 @@ export namespace restoredModules {
    * Move the signals of the modules that differ between the `previous` record,
    * the one on disk, and `next`, which the caller writes afterwards.
    *
-   * @param affected The matcher of the generation `next` states. It suffices for
-   *   imports without the older one: where an import path to a changed file
+   * @param affected The matcher of the generation `next` states. It suffices
+   *   for imports without the older one: where an import path to a changed file
    *   ended, the file that ended it changed too and is still reached. A global
    *   has no such path, so a changed file that stopped declaring globals
    *   reaches every module (`TtscProjectRecord.globals`).

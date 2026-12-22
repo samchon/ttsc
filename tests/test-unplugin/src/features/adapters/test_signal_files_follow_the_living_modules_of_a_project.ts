@@ -29,8 +29,9 @@ import { createGraphProject } from "../../internal/transform-project-cache/creat
  * 2. Add and delete a module repeatedly, and assert that its signal goes.
  * 3. Open a second session beside the first, and assert that no signal moves and
  *    the first host builds nothing.
- * 4. End both, prove the record as a one-shot build does, before and after a
- *    module was deleted while nothing ran.
+ * 4. End the second, delete a file no module read, and end the first. Prove the
+ *    record as a one-shot build does, before and after a module was deleted
+ *    while nothing ran.
  *
  * @evidence contracts/testing.md#behavioral-verification The real plugin, bridge and record proof write a temporary project, and the case reads the files a host would watch.
  * @evidence contracts/testing.md#independent-expectations The expected set is one file for each module on disk, named by the published naming function.
@@ -130,8 +131,13 @@ async function assertSignals(kind: CountingHostKind): Promise<void> {
     assert.deepEqual(untouched.runs, {}, `${kind}, beside a second session`);
     assert.equal(untouched.builds, 0, `${kind}, beside a second session`);
 
-    await first.close();
+    // Its record forgets a file that no module read, or the start below would
+    // find the project changed.
     await second.close();
+    fs.unlinkSync(project.file("loose.ts"));
+    const without = await first.settle([project.file("loose.ts")]);
+    assert.deepEqual(without.runs, {}, `${kind}, without an unread file`);
+    await first.close();
     assert.deepEqual(signals(), before, `${kind}, no session is left`);
     const prove = (): void =>
       refreshProjectRecordFiles(
