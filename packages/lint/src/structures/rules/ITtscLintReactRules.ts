@@ -112,8 +112,9 @@ export interface ITtscLintReactRules {
   /**
    * Report statically known `target="_blank"` JSX attributes without a known
    * `rel` value containing the substring `noreferrer`. The native check does
-   * not validate a complete relationship-token set or browser behavior. A
-   * literal `href` without a scheme or host is accepted.
+   * not validate a complete relationship-token set or browser behavior. An
+   * element without `href`, or whose literal `href` has no scheme or host, is
+   * accepted.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/jsx-no-target-blank.md
    */

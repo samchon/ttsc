@@ -2,6 +2,7 @@ package linthost
 
 import (
   "fmt"
+  "maps"
   "slices"
   "sort"
   "strings"
@@ -636,12 +637,14 @@ func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps map
   }
   // A function that reaches itself is as stable as the rest of what it reads.
   stable := map[*shadowBinding]bool{}
+  depth := 0
   var reactive func(fn *shimast.Node) []string
   isStable := func(binding *shadowBinding) bool {
     known, visited := stable[binding]
     if visited {
       return known
     }
+    depth++
     stable[binding] = true
     result := false
     if binding.declaration.Kind == shimast.KindFunctionDeclaration {
@@ -661,6 +664,10 @@ func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps map
       }
     }
     stable[binding] = result
+    if depth--; depth == 0 && !result {
+      // What was found stable on the way may have counted on this binding.
+      maps.DeleteFunc(stable, func(_ *shadowBinding, kept bool) bool { return kept })
+    }
     return result
   }
   reactive = func(fn *shimast.Node) []string {

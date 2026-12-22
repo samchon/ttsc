@@ -291,7 +291,8 @@ func checkReactJSXNoTargetBlank(ctx *Context, node *shimast.Node) {
   if strings.TrimSpace(target.value) != "_blank" {
     return
   }
-  if href, ok := reactFindJSXAttr(info.attrs, "href"); ok && href.known && !reactIsExternalURL(href.value) {
+  // Without an href nothing opens.
+  if href, ok := reactFindJSXAttr(info.attrs, "href"); !ok || href.known && !reactIsExternalURL(href.value) {
     return
   }
   rel, ok := reactFindJSXAttr(info.attrs, "rel")

@@ -225,7 +225,7 @@ const a = <a href="javascript:void(0)">click</a>;
 
 ### `react/jsx-no-target-blank`
 
-Reject `<a target="_blank">` (or any JSX element with `target="_blank"`) that does not also carry `rel="noreferrer"` (or `rel="noopener noreferrer"`).
+Reject `<a target="_blank">` (or any JSX element with `target="_blank"`) that does not also carry `rel="noreferrer"` (or `rel="noopener noreferrer"`). An element without `href` passes, and so does a literal `href` inside the site.
 
 Without those tokens the opened page can navigate the originating window through `window.opener`, a phishing and tab-nabbing vector.
 

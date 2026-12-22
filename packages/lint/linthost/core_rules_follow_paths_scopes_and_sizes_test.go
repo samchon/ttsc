@@ -18,6 +18,7 @@ import (
 //  1. Run each rule on the forms it must report and on their nearest twins.
 //  2. Require the exact text of every finding, in order.
 //  3. For the limits, build the last accepted and the first reported size.
+//  4. Require the words of the rules that name the form they found.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine runs each registered rule on parsed source and returns its findings.
 // @evidence contracts/testing.md#independent-expectations ECMAScript control flow, scoping and the default limits ESLint documents decide each authored row.
@@ -60,6 +61,11 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"no-unreachable", "a: { break a; f(); } g();", []string{"f();"}},
     {"no-unreachable", "function f() { return; { return; g(); } h(); }", []string{"{ return; g(); } h();"}},
     {"no-unreachable", "function f() { return; a(() => { return; g(); }); }", []string{"a(() => { return; g(); });", "g();"}},
+    {"no-unreachable", "function f() { a: { return; } g(); }", []string{"g();"}},
+    {"no-unreachable", "while (true) {} f();", []string{"f();"}},
+    {"no-unreachable", "do {} while (true); f();", []string{"f();"}},
+    {"no-unreachable", "function f() { try { return; } catch { return; } h(); }", []string{"h();"}},
+    {"no-unreachable", "throw a; class A { static { throw b; c(); } }", []string{"class A { static { throw b; c(); } }", "c();"}},
     {"no-unreachable", "while (true) { if (a) break; } f(); do { if (b) continue; } while (c); g();", nil},
     {"no-unreachable", "function f() { if (a) { return; } g(); if (b) return; else h(); i(); }", nil},
     {"no-unreachable", "function f() { try { return b(); } catch {} h(); }", nil},
@@ -76,6 +82,7 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"no-shadow", "import type { a } from 'm'; import { type b } from 'm'; function f(a, b) {}", nil},
     {"no-shadow", "const { a, b: [c] } = d; function f(a, { c }) {}", []string{"a", "c"}},
     {"no-shadow", "import d, { a as b } from 'm'; import * as n from 'm'; () => { let d, b, n, a; };", []string{"d", "b", "n"}},
+    {"no-shadow", "import a = require('m'); import type b = require('m'); function f(a, b) {}", []string{"a"}},
     {"no-shadow", "enum E {} function f() { let E; }", []string{"E"}},
     {"no-shadow", "for (let i = 0; ; ) { for (let i of a) {} }", []string{"i"}},
     {"no-shadow", "try {} catch (e) { f((e) => 1); }", []string{"e"}},
@@ -86,6 +93,7 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"no-shadow", "let a: number = 1; () => { let a: string = 'b'; };", []string{"a"}},
     {"no-shadow", "namespace A { class A {} } namespace B {} function f(B) {}", nil},
     {"no-shadow", "namespace A { export type B = 1; } class A {} function f() { let A; }", []string{"A"}},
+    {"no-shadow", "const A = 1; { namespace A {} }", nil},
 
     {"no-redeclare", "namespace A { export var x = 1; } namespace B { export var x = 2; }", nil},
     {"no-redeclare", "class A { static { var b; } static { var b; } }", nil},
@@ -106,12 +114,12 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"no-magic-numbers", "<C size={5} data={f(6)}>{7}</C>;", []string{"6"}},
     {"no-magic-numbers", "a = 5; (a) = 6; [a.b = 7] = c; ({ a = 8 } = c); const { b = 9 } = c; f({ a: 10 + b }); class A { c = 11; [12]() {} }", []string{"5", "6", "7", "8", "9", "10", "11", "12"}},
     {"no-magic-numbers", "a[4294967294]; a[+2]; a[5n]; a[-5]; a[2.5]; a[4294967295]; f(5n, -6n);", []string{"-5", "2.5", "4294967295", "5n", "-6n"}},
-    {"typescript/no-magic-numbers", "const a = 60, b = -5; a[2]; parseInt(a, 10); enum E { A = -5 } f({ a: 5 }); a.b = 5; f(1n);", nil},
+    {"typescript/no-magic-numbers", "const a = 60, b = -5; a[2]; parseInt(a, 10); enum E { A = -5 } f({ a: 5 }); a.b = 5; f(1n, 0n, -1n);", nil},
     {"typescript/no-magic-numbers", "let a = -5; f(5); f(5n);", []string{"-5", "5", "5n"}},
     {"prefer-destructuring", "const a = b?.a; const c = b?.d.c; const e = f?.[0]; { using a = b.a; }", nil},
     {"prefer-destructuring", "const a = b.a; const c = b[0];", []string{"a = b.a", "c = b[0]"}},
     {"prefer-destructuring", "a = b.a; (c) = b[0]; d.e = b[1];", []string{"a = b.a", "(c) = b[0]", "d.e = b[1]"}},
-    {"prefer-destructuring", "a = b.c; a.b = c.b; a += b.a; a = b?.a; [a = b.a] = c; ({ d: a = b.a } = c); a = b[1.5]; const e = b[1.5]; [a] = b[0];", nil},
+    {"prefer-destructuring", "a = b.c; a.b = c.b; a += b.a; a = b?.a; [a = b.a] = c; ({ d: a = b.a } = c); a = b[1.5]; const e = b[1.5]; [a] = b[0]; const g = h().g; const i = j[k];", nil},
     {"prefer-arrow-callback", "f(function () { return () => this.a; }); f(function () { () => arguments; }); f(function () { new.target; }); f(function (a = this) {}); f(function (this: A) {});", nil},
     {"prefer-arrow-callback", "f(function g() { return function () { g(); }; });", nil},
     {"prefer-arrow-callback", "f(function () { return function () { this; arguments; new.target; }; }); f(function g() { a.g; a.arguments; }); f(function () { import.meta; });", []string{"function () { return function () { this; arguments; new.target; }; }", "function g() { a.g; a.arguments; }", "function () { import.meta; }"}},
@@ -122,8 +130,9 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"prefer-arrow-callback", "f(a || function () { b; }); f(a ? (function () { c; }) : d); new F(a, a ?? function () { e; });", []string{"function () { b; }", "function () { c; }", "function () { e; }"}},
     {"prefer-arrow-callback", "f(function () { this.a; }.bind(this)); f(a || (function () { this.b; }).bind(this));", []string{"function () { this.a; }", "function () { this.b; }"}},
     {"prefer-arrow-callback", "f(function () { this.a; }.bind(b)); f(function () { this.a; }.bind(this, b)); f(function () { arguments; }.bind(this)); f(function () { this.a; }.bind(b).bind(this));", nil},
-    {"prefer-arrow-callback", "f(function () {}.name); f(function () {}.bind); f((a, function () {})); f([function () {}]); (function () {})(); const h = function () {}.bind(this);", nil},
+    {"prefer-arrow-callback", "f(function () {}.name); f(function () {}.bind); f((a, function () {})); f([function () {}]); f(function* () {}); (function () {})(); const h = function () {}.bind(this);", nil},
     {"no-useless-assignment", "function f() { let x; x = 1; x = g(); function g() { return x; } }", nil},
+    {"no-useless-assignment", "function* f() { let x; const h = () => x; x = 1; x = new g(); h(); x = 2; x = g`a`; h(); x = 3; x = yield; }", nil},
     {"no-useless-assignment", "function f() { let x; try { x = 1; x = g(); } catch { return x; } }", nil},
     {"no-useless-assignment", "let x; function f() { x = 1; x = g(); } { x = 1; x = g(); }", nil},
     {"no-useless-assignment", "function f() { let x; x = 1; x = g(); return x; } async function h(y) { y = 1; y = await a; } function i() { z = 1; z = 2; }", []string{"x = 1;", "y = 1;", "z = 1;"}},
@@ -206,6 +215,29 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     }
     if !reflect.DeepEqual(got, row.want) {
       t.Errorf("%s on %q reports %q, want %q", row.rule, row.source, got, row.want)
+    }
+  }
+
+  // The words that tell two forms of one rule apart.
+  paths := repeat("a && b;", 20)
+  for _, row := range []row{
+    {"complexity", "function f() { " + paths + " } class A { static { " + paths + " } b = a" + repeat(" && a", 20) + "; }",
+      []string{"Function has a complexity of 21.", "Class static block has a complexity of 21.", "Class field initializer has a complexity of 21."}},
+    {"prefer-destructuring", "const a = b.a; const c = b[0]; a = b.a; d.e = b[1];",
+      []string{"`const { a } = obj`", "`const [c] = arr`", "`({ a } = obj)`", "`[d.e] = arr`"}},
+  } {
+    engine, err := newRuleSnapshotEngine(row.rule, nil)
+    if err != nil {
+      t.Fatal(err)
+    }
+    findings := engine.Run([]*shimast.SourceFile{parseTS(t, row.source)}, nil)
+    if len(findings) != len(row.want) {
+      t.Fatalf("%s on %q: %d findings, want %d", row.rule, row.source, len(findings), len(row.want))
+    }
+    for i, finding := range findings {
+      if !strings.Contains(finding.Message, row.want[i]) {
+        t.Errorf("%s says %q, want %q", row.rule, finding.Message, row.want[i])
+      }
     }
   }
 }

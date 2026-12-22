@@ -62,11 +62,12 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"no-throw-literal", "throw a = 'b';", []string{"a = 'b'"}},
     {"no-throw-literal", "throw a += b;", []string{"a += b"}},
     {"no-throw-literal", "throw a && 'b';", []string{"a && 'b'"}},
+    {"no-throw-literal", "throw a &&= 'b';", []string{"a &&= 'b'"}},
     {"no-throw-literal", "throw 'a' || 'b';", []string{"'a' || 'b'"}},
     {"no-throw-literal", "throw a ? 'b' : 1;", []string{"a ? 'b' : 1"}},
     {"no-throw-literal", "function f() { throw a; throw a.b; throw a(); throw new A(); throw this; throw a`b`; throw a?.b; throw a!; throw (a as Error); }", nil},
     {"no-throw-literal", "async function* f() { throw await a; throw yield a; throw import('a'); }", nil},
-    {"no-throw-literal", "function f() { throw ('a', b); throw a = b; throw a ??= 'b'; throw 'a' && b; throw a || 'b'; throw 'a' ?? b; throw a ? b : 'c'; }", nil},
+    {"no-throw-literal", "function f() { throw ('a', b); throw a = b; throw a ??= 'b'; throw a ||= 'b'; throw a &&= b; throw 'a' && b; throw a || 'b'; throw 'a' ?? b; throw a ? b : 'c'; }", nil},
 
     {"no-eval", "eval(a); (eval)(a); eval?.(a); (0, eval)(a); globalThis.eval(a); window['eval'](a); global.eval(a);", []string{"eval(a)", "(eval)(a)", "eval?.(a)", "eval", "globalThis.eval(a)", "window['eval'](a)", "global.eval(a)"}},
     {"no-eval", "const b = eval; b(a); f({ eval }); window.window.eval; this.eval(a); (() => this.eval(a))(); function g(eval) { eval(a); }", []string{"eval", "eval", "window.window.eval", "this.eval(a)", "this.eval(a)", "eval(a)"}},
