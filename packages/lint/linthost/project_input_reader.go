@@ -274,11 +274,12 @@ func (r *projectInputReader) ReadDir(name string) ([]os.DirEntry, error) {
 
 // Readlink records the selected entry's kind or link bytes alongside its native
 // answer. A changed entry or unexplained failure withdraws the whole generation.
+// The path comes first, as in observeEntry.
 func (r *projectInputReader) Readlink(name string) (string, error) {
+  physical := r.physicalPath(name)
   before, beforeErr := os.Lstat(name)
   target, err := os.Readlink(name)
   after, afterErr := os.Lstat(name)
-  physical := r.physicalPath(name)
   stable := beforeErr == nil && afterErr == nil && os.SameFile(before, after) && before.Mode() == after.Mode() && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
   encoded := ""
   if stable {
