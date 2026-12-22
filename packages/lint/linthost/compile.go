@@ -568,13 +568,14 @@ func runProject(opts *subcommandOpts) (code int) {
     })
     return 2
   }
-  incrementalSession.finish()
   printLintDiagnosticsTiming(opts.stdout, opts.diagnostics, diagnosticsTiming)
   warnUnknownRules(opts.stderr, prog.unknownRules(engine))
   var errCount int
   opts.diagnosticReport.Report(opts.stderr, func(w io.Writer) {
     errCount = shimdw.FormatMixedDiagnostics(w, astDiags, lintDiags, opts.cwd)
   })
+  // The state of the next check comes after what the user waits for.
+  incrementalSession.finish()
   if errCount > 0 {
     return 2
   }
