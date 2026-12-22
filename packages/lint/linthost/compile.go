@@ -1114,11 +1114,12 @@ func resolveCwd(override string) (string, error) {
 }
 
 // isJavaScriptOutput reports whether `name` has a JavaScript output
-// extension (.js, .mjs, or .cjs). Used to filter the emit callback so
-// that `RunTransform` captures only the JS output for the target file.
+// extension. A `.tsx` source under `jsx: preserve` has a `.jsx` output. Used
+// to filter the emit callback so that `RunTransform` captures only the
+// JavaScript output for the target file.
 func isJavaScriptOutput(name string) bool {
   switch strings.ToLower(filepath.Ext(name)) {
-  case ".js", ".mjs", ".cjs":
+  case ".js", ".jsx", ".mjs", ".cjs":
     return true
   default:
     return false
