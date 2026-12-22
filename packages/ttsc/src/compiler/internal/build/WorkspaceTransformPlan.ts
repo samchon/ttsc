@@ -32,7 +32,9 @@ import { workspaceInputsChanged } from "./workspaceInputsChanged";
  * keep the entry chain. In a watch, one resident host serves the combined
  * chain, and its last Program names the files of the next plan. Where the
  * upstream compiler emits instead, its own report does. If a package of those
- * files cannot be prepared, a listing decides whether it is still used.
+ * files cannot be prepared, a listing decides whether it is still used. An edit
+ * of known sources moves no package, so a watch keeps which package owns each
+ * source until anything else changes.
  *
  * @evidence contracts/common.md#principled-implementation Physical pnpm membership and the nearest config select each owner's plugin chain while the invoking project owns compiler options and Program membership. The driver validates hook kinds and source coverage before any write.
  * @evidence contracts/common.md#clear-and-simple-design One plan serves watch and one-shot emit. The loader resolves each project's plugins in its own context and links the union once.
@@ -40,8 +42,8 @@ import { workspaceInputsChanged } from "./workspaceInputsChanged";
  * @evidence contracts/common.md#meaningful-documentation The prose identifies discovery, admission and fallback.
  * @evidence contracts/portability.md#os-neutral-implementation Absolute native paths preserve the compiler spelling alongside physical package identity.
  * @evidence contracts/performance.md#efficient-algorithms One directory cache, owner map and registration map serve each invocation. An unrestricted root can reach the workspace root from a child package without listing candidates. At the workspace root, bounded discovery can rule out a compiler listing even with forwarded options.
- * @evidence contracts/performance.md#reuse-equivalent-work The check, or a watch's resident host, supplies membership when available, and one registration can serve multiple owners with distinct entry options.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Classifications expire with the build, and a watched execution's file list with that execution. Persistent descriptor and binary reuse belongs to the source loader.
+ * @evidence contracts/performance.md#reuse-equivalent-work The check, or a watch's resident host, supplies membership when available, and one registration can serve multiple owners with distinct entry options. A certified edit of known sources costs one stat per edited file instead of another walk of the workspace.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources One classification and one file list are kept per watched execution and leave with it; any other build keeps none. Persistent descriptor and binary reuse belongs to the source loader.
  */
 export namespace WorkspaceTransformPlan {
   type Execution = ReturnType<typeof BuildExecution.resolveExecutionContext>;
@@ -91,12 +93,26 @@ export namespace WorkspaceTransformPlan {
     directories: readonly string[];
   }
 
-  // Keep only the latest validated chain. Source assignments are always
-  // rebuilt from this cycle's actual membership and current package links.
+  // Keep only the latest validated chain.
   const admissions = new WeakMap<Execution, Admission>();
 
   // The files of the Program a watched execution's resident host last held.
   const programs = new WeakMap<Execution, readonly string[]>();
+
+  /** Which package's config owns each source, and what decided it. */
+  interface Ownership {
+    /** The Program's files, once a listing or a compile named them. */
+    files: readonly string[] | undefined;
+    /** Whether the project can hold another package's source at all. */
+    reachable: boolean;
+    owners: ReadonlyMap<string, readonly string[]>;
+    unowned: readonly string[];
+    inputs: Readonly<Record<string, string>>;
+  }
+
+  // The last answer of a watched execution. Everything that decided it is
+  // watched, so it stands while the watch certifies that only sources changed.
+  const ownerships = new WeakMap<Execution, Ownership>();
 
   /**
    * Return undefined when the ordinary upstream emitter owns this build.
@@ -146,6 +162,7 @@ export namespace WorkspaceTransformPlan {
     execution: Execution,
     members: readonly string[] | undefined,
   ): boolean {
+    nameFiles(execution, members);
     const known = programs.get(execution);
     if (known === undefined) return false;
     if (members === undefined) {
@@ -155,6 +172,39 @@ export namespace WorkspaceTransformPlan {
     programs.set(execution, members);
     const named = new Set(known);
     return members.some((file) => !isDeclaration(file) && !named.has(file));
+  }
+
+  /**
+   * Name the files of a project that reaches no other package. Its answer needs
+   * none, so only the compile's report tells later which edits are its sources.
+   */
+  function nameFiles(
+    execution: Execution,
+    files: readonly string[] | undefined,
+  ): void {
+    const held = ownerships.get(execution);
+    if (held?.reachable === false && files !== undefined) held.files = files;
+  }
+
+  /**
+   * The last answer, if every change since is an edit of a source it knew. The
+   * text of a source decides no owner, but a link or a directory put in its
+   * place does.
+   */
+  function standingOwnership(
+    execution: Execution,
+    edited: readonly string[] | undefined,
+  ): Ownership | undefined {
+    const held = ownerships.get(execution);
+    if (edited === undefined || held?.files === undefined) return undefined;
+    const sources = new Set(held.files.map((file) => path.normalize(file)));
+    return edited.every(
+      (file) =>
+        sources.has(file) &&
+        fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() === true,
+    )
+      ? held
+      : undefined;
   }
 
   function* select(
@@ -190,6 +240,7 @@ export namespace WorkspaceTransformPlan {
       const result =
         (yield* ask(options, execution)) ??
         operations.build(options, execution, compilers);
+      nameFiles(execution, result.programFiles);
       if (inputs) recordHostInputs(inputs, result);
       return result;
     }
@@ -208,23 +259,50 @@ export namespace WorkspaceTransformPlan {
     )
       return yield* ordinary();
 
+    const consulted: Record<string, string> = {};
     const observe =
       inputs === undefined
         ? undefined
         : (paths: readonly string[], observed?: string) => {
-            for (const file of paths)
+            for (const file of paths) {
               if (observed !== undefined)
                 joinWorkspaceInput(inputs, file, observed);
               else inputs[file] ??= observeWorkspaceInput(file, "");
+              consulted[file] = inputs[file]!;
+            }
           };
-    const scope = RuntimeProjectOwnership.workspaceBuild(
-      execution.tsconfig,
-      observe,
-    );
-    const reachable =
-      scope !== undefined &&
-      (operations.files !== undefined ||
-        canReachOwner(options, execution, scope));
+    // Both walk the workspace, so neither runs while the last answer stands.
+    let discovered:
+      | { scope: ReturnType<typeof RuntimeProjectOwnership.workspaceBuild> }
+      | undefined;
+    const workspace = () =>
+      (discovered ??= {
+        scope: RuntimeProjectOwnership.workspaceBuild(
+          execution.tsconfig,
+          observe,
+        ),
+      }).scope;
+    const last =
+      inputs === undefined
+        ? undefined
+        : standingOwnership(execution, options.editedFiles);
+    // The files a check reports are asked about even where none seemed in reach.
+    const standing =
+      last?.reachable === false && operations.files !== undefined
+        ? undefined
+        : last;
+    if (standing)
+      for (const [file, seen] of Object.entries(standing.inputs))
+        observe!([file], seen);
+    const reaches = (): boolean => {
+      const scope = workspace();
+      return (
+        scope !== undefined &&
+        (operations.files !== undefined ||
+          canReachOwner(options, execution, scope))
+      );
+    };
+    const reachable = standing?.reachable ?? reaches();
     // The resident host of a watch reads one plan file again for every emit and
     // refuses to write a source the plan does not name. Its own last answer can
     // therefore stand for a listing, which loads the Program a second time
@@ -241,6 +319,25 @@ export namespace WorkspaceTransformPlan {
       !current &&
       (compilers.length !== 0 || options.sourcesMayJoin?.(files!) === true);
     const physical = createPhysicalPathReader();
+    const assign = (
+      sources: readonly string[],
+    ): Pick<Ownership, "owners" | "unowned"> => {
+      const owners = new Map<string, string[]>();
+      const unowned: string[] = [];
+      for (const file of sources) {
+        if (isDeclaration(file)) continue;
+        const real = physical(file);
+        if (real !== file) observe?.([file], "realpath:" + real);
+        const owner = workspace()?.owner(real) ?? null;
+        if (owner === null) unowned.push(file);
+        else {
+          let owned = owners.get(owner);
+          if (owned === undefined) owners.set(owner, (owned = []));
+          owned.push(file);
+        }
+      }
+      return { owners, unowned };
+    };
     for (;;) {
       if (files === undefined) {
         files = operations.sources();
@@ -249,20 +346,20 @@ export namespace WorkspaceTransformPlan {
         // `confirm` compares the two (samchon/ttsc#2470).
         if (plans && compilers.length === 0) programs.set(execution, files);
       }
-      const owners = new Map<string, string[]>();
-      const unowned: string[] = [];
-      for (const file of files) {
-        if (isDeclaration(file)) continue;
-        const real = physical(file);
-        if (real !== file) observe?.([file], "realpath:" + real);
-        const owner = scope!.owner(real);
-        if (owner === null) unowned.push(file);
-        else {
-          let sources = owners.get(owner);
-          if (sources === undefined) owners.set(owner, (sources = []));
-          sources.push(file);
-        }
-      }
+      const answer: Pick<Ownership, "owners" | "unowned"> =
+        standing !== undefined && (!reachable || same(standing.files!, files))
+          ? standing
+          : assign(files);
+      const { owners } = answer;
+      const unowned = [...answer.unowned];
+      if (inputs !== undefined && answer !== standing)
+        ownerships.set(execution, {
+          files: reachable ? files : operations.files,
+          reachable,
+          owners,
+          unowned: answer.unowned,
+          inputs: consulted,
+        });
       // The invoking project's chain alone takes a plan too while a resident
       // host can check it, since the edit may have reached a sibling's source.
       const alone =
@@ -425,6 +522,13 @@ export namespace WorkspaceTransformPlan {
           : done;
       },
     };
+  }
+
+  function same(left: readonly string[], right: readonly string[]): boolean {
+    return (
+      left.length === right.length &&
+      left.every((file, index) => file === right[index])
+    );
   }
 
   function isDeclaration(file: string): boolean {

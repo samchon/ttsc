@@ -30,6 +30,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 5. Break a package: its error stands while the Program holds it, and the emit
  *    succeeds once its source left (samchon/ttsc#2510). A watch that refuses a
  *    registration is not listed for.
+ * 6. Edit known sources while a nearer config appears unreported: the owners stay.
+ *    An uncertified change, another path, a member that is no file and a joined
+ *    source each find it.
+ * 7. Edit a project that reaches no package, with and without a chain: a new
+ *    package is not looked for until something else changed.
  *
  * @evidence contracts/testing.md#behavioral-verification The production planner runs over a real workspace; the host, the build and the listing are recorded edges, and the host applies the driver's own coverage rule to the plan file it reads.
  * @evidence contracts/testing.md#independent-expectations Every owner, count and plan name follows from the authored packages and Program files.
@@ -48,6 +53,7 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
       "package.json": "{}",
       "pnpm-workspace.yaml": "packages:\n  - packages/*\n",
       "tsconfig.json": "{}",
+      "tsconfig.enclosed.json": '{"compilerOptions":{"rootDir":"src"}}',
       "src/index.ts": "export {};",
       "packages/engine/package.json": "{}",
       "packages/engine/tsconfig.json": config("engine"),
@@ -104,11 +110,13 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
     );
 
   /** One watch over its own selection. */
-  const open = (compilers: ITtscLoadedNativePlugin[]) => {
-    const execution = { ...selected };
+  const open = (compilers: ITtscLoadedNativePlugin[], base = selected) => {
+    const execution = { ...base };
     const state = {
       broken: false,
+      checked: false,
       closed: false,
+      edited: undefined as readonly string[] | undefined,
       homeless: false,
       program: [entry, engine, library],
       unloadable: false,
@@ -134,6 +142,7 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
       const result = await WatchInputPublication.runAsync(
         WorkspaceTransformPlan.emit(
           {
+            editedFiles: state.edited,
             onWorkspaceInputs: (observed) => {
               inputs = observed;
             },
@@ -142,7 +151,9 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
             },
             residentBuild: async (options, context) => {
               ++calls.asks;
-              const file = options.env!.TTSC_LINKED_TRANSFORM_PROJECTS!;
+              const file = options.env?.TTSC_LINKED_TRANSFORM_PROJECTS;
+              if (file === undefined)
+                return reply({ programFiles: state.program });
               names.push(path.basename(file));
               if (state.broken) return undefined;
               const owned = owners(read(file));
@@ -200,6 +211,7 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
                 },
               };
             },
+            files: state.checked ? state.program : undefined,
             sources: () => {
               ++calls.listings;
               return state.program;
@@ -207,7 +219,14 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
           },
         ),
       );
-      assert.equal(result?.status, 0);
+      // Without a chain the upstream compiler emits and reports its files.
+      if (result === undefined) {
+        assert.equal(compilers.length, 0);
+        assert.equal(
+          WorkspaceTransformPlan.confirm(execution, state.program),
+          false,
+        );
+      } else assert.equal(result.status, 0);
       return { ...calls };
     };
     return {
@@ -339,4 +358,77 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
     loads: 1,
   });
   assert.deepEqual(broken.written(), named([entry, "entry"]));
+
+  // 6. A nearer config that nobody reported tells whether the disk was asked.
+  const nearer = at("packages", "engine", "src", "tsconfig.json");
+  const steady = open([linked]);
+  for (const move of [
+    () => (steady.state.edited = undefined),
+    () => (steady.state.edited = [entry, nearer]),
+    // The library is a member, but no file lies there.
+    () => (steady.state.edited = [library]),
+    () => (steady.state.program = [entry, engine, helper, library]),
+  ]) {
+    fs.rmSync(nearer, { force: true });
+    steady.state.edited = undefined;
+    steady.state.program = [entry, engine, library];
+    await steady.save();
+    assert.deepEqual(
+      steady.written(),
+      named([entry, "entry"], [engine, "engine"]),
+    );
+    const asked = steady.inputs();
+    assert.equal(asked[nearer], "missing");
+    fs.writeFileSync(nearer, config("nearer"));
+    steady.state.edited = [entry, engine];
+    await steady.save();
+    assert.deepEqual(
+      steady.written(),
+      named([entry, "entry"], [engine, "engine"]),
+      "an edit of known sources moves no owner",
+    );
+    assert.deepEqual(steady.inputs(), asked, "the watch keeps what decided it");
+    move();
+    await steady.save();
+    assert.equal(
+      steady.written()?.[path.relative(root, engine)],
+      "src",
+      `asked again: ${move.toString()}`,
+    );
+  }
+  fs.rmSync(nearer);
+
+  // 7. A project whose root reaches no package lists none for an edit.
+  const enclosed = BuildExecution.resolveExecutionContext({
+    binary: process.execPath,
+    cwd: root,
+    plugins: false,
+    tsconfig: "tsconfig.enclosed.json",
+  });
+  const extra = at("packages", "extra", "package.json");
+  for (const own of [[linked], []]) {
+    const watch = open(own, enclosed);
+    watch.state.program = [entry, library];
+    await watch.save();
+    const asked = watch.inputs();
+    assert.equal(asked[extra], undefined);
+    fs.mkdirSync(path.dirname(extra));
+    fs.writeFileSync(extra, "{}");
+    watch.state.edited = [entry];
+    await watch.save();
+    assert.deepEqual(watch.inputs(), asked);
+    watch.state.edited = undefined;
+    await watch.save();
+    assert.equal(watch.inputs()[extra], "file");
+    // Files that a check names are asked about, wherever they lie.
+    watch.state.edited = [entry];
+    watch.state.program = [entry, engine, library];
+    watch.state.checked = true;
+    await watch.save();
+    assert.deepEqual(
+      watch.written(),
+      named([entry, "entry"], [engine, "engine"]),
+    );
+    fs.rmSync(path.dirname(extra), { recursive: true });
+  }
 }

@@ -305,6 +305,13 @@ export type RunBuildOptions = TtscBuildOptions & {
    */
   sourcesMayJoin?: (files: readonly string[]) => boolean;
 
+  /**
+   * Every file that changed since the last emit, when the watch certifies that
+   * nothing else did. The transform plan then keeps its last answer about which
+   * package owns each source. Only the watch coordinator sets this.
+   */
+  editedFiles?: readonly string[];
+
   /** Retire upstream incremental state when a workspace host takes over emit. */
   onWorkspaceEmit?: () => void;
 

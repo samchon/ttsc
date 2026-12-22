@@ -485,7 +485,8 @@ export class ResidentCheckWatchSession {
             )
           : undefined;
       let asked = false;
-      const emitted = await WatchInputPublication.runAsync(
+      const pending = this.pendingChanges.get(EMIT_HOST_ENTRY);
+      const emitted =await WatchInputPublication.runAsync(
         BuildExecution.runPreparedEmitSteps(
           {
             ...buildOptions,
@@ -493,6 +494,10 @@ export class ResidentCheckWatchSession {
             watchBuildInfoFile: emitBuildInfo,
             onWorkspaceEmit: retireCompilerState,
             residentCompile,
+            editedFiles:
+              pending?.complete === true && pending.invalidate !== true
+                ? pending.changed
+                : undefined,
             sourcesMayJoin: (files) =>
               this.joining.joins(
                 this.pendingChanges.get(EMIT_HOST_ENTRY),
