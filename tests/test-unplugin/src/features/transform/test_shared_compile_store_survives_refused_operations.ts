@@ -24,6 +24,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Refuse the manifest's rename once and twice.
  * 4. Publish beside damaged manifests, and require only those to be removed.
  * 5. Wait for a held lock, and require growing pauses with an upper bound.
+ * 6. Claim from a store that is a file, and require no claim.
  *
  * @evidence contracts/testing.md#behavioral-verification The real write, retire, publish and claim run over real files. The supplied operations fail where a system would, and the files that remain are compared.
  * @evidence contracts/testing.md#independent-expectations The texts, their SHA-256 names, the refusals and the pauses are authored literals.
@@ -244,4 +245,13 @@ export async function test_shared_compile_store_survives_refused_operations(): P
   assert.ok(claim?.kind === "compile");
   claim.release();
   assert.deepEqual(pauses, [20, 40, 80, 160, 250, 250, 250]);
+
+  // 6. A store that is no directory leaves the worker to compile for itself.
+  assert.equal(
+    await claimSharedCompile(manifest, identity, state, {
+      adopt: true,
+      environment: {},
+    }),
+    undefined,
+  );
 }
