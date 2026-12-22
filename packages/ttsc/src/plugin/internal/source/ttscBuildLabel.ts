@@ -6,7 +6,9 @@ import { ttscPackageVersion } from "./ttscPackageVersion";
 /**
  * What names this running ttsc in every stored record, taken once per process:
  * its version, and for an edited installation also a digest of the edits
- * (`packageBuildLabel`). A package that cannot be read keeps the version alone.
+ * (`packageBuildLabel`). A package that cannot be read keeps the version alone,
+ * and so does code that runs from its source beside a build: an edit of the
+ * built files changes nothing in it.
  *
  * @returns The label.
  * @evidence contracts/common.md#principled-implementation The label comes from the package this module belongs to, by the one rule that also tells an edit.
@@ -20,8 +22,13 @@ import { ttscPackageVersion } from "./ttscPackageVersion";
  */
 export function ttscBuildLabel(): string {
   if (label !== undefined) return label;
+  const code = path.resolve(__dirname, "..", "..", "..");
   try {
-    label = packageBuildLabel(path.resolve(__dirname, "..", "..", "..", ".."));
+    // Code that runs from its source runs no built file, edited or not.
+    label =
+      path.basename(code) === "lib"
+        ? packageBuildLabel(path.dirname(code))
+        : ttscPackageVersion();
   } catch {
     label = ttscPackageVersion();
   }
