@@ -27,7 +27,7 @@ import (
 //     request's environment, with the same starting snapshot document where one
 //     is used.
 //  3. Require equal status, envelope, standard error and published document,
-//     and the host's environment restored after each request; after the first
+//     one write of that document, and the host's environment restored after each request; after the first
 //     request require an unchanged source and a default library to keep their
 //     parsed files, and incremental diagnostics.
 //
@@ -88,6 +88,14 @@ func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
       if string(served) == document || string(served) != string(cold) {
         t.Fatalf("%s: published snapshot %s, one-shot %s", label, served, cold)
       }
+    }
+    // The document is written once, however many stages answered from it.
+    writes := 0
+    if document != "" {
+      writes = 1
+    }
+    if response.Telemetry == nil || response.Telemetry.SnapshotWrites != writes {
+      t.Fatalf("%s: %+v, want %d snapshot writes", label, response.Telemetry, writes)
     }
   }
 
