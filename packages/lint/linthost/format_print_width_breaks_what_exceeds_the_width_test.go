@@ -3,7 +3,8 @@ package linthost
 import "testing"
 
 // TestFormatPrintWidthBreaksWhatExceedsTheWidth verifies the layout of
-// objects, arrays, calls, imports, exports and conditionals.
+// objects, arrays, calls, imports, exports and conditionals, and where the heads
+// of statements, signatures and operator chains break.
 //
 // A node that fits is printed flat, unless an object was already broken by
 // hand. One that does not fit breaks into one element per line, except that a
@@ -227,7 +228,51 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
         "    : props;\n}\n",
     },
 
+    // Statement heads, signatures and operators break at their tokens.
+    {
+      name:    "loop heads",
+      options: `{"printWidth":36}`,
+      src: "for (const somewhatLongItem of collectionOfItems) run();\n" +
+        "for (const somewhatLongKey in collectionOfItems) run();\n" +
+        "while (firstCondition && secondCondition) run();\n",
+      want: "for (\n  const somewhatLongItem of\n  collectionOfItems\n)\n  run();\n" +
+        "for (\n  const somewhatLongKey in\n  collectionOfItems\n)\n  run();\n" +
+        "while (\n  firstCondition &&\n  secondCondition\n)\n  run();\n",
+    },
+    {
+      name:    "else without braces",
+      options: `{"printWidth":36}`,
+      src:     "if (a) b(); else performLengthyOperation();\n",
+      want:    "if (a) b(); else\n  performLengthyOperation();\n",
+    },
+    {
+      name:    "call under a head without braces",
+      options: `{"printWidth":36}`,
+      src:     "if (ready) run(alphaValue, bravoValue, charlie);\n",
+      want:    "if (ready)\n  run(alphaValue, bravoValue, charlie);\n",
+    },
+    {
+      name:    "call under do and with without braces",
+      options: `{"printWidth":36}`,
+      src:     "do run(alphaValue, bravoValue, charlie); while (x);\nwith (scope) run(alphaValue, bravoValue, charlie);\n",
+    },
+    {
+      name:    "signature inside a parameter",
+      options: `{"printWidth":55}`,
+      src:     "function f(callback: (first: number, second: number) => void, last: number) {}\n",
+      want:    "function f(\n  callback: (first: number, second: number) => void,\n  last: number\n) {}\n",
+    },
+    {
+      name:    "operators of two kinds",
+      options: `{"printWidth":40}`,
+      src:     "const ok = alphaValue + bravoValue || charlieValue;\n",
+      want:    "const ok = alphaValue + bravoValue ||\n  charlieValue;\n",
+    },
+    {name: "comment behind an operator", options: `{"printWidth":36}`, src: "const ok = firstCondition && /* why */ secondCondition;\n"},
+
     // Inside a template or JSX a break would change text or layout.
+    {name: "operators in a template", options: `{"printWidth":20}`, src: "const u = `/x/${alphaValue + bravoValue}`;\n"},
+    {name: "signature in jsx", ext: ".tsx", options: `{"printWidth":20}`, src: "const E = <a x={(alpha: number, bravo: number) => alpha} />;\n"},
     {name: "call in a statement", options: `{"printWidth":20}`, src: "encodeURIComponent(value);\n", want: "encodeURIComponent(\n  value,\n);\n"},
     {name: "call in a template", options: `{"printWidth":20}`, src: "const u = `/x/${encodeURIComponent(value)}`;\n"},
     {
