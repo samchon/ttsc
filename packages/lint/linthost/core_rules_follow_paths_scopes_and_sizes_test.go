@@ -148,6 +148,7 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
   decorated := "function f() { class A { " + repeat("@(a && b) c() {} @(a && b) d; ", 10) + "} }"
   deep := repeat("if (a) { ", 4) + "if (b) {}" + repeat(" }", 4)
   lines, statements := repeat("\n", 50), repeat("a;", 11)
+  nested := "function f() { if (a) {" + statements[2:] + "} }"
   rows = append(rows,
     row{"complexity", parameters, []string{parameters}},
     row{"complexity", "const f = " + arrow + ";", []string{arrow}},
@@ -165,7 +166,9 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     row{"max-lines-per-function", "f(() => {" + lines + "});", []string{"() => {" + lines + "}"}},
     row{"max-statements", "class A { constructor() {" + statements + "} get b() {" + statements + "} set b(c) {" + statements + "} }",
       []string{"constructor() {" + statements + "}", "get b() {" + statements + "}", "set b(c) {" + statements + "}"}},
-    row{"max-statements", "class A { constructor() {" + statements[2:] + "} }", nil})
+    row{"max-statements", "class A { constructor() {" + statements[2:] + "} }", nil},
+    row{"max-statements", nested, []string{nested}},
+    row{"max-statements", "function f() { if (a) {" + statements[4:] + "} class A { static {" + statements + "} } }", nil})
 
   for _, row := range rows {
     engine, err := newRuleSnapshotEngine(row.rule, nil)
