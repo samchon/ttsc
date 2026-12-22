@@ -8,7 +8,9 @@ defaults:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Finish a running suite and replace only the queued one. For the cache and test
+  # campaign; goes away with experiment.yml.
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -67,8 +69,8 @@ jobs:
           # Go's event stream feeds the receipt gate; the console stays plain.
           TTSC_CI_GO_JSON: ${{ runner.temp }}/go-7.1.jsonl
         run: pnpm run test:go
-      # Distinct Programs emitting at once must share no unsynchronized driver
-      # state. The race detector needs cgo, which the Linux runner provides.
+      # config/test-go-race.mjs lists the code that shares state between goroutines.
+      # The race detector needs cgo, which the Linux runner provides.
       - run: pnpm run test:go:race
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' && runner.os == 'Linux' }}
         env:
