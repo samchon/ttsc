@@ -28,6 +28,7 @@ import { ProcessOwnedDirectory } from "./runtime/ProcessOwnedDirectory";
 import { RuntimeEmitProvenance } from "./runtime/RuntimeEmitProvenance";
 import { RuntimeFilesystem } from "./runtime/RuntimeFilesystem";
 import { claimRuntimeProjectDirectory } from "./runtime/claimRuntimeProjectDirectory";
+import { collectSystemRuntimeCaches } from "./runtime/collectSystemRuntimeCaches";
 import { runtimeRunKey } from "./runtime/runtimeRunKey";
 import { pinSystemRuntimeCachePath } from "./runtime/systemRuntimeCachePath";
 import { systemRuntimeRunCanChange } from "./runtime/systemRuntimeRunCanChange";
@@ -539,14 +540,16 @@ function createProjectContext(
   const cacheDir =
     systemCache?.cacheDir ?? pinRuntimeCacheDirectory(cacheDirSpelling!);
   // The lowered orphan sources outlive the run, so they live in the resolved
-  // cache root beside every other persistent part of it, and a default root
-  // collects them with the rest.
+  // cache root beside every other persistent part of it. ttsc collects the roots
+  // it chose itself, in the workspace or in system temp.
   const cacheRoot =
     defaultCache === undefined || defaultCache.runtime === defaultCache.root
       ? cacheDir
       : path.dirname(cacheDir);
-  if (defaultCache?.collected === true)
+  if (defaultCache?.collected === true || systemCache !== undefined)
     SourceBuildCacheLayout.pruneCacheFiles(cacheRoot);
+  if (systemCache !== undefined)
+    collectSystemRuntimeCaches(cacheDir, systemCache.projectRoots);
   // Validate the project index, sweep abandoned runs, and publish this run's
   // owner in one locked transaction.
   // Clean can never observe a newly selected but still unowned index.

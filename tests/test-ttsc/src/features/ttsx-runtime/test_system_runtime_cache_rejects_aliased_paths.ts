@@ -6,6 +6,7 @@ import path from "node:path";
 import { RuntimeTrash } from "../../../../../packages/ttsc/src/internal/RuntimeTrash";
 import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessOwnedDirectory";
 import { claimRuntimeProjectDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/claimRuntimeProjectDirectory";
+import { collectSystemRuntimeCaches } from "../../../../../packages/ttsc/src/launcher/internal/runtime/collectSystemRuntimeCaches";
 import { dependencyCacheRoot } from "../../../../../packages/ttsc/src/launcher/internal/runtime/dependencyCacheRoot";
 import {
   pinSystemRuntimeCachePath,
@@ -25,6 +26,8 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  * 4. Retire an abandoned run and preserve another that gained a project marker.
  * 5. Keep marked trash and its children while draining ordinary retired output.
  * 6. Keep a nested project inside a dead run and reclaim a proven emitted JSON.
+ * 7. Collect the caches of projects idle for a month, and none that was used, runs
+ *    or holds a project (samchon/ttsc#2862).
  *
  * @evidence contracts/testing.md#behavioral-verification Real fallback pinning rejects native aliases, including the run index. Each cache refuses deterministic children owned by a selected or marked project. The system run claim retires ordinary abandoned output. Native retirement and drain exercise project markers and payloads in trash at both the root and child level. A live claim preserves a nested project in an abandoned run and reclaims a run whose copied JSON has compiler output evidence. Non-root POSIX verifies native permission refusal.
  * @evidence contracts/testing.md#independent-expectations Literal sentinel bytes establish preservation and retirement. A native ESRCH query independently establishes the authored owner is dead before product classification.
@@ -307,6 +310,56 @@ export async function test_system_runtime_cache_rejects_aliased_paths(): Promise
     assert.deepEqual(fs.readdirSync(processDirectory), [
       `owner-${process.pid}.json`,
     ]);
+
+    // 7. A cache whose project no longer runs leaves with the daily pass.
+    const day = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const own = pinSystemRuntimeCachePath(source, alternate, [source]);
+    assert.ok(own);
+    const caches = path.dirname(own);
+    const key = (digit: string): string => digit.repeat(16);
+    const age = (name: string): void => {
+      const old = new Date(now - 31 * day);
+      fs.utimesSync(path.join(caches, name), old, old);
+    };
+    for (const digit of ["a", "b", "c", "d"]) {
+      const run = path.join(caches, key(digit), "project", "run");
+      fs.mkdirSync(run, { recursive: true });
+      const owner = digit === "c" ? process.ppid : absentPid;
+      ProcessOwnedDirectory.admit(run, owner);
+      if (digit === "d") fs.writeFileSync(path.join(run, "go.work"), "go 1.24");
+    }
+    for (const digit of ["a", "b", "c", "d", "e", "f"])
+      fs.mkdirSync(path.join(caches, `${key(digit)}.lock`));
+    fs.mkdirSync(path.join(caches, "unrelated"));
+    age("unrelated");
+    for (const digit of ["a", "c", "d", "e"]) age(`${key(digit)}.lock`);
+    const left = (): string[] =>
+      fs
+        .readdirSync(caches)
+        .filter((name) => !name.startsWith(path.basename(own)))
+        .sort();
+    const keptAfter = (...digits: string[]): string[] =>
+      [
+        ".gc-last-run",
+        "unrelated",
+        ...digits.map(key),
+        ...["a", "b", "c", "d", "f"].map((digit) => `${key(digit)}.lock`),
+      ].sort();
+    collectSystemRuntimeCaches(own, [source], now);
+    // Recently locked, in use, and holding a project. The retired cache keeps
+    // its lock, which was just taken.
+    assert.deepEqual(left(), keptAfter("b", "c", "d"));
+    const [moved] = fs.readdirSync(path.join(own, RuntimeTrash.DIRNAME));
+    assert.deepEqual(
+      fs.readdirSync(path.join(own, RuntimeTrash.DIRNAME, moved!)),
+      ["project"],
+    );
+    age(`${key("b")}.lock`);
+    collectSystemRuntimeCaches(own, [source], now + day / 2);
+    assert.deepEqual(left(), keptAfter("b", "c", "d"), "one pass a day");
+    collectSystemRuntimeCaches(own, [source], now + day);
+    assert.deepEqual(left(), keptAfter("c", "d"));
   } finally {
     fs.rmSync(root, { recursive: true });
   }

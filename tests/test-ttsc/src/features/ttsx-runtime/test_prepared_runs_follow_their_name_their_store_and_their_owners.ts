@@ -234,19 +234,31 @@ export function test_prepared_runs_follow_their_name_their_store_and_their_owner
   let system: { cacheDir: string; processDir: string } | undefined;
   try {
     compiler.taken();
-    assert.throws(
-      () =>
-        prepare("system", {
-          cacheDir: undefined,
-          env: { TTSC_CACHE_DIR: undefined },
-          onRuntimeDirectory: (run) => {
-            system = run;
-            fs.writeFileSync(path.join(run.processDir, "go.work"), "go 1.26\n");
-          },
-        }),
-      /ttsx: unsafe system runtime output: /,
-    );
+    const mark = (name: string): void =>
+      assert.throws(
+        () =>
+          prepare(name, {
+            cacheDir: undefined,
+            env: { TTSC_CACHE_DIR: undefined },
+            onRuntimeDirectory: (run) => {
+              system = run;
+              fs.writeFileSync(
+                path.join(run.processDir, "go.work"),
+                "go 1.26\n",
+              );
+            },
+          }),
+        /ttsx: unsafe system runtime output: /,
+      );
+    mark("system");
     assert.ok(system);
+    // ttsc chose this cache too, so it collects it (samchon/ttsc#2862).
+    const orphan = path.join(system.cacheDir, "ttsx-orphan", "old.js");
+    fs.mkdirSync(path.dirname(orphan));
+    fs.writeFileSync(orphan, "exports.old = 1;\n");
+    fs.utimesSync(orphan, month, month);
+    mark("later");
+    assert.equal(fs.existsSync(orphan), false);
     assert.ok(!system.cacheDir.startsWith(root + path.sep));
     assert.equal(
       compiler.taken().some(({ args }) => args.includes("--listEmittedFiles")),
