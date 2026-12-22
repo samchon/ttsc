@@ -27,7 +27,8 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * number of preparations shows the regression (samchon/ttsc#2482).
  *
  * 1. Build three check plugins into the default cache, one after another over one
- *    Go cache, then load one and all of them unchanged, each time as a process
+ *    Go cache. Remove a binary before a load and one during it: each is built
+ *    once more. Then load one and all of them unchanged, each time as a process
  *    that holds no binary yet.
  * 2. Compare V8's call counts of the shared preparations, the use times a
  *    repeated load writes, and what one edited source costs (samchon/ttsc#2770,
@@ -86,6 +87,8 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
   go.authorOverlay();
   const node = go.authorNode();
   let builds = 0;
+  /** Runs while the next build does. */
+  let meanwhile: (() => void) | undefined;
   /** The Go cache of each build and the binaries published before it began. */
   const begun: [cache: string | undefined, published: number][] = [];
   const binaryName = process.platform === "win32" ? "plugin.exe" : "plugin";
@@ -93,6 +96,8 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     if (query.binary !== go.binary) return evaluator.answer(query);
     if (query.args[0] !== "build") return undefined;
     ++builds;
+    meanwhile?.();
+    meanwhile = undefined;
     begun.push([
       query.env.GOCACHE,
       fs
@@ -130,7 +135,7 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
           recursive: true,
         });
   };
-  const load = (names: readonly string[]): void => {
+  const load = (names: readonly string[]): string[] => {
     dropUsers();
     const loaded = go.run(() =>
       loadProjectPlugins({
@@ -142,8 +147,11 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
       }),
     );
     assert.equal(loaded.nativePlugins.length, names.length);
-    for (const { binary } of loaded.nativePlugins)
+    return loaded.nativePlugins.map(({ binary }) => {
       assert.equal(path.dirname(path.dirname(binary)), binaries);
+      assert.equal(fs.existsSync(binary), true);
+      return binary;
+    });
   };
 
   const session = new Session();
@@ -175,6 +183,17 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
       begun,
       plugins.map((_, index) => [begun[0]![0], index]),
     );
+    AuthoredGoTool.settle();
+    const stored = load(plugins);
+    // A binary removed by hand is built by the next load, and one removed while
+    // a later plugin is built by the same load (samchon/ttsc#2864).
+    fs.rmSync(stored[0]!);
+    assert.deepEqual(load(plugins), stored);
+    assert.equal(builds, plugins.length + 1);
+    fs.rmSync(stored[1]!);
+    meanwhile = () => fs.rmSync(stored[0]!);
+    assert.deepEqual(load(plugins), stored);
+    assert.equal(builds, plugins.length + 3, "each lost binary is built once");
     AuthoredGoTool.settle();
     load(plugins);
     const commands = go.commands.length;
@@ -256,8 +275,9 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     fs.appendFileSync(file("one/main.go"), "// edited\n");
     AuthoredGoTool.settle();
     const start = go.commands.length;
+    const built = builds;
     const edited = await measure(plugins);
-    assert.equal(builds, plugins.length + 1);
+    assert.equal(builds, built + 1);
     assert.equal(
       go.commands.slice(start).filter(([name]) => name === "list").length,
       1,

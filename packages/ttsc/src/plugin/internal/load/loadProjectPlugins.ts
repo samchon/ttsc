@@ -1155,7 +1155,7 @@ export namespace loadProjectPlugins {
     // same ttsc and compiler packages. Go takes a package from its cache only
     // once an earlier command stored it, so simultaneous builds would each
     // compile them. One build already uses every processor.
-    const nativePlugins: ITtscLoadedNativePlugin[] = (() => {
+    const build = (): ITtscLoadedNativePlugin[] => {
       if (options.workspaceOwner) return [];
       const builtTransformHosts = new Map<object, string>();
       for (const record of transformHosts) {
@@ -1267,7 +1267,16 @@ export namespace loadProjectPlugins {
       )
         ordered.find((plugin) => plugin.linkedCheck)!.binary = standalone();
       return ordered;
-    })();
+    };
+    const paths = cache.select();
+    let nativePlugins = build();
+    // A binary can be removed while a later one is compiled or waited for, which
+    // also ends the selection. The second pass finds the others in the cache.
+    if (
+      cache.select() !== paths &&
+      !nativePlugins.every(({ binary }) => fs.existsSync(binary))
+    )
+      nativePlugins = build();
     const environment = () =>
       workspaceWitnesses.length === 0
         ? undefined
