@@ -11,7 +11,8 @@ import { AuthoredProgram } from "../../internal/AuthoredProgram";
 
 /**
  * Verifies that a running program gets each module from the project that owns
- * it, checked where it is the user's, and Node's own error where there is none.
+ * it, checked where it is the user's, and Node's own error where there is
+ * none.
  *
  * The hooks decide this for every module a program loads, between Node's
  * resolver and the builds. A wrong decision runs a stale file, a neighbour's
@@ -248,7 +249,10 @@ export const under = COMPILED_UNDER;
   write("node_modules/free/package.json", { name: "free", main: "./index.ts" });
   write("node_modules/free/index.ts", 'export const free = "one";\n');
   write("packages/shared/src/names.ts", 'export const first = "one";\n');
-  write("packages/shared/src/barrel.ts", 'module.exports = require("./names");\n');
+  write(
+    "packages/shared/src/barrel.ts",
+    'module.exports = require("./names");\n',
+  );
   for (const [file, target] of [
     ["gate.cts", "./common.cjs"],
     ["turn.cts", "./esm.mjs"],

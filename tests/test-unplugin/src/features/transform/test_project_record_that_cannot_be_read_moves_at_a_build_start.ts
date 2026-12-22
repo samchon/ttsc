@@ -38,8 +38,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    binary64 successor cannot be obtained by adding one. Each of two requests
  *    must move bytes and preserve readable finite signal/project evidence. Then
  *    signal a record of thousands of inputs a full decode would refuse and
- *    assert only the digits change (samchon/ttsc#2333), and, beside a signal that
- *    runs every module, the mark that all were told (samchon/ttsc#2669).
+ *    assert only the digits change (samchon/ttsc#2333), and, beside a signal
+ *    that runs every module, the mark that all were told (samchon/ttsc#2669).
  * 5. Signal bytes that hold a signal member without ending as a record, and assert
  *    each becomes a bare signal. Then signal what cannot be written, and assert
  *    a host that required the move is stopped.
@@ -234,8 +234,8 @@ function assertSignalTouchesOnlyTheEnd(root: string): void {
 
 /**
  * A marked record in private storage moves in place. One that lost its mark is
- * written whole, with the mark its storage requires. Either way it says that all
- * modules were told once their signal moved.
+ * written whole, with the mark its storage requires. Either way it says that
+ * all modules were told once their signal moved.
  */
 function assertPrivateRecordsKeepTheirMark(root: string): void {
   const toolDirectory = fallbackToolDirectoryLocation(root);

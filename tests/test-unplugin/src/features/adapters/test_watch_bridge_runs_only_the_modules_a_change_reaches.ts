@@ -40,8 +40,9 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  * 3. Two worker processes with the same modules: assert that the delivery of one
  *    ends the requests of the other.
  * 4. Session restored from the host's cache: assert that its first change runs the
- *    whole project once and later ones the modules they reach. Let two compilers
- *    share a generation: assert that only the first tells a restored module.
+ *    whole project once and later ones the modules they reach. Let two
+ *    compilers share a generation: assert that only the first tells a restored
+ *    module.
  * 5. Assert what stands in for a signal that cannot be created, and that a
  *    vanished module's signal is removed.
  * 6. Change what all modules read, with one host and with two workers: assert that
@@ -669,7 +670,11 @@ async function assertUnreadChange(): Promise<void> {
     late.begin();
     late.deliver("a.ts");
     assert.deepEqual(late.hear("types.d.ts"), [], "b is not known yet");
-    assert.equal(late.deliver("b.ts"), undefined, "delivered before the change");
+    assert.equal(
+      late.deliver("b.ts"),
+      undefined,
+      "delivered before the change",
+    );
     late.build(...MODULES);
     fresh.moved();
 

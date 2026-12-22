@@ -237,10 +237,10 @@ export function openHostWatchBridge(
    * `restored` signals.
    *
    * If these are all the project's modules, its own signal runs the same ones
-   * with one write (samchon/ttsc#2831). Every change lists the signals before it
-   * moves any, and a delivery never asks for its own module, so an equal count
-   * means all. Inside a build it would also run the modules this build has still
-   * to reach once more.
+   * with one write (samchon/ttsc#2831). Every change lists the signals before
+   * it moves any, and a delivery never asks for its own module, so an equal
+   * count means all. Inside a build it would also run the modules this build
+   * has still to reach once more.
    */
   const move = (
     record: string,

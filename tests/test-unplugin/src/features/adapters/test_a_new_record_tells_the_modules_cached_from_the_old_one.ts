@@ -38,7 +38,8 @@ import { createGraphProject } from "../../internal/transform-project-cache/creat
  *    globals, with a signal that names no module, and with a matcher that
  *    throws. Assert which signals moved in each step.
  * 6. Let a start tell all modules, take the edit back and deliver one module from
- *    the kept generation. Assert that the record no longer counts them as told.
+ *    the kept generation. Assert that the record no longer counts them as
+ *    told.
  * 7. Assert that only a difference no start told lists the signals, and that a
  *    module deleted while nothing ran loses its signal without a listing
  *    (samchon/ttsc#2852). Delete the project's config, and assert that a start
