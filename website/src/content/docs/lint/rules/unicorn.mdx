@@ -2246,7 +2246,7 @@ function f(): number {
 
 ### `unicorn/prefer-top-level-await`
 
-Prefer top-level `await` over `.then` chains, async IIFEs and bare calls of an async function of the file in ES modules. A promise that is awaited or passed to `Promise.all` and its siblings is not reported.
+Prefer top-level `await` over `.then` chains, async IIFEs and bare calls of an async function of the file in ES modules. A promise that is awaited, kept in a variable, discarded by `void`, or passed to `Promise.all` and its siblings is not reported.
 
 Example:
 

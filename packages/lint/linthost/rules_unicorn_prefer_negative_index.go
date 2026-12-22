@@ -1,5 +1,5 @@
 // unicorn/prefer-negative-index prefers a tail-relative spelling for the index
-// arguments of slice, subarray, splice, toSpliced, at and with. The length must
+// arguments of slice, subarray, splice, toSpliced and at. The length must
 // belong to the same structural receiver; repeated calls are excluded. slice and
 // subarray take two indexes, the others one. lastIndexOf's first argument is a
 // search value and splice's second a count, so neither is an index candidate.
@@ -28,7 +28,7 @@ func (unicornPreferNegativeIndex) Check(ctx *Context, node *shimast.Node) {
   switch identifierText(callee.Name()) {
   case "slice", "subarray":
     indexes = 2
-  case "splice", "toSpliced", "at", "with":
+  case "splice", "toSpliced", "at":
     indexes = 1
   }
   for index, argument := range node.Arguments() {

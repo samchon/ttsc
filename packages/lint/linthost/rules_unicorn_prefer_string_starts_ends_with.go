@@ -14,7 +14,7 @@
 //
 // The other spelling is a test of a pattern that is one fixed text with one
 // anchor, `/^http/.test(s)` or `/\.js$/.test(s)`, reported on the call.
-//https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-string-starts-ends-with.md
+// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-string-starts-ends-with.md
 package linthost
 
 import (

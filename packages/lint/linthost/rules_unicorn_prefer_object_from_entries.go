@@ -5,10 +5,10 @@
 //
 // AST-only. The reducer is an arrow function without a block whose body is
 // `({ ...object, [key]: value })` or `Object.assign(object, { [key]: value })`,
-// and the seed is `{}` or `Object.create(null)`. A property that reads the
-// object, as a counter does, needs the reducer and is left alone. No edit is
-// supplied: a seed of `Object.create(null)` has no prototype, while the result
-// of `Object.fromEntries` has one.
+// and the seed is `{}`. A property that reads the object, as a counter does,
+// needs the reducer and is left alone, and so is a seed of
+// `Object.create(null)`: it has no prototype, while the result of
+// `Object.fromEntries` has one. No edit is supplied.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-object-from-entries.md
 package linthost
 
@@ -35,25 +35,16 @@ func (unicornPreferObjectFromEntries) Check(ctx *Context, node *shimast.Node) {
       ctx.Report(node, "Prefer `Object.fromEntries(…)` over `"+library+".fromPairs(…)`.")
     }
   case "reduce":
-    if len(arguments) == 2 && unicornIsEmptyObject(ctx, arguments[1]) && unicornAddsOneProperty(ctx, stripParens(arguments[0])) {
+    if len(arguments) == 2 && unicornIsEmptyObject(stripParens(arguments[1])) && unicornAddsOneProperty(ctx, stripParens(arguments[0])) {
       ctx.Report(node, "Prefer `Object.fromEntries(…)` over a reducer that adds one property per element.")
     }
   }
 }
 
-// unicornIsEmptyObject reports whether expression is `{}` or
-// `Object.create(null)`.
-func unicornIsEmptyObject(ctx *Context, expression *shimast.Node) bool {
-  expression = stripParens(expression)
-  switch expression.Kind {
-  case shimast.KindObjectLiteralExpression:
-    return len(expression.AsObjectLiteralExpression().Properties.Nodes) == 0
-  case shimast.KindCallExpression:
-    arguments := expression.Arguments()
-    return len(arguments) == 1 && stripParens(arguments[0]).Kind == shimast.KindNullKeyword &&
-      readsGlobalMember(ctx, expression.Expression(), "Object", "create")
-  }
-  return false
+// unicornIsEmptyObject reports whether expression is `{}`.
+func unicornIsEmptyObject(expression *shimast.Node) bool {
+  return expression.Kind == shimast.KindObjectLiteralExpression &&
+    len(expression.AsObjectLiteralExpression().Properties.Nodes) == 0
 }
 
 // unicornAddsOneProperty reports whether the reducer returns its object with one

@@ -951,7 +951,7 @@ export interface ITtscLintUnicornRules {
    * `arr.length - 1` / `arr.length - 2` arithmetic.
    *
    * The length must belong to the same structural receiver. The indexes are both
-   * arguments of slice/subarray and the first one of splice/toSpliced/at/with.
+   * arguments of slice/subarray and the first one of splice/toSpliced/at.
    * For offsets larger than length, authors must check their intended bounds
    * because the two spellings can select different positions.
    *
@@ -975,11 +975,10 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-number-properties"?: TtscLintRuleOptionsSetting<ITtscLintUnicornPreferNumberPropertiesRuleOptions>;
 
   /**
-   * Prefer `Object.fromEntries` over a reducer that starts from `{}` or
-   * `Object.create(null)` and only adds one property per element, by
-   * `({ ...object, [key]: value })` or `Object.assign(object, { [key]: value })`,
-   * and over `_.fromPairs(pairs)`. A property that reads the object, as a
-   * counter does, is ignored.
+   * Prefer `Object.fromEntries` over a reducer that starts from `{}` and only
+   * adds one property per element, by `({ ...object, [key]: value })` or
+   * `Object.assign(object, { [key]: value })`, and over `_.fromPairs(pairs)`. A
+   * property that reads the object, as a counter does, is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-object-from-entries.md
    */
@@ -1147,8 +1146,9 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer top-level `await` over `.then` chains, async IIFEs and bare calls of
-   * an async function of the file in ES modules. A promise that is awaited or
-   * passed to `Promise.all` and its siblings is ignored.
+   * an async function of the file in ES modules. A promise that is awaited, kept
+   * in a variable, discarded by `void`, or passed to `Promise.all` and its
+   * siblings is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-top-level-await.md
    */

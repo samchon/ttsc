@@ -7,9 +7,9 @@
 //   - a call of an async function that the file declares, `main()`.
 //
 // AST-only. A chain is reported once, at its outermost `.then`. A promise that
-// is awaited already, or handed to `Promise.all` and its siblings, is left
-// alone, and so are generators and the `.cjs` and `.cts` files, which cannot
-// await at the top level.
+// is awaited already, kept in a variable, discarded by `void`, or handed to
+// `Promise.all` and its siblings, is left alone, and so are generators and the
+// `.cjs` and `.cts` files, which cannot await at the top level.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-top-level-await.md
 package linthost
 
@@ -69,9 +69,9 @@ func unicornMayAwaitAt(node *shimast.Node) bool {
   return true
 }
 
-// unicornPromiseIsHandled reports whether the promise of call is awaited,
-// collected by a method of `Promise`, or continued by a later `.then`, which is
-// the one to report.
+// unicornPromiseIsHandled reports whether the promise of call is awaited, kept
+// in a variable, discarded by `void`, collected by a method of `Promise`, or
+// continued by a later `.then`, which is the one to report.
 func unicornPromiseIsHandled(ctx *Context, call *shimast.Node) bool {
   promise := call
   for {
@@ -93,8 +93,12 @@ func unicornPromiseIsHandled(ctx *Context, call *shimast.Node) bool {
     promise = access.Parent
   }
   parent := promise.Parent
-  if parent.Kind == shimast.KindAwaitExpression {
+  switch parent.Kind {
+  case shimast.KindAwaitExpression, shimast.KindVoidExpression, shimast.KindVariableDeclaration:
     return true
+  case shimast.KindBinaryExpression:
+    assignment := parent.AsBinaryExpression()
+    return assignment.Right == promise && isAssignmentOperator(assignment.OperatorToken.Kind)
   }
   if parent.Kind != shimast.KindArrayLiteralExpression || parent.Parent.Kind != shimast.KindCallExpression {
     return false
