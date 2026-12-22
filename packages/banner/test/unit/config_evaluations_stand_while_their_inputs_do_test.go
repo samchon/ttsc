@@ -4,6 +4,7 @@ import (
   "crypto/sha256"
   "errors"
   "fmt"
+  "os"
   "os/exec"
   "path/filepath"
   "reflect"
@@ -32,12 +33,19 @@ import (
 func TestConfigEvaluationsStandWhileTheirInputsDo(t *testing.T) {
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
   root := shared.BannerRealpathIfPossible(t.TempDir())
+  // A pinned launcher and an edge that prepares nothing: the counted process
+  // reads neither, and TestConfigLoaderProcess proves both.
+  t.Setenv("TTSC_TTSX_BINARY", filepath.Join(root, "ttsx.exe"))
   for _, extension := range []string{".js", ".cjs", ".mjs", ".ts", ".cts", ".mts"} {
     config := filepath.Join(root, "banner.config"+extension)
     runs, complete := 0, true
     var failure error
-    edge := shared.BannerNativeConfigLoaderEdge()
-    edge.Evaluations = &configevaluations.Store{}
+    edge := shared.ConfigLoaderEdge{
+      CreateDirectory: func(string) (string, error) { return filepath.Join(root, "loader"), nil },
+      Evaluations:     &configevaluations.Store{},
+      LinkModules:     func(string, string) error { return nil },
+      WriteFile:       func(string, []byte, os.FileMode) error { return nil },
+    }
     edge.Run = func(*exec.Cmd) ([]byte, error) {
       runs++
       digest := fmt.Sprintf("%x", sha256.Sum256([]byte(readFile(t, config))))

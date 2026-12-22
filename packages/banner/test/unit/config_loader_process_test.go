@@ -38,9 +38,11 @@ import (
 func TestConfigLoaderProcess(t *testing.T) {
   shared.ShedConfigToolEnvironment(t)
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
-  t.Setenv("TTSC_NODE_BINARY", "node-of-the-host")
   t.Setenv("NODE_PATH", "inherited")
   root := shared.BannerRealpathIfPossible(t.TempDir())
+  // A path, because Windows looks for a bare absent name in all of PATH.
+  node := filepath.Join(root, "node-of-the-host.exe")
+  t.Setenv("TTSC_NODE_BINARY", node)
   compiler := shared.SeedProjectTypeScript(t, root)
   launcher := seedProjectTtsc(t, root)
   evaluation := readFile(t, filepath.Join("..", "..", "driver", "config_evaluation.cjs"))
@@ -85,6 +87,12 @@ func TestConfigLoaderProcess(t *testing.T) {
       WriteFile: os.WriteFile,
     }
   }
+  // answering is edgeOf for a process that reads none of the prepared files.
+  answering := func(output string, ended error) shared.ConfigLoaderEdge {
+    edge := edgeOf(func(*exec.Cmd) ([]byte, error) { return []byte(output), ended })
+    edge.WriteFile = func(string, []byte, os.FileMode) error { return nil }
+    return edge
+  }
   requireNoDirectory := func(label string) {
     t.Helper()
     if _, err := os.Stat(directory); !errors.Is(err, fs.ErrNotExist) {
@@ -113,7 +121,7 @@ func TestConfigLoaderProcess(t *testing.T) {
         }
         stdin = string(body)
       }
-      wantArgs := []string{"node-of-the-host", "--input-type=commonjs", "-", config}
+      wantArgs := []string{node, "--input-type=commonjs", "-", config}
       wantStdin := "process.argv.splice(1, 1);\n(function (module) {\n" + evaluation +
         "\nreturn module.exports;\n})({ exports: {} }).runBannerScriptConfigLoader(\n" +
         resolutioninputs.CommonJSExpression() + ",\nprocess);\n"
@@ -124,7 +132,7 @@ func TestConfigLoaderProcess(t *testing.T) {
         program := filepath.Join(directory, "ttsc-config-evaluation.cjs")
         wantStdin = ""
         wantArgs = []string{
-          "node-of-the-host", launcher,
+          node, launcher,
           "--project", tsconfig,
           "--cwd", directory,
           "--cache-dir", filepath.Join(directory, "cache"),
@@ -202,7 +210,7 @@ func TestConfigLoaderProcess(t *testing.T) {
       {strings.Replace(answer, `"inputs"`, `"other"`, 1), nil, "parse KIND output: " + observations},
       {strings.Replace(answer, `"realpaths"`, `"other"`, 1), nil, "parse KIND output: " + observations},
     } {
-      got, err := load(edgeOf(func(*exec.Cmd) ([]byte, error) { return []byte(scenario.output), scenario.ended }), format.config)
+      got, err := load(answering(scenario.output, scenario.ended), format.config)
       want := "@ttsc/banner: " + strings.Replace(scenario.want, "KIND", format.kind+" "+format.config, 1)
       if err == nil || err.Error() != want || !reflect.DeepEqual(got, outcome{}) {
         t.Errorf("answer %q with %v: got %+v err=%v, want %q", scenario.output, scenario.ended, got, err, want)
@@ -214,9 +222,7 @@ func TestConfigLoaderProcess(t *testing.T) {
     }
     partial := evaluated
     partial.incomplete = 1
-    got, err := load(edgeOf(func(*exec.Cmd) ([]byte, error) {
-      return []byte(strings.Replace(answer, "true", "false", 1)), nil
-    }), format.config)
+    got, err := load(answering(strings.Replace(answer, "true", "false", 1), nil), format.config)
     if err != nil || !reflect.DeepEqual(got, partial) {
       t.Errorf("an incomplete observation: got %+v err=%v, want %+v", got, err, partial)
     }

@@ -25,7 +25,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Both pins compete with a usable install. An install whose launcher is missing differs from no install at all, yet both must fall back. The extension table covers each script suffix beside a plain executable and .cmd.
 // @evidence contracts/testing.md#execution-ownership Resolution and exec.Cmd construction run in the Go test process over ordinary fixture files. Nothing is started.
 func TestTtsxCommandRunsTheLauncherItResolves(t *testing.T) {
-  const node = "node-of-the-host"
+  node := filepath.Join("bin", "node-of-the-host.exe")
   for _, scenario := range []struct {
     name        string
     seed        func(t *testing.T, root string) string
