@@ -29,7 +29,18 @@ import { TtscSharedPayloadError } from "../errors/TtscSharedPayloadError";
  * @evidence contracts/performance.md#bound-retention-and-release-resources Adopted results hold content keys instead of texts; memoized keys are held weakly by their readers.
  */
 export namespace SharedCompilePayloads {
-  /** Asynchronous filesystem operations; a test can count or order them. */
+  /**
+   * Asynchronous filesystem operations; a test can count or order them.
+   *
+   * @evidence contracts/common.md#principled-implementation The type is Node's own, so the default and a supplied view follow the same rules.
+   * @evidence contracts/common.md#clear-and-simple-design One alias names the seam.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A caller supplies its operations instead of replacing Node's.
+   * @evidence contracts/common.md#meaningful-documentation The summary states why the operations are a parameter.
+   * @evidence contracts/portability.md#os-neutral-implementation Native semantics stay with Node's operations.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A type performs no work.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type performs no work to reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A type owns no state.
+   */
   export type IO = typeof fs.promises;
 
   /** Directory of the payloads inside a store. */

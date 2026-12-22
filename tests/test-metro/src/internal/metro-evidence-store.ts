@@ -101,8 +101,13 @@ async function assertSharedFacts(root: string): Promise<void> {
   );
 
   let reads: string[] = [];
+  let looks = 0;
   const filesystem: TtscTransformFilesystemOperations = {
     ...DEFAULT_FILESYSTEM_OPERATIONS,
+    lstat(file) {
+      if (path.basename(file) === "lib.d.ts") ++looks;
+      return DEFAULT_FILESYSTEM_OPERATIONS.lstat(file);
+    },
     readFile(file) {
       reads.push(path.basename(file));
       return DEFAULT_FILESYSTEM_OPERATIONS.readFile(file);
@@ -157,7 +162,13 @@ async function assertSharedFacts(root: string): Promise<void> {
     hits: modules,
     reads: ["lib.d.ts", "linked.ts", ...modules, "missing.d.ts"],
   });
+  looks = 0;
   assert.deepEqual(await hits(store), { hits: modules, reads: [] });
+  const together = looks;
+  looks = 0;
+  assert.notEqual(await store.get(Buffer.from("m1")), null);
+  assert.ok(looks > 0, "a hit still looks at its shared input");
+  assert.equal(together, looks, "reads in flight share one look at an input");
 
   // A read in flight is answered with what the input holds after it began.
   const inFlight = store.get(Buffer.from("m0"));
@@ -241,9 +252,9 @@ async function assertSharedFacts(root: string): Promise<void> {
  * 3. Store malformed evidence, unsupported facts and volatile results; every read
  *    returns a miss without throwing. Exercise array, factory, omitted-default
  *    and already-wrapped store shapes.
- * 4. Store modules that share inputs. Count one stored copy and one content read
- *    of each input, then edit, relink, restart, and lose or refuse the stored
- *    facts.
+ * 4. Store modules that share inputs. Count one stored copy, one content read and
+ *    one metadata round of each input, then edit, relink, restart, and lose or
+ *    refuse the stored facts.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls production wrapCacheStores and buildTransformEvidence over real temporary files, verifying hits, misses after edits, hits after A-B-A restoration, candidate and tree invalidation, skipped volatile writes, clearing, all supported store shapes, and the number of stored facts and content reads.
  * @evidence contracts/testing.md#independent-expectations Each expected hit or miss follows from literal authored file/environment changes and protocol shapes, and each count from the authored list of distinct inputs, never from recomputing keys or evidence values.

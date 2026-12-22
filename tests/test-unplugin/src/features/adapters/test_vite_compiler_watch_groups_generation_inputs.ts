@@ -27,7 +27,7 @@ import { collectGarbage } from "../../internal/collectGarbage";
  * input.
  *
  * 1. Deliver both modules through the actual Vite hook and capture the input
- *    handoffs.
+ *    handoffs. Ask both importers about one change and count its passes.
  * 2. Change the private input and require only its dependent module to reload.
  * 3. Release that module, then change the shared declaration and require the other
  *    module to reload.
@@ -78,6 +78,7 @@ export async function test_vite_compiler_watch_groups_generation_inputs(): Promi
     poll: () => ({ close() {} }),
   });
   const observations: unknown[] = [];
+  const matchers: ((changed: ReadonlySet<string>) => boolean)[] = [];
   const invalidated = new Set<string>();
   watch.attach({
     config: { root },
@@ -96,6 +97,7 @@ export async function test_vite_compiler_watch_groups_generation_inputs(): Promi
           assert.fail("the module must join generation observation"),
         replaceGeneration(importer, startedAt, owner, inputs, local, affected) {
           observations.push(inputs);
+          matchers.push(affected);
           assert.ok(inputs.some((input) => input.file === shared));
           assert.ok(!local.some((input) => input.file === shared));
           return watch.replaceGeneration!(
@@ -133,6 +135,18 @@ export async function test_vite_compiler_watch_groups_generation_inputs(): Promi
     deliver(second);
     assert.equal(observations.length, 2);
     assert.equal(observations[0], observations[1]);
+    // The host asks every importer about one set, which one pass answers.
+    let passes = 0;
+    const moved = new Set([privateInput]);
+    moved[Symbol.iterator] = () => {
+      ++passes;
+      return moved.values();
+    };
+    assert.deepEqual(
+      matchers.map((affected) => affected(moved)),
+      [true, false],
+    );
+    assert.equal(passes, 1, "all importers share one pass over the change");
     await change(privateInput, first);
     watch.forget(first);
     await change(shared, second);
@@ -266,6 +280,8 @@ function assertAffectedFilesMatchTheirWatchLists(root: string): void {
       edges: Object.fromEntries(
         names.map((name, index) => [name, names.slice(index + 1, index + 2)]),
       ),
+      globals: [],
+      configs: [],
     },
   });
   let reads = 0;
