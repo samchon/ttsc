@@ -151,7 +151,9 @@ const HOSTS: Record<CountingHostKind, (session: Session) => Build> = {
 /**
  * Webpack and Rspack keep a module while the snapshot of its file and its
  * dependencies holds. The snapshot is taken as of the build's start, so a file
- * written later invalidates the module. A build decides it at its own start.
+ * written later invalidates the module. A build decides it at its own start,
+ * before `make`. The watcher drops every file its session ignores, which for
+ * Rspack is all of `node_modules` unless the session says otherwise.
  */
 function openWebpack(
   framework: "rspack" | "webpack",
@@ -164,15 +166,22 @@ function openWebpack(
       hooks[name] = callback;
     },
   });
+  const watching: { watchOptions: { ignored?: RegExp } } = {
+    watchOptions:
+      framework === "rspack"
+        ? { ignored: /[\\/](?:\.git|node_modules)[\\/]/ }
+        : {},
+  };
   const compiler = {
     hooks: {
       done: tap("done"),
       invalid: tap("invalid"),
       shutdown: tap("shutdown"),
       watchClose: tap("watchClose"),
+      watchRun: tap("watchRun"),
     },
     options: { module: { rules: [] } },
-    watching: { watchOptions: {} },
+    watching,
     watchMode: true,
   };
   call(raw[framework], undefined, compiler);
@@ -192,9 +201,13 @@ function openWebpack(
         movedOf,
       ),
     );
+    for (const file of changed)
+      if (watching.watchOptions.ignored?.test(file.replaceAll("\\", "/")))
+        changed.delete(file);
     if (changed.size === 0) return false;
     if (started) for (const file of changed) hooks.invalid!(file);
     started = true;
+    hooks.watchRun!();
 
     const names = project.modules();
     for (const name of [...snapshots.keys()])

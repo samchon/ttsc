@@ -455,11 +455,15 @@ async function assertCompilers(): Promise<void> {
           hooks: {
             done: tap("done"),
             invalid: tap("invalid"),
+            run: tap("run"),
             shutdown: tap("shutdown"),
             watchClose: tap("watchClose"),
+            watchRun: tap("watchRun"),
           },
           options: { module: { rules } },
-          watching: { watchOptions: { poll: 100 } },
+          watching: {
+            watchOptions: { ignored: /node_modules/, poll: 100 },
+          },
           watchMode,
         };
         run(session.raw[framework], undefined, compiler);
@@ -497,11 +501,27 @@ async function assertCompilers(): Promise<void> {
           },
         });
         const only = (...calls: string[]) => (watchMode ? calls : []);
-        await run(session.raw.buildStart, context);
+        // Before `make`, by which Rspack has validated its cache, a signal
+        // whose record is gone has moved, and `buildStart` moves none again.
+        const [orphan] = session.signals("a.ts");
+        const text = () => fs.readFileSync(orphan, "utf8");
+        projectSignals.ensure(orphan, "");
+        const before = text();
+        hooks[watchMode ? "watchRun" : "run"]!();
+        const moved = text();
+        assert.notEqual(moved, before, `${framework}: proven before make`);
         assert.deepEqual(
           session.calls(),
           only("bridge open polling", "bridge begin 1"),
         );
+        assert.equal(
+          compiler.watching.watchOptions.ignored.test(orphan),
+          !watchMode,
+          "a watcher hears the signals",
+        );
+        await run(session.raw.buildStart, context);
+        assert.equal(text(), moved, `${framework}: one proof a build`);
+        assert.deepEqual(session.calls(), []);
         await session.transform(context, "a.ts");
         // The loader that runs next hands the map on, which this one cannot.
         const stashed = TTSC_SOURCE_MAP_STASH.get(loaderContext);

@@ -1,3 +1,4 @@
+import path from "node:path";
 import type {
   NativeBuildContext,
   UnpluginContextMeta,
@@ -6,6 +7,7 @@ import type {
 
 import type { HostWatchBridge } from "./bridge/HostWatchBridge";
 import { MANAGED_PROJECT_RECORDS } from "./bridge/MANAGED_PROJECT_RECORDS";
+import { PROJECT_RECORD_DIRECTORY } from "./bridge/PROJECT_RECORD_DIRECTORY";
 import { buildHostDeclaresPolling } from "./bridge/buildHostDeclaresPolling";
 import {
   resolveConfiguredHostRoot,
@@ -57,6 +59,7 @@ import { installViteDependencyScanPlugins } from "./vite/installViteDependencySc
 import { TTSC_SOURCE_MAP_STASH } from "./webpack/TTSC_SOURCE_MAP_STASH";
 import { registerTtscSourceMapLoader } from "./webpack/registerTtscSourceMapLoader";
 import { reportCompiledProjectRecords } from "./webpack/reportCompiledProjectRecords";
+import { watchProjectRecords } from "./webpack/watchProjectRecords";
 
 const name = "ttsc-unplugin";
 
@@ -278,6 +281,45 @@ export function createTtscPluginOptions(
     viteLifecycle.command !== "serve" &&
     (context.getNativeBuildContext?.() !== undefined ||
       context.meta?.rollupVersion === undefined);
+  // Opens a pass before the host validates a module against its persistent
+  // cache: a project whose state moved while nothing ran is heard through its
+  // record, which only a proof here can move. A watching host's bridge opens
+  // for its first pass and takes every record, so a project the host restores
+  // whole from its cache, with no delivery in this process, is observed from
+  // then on. A later pass of that session has the bridge observing already,
+  // and only changed compiler arguments require a new inventory. A one-shot
+  // host proves the records at each start. A host whose cache the adapter
+  // answers module by module, or that keeps none, has nothing for either to
+  // cover.
+  const openPass = (
+    context: Parameters<typeof hostWatching>[0] &
+      Parameters<typeof restoresUnanswered>[0],
+  ): void => {
+    const opening = bridge === undefined;
+    if (opening && hostWatching(context))
+      bridge = openBridge(context.getNativeBuildContext?.());
+    passStartedAt = bridge?.begin();
+    if (!restoresUnanswered(context)) return;
+    const identity = captureCompilerArguments(
+      resolveCompilerEnvironment(options.runExternalCode),
+    ).identity;
+    if (!opening && recordArgumentsIdentity === identity) return;
+    recordArgumentsIdentity = undefined;
+    // Below the root, and in the fallback a host that cannot write there
+    // keeps its records in (samchon/ttsc#1480).
+    refreshProjectRecordFiles(
+      hostToolDirectory(hostRoot()),
+      bridge,
+      undefined,
+      identity,
+    );
+    const fallback = recordFallback();
+    if (fallback !== undefined)
+      refreshProjectRecordFiles(fallback, bridge, undefined, identity, true);
+    recordArgumentsIdentity = identity;
+  };
+  // Whether a compiler hook opened the pass that `buildStart` belongs to.
+  let passOpened = false;
   // The options a delivery to Rollup is compiled under, read again once the
   // aliases Vite resolves or the effective compiler argument transport change.
   let deliveryOptions:
@@ -359,7 +401,10 @@ export function createTtscPluginOptions(
   // closure and shared-cache lease release.
   const wireCompilerHooks = (compiler: {
     options: { module: { rules: unknown[] } };
+    watching?: { watchOptions?: { ignored?: unknown } };
     hooks: {
+      run?: { tap(name: string, callback: () => void): void };
+      watchRun?: { tap(name: string, callback: () => void): void };
       done: {
         tap(
           name: string,
@@ -376,6 +421,29 @@ export function createTtscPluginOptions(
     };
   }): void => {
     registerTtscSourceMapLoader(compiler);
+    // unplugin calls `buildStart` in `make`, which is too late for Rspack to
+    // hear of a changed record: it has validated its persistent cache by then
+    // (samchon/ttsc#2811).
+    const native = {
+      compiler,
+      framework: meta.framework,
+    } as unknown as NativeBuildContext;
+    const open = (): void => {
+      openPass({ getNativeBuildContext: () => native });
+      passOpened = true;
+    };
+    compiler.hooks.run?.tap(name, open);
+    compiler.hooks.watchRun?.tap(name, () => {
+      const fallback = recordFallback();
+      watchProjectRecords(
+        compiler.watching,
+        [
+          hostToolDirectory(hostRoot()),
+          ...(fallback === undefined ? [] : [fallback]),
+        ].map((directory) => path.join(directory, PROJECT_RECORD_DIRECTORY)),
+      );
+      open();
+    });
     // Called at the first event of a change, before the build that the host
     // delays by its aggregation time. The signals of the modules the change
     // reaches then move in time for that build.
@@ -633,51 +701,11 @@ export function createTtscPluginOptions(
         resetTtscTransformCache(transformCache());
       } else {
         beginTtscTransformBuild(transformCache());
-        // Before the host validates a module against its persistent cache:
-        // a project whose state moved while nothing ran is heard through its
-        // record, which only a proof here can move. A watching host's bridge
-        // opens for its first pass and takes every record, so a project the
-        // host restores whole from its cache, with no delivery in this
-        // process, is observed from then on; a later pass of that session
-        // has the bridge observing already; changed compiler arguments require
-        // a new inventory too. A one-shot host proves the
-        // records at each start. A host whose cache the adapter answers module
-        // by module, or that keeps none, has nothing for either to cover.
-        const opening = bridge === undefined;
-        if (opening && hostWatching(this)) {
-          bridge = openBridge(this.getNativeBuildContext?.());
-        }
-        passStartedAt = bridge?.begin();
+        if (!passOpened) openPass(this);
+        passOpened = false;
         if (this.getNativeBuildContext?.() === undefined) {
           buildContext = this;
           for (const file of projectSignalFiles) this.addWatchFile(file);
-        }
-        if (restoresUnanswered(this)) {
-          const identity = captureCompilerArguments(
-            resolveCompilerEnvironment(options.runExternalCode),
-          ).identity;
-          const argumentsChanged = recordArgumentsIdentity !== identity;
-          // Below the root, and in the fallback a host that cannot write there
-          // keeps its records in (samchon/ttsc#1480).
-          if (opening || argumentsChanged) {
-            recordArgumentsIdentity = undefined;
-            refreshProjectRecordFiles(
-              hostToolDirectory(hostRoot()),
-              bridge,
-              undefined,
-              identity,
-            );
-            const fallback = recordFallback();
-            if (fallback !== undefined)
-              refreshProjectRecordFiles(
-                fallback,
-                bridge,
-                undefined,
-                identity,
-                true,
-              );
-            recordArgumentsIdentity = identity;
-          }
         }
       }
     },
