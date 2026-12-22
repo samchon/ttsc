@@ -58,15 +58,16 @@ func TestSourceMapCoordinatesFollowTheNativeGenerator(t *testing.T) {
 
   keep := func(_, line, column int) (int, int, bool) { return line, column, true }
   for mappings, valid := range map[string]bool{
-    "":           true,
-    "A":          true,
-    "AAAA":       true,
-    "AAAAA":      true,
-    "AAAA,C;;AA": false,
-    "AA":         false,
-    "AAA":        false,
-    "AAAAAA":     false,
-    "AA!A":       false,
+    "":            true,
+    "A":           true,
+    "AAAA":        true,
+    "AAAAA":       true,
+    "AAAAC,CAAAC": true,
+    "AAAA,C;;AA":  false,
+    "AA":          false,
+    "AAA":         false,
+    "AAAAAA":      false,
+    "AA!A":        false,
   } {
     if got, ok := remapSourcePositions(mappings, keep); ok != valid || valid && got != mappings {
       t.Errorf("remapSourcePositions(%q) = %q %v, want valid=%v", mappings, got, ok, valid)

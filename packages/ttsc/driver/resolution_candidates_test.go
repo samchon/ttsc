@@ -199,7 +199,8 @@ export const value = true;
   },
   "files": ["src/main.ts"]
 }`,
-    "src/main.ts":     `import { detached } from "./detached"; export { detached };`,
+    "src/main.ts": `/// <reference path="./referenced" />
+import { detached } from "./detached"; export { detached };`,
     "src/detached.js": `export const detached = true;`,
   }
   for name, contents := range noResolveFiles {
@@ -220,6 +221,9 @@ export const value = true;
   noResolveCandidates := noResolveGraph.Candidates[filepath.ToSlash(filepath.Join("src", "main.ts"))]
   if !slices.Contains(noResolveCandidates, filepath.ToSlash(filepath.Join("src", "detached.js"))) {
     t.Fatalf("successful resolution outside the Program graph was dropped: %v", noResolveCandidates)
+  }
+  if slices.Contains(noResolveCandidates, "src/referenced.ts") {
+    t.Errorf("a path reference the compiler never followed became an input: %v", noResolveCandidates)
   }
 
   projectReferenceRoot := t.TempDir()

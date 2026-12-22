@@ -1,6 +1,7 @@
 package driver
 
 import (
+  "maps"
   "os"
   "path/filepath"
   "testing"
@@ -21,6 +22,7 @@ import (
 //  1. Create a temporary directory with a selected target file and an unselected sibling file.
 //  2. Observe both files and their parent directory through inputObservationFS.
 //  3. Call appendResolutionPaths with the selected file and assert the selected file is omitted while the unselected sibling and directory-entry proof are recorded.
+//  4. Observe a link and its target in memory, select each in turn, and require the link to count by its identity alone.
 //
 // @evidence contracts/testing.md#behavioral-verification appendResolutionPaths omits the directly selected target, keeps the unselected observed file, and records DirectoryEntries=true for the observed parent directory.
 // @evidence contracts/testing.md#independent-expectations Expected retained and omitted paths and DirectoryEntries flags come from the concrete temporary directory layout created by the test.
@@ -82,5 +84,31 @@ func TestResolutionCandidatesPreserveCanonicalSelectionAndEntries(t *testing.T) 
   }
   if !foundDirEntries {
     t.Fatalf("expected DirectoryEntries=true for observed directory %q in %+v", dir, flat)
+  }
+
+  // A link to the selected target counts only by where it leads, whichever of
+  // the two names was selected. Every other input counts by its content.
+  base := shimtspath.NormalizePath(root)
+  for _, row := range []struct {
+    selected string
+    want     map[string]bool
+  }{
+    {"a.ts", map[string]bool{"link.ts": true, "b.ts": false}},
+    {"link.ts", map[string]bool{"link.ts": true, "a.ts": false, "b.ts": false}},
+    {"b.ts", map[string]bool{"link.ts": false, "a.ts": false}},
+  } {
+    links := newInputObservationFS(newLinkedDisk(base))
+    for _, name := range []string{"link.ts", "a.ts", "b.ts"} {
+      links.FileExists(shimtspath.RootedFilePath(base + "/" + name))
+    }
+    var inputs []ProgramResolutionInput
+    appendResolutionPaths(nil, root, links, []string{base + "/" + row.selected}, shimtspath.CaseSensitive, &inputs)
+    got := map[string]bool{}
+    for _, input := range inputs {
+      got[filepath.Base(input.Path)] = input.IdentityOnly
+    }
+    if !maps.Equal(got, row.want) {
+      t.Errorf("%s selected: inputs by identity alone %v, want %v", row.selected, got, row.want)
+    }
   }
 }

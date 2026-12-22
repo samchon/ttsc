@@ -6,6 +6,8 @@ import (
   "os"
   "path/filepath"
   "testing"
+
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 )
 
 // TestHostInputReplayAcceptsOnlyTheRecordedState verifies a resident Program is
@@ -18,6 +20,8 @@ import (
 //  1. Accept a file with its recorded digest and physical path, a directory
 //     recorded as one, and a missing file recorded as missing.
 //  2. Refuse each state that differs from its record in one fact.
+//  3. Record one answer of each kind for a Program, and keep it until one of
+//     them, a plugin's input, a variable or its own proof changes.
 //
 // @evidence contracts/testing.md#behavioral-verification Asks the replay about real files and asserts keep or load for each recorded state.
 // @evidence contracts/testing.md#independent-expectations The digest is hashed from the authored text and the physical path comes from the native resolver.
@@ -51,6 +55,7 @@ func TestHostInputReplayAcceptsOnlyTheRecordedState(t *testing.T) {
     {"unchanged", file, record{file: digest("input")}, record{file: &physical}, true},
     {"still missing", missing, record{missing: nil}, record{missing: nil}, true},
     {"no recorded content", file, record{}, record{file: &physical}, false},
+    {"no recorded content of a missing file", missing, record{}, record{}, false},
     {"changed", file, record{file: digest("before")}, record{file: &physical}, false},
     {"appeared", file, record{file: nil}, record{file: nil}, false},
     {"disappeared", missing, record{missing: digest("input")}, record{missing: &elsewhere}, false},
@@ -70,5 +75,59 @@ func TestHostInputReplayAcceptsOnlyTheRecordedState(t *testing.T) {
   }
   if (*Program)(nil).InputsAreCurrent(DefaultFS()) || (&Program{}).InputsAreCurrent(DefaultFS()) {
     t.Error("a Program without observations was kept")
+  }
+
+  const variable, unset = "TTSC_HOST_INPUT_REPLAY", "TTSC_HOST_INPUT_REPLAY_UNSET"
+  base := shimtspath.NormalizePath(root)
+  asked := func(name string) shimtspath.RootedFilePath { return shimtspath.RootedFilePath(base + "/" + name) }
+  folder := shimtspath.RootedDirectoryPath(base + "/lib")
+  for _, step := range []struct {
+    name   string
+    change func(*Program, linkedDisk)
+    want   bool
+  }{
+    {"nothing changed", func(*Program, linkedDisk) {}, true},
+    {"another file changed", func(_ *Program, disk linkedDisk) { disk.files[base+"/b.ts"] = "new" }, true},
+    {"a content mapper parsed it", func(program *Program, _ linkedDisk) { program.mapped = true }, false},
+    {"a mapper declared an input", func(program *Program, _ linkedDisk) { program.mapperDependencies = []string{"schema"} }, false},
+    {"a hook could not observe its inputs", func(program *Program, _ linkedDisk) {
+      program.plugins.contextAt(1, PluginEntry{}).ReportObservationIncomplete()
+    }, false},
+    {"a text changed", func(_ *Program, disk linkedDisk) { disk.files[base+"/a.ts"] = "new" }, false},
+    {"a file appeared", func(_ *Program, disk linkedDisk) { disk.files[base+"/none.ts"] = "" }, false},
+    {"a folder disappeared", func(_ *Program, disk linkedDisk) { disk.remove(base + "/lib/x.ts") }, false},
+    {"a listed folder grew", func(_ *Program, disk linkedDisk) { disk.files[base+"/lib/y.ts"] = "" }, false},
+    {"a link leads elsewhere", func(_ *Program, disk linkedDisk) { disk.links[base+"/link.ts"] = base + "/b.ts" }, false},
+    {"a stat changed", func(_ *Program, disk linkedDisk) { delete(disk.times, base+"/a.ts") }, false},
+    {"a plugin's input was read with another text", func(program *Program, _ linkedDisk) {
+      context := program.plugins.contextAt(1, PluginEntry{})
+      context.ReportHostInputHash(missing, digest("input"))
+      context.ReportHostInputRealpath(missing, &elsewhere)
+    }, false},
+    {"a variable changed", func(*Program, linkedDisk) { t.Setenv(variable, "new") }, false},
+    {"a variable is gone", func(*Program, linkedDisk) { _ = os.Unsetenv(variable) }, false},
+    {"a variable appeared", func(*Program, linkedDisk) { t.Setenv(unset, "") }, false},
+  } {
+    t.Setenv(variable, "recorded")
+    disk := newLinkedDisk(base)
+    program := &Program{
+      inputObserver: newInputObservationFS(disk),
+      plugins:       linkedPluginState{cwd: root, inputs: newPluginHostInputScopes(), declarations: newPluginFileDeclarations()},
+    }
+    program.inputObserver.ReadFile(asked("a.ts"))
+    program.inputObserver.FileExists(asked("none.ts"))
+    program.inputObserver.DirectoryExists(folder)
+    program.inputObserver.GetAccessibleEntries(folder)
+    program.inputObserver.Realpath(asked("link.ts").AsPath())
+    program.inputObserver.Stat(asked("a.ts").AsPath())
+    program.Env(variable)
+    program.Env(unset)
+    context := program.plugins.contextAt(0, PluginEntry{})
+    context.ReportHostInputHash(file, digest("input"))
+    context.ReportHostInputRealpath(file, &physical)
+    step.change(program, disk)
+    if got := program.InputsAreCurrent(disk); got != step.want {
+      t.Errorf("%s: the Program is kept=%v, want %v", step.name, got, step.want)
+    }
   }
 }

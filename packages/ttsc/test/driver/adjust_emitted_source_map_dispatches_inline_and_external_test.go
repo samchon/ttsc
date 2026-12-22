@@ -68,6 +68,20 @@ func TestAdjustEmittedSourceMapDispatchesInlineAndExternal(t *testing.T) {
     t.Fatalf("inline adjust corrupted the JS body:\n%s", adjustedJS)
   }
 
+  // Every output the emitter can end with an inline map takes the same text.
+  for name, carries := range map[string]bool{
+    "out.jsx": true, "out.mjs": true, "out.cjs": true, "out.d.ts": true, "out.d.mts": true, "out.d.cts": true,
+    "out.ts": false, "out.json": false, "out.txt": false,
+  } {
+    want := inlineJS
+    if carries {
+      want = adjustedJS
+    }
+    if out, ok := driver.AdjustEmittedSourceMap("dist/"+name, inlineJS, dropLines); ok != carries || out != want {
+      t.Errorf("%s: adjusted %v, want %v:\n%s", name, ok, carries, out)
+    }
+  }
+
   // Plain JS with no source map: untouched.
   plain := "console.log(1);\n"
   if out, ok := driver.AdjustEmittedSourceMap("dist/out.js", plain, dropLines); ok || out != plain {

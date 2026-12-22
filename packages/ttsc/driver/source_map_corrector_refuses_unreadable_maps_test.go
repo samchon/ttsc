@@ -9,8 +9,8 @@ import (
 // cannot read fails its write, because a map published uncorrected points every
 // breakpoint past the plugin's preamble.
 //
-//  1. Load a project with a source preamble, once with map files and once with
-//     inline maps.
+//  1. Load a project with a source preamble, once for each option that makes the
+//     compiler write a map.
 //  2. Correct an output of no source, a text that is no map, a map without the
 //     fields it needs, one with a broken segment and an inline trailer that is no
 //     base64 or no map.
@@ -19,7 +19,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The production corrector of a loaded Program receives authored outputs.
 // @evidence contracts/testing.md#independent-expectations The source map format decides which text is a map; the reasons are the literal messages of the write that fails.
 // @evidence contracts/testing.md#distinguishing-cases Each refused text differs in one fact from one that passes: the output's name, the JSON, one field, one segment, the trailer's encoding.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over two projects in memory. It emits nothing.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over one project in memory for each option. It emits nothing.
 func TestSourceMapCorrectorRefusesUnreadableMaps(t *testing.T) {
   t.Parallel()
   const (
@@ -39,6 +39,11 @@ func TestSourceMapCorrectorRefusesUnreadableMaps(t *testing.T) {
       {"one.js.map", `{"sources":["other.ts"],"mappings":"AA"}`, ""},
       {"stranger.js.map", "{}", unknown},
       {"one.js", trailer + "!", ""},
+      // A source without content keeps none.
+      {"one.js.map", `{"mappings":"","sources":["../src/one.ts"],"sourcesContent":[null]}`, ""},
+    },
+    "declarationMap": {
+      {"one.d.ts.map", "{", invalid},
     },
     "inlineSourceMap": {
       {"one.js", trailer + "!", encoding},
@@ -50,7 +55,7 @@ func TestSourceMapCorrectorRefusesUnreadableMaps(t *testing.T) {
   } {
     root := newMemoryProject(t)
     write := residentFixtureWriter(t, root)
-    write("tsconfig.json", `{"compilerOptions":{"`+option+`":true,"rootDir":"src","outDir":"dist","types":[],"lib":["es5"],"skipDefaultLibCheck":true},"files":["src/one.ts"]}`)
+    write("tsconfig.json", `{"compilerOptions":{"`+option+`":true,"declaration":true,"rootDir":"src","outDir":"dist","types":[],"lib":["es5"],"skipDefaultLibCheck":true},"files":["src/one.ts"]}`)
     write("src/one.ts", "export {};\n")
     program, diagnostics, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{FS: residentDisk(root), LinkedPlugins: &[]PluginEntry{}, SourcePreamble: "// banner\n"})
     if err != nil || program == nil || len(diagnostics) != 0 {

@@ -60,11 +60,9 @@ func (p *Program) InputsAreCurrent(fs vfs.FS) bool {
   return true
 }
 
-// replay asks path each recorded predicate and compares the answers.
+// replay asks path each recorded predicate and compares the answers. It asks no
+// native predicate, so an observation that holds one differs.
 func (fs *inputObservationFS) replay(path tspath.RootedPath, recorded TransformInputObservation) bool {
-  if len(recorded.NativePredicates) != 0 {
-    return false
-  }
   if recorded.FileExists != nil || recorded.ReadFile != nil {
     file, ok := tspath.TryRootedFilePathFromAbsolute(string(path))
     if !ok {

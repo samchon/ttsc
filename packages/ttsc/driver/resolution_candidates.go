@@ -148,7 +148,8 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[string]str
     }
     group := tasks[first:last]
     owner := group[0]
-    if sources != nil && (owner.Universal || owner.SourceFile == "") {
+    // A universal owner has no source file.
+    if sources != nil && owner.SourceFile == "" {
       first = last
       continue
     }

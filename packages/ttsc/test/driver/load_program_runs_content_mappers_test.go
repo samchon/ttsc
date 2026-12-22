@@ -77,6 +77,9 @@ func TestLoadProgramRunsContentMappersUnderRunExternalCode(t *testing.T) {
   if file := program.SourceFile(filepath.Join(root, "query.sql")); file == nil || !strings.Contains(file.Text(), "name: string") {
     t.Fatalf("query.sql was not mapped: %#v", file)
   }
+  if failure := driver.NewTransformGraph(program, root).InputProofFailures["index.ts"]; failure != "" {
+    t.Errorf("the unchanged import of query.sql was resolved differently: %s", failure)
+  }
   if err := program.Close(); err != nil {
     t.Fatal(err)
   }

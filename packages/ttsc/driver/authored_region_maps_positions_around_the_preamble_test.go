@@ -3,9 +3,9 @@ package driver
 import "testing"
 
 // TestAuthoredRegionMapsPositionsAroundThePreamble verifies the source-map
-// region adapter on sampled positions in four literal preamble-bearing texts.
+// region adapter on sampled positions in five literal preamble-bearing texts.
 // It restores authored text, rejects the inside probe, maps the after probe,
-// and preserves the hashbang fixture's before probe.
+// and preserves the before probe of a file with a hashbang or a BOM.
 //
 // A preamble is parsed as part of the file, so a map printed from the Program
 // records positions in the preamble-bearing text. ApplySourcePreamble inserts
@@ -16,6 +16,7 @@ import "testing"
 //  2. Assert the authored text is the original, positions before the preamble
 //     stay, positions inside it drop, and positions after it land on the same
 //     authored character.
+//  3. Move the offsets and ends of a diagnostic around a preamble the same way.
 //
 // @evidence contracts/testing.md#behavioral-verification Over four literal fixtures, authored text is restored, the sampled inside position is rejected, and the sampled after position maps to its literal authored coordinate; the hashbang fixture also checks one unchanged before position. Other coordinates, Unicode cases, and emitted source-map integration are not certified.
 // @evidence contracts/testing.md#independent-expectations The authored text and the expected line and column of each probe are literals written next to each input, not recomputed by the mapping.
@@ -55,8 +56,18 @@ func TestAuthoredRegionMapsPositionsAroundThePreamble(t *testing.T) {
       name:          "bom",
       authored:      "\ufeffexport const value = 1;\n",
       preamble:      "// banner\n",
+      before:        &position{0, 0},
       inside:        position{0, 2},
       after:         position{1, 13},
+      authoredAfter: position{0, 14},
+    },
+    {
+      name:          "bom and open line",
+      authored:      "\ufeffexport const value = 1;\n",
+      preamble:      "/* b */ ",
+      before:        &position{0, 0},
+      inside:        position{0, 8},
+      after:         position{0, 22},
       authoredAfter: position{0, 14},
     },
     {
@@ -91,5 +102,19 @@ func TestAuthoredRegionMapsPositionsAroundThePreamble(t *testing.T) {
         t.Fatalf("after the preamble: got %d:%d ok=%v, want %d:%d", line, column, ok, c.authoredAfter.line, c.authoredAfter.column)
       }
     })
+  }
+
+  // A diagnostic of the same file is moved by offsets: six bytes stand after
+  // the fourth authored one.
+  view := preambleView{start: 4, length: 6}
+  for pos, want := range map[int]int{0: 0, 3: 3, 4: -1, 9: -1, 10: 4, 12: 6} {
+    if got, ok := view.authoredPos(pos); ok != (want >= 0) || ok && got != want {
+      t.Errorf("offset %d became %d, %v; want %d", pos, got, ok, want)
+    }
+  }
+  for end, want := range map[int]int{3: 3, 4: 4, 7: 4, 10: 4, 12: 6} {
+    if got := view.authoredEnd(end); got != want {
+      t.Errorf("end %d became %d, want %d", end, got, want)
+    }
   }
 }
