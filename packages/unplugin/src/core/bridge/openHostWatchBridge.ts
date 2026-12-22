@@ -51,9 +51,9 @@ import { writeProjectRecordFile } from "./writeProjectRecordFile";
  * A change stays due until some generation has read it (samchon/ttsc#2841). If
  * a build ends without the module that was asked, whatever it was asked for,
  * the host does not hold it any more and another one takes over. A host that
- * reports no end of a build is asked for one more module at each retry. When
- * no bridge of the process has a module left, the project's signal moves, for
- * the modules that only a host's cache still holds.
+ * reports no end of a build is asked for one more module at each retry. When no
+ * bridge of the process has a module left, the project's signal moves, for the
+ * modules that only a host's cache still holds.
  *
  * A new generation is also compared with the one before it
  * (`differingWatchInputs`). A compile can read a change before the observer
@@ -945,8 +945,7 @@ function recordedInputs(
   file: string,
   files: ReadonlySet<string> | undefined,
 ): readonly TtscWatchInput[] | undefined {
-  const record =
-    files === undefined ? undefined : readProjectRecordFile(file);
+  const record = files === undefined ? undefined : readProjectRecordFile(file);
   if (files === undefined || record === undefined) return undefined;
   const current =
     files.size === 0

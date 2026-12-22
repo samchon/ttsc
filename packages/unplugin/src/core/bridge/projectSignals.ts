@@ -171,7 +171,7 @@ export namespace projectSignals {
   /**
    * Date the signals that `action` moves before a build that began at `start`.
    *
-   * webpack and Rspack note the start of a build before any hook that could
+   * Webpack and Rspack note the start of a build before any hook that could
    * move a signal for it. A move after that start looks like a change during
    * the build, which costs a second build and the cache of this one
    * (samchon/ttsc#2846). The date stays that close to the start because Rspack
@@ -201,9 +201,9 @@ export namespace projectSignals {
    * module it runs. One whose module no longer exists is removed instead. One
    * that cannot be read is added without a module.
    *
-   * @param files Paths the caller knows to exist, usually a generation's inputs,
-   *   asked for only when `known` lacks a signal (samchon/ttsc#2852). The signal
-   *   of such a module is known by its name and is not opened
+   * @param files Paths the caller knows to exist, usually a generation's
+   *   inputs, asked for only when `known` lacks a signal (samchon/ttsc#2852).
+   *   The signal of such a module is known by its name and is not opened
    *   (samchon/ttsc#2831).
    * @evidence contracts/common.md#principled-implementation The name of a signal is the digest of its module's path, and the path inside names a module that is not among the given files.
    * @evidence contracts/common.md#clear-and-simple-design One pass over the directory adds to the caller's table.

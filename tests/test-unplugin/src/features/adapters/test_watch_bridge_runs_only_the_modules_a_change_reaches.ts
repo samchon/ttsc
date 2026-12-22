@@ -45,8 +45,8 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  *    vanished module's signal is removed.
  * 6. Change what all modules read, with one host and with two workers: assert that
  *    one file moves, and that an answer from before that move ends no request.
- *    Take the module paths out of the signals of a restored session: assert that
- *    a change still finds its reader, so none of them was opened
+ *    Take the module paths out of the signals of a restored session: assert
+ *    that a change still finds its reader, so none of them was opened
  *    (samchon/ttsc#2831).
  * 7. Let the module that is to compile a change leave the build, then all of them,
  *    and let a change reach restored modules only by the new graph: assert
