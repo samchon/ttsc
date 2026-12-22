@@ -16,8 +16,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * independent selection; observed response projection checks frame consumption
  * without running a compiler. The unit projects observed frames and calls the
  * direct effective reader; it does not exercise the native response-reader
- * branch or certify showConfig omissions. Actual selected-producer response
- * expansion and emission remain E2E-owned.
+ * branch or certify showConfig omissions. The listing of a whole build belongs
+ * to test_one_shot_build_follows_every_answer_of_its_programs.
  *
  * 1. Apply config, ordered CLI and observed response selections.
  * 2. Preserve metadata while hiding internal listing or displaying user listing.

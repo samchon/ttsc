@@ -20,7 +20,7 @@ import { appendBuildOutput } from "../../../../../packages/ttsc/src/compiler/int
  *
  * @evidence contracts/testing.md#behavioral-verification CompilerProgramFiles.split runs on literal compiler output; the assertions catch a split that drops a listed file, takes a diagnostic line as a member, or loses or reorders displayed text, and appendBuildOutput must keep a reported list.
  * @evidence contracts/testing.md#independent-expectations Expected members are the absolute lines written into the input, resolved by path.resolve; expected remaining text is the input without exactly those lines.
- * @evidence contracts/testing.md#distinguishing-cases Owns diagnostic (one led by an absolute path), continuation, summary and listed lines together, an output with no list, and phase merging; the E2E watch cases own the compiler's real output.
+ * @evidence contracts/testing.md#distinguishing-cases Owns diagnostic (one led by an absolute path), continuation, summary and listed lines together, an output with no list, and phase merging; the use of the list in a session belongs to test_watch_listing_follows_every_answer_of_the_compiler.
  * @evidence contracts/testing.md#execution-ownership A unit test calling the pure split and merge in process; no compiler runs.
  */
 export function test_compiler_program_files_split_the_listed_program_from_diagnostics(): void {

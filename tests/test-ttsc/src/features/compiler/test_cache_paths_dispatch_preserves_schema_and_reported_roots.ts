@@ -21,7 +21,7 @@ import { runTtsc } from "../../../../../packages/ttsc/src/launcher/internal/runT
  * @evidence contracts/testing.md#behavioral-verification Calls actual runTtsc and its private parseCachePathsArgs, project resolver and cache report operation. Four accepted argv/environment queries require status zero and literal cwd/project/cache/plugin/Go roots plus required, cacheable and accelerator arrays. Four invalid lists require status two, empty stdout and exact stderr.
  * @evidence contracts/testing.md#independent-expectations Expected path components, source provenance and complete error messages are authored literals from the cache command contract; one command's report is never used as another's oracle.
  * @evidence contracts/testing.md#distinguishing-cases Canonical and uppercase JSON/cwd/cache names contrast with JSON attached true, spaced false, unsupported binary and unknown options. Project alias -P selects the authored tsconfig while explicit flag, default and TTSC_CACHE_DIR-relocated cache roots are all checked.
- * @evidence contracts/testing.md#execution-ownership This direct source unit uses a temporary resolver input and synchronous stream capture, spawns no command and builds no artifact. The E2E compiler corpus retains the real public cache command boundary; lexical refusals and report values belong here.
+ * @evidence contracts/testing.md#execution-ownership This direct source unit uses a temporary resolver input and synchronous stream capture, spawns no command and builds no artifact. The whole command belongs here: its refusals, its report, its status and both streams.
  */
 export function test_cache_paths_dispatch_preserves_schema_and_reported_roots(): void {
   const allocated = fs.mkdtempSync(

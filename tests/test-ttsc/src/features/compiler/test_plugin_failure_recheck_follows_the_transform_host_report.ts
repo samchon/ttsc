@@ -15,7 +15,7 @@ import { normalizeBuildOutput } from "../../../../../packages/ttsc/src/compiler/
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises actual normalization, receipt admission, native argv fingerprinting and phase merging; accepting an error, another PID/command, a bare token or a preceding phase's proof fails an assertion.
  * @evidence contracts/testing.md#independent-expectations The protocol requires a fresh token, actual spawned PID and SHA-256 of NUL-terminated UTF-8 argv. Digest constants were derived independently with Python hashlib; authored LF and CRLF strings specify preserved output without depending on the admission implementation.
- * @evidence contracts/testing.md#distinguishing-cases Covers pretty/plain/plugin errors, warning/empty/panic reports, both streams, repeated/unterminated receipts, bare/stale/embedded tokens, malformed/missing fields, another PID/command, empty argv versus an empty argument, argument boundaries and Unicode. The E2E owns producer PID/argv wiring and secondary Program/descendant failures.
+ * @evidence contracts/testing.md#distinguishing-cases Covers pretty/plain/plugin errors, warning/empty/panic reports, both streams, repeated/unterminated receipts, bare/stale/embedded tokens, malformed/missing fields, another PID/command, empty argv versus an empty argument, argument boundaries and Unicode. The PID and argv of a started host belong to test_one_shot_build_follows_every_answer_of_its_programs.
  * @evidence contracts/testing.md#execution-ownership This source unit calls maintained operations with authored output and launches no producer.
  */
 export const test_plugin_failure_recheck_follows_the_transform_host_report =

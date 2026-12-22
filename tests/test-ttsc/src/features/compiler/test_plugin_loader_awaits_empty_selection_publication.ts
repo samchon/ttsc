@@ -18,7 +18,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Actual synchronous and asynchronous loader entries publish empty roots once. The synchronous step sees the selected external config directory, and the pending handoff restores the previous project scope. Refusal and rejection remain observable failures.
  * @evidence contracts/testing.md#independent-expectations The authored plugin-disabled config selects no native plugins or source states. Its separately allocated directory supplies the expected scope boundary and an external promise controls completion.
- * @evidence contracts/testing.md#distinguishing-cases Empty selection, pending and completed publication, absent and synchronous handlers, inline throw, synchronous promise refusal and asynchronous rejection cover the loader's no-entry handoff. Nonempty Go package/source publication belongs to native plugin watch E2E tests.
+ * @evidence contracts/testing.md#distinguishing-cases Empty selection, pending and completed publication, absent and synchronous handlers, inline throw, synchronous promise refusal and asynchronous rejection cover the loader's no-entry handoff. The publication of a plugin's sources belongs to test_plugin_load_names_every_source_before_a_build_can_fail.
  * @evidence contracts/testing.md#execution-ownership This exported source unit loads a tracked temporary config with entries false, so no descriptor evaluator, Go tool, native artifact or watcher starts. The owned project is removed after all pending operations settle.
  */
 export async function test_plugin_loader_awaits_empty_selection_publication(): Promise<void> {

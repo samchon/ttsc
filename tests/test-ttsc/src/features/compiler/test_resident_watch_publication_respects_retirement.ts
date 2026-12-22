@@ -17,7 +17,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Actual session run, dispose and close operations reject a cycle whose project publication completes after retirement; no compiler is reached before the registration barrier.
  * @evidence contracts/testing.md#independent-expectations Authored promise gates determine publication order, and the session's documented generation/terminal admission contract independently requires rejection after retirement.
- * @evidence contracts/testing.md#distinguishing-cases Reusable disposal and terminal closure both invalidate pending publication; repeated close remains joinable and a terminal owner rejects a later run. Native child ownership and warm replay with actual project-rule hosts belong to watch E2E tests.
+ * @evidence contracts/testing.md#distinguishing-cases Reusable disposal and terminal closure both invalidate pending publication; repeated close remains joinable and a terminal owner rejects a later run. The hosts a whole session keeps belong to test_watch_session_keeps_its_hosts_through_every_answer.
  * @evidence contracts/testing.md#execution-ownership This exported unit prepares an owned temporary empty project with plugins false and an unused existing binary. It retires before compilation, starts no resident process or watcher, and joins the pending cycle before cleanup.
  */
 export async function test_resident_watch_publication_respects_retirement(): Promise<void> {

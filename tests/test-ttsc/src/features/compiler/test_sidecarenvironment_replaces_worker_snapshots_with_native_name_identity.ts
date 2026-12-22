@@ -16,7 +16,7 @@ import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/in
  * @evidence contracts/testing.md#behavioral-verification Calls the production SidecarEnvironment.replace and read operations on complete supplied snapshots, asserting exact preload/runtime authority, alias presence and stale-name removal across sequential requests.
  * @evidence contracts/testing.md#independent-expectations Windows case-insensitive environment identity and Node's lexicographically first duplicate rule prescribe uppercase values; POSIX exact names prescribe distinct aliases. Literal authored values and own-key expectations do not come from the implementation's output.
  * @evidence contracts/testing.md#distinguishing-cases Lowercase-only, duplicate spelling with opposite insertion order, undefined removal, missing removal, empty value and self-aliasing snapshots distinguish authoritative presence from stale state; POSIX retains both independent spellings.
- * @evidence contracts/testing.md#execution-ownership This direct source unit invokes pure supplied-object operations without replacing process.env, starting workers, installing packages or running a native compiler. The real capability-worker boundary is verified separately in E2E.
+ * @evidence contracts/testing.md#execution-ownership This direct source unit invokes pure supplied-object operations without replacing process.env, starting workers, installing packages or running a native compiler. The worker that takes these snapshots belongs to test_capability_worker_keeps_each_request_with_its_own_environment.
  */
 export function test_sidecarenvironment_replaces_worker_snapshots_with_native_name_identity(): void {
   const target: NodeJS.ProcessEnv = { NODE_OPTIONS: "stale", stale: "old" };

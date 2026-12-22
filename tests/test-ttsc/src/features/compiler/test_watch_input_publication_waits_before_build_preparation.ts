@@ -18,7 +18,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Real runBuild.async, resolveExecutionContext and prepareBuildExecution calls distinguish awaited source/project handoffs from premature phase advancement; rejection stops before the native compile dispatcher.
  * @evidence contracts/testing.md#independent-expectations Authored deferred promises determine completion authority; the empty project independently requires empty plugin roots and an empty dependency population rooted at its physical directory.
- * @evidence contracts/testing.md#distinguishing-cases Two sequential pending handoffs, successful synchronous preparation, synchronous promise refusal, an inline source-handler throw and an asynchronous source-handler rejection distinguish completion and setup-failure paths. Compiler behavior and real worker registration belong to watch E2E coverage.
+ * @evidence contracts/testing.md#distinguishing-cases Two sequential pending handoffs, successful synchronous preparation, synchronous promise refusal, an inline source-handler throw and an asynchronous source-handler rejection distinguish completion and setup-failure paths. The cycles of a whole session belong to test_watch_session_follows_every_answer_of_its_compiler.
  * @evidence contracts/testing.md#execution-ownership This exported source unit reads an owned temporary config with plugins disabled and process.execPath as an unused existing binary. It rejects the project publication before compilation and starts no compiler, watcher, worker, consumer or native build.
  */
 export async function test_watch_input_publication_waits_before_build_preparation(): Promise<void> {

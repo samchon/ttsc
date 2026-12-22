@@ -13,7 +13,8 @@ import { externalEmitProvenanceProfiles } from "../../../../utils/src/externalEm
  * supplied showConfig operations and a fixture-owned writer. Those operations
  * are protocol inputs, not a native compiler or canonicalization oracle. The
  * fixture deliberately returns status 7, so association cannot be mistaken for
- * build success. Actual selected-producer emission remains E2E-owned.
+ * build success. A whole build with an observed host belongs to
+ * test_native_emit_proof_counts_only_as_the_host_wrote_it.
  *
  * 1. Exercise five canonical shown JSX strings for TSX and JSX sources.
  * 2. Keep malformed shown numeric/string values, missing inputs and ambiguous

@@ -19,7 +19,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification Calls the real allocator with every input, its environment included, over real directories and links, and reads the physical parent of each directory it creates.
  * @evidence contracts/testing.md#independent-expectations The authored layout fixes the only acceptable parent of each row, and the repository's directories must keep exactly the entries the test wrote.
  * @evidence contracts/testing.md#distinguishing-cases An outside temp, a sibling and an ancestor inside the repository, a real and a linked identity store, usable and unusable ambient temps, and an unmarked ancestor for an independent and a descriptor evaluation each select a different place.
- * @evidence contracts/testing.md#execution-ownership This utility unit runs in process over directories TestProject owns; the lint E2E cases evaluate real typed configs through the chosen scratch.
+ * @evidence contracts/testing.md#execution-ownership This utility unit runs in process over directories TestProject owns and starts no evaluator.
  */
 export function test_lint_config_scratch_stays_outside_the_users_project(): void {
   const base = fs.realpathSync.native(
