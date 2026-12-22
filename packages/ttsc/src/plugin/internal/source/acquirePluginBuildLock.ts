@@ -39,7 +39,8 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  *
  * @param lockDir The legacy path of the lock.
  * @param prepare Makes the coordination directory exist. The collector may
- *   remove an unused one right after that, which this call answers with `null`.
+ *   remove an unused one right after that, which this call answers with
+ *   `null`.
  * @evidence contracts/common.md#principled-implementation Publishing a complete nonempty candidate by directory rename gives one v3 contender ownership; another nonempty current cannot be replaced by that rename.
  * @evidence contracts/common.md#clear-and-simple-design Acquisition owns complete metadata publication and candidate cleanup; the caller owns building and finally release through the returned lease.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A lost publication race returns null; it never force-removes a holder or substitutes uncoordinated success for failed acquisition.

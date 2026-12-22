@@ -9,8 +9,8 @@ import { ProcessIdentity } from "../../../internal/ProcessIdentity";
  * Cache files are written under a random `.tmp` name and renamed into place. A
  * process killed in between leaves its file under a name nobody asks for again:
  * a few bytes of metadata, or a whole plugin binary. The rename follows the
- * write at once, so a file nobody wrote for a month (`ProcessIdentity.outlived`)
- * has no writer any more.
+ * write at once, so a file nobody wrote for a month
+ * (`ProcessIdentity.outlived`) has no writer any more.
  *
  * @param directory A cache directory whose collector sees no single files.
  * @evidence contracts/common.md#principled-implementation Only the staging suffix of this cache's writers and an age no write between its two steps reaches select a file.

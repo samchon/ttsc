@@ -22,11 +22,10 @@ import { isCacheCollectionDue } from "./isCacheCollectionDue";
  * and a directory they all left is removed. A build identity's admission lock
  * `<identity>.lock` that nobody has taken for the entry age gives up what ended
  * processes left in it and is removed once it holds nothing: no generation, and
- * no tombstone a live fence still guards. A
- * `<key>.pending` container whose parked builds all left is removed after the
- * same age. A native config loader may put its scratch directory into
- * `identities/`; one whose process was killed is removed by its owner's name
- * (`OwnedTempDirectory`).
+ * no tombstone a live fence still guards. A `<key>.pending` container whose
+ * parked builds all left is removed after the same age. A native config loader
+ * may put its scratch directory into `identities/`; one whose process was
+ * killed is removed by its owner's name (`OwnedTempDirectory`).
  *
  * The policy is the plugin cache's (`CachePrunePolicy`). An entry's last use is
  * its modification time: a write sets it, and every hit records a use by
@@ -202,9 +201,9 @@ function removeEmptiedSetDirectories(root: string): void {
  * so either renews its time. What killed processes left in a lock is recovered
  * first (`collectIdleDependencyBuildLock`). Removal is non-recursive `rmdir`,
  * which refuses a held generation, a candidate, a kept tombstone or a parked
- * build. An acquisition that loses its directory this way fails and builds without
- * admission, a retirement that loses its `retired` directory creates it again,
- * and a park that loses its container leaves the next run to build.
+ * build. An acquisition that loses its directory this way fails and builds
+ * without admission, a retirement that loses its `retired` directory creates it
+ * again, and a park that loses its container leaves the next run to build.
  */
 function removeIdleContainers(root: string, now: number): void {
   let dirents: fs.Dirent[];
