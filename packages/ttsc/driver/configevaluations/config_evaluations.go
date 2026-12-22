@@ -53,8 +53,11 @@ type Evaluation struct {
 // shows, such as a file the config reads itself or an executable replaced in
 // place, is seen when the host starts again.
 //
-// Nothing is written to disk. A store therefore never meets a value of another
-// ttsc version or an incomplete one: every process starts empty.
+// Nothing is written to disk. A banner config commonly reads a manifest, the date
+// or the current commit itself, which no recorded input shows, and a value kept
+// between launches would leave a stale banner that no restart corrects. A store
+// therefore never meets a value of another ttsc version or an incomplete one:
+// every process starts empty.
 //
 // @evidence contracts/common.md#principled-implementation An entry is addressed by everything a caller can vary and judged by the recorded state of its inputs, never by age.
 // @evidence contracts/common.md#clear-and-simple-design One map behind one lock serves every executable format of every plugin.
