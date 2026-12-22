@@ -99,8 +99,8 @@ export function test_commonjs_runtime_source_preserves_owned_require_bindings():
     const owned = CommonJsRuntimeSource.create(native, filename);
     const api = owned("node:module") as typeof NativeModule;
     assert.notEqual(api, NativeModule);
-    assert.equal(api, owned("module"));
-    assert.equal(api.Module, api);
+    assertIdentical(api, owned("module"), "both names");
+    assertIdentical(api.Module, api, "its own member");
     assert.equal(NativeModule.createRequire, createRequire);
     assert.equal(api.isBuiltin, NativeModule.isBuiltin);
     assert.equal(
@@ -108,11 +108,15 @@ export function test_commonjs_runtime_source_preserves_owned_require_bindings():
       api.createRequire,
     );
     // A real module is an instance of it, and a patched method reaches them all.
-    assert.equal(api.prototype, NativeModule.prototype);
+    assertIdentical(api.prototype, NativeModule.prototype, "the prototype");
     assert.equal(helperModule instanceof api, true);
     const made = new api("made");
     assert.equal(made.id, "made");
-    assert.equal(Object.getPrototypeOf(made), NativeModule.prototype);
+    assertIdentical(
+      Object.getPrototypeOf(made),
+      NativeModule.prototype,
+      "the prototype of a new module",
+    );
     class Extended extends api {}
     assert.equal(new Extended("extended") instanceof Extended, true);
     assert.deepEqual(
@@ -126,8 +130,8 @@ export function test_commonjs_runtime_source_preserves_owned_require_bindings():
       assert.equal(scoped.resolve("owned-policy", options), destination);
       assert.equal(calls.at(-1)!.filename, filename);
       assert.equal(calls.at(-1)!.options, options);
-      assert.equal(scoped.cache, native.cache);
-      assert.equal(scoped("node:module"), api);
+      assertIdentical(scoped.cache, native.cache, "the module cache");
+      assertIdentical(scoped("node:module"), api, "from a new require");
       assert.throws(() => scoped.resolve("owned-missing-module"), {
         code: "MODULE_NOT_FOUND",
       });
@@ -151,8 +155,8 @@ export function test_commonjs_runtime_source_preserves_owned_require_bindings():
           : next(address, context),
     });
     try {
-      assert.equal(native("module").default, api);
-      assert.equal(owned("module"), api);
+      assertIdentical(native("module").default, api, "the served default");
+      assertIdentical(owned("module"), api, "in place of the served one");
     } finally {
       hooks.deregister();
       delete native.cache[served];
@@ -174,4 +178,12 @@ export function test_commonjs_runtime_source_preserves_owned_require_bindings():
       failures,
       "CommonJS bootstrap changed owned behavior",
     );
+}
+
+/**
+ * Compare two values that reach every loaded module. A failing `assert.equal`
+ * would print them, which exhausts the memory of the machine.
+ */
+function assertIdentical(actual: unknown, expected: unknown, name: string) {
+  assert.ok(Object.is(actual, expected), `the module API differs: ${name}`);
 }
