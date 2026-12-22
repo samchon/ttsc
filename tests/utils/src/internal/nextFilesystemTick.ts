@@ -18,8 +18,10 @@ import { threadId } from "node:worker_threads";
  *
  * @param directory An existing directory on the inputs' device that outlives
  *   the case.
+ * @returns A stamp in nanoseconds later than every earlier write's, and no
+ *   later than any following one's.
  */
-export function nextFilesystemTick(directory: string = os.tmpdir()): void {
+export function nextFilesystemTick(directory: string = os.tmpdir()): bigint {
   const probe = path.join(directory, `tick-${process.pid}-${threadId}.probe`);
   const write = (): fs.BigIntStats => {
     fs.writeFileSync(probe, "tick");
@@ -30,7 +32,8 @@ export function nextFilesystemTick(directory: string = os.tmpdir()): void {
   for (let attempt = 0; attempt < 5_000; ++attempt) {
     Atomics.wait(cell, 0, 0, 1);
     const next = write();
-    if (next.mtimeNs > first.mtimeNs && next.ctimeNs > first.ctimeNs) return;
+    if (next.mtimeNs > first.mtimeNs && next.ctimeNs > first.ctimeNs)
+      return next.mtimeNs < next.ctimeNs ? next.mtimeNs : next.ctimeNs;
   }
-  assert.fail(`the filesystem clock of ${directory} does not advance`);
+  return assert.fail(`the filesystem clock of ${directory} does not advance`);
 }

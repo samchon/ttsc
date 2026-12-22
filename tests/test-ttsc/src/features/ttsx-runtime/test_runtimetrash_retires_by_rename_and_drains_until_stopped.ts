@@ -17,23 +17,25 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  *
  * 1. Retire a populated run directory and a missing one.
  * 2. Drain the trash to completion.
- * 3. Stop a drain at once, then let another one finish what it left.
+ * 3. Stop one drain at once and one at its first directory, then let another one
+ *    finish what they left.
  *
  * @evidence contracts/testing.md#behavioral-verification The production namespace renames and deletes a real tree; the run index's entries and the trash's presence are observed directly.
  * @evidence contracts/testing.md#independent-expectations The authored tree's directories and files determine what must leave the run index and what the drain must delete.
- * @evidence contracts/testing.md#distinguishing-cases A populated directory, a missing directory, a drain run to completion and a drain stopped at once followed by a second drain separate retirement, refusal and deletion.
+ * @evidence contracts/testing.md#distinguishing-cases A populated directory, a missing directory, a drain run to completion and drains stopped before and during their walk followed by another drain separate retirement, refusal and deletion.
  * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export; the test owns its temporary tree and removes it in finally.
  */
 export async function test_runtimetrash_retires_by_rename_and_drains_until_stopped(): Promise<void> {
   const runs = fs.mkdtempSync(path.join(os.tmpdir(), "ttsx-trash-"));
   const populate = (name: string): string => {
     const run = path.join(runs, name);
-    for (let directory = 0; directory < 8; ++directory)
-      for (let file = 0; file < 40; ++file) {
-        const location = path.join(run, "fs", `d${directory}`, `f${file}.js`);
-        fs.mkdirSync(path.dirname(location), { recursive: true });
-        fs.writeFileSync(location, "output");
-      }
+    // One file more than a batch of removals holds, in two directories.
+    for (const name of ["d0", "d1"]) {
+      const directory = path.join(run, "fs", name);
+      fs.mkdirSync(directory, { recursive: true });
+      for (let file = 0; file < 9; ++file)
+        fs.writeFileSync(path.join(directory, `f${file}.js`), "output");
+    }
     return run;
   };
   const trash = path.join(runs, RuntimeTrash.DIRNAME);
@@ -54,12 +56,24 @@ export async function test_runtimetrash_retires_by_rename_and_drains_until_stopp
     await drained("the drain deletes everything");
 
     assert.equal(RuntimeTrash.retire(populate("run-2"), runs), true);
-    const stop = RuntimeTrash.drain(runs);
-    stop();
-    // Removals already started settle; nothing else is deleted afterwards.
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // A drain asks before every directory and every batch, so its questions
+    // show what it did after its end.
+    const asked = { early: 0, midway: 0 };
+    RuntimeTrash.drain(runs, () => {
+      ++asked.early;
+      return true;
+    })();
+    await new Promise<void>((resolve) => {
+      const stop = RuntimeTrash.drain(runs, () => {
+        ++asked.midway;
+        stop();
+        resolve();
+        return true;
+      });
+    });
     RuntimeTrash.drain(runs);
     await drained("a later drain finishes the work");
+    assert.deepEqual(asked, { early: 0, midway: 1 });
   } finally {
     fs.rmSync(runs, { recursive: true, force: true });
   }

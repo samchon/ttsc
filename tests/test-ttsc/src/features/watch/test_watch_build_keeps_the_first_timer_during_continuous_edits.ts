@@ -1,45 +1,57 @@
 import assert from "node:assert/strict";
+import { mock } from "node:test";
 
 import { scheduleWatchBuild } from "../../../../../packages/ttsc/src/launcher/internal/watch/scheduleWatchBuild";
 
 /**
  * Verifies later edits keep the first scheduled build to prevent starvation.
  *
- * 1. Schedule a build and deliver more edits before the timer can fire.
- * 2. Check that every edit shares the first timer and one build starts.
- * 3. Schedule a batch that already waited during the build and drain one timer
- *    turn.
+ * 1. Schedule a build and deliver an edit in every millisecond of its wait.
+ * 2. Check that every edit shares the first timer, and that one build starts at
+ *    the end of the first edit's wait, no earlier and no later.
+ * 3. Schedule batches that waited during a build for none, a part, all and more
+ *    than all of the wait: each starts once the rest is over.
  *
- * @evidence contracts/testing.md#behavioral-verification The launcher scheduling operation receives a burst in one turn and runs its real timer callback.
- * @evidence contracts/testing.md#independent-expectations Issue #2117 requires keeping the first timer. Identity detects replacement without a wall-clock threshold. It cannot detect an in-place timer refresh.
- * @evidence contracts/testing.md#distinguishing-cases Idle edits share a timer. A batch that waited the entire interval must run by the next zero-delay timer. The resident change tests cover batch contents.
- * @evidence contracts/testing.md#execution-ownership The watch unit runner discovers this entry. It uses Node timers without a compiler or filesystem watcher.
+ * @evidence contracts/testing.md#behavioral-verification The launcher scheduling operation receives a burst and runs its timer callback on a clock the case moves.
+ * @evidence contracts/testing.md#independent-expectations Issue #2117 requires keeping the first timer, and the documented wait is 60 ms from the first edit. The case's own clock tells a replaced or refreshed timer by the millisecond.
+ * @evidence contracts/testing.md#distinguishing-cases Idle edits share a timer. Batches that waited nothing, a part, the entire interval and longer differ in the rest. The resident change tests cover batch contents.
+ * @evidence contracts/testing.md#execution-ownership The watch unit runner discovers this entry. It replaces Node's timers for its own duration and waits for no real time.
  */
 export const test_watch_build_keeps_the_first_timer_during_continuous_edits =
-  async (): Promise<void> => {
+  (): void => {
     let starts = 0;
     const start = (): void => {
       ++starts;
     };
-    const first = scheduleWatchBuild(null, start);
-    let pending = first;
+    mock.timers.enable({ apis: ["setTimeout"] });
     try {
-      for (let edit = 0; edit < 300; ++edit) {
-        pending = scheduleWatchBuild(pending, start);
-        assert.equal(pending, first);
+      const first = scheduleWatchBuild(null, start);
+      for (let edit = 0; edit < 59; ++edit) {
+        mock.timers.tick(1);
+        assert.equal(scheduleWatchBuild(first, start), first);
       }
       assert.equal(starts, 0);
-      await new Promise<void>((resolve) => setTimeout(resolve, 60));
+      mock.timers.tick(1);
       assert.equal(starts, 1);
+      mock.timers.tick(1_000);
+      assert.equal(starts, 1, "one build for the burst");
+
+      for (const [elapsed, rest] of [
+        [0, 60],
+        [45, 15],
+        [60, 0],
+        [90, 0],
+      ] as const) {
+        starts = 0;
+        scheduleWatchBuild(null, start, elapsed);
+        if (rest > 1) {
+          mock.timers.tick(rest - 1);
+          assert.equal(starts, 0, `${elapsed} ms waited`);
+        }
+        mock.timers.tick(1);
+        assert.equal(starts, 1, `${elapsed} ms waited`);
+      }
     } finally {
-      clearTimeout(pending);
-    }
-    const followUp = scheduleWatchBuild(null, start, 60);
-    try {
-      assert.equal(starts, 1);
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-      assert.equal(starts, 2);
-    } finally {
-      clearTimeout(followUp);
+      mock.timers.reset();
     }
   };

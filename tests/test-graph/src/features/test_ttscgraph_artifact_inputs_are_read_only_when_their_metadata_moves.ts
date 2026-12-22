@@ -6,6 +6,7 @@ import { ArtifactFileStates } from "../../../../packages/graph/src/model/Artifac
 import { fingerprintInputs } from "../../../../packages/graph/src/model/publishedArtifacts";
 import { projectClockReferences } from "../../../../packages/ttsc/src/plugin/internal/source/projectClockReferences";
 import { TestProject } from "../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies a session reads a published artifact's inputs only when their
@@ -141,6 +142,6 @@ export function test_ttscgraph_artifact_inputs_are_read_only_when_their_metadata
 
 /** References minted once the clock has left every stamp written so far. */
 function settledReferences(root: string): ReadonlyMap<bigint, bigint> {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+  nextFilesystemTick(path.dirname(root));
   return projectClockReferences(root);
 }

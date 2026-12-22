@@ -5,6 +5,7 @@ import path from "node:path";
 import { selectStableLSPPlugins } from "../../../../../packages/ttsc/src/launcher/internal/ttscserver/selectStableLSPPlugins";
 import { witnessLSPReloadInputs } from "../../../../../packages/ttsc/src/launcher/internal/ttscserver/witnessLSPReloadInputs";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
 /**
  * Verifies a language-server session loads its plugin selection once when the
@@ -95,7 +96,7 @@ export async function test_ttscserver_loads_a_standing_selection_once(): Promise
   const fixtures = rows.map((_, index) => fixture(`row-${index}`));
   const loop = fixture("loop");
   // File times keep a slack before the witness that follows them.
-  await new Promise((resolve) => setTimeout(resolve, 250));
+  await waitPastFileTimeSlack(root);
 
   const run = (
     { at, project }: Fixture,

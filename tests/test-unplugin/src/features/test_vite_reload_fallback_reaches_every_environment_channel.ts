@@ -65,7 +65,8 @@ export async function test_vite_reload_fallback_reaches_every_environment_channe
     new Set([importer]),
   );
   await waitFor(() => sends.length >= 3, "the fallback runs");
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  // The fallback follows settled promises alone; a second send would be here.
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(sends.sort(), [
     "client:full-reload",
     "edge:full-reload",

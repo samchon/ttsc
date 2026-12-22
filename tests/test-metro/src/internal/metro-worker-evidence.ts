@@ -70,6 +70,8 @@ export async function assertWorkerTransformerAttachesEvidence(): Promise<void> {
       assetUrlPath: unknown;
     }> = [];
     const cacheKeyCalls: unknown[][] = [];
+    let overtake!: () => void;
+    const overtaken = new Promise<void>((resolve) => (overtake = resolve));
     const bridge = {
       transform: async (
         config: unknown,
@@ -95,12 +97,14 @@ export async function assertWorkerTransformerAttachesEvidence(): Promise<void> {
               false,
             ),
           );
-          await new Promise((resolve) => setTimeout(resolve, 20));
+          // The other calls record and answer before this one goes on.
+          await overtaken;
         } else if (projectRelativePath === "src/b.ts") {
           recordTransformEvidence(
             buildTransformEvidence([observedInput(fileB)], undefined, true),
           );
-          await new Promise((resolve) => setTimeout(resolve, 0));
+          await new Promise((resolve) => setImmediate(resolve));
+          setImmediate(overtake);
         }
         return {
           dependencies: [{ name: projectRelativePath, data: {} }],

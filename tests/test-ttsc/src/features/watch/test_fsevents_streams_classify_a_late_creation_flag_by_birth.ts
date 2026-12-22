@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { FseventsStreams } from "../../../../../packages/ttsc/src/launcher/internal/watch/FseventsStreams";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { FakeFseventsBinding } from "../../internal/FakeFseventsBinding";
 
 /**
@@ -22,7 +23,7 @@ import { FakeFseventsBinding } from "../../internal/FakeFseventsBinding";
  *    file stay renames.
  *
  * @evidence contracts/testing.md#behavioral-verification FseventsStreams dispatches injected native flags for real files whose birth times the actual lstat reads.
- * @evidence contracts/testing.md#independent-expectations Creation order around the stream's opening, separated by a wait, sets which file was born before it; literal flag values and event names set the expectations.
+ * @evidence contracts/testing.md#independent-expectations Creation order around the stream's opening, separated by a tick of the volume's clock, sets which file was born before it; literal flag values and event names set the expectations.
  * @evidence contracts/testing.md#distinguishing-cases An older file's edit, the same with a removal flag, and a newer file's creation are separate rows.
  * @evidence contracts/testing.md#execution-ownership This source unit opens an injected FakeFseventsBinding stream over a real temporary directory; it loads no fsevents binding and opens no OS watch. A volume reporting no birth time skips only the newer-file row.
  */
@@ -33,7 +34,9 @@ export const test_fsevents_streams_classify_a_late_creation_flag_by_birth =
     );
     const older = path.join(root, "older.ts");
     fs.writeFileSync(older, "export const older = 1;\n");
-    pause(30);
+    // Birth times on either side of the opening differ by the volume's clock.
+    const separate = () => nextFilesystemTick(path.dirname(root));
+    separate();
     const binding = new FakeFseventsBinding();
     const registry = new FseventsStreams(binding);
     const events: Array<[string, string | null]> = [];
@@ -48,7 +51,7 @@ export const test_fsevents_streams_classify_a_late_creation_flag_by_birth =
         ["rename", "older.ts"],
       ]);
 
-      pause(30);
+      separate();
       const newer = path.join(root, "newer.ts");
       fs.writeFileSync(newer, "export const newer = 1;\n");
       if (fs.lstatSync(newer).birthtimeMs > 0) {
@@ -60,8 +63,3 @@ export const test_fsevents_streams_classify_a_late_creation_flag_by_birth =
       watch.close();
     }
   };
-
-/** Wait long enough for birth times on either side to differ. */
-function pause(milliseconds: number): void {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
-}

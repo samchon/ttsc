@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
+import { mock } from "node:test";
 
 import { createFarmRecordUpdates } from "../../../../../packages/unplugin/src/core/farm/createFarmRecordUpdates";
 import { unplugin } from "../../../../../packages/unplugin/src/core/unplugin";
-import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
 
 /**
  * Verifies the adapter asks Farm to update a moved record's dependents the way
@@ -226,22 +226,34 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
           };
         });
     const updates = createFarmRecordUpdates();
-    updates.hooks.configureCompiler.call({}, busy);
-    updates.request(record);
-    updates.request(record);
-    await settle();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    assert.equal(host.calls.length, 0, `Farm ${major} waits while it compiles`);
-    if (major === 2) finish();
-    else busy.compiling = false;
-    const updated = () => host.calls.filter(([name]) => name === "update");
-    await waitFor(() => updated().length !== 0, `Farm ${major} is asked`);
-    await settle();
-    assert.equal(
-      updated().length,
-      1,
-      `Farm ${major} is asked once`,
-    );
+    // Farm 1's recheck runs on a clock this case moves.
+    const recheck = async () => {
+      mock.timers.tick(10);
+      await settle();
+    };
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      updates.hooks.configureCompiler.call({}, busy);
+      updates.request(record);
+      updates.request(record);
+      await settle();
+      for (let look = 0; look < 3; ++look) await recheck();
+      assert.equal(
+        host.calls.length,
+        0,
+        `Farm ${major} waits while it compiles`,
+      );
+      if (major === 2) finish();
+      else busy.compiling = false;
+      await recheck();
+      assert.equal(
+        host.calls.filter(([name]) => name === "update").length,
+        1,
+        `Farm ${major} is asked once`,
+      );
+    } finally {
+      mock.timers.reset();
+    }
   }
 
   // 6. Farm 1's server hook joins the plugin only from a Farm 1 compiler.

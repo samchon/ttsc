@@ -14,6 +14,7 @@ import { settleProjectMutationEvents } from "../../../../../packages/unplugin/sr
 import { TtscGenerationProof } from "../../../../../packages/unplugin/src/core/transform/validation/TtscGenerationProof";
 import { matchesCachedSource } from "../../../../../packages/unplugin/src/core/transform/validation/matchesCachedSource";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -287,7 +288,7 @@ function createScene(form: "graph" | "observed" | "universal") {
     declaration,
     deliver: async () => {
       // A stamp inside the reference's own tick cannot stand for content yet.
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      nextFilesystemTick();
       return validate(await settleProjectMutationEvents(cached));
     },
     dispose: () => {

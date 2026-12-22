@@ -1,33 +1,59 @@
-import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 
-import { WatchFileSnapshot } from "../../../../packages/ttsc/src/launcher/internal/watch/WatchFileSnapshot";
-import { changedBeforeRead } from "../../../../packages/ttsc/src/launcher/internal/watch/planCompilerDirectoryWatchEvent";
+import type * as Plan from "../../../../packages/ttsc/src/launcher/internal/watch/planCompilerDirectoryWatchEvent";
+import { nextFilesystemTick } from "../../../utils/src/internal/nextFilesystemTick";
+
+// The instance the watch sources require, whose exports they look up per call.
+const plan = createRequire(import.meta.url)(
+  "../../../../packages/ttsc/src/launcher/internal/watch/planCompilerDirectoryWatchEvent",
+) as { -readonly [Name in keyof typeof Plan]: (typeof Plan)[Name] };
+
+/** The first file time after the last settled write, and when it was reached. */
+let settled: { at: number; stamp: number } | undefined;
 
 /**
- * Wait until a read that starts now takes everything below `root` for written
- * before it.
+ * Settle every write made so far: a read that starts from now on takes it for
+ * written before the read.
  *
  * The watch grants a file time the slack of its granularity
  * (samchon/ttsc#2018), so a fixture written just before the first listing looks
- * edited after it. The product's own rule decides: about 100 ms where the
- * filesystem records sub-second times, two seconds where it records whole
- * seconds.
+ * edited after it for about 100 ms, or for two seconds where its time shows
+ * whole seconds. A case that sat those out on every platform it plays waited
+ * for seconds. The slack stands for a clock the product cannot ask. This helper
+ * asks it: once the filesystem's own clock has left the writes, their order
+ * before a later read is a fact, and the product's comparison is told so. Every
+ * other time, one written later or set by the case included, keeps the rule.
+ *
+ * @param root The fixture, whose parent directory lies on the same device.
  */
 export async function waitPastFileTimeSlack(root: string): Promise<void> {
-  const locations = [
-    root,
-    ...fs
-      .readdirSync(root, { encoding: "utf8", recursive: true })
-      .map((name) => path.join(root, name)),
-  ];
-  while (
-    !locations.every((location) =>
-      changedBeforeRead(
-        WatchFileSnapshot.changedAt(WatchFileSnapshot.stat(location)),
-        Date.now(),
-      ),
-    )
-  )
-    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+  if (settled === undefined) install();
+  const stamp = nextFilesystemTick(path.dirname(root));
+  settled = { at: Date.now(), stamp: Number(stamp / 1_000n) / 1_000 };
+}
+
+function install(): void {
+  const { changedBeforeRead, planCompilerDirectoryWatchEvent } = plan;
+  const before = (changedAt: number | undefined, since: number): boolean =>
+    changedAt !== undefined &&
+    settled !== undefined &&
+    changedAt < settled.stamp &&
+    since >= settled.at;
+  plan.changedBeforeRead = (changedAt, since) =>
+    before(changedAt, since) || changedBeforeRead(changedAt, since);
+  // The plan compares by its own reference to the rule.
+  plan.planCompilerDirectoryWatchEvent = (input) =>
+    planCompilerDirectoryWatchEvent({
+      ...input,
+      contentChangedAt:
+        input.contentChangedAt &&
+        ((location) => {
+          const changedAt = input.contentChangedAt!(location);
+          return input.readSince !== undefined &&
+            before(changedAt, input.readSince)
+            ? -Infinity
+            : changedAt;
+        }),
+    });
 }

@@ -4,13 +4,13 @@ import path from "node:path";
 
 import type { WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
-import { changedBeforeRead } from "../../../../../packages/ttsc/src/launcher/internal/watch/planCompilerDirectoryWatchEvent";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import {
   deliverWatchEvent,
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
 /**
  * Verifies a watch a reporting build follows lists only what no report answers,
@@ -334,8 +334,7 @@ async function run(platform: "darwin" | "linux" | "win32"): Promise<void> {
   // while anything waits for a report; later throwing builds leave the next
   // build's report to re-resolve. A listing takes a member written just before
   // its refresh for an edit, so the member has to be older than that first.
-  while (!changedBeforeRead(fs.statSync(main).ctimeMs, Date.now()))
-    await new Promise((resolve) => setTimeout(resolve, 10));
+  await waitPastFileTimeSlack(root);
   const failed = open();
   try {
     failed.topology.refresh(false, undefined, "reportFollows");

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mock } from "node:test";
 
 import { waitFor } from "../../../../utils/src/internal/waitFor";
 
@@ -13,6 +14,8 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  * 2. Contrast delivered-before-close with an unmet condition at terminal failure.
  * 3. Preserve actual predicate/check errors and cancel before or during work.
  * 4. Limit the unmet inspections, and meet the condition at the last one or not.
+ * 5. Stop the clock: a condition met within a few turns is seen, a later one
+ *    waits for the clock instead of spinning.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual common waitFor operation with owned publication, error and AbortController boundaries; no elapsed interval supplies a result.
  * @evidence contracts/testing.md#independent-expectations Literal publication state and original thrown objects supply success/failure expectations. Error causes retain the exact original values, while cancelling observation cannot settle the separately owned predicate work.
@@ -152,6 +155,29 @@ export async function test_owned_condition_wait_uses_original_terminal_authority
         /unmet in 3 inspections/.test(String(error.cause)),
       );
     assert.equal(inspections, 3);
+  }
+
+  // Work already queued is seen without any clock; a longer wait needs one.
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    let turns = 0;
+    await waitFor(() => ++turns === 30, "met within the queued turns");
+    let ready = false;
+    let late = 0;
+    let done = false;
+    const slow = waitFor(() => (++late, ready), "met later").then(() => {
+      done = true;
+    });
+    for (let turn = 0; turn < 100; ++turn)
+      await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(late < 100, `${late} inspections without a clock`);
+    ready = true;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(done, false);
+    mock.timers.tick(5);
+    await slow;
+  } finally {
+    mock.timers.reset();
   }
 
   const aborted = new AbortController();

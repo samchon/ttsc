@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { SidecarEnvironment } from "../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
+import { nextFilesystemTick } from "../../../utils/src/internal/nextFilesystemTick";
 import { answerCommands } from "./answerCommands";
-import { nextFilesystemTick } from "./nextFilesystemTick";
 
 /**
  * Answer the Go queries of a source plugin load without starting a process.

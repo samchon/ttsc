@@ -2,8 +2,9 @@
  * Observe a condition while its actual owner remains available.
  *
  * Polling schedules inspection without defining a completion deadline. The
- * first inspections follow each other closely and later ones at most 100 ms
- * apart, so a condition met at once costs no polling interval. The predicate
+ * first inspections are one turn of the event loop apart, since most conditions
+ * are met by work this process has queued already, and later ones at most 100
+ * ms, so such a condition costs no polling interval. The predicate
  * must accept only a qualified publication. The caller supplies a terminal
  * check for an unmet condition and a cancellation signal, and still owns
  * original process/native joins before releasing observed inputs. Failure keeps
@@ -20,9 +21,9 @@
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Calls original callbacks and the supported AbortSignal without duration overrides, synthetic progress or foreign-method replacement.
  * @evidence contracts/common.md#meaningful-documentation Explains terminal checks, the inspection limit, original causes and the distinction between cancelling observation and retiring its producer.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation The operation schedules JavaScript callbacks and observes AbortSignal; caller predicates own native paths, process generations and platform capabilities.
- * @evidence contracts/performance.md#efficient-algorithms Serial predicate calls retain one timer and abort listener per observation, and the interval doubles from 5 to 100 ms; predicate cost remains with the concrete caller.
+ * @evidence contracts/performance.md#efficient-algorithms Serial predicate calls retain one scheduled turn or timer and one abort listener per observation, and after 32 turns the interval doubles from 5 to 100 ms; predicate cost remains with the concrete caller.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Predicates may observe different effectful owners and are not memoized or shared; each caller controls its own lifetime.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Completion, failure and abort clear the pending timer and listener once. A predicate already executing remains its underlying owner's responsibility and cannot rearm polling after settlement.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Completion, failure and abort clear the pending turn or timer and the listener once. A predicate already executing remains its underlying owner's responsibility and cannot rearm polling after settlement.
  */
 export function waitFor(
   predicate: () => boolean | Promise<boolean>,
@@ -31,18 +32,28 @@ export function waitFor(
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     let settled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancel: (() => void) | undefined;
     let interval = 5;
     let unmet = 0;
     const settle = (failed: boolean, cause?: unknown): void => {
       if (settled) return;
       settled = true;
-      if (timer !== undefined) clearTimeout(timer);
+      cancel?.();
       owner.signal?.removeEventListener("abort", abort);
       if (failed) reject(new Error(what, { cause }));
       else resolve();
     };
     const abort = (): void => settle(true, owner.signal?.reason);
+    const again = (): void => {
+      if (unmet <= IMMEDIATE_TURNS) {
+        const turn = setImmediate(() => void inspect());
+        cancel = () => clearImmediate(turn);
+        return;
+      }
+      const timer = setTimeout(() => void inspect(), interval);
+      cancel = () => clearTimeout(timer);
+      interval = Math.min(interval * 2, 100);
+    };
     const inspect = async (): Promise<void> => {
       if (settled) return;
       try {
@@ -52,8 +63,7 @@ export function waitFor(
           owner.check?.();
           if (++unmet === owner.turns)
             throw new Error(`unmet in ${unmet} inspections`);
-          if (!settled) timer = setTimeout(() => void inspect(), interval);
-          interval = Math.min(interval * 2, 100);
+          if (!settled) again();
         }
       } catch (cause) {
         settle(true, cause);
@@ -63,3 +73,6 @@ export function waitFor(
     void inspect();
   });
 }
+
+/** Inspections that follow each other by a turn of the event loop alone. */
+const IMMEDIATE_TURNS = 32;

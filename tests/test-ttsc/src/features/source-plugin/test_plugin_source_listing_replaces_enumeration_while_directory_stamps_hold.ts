@@ -6,7 +6,7 @@ import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin
 import { collectPluginSourceFiles } from "../../../../../packages/ttsc/src/plugin/internal/source/collectPluginSourceFiles";
 import { pluginSourceDigest } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceDigest";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { nextFilesystemTick } from "../../internal/nextFilesystemTick";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies a plugin source record keeps the listing its walk read and replays

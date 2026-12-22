@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
-import { nextFilesystemTick } from "../../internal/nextFilesystemTick";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies a content session that witnessed only part of its population keeps

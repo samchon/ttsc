@@ -22,11 +22,12 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  *    span several steps.
  * 3. Require the complete state or `undefined` from every schedule, and
  *    `undefined` after eight lock checks when the compaction never finishes.
- * 4. Hold the lock on disk and require the same from the real reads and pauses.
+ * 4. Hold the lock on disk and require the same from the default reads, with the
+ *    length of each default pause.
  *
  * @evidence contracts/testing.md#behavioral-verification The real prepareSnapshot compacts a real project through recording write operations. The real readSnapshotState then reads the recorded directories, and every schedule must return the recorded state or undefined. The default reads and pauses then meet a lock directory on disk.
  * @evidence contracts/testing.md#independent-expectations The input was recorded before the first read, so a trusted state that lacks it is wrong in every schedule. The epoch and flags come from the uncompacted directory. The six steps, eight lock checks and zero listings are authored from the documented protocol.
- * @evidence contracts/testing.md#distinguishing-cases Every ordering of the reads with the six steps runs, including listings that lose a renamed file and a compaction that stops while it holds the lock. Dropping either check after the pass, the lock or the main text, accepts a schedule that lost the input. On disk, a held lock gives undefined after at least 30 ms, and a released lock gives the recorded state.
+ * @evidence contracts/testing.md#distinguishing-cases Every ordering of the reads with the six steps runs, including listings that lose a renamed file and a compaction that stops while it holds the lock. Dropping either check after the pass, the lock or the main text, accepts a schedule that lost the input. On disk, a held lock gives undefined after eight pauses of 5 ms, and a released lock gives the recorded state.
  * @evidence contracts/testing.md#execution-ownership Unit layer: one real compaction in a temporary project, then in-memory reads and one lock directory on disk. No second process runs; the recorded steps stand for the concurrent compactor.
  */
 export const test_snapshot_reader_keeps_inputs_across_concurrent_compaction =
@@ -192,12 +193,21 @@ export const test_snapshot_reader_keeps_inputs_across_concurrent_compaction =
       { listings: 0, locks: 8, state: undefined },
     );
 
-    // 4. The real reads and pauses meet the same lock, and end without it.
+    // 4. The default reads and pauses meet the same lock, and end without it.
+    // The blocking wait is answered at once, so only its length is observed.
     fs.mkdirSync(lock);
-    const started = performance.now();
-    assert.equal(fingerprint.readSnapshotState(root), undefined);
-    const waited = performance.now() - started;
-    assert.ok(waited >= 30, `eight pauses of 5 ms lasted ${waited} ms`);
+    const pauses: unknown[] = [];
+    const wait = Atomics.wait;
+    Atomics.wait = ((...args: unknown[]) => {
+      pauses.push(args[3]);
+      return "timed-out";
+    }) as typeof wait;
+    try {
+      assert.equal(fingerprint.readSnapshotState(root), undefined);
+    } finally {
+      Atomics.wait = wait;
+    }
+    assert.deepEqual(pauses, new Array(8).fill(5));
     fs.rmdirSync(lock);
     assert.deepEqual(fingerprint.readSnapshotState(root), expected);
   };

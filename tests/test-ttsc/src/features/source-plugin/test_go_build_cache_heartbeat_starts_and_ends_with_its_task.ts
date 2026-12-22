@@ -67,21 +67,22 @@ export async function test_go_build_cache_heartbeat_starts_and_ends_with_its_tas
 
   // 1. The worker. Its first start waits for the thread, not for the interval.
   const threaded = create("worker.json");
+  let real: Worker | undefined;
   const working = start(threaded, 5_000, {
     worker: (script, workerData) =>
-      new Worker(script, {
+      (real = new Worker(script, {
         eval: true,
         workerData: { ...workerData, interval: 5 },
-      }),
+      })),
     child: () => assert.fail("a working worker needs no child"),
   });
   assert.ok(working.heartbeat !== undefined);
   await waitFor(() => refreshed(threaded), "the worker's refresh");
   working.stop();
+  assert.ok(working.retirements.size !== 0);
   assert.deepEqual(await rejected(working.retirements), []);
-  fs.utimesSync(threaded, past, past);
-  await new Promise((resolve) => setTimeout(resolve, 30));
-  assert.equal(refreshed(threaded), false, "a stopped worker refreshes");
+  // The joined thread has exited, so no timer of it is left to refresh.
+  assert.equal(real!.threadId, -1, "a stopped worker ends");
 
   // 2. The child that replaces it.
   class Child extends EventEmitter {

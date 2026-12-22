@@ -9,7 +9,7 @@ import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin
 import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
 import { readPluginBuildEnvironment } from "../../../../../packages/ttsc/src/plugin/internal/source/readPluginBuildEnvironment";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { nextFilesystemTick } from "../../internal/nextFilesystemTick";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies the answers a plugin load keeps for later processes are served only
