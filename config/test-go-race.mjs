@@ -18,18 +18,30 @@ const LANE = [
   "./packages/ttsc/driver=^TestSessionDiagnosticsFollowDeclarationChanges$",
 ];
 
-const failures = [];
+// Each Go command links its packages' test binaries again. The packages tested
+// whole share one command, and so do the patterns of one package.
+const commands = new Map();
 for (const entry of process.argv.length > 2 ? process.argv.slice(2) : LANE) {
   const [population, pattern] = entry.split("=");
+  const key = pattern ? population : "";
+  if (!commands.has(key)) commands.set(key, []);
+  commands.get(key).push({ entry, population, pattern, passed: 0 });
+}
+
+const failures = [];
+for (const entries of commands.values()) {
+  const patterns = entries.flatMap(({ pattern }) => pattern ?? []);
   const result = spawnSync(
     "go",
     [
       "test",
       "-race",
+      // `pnpm run test:go` vets the same files; none is specific to this build.
+      "-vet=off",
       "-count=1",
       "-json",
-      ...(pattern ? ["-run", pattern] : []),
-      population,
+      ...(patterns.length ? ["-run", patterns.join("|")] : []),
+      ...new Set(entries.map(({ population }) => population)),
     ],
     {
       cwd: fileURLToPath(new URL("../", import.meta.url)),
@@ -40,7 +52,6 @@ for (const entry of process.argv.length > 2 ? process.argv.slice(2) : LANE) {
   );
   if (result.error) throw result.error;
 
-  let passed = 0;
   // A pass has nothing to say, and a failure needs everything.
   const output = [];
   for (const line of result.stdout.split("\n")) {
@@ -48,16 +59,21 @@ for (const entry of process.argv.length > 2 ? process.argv.slice(2) : LANE) {
       if (line) output.push(`${line}\n`);
       continue;
     }
-    const { Action, Output, Test } = JSON.parse(line);
+    const { Action, Output, Package, Test } = JSON.parse(line);
     if (Output) output.push(Output);
-    if (Action === "pass" && Test && !Test.includes("/")) ++passed;
+    if (Action !== "pass" || !Test || Test.includes("/")) continue;
+    for (const item of entries)
+      if (
+        Package.endsWith(item.population.replace(/^\.|\/$/g, "")) &&
+        (!item.pattern || new RegExp(item.pattern).test(Test))
+      )
+        ++item.passed;
   }
-  if (result.status === 0 && passed) {
-    console.log(`${entry}: ${passed} passed`);
-    continue;
-  }
-  process.stdout.write(output.join(""));
-  failures.push(`${entry}: ${passed ? "failed" : "no test passed"}`);
+  for (const { entry, passed } of entries)
+    if (result.status === 0 && passed) console.log(`${entry}: ${passed} passed`);
+    else failures.push(`${entry}: ${passed ? "failed" : "no test passed"}`);
+  if (result.status !== 0 || entries.some(({ passed }) => !passed))
+    process.stdout.write(output.join(""));
 }
 for (const failure of failures) console.error(failure);
 process.exitCode = failures.length ? 1 : 0;

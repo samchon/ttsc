@@ -25,6 +25,15 @@ const NATIVE = {
 };
 
 /**
+ * What decides a compiled package's identity in Go's cache.
+ *
+ * `config/test-go.mjs` compiles the unit tests with the same settings, so a job
+ * that does both, or restores a snapshot of either, compiles the TypeScript
+ * compiler once.
+ */
+const COMPILE = { flags: ["-trimpath"], env: { CGO_ENABLED: "0" } };
+
+/**
  * Build the package whose manifest lies in `cwd`.
  *
  * @param {string} cwd The platform package's directory.
@@ -85,7 +94,7 @@ function buildPlatformPackage(cwd, system = NATIVE) {
       "go",
       [
         "build",
-        "-trimpath",
+        ...COMPILE.flags,
         `-ldflags=${ldflags}`,
         "-o",
         path.join(bin, name + exe),
@@ -96,7 +105,7 @@ function buildPlatformPackage(cwd, system = NATIVE) {
         stdio: "inherit",
         env: {
           ...system.env,
-          CGO_ENABLED: "0",
+          ...COMPILE.env,
           GOOS: goos,
           GOARCH: goarch,
           ...(goarm ? { GOARM: goarm } : {}),
@@ -352,6 +361,6 @@ function walk(directory) {
     );
 }
 
-module.exports = { buildPlatformPackage };
+module.exports = { COMPILE, buildPlatformPackage };
 
 if (require.main === module) buildPlatformPackage(process.cwd());

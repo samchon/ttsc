@@ -3,11 +3,13 @@ package driver_test
 import (
 	"encoding/json"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -46,6 +48,19 @@ func TestPackageManifestMembersMatchTheDecoder(t *testing.T) {
 
 	linked := runtime.FuncForPC(reflect.ValueOf((*tsoptions.ParsedCommandLine).FileNames).Pointer())
 	source, _ := linked.FileLine(linked.Entry())
+	if !filepath.IsAbs(filepath.FromSlash(source)) {
+		// Under -trimpath a module's file is named `module@version/file`. The
+		// module cache spells an upper-case letter as `!` and its lower case.
+		modules := os.Getenv("GOMODCACHE")
+		if modules == "" {
+			modules = filepath.Join(filepath.SplitList(build.Default.GOPATH)[0], "pkg", "mod")
+		}
+		module, file, _ := strings.Cut(source, "@")
+		module = regexp.MustCompile("[A-Z]").ReplaceAllStringFunc(module, func(letter string) string {
+			return "!" + strings.ToLower(letter)
+		})
+		source = filepath.Join(modules, module+"@"+file)
+	}
 	decoder := filepath.Join(filepath.Dir(filepath.Dir(filepath.FromSlash(source))), "packagejson")
 	files, err := filepath.Glob(filepath.Join(decoder, "*.go"))
 	if err != nil || len(files) == 0 {

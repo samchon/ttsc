@@ -91,13 +91,14 @@ jobs:
           retention-days: 7
       # The boundary cell of Windows runs below. The cells of the other systems
       # restore the snapshot saved below, and an exact hit is never saved again,
-      # so a miss compiles what only they build.
+      # so a miss compiles what only they build. A red test leaves the compiled
+      # packages as valid as a green one, and its next run needs them as much.
       - name: Build what the boundary cells run
         id: native-build
-        if: ${{ !cancelled() && steps.unit-build.outcome == 'success' && (runner.os == 'Windows' || (steps.go-tests.outcome == 'success' && steps.go-objects.outputs.hit != 'true')) }}
+        if: ${{ !cancelled() && steps.unit-build.outcome == 'success' && (runner.os == 'Windows' || steps.go-objects.outputs.hit != 'true') }}
         run: pnpm run build --host-graph
       - name: Save Completed Native Go Caches
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && steps.go-tests.outcome == 'success' && steps.go-objects.outputs.primary-key != '' && steps.go-objects.outputs.hit != 'true' }}
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && steps.go-objects.outputs.primary-key != '' && steps.go-objects.outputs.hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: |

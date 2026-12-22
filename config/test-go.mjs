@@ -4,6 +4,8 @@ import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 
+import platformPackage from "../packages/ttsc/build/platform-package.cjs";
+
 // Keep independent Go populations observable when native tests fail. Go owns
 // package discovery, per-package timeouts and the final test verdicts.
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -81,20 +83,27 @@ function refuseOwnPrograms() {
 // Await each complete Go population and retain launch failures and native
 // child exit codes. No command shell interprets Go arguments or environment.
 //
+// Go's cache separates packages by these compile settings. Tests that differ
+// from the shipped build would compile the whole TypeScript compiler again.
+//
 // TTSC_CI_GO_JSON names a file that receives Go's -json event stream for the
 // CI receipt gate. The console still reads like plain `go test`: package
 // lines print as they arrive, and a test's own output prints only when it
 // fails.
 async function run(args, env = process.env) {
+  const { COMPILE } = platformPackage;
   const json = process.env.TTSC_CI_GO_JSON;
-  if (json) {
-    if (!path.isAbsolute(json))
-      throw new Error(`TTSC_CI_GO_JSON must be an absolute file path: ${json}`);
-    args.splice(args.indexOf("test") + 1, 0, "-json");
-  }
+  if (json && !path.isAbsolute(json))
+    throw new Error(`TTSC_CI_GO_JSON must be an absolute file path: ${json}`);
+  args.splice(
+    args.indexOf("test") + 1,
+    0,
+    ...COMPILE.flags,
+    ...(json ? ["-json"] : []),
+  );
   const child = spawn("go", args, {
     cwd: root,
-    env,
+    env: { ...env, ...COMPILE.env },
     stdio: ["inherit", json ? "pipe" : "inherit", "inherit"],
   });
   const exited = new Promise((resolve) => {
