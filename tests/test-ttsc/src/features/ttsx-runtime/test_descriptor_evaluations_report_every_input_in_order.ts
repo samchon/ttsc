@@ -15,13 +15,13 @@ import { AuthoredProgram } from "../../internal/AuthoredProgram";
  * stand. A lost line, or a report that claims to be whole without its file,
  * keeps an answer whose module has changed (samchon/ttsc#2350).
  *
- * 1. Load several modules and a TypeScript one under the real hooks, and compare
- *    the report file with the snapshot the evaluator returns.
+ * 1. Load several modules and a TypeScript one, which imports a built-in module and
+ *    a type, under the real hooks, and compare the report file with the snapshot
+ *    the evaluator returns: the report is complete.
  * 2. Edit the TypeScript module, and give a directory as the report file: the
  *    modules still run, and the edited one is new.
  * 3. Name no report file, and let another hook select a file that is not there.
- * 4. Run a source that imports a built-in module, one that imports a type, and one
- *    whose emit holds what the compiler read from another file: only the last
+ * 4. Run a source whose emit holds what the compiler read from another file: the
  *    evaluation is incomplete.
  *
  * @evidence contracts/testing.md#behavioral-verification The real hooks, recorder and report run under Node's module loader in a thread and write a real file.
@@ -66,7 +66,13 @@ import("selected")
     );
     compiler.settle();
   };
-  configure("one");
+  // Neither import leaves anything of another file in the output, so a
+  // descriptor that has only such imports keeps its answer.
+  fs.writeFileSync(at("kind.ts"), 'export type Kind = "one";\n');
+  configure(
+    "one",
+    'import { sep } from "node:path";\nimport type { Kind } from "./kind";\n',
+  );
   // Preloaded before the runtime, so the runtime sees what it selected.
   fs.writeFileSync(
     at("selects.cjs"),
@@ -145,20 +151,8 @@ import("selected")
   );
 
   // 4. The compiler's output names the content of each import it read, as an
-  // inlined `const enum` does. An import of a type leaves nothing in it, so a
-  // descriptor that imports only types keeps its answer.
-  fs.writeFileSync(at("kind.ts"), 'export type Kind = "one";\n');
+  // inlined `const enum` does.
   fs.writeFileSync(at("word.ts"), 'export const word = "one";\n');
-  for (const [dependency, complete] of [
-    ['import { sep } from "node:path";', true],
-    ['import type { Kind } from "./kind";', true],
-    ['import { word } from "./word";', false],
-  ] as const) {
-    configure("three", `${dependency}\n`);
-    assert.equal(
-      (await evaluate(at("emits.ndjson"))).complete,
-      complete,
-      dependency,
-    );
-  }
+  configure("three", 'import { word } from "./word";\n');
+  assert.equal((await evaluate(at("emits.ndjson"))).complete, false);
 }

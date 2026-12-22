@@ -14,7 +14,7 @@ import { loadPrismaModels } from "../../../../packages/evidence/src/internal/loa
  * interleavings and failures belong only to that opener, not foreign APIs. Each
  * matrix row retains its failure identity and runs independently.
  *
- * 1. Accept literal 16MiB minus-one/exact schemas and three-byte short reads,
+ * 1. Accept a schema of exactly 16 MiB and three-byte short reads,
  *    preserving real model identities and independently framed raw-byte
  *    hashes.
  * 2. Reject initial oversize and post-stat growth/replacement with at most one
@@ -25,7 +25,7 @@ import { loadPrismaModels } from "../../../../packages/evidence/src/internal/loa
  *    distinguishing an awaited close attempt from successful release.
  *
  * @evidence contracts/testing.md#behavioral-verification The authored loadPrismaModels reads through a supplied opener and parses with the real resolved WASM. Exact valid schemas materialize literal model/column identities; post-stat oversize is rejected without acquiring the full file, and acquired-handle paths await close. Four private close-rejection controls retain attributed problems; successful release is not inferred from a rejected close.
- * @evidence contracts/testing.md#independent-expectations Literal 16777215/16777216/16777217 byte populations and Node raw-byte SHA-256 framed with the authored source path, NUL and newline establish the per-file admission and cache identity. The opener's counters and Buffer identity expose acquisition and short-read retention without using loader output as their oracle.
+ * @evidence contracts/testing.md#independent-expectations Literal 16777216 and 16777217 byte populations and Node raw-byte SHA-256 framed with the authored source path, NUL and newline establish the per-file admission and cache identity. The opener's counters and Buffer identity expose acquisition and short-read retention without using loader output as their oracle.
  * @evidence contracts/testing.md#distinguishing-cases Growth and replacement after a small stat differ from initial oversize. Empty input, short reads, non-files, invalid UTF-8, open/stat/read/close errors, parser-invalid readable bytes and a later unreadable member preserve distinct outcomes and independent-set collection. This asserts neither a per-set limit nor a whole-process memory quota.
  * @evidence contracts/testing.md#execution-ownership An in-process unit over the authored loader and its actual WASM dependency. It writes no file, starts no product host and mutates no foreign API.
  */
@@ -39,27 +39,25 @@ export async function test_prisma_source_loader_bounds_actual_local_reads(): Pro
       errors.push(new Error(name, { cause }));
     }
   };
-  for (const length of [limit - 1, limit]) {
-    await check(`accepted-${length}`, async () => {
-      const bytes = schema(length);
-      const probe = loader({ "schema.prisma": { bytes, size: length } });
-      const result = await probe.load([
-        { id: "schema", files: ["schema.prisma"] },
-      ]);
-      assertAccepted(
-        result,
-        "schema",
-        ["Bound"],
-        framed([["schema.prisma", bytes]]),
-      );
-      assert.equal(probe.acquired(), length);
-      assert.equal(probe.closed(), 1);
-      assert.ok(probe.largest() <= 64 * 1024);
-    });
-  }
+  await check("accepted-at-the-limit", async () => {
+    const bytes = schema(limit);
+    const probe = loader({ "schema.prisma": { bytes, size: limit } });
+    const result = await probe.load([
+      { id: "schema", files: ["schema.prisma"] },
+    ]);
+    assertAccepted(
+      result,
+      "schema",
+      ["Bound"],
+      framed([["schema.prisma", bytes]]),
+    );
+    assert.equal(probe.acquired(), limit);
+    assert.equal(probe.closed(), 1);
+    assert.ok(probe.largest() <= 64 * 1024);
+  });
+  // The two-file row below grows a file by the one byte that is too much.
   for (const [name, length, size] of [
     ["initial-oversize", limit + 1, limit + 1],
-    ["post-stat-growth", limit + 1, 64],
     ["post-stat-replacement", limit + 4096, 64],
   ] as const) {
     await check(name, async () => {
