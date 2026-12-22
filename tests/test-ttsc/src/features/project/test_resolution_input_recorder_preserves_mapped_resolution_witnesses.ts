@@ -6,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { createResolutionInputRecorder as openRecorder } from "../../../../../packages/ttsc/src/plugin/internal/load/createResolutionInputRecorder";
 import { RESOLUTION_INPUT_RECORDER_PATH } from "../../../../../packages/ttsc/src/plugin/internal/load/RESOLUTION_INPUT_RECORDER_PATH";
+import { createResolutionInputRecorder as openRecorder } from "../../../../../packages/ttsc/src/plugin/internal/load/createResolutionInputRecorder";
 
 type Recorder = openRecorder.Recorder;
 type Observation = ReturnType<Recorder["finish"]>;
@@ -24,9 +24,9 @@ const { createResolutionInputRecorder } = createRequire(import.meta.url)(
  *
  * Node selects actual owned modules between recorder begin/end calls. Changes
  * in that window must withdraw proof while stable selected-and-nearer inputs
- * retain their independently computed content and absence observations. A search
- * that went on past the resolver's own end made one descriptor thousands of
- * inputs that every later load proved again.
+ * retain their independently computed content and absence observations. A
+ * search that went on past the resolver's own end made one descriptor thousands
+ * of inputs that every later load proved again.
  *
  * 1. Resolve scoped, unscoped, conditional and subpath mappings through Node.
  * 2. Create nearer packages or mutate local/linked inputs in the phase window.

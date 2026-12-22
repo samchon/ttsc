@@ -38,7 +38,9 @@ export function shippedGoModSyntax(bytes: Buffer):
     return {
       modulePath: "github.com/samchon/ttsc/packages/ttsc",
       directives: [
-        ...SHIM_REPLACEMENTS.map((name) => replace(SHIM + name, "./shim/", name)),
+        ...SHIM_REPLACEMENTS.map((name) =>
+          replace(SHIM + name, "./shim/", name),
+        ),
         ...Object.values(BRIDGES).map((name) =>
           replace(BRIDGE + name, "./bridge/", name),
         ),

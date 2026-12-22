@@ -2,9 +2,10 @@
  * Classify the ways the isolated TypeScript descriptor evaluator can stop.
  *
  * The ttsx loader replays any child stdout/stderr on the parent's stderr before
- * it asks for a classification; a failed process need not have printed a diagnostic. This classifier
- * formats the reported error, signal or nonzero status without proving a
- * signal's origin or collecting the child's stream bytes.
+ * it asks for a classification; a failed process need not have printed a
+ * diagnostic. This classifier formats the reported error, signal or nonzero
+ * status without proving a signal's origin or collecting the child's stream
+ * bytes.
  *
  * It sets no deadline or output ceiling. Request/error text and the returned
  * Error still occupy memory; descriptor output-file parsing and process

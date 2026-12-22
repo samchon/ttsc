@@ -19,12 +19,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Split empty, spaced, quoted and malformed text as Node's
  *    `ParseNodeOptionsEnvVar` does.
- * 2. Key options that load no code by their text, without a trust list, and
- *    refuse them once a child reports a startup module.
+ * 2. Key options that load no code by their text, without a trust list, and refuse
+ *    them once a child reports a startup module.
  * 3. Refuse every option that loads code, changes resolution, is unknown or is
  *    incomplete, although a trust list is present.
  * 4. Key trusted preloads by their observed module graph, for each way to name
- *    one, and refuse a graph, trust list or search context that does not match.
+ *    one, and refuse a graph, trust list or search context that does not
+ *    match.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the parser and the shared key function with real preload files and asserts exact tokens, keys and refusals.
  * @evidence contracts/testing.md#independent-expectations Tokens follow Node's documented ParseNodeOptionsEnvVar rules, and each option is accepted or refused by what Node documents it to do, not by reading the list under test.

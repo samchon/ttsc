@@ -54,9 +54,9 @@ export function test_shipped_go_mod_manifests_need_no_go_tool(): void {
     const text = bytes.toString("utf8");
     const expected = {
       modulePath: /^module (\S+)$/m.exec(text)?.[1],
-      directives: [
-        ...text.matchAll(/^(?:replace |\t)(\S+) => (\S+)$/gm),
-      ].map(([, from, to]) => ({ Old: { Path: from }, New: { Path: to } })),
+      directives: [...text.matchAll(/^(?:replace |\t)(\S+) => (\S+)$/gm)].map(
+        ([, from, to]) => ({ Old: { Path: from }, New: { Path: to } }),
+      ),
     };
     try {
       const { directives, modulePath } = reader.read(directory);

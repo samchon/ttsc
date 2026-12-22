@@ -113,8 +113,8 @@ export namespace PluginDescriptorInputObserver {
 
   /**
    * What a path names. `metadata` is absent where it cannot serve as proof: the
-   * path could not be inspected, or it is a broken link, whose own metadata does
-   * not move when its target appears.
+   * path could not be inspected, or it is a broken link, whose own metadata
+   * does not move when its target appears.
    */
   type Inspection =
     | { readonly kind: "missing" }

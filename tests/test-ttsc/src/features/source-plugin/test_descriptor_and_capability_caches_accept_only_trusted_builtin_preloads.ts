@@ -40,16 +40,17 @@ interface IActorReport {
  * others.
  *
  * A sandbox can set `NODE_OPTIONS=--require=<preload>` on every process, and a
- * machine can export a heap size. `TrustedNodeOptions.key` decides which options
- * the caches accept, and `test_trustednodeoptions_parses_node_options_env_rules`
- * proves its rules without a process. This case proves that the three caches
- * follow that decision, and that the children observe the same startup graph.
+ * machine can export a heap size. `TrustedNodeOptions.key` decides which
+ * options the caches accept, and
+ * `test_trustednodeoptions_parses_node_options_env_rules` proves its rules
+ * without a process. This case proves that the three caches follow that
+ * decision, and that the children observe the same startup graph.
  *
  * 1. Seed all three caches under a heap flag beside a trusted preload that loads
  *    builtins, a helper and a file its working directory names. A probe under
  *    another home or working directory must prove nothing.
- * 2. Launch again and expect three hits, then launch as a child of ttsx and
- *    expect the user's graph without ttsx's own preloads.
+ * 2. Launch again and expect three hits, then launch as a child of ttsx and expect
+ *    the user's graph without ttsx's own preloads.
  * 3. Edit, restore and shadow the helper, and expect the entry to follow.
  * 4. Seed under options that load no code, without a trust list.
  * 5. Launch under an untrusted preload, and expect a complete evaluation that no

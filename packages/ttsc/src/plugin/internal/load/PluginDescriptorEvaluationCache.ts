@@ -393,9 +393,9 @@ export namespace PluginDescriptorEvaluationCache {
 
   /**
    * The stored form of one evaluation. An evaluation has hundreds of inputs,
-   * most of them absent or their own physical path, so an entry names each input
-   * once. The proof is the inputs and what the descriptor declares, and is
-   * derived from them again instead of being stored beside them.
+   * most of them absent or their own physical path, so an entry names each
+   * input once. The proof is the inputs and what the descriptor declares, and
+   * is derived from them again instead of being stored beside them.
    */
   interface IEntry {
     descriptor: unknown;

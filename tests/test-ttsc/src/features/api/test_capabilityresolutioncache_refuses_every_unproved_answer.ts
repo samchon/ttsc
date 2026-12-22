@@ -12,11 +12,11 @@ import { writeCapabilityResolution } from "../../../../../packages/ttsc/src/plug
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a recorded capability answer is believed only while everything it was
- * computed from still holds.
+ * Verifies a recorded capability answer is believed only while everything it
+ * was computed from still holds.
  *
- * A stale answer looks like a correct one: the old binary still exists after its
- * source, build environment or project changed (samchon/ttsc#1492). Every
+ * A stale answer looks like a correct one: the old binary still exists after
+ * its source, build environment or project changed (samchon/ttsc#1492). Every
  * refusal starts from a freshly recorded answer that hits, so it proves its own
  * change. The record store of production proves the Node runtime, which every
  * lookup streamed whole without it (#1725). A variable that names one `ttsx`

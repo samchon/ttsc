@@ -53,8 +53,8 @@ export namespace PluginDescriptorInputRecorder {
    *
    * @param specifier The requested module.
    * @param parent The importer, a path or a file URL, if there is one.
-   * @returns The open resolution to {@link end}, or `undefined` when recording is
-   *   suspended or an outer hook already records this one.
+   * @returns The open resolution to {@link end}, or `undefined` when recording
+   *   is suspended or an outer hook already records this one.
    * @evidence contracts/common.md#principled-implementation The observation precedes the resolver, and a request equal to the innermost open one is the same resolution seen by a lower hook.
    * @evidence contracts/common.md#clear-and-simple-design The nesting check, the observation and the push are the whole operation.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A recorder failure withdraws completeness instead of returning a resolution that proves nothing.

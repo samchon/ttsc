@@ -34,7 +34,10 @@ export function parseTtscBuildArgs(argv: readonly string[]) {
     isPositional: looksLikeInputFile,
     onConsumedFlag: (name, value, passthroughIndex) => {
       // The empty selector searches for the project again, as a reset does.
-      if (name === "--tsconfig" && (value === null || typeof value === "string"))
+      if (
+        name === "--tsconfig" &&
+        (value === null || typeof value === "string")
+      )
         compilerProjectSelections.push({
           passthroughIndex,
           value: value ?? "",
