@@ -37,7 +37,8 @@ func (noUnnecessaryQualifier) Name() string {
 }
 
 // NeedsTypeChecker marks the rule type-aware: it resolves the head and
-// member symbols and looks the bare name up through Context.Checker, so the engine must acquire a checker for it.
+// member symbols and looks the bare name up through Context.Checker, so the
+// engine must acquire a checker for it.
 func (noUnnecessaryQualifier) NeedsTypeChecker() bool {
   return true
 }
