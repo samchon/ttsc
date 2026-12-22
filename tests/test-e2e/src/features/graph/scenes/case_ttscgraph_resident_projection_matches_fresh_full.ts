@@ -1,5 +1,6 @@
 import { loadGraph } from "@ttsc/graph";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -32,18 +33,19 @@ const { TtscGraphProtocol } = require_(
  * binary for the built resident state owner and each independent public full
  * load.
  *
- * 1. Load initial and unchanged facts, then apply body and public API edits.
+ * 1. Make the target a Git worktree that ignores one source, load initial and
+ *    unchanged facts, then apply body and public API edits.
  * 2. Delete, rename and change config/root membership, comparing every fact and
  *    query with a fresh full load while retaining old immutable answers.
  * 3. Join the original resident owner before restoring any shared source bytes.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual resident-state graph and public loadGraph calls compare complete nodes/edges, every exact id/name/symbol/relation/citation query, exported facts and source authority. Native validated frames establish initial/unchanged/incremental/reload and full manifest/upsert/delete evidence; unchanged file facts/buckets retain identity during small edits.
+ * @evidence contracts/testing.md#behavioral-verification Actual resident-state graph and public loadGraph calls compare complete nodes/edges, every exact id/name/symbol/relation/citation query, exported facts and source authority. Native validated frames establish initial/unchanged/incremental/reload and full manifest/upsert/delete evidence; unchanged file facts/buckets retain identity during small edits. The native query of a real Git worktree marks exactly the ignored source.
  * @evidence contracts/testing.md#independent-expectations Literal authored class/member, cross-file barrel/import, deletion/rename and independent-root controls define expected presence and signatures. A separately executed native dump and cold model provide the complete semantic oracle; explicit reference assertions distinguish allocation without timing thresholds.
- * @evidence contracts/testing.md#distinguishing-cases Initial/no-op, body versus API edit, deleted source, renamed source with barrel update, config reload, root membership change, retained old models and independently adjudicated current source bytes.
+ * @evidence contracts/testing.md#distinguishing-cases Initial/no-op, body versus API edit, deleted source, renamed source with barrel update, config reload, root membership change, retained old models and independently adjudicated current source bytes. The ignored source and an unignored one are told apart in the initial and every incremental frame.
  * @evidence contracts/testing.md#execution-ownership The Graph batch explicitly calls this scene. Workspace-built resident state, LinePeer, argv builder and generated decoder use the installed target's actual unmodified binary through the existing Host injection boundary. Its decoder callback retains each actual validated frame without replacing foreign exports or internals or fabricating producer responses. The no-publisher Host owns no SDK sidecars; the existing batch covers facade discovery separately.
- * @evidence contracts/e2e.md#necessary-boundary Only real serve/dump processes connect native shard deltas, generated decoding, resident projection and cold full construction. Authored source units separately own malformed transactions and artifact-only dependency cases.
+ * @evidence contracts/e2e.md#necessary-boundary Only real serve/dump processes connect native shard deltas, generated decoding, resident projection and cold full construction, and only a real worktree connects the producer to git check-ignore; native units own the decision over a given membership. Authored source units separately own malformed transactions and artifact-only dependency cases.
  * @evidence contracts/e2e.md#shared-execution One upfront small fixture population borrows the existing installed target and binary. One resident producer spans all phases; one fresh dump per phase is necessary for the independent full oracle, with no additional install, Go build, packed SDK or compiler modification.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity A dedicated config selects only upfront fixture sources, independent of the target's original profile. Each mutation follows the preceding completed graph/full observations. Finally awaits session close and verifies its original peer is no longer alive before restoring original bytes; unknown closure retains inputs and withdraws target reuse. Assertion, close and restoration failures remain aggregate members.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity A dedicated config selects only upfront fixture sources, independent of the target's original profile. Each mutation follows the preceding completed graph/full observations. Finally awaits session close and verifies its original peer is no longer alive before restoring original bytes and removing the worktree it made; unknown closure retains inputs and withdraws target reuse. Assertion, close and restoration failures remain aggregate members.
  * @evidence contracts/e2e.md#preserved-coverage Adds the actual native oracle for four resident-projection source units without removing any existing Graph batch assertions. No-op identity, old frozen snapshots, real source authority and wider reload distinctions remain explicit here.
  */
 export async function case_ttscgraph_resident_projection_matches_fresh_full(): Promise<void> {
@@ -61,6 +63,7 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
   for (const [file, text] of Object.entries(originals))
     fs.writeFileSync(path.join(directory, file), text);
   const tsconfig = "projection-oracle/tsconfig.json";
+  const ignore = path.join(target.root, ".gitignore");
   const config = JSON.parse(originals["tsconfig.json"]!) as {
     compilerOptions: { strict: boolean; [key: string]: unknown };
     files: string[];
@@ -149,6 +152,10 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
         old.lines,
       );
     }
+    if (mode === "initial" || mode === "incremental") {
+      assert.deepEqual(ignoredStates(graph, "stable.ts"), [true], phase);
+      assert.deepEqual(ignoredStates(graph, "model.ts"), [false], phase);
+    }
     if (phase === "initial") {
       stableId = graph.named("UnrelatedStableControl")[0]!.id;
       assert.equal(
@@ -195,6 +202,13 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
     [
       "initial",
       async () => {
+        // The target may lie inside the repository of the run itself, so the
+        // scene owns the worktree that answers for it.
+        execFileSync("git", ["init", "--quiet"], {
+          cwd: target.root,
+          windowsHide: true,
+        });
+        fs.writeFileSync(ignore, "/projection-oracle/stable.ts\n");
         await observe("initial", "initial");
       },
     ],
@@ -338,6 +352,13 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
     if (released) {
       try {
         for (const [file, text] of Object.entries(originals)) write(file, text);
+        fs.rmSync(ignore, { force: true });
+        fs.rmSync(path.join(target.root, ".git"), {
+          recursive: true,
+          force: true,
+          maxRetries: 10,
+          retryDelay: 100,
+        });
       } catch (error) {
         failures.push(error);
         target.preventReuse("Projection oracle source restoration failed");
@@ -361,6 +382,17 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
       failures,
       "Resident projection/full native oracle failed",
     );
+}
+
+/** The distinct ignored states of the declarations one oracle source holds. */
+function ignoredStates(model: Model, file: string): boolean[] {
+  return [
+    ...new Set(
+      model.nodes
+        .filter((node) => node.file === `projection-oracle/${file}`)
+        .map((node) => node.ignored === true),
+    ),
+  ];
 }
 
 /** Compare complete current answers and independently derived source witnesses. */
