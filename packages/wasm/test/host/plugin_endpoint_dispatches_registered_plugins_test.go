@@ -24,7 +24,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Calls NewAPI, Plugins and Call and compares names, exit code, streams and the exact ordered arguments, so a wrong number format, a forwarded name or command, a lost flag or a replaced plugin fails.
 // @evidence contracts/testing.md#independent-expectations The expected flags are the documented translation (string and number as --key=value, true as --key, everything else omitted); 1234567 and 100000000 are written out because a flag parser reads integers, not exponent notation.
 // @evidence contracts/testing.md#distinguishing-cases Every scalar kind, an unsupported value, skipped registrations, an unregistered plugin, an unknown endpoint and a duplicate name have separate outcomes.
-// @evidence contracts/testing.md#execution-ownership Runs the endpoint code in the native test process with a plugin double that echoes its invocation; the release metadata scene of the utility boundary owns the JavaScript binding of the built wasm.
+// @evidence contracts/testing.md#execution-ownership Runs the endpoint code in the native test process with a plugin double that echoes its invocation; TestBindingInstallsOneAPIAndSignalsItsPage owns what JavaScript passes and receives.
 func TestPluginEndpointDispatchesRegisteredPlugins(t *testing.T) {
   echo := invocationPlugin{name: "echo", run: func(invocation *host.PluginInvocation) int {
     fmt.Fprintf(invocation.Stdout, "%q %q", invocation.Command, invocation.Args)
