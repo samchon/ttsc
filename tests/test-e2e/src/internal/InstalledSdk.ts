@@ -59,16 +59,9 @@ export namespace InstalledSdk {
         ["pack", "--out", path.join(consumer, `${name}.tgz`)],
         path.join(repository, "packages", name),
       );
-    // A hard link into pnpm's store would share its file with every other
-    // installation of the same archive. Each of them moves the change time of
-    // the Go toolchain, and a plugin build that runs meanwhile starts over.
     fs.writeFileSync(
       path.join(consumer, "pnpm-workspace.yaml"),
-      stringify({
-        overrides,
-        ignoredOptionalDependencies,
-        packageImportMethod: "clone-or-copy",
-      }),
+      stringify({ overrides, ignoredOptionalDependencies }),
     );
     fs.writeFileSync(
       path.join(consumer, "package.json"),
