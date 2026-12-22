@@ -201,6 +201,18 @@ async function assertSharedFacts(root: string): Promise<void> {
   // that Metro can write into an earlier store.
   const restarted = wrap(raw);
   assert.deepEqual((await hits(restarted)).hits, ["m1", "m2", "m3"]);
+  const known = raw.entries.size;
+  await restarted.set(Buffer.from("m1"), await restarted.get(Buffer.from("m1")));
+  assert.equal(raw.entries.size, known, "loaded facts are not stored again");
+  const [permitted] = wrapCacheStores(
+    [store],
+    root,
+    true,
+    filesystem,
+  ) as MemoryStore[];
+  assert.notEqual(permitted, store);
+  await permitted!.set(Buffer.from("m1"), result("m1"));
+  assert.equal(raw.entries.size, known, "another wrap knows the same facts");
   const earlier = wrap(createMemoryStore());
   await earlier.set(Buffer.from("m1"), await restarted.get(Buffer.from("m1")));
   assert.deepEqual((await hits(earlier)).hits, ["m1"]);
@@ -211,7 +223,15 @@ async function assertSharedFacts(root: string): Promise<void> {
   raw.entries.set(packKey, pack.replace("lib.d.ts", "LIB.d.ts"));
   assert.deepEqual((await hits(wrap(raw))).hits, [], "an altered pack misses");
   raw.entries.delete(packKey);
-  assert.deepEqual((await hits(wrap(raw))).hits, [], "a lost pack misses");
+  const waiting = wrap(raw);
+  assert.deepEqual((await hits(waiting)).hits, [], "a lost pack misses");
+  raw.entries.set(packKey, pack);
+  assert.deepEqual(
+    (await hits(waiting)).hits,
+    ["m1", "m2", "m3"],
+    "a pack that appears later serves the same process",
+  );
+  raw.entries.delete(packKey);
   const refilled = wrap(raw);
   await refilled.set(Buffer.from("m2"), result("m2"));
   assert.deepEqual((await hits(wrap(raw))).hits, ["m2"]);
@@ -615,8 +635,11 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
       );
     }
 
-    wrapped.clear?.();
+    const left = raw.entries.get(key.toString("hex"))!;
+    wrapped.clear();
     assert.equal(await wrapped.get(key), null, "clear forwards to the store");
+    raw.entries.set(key.toString("hex"), left);
+    assert.equal(await wrapped.get(key), null, "clear forgets loaded facts");
     await wrapped.set(key, { payload: 1, unstable_ttscMetroEvidence: valid });
     assert.notEqual(await wrapped.get(key), null, "facts are written again");
 

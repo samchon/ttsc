@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
+import { openWatchPoller } from "../../../../../packages/unplugin/src/core/observer/openWatchPoller";
+import { wallClockMovedBack } from "../../../../../packages/unplugin/src/core/observer/wallClockMovedBack";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -26,6 +28,8 @@ import { createTickPinnedFilesystem } from "../../internal/transform-project-cac
  * 4. Retarget a link to another path of the same inode and expect its event to
  *    report the owner.
  * 5. Pin every stamp into one clock tick and expect a read on every tick.
+ * 6. Advance two supplied clocks together and apart, and start and close the
+ *    shared poll on supplied timers.
  *
  * @evidence contracts/testing.md#behavioral-verification The production observer polls a real hard-linked file through its injected poll and filesystem view, and reports owners through its callback.
  * @evidence contracts/testing.md#independent-expectations Zero reads and probe writes for an unchanged separable signature, a probe write after a rollback, a reload after a real write through the other link, a reload after a real retarget that moves no stamp, and reads on every tick when no stamp is separable follow from the issue's required behavior, not from observer output.
@@ -184,4 +188,42 @@ export async function test_input_observer_proves_unchanged_inputs_by_metadata():
   } finally {
     await inseparable.observer.dispose();
   }
+
+  // 6. The defaults of both seams, on supplied clocks and timers.
+  const now = { monotonic: 10, wall: 1_000_000 };
+  const moved = wallClockMovedBack(() => ({ ...now }));
+  for (const [monotonic, wall, expected] of [
+    [0, 0, true],
+    [0, 0, false],
+    [500, 500, false],
+    [500, 60_000, false],
+    [500.5, 499, false],
+    [500, 498, true],
+    [500, 500, false],
+    [0, -2, true],
+    [3_600_000, 0, true],
+  ] as const) {
+    now.monotonic += monotonic;
+    now.wall += wall;
+    assert.equal(moved(), expected, `${monotonic} ms passed, ${wall} shown`);
+  }
+  assert.equal(wallClockMovedBack()(), true, "nothing vouches for the past");
+
+  const steps: string[] = [];
+  let listened: (() => void) | undefined;
+  const timer = { unref: () => steps.push("unref") } as unknown;
+  const poll = openWatchPoller(() => steps.push("tick"), {
+    clearInterval: (cleared) => {
+      assert.equal(cleared, timer);
+      steps.push("clear");
+    },
+    setInterval: (listener, milliseconds) => {
+      listened = listener;
+      steps.push(`every ${milliseconds}`);
+      return timer as NodeJS.Timeout;
+    },
+  });
+  listened!();
+  poll.close();
+  assert.deepEqual(steps, ["every 500", "unref", "tick", "clear"]);
 }

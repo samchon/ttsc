@@ -23,6 +23,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    package got one.
  * 3. Create the missing probe, tick the poll, and assert the importer is
  *    invalidated.
+ * 4. Repeat with the project named through a link, and assert no scope was opened
+ *    on an ancestor of its physical directory either.
  *
  * @evidence contracts/testing.md#behavioral-verification
  *   Registers an ancestor missing probe and sibling declaration; asserts no ancestor observer, a sibling scope and poll-driven invalidation when the missing probe appears.
@@ -50,6 +52,27 @@ export async function test_vite_compiler_watch_observes_no_machine_directory(): 
     "dep",
     "index.d.ts",
   );
+  await assertNoAncestorScope(root, probe, shared);
+  // The project can be named through a link that lies outside its ancestors.
+  fs.rmSync(path.join(workspace, "apps", "node_modules"), { recursive: true });
+  const alias = path.join(sibling, "alias");
+  fs.symlinkSync(
+    root,
+    alias,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  await assertNoAncestorScope(alias, probe);
+}
+
+/**
+ * Register a missing probe in an ancestor's `node_modules`, with or without a
+ * sibling's file, and require the scopes that open and the probe's poll.
+ */
+async function assertNoAncestorScope(
+  root: string,
+  probe: string,
+  shared?: string,
+): Promise<void> {
   const opened: string[] = [];
   const invalidated = new Set<string>();
   let poll: (() => void) | undefined;
@@ -74,15 +97,16 @@ export async function test_vite_compiler_watch_observes_no_machine_directory(): 
     },
   });
   try {
-    watch.replace(importer, [{ file: probe }, { file: shared }]);
+    watch.replace(importer, [
+      { file: probe },
+      ...(shared === undefined ? [] : [{ file: shared }]),
+    ]);
     assert.deepEqual(
       [...opened].sort(),
-      [path.resolve(root), path.resolve(sibling)].sort(),
+      [root, ...(shared === undefined ? [] : [path.dirname(shared)])]
+        .map((scope) => path.resolve(scope))
+        .sort(),
       "only the project and literal sibling scope may open, never an ancestor",
-    );
-    assert.ok(
-      opened.includes(path.resolve(sibling)),
-      `a sibling package must keep a native scope; opened: ${opened.join(", ")}`,
     );
 
     assert.ok(poll, "the polled probe must keep the shared poll open");

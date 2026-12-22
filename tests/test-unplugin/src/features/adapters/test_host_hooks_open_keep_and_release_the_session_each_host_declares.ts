@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 
 import type { HostWatchBridge } from "../../../../../packages/unplugin/src/core/bridge/HostWatchBridge";
+import { fallbackToolDirectoryLocation } from "../../../../../packages/unplugin/src/core/bridge/fallbackToolDirectoryLocation";
 import { hostToolDirectory } from "../../../../../packages/unplugin/src/core/bridge/hostToolDirectory";
+import { prepareProjectRecordDirectory } from "../../../../../packages/unplugin/src/core/bridge/prepareProjectRecordDirectory";
 import { projectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/projectRecordFile";
 import { createTtscPluginOptions } from "../../../../../packages/unplugin/src/core/createTtscPluginOptions";
 import type { ViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/ViteServeInputWatch";
+import { TTSC_SOURCE_MAP_STASH } from "../../../../../packages/unplugin/src/core/webpack/TTSC_SOURCE_MAP_STASH";
 import { createSuppliedCompilerProject } from "../../internal/transform-project-cache/createSuppliedCompilerProject";
 
 /**
@@ -22,6 +26,7 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  * 3. Serve with Vite, with and without a watcher, over an overlapping restart.
  * 4. Run a webpack, an Rspack and a Farm session.
  * 5. Deliver a module whose output no cache may hold.
+ * 6. Start webpack passes over records that cannot be proven, and then can.
  *
  * @evidence contracts/testing.md#behavioral-verification The hooks of the plugin run whole over a real project and cache; the compile, the bridge and the serve observer are supplied and record each call.
  * @evidence contracts/testing.md#independent-expectations Every call list and compile count is written from the host's documented lifecycle, not read from the plugin.
@@ -30,8 +35,10 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  */
 export async function test_host_hooks_open_keep_and_release_the_session_each_host_declares(): Promise<void> {
   await assertBuilds();
+  await assertRecordPatterns();
   await assertServers();
   await assertCompilers();
+  await assertRefusedRecords();
   await assertFarm();
   await assertVolatile();
 }
@@ -257,6 +264,34 @@ async function assertBuilds(): Promise<void> {
   }
 }
 
+/** Only Rollup's watcher, behind Vite, passes over the records unless told. */
+async function assertRecordPatterns(): Promise<void> {
+  for (const [meta, prepared] of [
+    [ROLLUP, true],
+    [ROLLDOWN, false],
+  ] as const) {
+    const session = createSession("vite");
+    try {
+      const watch = {};
+      const config = {
+        build: { watch },
+        command: "build",
+        optimizeDeps: {},
+        resolve: { alias: [] },
+        root: session.project.root,
+      };
+      await run(
+        (session.raw.vite as Record<string, unknown>).configResolved,
+        session.context(meta),
+        config,
+      );
+      assert.equal(config.build.watch !== watch, prepared);
+    } finally {
+      session.project.release();
+    }
+  }
+}
+
 async function assertServers(): Promise<void> {
   for (const watch of [{}, null]) {
     const session = createSession("vite");
@@ -358,16 +393,31 @@ async function assertCompilers(): Promise<void> {
           assert.equal(rules[0]!.use({ resource }).length, loaders);
 
         const dependencies: string[] = [];
+        const loaderContext = {
+          addDependency: (file: string) => void dependencies.push(file),
+        };
         const context = {
           addWatchFile: () => assert.fail("the loader owns the channel"),
           getNativeBuildContext: () => ({
             compiler,
             framework,
-            loaderContext: {
-              addDependency: (file: string) => void dependencies.push(file),
-            },
+            loaderContext,
           }),
         };
+        const { project } = session;
+        const source = project.read("a.ts");
+        project.answer = async () => ({
+          ...project.compiled(),
+          sourceMaps: {
+            "src/a.ts": {
+              mappings: "AAAA",
+              names: [],
+              sources: ["a.ts"],
+              sourcesContent: [source],
+              version: 3,
+            },
+          },
+        });
         const only = (...calls: string[]) => (watchMode ? calls : []);
         await run(session.raw.buildStart, context);
         assert.deepEqual(
@@ -375,7 +425,13 @@ async function assertCompilers(): Promise<void> {
           only("bridge open polling", "bridge begin 1"),
         );
         await session.transform(context, "a.ts");
+        // The loader that runs next hands the map on, which this one cannot.
+        const stashed = TTSC_SOURCE_MAP_STASH.get(loaderContext);
+        assert.equal(stashed?.code, `/* compiled */ ${source}`);
+        assert.deepEqual(stashed.map?.sourcesContent, [source]);
+        TTSC_SOURCE_MAP_STASH.delete(loaderContext);
         await session.transform(context, "b.ts");
+        assert.equal(TTSC_SOURCE_MAP_STASH.has(loaderContext), false);
         assert.equal(session.asked(), 1);
         assert.deepEqual(dependencies, [session.record, session.record]);
         assert.deepEqual(
@@ -400,6 +456,45 @@ async function assertCompilers(): Promise<void> {
         session.project.release();
       }
     }
+}
+
+/**
+ * A record nothing can prove stops every start, and one proof serves the later
+ * passes of a session.
+ */
+async function assertRefusedRecords(): Promise<void> {
+  const session = createSession("webpack");
+  const toolDirectory = fallbackToolDirectoryLocation(session.project.root);
+  assert.ok(toolDirectory);
+  try {
+    const records = path.join(toolDirectory, "records");
+    prepareProjectRecordDirectory(records, true);
+    const blocked = path.join(records, "blocked.json");
+    fs.mkdirSync(blocked);
+    const context = {
+      getNativeBuildContext: () => ({
+        compiler: { watchMode: true },
+        framework: "webpack",
+      }),
+    };
+    const start = () => run(session.raw.buildStart, context);
+    const refused = /unsafe private project records/;
+    assert.throws(start, refused);
+    assert.throws(start, refused, "the next start proves them again");
+    assert.deepEqual(session.calls(), [
+      "bridge open",
+      "bridge begin 1",
+      "bridge begin 2",
+    ]);
+    fs.rmdirSync(blocked);
+    start();
+    fs.mkdirSync(blocked);
+    start();
+    assert.deepEqual(session.calls(), ["bridge begin 3", "bridge begin 4"]);
+  } finally {
+    session.project.release();
+    fs.rmSync(toolDirectory, { force: true, recursive: true });
+  }
 }
 
 async function assertFarm(): Promise<void> {

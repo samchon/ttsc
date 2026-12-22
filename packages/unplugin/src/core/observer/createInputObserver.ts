@@ -44,6 +44,7 @@ import { realpath } from "./realpath";
 import { selectRecursiveWatch } from "./selectRecursiveWatch";
 import { someSet } from "./someSet";
 import { ttscWriteDirectories } from "./ttscWriteDirectories";
+import { wallClockMovedBack } from "./wallClockMovedBack";
 
 /**
  * The adapter's observer of compiler inputs, keyed by owner: each owner
@@ -456,7 +457,7 @@ export function createInputObserver(
       changes.set(key, changeSequence);
     }
     for (const key of parents) changes.set(key, changeSequence);
-    if (changes.size > MAX_CHANGE_HISTORY) {
+    if (changes.size > (operations.historyLimit ?? MAX_CHANGE_HISTORY)) {
       changes.clear();
       historyFloor = changeSequence;
     }
@@ -1620,24 +1621,6 @@ export function createInputObserver(
 const MAX_EXTERNAL_WATCH_SCOPES = 16;
 
 const MAX_CHANGE_HISTORY = 100_000;
-
-/**
- * Whether the wall clock, which stamps writes, was set back since the last
- * call: it then advanced less than the monotonic one. The first call answers
- * true. A clock being slewed also answers true at times, which costs one
- * probe.
- */
-function wallClockMovedBack(): () => boolean {
-  let wall = Infinity;
-  let monotonic = 0;
-  return () => {
-    const now = { monotonic: performance.now(), wall: Date.now() };
-    const moved = now.wall - wall < Math.floor(now.monotonic - monotonic) - 1;
-    wall = now.wall;
-    monotonic = now.monotonic;
-    return moved;
-  };
-}
 
 /** Whether a condition is proven by the input's captured content baseline. */
 function provesContent(condition: InputCondition): boolean {

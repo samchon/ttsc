@@ -263,6 +263,25 @@ function assertAffectedFilesMatchTheirWatchLists(root: string): void {
     );
     answers.add(selected.map((file) => path.basename(file)).join());
   }
+  // A host may ask through a linked directory. The changed file reaches itself
+  // through its cycle, and its own change is still no input of it.
+  const alias = path.join(root, "alias");
+  fs.symlinkSync(
+    root,
+    alias,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const affectedByA = authored.select(new Set([path.join(root, "a.ts")]));
+  assert.deepEqual(
+    ["a.ts", "b.ts", "alone.ts"].map((name) =>
+      [root, alias].map((directory) => affectedByA(path.join(directory, name))),
+    ),
+    [
+      [false, false],
+      [true, true],
+      [false, false],
+    ],
+  );
   // The graph separates the conditions, so equal answers are not all alike.
   for (const answer of [
     "",

@@ -76,6 +76,9 @@ export interface InputObserverOperations {
    */
   filesystem?: TtscTransformFilesystemOperations;
 
+  /** How many names of changed paths are remembered, 100,000 if omitted. */
+  historyLimit?: number;
+
   /** Identity-comparison path grammar override; not a replacement filesystem. */
   platform?: NodeJS.Platform;
 

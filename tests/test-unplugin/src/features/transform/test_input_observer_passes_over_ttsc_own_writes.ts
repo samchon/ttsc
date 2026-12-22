@@ -24,6 +24,8 @@ import { observerWaves } from "../../internal/observerWaves";
  * 2. Emit the input's own event: its owner reloads.
  * 3. Register an input that lies inside the cache, change it, and emit its event:
  *    a directory holding an input is still heard.
+ * 4. Open over a cache that cannot be named, remove what blocks it, and emit a
+ *    write there before and after: only the later one is passed over.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives the actual createInputObserver through its watch seam over real temporary files, and reads the owners it reports.
  * @evidence contracts/testing.md#independent-expectations A change can only be reported by a recheck, so an unreported change proves the passed-over events rechecked nothing, and the input's own event proves the observer still hears it.
@@ -94,6 +96,58 @@ export async function test_input_observer_passes_over_ttsc_own_writes(): Promise
       [[path.join(root, "inside-owner")]],
       "the cache holding an input is not passed over",
     );
+  } finally {
+    await observer.dispose();
+  }
+  await assertLateCacheIsNamed();
+}
+
+/**
+ * A file stands where the cache belongs while the observer opens, so the cache
+ * has no name yet. It has one once the file is gone, and no reopening says so.
+ */
+async function assertLateCacheIsNamed(): Promise<void> {
+  const root = fs.realpathSync.native(
+    TestProject.createProject({
+      "input.ts": "1",
+      "node_modules/.cache": "",
+      "package.json": "{}",
+    }),
+  );
+  const input = path.join(root, "input.ts");
+  const owner = path.join(root, "owner");
+  const blocked = path.join(root, "node_modules", ".cache");
+  const written = path.join(blocked, "ttsc", "identities", "0123.json");
+  assert.throws(() => pluginSourceProofStorage(root), /unsafe/);
+  const reports: string[][] = [];
+  let emit!: (eventType: string, file: string | null) => void;
+  const observer = createInputObserver(
+    ({ reload }) => reports.push([...reload]),
+    {
+      caseSensitive: () => process.platform !== "win32",
+      poll: () => ({ close: () => undefined }),
+      watch: (_root, listener) => {
+        emit = listener;
+        return { close: () => undefined };
+      },
+    },
+  );
+  try {
+    observer.open(root, false);
+    for (const [text, named] of [
+      ["2", false],
+      ["3", true],
+    ] as const) {
+      if (named) fs.rmSync(blocked);
+      observer.replace(owner, [{ file: input }]);
+      fs.writeFileSync(input, text);
+      emit("change", written);
+      await observerWaves();
+      assert.deepEqual(reports.splice(0), named ? [] : [[owner]]);
+    }
+    emit("change", input);
+    await observerWaves();
+    assert.deepEqual(reports, [[owner]]);
   } finally {
     await observer.dispose();
   }
