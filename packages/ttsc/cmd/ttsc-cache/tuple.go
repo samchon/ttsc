@@ -99,19 +99,22 @@ func runGoProbe(goBinary string, arguments ...string) ([]byte, error) {
   diagnostic := boundedBuffer{limit: 16 << 10}
   command.Stderr = &diagnostic
   if err := command.Run(); err != nil {
-    return nil, fmt.Errorf("stock Go probe %s failed: %w (%s)", strings.Join(arguments, " "), err, strings.TrimSpace(diagnostic.String()))
+    return nil, fmt.Errorf("stock Go probe %s failed: %w (%s)", strings.Join(arguments, " "), err, strings.TrimSpace(diagnostic.buffer.String()))
   }
-  return output.Bytes(), nil
+  return output.buffer.Bytes(), nil
 }
 
+// boundedBuffer refuses what a probe writes past its limit. The buffer is not
+// embedded: its ReadFrom would be promoted, and the copy of a process's stream
+// prefers that to Write, which holds the limit.
 type boundedBuffer struct {
-  bytes.Buffer
-  limit int
+  buffer bytes.Buffer
+  limit  int
 }
 
-func (buffer *boundedBuffer) Write(value []byte) (int, error) {
-  if len(value) > buffer.limit-buffer.Len() {
+func (bounded *boundedBuffer) Write(value []byte) (int, error) {
+  if len(value) > bounded.limit-bounded.buffer.Len() {
     return 0, errors.New("stock Go identity output is too large")
   }
-  return buffer.Buffer.Write(value)
+  return bounded.buffer.Write(value)
 }
