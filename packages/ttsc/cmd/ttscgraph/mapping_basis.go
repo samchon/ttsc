@@ -33,8 +33,9 @@ type mappingInput struct {
 }
 
 // beginMapping takes the basis of the load or edit that follows. baseline holds
-// the states the resident Program was built from when an edit starts from it: a
-// file mapped from an older state is reused, and keeps depending on it.
+// the states the resident Program was built from when an edit starts from it:
+// its mappers stay open, and one may still use what it read when it opened the
+// project.
 func (s *graphSession) beginMapping(baseline map[string]diskState) {
   if s.disk == nil {
     s.disk = newDiskWitness(s.cwd)

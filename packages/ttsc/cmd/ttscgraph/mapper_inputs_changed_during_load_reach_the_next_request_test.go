@@ -5,6 +5,7 @@ import (
   "path/filepath"
   "runtime"
   "slices"
+  "sync"
   "testing"
   "time"
 
@@ -23,8 +24,8 @@ import (
 //  1. Create the mapper's schema right after it was missed by the first load.
 //     Rewrite it during a reload and during an edit of the mapped file.
 //  2. Require one reload with the new schema, and then an unchanged answer.
-//  3. Move the schema between a request's comparison and its work, and require an
-//     edit to start from the resident state and a reload from the disk.
+//  3. Move the schema after a request compared it, while an edit rebuilds the
+//     Program over the same open mapper, and require the same.
 //  4. Judge single inputs over supplied metadata: known ones by what they were
 //     before the load, others by the clock reference that precedes it.
 //
@@ -43,7 +44,9 @@ func TestMapperInputsChangedDuringLoadReachTheNextRequest(t *testing.T) {
   settings, data := filepath.Join(root, "tsconfig.json"), filepath.Join(root, "answer.data")
   schema := filepath.Join(root, "node_modules", "minimal-mapper", "schema.txt")
   writeGraphFile(t, settings, config)
-  writeGraphFile(t, filepath.Join(root, "index.ts"), "import { answer } from \"./answer.data\";\nexport const check: number = answer;\n")
+  const source = "import { answer } from \"./answer.data\";\nexport const check: number = answer;\n"
+  index := filepath.Join(root, "index.ts")
+  writeGraphFile(t, index, source)
   writeGraphFile(t, data, "first\n")
   writeGraphFile(t, filepath.Join(root, "node_modules", "minimal-mapper", "package.json"), `{
   "name": "minimal-mapper",
@@ -107,26 +110,19 @@ func TestMapperInputsChangedDuringLoadReachTheNextRequest(t *testing.T) {
     }
   }
 
-  // An edit starts from what the resident Program was mapped from, even when the
-  // file moved after the request compared it. A reload starts from the disk.
-  writeGraphFile(t, schema, "4")
-  session.disk.begin()
-  for _, start := range []struct {
-    baseline map[string]diskState
-    resident bool
-  }{{session.auxStates, true}, {nil, false}} {
-    session.beginMapping(start.baseline)
-    judged := 0
-    for path, input := range session.mapping.known {
-      if filepath.Base(path) == filepath.Base(schema) {
-        judged++
-        if (input.state == session.auxStates[path]) != start.resident {
-          t.Errorf("the basis knows %+v of the moved schema, want the resident state %v", input.state, start.resident)
-        }
-      }
+  // The request has compared the schema when it looks at the sources, and the
+  // open mapper may still use the former one.
+  writeGraphFile(t, index, source+"export type { Answer } from \"./answer.data\";\n")
+  var once sync.Once
+  session.disk.metadata = func(path string) diskMetadata {
+    if filepath.Base(path) == filepath.Base(index) {
+      once.Do(func() { writeGraphFile(t, schema, "4") })
     }
-    if judged != 1 {
-      t.Errorf("the basis knows %d schemas, want 1", judged)
+    return readDiskMetadata(path)
+  }
+  for step, want := range []string{serveModeRebuild, serveModeReload, serveModeUnchanged} {
+    if _, mode, _, err := snapshotGraphState(session); err != nil || mode != want {
+      t.Fatalf("request %d after a schema that moved behind its comparison: mode=%s error=%v, want %s", step+1, mode, err, want)
     }
   }
 
