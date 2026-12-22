@@ -183,12 +183,10 @@ type loadProgramOptions struct {
   // operating system. A resident editor passes the overlay that holds unsaved
   // buffers.
   fs vfs.FS
-  // rootsOnly parses the files the project selected and nothing they lead to:
-  // no import, reference, automatic type package or default library. Only a
-  // caller that reads syntax alone may set it. Module lookups still run, because
-  // the compiler finds a file's package scope, which decides its module format,
-  // in the same step.
-  rootsOnly bool
+  // configOnly reads the project's configuration and builds no Program. The
+  // result knows the selected files and the options, and has nothing to close.
+  // Only a caller that parses each file by itself may set it.
+  configOnly bool
 }
 
 // loadProgram parses the given tsconfig and builds a Program. When
@@ -287,13 +285,13 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if options.forceEmit {
     forceEmit(parsed)
   }
-  if options.rootsOnly {
-    selectRootsOnly(parsed)
-  }
   if options.outDir != "" {
     overrideOutDir(cwdDir, parsed, options.outDir)
   }
   applyThreading(parsed, options.singleThreaded, options.checkers)
+  if options.configOnly {
+    return &program{cwd: cwd, parsed: parsed}, nil, nil
+  }
   // The parsed project decides whether its content mappers run, so the
   // Program's host is built only now, over the same filesystem.
   var lookups *programLookups
@@ -1551,19 +1549,6 @@ func forceNoEmit(parsed *tsoptions.ParsedCommandLine) {
     return
   }
   parsed.ParsedConfig.CompilerOptions.NoEmit = shimcore.TSTrue
-}
-
-// selectRootsOnly keeps the Program at the files the project selected. See
-// loadProgramOptions.rootsOnly.
-func selectRootsOnly(parsed *tsoptions.ParsedCommandLine) {
-  if parsed == nil || parsed.ParsedConfig == nil || parsed.ParsedConfig.CompilerOptions == nil {
-    return
-  }
-  options := parsed.ParsedConfig.CompilerOptions
-  options.NoResolve = shimcore.TSTrue
-  options.NoLib = shimcore.TSTrue
-  // An empty list selects no type package; nil selects every installed one.
-  options.Types = []string{}
 }
 
 // parseTsgoArgs runs forwarded tsgo CLI flags through TypeScript-Go's own

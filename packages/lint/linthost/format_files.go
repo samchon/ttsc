@@ -1,15 +1,17 @@
 package linthost
 
 import (
-  "cmp"
   "fmt"
   "io"
   "slices"
   "strings"
+  "sync/atomic"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
   shimparser "github.com/microsoft/typescript-go/shim/parser"
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 )
 
 // formatOutcome is what a format command has to say after its last write.
@@ -89,13 +91,16 @@ func (e *Engine) formatsAlone() bool {
 // a type graph. Production leaves it nil.
 var formatObserved *formatWork
 
-// formatWork counts what formatProject read, walked and wrote.
+// formatWork counts what formatProject did. Loaded is the files read and parsed
+// for the first time, Parsed every further parse.
 type formatWork struct {
   Loaded, Walks, Parsed, Written int
 }
 
 // formattedSource is one source text brought to its settled form.
 type formattedSource struct {
+  // file is nil once a file is known to need neither a write nor a report, so
+  // that its tree does not stay until the last file is done.
   file *shimast.SourceFile
   // text is the last text reached, equal to file's when nothing changed.
   text  string
@@ -109,38 +114,91 @@ type formattedSource struct {
 // formatProject formats every file of the project for an engine whose rules
 // need nothing but the file.
 //
-// Such rules leave no reason to load what the files import, nor to load the
-// project again after a pass. Each file is therefore brought to its settled
-// text in memory, on as many workers as lint uses, and written at most once.
-// Nothing is written before every file is done, so the writes and their first
-// error follow path order.
+// Such rules leave no use for a Program, whose construction resolves every
+// import (samchon/ttsc#2485). The project's configuration names the files, and
+// each is read, parsed and brought to its settled text in memory, on as many
+// workers as lint uses, and written at most once. Nothing is written before
+// every file is done, so the writes and their first error follow path order.
 func formatProject(opts *subcommandOpts, engine *Engine, stderr io.Writer) (formatOutcome, int) {
-  prog, code := loadFixProgram(opts, loadProgramOptions{rootsOnly: true}, stderr)
+  project, code := loadFixProgram(opts, loadProgramOptions{configOnly: true}, stderr)
   if code != 0 {
     return formatOutcome{}, code
   }
-  defer prog.close()
 
-  files := prog.projectSourceFiles()
-  slices.SortFunc(files, func(a, b *shimast.SourceFile) int {
-    return cmp.Compare(a.FileName(), b.FileName())
-  })
+  names := formattableFileNames(project.parsed.FileNames(), project.parsed.CompilerOptions().GetAllowJS())
   workers := lintWorkers()
-  if engine.runsSerial() || prog.tsProgram.SingleThreaded() {
+  if engine.runsSerial() || project.parsed.CompilerOptions().SingleThreaded.IsTrue() {
     workers = 1
   }
-  formatter := fileFormatter{engine: engine, currentDirectory: prog.cwd, cycle: &cycleMemo{}}
-  results := make([]formattedSource, len(files))
-  runWorkers(workers, len(files), func(i int) {
-    results[i] = formatter.format(files[i])
+  formatter := fileFormatter{engine: engine, currentDirectory: project.cwd, cycle: &cycleMemo{}}
+  results := make([]formattedSource, len(names))
+  var loaded atomic.Int32
+  runWorkers(workers, len(names), func(i int) {
+    // The compiler passes over a listed file that does not exist, too.
+    if text, ok := osvfs.FS().ReadFile(names[i]); ok {
+      loaded.Add(1)
+      results[i] = formatter.formatText(names[i], text)
+    }
   })
 
   outcome, work := formatter.publish(diskSources, results)
   if formatObserved != nil {
-    work.Loaded = len(prog.tsProgram.SourceFiles())
+    work.Loaded = int(loaded.Load())
     *formatObserved = work
   }
   return outcome, 0
+}
+
+// formattableFileNames returns the selected files a format command may edit,
+// sorted. A project can list a JavaScript file without allowing JavaScript; the
+// compiler then leaves the file out, and so does this.
+func formattableFileNames(selected []shimtspath.RootedFilePath, allowJS bool) []shimtspath.RootedFilePath {
+  names := make([]shimtspath.RootedFilePath, 0, len(selected))
+  for _, name := range selected {
+    if isTypeScriptSourceFileName(string(name)) || allowJS && isLintSourceFileName(string(name)) {
+      names = append(names, name)
+    }
+  }
+  slices.Sort(names)
+  return slices.Compact(names)
+}
+
+// formatText formats the text of the file called name, and drops its tree when
+// nothing is left to do with it.
+func (f fileFormatter) formatText(name shimtspath.RootedFilePath, text string) formattedSource {
+  file, parses := parseToFormat(name, text)
+  result := f.format(file)
+  result.parsed += parses - 1
+  if result.text == text && len(file.Diagnostics()) == 0 && result.unsettled == nil && result.corrupted == nil {
+    return formattedSource{walks: result.walks, parsed: result.parsed}
+  }
+  return result
+}
+
+// parseToFormat parses text and reports how many parses that took.
+//
+// The project may treat the file as a module or as a script, by options and a
+// package.json this command does not consult. The module reading is safe for
+// both: it only withholds the trailing comma of a script's call to something
+// named `await` (samchon/ttsc#2285). A script can also use `await` in a way that
+// no module may, so a text with syntax errors is read again as its own syntax
+// says, and the reading with fewer errors counts.
+func parseToFormat(name shimtspath.RootedFilePath, text string) (*shimast.SourceFile, int) {
+  kind := scriptKindForPath(string(name))
+  parse := func(module bool) *shimast.SourceFile {
+    return shimparser.ParseSourceFile(shimast.SourceFileParseOptions{
+      FileName:                       name,
+      ExternalModuleIndicatorOptions: shimast.ExternalModuleIndicatorOptions{Force: module},
+    }, text, kind)
+  }
+  file := parse(true)
+  if len(file.Diagnostics()) == 0 {
+    return file, 1
+  }
+  if own := parse(false); len(own.Diagnostics()) < len(file.Diagnostics()) {
+    file = own
+  }
+  return file, 2
 }
 
 // sourceStore is where formatted files come from and go to.
@@ -167,6 +225,11 @@ type fileFormatter struct {
 func (f fileFormatter) publish(sources sourceStore, results []formattedSource) (formatOutcome, formatWork) {
   outcome, work := formatOutcome{}, formatWork{}
   for _, result := range results {
+    if result.file == nil {
+      work.Walks += result.walks
+      work.Parsed += result.parsed
+      continue
+    }
     path := absoluteProjectPath(f.currentDirectory, string(result.file.FileName()))
     result, wrote, err := f.write(sources, path, result)
     if err != nil {
