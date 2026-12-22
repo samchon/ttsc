@@ -87,6 +87,16 @@ export const test_pruneplugincacheroot_preserves_owned_entries = (): void => {
     });
     assert.equal(fs.existsSync(activeLegacy), true);
     assert.equal(fs.existsSync(activeV3), true);
+    assert.equal(
+      fs
+        .readFileSync(
+          path.join(`${activeV3}.lock.v3`, "current", "generation"),
+          "utf8",
+        )
+        .trim(),
+      lease.generation,
+      "the pass took the lock from its live holder",
+    );
     assert.equal(fs.existsSync(returned), true);
     assert.equal(fs.existsSync(evictable), false);
     assert.equal(fs.existsSync(readLately), true);

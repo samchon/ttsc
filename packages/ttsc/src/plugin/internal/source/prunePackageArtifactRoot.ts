@@ -20,6 +20,8 @@ import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
  *
  * @param options.inspect Metadata of one entry, replaceable by tests.
  * @param options.maxEntries Entries a kept population may have.
+ * @param options.startHeartbeat Starts what keeps the maintenance record fresh,
+ *   or returns `undefined` where nothing can.
  * @evidence contracts/common.md#principled-implementation The same maintenance and native-guard gates used by the owning Go cache precede deletion of the sibling artifact population.
  * @evidence contracts/common.md#clear-and-simple-design One idle/size decision reclaims a complete base-and-overlay generation, leaving future builds to prepare a fresh root.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown files, aliases and unresolved native owners refuse reclamation rather than being silently ignored.
@@ -36,6 +38,7 @@ export function prunePackageArtifactRoot(
   options: {
     inspect?: (file: string) => IArtifactEntry;
     maxEntries?: number;
+    startHeartbeat?: (file: string) => { stop: () => void } | undefined;
   } = {},
 ): void {
   let intent:
@@ -51,15 +54,16 @@ export function prunePackageArtifactRoot(
         SourceBuildCacheLayout.PACKAGE_ARTIFACTS_DIRNAME
     )
       return;
-    const info = fs.lstatSync(artifactRoot);
-    if (!info.isDirectory() || info.isSymbolicLink()) return;
+    // A link is no directory here, whatever it points at.
+    if (!fs.lstatSync(artifactRoot).isDirectory()) return;
     const physical = fs.realpathSync.native(artifactRoot);
-    if (path.dirname(physical) !== parent) return;
     if (SourceNativeRetirement.isProtected(physical)) return;
 
     intent = GoBuildCacheCoordination.createGoBuildCacheCoordinationRecord(
       cacheRoot,
       GoBuildCacheCoordination.GO_BUILD_CACHE_MAINTENANCE_DIR,
+      undefined,
+      options.startHeartbeat,
     );
     if (!intent.startHeartbeat()) return;
     if (
@@ -92,10 +96,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const GIB = 1024 * 1024 * 1024;
 
 /** What the count reads of one entry. */
-type IArtifactEntry = Pick<
-  fs.Stats,
-  "isDirectory" | "isFile" | "isSymbolicLink" | "size"
->;
+type IArtifactEntry = Pick<fs.Stats, "isDirectory" | "isFile" | "size">;
 
 /**
  * Whether `root` holds more than 16 GiB or `maxEntries` entries. An entry that
@@ -114,10 +115,10 @@ function exceedsArtifactBudget(
       if (++entries > maxEntries) return true;
       const child = path.join(directory, name);
       const info = inspect(child);
-      if (info.isSymbolicLink()) throw new Error("aliased artifact entry");
       if (info.isDirectory()) {
         if (walk(child, depth + 1)) return true;
       } else if (info.isFile()) total += info.size;
+      // A link is neither, whatever it points at.
       else throw new Error("unknown artifact entry");
     }
     return false;

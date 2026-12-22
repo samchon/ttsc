@@ -126,12 +126,7 @@ function canonicalPluginCacheProtectedEntries(
 ): Set<string> {
   const protectedEntries = new Set<string>();
   for (const entry of entries) {
-    const candidate = path.resolve(entry);
-    const stats = fs.lstatSync(candidate);
-    if (!stats.isDirectory() || stats.isSymbolicLink()) {
-      throw new Error(`ttsc: unsafe protected plugin cache entry: ${entry}`);
-    }
-    const physical = fs.realpathSync.native(candidate);
+    const physical = fs.realpathSync.native(path.resolve(entry));
     if (path.dirname(physical) !== root) {
       throw new Error(
         `ttsc: protected plugin cache entry escaped root: ${entry}`,
@@ -157,7 +152,6 @@ function prunePluginCacheEntries(
     (entry) =>
       options.now - entry.lastUsedAt <= CachePrunePolicy.ENTRY_MAX_AGE_MS ||
       options.protectedEntries.has(entry.dir) ||
-      pluginCacheEntryHasActiveBuild(entry) ||
       !removeCacheEntry(entry),
   );
   let total = remaining.reduce((sum, entry) => sum + entry.size, 0);
@@ -355,6 +349,7 @@ function removeCacheEntry(entry: PluginCacheEntry): boolean {
   const lockDir = `${entry.dir}.lock`;
   let lease: PluginBuildLockLease | null = null;
   try {
+    // A key with a native guard is not acquired, and only its holder adds one.
     lease = acquireForRemoval(lockDir);
     if (
       lease === null ||
@@ -364,9 +359,6 @@ function removeCacheEntry(entry: PluginCacheEntry): boolean {
     ) {
       return false;
     }
-    SourceNativeRetirement.assertReleasable(
-      PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir),
-    );
     fs.rmSync(entry.dir, { recursive: true, force: true });
     if (fs.existsSync(entry.dir)) return false;
     return true;

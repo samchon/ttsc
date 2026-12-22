@@ -9,12 +9,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies the package artifact root goes only when it is due and wholly owned.
  *
- * 1. Prune at the idle, size and entry limits, and one step past each.
+ * 1. Prune at the idle, size and entry limits, and one step past each. A root
+ *    without a recorded use is not idle.
  * 2. Prune an expired root at the deepest known level, and one level below it.
  * 3. Prune expired roots with a linked and an unknown entry, a root of another
  *    name, one beside another cache and one that is a link: all stay.
  * 4. Prune an expired root under a pending, then an unknown native owner, and
- *    after a joined one.
+ *    after a joined one. Prune one without a heartbeat, and one whose native
+ *    owner appears once the pass began: both stay. No pass leaves a record.
  *
  * @evidence contracts/testing.md#behavioral-verification Each row calls the shipped collector on real directories and checks whether the root and what a link leads to exist afterwards.
  * @evidence contracts/testing.md#independent-expectations Thirty days, sixteen GiB, 100000 entries by a smaller stand-in and six levels are written out as literals.
@@ -47,12 +49,25 @@ export function test_prunepackageartifactroot_decides_by_budget_age_and_ownershi
     entry: { artifacts: string; cache: string },
     options?: Options,
   ): boolean => {
-    prunePackageArtifactRoot(entry.cache, entry.artifacts, now, options);
+    let running = 0;
+    prunePackageArtifactRoot(entry.cache, entry.artifacts, now, {
+      startHeartbeat: () => (++running, { stop: () => --running }),
+      ...options,
+    });
+    assert.equal(running, 0, "the pass left its heartbeat running");
+    const records = maintenance(entry);
+    if (fs.existsSync(records))
+      assert.deepEqual(fs.readdirSync(records), [], "a record would block Go");
     return fs.existsSync(entry.artifacts);
   };
+  const maintenance = (entry: { cache: string }): string =>
+    path.join(entry.cache, ".ttsc-maintenance");
 
   assert.equal(survives(seed(month)), true, "idle for exactly the limit");
   assert.equal(survives(seed(month + 1)), false, "idle past the limit");
+  const undated = seed(month + 1);
+  fs.rmSync(path.join(undated.artifacts, ".last-used"));
+  assert.equal(survives(undated), true, "no use is recorded");
 
   const sized = (total: number): boolean => {
     const entry = seed(0);
@@ -140,22 +155,47 @@ export function test_prunepackageartifactroot_decides_by_budget_age_and_ownershi
         SourceNativeRetirement.registerSharedRoot(owned.artifacts);
         SourceNativeRetirement.begin("build");
         assert.equal(survives(owned), true, "a pending native owner");
+        assert.equal(
+          fs.existsSync(maintenance(owned)),
+          false,
+          "a pass that cannot remove anything holds no build up",
+        );
         SourceNativeRetirement.settle("build", outcome);
         assert.equal(survives(owned), outcome === "unknown", outcome);
       },
     );
   }
+
+  const unfresh = seed(month + 1);
+  assert.equal(
+    survives(unfresh, { startHeartbeat: () => undefined }),
+    true,
+    "no heartbeat can start",
+  );
+  assert.equal(survives(unfresh), false, "the same root with a heartbeat");
+  const late = seed(month + 1);
+  assert.equal(
+    survives(late, {
+      startHeartbeat: () => {
+        const guards = path.join(late.artifacts, ".ttsc-native-retirements");
+        fs.mkdirSync(guards);
+        fs.writeFileSync(path.join(guards, "guard.json"), "{}");
+        return { stop: () => undefined };
+      },
+    }),
+    true,
+    "a native owner that came while the pass began",
+  );
 }
 
 /** Metadata of an entry this system may not be able to create. */
 function supplied(
   kind: "file" | "other",
   size: number,
-): Pick<fs.Stats, "isDirectory" | "isFile" | "isSymbolicLink" | "size"> {
+): Pick<fs.Stats, "isDirectory" | "isFile" | "size"> {
   return {
     isDirectory: () => false,
     isFile: () => kind === "file",
-    isSymbolicLink: () => false,
     size,
   };
 }

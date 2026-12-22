@@ -59,4 +59,19 @@ export interface IGoBuildCachePruneOptions {
    * @evidence contracts/portability.md#os-neutral-implementation The file is a native path, and a refusal by any system arrives as a thrown error.
    */
   remove?: (file: string) => void;
+
+  /**
+   * Starts what keeps the maintenance record fresh, or returns `undefined`
+   * where nothing can; `startGoBuildCacheHeartbeat` by default.
+   *
+   * @evidence contracts/common.md#principled-implementation Without a fresh record a build would take the pass for abandoned, so whether the refresher started decides whether anything is removed.
+   * @evidence contracts/common.md#clear-and-simple-design One start with one release; the collector keeps the decision.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A substitute that starts nothing returns `undefined`, and the pass then yields.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the effect, the refusal and the default.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The member declares a signature only; the record releases what was started.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only and chooses no strategy.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only and shares no work.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The member passes a native path through unchanged; the default owns the thread and process interfaces.
+   */
+  startHeartbeat?: (file: string) => { stop: () => void } | undefined;
 }

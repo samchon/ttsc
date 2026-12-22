@@ -16,7 +16,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Seed ordered object populations and prune to literal byte budgets.
  * 2. Contrast an expired prepared lease with a real admitted and closed lease.
  * 3. Refuse one removal, and require the recent cohort kept and an earlier next
- *    pass; stay between target and limit, and require nothing removed.
+ *    pass; stay between target and limit, and require nothing removed. Prune
+ *    without a heartbeat and beside a native owner, and require nothing
+ *    removed; then require the oldest object alone removed.
  * 4. Prune a cache that links to objects outside it, and require those kept.
  * 5. Prune after a future marker and verify the external hard-link target.
  * 6. Resolve caller-owned caches and verify the entries remain untouched.
@@ -179,19 +181,25 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
   // away. Only Go's own two-digit directories hold objects.
   const calmCache = path.join(root, "calm-objects");
   const calm = [
-    writeObject(calmCache, "40", now - 240 * minute),
-    writeObject(calmCache, "41", now - 180 * minute, "123456"),
+    writeObject(calmCache, "41", now - 240 * minute),
+    writeObject(calmCache, "40", now - 180 * minute, "123456"),
   ];
   const others = ["4", "420", "zz", "trim"].map((name) =>
     writeObject(calmCache, name, now - 240 * minute, "123456789012"),
   );
-  const pruneCalm = (maxBytes: number, targetBytes: number): void =>
+  type Options = Parameters<typeof pruneGoBuildCacheRoot>[1];
+  const pruneCalm = (
+    maxBytes: number,
+    targetBytes: number,
+    options?: Options,
+  ): void =>
     pruneGoBuildCacheRoot(calmCache, {
       force: true,
       maxBytes,
       now,
       protectedAgeMs: 0,
       targetBytes,
+      ...options,
     });
   pruneCalm(12, 8);
   assert.deepEqual(calm.map(fs.existsSync), [true, true]);
@@ -199,6 +207,33 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
     fs.readFileSync(path.join(calmCache, ".ttsc-gc"), "utf8"),
     `${now}\n`,
   );
+
+  // A pass without a heartbeat, or beside a native owner, removes nothing. The
+  // owner may come once the pass began; one that was there costs no record.
+  const guard = path.join(calmCache, ".ttsc-native-retirements");
+  const claim = (): void => {
+    fs.mkdirSync(guard);
+    fs.writeFileSync(path.join(guard, "guard.json"), "{}");
+  };
+  const maintenance = path.join(calmCache, ".ttsc-maintenance");
+  pruneCalm(0, 0, { startHeartbeat: () => undefined });
+  assert.deepEqual(calm.map(fs.existsSync), [true, true]);
+  pruneCalm(0, 0, {
+    startHeartbeat: () => {
+      claim();
+      return { stop: () => undefined };
+    },
+  });
+  assert.deepEqual(calm.map(fs.existsSync), [true, true]);
+  fs.rmdirSync(maintenance);
+  pruneCalm(0, 0);
+  assert.deepEqual(calm.map(fs.existsSync), [true, true]);
+  assert.equal(fs.existsSync(maintenance), false);
+  fs.rmSync(guard, { recursive: true });
+
+  // The oldest object goes first, and nothing more once the target is reached.
+  pruneCalm(9, 6);
+  assert.deepEqual(calm.map(fs.existsSync), [false, true]);
   pruneCalm(0, 0);
   assert.deepEqual(calm.map(fs.existsSync), [false, false]);
   assert.deepEqual(others.map(fs.existsSync), [true, true, true, true]);

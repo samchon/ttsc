@@ -18,7 +18,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Leave coordination directories whose holders ended: one goes when its binary
  *    is gone. It stays while the binary exists, a retired holder lives, a
- *    native build protects it, or somebody holds the lock, who keeps it.
+ *    native build protects it, or somebody holds the lock, who keeps it. A
+ *    link in its place is not followed.
  * 2. Acquire the removed key again: it starts anew. An acquisition whose directory
  *    is removed under it gets nothing and leaves nothing.
  * 3. Let a build finish right before the collector takes a key, and let another
@@ -89,8 +90,17 @@ export function test_pruneplugincacheroot_removes_what_superseded_keys_left(): v
   write(path.join(keys.guarded, ".ttsc-native-retirements", "guard.json"), 0);
   const lease = acquirePluginBuildLock(lock("held"));
   assert.ok(lease);
+  // A link to a directory outside the cache, with a file of a killed waiter.
+  const outside = write(path.join(container, "outside", "clock-0a"), 31);
+  fs.symlinkSync(path.dirname(outside), `${lock("linked")}.v3`, "junction");
   prune();
   assert.deepEqual(present(keys), ["binary", "living", "guarded", "held"]);
+  assert.equal(
+    fs.readdirSync(path.join(keys.guarded, "retired")).length,
+    1,
+    "a native build protects the history too",
+  );
+  assert.equal(fs.existsSync(outside), true, "a link leads nowhere");
   assert.deepEqual(
     fs.readdirSync(root).filter((name) => name.includes("candidate-")),
     [],

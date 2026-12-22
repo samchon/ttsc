@@ -121,6 +121,7 @@ export function test_pruneplugincacheroot_preserves_live_retired_ownership(): vo
   // What a process killed while it tried a refused rename leaves.
   const probeOld = stranded(`${inside}current.`, "a", 31, "probe");
   const probeRecent = stranded(`${inside}current.`, "b", 29, "probe");
+  const probeMoved = stranded(`${live}.`, "a", 31, "probe");
 
   prunePluginCacheRoot(root, { force: true, now });
   const failures: Error[] = [];
@@ -138,6 +139,7 @@ export function test_pruneplugincacheroot_preserves_live_retired_ownership(): vo
     ["month-old layout candidate removed", layoutOld, false],
     ["month-old rename probe removed", probeOld, false],
     ["recent rename probe retained", probeRecent, true],
+    ["month-old probe in the history removed", probeMoved, false],
   ] as const) {
     try {
       assert.equal(fs.existsSync(file), expected, name);

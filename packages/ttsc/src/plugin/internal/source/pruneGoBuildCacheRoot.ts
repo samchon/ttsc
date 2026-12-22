@@ -62,6 +62,8 @@ export function pruneGoBuildCacheRoot(
     intent = GoBuildCacheCoordination.createGoBuildCacheCoordinationRecord(
       cacheRoot,
       GoBuildCacheCoordination.GO_BUILD_CACHE_MAINTENANCE_DIR,
+      undefined,
+      options.startHeartbeat,
     );
     if (!intent.startHeartbeat()) {
       // Maintenance is opportunistic. Without an independent heartbeat a
@@ -79,6 +81,8 @@ export function pruneGoBuildCacheRoot(
       return;
     }
 
+    // A build that uses this cache as its own GOCACHE publishes no lease, only a
+    // guard, and may have started since the look above.
     if (SourceNativeRetirement.isProtected(cacheRoot)) return;
     removeStagingLeftovers(cacheRoot);
     const remainingBytes = pruneGoBuildCacheEntries(cacheRoot, {

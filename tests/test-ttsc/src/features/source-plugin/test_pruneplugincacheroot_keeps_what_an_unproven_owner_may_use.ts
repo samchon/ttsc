@@ -17,10 +17,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    lives or its generation cannot be read, and not after its owner ended. A
  *    build whose lock was taken from it keeps the binary until it reports its
  *    end. A lock whose holder ended keeps nothing.
- * 2. A retired generation whose record names another generation proves nothing: it
- *    stays, and so does the binary.
+ * 2. A retired generation whose record names another generation, or that is a link,
+ *    proves nothing: it stays, and so does the binary.
  * 3. A retired generation of an ended holder goes with its holder file, unless one
- *    of its observers lives, left a malformed record, or cannot be listed.
+ *    of its observers lives, left a malformed record, or cannot be listed in
+ *    the generation itself.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped lock operations write the generations and the shipped collector runs over them; the surviving directories are compared.
  * @evidence contracts/testing.md#independent-expectations This process is the living owner, and a pid the case itself finds absent is the ended one. The expected survivors follow from those two facts.
@@ -105,6 +106,17 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
   const mismatched = seed("mismatched", 31);
   const foreign = retire(mismatched);
   record(foreign, { generation: "0".repeat(32), pid: ABSENT_PID });
+  // A retired generation that is a link to one outside the cache.
+  const linked = seed("linked", 31);
+  const link = retire(linked);
+  record(link, { pid: ABSENT_PID });
+  const outside = path.dirname(root);
+  fs.renameSync(link, path.join(outside, "generation"));
+  fs.symlinkSync(path.join(outside, "generation"), link, "junction");
+
+  // Its lock cannot be asked. Windows calls what lies below a file missing.
+  const previousRefusing = seed("previous-refusing", 31);
+  fs.writeFileSync(`${previousRefusing}.lock.v2`, "");
 
   const entries = {
     previousLiving: previous("previous-living", living, "1".repeat(32)),
@@ -115,6 +127,9 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     abandoned,
     mismatched,
     foreign,
+    linked,
+    link,
+    previousRefusing,
   };
 
   // 3. The history of an entry that stays.
@@ -143,6 +158,10 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     observersNoDirectory: tombstone((observers) =>
       fs.writeFileSync(observers, ""),
     ),
+    observersLinked: tombstone((observers) => {
+      fs.mkdirSync(path.join(outside, "nobody"));
+      fs.symlinkSync(path.join(outside, "nobody"), observers, "junction");
+    }),
   };
   const holder = path.join(
     `${fresh}.lock.v3`,
@@ -157,12 +176,16 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     "robbed",
     "mismatched",
     "foreign",
+    "linked",
+    "link",
+    ...(process.platform === "win32" ? [] : ["previousRefusing"]),
   ]);
   assert.deepEqual(present(history), [
     "observerLiving",
     "observerMalformed",
     "observerNoDirectory",
     "observersNoDirectory",
+    "observersLinked",
   ]);
   assert.equal(fs.existsSync(holder), false, "the holder file goes with it");
 

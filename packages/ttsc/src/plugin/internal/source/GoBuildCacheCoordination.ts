@@ -120,7 +120,7 @@ export namespace GoBuildCacheCoordination {
      * @evidence contracts/common.md#prohibited-implementation-shortcuts Completion persistence addresses a real failed-unlink state rather than simulating successful cleanup.
      * @evidence contracts/common.md#meaningful-documentation Native prose states ordering and its failure consequence, separated from tags.
      * @evidence contracts/portability.md#os-neutral-implementation Native worker termination and file removal failures are encapsulated by the owning callback.
-     * @evidence contracts/performance.md#efficient-algorithms Release performs task-control and guard metadata checks before atomic record cleanup, without scanning cache object contents; costs include stored path and host/PID metadata bytes and native filesystem resolution.
+     * @evidence contracts/performance.md#efficient-algorithms Release checks the task's own native boundaries before atomic record cleanup, without scanning guards or cache object contents; costs include stored path and host/PID metadata bytes and native filesystem resolution.
      *
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work This callback closes one owned task, not a reusable computation.
      *
@@ -161,6 +161,8 @@ export namespace GoBuildCacheCoordination {
    * @param directoryName The coordination directory the record goes into.
    * @param remove Deletes the finished record; a refusal leaves it marked
    *   complete.
+   * @param start Starts the refresher of the record, or returns `undefined`
+   *   where none can start.
    * @evidence contracts/common.md#principled-implementation A random process-qualified record distinguishes concurrent tasks, atomic metadata publishes active/complete states and terminal finish prevents restart.
    * @evidence contracts/common.md#clear-and-simple-design Returned callbacks close over exactly one record, heartbeat and terminal flag rather than a global task registry.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Random uniqueness and completion-before-unlink address real concurrent publication and cleanup failures; no consumer identity is privileged.
@@ -176,6 +178,9 @@ export namespace GoBuildCacheCoordination {
     root: string,
     directoryName: string,
     remove: (file: string) => void = (file) => fs.rmSync(file, { force: true }),
+    start: (
+      file: string,
+    ) => { stop: () => void } | undefined = startGoBuildCacheHeartbeat,
   ): GoBuildCacheCoordinationRecord {
     const directory = goBuildCacheCoordinationDirectory(
       root,
@@ -199,7 +204,7 @@ export namespace GoBuildCacheCoordination {
         retainedPaths: [root, record],
         generation: path.basename(record),
       });
-    let heartbeat: ReturnType<typeof startGoBuildCacheHeartbeat> | undefined;
+    let heartbeat: ReturnType<typeof start>;
     let finished = false;
     return {
       file: record,
@@ -208,8 +213,10 @@ export namespace GoBuildCacheCoordination {
         finished = true;
         heartbeat?.stop();
         heartbeat = undefined;
+        // Own native work of unknown end defers this. Any other guard protects
+        // the cache by itself, so it neither needs this record nor may fail a
+        // task that ended.
         SourceNativeRetirement.release(() => {
-          SourceNativeRetirement.assertReleasable(root, path.basename(record));
           // A failed unlink must not leave a completed task looking active until
           // its stale timeout. Persist completion first; collectors discard it.
           try {
@@ -223,7 +230,7 @@ export namespace GoBuildCacheCoordination {
       },
       startHeartbeat: () => {
         if (finished) return false;
-        heartbeat ??= startGoBuildCacheHeartbeat(record);
+        heartbeat ??= start(record);
         return heartbeat !== undefined;
       },
     };

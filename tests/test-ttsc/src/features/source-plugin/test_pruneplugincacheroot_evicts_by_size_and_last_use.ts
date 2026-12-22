@@ -17,7 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    Date the last two beyond the recent window: the small, oldest one goes too.
  * 2. Stay between target and limit: nothing goes.
  * 3. Keep the cache over its limit through an entry in use: the next pass is due
- *    after the recent window instead of a day later.
+ *    after the recent window instead of a day later. An entry whose removal is
+ *    refused does not save the next one.
  * 4. Date entries without a use record by their binary, or by their directory when
  *    there is none.
  * 5. Leave coordination directories to their own rules, however old they are.
@@ -104,6 +105,14 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
   prune("over", { protectedEntries: [used] });
   assert.deepEqual(entries("over"), ["used"]);
   assert.equal(passed("over"), `${now - day + 5 * minute}\n`);
+
+  // An entry that cannot be removed frees nothing, so the next one goes too.
+  const kept = seed("refused", "kept", 60, 8 * minute);
+  // A reader record that cannot be judged.
+  fs.writeFileSync(path.join(kept, ".binary-users"), "");
+  seed("refused", "next", 60, 7 * minute);
+  prune("refused");
+  assert.deepEqual(entries("refused"), ["kept"]);
 
   // 4. No use record.
   const date = (file: string, age: number): void => {
