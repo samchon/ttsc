@@ -12,6 +12,12 @@ Set `format.severity` to `"warn"` or `"error"` to report these findings in `ttsc
 
 The rules cover specific syntax. A clean second run means the enabled rules have no more edits. It does not guarantee byte equality with Prettier or a hard line length limit.
 
+JSDoc comments keep their types as you wrote them. In JavaScript files the compiler reads those types as code, and the formatter still treats them as comment text.
+
+## Files with syntax errors
+
+`ttsc format` leaves a file with a syntax error unchanged, prints the error and exits with code 2. It still formats the other files.
+
 ## When formatting fails to converge
 
 If the tenth pass still writes files, `ttsc format` exits with code 2 and leaves the edits on disk.
