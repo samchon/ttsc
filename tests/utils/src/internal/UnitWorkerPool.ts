@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
  * `process.send` and `process.connected`.
  *
  * @evidence contracts/common.md#principled-implementation Process separation isolates the state cases mutate; each file's outcome comes from the report of the worker that ran it or from that worker's actual end.
- * @evidence contracts/common.md#clear-and-simple-design The pool owns scheduling, worker lifetime and output capture. Discovery, printing and the verdict belong to TestExecutor, and importing and running a file belong to unitWorker.
+ * @evidence contracts/common.md#clear-and-simple-design The pool owns scheduling, worker lifetime and output capture. Discovery, printing and the verdict belong to TestExecutor, and importing and running a file belong to serveUnitCases.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No case is retried after it was entered, and a worker that ends early fails its case instead of passing as finished.
  * @evidence contracts/common.md#meaningful-documentation The paragraph states why cases need processes, what a worker owns and why the pipe is not an IPC channel.
  * @evidence contracts/portability.md#os-neutral-implementation Node's spawn, descriptors and native paths serve Windows and POSIX alike; TEMP, TMP and TMPDIR cover the readers of both.
@@ -27,8 +27,8 @@ export namespace UnitWorkerPool {
   /**
    * One case file and the package it belongs to.
    *
-   * @evidence contracts/common.md#principled-implementation The absolute file, its package folder and its permission to start a helper are exactly the facts the pool and the worker read.
-   * @evidence contracts/common.md#clear-and-simple-design Three fields describe one unit of work without its outcome.
+   * @evidence contracts/common.md#principled-implementation The absolute file and its package folder are exactly the facts scheduling and spawning read.
+   * @evidence contracts/common.md#clear-and-simple-design Two fields describe one unit of work without its outcome.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The unit carries no expected outcome.
    * @evidence contracts/common.md#meaningful-documentation Each member states its meaning.
    * @evidence contracts/portability.md#os-neutral-implementation Both paths keep the native spelling the caller discovered.
@@ -41,8 +41,6 @@ export namespace UnitWorkerPool {
     file: string;
     /** Folder of its test package; the worker's working directory. */
     directory: string;
-    /** Whether its subject is a process, so that it may run a bare Node helper. */
-    helper: boolean;
   }
 
   /**
@@ -64,10 +62,10 @@ export namespace UnitWorkerPool {
   }
 
   /**
-   * Names the next file to a worker, and whether it may start a helper process.
+   * Names the next file to a worker.
    *
-   * @evidence contracts/common.md#principled-implementation A worker needs only the file and its permission; its folder and environment were fixed when it started.
-   * @evidence contracts/common.md#clear-and-simple-design Two fields form the whole command, and closing the pipe is the end command.
+   * @evidence contracts/common.md#principled-implementation A worker needs only the file; its folder and environment were fixed when it started.
+   * @evidence contracts/common.md#clear-and-simple-design One field forms the whole command, and closing the pipe is the end command.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The command carries no expected outcome.
    * @evidence contracts/common.md#meaningful-documentation The headline states direction and purpose.
    * @evidence contracts/portability.md#os-neutral-implementation The path keeps its native spelling; the worker converts it to a module URL.
@@ -77,7 +75,6 @@ export namespace UnitWorkerPool {
    */
   export interface ICommand {
     file: string;
-    helper: boolean;
   }
 
   /**
@@ -123,6 +120,10 @@ export namespace UnitWorkerPool {
     limit: number;
     /** Milliseconds after which, and again after which, a file is announced. */
     notice: number;
+    /** Starts a worker; Node's own function by default. */
+    spawn?: typeof spawn;
+    /** Ends the workers of an interrupted run; this process by default. */
+    owner?: Pick<NodeJS.Process, "exit" | "once" | "removeListener">;
     /**
      * Receives each file's outcome and everything it printed, once.
      *
@@ -204,10 +205,11 @@ export namespace UnitWorkerPool {
       for (const worker of workers) worker.kill();
     };
     // A signal ends Node without an exit event, which would leave the workers.
-    const stop = (): void => process.exit(1);
-    process.once("exit", interrupt);
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
+    const owner = props.owner ?? process;
+    const stop = (): void => owner.exit(1);
+    owner.once("exit", interrupt);
+    owner.once("SIGINT", stop);
+    owner.once("SIGTERM", stop);
     const retirements: Promise<void>[] = [];
     const lane = async (): Promise<void> => {
       for (
@@ -235,9 +237,9 @@ export namespace UnitWorkerPool {
       );
       await Promise.all(retirements);
     } finally {
-      process.removeListener("exit", interrupt);
-      process.removeListener("SIGINT", stop);
-      process.removeListener("SIGTERM", stop);
+      owner.removeListener("exit", interrupt);
+      owner.removeListener("SIGINT", stop);
+      owner.removeListener("SIGTERM", stop);
       interrupt();
     }
   }
@@ -246,7 +248,10 @@ export namespace UnitWorkerPool {
     "../../../../config/register-unit-loader.mjs",
     import.meta.url,
   ).href;
+  const GUARD = new URL("./installUnitProcessGuard.ts", import.meta.url)
+    .href;
   const ENTRY = fileURLToPath(new URL("./unitWorker.ts", import.meta.url));
+  const ARGUMENTS = ["--import", LOADER, "--import", GUARD, ENTRY];
   const TEMPORARY = ["TEMP", "TMP", "TMPDIR"];
 
   /** One worker process, its pipe and the log that holds its output. */
@@ -273,7 +278,7 @@ export namespace UnitWorkerPool {
       // A file keeps both streams in order, and unlike a pipe it cannot be held
       // open by a process that outlives the worker.
       this.log = fs.openSync(`${temporary}.log`, "a+");
-      this.child = spawn(process.execPath, ["--import", LOADER, ENTRY], {
+      this.child = (props.spawn ?? spawn)(process.execPath, ARGUMENTS, {
         cwd: directory,
         env: {
           // Windows matches names in any case, so replace every spelling.
@@ -330,10 +335,7 @@ export namespace UnitWorkerPool {
         this.kill();
       }, props.limit);
       this.channel.write(
-        JSON.stringify({
-          file: unit.file,
-          helper: unit.helper,
-        } satisfies ICommand) + "\n",
+        JSON.stringify({ file: unit.file } satisfies ICommand) + "\n",
       );
       const outcome = await Promise.race([settled, this.closed]);
       clearInterval(notice);

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { inspect } from "node:util";
 
 import { TestRunRoot } from "./TestRunRoot";
 import { UnitWorkerPool } from "./internal/UnitWorkerPool";
@@ -147,7 +148,8 @@ export namespace TestExecutor {
    *
    * @param props One package's trees, or those of several packages that share
    *   one pool.
-   * @param population Expected skips and permitted helper processes, by test name.
+   * @param population Expected skips, by test name.
+   * @param edge This process, its output and the pool, unless a test supplies them.
    * @evidence contracts/common.md#principled-implementation One walk selects the TypeScript file prefix and substring filters before the pool runs a file. Import, registration and invocation failures, early worker ends and unexpected skips are failures while independent files continue, and the verdict also requires every selected file to have settled once.
    * @evidence contracts/common.md#clear-and-simple-design Main discovers, prints and judges; the pool owns processes and the worker owns import and invocation. Package entries still provide only their locations.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No failure is retried or replaced. A skip is reported without coverage and must be expected; an empty selection or an unfinished run is an error.
@@ -160,9 +162,12 @@ export namespace TestExecutor {
   export const main = async (
     props: IProps | readonly IProps[],
     population: typeof unitPopulation = unitPopulation,
+    edge: typeof EDGE = EDGE,
   ): Promise<void> => {
-    const include = getArguments("include");
-    const exclude = getArguments("exclude");
+    const { owner, print } = edge;
+    const say = (...parts: unknown[]): void => print(`${parts.join(" ")}\n`);
+    const include = getArguments(owner.argv, "include");
+    const exclude = getArguments(owner.argv, "exclude");
     const selected = (name: string): boolean =>
       name.startsWith("test_") &&
       name.endsWith(".ts") &&
@@ -172,18 +177,15 @@ export namespace TestExecutor {
     let finished = false;
     const guard = (code: number): void => {
       if (!finished && code === 0) {
-        fs.writeSync(
-          2,
-          "The runner exited before finishing. Cases after the last printed result were not run.\n",
-        );
-        process.exitCode = 1;
+        edge.warn("The runner exited before finishing. Cases after the last printed result were not run.\n");
+        owner.exitCode = 1;
       }
     };
-    process.on("exit", guard);
+    owner.on("exit", guard);
     const failures: string[] = [];
     const fail = (message: string, cause?: unknown): void => {
       failures.push(message);
-      console.dir(new Error(message, { cause }), { depth: null });
+      print(`${inspect(new Error(message, { cause }), { depth: null })}\n`);
     };
 
     const suites = Array.isArray(props) ? props : [props as IProps];
@@ -193,8 +195,7 @@ export namespace TestExecutor {
         const select = (file: string): void => {
           cases.push({
             file,
-            directory: suite.directory ?? process.cwd(),
-            helper: path.basename(file, ".ts") in population.helpers,
+            directory: suite.directory ?? owner.cwd(),
           });
         };
         const visit = (directory: string): void => {
@@ -219,50 +220,50 @@ export namespace TestExecutor {
         }
       }
 
-    const root = TestRunRoot.bind();
+    const root = edge.bind();
     const size = Math.min(MAXIMUM_WORKERS, os.availableParallelism());
     const settled = new Map<UnitWorkerPool.ICase, number>();
     const results: UnitWorkerPool.IResult[] = [];
-    await UnitWorkerPool.run({
+    await edge.run({
       cases,
       size,
       root,
-      environment: process.env,
+      environment: owner.env,
       limit: CASE_LIMIT_MS,
       notice: CASE_NOTICE_MS,
       onSettled: (unit, outcomes, output) => {
         settled.set(unit, (settled.get(unit) ?? 0) + 1);
-        process.stdout.write(output);
+        print(output);
         for (const outcome of outcomes) {
           results.push(outcome);
           const { name, status } = outcome;
           const mustSkip =
-            population.skips[name]?.includes(process.platform) ?? false;
+            population.skips[name]?.includes(owner.platform) ?? false;
           if (status === "failed") {
             failures.push(`${name} (${unit.file})`);
-            console.log(`  - \x1b[31m${name}\x1b[0m: FAILED`);
+            say(`  - \x1b[31m${name}\x1b[0m: FAILED`);
           } else if (mustSkip !== (status === "skipped"))
             fail(
               mustSkip
-                ? `${name} ran on ${process.platform}, where unitPopulation expects it to skip`
-                : `${name} skipped on ${process.platform}, where it must run`,
+                ? `${name} ran on ${owner.platform}, where unitPopulation expects it to skip`
+                : `${name} skipped on ${owner.platform}, where it must run`,
             );
           else if (status === "skipped")
-            console.log(
+            say(
               `  - ${name}: SKIPPED (returned false; no coverage claimed)`,
             );
           else
-            console.log(
+            say(
               `  - \x1b[32m${name}\x1b[0m: \x1b[33m${outcome.milliseconds.toLocaleString()} ms\x1b[0m`,
             );
         }
       },
       onNotice: (unit, milliseconds) =>
-        console.log(
+        say(
           `  … ${path.basename(unit.file, ".ts")} still runs after ${milliseconds.toLocaleString()} ms`,
         ),
       onBroken: (message, output) => {
-        process.stdout.write(output);
+        print(output);
         fail(message);
       },
     });
@@ -277,27 +278,39 @@ export namespace TestExecutor {
       if (settled.get(unit) !== 1)
         fail(`${unit.file} settled ${settled.get(unit) ?? 0} times`);
     if (results.length > SLOWEST) {
-      console.log("Slowest cases");
+      say("Slowest cases");
       for (const { name, milliseconds } of results
         .toSorted((left, right) => right.milliseconds - left.milliseconds)
         .slice(0, SLOWEST))
-        console.log(`  ${milliseconds.toLocaleString()} ms ${name}`);
+        say(`  ${milliseconds.toLocaleString()} ms ${name}`);
     }
-    console.log(failures.length ? "Failed" : "Success");
-    for (const failure of failures) console.log(`  - ${failure}`);
+    say(failures.length ? "Failed" : "Success");
+    for (const failure of failures) say(`  - ${failure}`);
     const skipped = results.filter(({ status }) => status === "skipped").length;
     if (skipped)
-      console.log(`${skipped} case(s) skipped; no coverage claimed.`);
-    console.log(
+      say(`${skipped} case(s) skipped; no coverage claimed.`);
+    say(
       "Elapsed time",
       (Date.now() - started).toLocaleString(),
       `ms, up to ${size} workers`,
     );
     finished = true;
-    process.removeListener("exit", guard);
-    if (failures.length) process.exitCode = 1;
+    owner.removeListener("exit", guard);
+    if (failures.length) owner.exitCode = 1;
   };
 
+  const EDGE = {
+    bind: (): string => TestRunRoot.bind(),
+    print: (text: string): void => void process.stdout.write(text),
+    // Synchronous, so that the exit listener's message is still written.
+    warn: (text: string): void => void fs.writeSync(2, text),
+    owner: process as Pick<
+      NodeJS.Process,
+      "argv" | "cwd" | "env" | "exitCode" | "platform"
+    > &
+      Pick<NodeJS.EventEmitter, "on" | "removeListener">,
+    run: UnitWorkerPool.run,
+  };
   const MAXIMUM_WORKERS = 4;
   const SLOWEST = 20;
   // A case that hangs must not take the results of all others with it.
@@ -305,9 +318,9 @@ export namespace TestExecutor {
   const CASE_NOTICE_MS = 60_000;
 
   /** Read repeatable comma-separated filters from the current invocation. */
-  function getArguments(key: string): string[] {
+  function getArguments(argv: readonly string[], key: string): string[] {
     const prefix = `--${key}=`;
-    return process.argv
+    return argv
       .slice(2)
       .filter((value) => value.startsWith(prefix))
       .flatMap((value) => value.slice(prefix.length).split(","))

@@ -1,0 +1,206 @@
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { inspect } from "node:util";
+
+import type { UnitWorkerPool } from "./UnitWorkerPool";
+
+/**
+ * Run the case files a pool names until it closes the pipe.
+ *
+ * Commands and reports are JSON lines. The next command is read with a blocking
+ * read, so between two cases the worker holds no handle of its own: a case
+ * whose promise never settles drains the event loop and ends the process, which
+ * the pool reports as that case's failure.
+ *
+ * @param host The worker's pipe, process and process guard.
+ * @evidence contracts/common.md#principled-implementation Each command yields one entry report before the import and one settlement after the case, a turn of the event loop and the restored state, so an early end belongs to exactly one file.
+ * @evidence contracts/common.md#clear-and-simple-design The loop, framing and outcome of a case live here; reaching the real process belongs to unitWorker, and scheduling to UnitWorkerPool.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts An import failure, a missing callable, a left exit code and a refused process are failures of their own, and no outcome is replaced or retried.
+ * @evidence contracts/common.md#meaningful-documentation The paragraph states the protocol and why the read blocks.
+ * @evidence contracts/portability.md#os-neutral-implementation A closed pipe is an empty read on POSIX and an error on Windows, and both end the loop. Case files keep native paths until they become module URLs.
+ * @evidence contracts/performance.md#efficient-algorithms Work is linear in the received bytes, the cases and the environment names.
+ * @evidence contracts/performance.md#reuse-equivalent-work Modules a case loaded stay loaded for the next file of the same worker; outcomes are never reused.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Only the unread rest of the pipe is kept between cases; the host owns the pipe.
+ */
+export async function serveUnitCases(host: IHost): Promise<void> {
+  const { state } = host;
+  const send = (report: UnitWorkerPool.Report): void => {
+    let bytes = Buffer.from(JSON.stringify(report) + "\n");
+    while (bytes.length) bytes = bytes.subarray(host.write(bytes));
+  };
+  const receive = createReceiver(host);
+  for (let file = receive(); file !== undefined; file = receive()) {
+    send({ type: "entered" });
+    const environment = { ...state.env };
+    const directory = state.cwd();
+    const results = await runFile(host, file);
+    // A rejection nobody handled ends the process here, inside its own case.
+    await new Promise((resolve) => setImmediate(resolve));
+    restore(state, environment, directory);
+    if (state.exitCode) {
+      results.push(
+        fail(
+          host,
+          path.basename(file, ".ts"),
+          `Test left process.exitCode ${state.exitCode}: ${file}`,
+        ),
+      );
+      state.exitCode = undefined;
+    }
+    send({ type: "settled", results });
+  }
+}
+
+/** Import one file and invoke each test it exports, in order. */
+async function runFile(
+  host: IHost,
+  file: string,
+): Promise<UnitWorkerPool.IResult[]> {
+  const { pid, trace } = host;
+  const expected = path.basename(file, ".ts");
+  const moduleUrl = pathToFileURL(file).href;
+  const importing = trace.begin();
+  const recordImport = (phase: string, error?: unknown): void =>
+    trace.record("test-import", importing, {
+      pid,
+      data: {
+        writerRuntime: process.version,
+        file,
+        moduleUrl,
+        phase,
+        ...(error === undefined ? {} : { error: String(error) }),
+      },
+    });
+  let exports: Record<string, unknown>;
+  const refusals = host.enterCase(expected);
+  recordImport("started");
+  try {
+    exports = await import(moduleUrl);
+    requireNoProcess(refusals());
+  } catch (error) {
+    recordImport("threw", error ?? "undefined");
+    return [fail(host, expected, `Test import failed: ${file}`, error)];
+  }
+  recordImport("returned");
+  if (typeof exports[expected] !== "function")
+    return [
+      fail(host, expected, `Missing callable export ${expected} in ${file}`),
+    ];
+
+  const results: UnitWorkerPool.IResult[] = [];
+  for (const [name, run] of Object.entries(exports)) {
+    if (!name.startsWith("test_") || typeof run !== "function") continue;
+    const data = { writerRuntime: process.version, file, name };
+    const invocation = trace.begin();
+    trace.record("test-invocation", invocation, { pid, data });
+    const recordResult = (outcome: string): void =>
+      trace.record("test-result", invocation, {
+        pid,
+        data: { ...data, outcome, assertionCoverageCertified: false },
+      });
+    const refusals = host.enterCase(name);
+    const started = Date.now();
+    try {
+      const skipped = (await run()) === false;
+      requireNoProcess(refusals());
+      recordResult(skipped ? "skipped" : "returned");
+      results.push({
+        name,
+        status: skipped ? "skipped" : "returned",
+        milliseconds: Date.now() - started,
+      });
+    } catch (error) {
+      recordResult("threw");
+      results.push({
+        ...fail(host, name, `Test failed: ${name} (${file})`, error),
+        milliseconds: Date.now() - started,
+      });
+    }
+  }
+  return results;
+}
+
+/** The product may have caught the refusal; the case still fails. */
+function requireNoProcess(refusals: readonly string[]): void {
+  if (refusals.length)
+    throw new Error(`The case started a process: ${refusals.join(", ")}`);
+}
+
+/** Print a failure with every nested cause, and return its result. */
+function fail(
+  host: IHost,
+  name: string,
+  message: string,
+  cause?: unknown,
+): UnitWorkerPool.IResult {
+  host.print(inspect(new Error(message, { cause }), { depth: null }));
+  return { name, status: "failed", milliseconds: 0 };
+}
+
+/**
+ * Give the next case the environment and folder this one started with.
+ *
+ * Which cases share a worker depends on timing, so a change one of them leaves
+ * behind would fail another only sometimes.
+ */
+function restore(
+  state: IHost["state"],
+  environment: NodeJS.ProcessEnv,
+  directory: string,
+): void {
+  for (const name of Object.keys(state.env))
+    if (!(name in environment)) delete state.env[name];
+  for (const [name, value] of Object.entries(environment))
+    if (state.env[name] !== value) state.env[name] = value;
+  state.chdir(directory);
+}
+
+/** Read the next file name; `undefined` once the pool closed the pipe. */
+function createReceiver(host: IHost): () => string | undefined {
+  let received: Buffer = Buffer.alloc(0);
+  return () => {
+    const chunk = Buffer.alloc(4096);
+    while (!received.includes(LINE_FEED)) {
+      let length: number;
+      try {
+        length = host.read(chunk);
+      } catch (error) {
+        // Windows reports a closed pipe as an error instead of an empty read.
+        const { code } = error as NodeJS.ErrnoException;
+        if (code === "EOF" || code === "ECONNRESET") return undefined;
+        throw error;
+      }
+      if (length === 0) return undefined;
+      received = Buffer.concat([received, chunk.subarray(0, length)]);
+    }
+    const end = received.indexOf(LINE_FEED);
+    const line = received.toString("utf8", 0, end);
+    received = received.subarray(end + 1);
+    return (JSON.parse(line) as UnitWorkerPool.ICommand).file;
+  };
+}
+
+const LINE_FEED = 10;
+
+/** What a worker reaches outside its own logic. */
+interface IHost {
+  /** Fill the buffer from the pipe, blocking; 0 once it is closed. */
+  read(buffer: Buffer): number;
+  /** Write the start of the bytes to the pipe and return how many. */
+  write(bytes: Buffer): number;
+  /** Receives each failure as text. */
+  print(text: string): void;
+  /** Open a case for the process guard; the result lists what it started. */
+  enterCase(name: string): () => readonly string[];
+  /** Process state that cases may change. */
+  state: Pick<NodeJS.Process, "chdir" | "cwd" | "env" | "exitCode">;
+  pid: number;
+  trace: {
+    begin(): string | undefined;
+    record(
+      event: string,
+      invocation: string | undefined,
+      fields: Record<string, unknown>,
+    ): void;
+  };
+}

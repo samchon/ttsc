@@ -39,6 +39,12 @@ export namespace TestRunRoot {
   // A pid file is written right after allocation; a root without one is
   // abandoned only once it is clearly older than that window.
   const UNOWNED_GRACE_MS = 3_600_000;
+  const THIS_PROCESS = {
+    pid: process.pid,
+    isRunning: isProcessRunning,
+    onExit: (release: () => void): void =>
+      void process.once("exit", release),
+  };
 
   /**
    * Bind the run root for this process and its descendants.
@@ -49,6 +55,7 @@ export namespace TestRunRoot {
    *
    * @param env Environment to bind; descendants inherit it.
    * @param parent Directory that holds the run roots.
+   * @param owner The process that owns the root; this one by default.
    * @returns The run root.
    * @evidence contracts/common.md#principled-implementation An inherited root comes from the environment descendants receive; a new root is a fresh mkdtemp allocation whose pid file names this process as its owner.
    * @evidence contracts/common.md#clear-and-simple-design Binding sweeps, allocates, records the owner, points the temporary variables and registers release in one call per run.
@@ -62,17 +69,18 @@ export namespace TestRunRoot {
   export function bind(
     env: NodeJS.ProcessEnv = process.env,
     parent: string = os.tmpdir(),
+    owner: typeof THIS_PROCESS = THIS_PROCESS,
   ): string {
     const inherited = env[ENV];
     if (inherited) return inherited;
-    sweep(parent);
+    sweep(parent, owner);
     const root = fs.mkdtempSync(path.join(parent, PREFIX));
-    fs.writeFileSync(path.join(root, OWNER), String(process.pid));
+    fs.writeFileSync(path.join(root, OWNER), String(owner.pid));
     env[ENV] = root;
     env.TEMP = root;
     env.TMP = root;
     env.TMPDIR = root;
-    process.once("exit", () => release(root));
+    owner.onExit(() => release(root));
     return root;
   }
 
@@ -102,6 +110,7 @@ export namespace TestRunRoot {
    * One inside the root needs no entry, because it goes with the root.
    *
    * @param allocation The directory as it was allocated.
+   * @param env Environment that names the run root.
    * @evidence contracts/common.md#principled-implementation The entry is written in the run root, so the owner and any later sweep see it even when the allocating process was killed.
    * @evidence contracts/common.md#clear-and-simple-design One append lists one directory; removal and the identity check belong to reclamation.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Without a run root nothing is listed, and TestProject's exit cleanup remains the only owner.
@@ -111,8 +120,11 @@ export namespace TestRunRoot {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each allocation is a distinct fact appended once.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One line per outside allocation in a file the run root owns; appendFileSync closes its handle.
    */
-  export function recordAllocation(allocation: IAllocation): void {
-    const root = process.env[ENV];
+  export function recordAllocation(
+    allocation: IAllocation,
+    env: NodeJS.ProcessEnv = process.env,
+  ): void {
+    const root = env[ENV];
     if (!root || contains(root, allocation.location)) return;
     fs.appendFileSync(
       path.join(root, ALLOCATED),
@@ -133,6 +145,7 @@ export namespace TestRunRoot {
    *
    * @param location Physical path of the retained directory.
    * @param reason Why it is retained.
+   * @param env Environment that names the run root.
    * @evidence contracts/common.md#principled-implementation The record lives inside the run root, so the owner's release and later sweeps read the same on-disk fact whichever process retained.
    * @evidence contracts/common.md#clear-and-simple-design One append records a retention; release only tests that the record exists.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Locations the run did not allocate are ignored instead of keeping an unrelated run alive.
@@ -142,8 +155,12 @@ export namespace TestRunRoot {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each retention is a distinct fact appended once.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One line per retention in a file the run root owns; appendFileSync closes its handle.
    */
-  export function recordRetention(location: string, reason: string): void {
-    const root = process.env[ENV];
+  export function recordRetention(
+    location: string,
+    reason: string,
+    env: NodeJS.ProcessEnv = process.env,
+  ): void {
+    const root = env[ENV];
     if (!root) return;
     if (
       !contains(root, location) &&
@@ -164,6 +181,7 @@ export namespace TestRunRoot {
    * a file another process still has open, is left for a later sweep.
    *
    * @param parent Directory that holds the run roots.
+   * @param owner The process that sweeps; this one by default.
    * @evidence contracts/common.md#principled-implementation Abandonment is the recorded owner's absence from the process table, or no pid file well past the allocation window.
    * @evidence contracts/common.md#clear-and-simple-design One pass lists the parent and reclaims each abandoned run root; the abandonment test and the reclamation stay private.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only prefixed directories are considered, and a live, unreadable or current owner keeps its root.
@@ -173,7 +191,10 @@ export namespace TestRunRoot {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each sweep must observe the current process table and directory.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The sweep retains nothing and releases abandoned roots' disk space.
    */
-  export function sweep(parent: string): void {
+  export function sweep(
+    parent: string,
+    owner: typeof THIS_PROCESS = THIS_PROCESS,
+  ): void {
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(parent, { withFileTypes: true });
@@ -184,7 +205,7 @@ export namespace TestRunRoot {
     for (const entry of entries) {
       if (!entry.isDirectory() || !entry.name.startsWith(PREFIX)) continue;
       const root = path.join(parent, entry.name);
-      if (abandoned(root)) reclaim(root);
+      if (abandoned(root, owner)) reclaim(root);
     }
   }
 
@@ -243,7 +264,7 @@ export namespace TestRunRoot {
     }
   }
 
-  function abandoned(root: string): boolean {
+  function abandoned(root: string, owner: typeof THIS_PROCESS): boolean {
     let text: string;
     try {
       // On a shared temporary folder, another account's root could name any
@@ -265,8 +286,8 @@ export namespace TestRunRoot {
     return (
       Number.isSafeInteger(pid) &&
       pid > 0 &&
-      pid !== process.pid &&
-      !isProcessRunning(pid)
+      pid !== owner.pid &&
+      !owner.isRunning(pid)
     );
   }
 

@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
@@ -19,7 +19,7 @@ const inProcess = [
 ]
   .map((word) => JSON.stringify(word.replaceAll(path.sep, "/")))
   .join(" ");
-const populations = [];
+const populations = [refuseOwnPrograms()];
 populations.push(await run([
   "test",
   "-count=1",
@@ -53,6 +53,27 @@ for (const bridge of ["ast", "compiler", "vfs"])
     "-C", `packages/ttsc/bridge/${bridge}`, "test", "-count=1", "-exec", inProcess, "./...",
   ], { ...process.env, GOWORK: "off" }));
 process.exitCode = populations.find((status) => status !== 0) ?? 0;
+
+// A test can still start a program by its path: its own binary, or the Go SDK it
+// was built with. No test source may name either, or bypass the package os/exec.
+function refuseOwnPrograms() {
+  const { status, stdout, stderr } = spawnSync(
+    "git",
+    [
+      "grep", "-nE",
+      String.raw`os\.(StartProcess|Executable)\(|os\.Args\[0\]|runtime\.GOROOT\(|(syscall|unix|windows)\.(ForkExec|Exec|StartProcess|CreateProcess)\(`,
+      "--", "packages/*_test.go", "packages/*/test/internal/*.go",
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  if (status === 1) return 0;
+  console.error(
+    status === 0
+      ? `A unit test must not start a process:\n${stdout}`
+      : `The search for programs in Go tests failed: ${stderr}`,
+  );
+  return 1;
+}
 
 // Await each complete Go population and retain launch failures and native
 // child exit codes. No command shell interprets Go arguments or environment.

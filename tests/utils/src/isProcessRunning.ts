@@ -13,6 +13,7 @@ import fs from "node:fs";
  * signal.
  *
  * @param pid A positive process id.
+ * @param system The kernel's answers; those of this system by default.
  * @evidence contracts/common.md#principled-implementation ESRCH, or a Linux /proc status of zombie or dead with no other thread, establishes the end; signal success with any other status, or EPERM, is running.
  * @evidence contracts/common.md#clear-and-simple-design One predicate serves every test that waits for a descendant to end.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The kernel's own answers decide; no timeout or error-to-ended fallback substitutes for them, and an unexpected /proc failure is thrown.
@@ -22,16 +23,19 @@ import fs from "node:fs";
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Process state is a current observation and is never cached.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The read retains no handle; the status text becomes reclaimable on return.
  */
-export function isProcessRunning(pid: number): boolean {
+export function isProcessRunning(
+  pid: number,
+  system: typeof SYSTEM = SYSTEM,
+): boolean {
   try {
-    process.kill(pid, 0);
+    system.probe(pid);
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
-  if (process.platform !== "linux") return true;
+  if (system.platform !== "linux") return true;
   let status: string;
   try {
-    status = fs.readFileSync(`/proc/${pid}/status`, "utf8");
+    status = system.readStatus(pid);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw error;
@@ -40,3 +44,11 @@ export function isProcessRunning(pid: number): boolean {
   const threads = /^Threads:\s*(\d+)/m.exec(status)?.[1];
   return !((state === "Z" || state === "X") && threads === "1");
 }
+
+const SYSTEM = {
+  platform: process.platform,
+  /** Send signal zero, which throws unless the process can be signaled. */
+  probe: (pid: number): void => void process.kill(pid, 0),
+  readStatus: (pid: number): string =>
+    fs.readFileSync(`/proc/${pid}/status`, "utf8"),
+};

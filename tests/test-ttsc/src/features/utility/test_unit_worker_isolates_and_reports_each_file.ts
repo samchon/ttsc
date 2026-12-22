@@ -1,0 +1,261 @@
+import { TestProject } from "@ttsc/testing";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+import type { UnitWorkerPool } from "../../../../utils/src/internal/UnitWorkerPool";
+import { serveUnitCases } from "../../../../utils/src/internal/serveUnitCases";
+
+/**
+ * Verifies a unit worker reports the truth about each file it is given and
+ * leaves nothing of one file to the next.
+ *
+ * 1. Hand it files that miss, misname or misuse their export, throw or start a
+ *    process, at import and in the case, between files that return or skip.
+ * 2. Deliver the commands in parts that end inside a line and inside a character,
+ *    accept the reports in parts, and compare every report and receipt.
+ * 3. Change the environment, the folder and the exit code in one file, also after
+ *    it returned, and read them in the next.
+ * 4. End the pipe as POSIX and as Windows do, and fail it in another way.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The real loop imports authored files and runs their exports; the case supplies the pipe, the process state, the guard and the trace, and reads what arrives there.
+ * @evidence contracts/testing.md#independent-expectations Literal lists fix each file's results and receipts. Node documents a closed pipe as a read of zero bytes, and Windows reports it as EOF or ECONNRESET.
+ * @evidence contracts/testing.md#distinguishing-cases Four files that cannot run, a swallowed refusal, a thrown error with a cause, a left exit code, a skip and a file with a second test each differ from a plain return. Values added, removed, changed and set after the return must all be restored.
+ * @evidence contracts/testing.md#execution-ownership An in-process unit; TestProject owns the files. Scheduling and the ends of a worker belong to test_unit_worker_pool_settles_every_case_once.
+ */
+export async function test_unit_worker_isolates_and_reports_each_file(): Promise<void> {
+  const root = path.join(TestProject.tmpdir("ttsc-unit-worker-"), "유닛 #1");
+  fs.mkdirSync(root);
+  const sources: Record<string, string> = {
+    test_missing: "export {};",
+    test_misnamed: 'export const test_other = () => host.ran.push("misnamed");',
+    test_noncallable: 'export const test_noncallable = "value";',
+    test_import_throws:
+      'throw new Error("AUTHORED_IMPORT", { cause: new Error("AUTHORED_ROOT") });',
+    test_import_starts: `host.start("go version");
+export const test_import_starts = () => host.ran.push("import_starts");`,
+    test_healthy: `export const test_healthy = async () => { host.ran.push("healthy"); };
+export const helper = () => host.ran.push("helper");
+export const test_value = 1;
+export const test_second = () => { host.ran.push("second"); return true; };`,
+    test_skips: "export const test_skips = async () => false;",
+    test_throws: `export const test_throws = async () => {
+  throw new Error("AUTHORED_FAILURE", { cause: new Error("AUTHORED_CAUSE") });
+};
+export const test_after_throw = () => { host.ran.push("after_throw"); };`,
+    test_swallows: `export const test_swallows = () => {
+  host.start("go env");
+  host.start("git");
+  return false;
+};`,
+    test_exit_code: "export const test_exit_code = () => { host.state.exitCode = 3; };",
+    test_changes: `export const test_changes = async () => {
+  const { env } = host.state;
+  env.ADDED = "1";
+  env.CHANGED = "after";
+  delete env.REMOVED;
+  host.state.chdir("elsewhere");
+  setImmediate(() => { env.LATE = "1"; });
+};`,
+    test_observes: `export const test_observes = () => {
+  const { env, exitCode } = host.state;
+  host.ran.push(JSON.stringify([env, host.state.cwd(), exitCode ?? null]));
+};`,
+  };
+  TestProject.writeFiles(root, {
+    "host.mjs": "export const host = {};\n",
+    ...Object.fromEntries(
+      Object.entries(sources).map(([name, text]) => [
+        `${name}.ts`,
+        `import { host } from "./host.mjs";\nvoid host;\n${text}\n`,
+      ]),
+    ),
+  });
+  const { host: shared } = (await import(
+    pathToFileURL(path.join(root, "host.mjs")).href
+  )) as { host: Record<string, unknown> };
+
+  const serve = async (
+    names: string[],
+    end: () => number,
+  ): Promise<{
+    ran: string[];
+    entered: string[];
+    printed: string[];
+    receipts: string[];
+    reports: UnitWorkerPool.Report[];
+  }> => {
+    const ran: string[] = [];
+    const entered: string[] = [];
+    const printed: string[] = [];
+    const receipts: string[] = [];
+    let refusals: string[] = [];
+    let directory = "package";
+    const state = {
+      env: { KEPT: "1", CHANGED: "before", REMOVED: "1" } as NodeJS.ProcessEnv,
+      exitCode: undefined as number | undefined,
+      cwd: () => directory,
+      chdir: (next: string) => void (directory = next),
+    };
+    Object.assign(shared, {
+      ran,
+      state,
+      start: (command: string) => refusals.push(command),
+    });
+    let commands: Buffer = Buffer.from(
+      names
+        .map((name) => JSON.stringify({ file: path.join(root, `${name}.ts`) }))
+        .map((line) => `${line}\n`)
+        .join(""),
+    );
+    let written: Buffer = Buffer.alloc(0);
+    let invocations = 0;
+    await serveUnitCases({
+      read: (buffer) => {
+        if (!commands.length) return end();
+        const length = commands.copy(buffer, 0, 0, 7);
+        commands = commands.subarray(length);
+        return length;
+      },
+      write: (bytes) => {
+        const part = bytes.subarray(0, 5);
+        written = Buffer.concat([written, part]);
+        return part.length;
+      },
+      print: (text) => void printed.push(text),
+      enterCase: (name) => {
+        entered.push(name);
+        const own: string[] = [];
+        refusals = own;
+        return () => own;
+      },
+      state,
+      pid: 7,
+      trace: {
+        begin: () => String(++invocations),
+        record: (event, invocation, { pid, data }) => {
+          const { phase, name, outcome } = data as Record<string, string>;
+          assert.equal(pid, 7);
+          receipts.push(
+            [invocation, event, name, phase ?? outcome]
+              .filter(Boolean)
+              .join(" "),
+          );
+        },
+      },
+    });
+    return {
+      ran,
+      entered,
+      printed,
+      receipts,
+      reports: written
+        .toString("utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as UnitWorkerPool.Report),
+    };
+  };
+
+  const names = Object.keys(sources);
+  const all = await serve(names, () => 0);
+  assert.deepEqual(
+    all.reports.map((report) =>
+      report.type === "entered"
+        ? "entered"
+        : report.results.map(({ name, status }) => `${name} ${status}`),
+    ),
+    [
+      ["test_missing failed"],
+      ["test_misnamed failed"],
+      ["test_noncallable failed"],
+      ["test_import_throws failed"],
+      ["test_import_starts failed"],
+      ["test_healthy returned", "test_second returned"],
+      ["test_skips skipped"],
+      ["test_throws failed", "test_after_throw returned"],
+      ["test_swallows failed"],
+      ["test_exit_code returned", "test_exit_code failed"],
+      ["test_changes returned"],
+      ["test_observes returned"],
+    ].flatMap((results) => ["entered", results]),
+  );
+  assert.deepEqual(all.ran, [
+    "healthy",
+    "second",
+    "after_throw",
+    JSON.stringify([
+      { KEPT: "1", CHANGED: "before", REMOVED: "1" },
+      "package",
+      null,
+    ]),
+  ]);
+
+  // Each failure is printed once, with every cause.
+  const expected = [
+    ["Missing callable export test_missing in"],
+    ["Missing callable export test_misnamed in"],
+    ["Missing callable export test_noncallable in"],
+    ["Test import failed", "AUTHORED_IMPORT", "AUTHORED_ROOT"],
+    ["Test import failed", "The case started a process: go version"],
+    ["Test failed: test_throws", "AUTHORED_FAILURE", "AUTHORED_CAUSE"],
+    [
+      "Test failed: test_swallows",
+      "The case started a process: go env, git",
+    ],
+    ["Test left process.exitCode 3"],
+  ];
+  assert.equal(all.printed.length, expected.length, all.printed.join("\n"));
+  for (const [index, parts] of expected.entries())
+    for (const part of parts)
+      assert.ok(all.printed[index]!.includes(part), all.printed[index]);
+
+  // The guard opens each file under its own name and then each test.
+  assert.deepEqual(all.entered.slice(3, 9), [
+    "test_import_throws",
+    "test_import_starts",
+    "test_healthy",
+    "test_healthy",
+    "test_second",
+    "test_skips",
+  ]);
+
+  const receipts = await serve(
+    ["test_import_throws", "test_healthy", "test_skips", "test_throws"],
+    () => {
+      throw Object.assign(new Error("closed"), { code: "EOF" });
+    },
+  );
+  assert.deepEqual(receipts.receipts, [
+    "1 test-import started",
+    "1 test-import threw",
+    "2 test-import started",
+    "2 test-import returned",
+    "3 test-invocation test_healthy",
+    "3 test-result test_healthy returned",
+    "4 test-invocation test_second",
+    "4 test-result test_second returned",
+    "5 test-import started",
+    "5 test-import returned",
+    "6 test-invocation test_skips",
+    "6 test-result test_skips skipped",
+    "7 test-import started",
+    "7 test-import returned",
+    "8 test-invocation test_throws",
+    "8 test-result test_throws threw",
+    "9 test-invocation test_after_throw",
+    "9 test-result test_after_throw returned",
+  ]);
+
+  const closing = (code: string) => (): number => {
+    throw Object.assign(new Error(`read ${code}`), { code });
+  };
+  assert.equal(
+    (await serve(["test_skips"], closing("ECONNRESET"))).reports.length,
+    2,
+  );
+  await assert.rejects(serve(["test_skips"], closing("EIO")), {
+    code: "EIO",
+  });
+}

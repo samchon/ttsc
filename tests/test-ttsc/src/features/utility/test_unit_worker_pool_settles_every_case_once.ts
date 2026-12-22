@@ -1,162 +1,306 @@
 import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
+import type childProcess from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import { Duplex } from "node:stream";
+import { fileURLToPath } from "node:url";
 
 import { UnitWorkerPool } from "../../../../utils/src/internal/UnitWorkerPool";
 
 /**
- * Verifies the unit worker pool settles every case once, whatever a case does
- * to its worker, and keeps cases out of each other's state.
+ * Verifies the unit worker pool settles every case once, whatever happens to
+ * its worker, and starts each worker the same way.
  *
- * 1. Run cases that kill, exit, abandon or break their worker beside ordinary ones
- *    in two workers, and compare every outcome and its output.
- * 2. Let two cases wait for each other, so only overlapping workers finish.
- * 3. Run three cases that each require a clean state and then spoil it.
- * 4. End a case that never returns.
+ * 1. Let one lane meet every end a worker can have, and compare each outcome, its
+ *    output, the workers it took and the exact start of each.
+ * 2. Refuse the start itself, and let a worker end before its first case.
+ * 3. Let two cases wait for each other in a package that has more work than its
+ *    neighbor, so only two overlapping workers of it finish.
+ * 4. Interrupt a run with two hanging workers.
  *
- * @evidence contracts/testing.md#behavioral-verification The real pool spawns real workers that import authored case files; outcomes and output arrive through its callbacks.
- * @evidence contracts/testing.md#independent-expectations A literal list fixes the outcome of each authored case. Printed markers and recorded temporary folders come from the cases and not from the pool's own accounting.
- * @evidence contracts/testing.md#distinguishing-cases A signal, a successful exit, a promise that never settles, an unhandled rejection, a left exit code, a thrown error, an endless loop and a worker that fails after its last case each differ from an ordinary return. Three state cases on two workers force one worker to run two of them.
- * @evidence contracts/testing.md#execution-ownership The ordinary test-ttsc runner discovers this test. Its Node children run authored modules only, and the report of a worker that fails while it ends shows that the pool joins them; TestProject owns the folder.
+ * @evidence contracts/testing.md#behavioral-verification The real pool drives workers of the case's own over its pipe, log and process events, and outcomes arrive through its callbacks.
+ * @evidence contracts/testing.md#independent-expectations Node's documentation fixes what a child reports: a code or a signal on close, an error when it cannot start, and any split of its bytes. Literal lists fix the outcome of each authored end.
+ * @evidence contracts/testing.md#distinguishing-cases A signal, a successful exit, an end between two cases, an end before the first, a refused start, silence past the limit, a split report and a failing exit after the last case each differ from an ordinary settlement. A second name of a temporary variable must not survive.
+ * @evidence contracts/testing.md#execution-ownership An in-process unit; TestProject owns the folder. What the worker does with a command belongs to test_unit_worker_isolates_and_reports_each_file.
  */
 export async function test_unit_worker_pool_settles_every_case_once(): Promise<void> {
-  const root = TestProject.physicalPath(
-    TestProject.tmpdir("ttsc-unit-worker-pool-"),
-  );
-  const meeting = (self: string, peer: string): string =>
-    [
-      `fs.writeFileSync(${JSON.stringify(path.join(root, self))}, os.tmpdir());`,
-      `while (!fs.existsSync(${JSON.stringify(path.join(root, peer))}))`,
-      "  await new Promise((resolve) => setTimeout(resolve, 5));",
-    ].join("\n");
-  const state = [
-    `assert.equal(process.cwd(), ${JSON.stringify(path.join(root, "state"))});`,
-    'assert.equal(process.env.UNIT_POOL_GIVEN, "given");',
-    "assert.equal(process.env.UNIT_POOL_ADDED, undefined);",
-    "delete process.env.UNIT_POOL_GIVEN;",
-    'process.env.UNIT_POOL_ADDED = "left";',
-    "process.chdir(os.tmpdir());",
-  ].join("\n");
-  const suites: Record<string, Record<string, string>> = {
-    early: {
-      test_early_exits: "process.exit(0);",
-      test_early_is_killed: 'process.kill(process.pid, "SIGKILL"); for (;;);',
-      test_early_leaves_exit_code: "process.exitCode = 3;",
-      test_early_never_settles: "await new Promise(() => {});",
-      test_early_rejects_unhandled:
-        'void Promise.reject(new Error("UNHANDLED_REASON"));',
-      test_early_returns: "",
-      test_early_throws: 'throw new Error("THROWN_REASON");',
-    },
-    late: {
-      test_late_breaks_its_worker:
-        'process.on("exit", () => { process.exitCode = 4; });',
-    },
-    meeting: {
-      test_meeting_a: meeting("a.tmpdir", "b.tmpdir"),
-      test_meeting_b: meeting("b.tmpdir", "a.tmpdir"),
-    },
-    state: { test_state_1: state, test_state_2: state, test_state_3: state },
-    hang: { test_hangs: "for (;;);" },
-  };
-  TestProject.writeFiles(
-    root,
-    Object.fromEntries(
-      Object.entries(suites).flatMap(([suite, cases]) =>
-        Object.entries(cases).map(([name, body]) => [
-          `${suite}/${name}.ts`,
-          [
-            'import assert from "node:assert/strict";',
-            'import fs from "node:fs";',
-            'import os from "node:os";',
-            "void [assert, fs, os];",
-            `export async function ${name}() {`,
-            `console.log("<${name}>");`,
-            body,
-            "}",
-            "",
-          ].join("\n"),
-        ]),
-      ),
-    ),
-  );
-
-  const run = async (selected: string[], limit: number) => {
-    const settled: string[] = [];
+  const root = TestProject.tmpdir("ttsc-unit-worker-pool-");
+  const settled = (worker: FakeWorker, name: string): void =>
+    worker.report({ type: "entered" }, returned(name));
+  const run = async (
+    names: string[],
+    behaviors: Record<string, Behavior>,
+    options: { size?: number; owner?: EventEmitter; refused?: boolean } = {},
+  ) => {
+    const workers: FakeWorker[] = [];
+    const outcomes: string[] = [];
     const outputs = new Map<string, string>();
     const broken: string[] = [];
     const noticed = new Set<string>();
     await UnitWorkerPool.run({
-      cases: selected.flatMap((suite) =>
-        Object.keys(suites[suite]!).map((name) => ({
-          file: path.join(root, suite, `${name}.ts`),
-          directory: path.join(root, suite),
-          helper: false,
-        })),
-      ),
-      size: 2,
+      cases: names.map((name) => ({
+        file: path.join(root, "cases", `${name}.ts`),
+        directory: path.join(root, name.split("_")[1]!),
+      })),
+      size: options.size ?? 1,
       root,
-      environment: {
-        ...process.env,
-        TTSC_E2E_TRACE: "",
-        TTSC_UNIT_TRACE: "",
-        UNIT_POOL_GIVEN: "given",
-      },
-      limit,
-      notice: 100,
+      environment: { KEPT: "1", TEMP: "outer", Tmp: "outer", tmpdir: "outer" },
+      limit: 200,
+      notice: 50,
+      spawn: ((...request: Request) => {
+        const worker = new FakeWorker(request, behaviors);
+        workers.push(worker);
+        if (options.refused) {
+          worker.behave = () => undefined;
+          setImmediate(() =>
+            worker.emit("error", new Error("spawn node ENOENT")),
+          );
+        }
+        return worker;
+      }) as unknown as typeof childProcess.spawn,
+      owner: (options.owner ?? new EventEmitter()) as NodeJS.Process,
       onSettled: (unit, results, output) => {
         for (const { name, status } of results)
-          settled.push(`${name} ${status}`);
+          outcomes.push(`${name} ${status}`);
         outputs.set(path.basename(unit.file, ".ts"), output);
       },
       onNotice: (unit) => noticed.add(path.basename(unit.file, ".ts")),
       onBroken: (message) => broken.push(message),
     });
-    return { settled: settled.sort(), outputs, broken, noticed };
+    return { workers, outcomes, outputs, broken, noticed };
   };
 
-  const ordinary = await run(["early", "late", "meeting", "state"], 120_000);
-  assert.deepEqual(
-    ordinary.settled,
+  const ends = await run(
     [
-      "test_early_exits failed",
-      "test_early_is_killed failed",
-      // The test itself returned; what it left behind is a failure of its own.
-      "test_early_leaves_exit_code failed",
-      "test_early_leaves_exit_code returned",
-      "test_early_never_settles failed",
-      "test_early_rejects_unhandled failed",
-      "test_early_returns returned",
-      "test_early_throws failed",
-      "test_late_breaks_its_worker returned",
-      "test_meeting_a returned",
-      "test_meeting_b returned",
-      "test_state_1 returned",
-      "test_state_2 returned",
-      "test_state_3 returned",
+      "test_a_returns",
+      "test_a_reports_in_parts",
+      "test_a_exits",
+      "test_a_is_killed",
+      "test_a_breaks_the_next",
+      "test_a_is_next",
+      "test_a_hangs",
+      "test_a_leaves_two_results",
+      "test_a_fails_at_the_end",
     ],
-    [...ordinary.outputs.values(), ...ordinary.broken].join("\n"),
+    {
+      test_a_reports_in_parts: (worker, name) => {
+        const text = lines({ type: "entered" }, returned(name));
+        worker.channel.push(text.slice(0, 30));
+        setImmediate(() => worker.channel.push(text.slice(30)));
+      },
+      test_a_exits: (worker) => {
+        worker.report({ type: "entered" });
+        worker.close(0, null);
+      },
+      test_a_is_killed: (worker) => {
+        worker.report({ type: "entered" });
+        worker.close(null, "SIGKILL");
+      },
+      test_a_breaks_the_next: (worker, name) => {
+        settled(worker, name);
+        worker.behave = () => worker.close(5, null);
+      },
+      test_a_hangs: (worker) => worker.report({ type: "entered" }),
+      test_a_leaves_two_results: (worker, name) =>
+        worker.report(
+          { type: "entered" },
+          {
+            type: "settled",
+            results: [
+              { name, status: "returned", milliseconds: 1 },
+              { name: "test_extra", status: "skipped", milliseconds: 1 },
+            ],
+          },
+        ),
+      test_a_fails_at_the_end: (worker, name) => {
+        settled(worker, name);
+        worker.last = 4;
+      },
+    },
   );
-  for (const [name, output] of ordinary.outputs)
-    assert.deepEqual(output.match(/<test_\w+>/g), [`<${name}>`], output);
-  assert.match(
-    ordinary.outputs.get("test_early_rejects_unhandled")!,
-    /UNHANDLED_REASON/,
-  );
-  assert.match(ordinary.outputs.get("test_early_throws")!, /THROWN_REASON/);
-  assert.equal(ordinary.broken.length, 1, ordinary.broken.join("\n"));
-  assert.match(ordinary.broken[0]!, /exit code 4.*test_late_breaks_its_worker/);
+  assert.deepEqual(ends.outcomes, [
+    "test_a_returns returned",
+    "test_a_reports_in_parts returned",
+    "test_a_exits failed",
+    "test_a_is_killed failed",
+    "test_a_breaks_the_next returned",
+    "test_a_is_next returned",
+    "test_a_hangs failed",
+    "test_a_leaves_two_results returned",
+    "test_extra skipped",
+    "test_a_fails_at_the_end returned",
+  ]);
+  for (const [name, output] of ends.outputs)
+    assert.ok(output.startsWith(`<${name}>`), `${name}: ${output}`);
+  assert.equal(ends.outputs.get("test_a_returns"), "<test_a_returns>");
+  assert.match(ends.outputs.get("test_a_exits")!, /\(exit code 0\)/);
+  assert.match(ends.outputs.get("test_a_is_killed")!, /\(signal SIGKILL\)/);
+  assert.match(ends.outputs.get("test_a_hangs")!, /ran longer than 200 ms/);
+  assert.ok(ends.noticed.has("test_a_hangs"));
+  assert.equal(ends.broken.length, 2, ends.broken.join("\n"));
+  assert.match(ends.broken[0]!, /test_a_breaks_the_next\.ts \(exit code 5\)/);
+  assert.match(ends.broken[1]!, /exit code 4.*test_a_fails_at_the_end/);
 
-  const folders = ["a.tmpdir", "b.tmpdir"].map((name) =>
-    fs.readFileSync(path.join(root, name), "utf8"),
+  // Only the ends of a worker lead to a new one.
+  assert.deepEqual(
+    ends.workers.map(({ signals }) => signals),
+    [[], [], [], ["SIGKILL"], []],
   );
-  assert.notEqual(folders[0], folders[1]);
-  for (const folder of folders) assert.equal(path.dirname(folder), root);
+  const utils = (name: string): URL =>
+    new URL(`../../../../utils/src/internal/${name}`, import.meta.url);
+  const folders = new Set<string>();
+  for (const {
+    request: [command, args, options],
+  } of ends.workers) {
+    assert.equal(command, process.execPath);
+    assert.deepEqual(args, [
+      "--import",
+      new URL(
+        "../../../../../config/register-unit-loader.mjs",
+        import.meta.url,
+      ).href,
+      "--import",
+      utils("installUnitProcessGuard.ts").href,
+      fileURLToPath(utils("unitWorker.ts")),
+    ]);
+    const { env, stdio, ...rest } = options;
+    assert.deepEqual(rest, { cwd: path.join(root, "a"), windowsHide: true });
+    const folder = env!.TEMP!;
+    assert.deepEqual(env, {
+      KEPT: "1",
+      TEMP: folder,
+      TMP: folder,
+      TMPDIR: folder,
+    });
+    assert.equal(path.dirname(folder), root);
+    assert.equal(fs.statSync(folder).isDirectory(), true);
+    folders.add(folder);
+    const [input, output, error, channel] = stdio as unknown[];
+    assert.deepEqual([input, error, channel], ["ignore", output, "pipe"]);
+  }
+  assert.equal(folders.size, ends.workers.length);
 
-  const hanging = await run(["hang"], 1_000);
-  assert.deepEqual(hanging.settled, ["test_hangs failed"]);
-  assert.match(hanging.outputs.get("test_hangs")!, /ran longer than/);
-  assert.deepEqual([...hanging.noticed], ["test_hangs"]);
-  assert.deepEqual(hanging.broken, []);
+  const refused = await run(["test_a"], {}, { refused: true });
+  assert.deepEqual(refused.outcomes, ["test_a failed"]);
+  assert.match(refused.outputs.get("test_a")!, /spawn node ENOENT/);
+  const stillborn = await run(["test_a", "test_a_next"], {
+    test_a: (worker) => worker.close(1, null),
+  });
+  assert.deepEqual(stillborn.outcomes, [
+    "test_a failed",
+    "test_a_next returned",
+  ]);
+  assert.deepEqual(stillborn.broken, []);
+
+  const waiting: (() => void)[] = [];
+  const meet: Behavior = (worker, name) => {
+    waiting.push(() => settled(worker, name));
+    if (waiting.length === 2) for (const go of waiting) go();
+  };
+  const overlap = await run(
+    ["test_few_1", "test_many_1", "test_many_2", "test_many_3", "test_many_4"],
+    { test_many_1: meet, test_many_2: meet },
+    { size: 2 },
+  );
+  assert.equal(overlap.outcomes.length, 5);
+  assert.deepEqual(
+    overlap.workers.map(({ request }) => path.basename(String(request[2].cwd))),
+    ["many", "many", "few"],
+  );
+
+  const codes: number[] = [];
+  const owner = Object.assign(new EventEmitter(), {
+    exit: (code: number) => {
+      codes.push(code);
+      owner.emit("exit", code);
+    },
+  });
+  let hanging = 0;
+  const hang: Behavior = (worker) => {
+    worker.report({ type: "entered" });
+    if (++hanging === 2) setImmediate(() => owner.emit("SIGINT"));
+  };
+  const interrupted = await run(
+    ["test_a", "test_b"],
+    { test_a: hang, test_b: hang },
+    { size: 2, owner },
+  );
+  assert.deepEqual(codes, [1]);
+  assert.deepEqual(
+    interrupted.workers.map(({ signals }) => signals),
+    [["SIGKILL"], ["SIGKILL"]],
+  );
+  assert.deepEqual(owner.eventNames(), []);
+}
+
+type Behavior = (worker: FakeWorker, name: string) => void;
+type Request = [
+  command: string,
+  args: string[],
+  options: childProcess.SpawnOptions,
+];
+
+const returned = (name: string): UnitWorkerPool.Report => ({
+  type: "settled",
+  results: [{ name, status: "returned", milliseconds: 1 }],
+});
+
+const lines = (...reports: UnitWorkerPool.Report[]): string =>
+  reports.map((report) => `${JSON.stringify(report)}\n`).join("");
+
+/** A child process as Node shows it, whose worker the case plays. */
+class FakeWorker extends EventEmitter {
+  public readonly signals: string[] = [];
+  public readonly channel: Duplex;
+  public readonly stdio: unknown[];
+  /** Exit code once the pool closed the pipe. */
+  public last = 0;
+  public behave: Behavior;
+  private closed = false;
+
+  public constructor(
+    public readonly request: Request,
+    behaviors: Record<string, Behavior>,
+  ) {
+    super();
+    const log = (request[2].stdio as unknown[])[1] as number;
+    this.behave = (worker, name) => {
+      fs.writeSync(log, `<${name}>`);
+      const behavior = behaviors[name];
+      if (behavior) behavior(worker, name);
+      else worker.report({ type: "entered" }, returned(name));
+    };
+    this.channel = new Duplex({
+      read: () => undefined,
+      write: (chunk: Buffer, _encoding, done) => {
+        const { file } = JSON.parse(String(chunk)) as UnitWorkerPool.ICommand;
+        const name = path.basename(file, ".ts");
+        if (!this.closed) this.behave(this, name);
+        done();
+      },
+      final: (done) => {
+        done();
+        this.close(this.last, null);
+      },
+    });
+    this.stdio = [null, null, null, this.channel];
+  }
+
+  public report(...reports: UnitWorkerPool.Report[]): void {
+    this.channel.push(lines(...reports));
+  }
+
+  public close(code: number | null, signal: string | null): void {
+    if (this.closed) return;
+    this.closed = true;
+    setImmediate(() => this.emit("close", code, signal));
+  }
+
+  public kill(signal: string): boolean {
+    this.signals.push(signal);
+    this.close(null, signal);
+    return true;
+  }
 }

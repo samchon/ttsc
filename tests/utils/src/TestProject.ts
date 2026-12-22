@@ -117,6 +117,9 @@ export namespace TestProject {
    * allocations retain their existing cleanup and retention owners; this
    * operation does not remove the shared cache infrastructure directory.
    *
+   * @param env Environment to bind.
+   * @param inheritedRoot Temporary parent this process inherited.
+   * @param checkout The checkout and its Git, unless a test supplies them.
    * @evidence contracts/common.md#principled-implementation Native realpath and relative containment validate physical coordinates, and Git verifies ignore policy before fallback creation. Temporary names and a supported Git discovery ceiling bind before child inheritance; explicit Git selectors remain caller-owned.
    * @evidence contracts/common.md#clear-and-simple-design The existing temporary allocation owner selects one parent; startup delegates here without adding an allocation registry or changing fixture populations.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Physical containment and actual Git ignore results govern selection without drive, dependency or fixture exceptions. Graph path semantics and real imported declarations are unchanged.
@@ -129,8 +132,12 @@ export namespace TestProject {
   export function configureTemporaryEnvironment(
     env: NodeJS.ProcessEnv = process.env,
     inheritedRoot: string = os.tmpdir(),
+    checkout: { root: string; git: typeof spawnSync } = {
+      root: WORKSPACE_ROOT,
+      git: spawnSync,
+    },
   ): string {
-    const workspace = fs.realpathSync.native(WORKSPACE_ROOT);
+    const workspace = fs.realpathSync.native(checkout.root);
     const ignored = (candidate: string): boolean => {
       const relative = path.relative(workspace, candidate);
       if (
@@ -140,7 +147,7 @@ export namespace TestProject {
         relative.startsWith(".." + path.sep)
       )
         return false;
-      const result = spawnSync(
+      const result = checkout.git(
         "git",
         ["check-ignore", "--quiet", "--", relative],
         {
@@ -679,6 +686,7 @@ export namespace TestProject {
     command: string,
     args: string[],
     options: any = {},
+    start: typeof E2eProcessTrace.spawn = E2eProcessTrace.spawn,
   ): Promise<SpawnSyncReturns<string>> {
     const selected = processInputs(command, args, options);
     if (
@@ -699,7 +707,7 @@ export namespace TestProject {
       const sizes = [0, 0];
       let error: Error | undefined;
       let overflowRequested = false;
-      const child = E2eProcessTrace.spawn(selected.command, selected.args, {
+      const child = start(selected.command, selected.args, {
         ...selected.options,
         windowsHide: true,
       });

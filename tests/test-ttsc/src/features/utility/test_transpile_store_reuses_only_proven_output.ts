@@ -16,8 +16,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    version, and require one new compilation with the right output each time.
  * 3. Derive a fixture outside the stored tree and use a store that cannot be
  *    written, and require output but no entry.
+ * 4. Load a source through the loader itself and require that a second process
+ *    finds the output in the shared store without a compiler.
  *
- * @evidence contracts/testing.md#behavioral-verification The real store reads and writes files in an owned root through its public constructor.
+ * @evidence contracts/testing.md#behavioral-verification The real store reads and writes files in an owned root through its public constructor, and the real loader fills the store of this checkout.
  * @evidence contracts/testing.md#independent-expectations The authored compiler returns its input, module kind and version, so every expected output is spelled from the case's own inputs. A counter of compiler calls, not elapsed time, states the reuse.
  * @evidence contracts/testing.md#distinguishing-cases Same input, another module kind, an edited source, an empty, a truncated, an altered and a foreign entry, another compiler version, a dependency or cache folder, a file outside the checkout and an unwritable store each change the decision to reuse, compile or store.
  * @evidence contracts/testing.md#execution-ownership A test-ttsc unit over the repository's own loader. An authored compiler stands for TypeScript, and no process starts.
@@ -131,6 +133,33 @@ export async function test_transpile_store_reuses_only_proven_output(): Promise<
   expect("unwritable store", source, "1.0.0:esm:two", 1, {
     directory: source,
   });
+
+  const loaded = path.join(TestProject.TEST_PACKAGE_ROOT, "src", "index.ts");
+  const { load } = (await import(
+    pathToFileURL(path.join(config, "typescript-loader.mjs")).href
+  )) as { load: (url: string, context: object, next: unknown) => object };
+  const { version } = TestProject.REQUIRE_FROM_TEST(
+    "typescript/package.json",
+  ) as { version: string };
+  const second = createTranspileStore({
+    checkout: TestProject.WORKSPACE_ROOT,
+    directory: path.join(
+      TestProject.WORKSPACE_ROOT,
+      "node_modules",
+      ".cache",
+      "ttsc-test-modules",
+    ),
+    version,
+    load: () => assert.fail("the loader left no entry"),
+  });
+  assert.deepEqual(
+    load(pathToFileURL(loaded).href, {}, () => assert.fail("not compiled")),
+    {
+      format: "module",
+      shortCircuit: true,
+      source: second.transpile(loaded, { module: "ESNext" }),
+    },
+  );
 }
 
 interface IStoreProps {
