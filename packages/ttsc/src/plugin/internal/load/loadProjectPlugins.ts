@@ -50,6 +50,7 @@ import { PluginDescriptorEvaluationCache } from "./PluginDescriptorEvaluationCac
 import { PluginPackageResolution } from "./PluginPackageResolution";
 import { ProjectPluginEntries } from "./ProjectPluginEntries";
 import { collectProjectHostInputs } from "./collectProjectHostInputs";
+import { composeNativeHosts } from "./composeNativeHosts";
 import { composePluginSources } from "./composePluginSources";
 import { createResolutionInputRecorder } from "./createResolutionInputRecorder";
 import { declaresHostInputReads } from "./declaresHostInputReads";
@@ -852,57 +853,21 @@ export namespace loadProjectPlugins {
         records[candidate.index]!.kind === "executable" &&
         !proposals[candidate.index]!.ownModule,
     );
-    const linkedContributors = records
-      .filter((record) => record.stage === "transform")
-      .flatMap((record) =>
-        record.kind === "linked"
-          ? [{ name: record.linkedContributorName!, source: record.source }]
-          : [],
-      );
-    const transformHosts = records.filter(
-      (record) => record.stage === "transform" && record.kind === "executable",
-    );
-    const checks = records.filter((record) => record.stage === "check");
-    const hasTransform =
-      transformHosts.length === 1 ||
-      (transformHosts.length === 0 && linkedContributors.length !== 0);
-    const sharedCheck =
-      !options.workspaceOwner &&
-      (hasTransform ||
-        (options.sourceTransform === true && transformHosts.length === 0)) &&
-      checks.length === 1 &&
-      checks[0]!.linkedCheckSource !== undefined &&
-      records.every(
-        (record) =>
-          record.stage !== "transform" ||
-          record.capabilities?.preservesCheckSources === true,
-      )
-        ? checks[0]
-        : undefined;
-    const adapter =
-      sharedCheck?.linkedCheckSource === undefined
-        ? undefined
-        : resolvePluginSource(
-            sharedCheck.linkedCheckSource,
-            context.projectRoot,
-          );
-    // Keep linked transform registrations ahead of zz_linked_check and its own
-    // rule contributors so Go init order matches manifest order without name
-    // collisions against transform or host contributors.
-    const linkedCheckContributors: ITtscPluginContributor[] =
-      adapter === undefined
-        ? []
-        : [
-            { name: "zz_linked_check", source: adapter },
-            ...(sharedCheck!.contributors ?? []).map((contributor, index) => ({
-              name: `zz_linked_check_contrib_${String(index).padStart(6, "0")}_${contributor.name}`,
-              source: contributor.source,
-            })),
-          ];
-    const sharedLinkedContributors = [
-      ...linkedContributors,
-      ...linkedCheckContributors,
-    ];
+    const composition = composeNativeHosts(records, {
+      resolveSource: (source) =>
+        resolvePluginSource(source, context.projectRoot),
+      sourceTransform: options.sourceTransform,
+      workspaceOwner: options.workspaceOwner,
+    });
+    const {
+      adapter,
+      hasTransform,
+      linkedContributors,
+      sharedCheck,
+      sharedLinkedContributors,
+      sharedTransformHost,
+      transformHosts,
+    } = composition;
     const adapterModule =
       adapter === undefined
         ? undefined
@@ -949,17 +914,12 @@ export namespace loadProjectPlugins {
     // Equivalent entries in one module share this metadata command and reader;
     // a second executable host can select a genuinely different Go context.
     const admittedExecutables = new Set<string>();
-    const utility =
-      transformHosts.length === 0 && sharedLinkedContributors.length !== 0
-        ? {
-            source: path.join(ttscPackageRoot(), "cmd", "utility-host"),
-            label: "linked-plugin-host",
-          }
-        : undefined;
-    const sharedTransformHost =
-      sharedCheck !== undefined && transformHosts.length === 1
-        ? transformHosts[0]
-        : undefined;
+    const utility = composition.utility
+      ? {
+          source: path.join(ttscPackageRoot(), "cmd", "utility-host"),
+          label: "linked-plugin-host",
+        }
+      : undefined;
     if (!options.workspaceOwner && sharedLinkedContributors.length !== 0) {
       const hosts = utility ? [utility] : transformHosts;
       const contexts = new Map<
@@ -1185,10 +1145,9 @@ export namespace loadProjectPlugins {
           }),
         );
       }
-      const fallbackDriverHost =
-        transformHosts.length === 0 && sharedLinkedContributors.length !== 0
-          ? link(sharedLinkedContributors)
-          : undefined;
+      const fallbackDriverHost = composition.utility
+        ? link(sharedLinkedContributors)
+        : undefined;
       const selectedTransformHost =
         transformHosts.length === 0
           ? fallbackDriverHost

@@ -770,10 +770,7 @@ export namespace BuildExecution {
   ): WatchInputPublication.Sequence<TtscBuildResult> {
     // A check host's acknowledged complete report already checked this
     // Program, and it passed; the emit need not check every file again.
-    const reported =
-      checked.status === 0 &&
-      checked.typeScriptDiagnosticsReported === true &&
-      checkPluginsReportTypeScriptDiagnostics(execution.nativePlugins);
+    const reported = checkCoversEmit(checked, execution.nativePlugins);
     // The snapshot emit is the runtime lane (`forceEmitProvenance`). It takes
     // the same passed check as the transform and ordinary lanes, or a lint
     // host's complete report is followed by a second semantic check of every
@@ -1056,6 +1053,32 @@ export namespace BuildExecution {
       (plugin) =>
         plugin.stage === "check" &&
         plugin.reportsTypeScriptDiagnostics === true,
+    );
+  }
+
+  /**
+   * Whether a finished check stands for the check an emit would repeat.
+   *
+   * It must have passed, the host must have acknowledged a complete TypeScript
+   * report for this run, and a selected check must declare that it gives one.
+   *
+   * @evidence contracts/common.md#principled-implementation The run's own acknowledgement and the plugin's declared capability are both required.
+   * @evidence contracts/common.md#clear-and-simple-design One predicate decides for the snapshot, transform and ordinary emit lanes.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A declaration without an acknowledgement, or a failed check, still leads to a checked emit.
+   * @evidence contracts/common.md#meaningful-documentation The comment names the three conditions.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation It reads result and descriptor fields.
+   * @evidence contracts/performance.md#efficient-algorithms Two field reads precede the scan of the selected plugins.
+   * @evidence contracts/performance.md#reuse-equivalent-work A true answer lets the emit skip a semantic check that already passed.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources It keeps nothing.
+   */
+  export function checkCoversEmit(
+    checked: Pick<TtscBuildResult, "status" | "typeScriptDiagnosticsReported">,
+    plugins: readonly ITtscLoadedNativePlugin[],
+  ): boolean {
+    return (
+      checked.status === 0 &&
+      checked.typeScriptDiagnosticsReported === true &&
+      checkPluginsReportTypeScriptDiagnostics(plugins)
     );
   }
 
@@ -1615,15 +1638,7 @@ export namespace BuildExecution {
         cacheDir: options.cacheDir,
         incrementalEmit: incremental,
       });
-      const rendered =
-        compiled.result.stderr.length === 0 &&
-        compiled.result.stdout.length === 0 &&
-        compiled.result.diagnostics.length > 0
-          ? {
-              ...compiled.result,
-              stderr: `${CompilerDiagnostics.formatDiagnostics(compiled.result.diagnostics)}\n`,
-            }
-          : compiled.result;
+      const rendered = CompilerDiagnostics.renderSilentFailure(compiled.result);
       const emittedFiles: string[] = [];
       if (
         SidecarEnvironment.read(options.env, PRIVATE_CONFIG_OVERLAY_ENV) &&

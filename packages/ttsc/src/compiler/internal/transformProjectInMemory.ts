@@ -34,6 +34,7 @@ import { createNativeProjectContextArgs } from "./project/createNativeProjectCon
 import { resolveBinary } from "./resolveBinary";
 import { resolveTsgo } from "./resolveTsgo";
 import { runNativeCheckWithObservations } from "./runNativeCheckWithObservations";
+import { selectNativeTransform } from "./selectNativeTransform";
 import { BATCH_ENV } from "./sharedHost/BATCH_ENV";
 import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
 import { assertSharedHostCompatibility } from "./sharedHost/assertSharedHostCompatibility";
@@ -168,7 +169,7 @@ export function transformProjectInMemory(
     projectRoot: options.projectRoot,
     sourceTransform: resident !== undefined,
     skipStandaloneCheck: (plugins) =>
-      selectLinkedTransformCheck(plugins) !== undefined,
+      selectNativeTransform(plugins).linkedCheck !== undefined,
     tsconfig: options.tsconfig,
   });
   return CompilationSnapshot.run(
@@ -437,13 +438,8 @@ function transformProjectWithPlugins(
   delta?: ResidentTransformDelta;
 } {
   const { project } = loaded;
-  const { checks, executable, multipleExecutables, transformers } =
-    partitionNativePlugins(loaded.nativePlugins);
-  const linkedCheck = selectLinkedTransformCheck(loaded.nativePlugins);
-  const standaloneChecks =
-    linkedCheck === undefined
-      ? checks
-      : checks.filter((plugin) => plugin !== linkedCheck);
+  const selection = selectNativeTransform(loaded.nativePlugins);
+  const { executable, linkedCheck, standaloneChecks, transformers } = selection;
   const configOrigin = resolvePluginConfigDir(options);
   const tsgoBinary = resolveTsgo({
     ...options,
@@ -499,7 +495,8 @@ function transformProjectWithPlugins(
       typescript: {},
     };
   }
-  if (transformers.length === 0 && linkedCheck === undefined) {
+  const plugin = selection.host;
+  if (plugin === undefined) {
     const transformed = transformProjectWithNativeHost(
       options,
       project,
@@ -520,7 +517,7 @@ function transformProjectWithPlugins(
       graph: mergeTransformGraphs(
         checked.graph,
         transformed.graph,
-        checks.length,
+        standaloneChecks.length,
       ),
       ...observationLimitations(
         [loaded, checked, transformed],
@@ -539,9 +536,8 @@ function transformProjectWithPlugins(
       typescript: transformed.typescript,
     };
   }
-  if (multipleExecutables)
+  if (selection.multipleExecutables)
     assertSharedHostCompatibility(transformers, "source-to-source");
-  const plugin = executable ?? transformers[0] ?? linkedCheck!;
   const transformOptions =
     linkedCheck === undefined
       ? options
@@ -574,7 +570,7 @@ function transformProjectWithPlugins(
         plugin,
         configOrigin,
       ),
-      ...(transformers.length === 0 ? ["--source-only", "--noEmit"] : []),
+      ...selection.args,
     ],
     project,
     nativePluginEnv(
@@ -974,42 +970,4 @@ function mergeTransformGraphs(
     return graph;
   const { compilationSnapshot: _snapshot, ...unqualified } = graph;
   return unqualified;
-}
-
-function partitionNativePlugins(
-  nativePlugins: readonly ITtscLoadedNativePlugin[],
-): {
-  checks: ITtscLoadedNativePlugin[];
-  executable: ITtscLoadedNativePlugin | undefined;
-  multipleExecutables: boolean;
-  transformers: ITtscLoadedNativePlugin[];
-} {
-  const checks: ITtscLoadedNativePlugin[] = [];
-  const transformers: ITtscLoadedNativePlugin[] = [];
-  let executable: ITtscLoadedNativePlugin | undefined;
-  let multipleExecutables = false;
-  for (const plugin of nativePlugins) {
-    if (plugin.stage === "check") checks.push(plugin);
-    else {
-      transformers.push(plugin);
-      if (plugin.kind !== "linked") {
-        if (executable) multipleExecutables = true;
-        else executable = plugin;
-      }
-    }
-  }
-  return { checks, executable, multipleExecutables, transformers };
-}
-
-/**
- * Only the utility transform host guarantees check diagnostics and host-input
- * proof publication inside `transform`. An executable transform host still
- * keeps a standalone check binary on this in-memory lane.
- */
-function selectLinkedTransformCheck(
-  nativePlugins: readonly ITtscLoadedNativePlugin[],
-): ITtscLoadedNativePlugin | undefined {
-  const { checks, executable } = partitionNativePlugins(nativePlugins);
-  if (executable !== undefined) return undefined;
-  return checks.find((plugin) => plugin.linkedCheck);
 }

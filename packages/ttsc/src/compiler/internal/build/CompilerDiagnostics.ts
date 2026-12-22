@@ -326,6 +326,36 @@ export namespace CompilerDiagnostics {
       .join("\n");
   }
 
+
+  /**
+   * Give a result that reports diagnostics without any text a rendered report.
+   *
+   * An in-memory compile returns its failure only as structured entries, and a
+   * launcher that prints the streams would otherwise exit without a word. A
+   * result that already carries text is returned as it is.
+   *
+   * @param result The finished compile.
+   * @returns The same result, or a copy whose standard error lists its
+   *   diagnostics.
+   * @evidence contracts/common.md#principled-implementation The absence of any producer text decides; status and entries stay unchanged.
+   * @evidence contracts/common.md#clear-and-simple-design The snapshot lane uses the formatter every structured-only producer uses.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Existing text is never replaced or repeated.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the failure that a silent result causes.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation It formats strings only.
+   * @evidence contracts/performance.md#efficient-algorithms Three length reads guard one linear rendering.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work One result is rendered once by its caller.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The result transfers to the caller.
+   */
+  export function renderSilentFailure<
+    T extends Pick<TtscBuildResult, "diagnostics" | "stderr" | "stdout">,
+  >(result: T): T {
+    return result.stderr.length === 0 &&
+      result.stdout.length === 0 &&
+      result.diagnostics.length > 0
+      ? { ...result, stderr: `${formatDiagnostics(result.diagnostics)}\n` }
+      : result;
+  }
+
   /**
    * Strip ANSI escape sequences from `text` for line-by-line diagnostic
    * parsing.
