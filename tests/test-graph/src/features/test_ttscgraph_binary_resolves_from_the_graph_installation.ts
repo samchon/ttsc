@@ -22,14 +22,19 @@ import { suppliedGraphHost } from "./internal/suppliedGraphHost";
  * @evidence contracts/testing.md#execution-ownership Runs InstalledGraphBinary.resolve, resolveGraphBinary and the TtscGraphSession constructor in the test process over temporary node_modules layouts. The session gets a supplied host, graph() is never called and no native process starts.
  */
 export async function test_ttscgraph_binary_resolves_from_the_graph_installation(): Promise<void> {
+  await assertInstallation({ platform: "win32", arch: "x64" });
+  await assertInstallation({ platform: "linux", arch: "arm" });
+  await assertInstallation({ platform: "darwin", arch: "arm64" });
+}
+
+/** Install the graph for one platform and resolve its producer. */
+async function assertInstallation(target: {
+  platform: NodeJS.Platform;
+  arch: string;
+}): Promise<void> {
   const project70 = writeTypeScriptProject("7.0.2");
   const project71 = writeTypeScriptProject("7.1.2");
   const noTypeScript = TestProject.tmpdir("ttscgraph-no-typescript-");
-  for (const target of [
-    { platform: "win32", arch: "x64" },
-    { platform: "linux", arch: "arm" },
-    { platform: "darwin", arch: "arm64" },
-  ] as const) {
   const platform = `${target.platform}-${target.arch}`;
   const suffix = target.platform === "win32" ? ".exe" : "";
   const executable = `ttscgraph${suffix}`;
@@ -47,11 +52,7 @@ export async function test_ttscgraph_binary_resolves_from_the_graph_installation
     `@ttsc/graph-${platform}`,
     executable,
   );
-  const binary71 = path.join(
-    platformPackage,
-    "bin",
-    `ttscgraph-7.1${suffix}`,
-  );
+  const binary71 = path.join(platformPackage, "bin", `ttscgraph-7.1${suffix}`);
   fs.writeFileSync(binary71, "inert module-resolution input; never executed");
   const missing = TestProject.tmpdir("ttscgraph-missing-platform-");
   const missingAnchor = writeGraphPackage(missing);
@@ -130,7 +131,6 @@ export async function test_ttscgraph_binary_resolves_from_the_graph_installation
   if (target.platform === "win32")
     assert.equal(fs.statSync(binary).mode, mode);
   else fs.accessSync(binary, fs.constants.X_OK);
-  }
 }
 
 /**
