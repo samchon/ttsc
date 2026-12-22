@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
+import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
+import type { answerCommands } from "../../internal/answerCommands";
+import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCacheCommand";
+
+/**
+ * Verifies `ttsc prepare` builds the plugins of its project and `ttsc clean`
+ * removes them, and that neither does it when it must not.
+ *
+ * `clean` deletes whole directories. A refusal that comes after the first
+ * removal, or a Go cache of the user inside a named directory, cannot be taken
+ * back.
+ *
+ * 1. Prepare a project without a plugin, then with one, twice, and once with a
+ *    source Go refuses. Compare the report, the builds and the files.
+ * 2. Clean with a project-wide Go cache directory and with the user's own cache
+ *    inside the named directory. The prepared binary must stay.
+ * 3. Clean the project, then clean again with nothing left.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The command dispatcher runs whole over a real project and cache; the reported paths are read back from disk.
+ * @evidence contracts/testing.md#independent-expectations The binary's bytes, the number of builds and the reports are written out here.
+ * @evidence contracts/testing.md#distinguishing-cases No plugin, a cold, an unchanged and a failed build, a refused and a protected directory, a full and an empty cleanup.
+ * @evidence contracts/testing.md#execution-ownership A unit over one private project; Go and the descriptor runtime are answered here, so no process starts.
+ */
+export function test_prepare_builds_what_clean_removes_and_neither_goes_further(): void {
+  const root = TestProject.physicalPath(
+    TestProject.createProject({
+      "package.json": '{"private":true}',
+      "tsconfig.json": '{"files":[]}',
+      "tsconfig.plugin.json": JSON.stringify({
+        compilerOptions: { plugins: [{ transform: "./plugins/host.cjs" }] },
+        files: [],
+      }),
+      "host/go.mod": "module example.com/host\n",
+      "host/main.go": "package main\n",
+      "plugins/host.cjs": "// host\n",
+    }),
+  );
+  const file = (name: string): string => path.join(root, ...name.split("/"));
+  fs.mkdirSync(file("node_modules"));
+  fs.symlinkSync(
+    fs.realpathSync.native(
+      path.join(TestProject.WORKSPACE_ROOT, "node_modules", "typescript"),
+    ),
+    file("node_modules/typescript"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const evaluator = new AuthoredDescriptorEvaluator(() => ({
+    hostInputHashes: {},
+    name: "host",
+    source: file("host"),
+    stage: "transform",
+  }));
+  const go = new AuthoredGoTool(file("sdk"));
+  AuthoredGoTool.settle();
+  let builds = 0;
+  let failure: answerCommands.IReply | undefined;
+  go.reply = (query) => {
+    if (query.binary !== go.binary) return evaluator.answer(query);
+    if (query.args[0] !== "build") return undefined;
+    ++builds;
+    if (failure !== undefined) return failure;
+    fs.writeFileSync(
+      path.join(query.cwd, query.args[query.args.indexOf("-o") + 1]!),
+      "authored binary",
+    );
+    return {};
+  };
+  const ttsc = (
+    argv: readonly string[],
+    environment: Record<string, string> = {},
+  ) => {
+    builds = 0;
+    const { status, stderr, stdout } = withCapturedTtscCacheCommand(
+      root,
+      [...argv, "--cwd", root],
+      {
+        environment: {
+          CGO_ENABLED: "0",
+          GOENV: "off",
+          GOFLAGS: undefined,
+          GOTOOLCHAIN: "local",
+          TTSC_GO_BINARY: go.binary,
+          TTSC_NODE_BINARY: process.execPath,
+          TTSC_TSGO_BINARY: undefined,
+          TTSC_TSGO_SOURCE: undefined,
+          ...environment,
+        },
+        run: (command) => go.run(command),
+      },
+    );
+    return { builds, status, stderr, stdout };
+  };
+  const plugin = ["--tsconfig", "tsconfig.plugin.json"];
+
+  // 1. Prepare.
+  assert.deepEqual(ttsc(["prepare"]), {
+    builds: 0,
+    status: 0,
+    stderr: "",
+    stdout: `ttsc: no source plugins found under ${root}\n`,
+  });
+  const cold = ttsc(["prepare", ...plugin]);
+  assert.deepEqual([cold.status, cold.builds], [0, 1], cold.stderr);
+  const reported = /^ttsc: prepared (.+)\n$/.exec(cold.stdout)?.[1];
+  assert.ok(reported !== undefined, cold.stdout);
+  assert.ok(!path.isAbsolute(reported), reported);
+  const binary = path.resolve(root, reported);
+  const cache = file("node_modules/.cache/ttsc");
+  assert.ok(binary.startsWith(cache + path.sep), binary);
+  const kept = (name: string): void =>
+    assert.equal(fs.readFileSync(binary, "utf8"), "authored binary", name);
+  kept("the prepared binary");
+  AuthoredGoTool.settle();
+  const warm = ttsc(["prepare", ...plugin]);
+  assert.deepEqual(
+    [warm.status, warm.builds, warm.stdout],
+    [0, 0, cold.stdout],
+    "an unchanged plugin is prepared already",
+  );
+  fs.appendFileSync(file("host/main.go"), "// broken\n");
+  AuthoredGoTool.settle();
+  failure = { status: 1, stderr: "main.go:2: bad\n" };
+  const refused = ttsc(["prepare", ...plugin]);
+  assert.deepEqual([refused.status, refused.stdout], [2, ""]);
+  assert.match(refused.stderr, /main\.go:2: bad/);
+
+  // 2. What clean must not do.
+  const project = ttsc(["clean"], { TTSC_GO_CACHE_DIR: root });
+  assert.deepEqual([project.status, project.stdout], [2, ""]);
+  assert.match(project.stderr, /refusing to clean .* contains project root/);
+  kept("a refused directory stops the whole cleanup");
+  const own = ttsc(["clean", "--cache-dir", "node_modules/.cache/ttsc"], {
+    GOCACHE: "node_modules/.cache/ttsc/own",
+  });
+  assert.equal(own.status, 0, own.stderr);
+  kept("a directory with the user's Go cache stays");
+
+  // 3. Clean.
+  const cleaned = ttsc(["clean"]);
+  assert.equal(cleaned.status, 0, cleaned.stderr);
+  assert.equal(fs.existsSync(binary), false);
+  const removed = [...cleaned.stdout.matchAll(/^ttsc: removed (.+)$/gm)].map(
+    ([, name]) => path.resolve(root, name!),
+  );
+  assert.ok(
+    removed.some((directory) => binary.startsWith(directory + path.sep)),
+    cleaned.stdout,
+  );
+  for (const directory of removed)
+    assert.ok(directory.startsWith(cache + path.sep), directory);
+  assert.equal(fs.existsSync(file("host/main.go")), true);
+  assert.equal(
+    ttsc(["clean"]).stdout,
+    `ttsc: no cache directories found under ${root}\n`,
+  );
+}

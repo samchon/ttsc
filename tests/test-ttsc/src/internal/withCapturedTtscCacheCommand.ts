@@ -8,15 +8,22 @@ import { legacyGlobalCacheTargets } from "../../../../packages/ttsc/src/plugin/i
 /**
  * Capture one synchronous source dispatcher call with fixture-owned cache
  * inputs.
+ *
+ * @param inputs Variables to give beside the fixture's own, `undefined` for
+ *   none, and what runs the command, for a command that starts others.
  */
 export function withCapturedTtscCacheCommand(
   root: string,
   argv: readonly string[],
+  inputs: {
+    environment?: Record<string, string | undefined>;
+    run?: (command: () => number) => number;
+  } = {},
 ) {
   const home = path.join(root, "clean-process-home");
   const temporary = path.join(home, "tmp");
   fs.mkdirSync(temporary, { recursive: true });
-  const environment: Record<string, string> = {
+  const environment: Record<string, string | undefined> = {
     HOME: home,
     USERPROFILE: home,
     LOCALAPPDATA: path.join(home, "AppData", "Local"),
@@ -27,6 +34,7 @@ export function withCapturedTtscCacheCommand(
     TTSC_CACHE_DIR: "",
     TTSC_GO_CACHE_DIR: "",
     GOCACHE: "",
+    ...inputs.environment,
   };
   const previous = Object.entries(environment).map(([requested, next]) => {
     const existing = Object.keys(process.env).find((name) =>
@@ -47,7 +55,9 @@ export function withCapturedTtscCacheCommand(
   let stdout = "";
   let stderr = "";
   try {
-    for (const record of previous) process.env[record.name] = record.next;
+    for (const record of previous)
+      if (record.next === undefined) delete process.env[record.name];
+      else process.env[record.name] = record.next;
     // No cleanup call can reach a migration root outside this owned fixture.
     for (const target of legacyGlobalCacheTargets()) {
       const relative = path.relative(root, target);
@@ -70,7 +80,7 @@ export function withCapturedTtscCacheCommand(
       return true;
     }) as typeof process.stderr.write;
     return {
-      status: runTtsc(argv),
+      status: (inputs.run ?? ((command) => command()))(() => runTtsc(argv)),
       get stdout() {
         return stdout;
       },
