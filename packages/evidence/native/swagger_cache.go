@@ -69,8 +69,9 @@ var swaggerRemoteDocuments = newSwaggerCache()
 // reads exactly like an empty but passing one, which is the shape
 // `TestSwaggerReportsARejectionThatCarriesNoReason` exists to forbid.
 //
-// References are the other documents it was read from. The bytes of the document
-// alone decide the outcome only when there are none.
+// References are the documents it read by name, itself included when it names its
+// own file. The bytes of the document alone decide the outcome only when there
+// are none.
 type swaggerDocumentOutcome struct {
   Operations []swaggerOperation
   Rejected   bool

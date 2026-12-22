@@ -19,7 +19,7 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 4. Put the path items of one document into other files and behind a URL, and
  *    require the inline operations with one read of each file.
  *
- * @evidence contracts/testing.md#behavioral-verification loadSwaggerOperations reads real files. Every form gives exactly the operations of the inline document, and every reference without an answer refuses its document. A document outcome lists the other files it was read from with their digests.
+ * @evidence contracts/testing.md#behavioral-verification loadSwaggerOperations reads real files. Every form gives exactly the operations of the inline document, and every reference without an answer refuses its document. A document outcome lists the files it read by name, its own included, with their digests.
  * @evidence contracts/testing.md#independent-expectations The inline document says what each form means under OpenAPI's reference object, and its own operations are named as literals. The messages are literals. A schema name means the schema of the file that writes it, as RFC 3986 resolves it.
  * @evidence contracts/testing.md#distinguishing-cases A component, another path, a chain and an own method that wins over the referred one are separate, in 3.0, 3.1 and 3.2. A specification extension under paths may hold any reference. Both files define the same names differently, in 2.0 too, and only the main one defines what an own method uses. One pointer in several files is no cycle until they name each other. A file that opens last or does not parse is listed with its digest. A failed URL leaves no digest, a missing file does, and a served document may not name a local file.
  * @evidence contracts/testing.md#execution-ownership The unit runner calls the maintained loader in its own process over one temporary directory. No consumer, native build or child process takes part.
@@ -264,6 +264,10 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
         "/b": { get: body },
       }),
       "parts/back.yaml": "$ref: ../back.json#/paths/~1b\n",
+      "self.json": main(definitions("string"), {
+        "/a": { $ref: "self.json#/paths/~1b" },
+        "/b": { get: body },
+      }),
       "served.json": main(definitions("number"), {
         "/a": { $ref: "https://user:pass@example.com/items.json?key=1#/item" },
       }),
@@ -314,11 +318,15 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
       name: string,
     ): string => document.operations.find((value) => value.path === name)!.digest;
 
-    const split = await load(["inline.json", "split.json", "back.json"], {});
+    const split = await load(
+      ["inline.json", "split.json", "back.json", "self.json"],
+      {},
+    );
     assert.deepEqual(split.problems, []);
-    const [inlined, parted, back] = split.documents;
+    const [inlined, parted, back, self] = split.documents;
     assert.deepEqual(parted!.operations, inlined!.operations);
     assert.equal(digestOf(back!, "/a"), digestOf(inlined!, "/a"));
+    assert.equal(digestOf(self!, "/a"), digestOf(inlined!, "/a"));
     // One read of each file, however many path items and sources name it.
     assert.deepEqual(split.reads, [
       "back.json",
@@ -328,6 +336,7 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
       "parts/my holder.json",
       "parts/one.yaml",
       "parts/two.yaml",
+      "self.json",
       "split.json",
     ]);
     const referred = (name: string) => ({
@@ -344,6 +353,13 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
         "parts/two.yaml",
       ].map(referred),
     );
+    // A copy of either document names this same file, so its own bytes do not
+    // decide what it means.
+    assert.deepEqual(
+      back!.references,
+      ["back.json", "parts/back.yaml"].map(referred),
+    );
+    assert.deepEqual(self!.references, [referred("self.json")]);
 
     const legacies = await load(["legacy-inline.json", "legacy-split.json"], {});
     assert.deepEqual(legacies.problems, []);

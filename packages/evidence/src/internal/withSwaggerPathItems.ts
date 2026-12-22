@@ -26,7 +26,9 @@ interface ISwaggerLocation {
  * written order is the one reported.
  *
  * @param origin The configured document and its location.
- * @param read Reads and parses the document at one absolute URL.
+ * @param read Reads and parses the document at one absolute URL. It is asked for
+ *   every file a reference names, this document's own too, because an equal copy
+ *   of this document elsewhere names the same file and not itself.
  * @param valueAt Reads one local URI fragment of a document.
  * @internal
  */
@@ -93,10 +95,7 @@ const follow = async (
     if (file !== "")
       try {
         const location: string = referredLocation(holder.location, file);
-        holder =
-          location === origin.location
-            ? origin
-            : { location, document: await read(location) };
+        holder = { location, document: await read(location) };
       } catch (error) {
         throw refusal(
           `: ${withoutSecrets(error instanceof Error ? error.message : String(error))}`,

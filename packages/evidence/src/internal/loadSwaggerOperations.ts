@@ -40,7 +40,8 @@ interface ISwaggerDocumentProblem {
 }
 
 /**
- * Another document an outcome was read from: a native path, or a URL.
+ * A document that an outcome read by its name: a native path, or a URL. The
+ * document itself is one when it refers to its own file by name.
  *
  * The digest is that of its raw bytes, and empty for a URL and for a file that
  * could not be read.
