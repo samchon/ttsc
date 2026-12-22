@@ -190,11 +190,21 @@ export function test_single_root_builds_in_memory_equal_the_command_line(): void
     ].map((name) => compilerOptions[name]),
     [false, false, true, emitDir, slashed(volumeRoot), true, "es2022"],
   );
+  const forwarded = build(emitted, {
+    options: { passthrough: ["--rootDir", root] },
+  });
   assert.equal(
-    build(emitted, { options: { passthrough: ["--rootDir", root] } }).built
-      ?.rootDir,
+    forwarded.built?.rootDir,
     root,
     "a root the command line names is the one of the layout",
+  );
+  const [text] = Object.values(
+    forwarded.sessions[0]!.params.fileSystem.files,
+  ) as [string];
+  assert.equal(
+    (JSON.parse(text) as typeof overlay).compilerOptions.rootDir,
+    root,
+    "the compiler is given that root",
   );
   assert.equal(
     build(emitted, { options: { env: {} } }).built?.emittedSourceProofFailures,

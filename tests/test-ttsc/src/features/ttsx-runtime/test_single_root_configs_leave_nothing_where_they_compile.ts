@@ -17,15 +17,17 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  * between the four places (samchon/ttsc#2350).
  *
  * 1. Build a checked script and an unchecked package file, with and without a
- *    type error, and read each config while the compiler runs.
+ *    type error, and read each config while the compiler runs. Forward a root and
+ *    an output place, and name a plugin relative to the project.
  * 2. Give the cache dependencies of its own, so the config has to go elsewhere:
- *    into memory for the installed compiler and into a mirror for another one.
+ *    into memory for the installed compiler, and into a mirror for another one
+ *    and for a request to print.
  * 3. Refuse one, every and no more than one parent of the private directory, and
  *    read what the user is told.
  *
  * @evidence contracts/testing.md#behavioral-verification The production build selects the place, writes the config, calls the compiler and cleans; only the compiler's answers are authored.
  * @evidence contracts/testing.md#independent-expectations Each path, the config's members and the messages are written out.
- * @evidence contracts/testing.md#distinguishing-cases Both lanes with a clean, a failed and an empty build, the two places outside the cache and an unwritable one are separate.
+ * @evidence contracts/testing.md#distinguishing-cases Both lanes with a clean, a failed and an empty build, forwarded paths, a relative plugin, the two places outside the cache and an unwritable one are separate.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary project. Every command is answered in process, so none starts.
  */
 export function test_single_root_configs_leave_nothing_where_they_compile(): void {
@@ -142,9 +144,41 @@ export function test_single_root_configs_leave_nothing_where_they_compile(): voi
     assert.deepEqual(left(), [], name);
   }
 
+  // A root the user forwards is read from the project and decides the layout. A
+  // place for outputs is not the user's to choose.
+  fs.writeFileSync(source, "export const tool = 1;\n");
+  compiler.taken();
+  const passthrough = ["--rootDir", ".", "--declarationDir", "types"];
+  assert.equal(
+    compiler.run(() => build({ options: { passthrough } })).rootDir,
+    root,
+  );
+  const places = compiler
+    .taken()
+    .map(({ args }) => AuthoredCompiler.parse(args))
+    .filter((flags) => flags.has("--outDir"))
+    .map((flags) => flags.get("--declarationDir"));
+  assert.deepEqual([...new Set(places)], ["null"]);
+
+  // A plugin is looked up beside the user's config, not beside this one.
+  const plugin = write("plugin.cjs", "never evaluated\n");
+  const evaluated = new Set<string | undefined>();
+  assert.throws(
+    () =>
+      compiler.run(
+        () => build({ options: { plugins: [{ transform: "./plugin.cjs" }] } }),
+        ({ env }) => {
+          evaluated.add(env.TTSC_PLUGIN_ENTRY);
+          return { status: 1 };
+        },
+      ),
+    /ttsx: entry check failed for /,
+  );
+  assert.deepEqual([...evaluated], [plugin]);
+  assert.deepEqual(left(), []);
+
   // 2. Dependencies in the cache would join the search from there.
   fs.mkdirSync(path.join(cache, "node_modules"));
-  fs.writeFileSync(source, "export const tool = 1;\n");
   compiler.taken();
   const go = write("tools/go", "an authored Go, never started\n");
   fs.chmodSync(go, 0o755);
@@ -170,6 +204,20 @@ export function test_single_root_configs_leave_nothing_where_they_compile(): voi
   assert.equal(path.basename(placed), ".ttsx-entry.1.tsconfig.json");
   assert.equal(path.dirname(path.dirname(placed)), run);
   assert.deepEqual(left(), []);
+
+  // A request to print runs the compiler itself, which has no such host.
+  fs.writeFileSync(source, error);
+  assert.throws(
+    () => compiler.run(() => build({ options: { passthrough: ["--init"] } })),
+    /ttsx: entry check failed for /,
+  );
+  const read = compiler
+    .taken()
+    .map(({ args }) => AuthoredCompiler.parse(args).get("-p"))
+    .filter((file) => file !== undefined)
+    .map((file) => path.basename(path.dirname(file)));
+  assert.deepEqual([...new Set(read)], ["p"], "the config lies in a mirror");
+  fs.writeFileSync(source, "export const tool = 1;\n");
 
   const custom = write("custom/tsc", "another compiler\n");
   const mirrored: { config: unknown; dependencies: string }[] = [];
