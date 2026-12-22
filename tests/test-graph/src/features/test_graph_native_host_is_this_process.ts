@@ -63,5 +63,7 @@ export async function test_graph_native_host_is_this_process(): Promise<void> {
   fs.mkdirSync(path.join(project, ".git"));
   const temporary = host.temporary(project);
   assert.ok(fs.statSync(temporary).isDirectory());
-  assert.ok(path.relative(project, temporary).startsWith(".."));
+  // Another drive of Windows has no relative path.
+  const relative = path.relative(project, temporary);
+  assert.ok(relative.startsWith("..") || path.isAbsolute(relative), relative);
 }
