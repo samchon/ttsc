@@ -507,6 +507,9 @@ export namespace SourcePluginWorkspace {
           // Do not launch a missing/unobservable tool twice just to learn that
           // optional cache qualification is unavailable (#1712). The actual
           // mod-edit attempt below still owns its current failure or success.
+          // A served answer was just checked against the disk, so the check
+          // below observes only what this reader adds to its witness.
+          const readings = new Map<string, string>();
           const observed =
             launcher?.isFile() === true
               ? GoEnvironmentReading.recorded(
@@ -521,6 +524,7 @@ export namespace SourcePluginWorkspace {
                   identities,
                   projectRoot ?? resolved,
                   [resolved],
+                  readings,
                 )
               : undefined;
           if (
@@ -542,7 +546,8 @@ export namespace SourcePluginWorkspace {
             typeof observed.GOENV === "string" &&
             (observed.GOENV === "off" || path.isAbsolute(observed.GOENV));
           toolWitness =
-            complete && PluginBuildEnvironmentWitness.holds(witness)
+            complete &&
+            PluginBuildEnvironmentWitness.holds(witness, undefined, readings)
               ? witness
               : undefined;
           toolIdentity =

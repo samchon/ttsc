@@ -568,6 +568,10 @@ export namespace GoEnvironmentReading {
    * @param witness Receives the paths the answer depends on.
    * @param identities Optional record store; without it every call runs Go.
    * @param projectRoot Consumer boundary for child output and scratch.
+   * @param additionalProjectRoots Other consumer roots excluded from scratch.
+   * @param currentReadings Receives the native observations a served answer was
+   *   checked with, for the caller's check of the same synchronous step; left
+   *   empty when Go ran.
    * @returns The parsed object, or `undefined` when Go could not answer.
    * @evidence contracts/common.md#principled-implementation A recorded answer is served only under every variable the tool receives and the metadata of every file that selects its toolchain or environment; Go answers whenever either moved.
    * @evidence contracts/common.md#clear-and-simple-design The shared witnessed-answer owner carries the proof; this member only names what Go reads.
@@ -575,7 +579,7 @@ export namespace GoEnvironmentReading {
    * @evidence contracts/common.md#meaningful-documentation Native prose lists each witnessed dependency and why it can change the answer.
    * @evidence contracts/portability.md#os-neutral-implementation The key preserves Go's original cwd spelling and the caller's base for a relative cwd. Native directory identity qualifies the selected ancestry, and Go reports its own GOROOT and GOENV.
    * @evidence contracts/performance.md#efficient-algorithms A hit hashes the variables and observes the physical and possible PWD ancestry, SDK and delegated PATH evidence recorded at the miss. A miss runs up to three JSON settings queries, each with a plain POSIX byte confirmation if the reported root contains the replacement character. It can also add one cold launcher-version query when the root matches the launcher.
-   * @evidence contracts/performance.md#reuse-equivalent-work Equal tool, directory, keys and variables share one Go run across processes while the witness holds.
+   * @evidence contracts/performance.md#reuse-equivalent-work Equal tool, directory, keys and variables share one Go run across processes while the witness holds. A caller's map shares the observations of a served answer within one synchronous step.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Records belong to the answer store's collector; nothing is retained in memory.
    */
   export function recorded(
@@ -587,6 +591,7 @@ export namespace GoEnvironmentReading {
     identities: PluginContentIdentities.Store | undefined,
     projectRoot?: string,
     additionalProjectRoots?: readonly string[],
+    currentReadings?: Map<string, string>,
   ): Record<string, unknown> | undefined {
     const identity = [
       2,
@@ -602,12 +607,15 @@ export namespace GoEnvironmentReading {
       identity,
       (value): value is Record<string, unknown> =>
         typeof value === "object" && value !== null && !Array.isArray(value),
+      currentReadings,
     );
     if (kept !== undefined) {
       PluginBuildEnvironmentWitness.join(witness, kept.witness);
       reportRecovery(kept.witness, cwd);
       return kept.value;
     }
+    // Go runs below, so nothing observed before it may answer a later check.
+    currentReadings?.clear();
     const observed: PluginBuildEnvironmentWitness.Record = new Map();
     witnessToolchain(goBinary, cwd, env, observed);
     const reading = read(

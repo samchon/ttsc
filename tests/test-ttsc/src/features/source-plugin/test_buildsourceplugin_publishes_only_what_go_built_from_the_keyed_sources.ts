@@ -230,11 +230,12 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
   const observed = PluginBuildEnvironmentWitness.observations() - start;
   assert.equal(reused.binary, first.binary);
   assert.deepEqual(commands, [], "a published binary needs no Go");
-  // The recorded reading, each of the two manifests the key reads, and the
-  // finished key check the toolchain once;
-  // the cache hit that follows the key shares its observations.
+  // The recorded reading, the step before the manifest and the finished key
+  // check these inputs once each; the cache hit shares the key's observations.
+  // The manifest reader checks its own fewer inputs, the toolchain files above
+  // the temporary folder, once more. A second check of either reaches four.
   assert.ok(
-    observed <= 4 * witnessed,
+    observed < 4 * witnessed,
     `${observed} observations of ${witnessed} toolchain inputs`,
   );
 
