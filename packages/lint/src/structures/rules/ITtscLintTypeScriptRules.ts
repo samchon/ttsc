@@ -107,7 +107,8 @@ export interface ITtscLintTypeScriptRules {
 
   /**
    * Prefer `Record<K, V>` over `{ [key: K]: V }` when an object type has a
-   * single index signature and no other members.
+   * single index signature and no other members. A type that refers to itself is
+   * accepted, because `type A = Record<string, A>` is an error.
    *
    * @reference https://typescript-eslint.io/rules/consistent-indexed-object-style
    */
@@ -125,7 +126,8 @@ export interface ITtscLintTypeScriptRules {
    * Reject the redundant pattern where a variable is annotated with a generic
    * type AND the same generic arguments are repeated on the constructor: `const
    * m: Map<K, V> = new Map<K, V>()`. One of the two type-argument lists carries
-   * the binding; stating both is noise.
+   * the binding; stating both is noise. An annotation with another name or other
+   * arguments, such as `ReadonlyMap<K, V>`, is accepted.
    *
    * @reference https://typescript-eslint.io/rules/consistent-generic-constructors
    */
@@ -154,6 +156,9 @@ export interface ITtscLintTypeScriptRules {
   /**
    * Require imports that only reference types to use `import type {}` so the
    * import has no runtime cost.
+   *
+   * Default, namespace and named imports are read alike. An import that the file
+   * does not use, re-exports, or names in a decorated signature is accepted.
    *
    * @reference https://typescript-eslint.io/rules/consistent-type-imports
    */
@@ -292,7 +297,8 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-dynamic-delete"?: TtscLintRuleSetting;
 
   /**
-   * Reject empty `interface` declarations.
+   * Reject empty `interface` declarations. One that extends several types is
+   * accepted, because it joins them under a name.
    *
    * An empty interface with no base type accepts any non-nullish value, like
    * `{}`. It does not restrict values to objects and does not admit nullish
@@ -307,7 +313,8 @@ export interface ITtscLintTypeScriptRules {
    *
    * `{}` matches every non-nullish value and is almost never intended; use
    * `Record<string, unknown>` for a generic object, or `object` for any
-   * non-primitive.
+   * non-primitive. `T & {}` is accepted, because it takes `null` and `undefined`
+   * out of `T`.
    *
    * @reference https://typescript-eslint.io/rules/no-empty-object-type
    */
@@ -324,7 +331,8 @@ export interface ITtscLintTypeScriptRules {
 
   /**
    * Reject `x!!` — chained non-null assertions where the inner one already
-   * removes nullability. Autofixable: drops the extra `!`.
+   * removes nullability — and `x!?.y`, where `?.` admits what the assertion
+   * denies. Autofixable: drops the extra `!`.
    *
    * @reference https://typescript-eslint.io/rules/no-extra-non-null-assertion
    */
@@ -367,7 +375,8 @@ export interface ITtscLintTypeScriptRules {
 
   /**
    * Reject explicit type annotations that TypeScript can already infer from the
-   * initializer (`const x: number = 1`).
+   * initializer (`const x: number = 1`). Readonly and optional properties are
+   * accepted, because they infer another type without their annotation.
    *
    * @reference https://typescript-eslint.io/rules/no-inferrable-types
    */
@@ -410,7 +419,8 @@ export interface ITtscLintTypeScriptRules {
   /**
    * Reject signatures that fake a constructor or an instance `new` method —
    * `interface I { new (): I }` (TypeScript treats this as the type of `new
-   * I()` regardless of intent) and `class C { new(): C }`.
+   * I()` regardless of intent), `interface I { constructor(): void }` and `class
+   * C { new(): C }` without a body.
    *
    * Use a separate construct signature on a factory type when the intent is
    * "anything callable with `new`".
@@ -446,7 +456,8 @@ export interface ITtscLintTypeScriptRules {
 
   /**
    * Reject `enum`s that mix numeric and string members, which makes the
-   * resulting type unsafe for reverse lookups.
+   * resulting type unsafe for reverse lookups. A member whose value the syntax
+   * does not tell, such as `A = f()`, is left out.
    *
    * @reference https://typescript-eslint.io/rules/no-mixed-enums
    */
@@ -476,7 +487,8 @@ export interface ITtscLintTypeScriptRules {
   /**
    * Report non-null assertions applied to optional-chain results, such as
    * `x?.y!`. Optional chaining can produce undefined; the assertion suppresses
-   * that static possibility without changing the runtime value.
+   * that static possibility without changing the runtime value. An assertion
+   * inside a chain, as in `x?.y!.z`, is accepted.
    *
    * @reference https://typescript-eslint.io/rules/no-non-null-asserted-optional-chain
    */
@@ -528,8 +540,8 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-require-imports"?: TtscLintRuleSetting;
 
   /**
-   * Reject aliasing `this` to a local (`const self = this`, `const that =
-   * this`, destructuring `const { x } = this`).
+   * Reject aliasing `this` to a local (`const self = this`, `that = this`,
+   * destructuring `const { x } = this`).
    *
    * Arrow functions and `.bind(this)` make the workaround unnecessary; the
    * alias also breaks type narrowing on `this`.
@@ -1074,8 +1086,8 @@ export interface ITtscLintTypeScriptRules {
    *
    * An async function with no `await` only inflates the return type to
    * `Promise<T>` without doing any asynchronous work; collapse it to a sync
-   * function. Async generators are accepted as long as they have at least one
-   * `yield`, and a `for await` loop counts as an await.
+   * function. Async generators and empty functions are accepted. A `for await`
+   * loop and an `await using` declaration count as an await.
    *
    * Type-aware via the Checker, which upstream uses for the same purpose: a
    * function that returns a promise is accepted without an `await`, because
@@ -1203,7 +1215,8 @@ export interface ITtscLintTypeScriptRules {
 
   /**
    * Require the callback parameter of `.catch(...)` and the second argument of
-   * `.then(...)` to be typed `unknown`.
+   * `.then(...)` to be typed `unknown`. A rest parameter may write it as
+   * `[unknown]` or `unknown[]`.
    *
    * Mirrors TypeScript 4.4+ `useUnknownInCatchVariables`, which made `catch
    * (e)` default to `unknown` — the same discipline applied to promise

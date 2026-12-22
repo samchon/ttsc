@@ -264,15 +264,30 @@ func requiresGenericArrowDisambiguation(
 // typescript-eslint recommended: https://typescript-eslint.io/rules/no-unsafe-function-type/
 type noUnsafeFunctionType struct{}
 
-func (noUnsafeFunctionType) Name() string           { return "typescript/no-unsafe-function-type" }
-func (noUnsafeFunctionType) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindTypeReference} }
+func (noUnsafeFunctionType) Name() string { return "typescript/no-unsafe-function-type" }
+func (noUnsafeFunctionType) Visits() []shimast.Kind {
+  return []shimast.Kind{shimast.KindTypeReference, shimast.KindExpressionWithTypeArguments}
+}
 func (noUnsafeFunctionType) Check(ctx *Context, node *shimast.Node) {
-  ref := node.AsTypeReferenceNode()
-  if ref == nil || identifierText(ref.TypeName) != "Function" ||
-    scopeShadowsGlobalType(node, "Function") {
+  if identifierText(referencedTypeName(node)) != "Function" || scopeShadowsGlobalType(node, "Function") {
     return
   }
   ctx.Report(node, "The Function type is unsafe. Use a specific function type instead.")
+}
+
+// referencedTypeName returns the name by which a type reference, an
+// `implements` clause or the `extends` clause of an interface reads a type. It
+// returns nil for the base of a class, which is a value.
+func referencedTypeName(node *shimast.Node) *shimast.Node {
+  if node.Kind == shimast.KindTypeReference {
+    return node.AsTypeReferenceNode().TypeName
+  }
+  if clause := node.Parent; clause.Kind == shimast.KindHeritageClause &&
+    (clause.AsHeritageClause().Token == shimast.KindImplementsKeyword ||
+      clause.Parent.Kind == shimast.KindInterfaceDeclaration) {
+    return node.Expression()
+  }
+  return nil
 }
 
 // noWrapperObjectTypes: prefer primitive type keywords over boxed object
@@ -280,14 +295,13 @@ func (noUnsafeFunctionType) Check(ctx *Context, node *shimast.Node) {
 // typescript-eslint recommended: https://typescript-eslint.io/rules/no-wrapper-object-types/
 type noWrapperObjectTypes struct{}
 
-func (noWrapperObjectTypes) Name() string           { return "typescript/no-wrapper-object-types" }
-func (noWrapperObjectTypes) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindTypeReference} }
+func (noWrapperObjectTypes) Name() string { return "typescript/no-wrapper-object-types" }
+func (noWrapperObjectTypes) Visits() []shimast.Kind {
+  return []shimast.Kind{shimast.KindTypeReference, shimast.KindExpressionWithTypeArguments}
+}
 func (noWrapperObjectTypes) Check(ctx *Context, node *shimast.Node) {
-  ref := node.AsTypeReferenceNode()
-  if ref == nil {
-    return
-  }
-  name := identifierText(ref.TypeName)
+  typeName := referencedTypeName(node)
+  name := identifierText(typeName)
   primitive, ok := wrapperPrimitive(name)
   if !ok {
     return
@@ -301,12 +315,13 @@ func (noWrapperObjectTypes) Check(ctx *Context, node *shimast.Node) {
   }
   // `Object` maps to `object` in ESLint's fix, but the semantics shift
   // enough (boxed object vs lower-case object type) that we surface the
-  // diagnostic without a fix and leave the rewrite to the author.
-  if name == "Object" {
+  // diagnostic without a fix and leave the rewrite to the author. A heritage
+  // clause cannot name a primitive at all.
+  if name == "Object" || node.Kind != shimast.KindTypeReference {
     ctx.Report(node, message)
     return
   }
-  pos, end := tokenRange(ctx.File, ref.TypeName)
+  pos, end := tokenRange(ctx.File, typeName)
   if pos < 0 {
     ctx.Report(node, message)
     return

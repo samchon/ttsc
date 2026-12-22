@@ -1,5 +1,5 @@
-// Extended @typescript-eslint rules that work off the AST alone (no
-// checker, no scope analysis). Rules here complement the core set in
+// Extended @typescript-eslint rules that read the syntax and the scopes of one
+// file; only no-array-delete asks the checker. Rules here complement the core set in
 // rules_ts.go; the split is by recommendation tier — this file covers
 // rules that appear in typescript-eslint strict, stylistic, or as
 // commonly-requested extras. Each rule is registered in init() below.
@@ -11,7 +11,8 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// noConfusingNonNullAssertion: `a! == b` reads ambiguously.
+// noConfusingNonNullAssertion: `a! == b` and `a! in b` read ambiguously. So
+// does every left side that ends with the assertion, as in `a + b! == c`.
 type noConfusingNonNullAssertion struct{}
 
 func (noConfusingNonNullAssertion) Name() string { return "typescript/no-confusing-non-null-assertion" }
@@ -28,12 +29,14 @@ func (noConfusingNonNullAssertion) Check(ctx *Context, node *shimast.Node) {
     shimast.KindEqualsEqualsEqualsToken,
     shimast.KindExclamationEqualsToken,
     shimast.KindExclamationEqualsEqualsToken,
-    shimast.KindEqualsToken:
+    shimast.KindEqualsToken,
+    shimast.KindInKeyword,
+    shimast.KindInstanceOfKeyword:
   default:
     return
   }
-  if expr.Left.Kind == shimast.KindNonNullExpression {
-    ctx.Report(node, "Confusing combination of non-null assertion and equality.")
+  if strings.HasSuffix(ctx.File.Text()[:expr.Left.End()], "!") {
+    ctx.Report(node, "Confusing combination of a non-null assertion and the operator after it.")
   }
 }
 
@@ -59,12 +62,19 @@ func (noDuplicateEnumValues) Check(ctx *Context, node *shimast.Node) {
     if em == nil || em.Initializer == nil {
       continue
     }
-    init := em.Initializer
+    init := stripParens(em.Initializer)
+    number := unsignedOperand(init, shimast.KindPlusToken, shimast.KindMinusToken)
     var key string
-    switch init.Kind {
+    switch number.Kind {
     case shimast.KindNumericLiteral, shimast.KindBigIntLiteral:
-      key = "n:" + numericLiteralText(init)
+      key = "n:" + numericLiteralText(number)
+      if number != init && init.AsPrefixUnaryExpression().Operator == shimast.KindMinusToken {
+        key = "n:-" + numericLiteralText(number)
+      }
     case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
+      if number != init {
+        continue
+      }
       key = "s:" + stringLiteralText(init)
     default:
       continue
@@ -92,49 +102,67 @@ func (noMixedEnums) Check(ctx *Context, node *shimast.Node) {
   if decl == nil || decl.Members == nil {
     return
   }
-  // Classify each member as numeric or string. Implicit members
-  // (no initializer) count as numeric — that is what tsgo materializes.
-  // The rule fires when both categories appear in the same enum body.
-  var hasNumeric, hasString bool
-  type classification struct {
-    member *shimast.Node
-    isStr  bool
-  }
-  members := make([]classification, 0, len(decl.Members.Nodes))
+  // The first member whose value is known decides what the others must hold. A
+  // member whose value the syntax does not tell is left out.
+  known := map[string]enumValueKind{}
+  expected := enumValueUnknown
   for _, member := range decl.Members.Nodes {
-    if member == nil {
-      continue
+    kind := enumValueNumber
+    if init := member.AsEnumMember().Initializer; init != nil {
+      kind = enumValueKindOf(init, identifierText(node.Name()), known)
     }
-    em := member.AsEnumMember()
-    if em == nil {
-      continue
+    if name := staticPropertyKey(ctx.File, member.Name()); name != "" {
+      known[name] = kind
     }
-    isStr := false
-    if em.Initializer != nil {
-      switch em.Initializer.Kind {
-      case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-        isStr = true
-      }
-    }
-    if isStr {
-      hasString = true
-    } else {
-      hasNumeric = true
-    }
-    members = append(members, classification{member: member, isStr: isStr})
-  }
-  if !(hasNumeric && hasString) {
-    return
-  }
-  // Report each member whose category disagrees with the first member's
-  // category. ESLint's rule pins to the *second* observed category; we
-  // do the same by treating the first member as authoritative.
-  firstIsStr := members[0].isStr
-  for _, m := range members[1:] {
-    if m.isStr != firstIsStr {
-      ctx.Report(m.member, "Mixing string and number enum values is not allowed.")
+    switch {
+    case kind == enumValueUnknown:
+    case expected == enumValueUnknown:
+      expected = kind
+    case kind != expected:
+      ctx.Report(member, "Mixing string and number enum values is not allowed.")
     }
   }
+}
+
+// enumValueKind is what the syntax tells about the value of an enum member.
+type enumValueKind int
+
+const (
+  enumValueUnknown enumValueKind = iota
+  enumValueNumber
+  enumValueString
+)
+
+// enumValueKindOf returns the kind of an initializer in the enum named enum,
+// whose earlier members are in known.
+func enumValueKindOf(node *shimast.Node, enum string, known map[string]enumValueKind) enumValueKind {
+  node = stripParens(node)
+  switch node.Kind {
+  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral, shimast.KindTemplateExpression:
+    return enumValueString
+  case shimast.KindNumericLiteral, shimast.KindPrefixUnaryExpression:
+    return enumValueNumber
+  case shimast.KindIdentifier:
+    return known[identifierText(node)]
+  case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
+    if parts, ok := referenceMemberParts(node); ok && parts.staticKey != nil &&
+      identifierText(parts.object) == enum {
+      return known[*parts.staticKey]
+    }
+  case shimast.KindBinaryExpression:
+    binary := node.AsBinaryExpression()
+    if binary.OperatorToken.Kind != shimast.KindPlusToken {
+      return enumValueNumber
+    }
+    left, right := enumValueKindOf(binary.Left, enum, known), enumValueKindOf(binary.Right, enum, known)
+    if left == enumValueString || right == enumValueString {
+      return enumValueString
+    }
+    if left == enumValueNumber && right == enumValueNumber {
+      return enumValueNumber
+    }
+  }
+  return enumValueUnknown
 }
 
 // noExtraNonNullAssertion: `a!!` / `a!?.b` collapses two assertions.
@@ -145,14 +173,20 @@ func (noExtraNonNullAssertion) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNonNullExpression}
 }
 func (noExtraNonNullAssertion) Check(ctx *Context, node *shimast.Node) {
-  parent := node.Parent
-  if parent == nil {
+  outer := node
+  for outer.Parent.Kind == shimast.KindParenthesizedExpression {
+    outer = outer.Parent
+  }
+  parent := outer.Parent
+  message := "Forbidden extra non-null assertion."
+  if continuesChain(outer) && hasQuestionDot(parent) {
+    // `?.` already admits the values that the assertion denies.
+    ctx.ReportFix(node, message, TextEdit{Pos: node.End() - 1, End: node.End()})
     return
   }
   if parent.Kind != shimast.KindNonNullExpression {
     return
   }
-  message := "Forbidden extra non-null assertion."
   // The outer NonNullExpression spans `a!!`; the redundant `!` is the
   // last byte before the outer's End. Deleting [parent.End()-1, parent.End())
   // collapses `a!!` to `a!` while preserving any source already after the
@@ -170,7 +204,8 @@ func (noExtraNonNullAssertion) Check(ctx *Context, node *shimast.Node) {
 }
 
 // noNonNullAssertedOptionalChain: `foo?.bar!` — the chain produces
-// undefined; asserting non-null on the whole chain defeats the chain.
+// undefined; asserting non-null on the whole chain defeats the chain. An
+// assertion inside a chain, as in `foo?.bar!.baz`, says nothing about its end.
 type noNonNullAssertedOptionalChain struct{}
 
 func (noNonNullAssertedOptionalChain) Name() string {
@@ -184,76 +219,103 @@ func (noNonNullAssertedOptionalChain) Check(ctx *Context, node *shimast.Node) {
   if inner == nil || inner.Expression == nil {
     return
   }
-  if containsOptionalChain(inner.Expression) {
+  chain := inner.Expression
+  if chain.Kind == shimast.KindParenthesizedExpression {
+    // The parentheses end the chain, so its value is what is asserted.
+    chain = stripParens(chain)
+  } else if continuesChain(node) {
+    return
+  }
+  if containsOptionalChain(chain) {
     ctx.Report(node, "Optional chain expressions can return undefined; non-null assertion bypasses that check.")
   }
 }
 
-// containsOptionalChain reports whether node or any of its left-hand
-// sub-expressions uses the optional-chaining operator (?.). Only descends
-// into PropertyAccessExpression, ElementAccessExpression, and
-// CallExpression chains — stops at any other node kind.
-func containsOptionalChain(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindPropertyAccessExpression:
-    access := node.AsPropertyAccessExpression()
-    if access != nil && access.QuestionDotToken != nil {
-      return true
-    }
-    if access != nil {
-      return containsOptionalChain(access.Expression)
-    }
-  case shimast.KindElementAccessExpression:
-    access := node.AsElementAccessExpression()
-    if access != nil && access.QuestionDotToken != nil {
-      return true
-    }
-    if access != nil {
-      return containsOptionalChain(access.Expression)
-    }
-  case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call != nil && call.QuestionDotToken != nil {
-      return true
-    }
-    if call != nil {
-      return containsOptionalChain(call.Expression)
-    }
+// continuesChain reports whether an access, a call or another assertion takes
+// node as the next link of its chain.
+func continuesChain(node *shimast.Node) bool {
+  switch parent := node.Parent; parent.Kind {
+  case shimast.KindPropertyAccessExpression,
+    shimast.KindElementAccessExpression,
+    shimast.KindCallExpression,
+    shimast.KindNonNullExpression:
+    return parent.Expression() == node
   }
   return false
 }
 
-// noMisusedNew: declaring a `new` signature on a non-class interface
-// or a `constructor` method on an interface — these don't do what
-// authors expect.
+// hasQuestionDot reports whether node is an access or a call written with `?.`.
+func hasQuestionDot(node *shimast.Node) bool {
+  switch node.Kind {
+  case shimast.KindPropertyAccessExpression:
+    return node.AsPropertyAccessExpression().QuestionDotToken != nil
+  case shimast.KindElementAccessExpression:
+    return node.AsElementAccessExpression().QuestionDotToken != nil
+  case shimast.KindCallExpression:
+    return node.AsCallExpression().QuestionDotToken != nil
+  }
+  return false
+}
+
+// containsOptionalChain reports whether node or any of its left-hand
+// sub-expressions uses the optional-chaining operator (?.). It descends
+// through accesses, calls and non-null assertions and stops at any other
+// node kind.
+func containsOptionalChain(node *shimast.Node) bool {
+  for node != nil {
+    switch node.Kind {
+    case shimast.KindPropertyAccessExpression,
+      shimast.KindElementAccessExpression,
+      shimast.KindCallExpression:
+      if hasQuestionDot(node) {
+        return true
+      }
+    case shimast.KindNonNullExpression:
+    default:
+      return false
+    }
+    node = node.Expression()
+  }
+  return false
+}
+
+// noMisusedNew: a `constructor` method on a type, a construct signature by
+// which an interface returns itself, or a `new` method by which a class does —
+// none of them declares the constructor its author expects.
 type noMisusedNew struct{}
 
 func (noMisusedNew) Name() string { return "typescript/no-misused-new" }
 func (noMisusedNew) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindInterfaceDeclaration, shimast.KindTypeAliasDeclaration}
+  return []shimast.Kind{
+    shimast.KindInterfaceDeclaration,
+    shimast.KindTypeLiteral,
+    shimast.KindClassDeclaration,
+    shimast.KindClassExpression,
+  }
 }
 func (noMisusedNew) Check(ctx *Context, node *shimast.Node) {
-  if node.Kind != shimast.KindInterfaceDeclaration {
-    return
+  owner := ""
+  if node.Kind != shimast.KindTypeLiteral {
+    owner = identifierText(node.Name())
   }
-  decl := node.AsInterfaceDeclaration()
-  if decl == nil || decl.Members == nil {
-    return
+  returnsOwner := func(member *shimast.Node) bool {
+    result := member.Type()
+    return owner != "" && result != nil && result.Kind == shimast.KindTypeReference &&
+      identifierText(result.AsTypeReferenceNode().TypeName) == owner
   }
-  for _, member := range decl.Members.Nodes {
-    if member == nil {
-      continue
-    }
+  for _, member := range containerMembers(node) {
     switch member.Kind {
-    case shimast.KindConstructor:
-      ctx.Report(member, "Interfaces cannot have constructors. Use a class instead.")
     case shimast.KindMethodSignature:
-      ms := member.AsMethodSignatureDeclaration()
-      if ms != nil && identifierText(ms.Name()) == "constructor" {
+      if staticPropertyKey(ctx.File, member.Name()) == "constructor" {
         ctx.Report(member, "Interfaces cannot have constructors. Use a class instead.")
+      }
+    case shimast.KindConstructSignature:
+      if returnsOwner(member) {
+        ctx.Report(member, "Interfaces cannot be constructed, only classes.")
+      }
+    case shimast.KindMethodDeclaration:
+      if identifierText(member.Name()) == "new" && member.Body() == nil && returnsOwner(member) {
+        ctx.Report(member, "Classes cannot have a method named `new`. Declare a `constructor`.")
       }
     }
   }
@@ -292,14 +354,40 @@ func (noUnnecessaryParameterPropertyAssignment) Check(ctx *Context, node *shimas
   assigned := map[string]bool{}
   for _, stmt := range block.Statements.Nodes {
     property, value, ok := thisPropertyAssignment(stmt)
-    if !ok {
-      continue
-    }
-    if parameterProperties[property] && !assigned[property] && value == property {
+    if ok && parameterProperties[property] && !assigned[property] && identifierText(value) == property &&
+      !writtenBefore(ctx, value) {
       ctx.Report(stmt, "This assignment repeats the constructor parameter property initialization.")
     }
-    assigned[property] = true
+    walkWithinThis(stmt, func(child *shimast.Node) {
+      if member, ok := thisMember(child); ok && isWrittenReference(child) {
+        assigned[member] = true
+      }
+    })
   }
+}
+
+// writtenBefore reports whether the file writes, in front of the identifier, to
+// the binding it reads.
+func writtenBefore(ctx *Context, identifier *shimast.Node) bool {
+  binding := lexicalScopesOf(ctx, identifier).bindingOf(identifier)
+  if binding == nil {
+    return false
+  }
+  for _, write := range writesTo(ctx, binding) {
+    if write.End() <= identifier.Pos() {
+      return true
+    }
+  }
+  return false
+}
+
+// thisMember returns the name by which node reads or writes a member of `this`.
+func thisMember(node *shimast.Node) (string, bool) {
+  parts, ok := referenceMemberParts(node)
+  if !ok || parts.staticKey == nil || parts.private || stripParens(parts.object).Kind != shimast.KindThisKeyword {
+    return "", false
+  }
+  return *parts.staticKey, true
 }
 
 func parameterPropertyName(param *shimast.Node) (string, bool) {
@@ -327,36 +415,22 @@ func isParameterProperty(param *shimast.Node) bool {
     param.ModifierFlags()&shimast.ModifierFlagsParameterPropertyModifier != 0
 }
 
-func thisPropertyAssignment(stmt *shimast.Node) (property string, value string, ok bool) {
+// thisPropertyAssignment returns the member of `this` that a statement assigns
+// and the value it assigns.
+func thisPropertyAssignment(stmt *shimast.Node) (property string, value *shimast.Node, ok bool) {
   if stmt == nil || stmt.Kind != shimast.KindExpressionStatement {
-    return "", "", false
+    return "", nil, false
   }
-  exprStmt := stmt.AsExpressionStatement()
-  if exprStmt == nil || exprStmt.Expression == nil {
-    return "", "", false
-  }
-  expr := stripParens(exprStmt.Expression)
+  expr := stripParens(stmt.Expression())
   if expr == nil || expr.Kind != shimast.KindBinaryExpression {
-    return "", "", false
+    return "", nil, false
   }
   binary := expr.AsBinaryExpression()
-  if binary == nil || binary.OperatorToken == nil || binary.OperatorToken.Kind != shimast.KindEqualsToken {
-    return "", "", false
+  if binary.OperatorToken.Kind != shimast.KindEqualsToken {
+    return "", nil, false
   }
-  left := stripParens(binary.Left)
-  if left == nil || left.Kind != shimast.KindPropertyAccessExpression {
-    return "", "", false
-  }
-  access := left.AsPropertyAccessExpression()
-  if access == nil || access.Expression == nil || access.Expression.Kind != shimast.KindThisKeyword {
-    return "", "", false
-  }
-  property = identifierText(access.Name())
-  value = identifierText(stripParens(binary.Right))
-  if property == "" {
-    return "", "", false
-  }
-  return property, value, true
+  property, ok = thisMember(stripParens(binary.Left))
+  return property, stripParens(binary.Right), ok
 }
 
 // preferEnumInitializers: every enum member should have an explicit
@@ -384,7 +458,8 @@ func (preferEnumInitializers) Check(ctx *Context, node *shimast.Node) {
 }
 
 // preferForOf: `for (let i = 0; i < arr.length; i++) { use(arr[i]) }`
-// can usually be replaced with `for (const x of arr) { use(x); }`.
+// can be replaced with `for (const x of arr) { use(x); }` while the loop takes
+// nothing from the counter but the element it reads.
 type preferForOf struct{}
 
 func (preferForOf) Name() string           { return "prefer-for-of" }
@@ -415,10 +490,10 @@ func (preferForOf) Check(ctx *Context, node *shimast.Node) {
     return
   }
   // Condition: `i < <something>.length`.
-  cond := loop.Condition.AsBinaryExpression()
-  if cond == nil || cond.OperatorToken == nil {
+  if loop.Condition.Kind != shimast.KindBinaryExpression {
     return
   }
+  cond := loop.Condition.AsBinaryExpression()
   if cond.OperatorToken.Kind != shimast.KindLessThanToken {
     return
   }
@@ -432,17 +507,63 @@ func (preferForOf) Check(ctx *Context, node *shimast.Node) {
   if rightAccess == nil || identifierText(rightAccess.Name()) != "length" {
     return
   }
-  // Incrementor: `i++` or `++i`.
+  // Incrementor: `i++`, `++i`, `i += 1` or `i = i + 1`.
   if !isCounterIncrement(loop.Incrementor, counter) {
+    return
+  }
+  if !onlyIndexes(ctx, loop, decl.Name(), rightAccess.Expression) {
     return
   }
   ctx.Report(node, "Prefer a 'for-of' loop instead of a 'for' loop with this simple iteration.")
 }
 
-// isCounterIncrement reports whether node is a prefix or postfix `++`
-// applied to the identifier named counter. Used by prefer-for-of.
+// onlyIndexes reports whether every read of the counter outside the head of
+// loop reads an element of array in its body. A write to the element, the
+// counter as a number and a `var` read after the loop all need the counter.
+func onlyIndexes(ctx *Context, loop *shimast.ForStatement, counter, array *shimast.Node) bool {
+  scopes := lexicalScopesOf(ctx, counter)
+  binding := scopes.bindingOf(counter)
+  if binding == nil {
+    return false
+  }
+  name := identifierText(counter)
+  only := true
+  forEachFileNode(ctx, shimast.KindIdentifier, func(node *shimast.Node) {
+    if !only || identifierText(node) != name || !isValueReference(node) || scopes.bindingOf(node) != binding ||
+      nodeHolds(loop.Condition, node) || nodeHolds(loop.Incrementor, node) {
+      return
+    }
+    access := node.Parent
+    only = access.Kind == shimast.KindElementAccessExpression &&
+      access.AsElementAccessExpression().ArgumentExpression == node &&
+      nodeHolds(loop.Statement, node) &&
+      sameReferenceExpression(access.Expression(), array) &&
+      !isWrittenReference(access)
+  })
+  return only
+}
+
+// isCounterIncrement reports whether node adds one to the identifier named
+// counter. Used by prefer-for-of.
 func isCounterIncrement(node *shimast.Node, counter string) bool {
   switch node.Kind {
+  case shimast.KindBinaryExpression:
+    binary := node.AsBinaryExpression()
+    if identifierText(binary.Left) != counter {
+      return false
+    }
+    switch binary.OperatorToken.Kind {
+    case shimast.KindPlusEqualsToken:
+      return numericLiteralText(binary.Right) == "1"
+    case shimast.KindEqualsToken:
+      if binary.Right.Kind != shimast.KindBinaryExpression {
+        return false
+      }
+      sum := binary.Right.AsBinaryExpression()
+      return sum.OperatorToken.Kind == shimast.KindPlusToken &&
+        (identifierText(sum.Left) == counter && numericLiteralText(sum.Right) == "1" ||
+          numericLiteralText(sum.Left) == "1" && identifierText(sum.Right) == counter)
+    }
   case shimast.KindPostfixUnaryExpression:
     post := node.AsPostfixUnaryExpression()
     return post != nil && post.Operator == shimast.KindPlusPlusToken && identifierText(post.Operand) == counter
@@ -468,7 +589,12 @@ func (preferFunctionType) Check(ctx *Context, node *shimast.Node) {
   if decl == nil || decl.Members == nil || len(decl.Members.Nodes) != 1 {
     return
   }
-  if decl.HeritageClauses != nil && len(decl.HeritageClauses.Nodes) > 0 {
+  // Every function type extends `Function` anyway.
+  if bases := interfaceBases(node); len(bases) > 1 ||
+    len(bases) == 1 && identifierText(bases[0].Expression()) != "Function" {
+    return
+  }
+  if mergesWithType(node) {
     return
   }
   member := decl.Members.Nodes[0]
@@ -476,6 +602,24 @@ func (preferFunctionType) Check(ctx *Context, node *shimast.Node) {
     return
   }
   ctx.Report(node, "Interface only has a call signature; use 'type' alias and function type instead.")
+}
+
+// mergesWithType reports whether another interface or a class of the same block
+// adds to the type that an interface declares. A type alias cannot be one part.
+func mergesWithType(node *shimast.Node) bool {
+  switch node.Parent.Kind {
+  case shimast.KindSourceFile, shimast.KindModuleBlock, shimast.KindBlock:
+  default:
+    return false
+  }
+  name := identifierText(node.Name())
+  for _, statement := range node.Parent.Statements() {
+    if statement != node && identifierText(statement.Name()) == name &&
+      (statement.Kind == shimast.KindInterfaceDeclaration || statement.Kind == shimast.KindClassDeclaration) {
+      return true
+    }
+  }
+  return false
 }
 
 // methodSignatureStyle: prefer function-property signatures over method
@@ -513,7 +657,8 @@ func (preferNamespaceKeyword) Check(ctx *Context, node *shimast.Node) {
   if decl.Name().Kind == shimast.KindStringLiteral {
     return // ambient module: `declare module "fs" {}` is fine
   }
-  if decl.Keyword != shimast.KindModuleKeyword {
+  // The parser gives `B` of `module A.B {}` the keyword of `A`.
+  if decl.Keyword != shimast.KindModuleKeyword || node.Parent.Kind == shimast.KindModuleDeclaration {
     return
   }
   message := "Use 'namespace' instead of 'module' to declare custom TypeScript modules."
@@ -529,8 +674,8 @@ func (preferNamespaceKeyword) Check(ctx *Context, node *shimast.Node) {
   )
 }
 
-// tripleSlashReference: `/// <reference path="..." />` directives.
-// Discouraged in modern code in favor of `import`.
+// tripleSlashReference: `/// <reference />` directives with a `path`, `types`
+// or `lib`. Discouraged in modern code in favor of `import`.
 type tripleSlashReference struct{}
 
 func (tripleSlashReference) Name() string           { return "typescript/triple-slash-reference" }
@@ -539,11 +684,12 @@ func (tripleSlashReference) Check(ctx *Context, node *shimast.Node) {
   if ctx.File == nil {
     return
   }
-  for _, ref := range ctx.File.ReferencedFiles {
-    ctx.ReportRange(ref.Pos(), ref.End(), "Do not use triple slash references for "+ref.FileName+".")
-  }
-  for _, ref := range ctx.File.TypeReferenceDirectives {
-    ctx.ReportRange(ref.Pos(), ref.End(), "Do not use triple slash references for "+ref.FileName+".")
+  for _, references := range [][]*shimast.FileReference{
+    ctx.File.ReferencedFiles, ctx.File.TypeReferenceDirectives, ctx.File.LibReferenceDirectives,
+  } {
+    for _, ref := range references {
+      ctx.ReportRange(ref.Pos(), ref.End(), "Do not use triple slash references for "+ref.FileName+".")
+    }
   }
 }
 
@@ -566,10 +712,11 @@ func (noArrayDelete) Check(ctx *Context, node *shimast.Node) {
   if del == nil || del.Expression == nil {
     return
   }
-  if del.Expression.Kind != shimast.KindElementAccessExpression {
+  target := stripParens(del.Expression)
+  if target.Kind != shimast.KindElementAccessExpression {
     return
   }
-  access := del.Expression.AsElementAccessExpression()
+  access := target.AsElementAccessExpression()
   if access == nil || access.Expression == nil || access.ArgumentExpression == nil {
     return
   }
@@ -579,22 +726,20 @@ func (noArrayDelete) Check(ctx *Context, node *shimast.Node) {
   // subscript's syntactic shape says nothing about which one this is: the rule
   // used to require a numeric literal or an identifier, which both reported
   // every `delete record[key]` and missed `delete array[next()]`.
-  target := ctx.Checker.GetTypeAtLocation(access.Expression)
-  if target == nil || !noForInArrayIsArrayLike(ctx.Checker, target) {
+  holder := ctx.Checker.GetTypeAtLocation(access.Expression)
+  if holder == nil || !noForInArrayIsArrayLike(ctx.Checker, holder) {
     return
   }
   ctx.Report(node, "Using delete with an array expression is unsafe.")
 }
 
 // consistentTypeImports: `import { Foo } from "./types"` where Foo is
-// only used as a type → `import type { Foo } from "./types"`. We
-// approximate by flagging every `import type` candidate where the
-// specifier appears in a type-only context inside the file.
+// only used as a type → `import type { Foo } from "./types"`.
 //
-// We use a heuristic: if every reference to an imported name occurs
-// only inside a TypeReferenceNode, flag the import. Falls short on
-// unanalyzable shapes (re-exports, `typeof X`) but matches the most
-// common case.
+// The file must use a name of the import as a type and none of its names as a
+// value. A re-export counts as a value, because the syntax does not tell what
+// it passes on. So does the type of a decorated signature, which
+// `emitDecoratorMetadata` reads at run time.
 type consistentTypeImports struct{}
 
 func (consistentTypeImports) Name() string { return "typescript/consistent-type-imports" }
@@ -613,75 +758,158 @@ func (consistentTypeImports) Check(ctx *Context, node *shimast.Node) {
   if clause.PhaseModifier == shimast.KindTypeKeyword {
     return // already `import type`.
   }
-  if clause.NamedBindings == nil || clause.NamedBindings.Kind != shimast.KindNamedImports {
-    return
-  }
-  named := clause.NamedBindings.AsNamedImports()
-  if named == nil || named.Elements == nil {
-    return
-  }
-  names := []string{}
-  for _, spec := range named.Elements.Nodes {
-    if spec == nil {
-      continue
-    }
-    s := spec.AsImportSpecifier()
-    if s == nil || s.IsTypeOnly {
-      continue
-    }
-    if name := identifierText(s.Name()); name != "" {
-      names = append(names, name)
-    }
-  }
-  if len(names) == 0 {
-    return
-  }
-  if !allUsesAreTypeOnly(ctx.File.AsNode(), names) {
-    return
-  }
-  ctx.Report(node, "All imports in the declaration are only used as types. Use `import type`.")
-}
-
-// allUsesAreTypeOnly reports whether every reference to any of the given
-// names in the subtree rooted at root occurs inside a type-only position
-// (TypeReferenceNode, TypeAliasDeclaration, InterfaceDeclaration, etc.).
-// A reference inside another ImportDeclaration is skipped entirely.
-// Returns false as soon as a value-position reference is found.
-func allUsesAreTypeOnly(root *shimast.Node, names []string) bool {
-  want := map[string]bool{}
-  for _, n := range names {
-    want[n] = true
-  }
-  allOk := true
-  var visit func(n *shimast.Node, inType bool)
-  visit = func(n *shimast.Node, inType bool) {
-    if n == nil || !allOk {
+  uses := importedNameUses(ctx)
+  used := false
+  for _, name := range importedValueNames(clause) {
+    use := uses[name]
+    if use.value {
       return
     }
-    typeContext := inType
-    switch n.Kind {
-    case shimast.KindTypeReference,
-      shimast.KindTypeAliasDeclaration,
-      shimast.KindInterfaceDeclaration,
-      shimast.KindTypeQuery,
-      shimast.KindTypeOperator,
-      shimast.KindTypeLiteral:
-      typeContext = true
-    case shimast.KindIdentifier:
-      if !typeContext && want[identifierText(n)] {
-        allOk = false
-        return
-      }
-    case shimast.KindImportDeclaration:
-      return // don't descend into other imports
-    }
-    n.ForEachChild(func(c *shimast.Node) bool {
-      visit(c, typeContext)
-      return false
-    })
+    used = used || use.typed
   }
-  visit(root, false)
-  return allOk
+  if used {
+    ctx.Report(node, "All imports in the declaration are only used as types. Use `import type`.")
+  }
+}
+
+// importedValueNames returns the local names an import clause binds, without
+// those that carry a `type` modifier of their own.
+func importedValueNames(clause *shimast.ImportClause) []string {
+  var names []string
+  if name := identifierText(clause.Name()); name != "" {
+    names = append(names, name)
+  }
+  switch bindings := clause.NamedBindings; {
+  case bindings == nil:
+  case bindings.Kind == shimast.KindNamespaceImport:
+    names = append(names, identifierText(bindings.Name()))
+  case bindings.Kind == shimast.KindNamedImports:
+    for _, specifier := range bindings.AsNamedImports().Elements.Nodes {
+      if !specifier.AsImportSpecifier().IsTypeOnly {
+        names = append(names, identifierText(specifier.Name()))
+      }
+    }
+  }
+  return names
+}
+
+type importedNameUsesKey struct{}
+
+// importedNameUse tells how a file uses a name.
+type importedNameUse struct {
+  typed, value bool
+}
+
+// importedNameUses returns how the file uses each name it imports. The imports
+// of a file share one table.
+func importedNameUses(ctx *Context) map[string]importedNameUse {
+  if cached, ok := ctx.fileValue(importedNameUsesKey{}); ok {
+    return cached.(map[string]importedNameUse)
+  }
+  uses := map[string]importedNameUse{}
+  forEachFileNode(ctx, shimast.KindImportDeclaration, func(node *shimast.Node) {
+    if clause := node.AsImportDeclaration().ImportClause; clause != nil {
+      for _, name := range importedValueNames(clause.AsImportClause()) {
+        uses[name] = importedNameUse{}
+      }
+    }
+  })
+  forEachFileNode(ctx, shimast.KindIdentifier, func(node *shimast.Node) {
+    name := identifierText(node)
+    use, imported := uses[name]
+    if !imported || use.value {
+      return
+    }
+    switch {
+    case namesType(node) && !emitsTypeMetadata(node):
+      use.typed = true
+    case namesType(node) || passesValueOn(node) || isValueReference(node):
+      use.value = true
+    }
+    uses[name] = use
+  })
+  ctx.setFileValue(importedNameUsesKey{}, uses)
+  return uses
+}
+
+// namesType reports whether an identifier stands where only types are read:
+// in a type, an `implements` clause or a computed key of a type.
+func namesType(node *shimast.Node) bool {
+  switch parent := node.Parent; parent.Kind {
+  case shimast.KindTypeReference, shimast.KindTypeQuery:
+    return true
+  case shimast.KindQualifiedName:
+    if parent.AsQualifiedName().Left != node {
+      return false
+    }
+    for parent.Kind == shimast.KindQualifiedName {
+      parent = parent.Parent
+    }
+    return parent.Kind != shimast.KindImportEqualsDeclaration
+  case shimast.KindExpressionWithTypeArguments:
+    clause := parent.Parent
+    return clause.Kind == shimast.KindHeritageClause &&
+      (clause.AsHeritageClause().Token == shimast.KindImplementsKeyword ||
+        clause.Parent.Kind == shimast.KindInterfaceDeclaration)
+  }
+  if !isValueReference(node) {
+    return false
+  }
+  for parent := node.Parent; parent != nil; parent = parent.Parent {
+    switch parent.Kind {
+    case shimast.KindTypeLiteral, shimast.KindInterfaceDeclaration:
+      return true
+    case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression,
+      shimast.KindExpressionWithTypeArguments, shimast.KindHeritageClause,
+      shimast.KindComputedPropertyName, shimast.KindPropertySignature, shimast.KindMethodSignature:
+    default:
+      return false
+    }
+  }
+  return false
+}
+
+// passesValueOn reports whether an identifier hands an import to another name:
+// `export { a }` or `import b = a.c`.
+func passesValueOn(node *shimast.Node) bool {
+  parent := node.Parent
+  switch parent.Kind {
+  case shimast.KindExportSpecifier:
+    declaration := parent.Parent.Parent.AsExportDeclaration()
+    return declaration.ModuleSpecifier == nil && parent.PropertyNameOrName() == node
+  case shimast.KindImportEqualsDeclaration:
+    return parent.AsImportEqualsDeclaration().ModuleReference == node
+  case shimast.KindQualifiedName:
+    return parent.AsQualifiedName().Left == node
+  }
+  return false
+}
+
+// emitsTypeMetadata reports whether node belongs to the signature of a
+// decorated class member or of the constructor of a decorated class.
+func emitsTypeMetadata(node *shimast.Node) bool {
+  for ; node != nil; node = node.Parent {
+    switch node.Kind {
+    case shimast.KindBlock:
+      return false
+    case shimast.KindPropertyDeclaration, shimast.KindMethodDeclaration, shimast.KindGetAccessor,
+      shimast.KindSetAccessor, shimast.KindConstructor:
+      if hasModifier(node, shimast.KindDecorator) ||
+        node.Kind == shimast.KindConstructor && hasModifier(node.Parent, shimast.KindDecorator) {
+        return true
+      }
+      if node.Kind == shimast.KindPropertyDeclaration {
+        return false
+      }
+      for _, parameter := range node.Parameters() {
+        if hasModifier(parameter, shimast.KindDecorator) {
+          return true
+        }
+      }
+      return false
+    }
+  }
+  return false
 }
 
 // noEmptyObjectType: `interface Foo {}` / `type Foo = {}`. ESLint
@@ -696,7 +924,8 @@ func (noEmptyObjectType) Check(ctx *Context, node *shimast.Node) {
   if lit == nil || lit.Members == nil {
     return
   }
-  if len(lit.Members.Nodes) == 0 {
+  // `T & {}` is the way to take null and undefined out of T.
+  if len(lit.Members.Nodes) == 0 && node.Parent.Kind != shimast.KindIntersectionType {
     ctx.Report(node, "The `{}` type is generally not what's intended; consider `Record<string, unknown>` or `unknown`.")
   }
 }
@@ -715,7 +944,7 @@ func (arrayType) Check(ctx *Context, node *shimast.Node) {
   if name != "Array" && name != "ReadonlyArray" {
     return
   }
-  if ref.TypeArguments == nil || len(ref.TypeArguments.Nodes) != 1 {
+  if ref.TypeArguments == nil || len(ref.TypeArguments.Nodes) != 1 || scopeShadowsGlobalType(node, name) {
     return
   }
   if name == "Array" {
@@ -726,7 +955,8 @@ func (arrayType) Check(ctx *Context, node *shimast.Node) {
 }
 
 // consistentIndexedObjectStyle: `{ [key: string]: T }` vs
-// `Record<string, T>`. ESLint default prefers `Record`.
+// `Record<string, T>`. ESLint default prefers `Record`. A type that refers to
+// itself keeps its index signature: `type A = Record<string, A>` is an error.
 type consistentIndexedObjectStyle struct{}
 
 func (consistentIndexedObjectStyle) Name() string {
@@ -741,10 +971,46 @@ func (consistentIndexedObjectStyle) Check(ctx *Context, node *shimast.Node) {
     return
   }
   member := lit.Members.Nodes[0]
-  if member == nil || member.Kind != shimast.KindIndexSignature {
+  if member == nil || member.Kind != shimast.KindIndexSignature || refersToOwnAlias(ctx, node) {
     return
   }
   ctx.Report(node, "An index signature is preferred to be a Record type.")
+}
+
+// refersToOwnAlias reports whether a type refers to the type alias around it,
+// itself or through other aliases of the file.
+func refersToOwnAlias(ctx *Context, node *shimast.Node) bool {
+  alias := node.Parent
+  for alias != nil && alias.Kind != shimast.KindTypeAliasDeclaration {
+    alias = alias.Parent
+  }
+  if alias == nil {
+    return false
+  }
+  own := identifierText(alias.Name())
+  followed := map[string]bool{}
+  var refers func(*shimast.Node) bool
+  refers = func(child *shimast.Node) bool {
+    if child.Kind != shimast.KindTypeReference {
+      return child.ForEachChild(refers)
+    }
+    name := identifierText(child.AsTypeReferenceNode().TypeName)
+    if name == own {
+      return true
+    }
+    if name != "" && !followed[name] {
+      followed[name] = true
+      found := false
+      forEachFileNode(ctx, shimast.KindTypeAliasDeclaration, func(other *shimast.Node) {
+        found = found || identifierText(other.Name()) == name && refers(other.AsTypeAliasDeclaration().Type)
+      })
+      if found {
+        return true
+      }
+    }
+    return child.ForEachChild(refers)
+  }
+  return refers(node)
 }
 
 // no-explicit-any-rest-parameter — keeping this distinct from
@@ -754,8 +1020,8 @@ func (consistentIndexedObjectStyle) Check(ctx *Context, node *shimast.Node) {
 //
 // (Skipped: too narrow / overlaps with no-explicit-any.)
 
-// banTslintComment: `// tslint:disable`. tslint is dead; comments
-// referencing it should be cleaned up.
+// banTslintComment: `// tslint:disable` and `/* tslint:enable */`. tslint is
+// dead; its directives should be cleaned up. Prose that names it is no directive.
 type banTslintComment struct{}
 
 func (banTslintComment) Name() string           { return "typescript/ban-tslint-comment" }
@@ -765,20 +1031,15 @@ func (banTslintComment) Check(ctx *Context, node *shimast.Node) {
     return
   }
   text := ctx.File.Text()
-  for i := 0; i < len(text)-2; i++ {
-    if text[i] == '/' && text[i+1] == '/' {
-      // Find end of line.
-      end := i
-      for end < len(text) && text[end] != '\n' {
-        end++
-      }
-      line := text[i:end]
-      if strings.Contains(line, "tslint:") {
-        ctx.ReportRange(i, end, "tslint comment detected.")
-      }
-      i = end
-    }
+  if !strings.Contains(text, "tslint:") {
+    return
   }
+  forEachFileComment(ctx, func(_ shimast.Kind, pos, end int) {
+    body := strings.TrimLeft(text[pos+2:end], " \t\r\n")
+    if strings.HasPrefix(body, "tslint:enable") || strings.HasPrefix(body, "tslint:disable") {
+      ctx.ReportRange(pos, end, "tslint comment detected.")
+    }
+  })
 }
 
 // adjacentOverloadSignatures: function/method overloads must be
@@ -791,35 +1052,18 @@ func (adjacentOverloadSignatures) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindInterfaceDeclaration, shimast.KindTypeLiteral, shimast.KindClassDeclaration, shimast.KindClassExpression, shimast.KindModuleBlock, shimast.KindSourceFile}
 }
 func (adjacentOverloadSignatures) Check(ctx *Context, node *shimast.Node) {
-  members := containerMembers(node)
-  if len(members) == 0 {
-    return
-  }
-  type entry struct {
-    index int
-    name  string
-    kind  shimast.Kind
-  }
-  seen := []entry{}
-  for i, m := range members {
-    name, kind, ok := overloadName(m)
-    if !ok {
-      continue
-    }
-    for _, prev := range seen {
-      if prev.name == name && prev.kind == kind && prev.index < i-1 {
-        // Check there isn't already a same-name entry adjacent.
-        if i > 0 {
-          prevName, prevKind, _ := overloadName(members[i-1])
-          if prevName == name && prevKind == kind {
-            break
-          }
-        }
-        ctx.Report(m, "All "+name+" signatures should be adjacent.")
-        break
+  seen := map[overload]bool{}
+  // The zero overload stands for a member that is none.
+  previous := overload{}
+  for _, member := range containerMembers(node) {
+    current := overloadOf(ctx.File, member)
+    if current != (overload{}) {
+      if seen[current] && current != previous {
+        ctx.Report(member, "All "+current.name+" signatures should be adjacent.")
       }
+      seen[current] = true
     }
-    seen = append(seen, entry{index: i, name: name, kind: kind})
+    previous = current
   }
 }
 
@@ -862,36 +1106,33 @@ func containerMembers(node *shimast.Node) []*shimast.Node {
   return nil
 }
 
-// overloadName extracts the canonical name and kind of an overloadable
-// member node. Returns (name, kind, true) for method signatures, method
-// declarations, function declarations, call signatures, and construct
-// signatures; otherwise returns ("", 0, false). Call and construct
-// signatures use a synthesized name that includes the kind string so
-// they compare equal only to other signatures of the same shape.
-func overloadName(m *shimast.Node) (string, shimast.Kind, bool) {
-  if m == nil {
-    return "", 0, false
+// overload is what the signatures of one overloaded member share.
+type overload struct {
+  name   string
+  kind   shimast.Kind
+  static bool
+}
+
+// overloadOf returns the overload that member is a signature of, or the zero
+// value when it is none. `a`, `"a"` and `["a"]` name one member; a computed name
+// that is no literal stands for itself by its text.
+func overloadOf(file *shimast.SourceFile, member *shimast.Node) overload {
+  switch member.Kind {
+  case shimast.KindMethodSignature, shimast.KindMethodDeclaration, shimast.KindFunctionDeclaration:
+    if member.Name() == nil {
+      return overload{}
+    }
+    name := staticPropertyKey(file, member.Name())
+    if name == "" {
+      name = nodeText(file, member.Name())
+    }
+    return overload{name, member.Kind, member.ModifierFlags()&shimast.ModifierFlagsStatic != 0}
+  case shimast.KindCallSignature:
+    return overload{name: "call", kind: member.Kind}
+  case shimast.KindConstructSignature:
+    return overload{name: "new", kind: member.Kind}
   }
-  switch m.Kind {
-  case shimast.KindMethodSignature:
-    ms := m.AsMethodSignatureDeclaration()
-    if ms != nil {
-      return identifierText(ms.Name()), m.Kind, true
-    }
-  case shimast.KindMethodDeclaration:
-    md := m.AsMethodDeclaration()
-    if md != nil {
-      return identifierText(md.Name()), m.Kind, true
-    }
-  case shimast.KindFunctionDeclaration:
-    fd := m.AsFunctionDeclaration()
-    if fd != nil {
-      return identifierText(fd.Name()), m.Kind, true
-    }
-  case shimast.KindCallSignature, shimast.KindConstructSignature:
-    return "(" + m.Kind.String() + ")", m.Kind, true
-  }
-  return "", 0, false
+  return overload{}
 }
 
 func init() {

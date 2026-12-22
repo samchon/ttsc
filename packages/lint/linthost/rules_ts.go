@@ -1,6 +1,6 @@
 // Core TypeScript-specific lint rules: direct ports of the most commonly
 // enabled @typescript-eslint/recommended and @typescript-eslint/stylistic
-// rules that require only AST inspection (no checker or scope analysis).
+// rules that read the syntax and the scopes of one file (no checker).
 // Each rule is registered in the package init function at the bottom.
 package linthost
 
@@ -33,7 +33,8 @@ func (noNonNullAssertion) Check(ctx *Context, node *shimast.Node) {
 }
 
 // noEmptyInterface: empty `interface { }` declarations are an alias
-// for the supertype with extra ceremony.
+// for the supertype with extra ceremony. One that joins several supertypes
+// names a type of its own.
 type noEmptyInterface struct{}
 
 func (noEmptyInterface) Name() string { return "typescript/no-empty-interface" }
@@ -45,9 +46,30 @@ func (noEmptyInterface) Check(ctx *Context, node *shimast.Node) {
   if decl == nil || decl.Members == nil {
     return
   }
-  if len(decl.Members.Nodes) == 0 {
-    ctx.Report(node, "An empty interface is equivalent to '{}'.")
+  if len(decl.Members.Nodes) != 0 {
+    return
   }
+  switch len(interfaceBases(node)) {
+  case 0:
+    ctx.Report(node, "An empty interface is equivalent to '{}'.")
+  case 1:
+    ctx.Report(node, "An interface that adds no member is equivalent to its supertype.")
+  }
+}
+
+// interfaceBases returns the types an interface declaration extends.
+func interfaceBases(node *shimast.Node) []*shimast.Node {
+  decl := node.AsInterfaceDeclaration()
+  if decl.HeritageClauses == nil {
+    return nil
+  }
+  var bases []*shimast.Node
+  for _, clause := range decl.HeritageClauses.Nodes {
+    if types := clause.AsHeritageClause().Types; types != nil {
+      bases = append(bases, types.Nodes...)
+    }
+  }
+  return bases
 }
 
 // noInferrableTypes: `let x: number = 0` — the annotation is what TS
@@ -80,13 +102,19 @@ func (noInferrableTypes) Check(ctx *Context, node *shimast.Node) {
     if decl == nil {
       return
     }
+    // A readonly property infers the literal, and an optional one also holds
+    // `undefined`. Neither has the annotated type without its annotation.
+    if node.ModifierFlags()&shimast.ModifierFlagsReadonly != 0 ||
+      decl.PostfixToken != nil && decl.PostfixToken.Kind == shimast.KindQuestionToken {
+      return
+    }
     typeNode = decl.Type
     init = decl.Initializer
   }
   if typeNode == nil || init == nil || isJSDocGraft(typeNode) {
     return
   }
-  if !isInferrablePair(typeNode, init) {
+  if !isInferrablePair(ctx, typeNode, init) {
     return
   }
   ctx.Report(typeNode, "Type annotation here is unnecessary.")
@@ -94,41 +122,53 @@ func (noInferrableTypes) Check(ctx *Context, node *shimast.Node) {
 
 // isInferrablePair reports whether typeNode is a type annotation that
 // TypeScript would have inferred automatically from the initializer init.
-// Only covers the scalar literal kinds: string, number, boolean, bigint,
-// null, and undefined.
-func isInferrablePair(typeNode, init *shimast.Node) bool {
+// It covers string, number, boolean, bigint, null and undefined, written as a
+// literal or as a call of the global that converts to the type.
+func isInferrablePair(ctx *Context, typeNode, init *shimast.Node) bool {
+  init = stripParens(init)
   switch typeNode.Kind {
   case shimast.KindStringKeyword:
-    return init.Kind == shimast.KindStringLiteral || init.Kind == shimast.KindNoSubstitutionTemplateLiteral || init.Kind == shimast.KindTemplateExpression
+    return init.Kind == shimast.KindStringLiteral || init.Kind == shimast.KindNoSubstitutionTemplateLiteral ||
+      init.Kind == shimast.KindTemplateExpression || callsGlobal(ctx, init, "String")
   case shimast.KindNumberKeyword:
-    return init.Kind == shimast.KindNumericLiteral || isUnaryNumeric(init)
+    init = unsignedOperand(init, shimast.KindPlusToken, shimast.KindMinusToken)
+    return init.Kind == shimast.KindNumericLiteral || callsGlobal(ctx, init, "Number") ||
+      init.Kind == shimast.KindIdentifier && readsGlobal(ctx, init, "Infinity", "NaN") != ""
   case shimast.KindBooleanKeyword:
-    return init.Kind == shimast.KindTrueKeyword || init.Kind == shimast.KindFalseKeyword
+    return init.Kind == shimast.KindTrueKeyword || init.Kind == shimast.KindFalseKeyword ||
+      init.Kind == shimast.KindPrefixUnaryExpression &&
+        init.AsPrefixUnaryExpression().Operator == shimast.KindExclamationToken ||
+      callsGlobal(ctx, init, "Boolean")
   case shimast.KindBigIntKeyword:
-    return init.Kind == shimast.KindBigIntLiteral
-  case shimast.KindNullKeyword:
-    return init.Kind == shimast.KindNullKeyword
+    init = unsignedOperand(init, shimast.KindMinusToken)
+    return init.Kind == shimast.KindBigIntLiteral || callsGlobal(ctx, init, "BigInt")
+  case shimast.KindLiteralType:
+    literal := typeNode.AsLiteralTypeNode().Literal
+    return literal != nil && literal.Kind == shimast.KindNullKeyword && init.Kind == shimast.KindNullKeyword
   case shimast.KindUndefinedKeyword:
     return identifierText(init) == "undefined" || init.Kind == shimast.KindVoidExpression
   }
   return false
 }
 
-// isUnaryNumeric reports whether node is a unary +/- applied to a numeric
-// literal (e.g. `-1`, `+0`). Used by isInferrablePair for the number case.
-func isUnaryNumeric(node *shimast.Node) bool {
-  if node == nil || node.Kind != shimast.KindPrefixUnaryExpression {
-    return false
+// callsGlobal reports whether node calls the global function name.
+func callsGlobal(ctx *Context, node *shimast.Node, name string) bool {
+  return node.Kind == shimast.KindCallExpression && readsGlobal(ctx, node.Expression(), name) != ""
+}
+
+// unsignedOperand returns the operand of a unary expression with one of the
+// operators, and every other node itself.
+func unsignedOperand(node *shimast.Node, operators ...shimast.Kind) *shimast.Node {
+  if node.Kind != shimast.KindPrefixUnaryExpression {
+    return node
   }
   prefix := node.AsPrefixUnaryExpression()
-  if prefix == nil {
-    return false
+  for _, operator := range operators {
+    if prefix.Operator == operator {
+      return stripParens(prefix.Operand)
+    }
   }
-  switch prefix.Operator {
-  case shimast.KindPlusToken, shimast.KindMinusToken:
-    return prefix.Operand != nil && prefix.Operand.Kind == shimast.KindNumericLiteral
-  }
-  return false
+  return node
 }
 
 // noNamespace: TypeScript-only `namespace`/`module` declarations. They
@@ -140,6 +180,10 @@ func (noNamespace) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindM
 func (noNamespace) Check(ctx *Context, node *shimast.Node) {
   decl := node.AsModuleDeclaration()
   if decl == nil || decl.Name() == nil {
+    return
+  }
+  // `namespace A.B {}` is one declaration, which the parser nests.
+  if node.Parent.Kind == shimast.KindModuleDeclaration {
     return
   }
   // Skip `declare module "fs"` ambient module declarations — those are
@@ -157,18 +201,26 @@ func (noNamespace) Check(ctx *Context, node *shimast.Node) {
   ctx.Report(node, "ES2015 module syntax is preferred over namespaces.")
 }
 
-// noThisAlias: `const self = this;` reassigns `this` to a local. Use
-// arrow functions or `.bind(this)` instead.
+// noThisAlias: `const self = this;` and `self = this` give `this` a local
+// name. Use arrow functions or `.bind(this)` instead.
 type noThisAlias struct{}
 
-func (noThisAlias) Name() string           { return "typescript/no-this-alias" }
-func (noThisAlias) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindVariableDeclaration} }
+func (noThisAlias) Name() string { return "typescript/no-this-alias" }
+func (noThisAlias) Visits() []shimast.Kind {
+  return []shimast.Kind{shimast.KindVariableDeclaration, shimast.KindBinaryExpression}
+}
 func (noThisAlias) Check(ctx *Context, node *shimast.Node) {
-  decl := node.AsVariableDeclaration()
-  if decl == nil || decl.Initializer == nil {
-    return
+  var value *shimast.Node
+  if node.Kind == shimast.KindVariableDeclaration {
+    value = node.Initializer()
+  } else if binary := node.AsBinaryExpression(); binary.OperatorToken.Kind == shimast.KindEqualsToken {
+    // A member that holds `this` is no local name.
+    switch target := stripParens(binary.Left); target.Kind {
+    case shimast.KindIdentifier, shimast.KindObjectLiteralExpression, shimast.KindArrayLiteralExpression:
+      value = binary.Right
+    }
   }
-  if decl.Initializer.Kind == shimast.KindThisKeyword {
+  if value = stripParens(value); value != nil && value.Kind == shimast.KindThisKeyword {
     ctx.Report(node, "Unexpected aliasing of 'this' to local variable.")
   }
 }
@@ -448,17 +500,18 @@ func (noRequireImports) Visits() []shimast.Kind {
 func (noRequireImports) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call == nil {
+    // A `require` the file makes itself, as by `createRequire`, is no import
+    // that `import` could replace.
+    callee := stripParens(node.Expression())
+    if identifierText(callee) != "require" || !namesGlobal(ctx, callee) {
       return
     }
-    if callCalleeName(call) != "require" {
-      return
-    }
-    // Ignore `import("...")` — that's a different node kind.
     ctx.Report(node, "A `require()` style import is forbidden.")
   case shimast.KindImportEqualsDeclaration:
-    ctx.Report(node, "An `import = require()` style import is forbidden.")
+    // `import a = b.c` names a member of a namespace.
+    if node.AsImportEqualsDeclaration().ModuleReference.Kind == shimast.KindExternalModuleReference {
+      ctx.Report(node, "An `import = require()` style import is forbidden.")
+    }
   }
 }
 

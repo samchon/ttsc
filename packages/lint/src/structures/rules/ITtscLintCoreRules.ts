@@ -1324,7 +1324,7 @@ export interface ITtscLintCoreRules {
 
   /**
    * Prefer `for..of` over a traditional `for (let i = 0; i < arr.length; i++)`
-   * loop when the index is never used inside the body.
+   * loop when the body uses the index only to read elements of that array.
    *
    * @reference https://eslint.org/docs/latest/rules/prefer-for-of
    */

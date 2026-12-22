@@ -10,6 +10,8 @@
 package linthost
 
 import (
+  "slices"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
@@ -46,8 +48,9 @@ func (noArrayForEach) Check(ctx *Context, node *shimast.Node) {
 //
 // Trigger:
 //   - the class has no `extends` heritage,
-//   - no constructor with a non-empty body, and
-//   - every member is `static` (or the class has no members at all).
+//   - no constructor with a non-empty body or a parameter property, and
+//   - every member is `static`, a static block included (or the class has no
+//     members at all).
 type noExtraneousClass struct{}
 
 func (noExtraneousClass) Name() string { return "typescript/no-extraneous-class" }
@@ -72,11 +75,16 @@ func (noExtraneousClass) Check(ctx *Context, node *shimast.Node) {
     if member == nil {
       continue
     }
-    if member.Kind == shimast.KindConstructor {
+    switch member.Kind {
+    case shimast.KindConstructor:
       ctor := member.AsConstructorDeclaration()
       if ctor != nil && ctor.Body != nil && len(ctor.Body.Statements()) > 0 {
         hasNonTrivialConstructor = true
       }
+      // A parameter property is an instance member.
+      hasInstanceMember = hasInstanceMember || slices.ContainsFunc(member.Parameters(), isParameterProperty)
+      continue
+    case shimast.KindClassStaticBlockDeclaration, shimast.KindSemicolonClassElement:
       continue
     }
     if !hasModifier(member, shimast.KindStaticKeyword) {
@@ -301,7 +309,8 @@ func classMemberHasAccessibility(node *shimast.Node) bool {
 //
 // One of the two type-argument lists is enough. The upstream default
 // prefers the constructor form; the annotation form is also valid but
-// stating both is noise.
+// stating both is noise. An annotation with another name or other arguments
+// widens the value on purpose and repeats nothing.
 // https://typescript-eslint.io/rules/consistent-generic-constructors/
 type consistentGenericConstructors struct{}
 
@@ -328,16 +337,20 @@ func (consistentGenericConstructors) Check(ctx *Context, node *shimast.Node) {
     return
   }
   ne := initializer.AsNewExpression()
-  if ne == nil || ne.TypeArguments == nil {
+  if ne == nil || ne.TypeArguments == nil ||
+    nodeText(ctx.File, typeRef.TypeName) != nodeText(ctx.File, ne.Expression) ||
+    !slices.EqualFunc(typeRef.TypeArguments.Nodes, ne.TypeArguments.Nodes, func(left, right *shimast.Node) bool {
+      return nodeText(ctx.File, left) == nodeText(ctx.File, right)
+    }) {
     return
   }
   ctx.Report(initializer, "Redundant generic arguments — the annotation already pins the type parameters; drop them from the constructor or vice versa.")
 }
 
-// preferNumericLiterals reports `parseInt(literal, radix)` calls that
-// could be written as an ES2015+ numeric literal (binary `0b…`, octal
-// `0o…`, hex `0x…`). The literal form is shorter, type-safe, and not
-// subject to runtime radix mismatches.
+// preferNumericLiterals reports `parseInt(literal, radix)` and
+// `Number.parseInt(literal, radix)` calls that could be written as an ES2015+
+// numeric literal (binary `0b…`, octal `0o…`, hex `0x…`). The literal form is
+// shorter, type-safe, and not subject to runtime radix mismatches.
 // https://eslint.org/docs/latest/rules/prefer-numeric-literals
 type preferNumericLiterals struct{}
 
@@ -350,28 +363,18 @@ func (preferNumericLiterals) Check(ctx *Context, node *shimast.Node) {
   if call == nil || call.Expression == nil || call.Arguments == nil {
     return
   }
-  calleeName := identifierText(call.Expression)
-  if calleeName != "parseInt" && calleeName != "Number" {
-    return
-  }
   args := call.Arguments.Nodes
-  if calleeName == "parseInt" && len(args) != 2 {
+  if len(args) != 2 {
     return
   }
-  if calleeName == "Number" && len(args) != 1 {
+  first, radix := stripParens(args[0]), stripParens(args[1])
+  if first.Kind != shimast.KindStringLiteral && first.Kind != shimast.KindNoSubstitutionTemplateLiteral ||
+    radix.Kind != shimast.KindNumericLiteral {
     return
   }
-  first := stripParens(args[0])
-  if first == nil || first.Kind != shimast.KindStringLiteral {
-    return
-  }
-  if calleeName == "parseInt" {
-    radix := stripParens(args[1])
-    if radix == nil || radix.Kind != shimast.KindNumericLiteral {
-      return
-    }
-    switch numericLiteralText(radix) {
-    case "2", "8", "16":
+  switch numericLiteralText(radix) {
+  case "2", "8", "16":
+    if readsGlobal(ctx, call.Expression, "parseInt") != "" || readsGlobalMember(ctx, call.Expression, "Number", "parseInt") {
       ctx.Report(node, "Use a numeric literal (`0b…` / `0o…` / `0x…`) instead of `parseInt(\""+stringLiteralText(first)+"\", "+numericLiteralText(radix)+")`.")
     }
   }

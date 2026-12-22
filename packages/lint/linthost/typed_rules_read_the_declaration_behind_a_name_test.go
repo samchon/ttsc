@@ -38,6 +38,11 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     message      string
     tsx          bool
   }{
+    // `delete target[key]` leaves a hole in an array and removes the entry of a
+    // keyed object. The key says nothing about which one it is.
+    {rule: "no-array-delete", source: "declare const arr: number[]; declare const pair: [number, number]; declare function next(): number;\ndelete arr[0];\ndelete arr[next()];\ndelete pair[1];\ndelete (arr[0]);", lines: []int{2, 3, 4, 5}, message: "Using delete with an array expression is unsafe."},
+    {rule: "no-array-delete", source: "declare const rec: Record<string, number>; declare const map: { [k: string]: number }; declare const k: string;\ndelete rec[k]; delete map[k]; delete (map[k]);"},
+
     {rule: "no-base-to-string", source: "declare const obj: { id: number };\nconst out = String(obj);", lines: []int{2}},
     {rule: "no-base-to-string", source: "declare const value: string;\nconst out = String(value);"},
 
@@ -114,6 +119,9 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "related-getter-setter-pairs", source: "class Match { private _value = 'abc'; get value(): string { return this._value; } set value(next: string) { this._value = next; } }"},
     {rule: "require-array-sort-compare", source: "declare const numbers: number[];\nnumbers.sort();", lines: []int{2}},
     {rule: "require-array-sort-compare", source: "declare const numbers: number[];\nnumbers.sort((a, b) => a - b);"},
+    {rule: "require-await", source: "async function pointless(): Promise<number> {\n  return 1;\n}\nconst arrow = async () => 1;", lines: []int{1, 4}, texts: []string{"async", "async"}},
+    {rule: "require-await", source: promise + "declare function ag(): AsyncIterable<number>;\nasync function forAwait() { for await (const value of ag()) { value; } }\nasync function returnsPromise() { return p(); }\nasync function forLoop() { for (const _ of [1]) { await p(); } }\nasync function empty() {}\nasync function* generator() { yield 1; }"},
+    {rule: "require-await", source: "declare function open(): AsyncDisposable;\nasync function awaitUsing() { await using file = open(); file; }\nasync function plainUsing(file: Disposable) { using held = file; held; }", lines: []int{3}},
     {rule: "restrict-plus-operands", source: "const mixed = 1 + 'a';", lines: []int{1}},
     {rule: "restrict-plus-operands", source: "const sum = 1 + 2;"},
     {rule: "restrict-template-expressions", source: "declare const obj: { id: number };\nconst s = `value=${obj}`;", lines: []int{2}},
@@ -134,6 +142,8 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
 
     {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((err) => {});", lines: []int{2}},
     {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((err: unknown) => {});"},
+    {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((...args: [any]) => {});\np().then(() => {}, (...args: any[]) => {});", lines: []int{2, 3}, texts: []string{"[any]", "any[]"}},
+    {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((...args: [unknown]) => {}); p().catch((...args: [reason: unknown]) => {}); p().then(() => {}, (...args: unknown[]) => {});"},
   }
 
   files := map[string]string{

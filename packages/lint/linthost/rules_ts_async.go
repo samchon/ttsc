@@ -27,7 +27,7 @@ import (
 // The walker stops at nested function-like boundaries so an
 // `await` inside an inner non-async closure does not count toward the
 // outer function. Async generators are exempt — they satisfy the
-// async-keyword contract through `yield`.
+// async-keyword contract through `yield`. So is an empty function.
 type requireAwait struct{}
 
 func (requireAwait) Name() string { return "typescript/require-await" }
@@ -54,7 +54,8 @@ func (requireAwait) Check(ctx *Context, node *shimast.Node) {
     return
   }
   body := node.Body()
-  if body == nil {
+  // An empty function stands in for one that awaits elsewhere.
+  if body == nil || body.Kind == shimast.KindBlock && len(body.Statements()) == 0 {
     return
   }
   if requireAwaitBodyHasAwait(body) {
@@ -105,7 +106,8 @@ func requireAwaitBodyHasAwait(body *shimast.Node) bool {
     if n != body && isFunctionLikeKind(n) {
       return
     }
-    if n.Kind == shimast.KindAwaitExpression {
+    // `await using` awaits the disposal at the end of its block.
+    if n.Kind == shimast.KindAwaitExpression || isAwaitUsingDeclarationList(n) {
       found = true
       return
     }
@@ -137,8 +139,8 @@ func requireAwaitBodyHasAwait(body *shimast.Node) bool {
 //
 // Type-aware: only fires when the receiver of `.catch` / `.then` is
 // actually a Promise (rules out user-defined methods named `catch`).
-// The annotation check is textual on the parameter's type node — the
-// annotation must be exactly the token `unknown`.
+// The annotation must be the keyword `unknown`; a rest parameter may write it
+// as the first element of a tuple or array type.
 type useUnknownInCatchCallbackVariable struct{}
 
 func (useUnknownInCatchCallbackVariable) Name() string {
@@ -199,9 +201,34 @@ func (useUnknownInCatchCallbackVariable) Check(ctx *Context, node *shimast.Node)
     return
   }
   annotationText := nodeText(ctx.File, param.Type)
-  if annotationText != "unknown" {
+  annotation := param.Type
+  if param.DotDotDotToken != nil {
+    // A rest parameter types the reason by its first element.
+    annotation = firstElementType(annotation)
+  }
+  if annotation == nil || annotation.Kind != shimast.KindUnknownKeyword {
     ctx.Report(param.Type, "Catch callback parameter must be typed `unknown`, not `"+annotationText+"`.")
   }
+}
+
+// firstElementType returns the type of the first element of an array or tuple
+// type, or nil when the syntax does not tell.
+func firstElementType(node *shimast.Node) *shimast.Node {
+  switch node.Kind {
+  case shimast.KindArrayType:
+    return node.AsArrayTypeNode().ElementType
+  case shimast.KindTupleType:
+    elements := node.AsTupleTypeNode().Elements
+    if elements == nil || len(elements.Nodes) == 0 {
+      return nil
+    }
+    first := elements.Nodes[0]
+    if first.Kind == shimast.KindNamedTupleMember {
+      return first.AsNamedTupleMember().Type
+    }
+    return first
+  }
+  return nil
 }
 
 // onlyThrowError reports `throw` of a value that is statically known
