@@ -8,14 +8,13 @@ import { resolveNodeBinary } from "../../../../../packages/ttsc/src/internal/res
 /**
  * Retains runtime selection across cwd and executable-state transitions.
  *
- * The same relative spelling selects an actual copied/linked Node in one cwd
- * and falls back in another. An absolute candidate is then unlinked before
- * invalid bytes replace it, preserving the live process executable. A missing
- * relative candidate becomes usable only after real Node bytes are copied in.
+ * The same relative spelling selects an actual copy of Node in one cwd and falls
+ * back in another. Invalid bytes then replace the absolute candidate. A missing
+ * relative candidate becomes usable only after that copy is moved in.
  *
- * @evidence contracts/testing.md#behavioral-verification Directly calls resolveNodeBinary six times through its actual native capability probe: relative selection and other-cwd fallback, absolute selection and replacement rejection, then missing and late-created relative selection. Observes original absolute/dev/ino expectations and exact process.execPath fallbacks.
- * @evidence contracts/testing.md#independent-expectations Authored candidate paths and actual fs.statSync device/inode values supply expected selection independently of the resolver. Literal invalid bytes cannot report registerHooks capability. Device/inode comparisons retain the donor's native oracle, without claiming zero-valued identities uniquely prove physical equality.
- * @evidence contracts/testing.md#distinguishing-cases Preserves first/second owned directories, hardlink-or-copy initial input, POSIX 0755 mode, same relative spelling under different cwd, absolute repeat and unlink-before-invalid replacement, and missing-then-created late candidate. Six resolve calls do not imply six fixed children; cache/fallback paths may differ. No new platform skip is introduced.
+ * @evidence contracts/testing.md#behavioral-verification Directly calls resolveNodeBinary six times through its actual native capability probe: relative selection and other-cwd fallback, absolute selection and replacement rejection, then missing and late-created relative selection. Observes the physical path of each selected copy and exact process.execPath fallbacks.
+ * @evidence contracts/testing.md#independent-expectations Authored candidate paths supply the expected selection independently of the resolver, and the copy lies at another path than the live Node, so a fallback cannot pass for a selection. Literal invalid bytes cannot report registerHooks capability.
+ * @evidence contracts/testing.md#distinguishing-cases Covers the same relative spelling under two cwds, an absolute repeat, an invalid replacement, and missing-then-created late candidate. Six resolve calls do not imply six fixed children; cache/fallback paths may differ. No new platform skip is introduced.
  * @evidence contracts/testing.md#execution-ownership This named project source unit imports the owning selector and uses actual Node bytes and synchronous native probes without a consumer install, compiler, Go build, product host, foreign replacement or new API. Environments are call-local copies and the late env retains only its explicit TTSC_NODE_BINARY input; production still reads ambient fallback candidates. Original selected-runtime availability assumptions remain, and private-root cleanup failures are aggregated. Body existence certifies neither native execution nor OS-death behavior.
  */
 export function test_resolvenodebinary_scopes_relative_capability_cache_to_cwd(): void {
@@ -38,11 +37,9 @@ export function test_resolvenodebinary_scopes_relative_capability_cache_to_cwd()
     const name =
       process.platform === "win32" ? "candidate-node.exe" : "candidate-node";
     const candidate = path.join(first, name);
-    try {
-      fs.linkSync(process.execPath, candidate);
-    } catch {
-      fs.copyFileSync(process.execPath, candidate);
-    }
+    // Never link the live executable: a link moves its change time, and every
+    // process that fingerprints it at that moment refuses its cache.
+    fs.copyFileSync(process.execPath, candidate, fs.constants.COPYFILE_FICLONE);
     if (process.platform !== "win32") fs.chmodSync(candidate, 0o755);
     const relative = `./${name}`;
     const env = { ...process.env, TTSC_NODE_BINARY: relative };
@@ -57,15 +54,12 @@ export function test_resolvenodebinary_scopes_relative_capability_cache_to_cwd()
     observe("absolute candidate before replacement", () => {
       assertSameAbsoluteFile(resolveNodeBinary(absoluteEnv, first), candidate);
     });
-    // Unlink the candidate before writing: it may be a hardlink to live Node.
-    fs.rmSync(candidate);
+    const held = path.join(root, name);
+    fs.renameSync(candidate, held);
     fs.writeFileSync(candidate, "not a JavaScript runtime\n", "utf8");
     if (process.platform !== "win32") fs.chmodSync(candidate, 0o755);
     observe("absolute candidate after invalid replacement", () => {
-      assertSameAbsoluteFile(
-        resolveNodeBinary(absoluteEnv, first),
-        process.execPath,
-      );
+      assert.equal(resolveNodeBinary(absoluteEnv, first), process.execPath);
     });
 
     const late = path.join(
@@ -78,8 +72,7 @@ export function test_resolvenodebinary_scopes_relative_capability_cache_to_cwd()
     observe("late relative candidate before creation", () => {
       assert.equal(resolveNodeBinary(lateEnv, second), process.execPath);
     });
-    fs.copyFileSync(process.execPath, late);
-    if (process.platform !== "win32") fs.chmodSync(late, 0o755);
+    fs.renameSync(held, late);
     observe("late relative candidate after creation", () => {
       assertSameAbsoluteFile(resolveNodeBinary(lateEnv, second), late);
     });
@@ -104,8 +97,8 @@ function assertSameAbsoluteFile(
   expected: string,
 ): void {
   assert.ok(actual !== undefined && path.isAbsolute(actual), String(actual));
-  const actualStats = fs.statSync(actual);
-  const expectedStats = fs.statSync(expected);
-  assert.equal(actualStats.dev, expectedStats.dev);
-  assert.equal(actualStats.ino, expectedStats.ino);
+  assert.equal(
+    fs.realpathSync.native(actual),
+    fs.realpathSync.native(expected),
+  );
 }

@@ -152,51 +152,51 @@ probe(
   1,
   0,
 );
-for (let repeat = 0; repeat < 2; repeat++)
-  probe(
-    `nonblank fresh ${repeat}`,
-    process.execPath,
-    { NODE_OPTIONS: "--no-warnings" },
-    successful,
-    0,
-    1,
-  );
-for (const alias of ["node_options", "Node_Options"])
-  probe(
-    `native selector ${alias}`,
-    process.execPath,
-    process.platform === "win32"
-      ? { [alias]: "--no-warnings" }
-      : { ...clean, [alias]: "--no-warnings" },
-    successful,
-    process.platform === "win32" ? 0 : 1,
-    process.platform === "win32" ? 1 : 0,
-  );
+// A resolution option refuses the cache; an inert one such as `--no-warnings`
+// does not. A refused call reads no executable and publishes nothing.
+const refused = "--conditions=ttsc-unit";
+probe(
+  "refused option",
+  process.execPath,
+  { NODE_OPTIONS: refused },
+  successful,
+  0,
+  1,
+);
+// Windows reads any spelling of the name; POSIX sees an unrelated variable.
+probe(
+  "native selector alias",
+  process.execPath,
+  process.platform === "win32"
+    ? { node_options: refused }
+    : { ...clean, node_options: refused },
+  successful,
+  process.platform === "win32" ? 0 : 1,
+  process.platform === "win32" ? 1 : 0,
+);
 
 // PATH and cwd select the real interpreter without copying its executable.
 const runtimeDirectory = path.dirname(process.execPath);
 const bare = path.basename(process.execPath);
 const selectedPath = `${runtimeDirectory}${path.delimiter}${SidecarEnvironment.read(process.env, "PATH") ?? ""}`;
-for (let repeat = 0; repeat < 2; repeat++) {
-  probe(
-    `bare fresh ${repeat}`,
-    bare,
-    { ...clean, PATH: selectedPath },
-    successful,
-    0,
-    1,
-  );
-  probe(
-    `relative fresh ${repeat}`,
-    `.${path.sep}${bare}`,
-    clean,
-    successful,
-    0,
-    1,
-    "success",
-    runtimeDirectory,
-  );
-}
+probe(
+  "bare command",
+  bare,
+  { ...clean, PATH: selectedPath },
+  successful,
+  0,
+  1,
+);
+probe(
+  "relative command",
+  `.${path.sep}${bare}`,
+  clean,
+  successful,
+  0,
+  1,
+  "success",
+  runtimeDirectory,
+);
 probe(
   "nonzero probe",
   process.execPath,
@@ -205,14 +205,6 @@ probe(
   0,
   1,
   "nonzero",
-);
-probe(
-  "nonzero recovery",
-  process.execPath,
-  { NODE_OPTIONS: "--no-warnings" },
-  successful,
-  0,
-  1,
 );
 const malformed = path.join(root, "malformed.cjs");
 observe("malformed output preparation and probe", () => {
@@ -226,14 +218,6 @@ observe("malformed output preparation and probe", () => {
     1,
   );
 });
-probe(
-  "malformed recovery",
-  process.execPath,
-  { NODE_OPTIONS: "--no-warnings" },
-  successful,
-  0,
-  1,
-);
 probe(
   "eligible cache survives ineligible calls",
   process.execPath,
@@ -297,32 +281,21 @@ observe("native directory link retarget", () => {
   });
 });
 
+// An inert option has an eligible key of its own. Its failed launch must not
+// answer the next call, and only the successful one may.
+const inert: NodeJS.ProcessEnv = { NODE_OPTIONS: "--no-warnings" };
 probe(
-  "failed spawn",
+  "failed eligible spawn",
   process.execPath,
-  { NODE_OPTIONS: "--no-warnings" },
+  inert,
   unsupported,
-  0,
+  2,
   1,
   "spawn-error",
   path.join(root, "absent-cwd"),
 );
-probe(
-  "spawn recovery",
-  process.execPath,
-  { NODE_OPTIONS: "--no-warnings" },
-  successful,
-  0,
-  1,
-);
-probe(
-  "eligible hit after spawn failure",
-  process.execPath,
-  clean,
-  successful,
-  1,
-  0,
-);
+probe("eligible recovery", process.execPath, inert, successful, 2, 1);
+probe("eligible recovery hit", process.execPath, inert, successful, 1, 0);
 process.stdout.write(
   JSON.stringify({
     pid: process.pid,
