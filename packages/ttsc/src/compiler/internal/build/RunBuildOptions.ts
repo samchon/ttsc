@@ -5,6 +5,7 @@ import type {
   TtscPluginSourceInputsHandler,
   TtscProjectInputsHandler,
 } from "../../../structures/internal/TtscSingleFileEmitOptions";
+import type { BuildEdges } from "./BuildEdges";
 import type { BuildExecution } from "./BuildExecution";
 import type { RuntimeBuildCache } from "./RuntimeBuildCache";
 import type { RuntimeIncrementalState } from "./RuntimeIncrementalState";
@@ -24,6 +25,9 @@ import type { RuntimeIncrementalState } from "./RuntimeIncrementalState";
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type declaration computes nothing, so there is no work to share.
  */
 export type RunBuildOptions = TtscBuildOptions & {
+  /** Answers in place of the programs this build would start. */
+  edges?: BuildEdges;
+
   /**
    * Run checks for sibling projects delegated by a CLI check host. The consumer
    * report, when supplied, establishes which diagnostics it printed.

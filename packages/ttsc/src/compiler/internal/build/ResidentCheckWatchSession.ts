@@ -13,6 +13,7 @@ import { type ResidentCheckRequest } from "../ResidentCheckRequest";
 import { runNativeCheckWithObservations } from "../runNativeCheckWithObservations";
 import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
 import { assertSharedHostCompatibility } from "../sharedHost/assertSharedHostCompatibility";
+import type { BuildEdges } from "./BuildEdges";
 import { BuildExecution } from "./BuildExecution";
 import { BuildTiming } from "./BuildTiming";
 import { CompilerProgramFiles } from "./CompilerProgramFiles";
@@ -146,8 +147,12 @@ export class ResidentCheckWatchSession {
    *   project of the watch with the same host and environment shares one
    *   process; without a pool, or for any other host, the session starts
    *   dedicated processes.
+   * @param edges Answers in place of the programs every cycle would start.
    */
-  public constructor(private readonly pool?: ResidentCheckProcessPool) {}
+  public constructor(
+    private readonly pool?: ResidentCheckProcessPool,
+    private readonly edges?: BuildEdges,
+  ) {}
 
   /**
    * Run one serialized watch cycle through the shared build/check policies.
@@ -189,6 +194,7 @@ export class ResidentCheckWatchSession {
     const publish = options.onWatchInputs;
     options = {
       ...options,
+      ...(this.edges === undefined ? {} : { edges: this.edges }),
       ...(publish === undefined
         ? {}
         : {
@@ -1155,7 +1161,9 @@ export class ResidentCheckWatchSession {
               options,
               props.args.slice(1),
             )
-          : undefined) ?? new ResidentCheckProcess(options);
+          : undefined) ??
+        this.edges?.resident?.(options) ??
+        new ResidentCheckProcess(options);
       this.processes.set(key, resident);
     }
     let result: TtscBuildResult | Fallback;

@@ -3,7 +3,7 @@ import { Worker } from "node:worker_threads";
 
 import { restoreCompilerError } from "../../../internal/restoreCompilerError";
 import { workerModuleUrl } from "../../../internal/workerModuleUrl";
-import type { runCompilerListing } from "./runCompilerListing";
+import type { ListingQuestion } from "./ListingQuestion";
 
 /**
  * Run one blocking compiler question on a thread of its own, so the thread that
@@ -14,7 +14,8 @@ import type { runCompilerListing } from "./runCompilerListing";
  * compiler failed rejects with the compiler's message, as the synchronous call
  * throws it.
  *
- * @param question Which operation `watchListingWorker` runs.
+ * @param question Which operation the thread runs.
+ * @param open Answers in place of the thread.
  * @evidence contracts/common.md#principled-implementation The same operation runs elsewhere; its result or its error returns once, and a thread that ends without either rejects.
  * @evidence contracts/common.md#clear-and-simple-design The synchronous operations keep the compiler invocation; this function owns the thread.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No partial or earlier answer replaces a failed one.
@@ -24,35 +25,35 @@ import type { runCompilerListing } from "./runCompilerListing";
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Callers decide when an earlier answer still stands.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The worker holds one answer and exits after posting it.
  */
-export function runOnListingThread<Answer>(
-  question: "inputs" | "unresolved",
-  ...[project, options]: Parameters<typeof runCompilerListing>
-): Promise<Answer> {
+export function runOnListingThread<Question extends ListingQuestion.Name>(
+  question: Question,
+  [project, options]: ListingQuestion.Request,
+  open: typeof openListingThread = openListingThread,
+): Promise<ListingQuestion.Answer<Question>> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(
-      workerModuleUrl(
-        path.join(__dirname, "watchListingWorker" + path.extname(__filename)),
-      ),
-      {
-        workerData: {
-          question,
-          request: [
-            project,
-            {
-              binary: options.binary,
-              compilerArgsCwd: options.compilerArgsCwd,
-              env: options.env,
-              passthrough: options.passthrough,
-              pinCompilerProject: options.pinCompilerProject,
-            },
-          ] satisfies Parameters<typeof runCompilerListing>,
+    const worker = open({
+      question,
+      request: [
+        project,
+        {
+          binary: options.binary,
+          compilerArgsCwd: options.compilerArgsCwd,
+          env: options.env,
+          passthrough: options.passthrough,
+          pinCompilerProject: options.pinCompilerProject,
         },
-      },
-    );
-    worker.once("message", (reply: { answer: Answer } | { error: unknown }) =>
-      "answer" in reply
-        ? resolve(reply.answer)
-        : reject(restoreCompilerError(reply.error)),
+      ],
+    });
+    worker.once(
+      "message",
+      (
+        reply:
+          | { answer: ListingQuestion.Answer<Question> }
+          | { error: unknown },
+      ) =>
+        "answer" in reply
+          ? resolve(reply.answer)
+          : reject(restoreCompilerError(reply.error)),
     );
     worker.once("error", reject);
     worker.once("exit", (code) =>
@@ -61,4 +62,17 @@ export function runOnListingThread<Answer>(
       ),
     );
   });
+}
+
+/** Start the thread that answers one question. */
+function openListingThread(asked: {
+  question: ListingQuestion.Name;
+  request: ListingQuestion.Request;
+}): Pick<Worker, "once"> {
+  return new Worker(
+    workerModuleUrl(
+      path.join(__dirname, "watchListingWorker" + path.extname(__filename)),
+    ),
+    { workerData: asked },
+  );
 }

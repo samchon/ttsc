@@ -12,7 +12,6 @@ import { PluginContentIdentities } from "../../../plugin/internal/source/PluginC
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
-import type { TtscBuildOptions } from "../../../structures/internal/TtscBuildOptions";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import type { TtscCommonOptions } from "../../../structures/internal/TtscCommonOptions";
 import type { TtscPluginSourceInputsHandler } from "../../../structures/internal/TtscSingleFileEmitOptions";
@@ -109,10 +108,11 @@ export namespace BuildExecution {
     extra: NodeJS.ProcessEnv | undefined,
     cwd: string,
     identities: PluginContentIdentities.Store | undefined,
+    selectNode: typeof resolveNodeBinary = resolveNodeBinary,
     ...later: readonly (NodeJS.ProcessEnv | undefined)[]
   ): NodeJS.ProcessEnv {
     const env = SidecarEnvironment.merge(process.env, extra, ...later);
-    const node = resolveNodeBinary(env, cwd, identities);
+    const node = selectNode(env, cwd, identities);
     SidecarEnvironment.write(env, "TTSC_NODE_BINARY", node);
     return env;
   }
@@ -180,6 +180,7 @@ export namespace BuildExecution {
       },
       execution.projectRoot,
       execution.identities,
+      execution.edges?.node,
       extra,
       // The invocation's resolved compiler owns the final environment layer.
       { TTSC_TSGO_BINARY: execution.tsgo.binary },
@@ -980,11 +981,15 @@ export namespace BuildExecution {
       cwd,
       env: compilerEnv(options.env),
     });
-    const res = spawnNative(tsgo.binary, [...(options.passthrough ?? [])], {
-      cwd,
-      env: compilerEnv(options.env),
-      encoding: "utf8",
-    });
+    const res = (options.edges?.spawn ?? spawnNative)(
+      tsgo.binary,
+      [...(options.passthrough ?? [])],
+      {
+        cwd,
+        env: compilerEnv(options.env),
+        encoding: "utf8",
+      },
+    );
     if (res.error) {
       throw new Error(
         `ttsc: failed to spawn ${tsgo.binary}: ${res.error.message}`,
@@ -1203,7 +1208,7 @@ export namespace BuildExecution {
               SidecarEnvironment.read(options.env, "TTSC_CACHE_DIR"),
           };
         }
-        return loadProjectPlugins.steps({
+        return (options.edges?.plugins ?? loadProjectPlugins.steps)({
           ...loader,
           onWatchInputs,
           workspaceOwner: true,
@@ -1472,7 +1477,7 @@ export namespace BuildExecution {
     programFiles?: "displayed" | "hidden",
   ): TtscBuildResult {
     CompilerProjectSelection.assertCurrent(execution.compilerSelection);
-    const res = spawnNative(
+    const res = (options.edges?.spawn ?? spawnNative)(
       execution.tsgo.binary,
       [
         "-p",
@@ -1823,18 +1828,22 @@ export namespace BuildExecution {
               ...readGuard,
             ]
           : [...commandArgs, ...extraArgs];
-      const res = spawnNative(execution.tsgo.binary, effectiveArgs, {
-        cwd: execution.compilerSelection.compilerArgsCwd,
-        additionalProjectRoots: [
-          execution.projectRoot,
-          path.dirname(execution.tsconfig),
-        ],
-        env,
-        encoding: "utf8",
-        // The installed compiler starts no process of its own; a custom
-        // executable may be a wrapper that does.
-        pipe: execution.tsgo.packageJson !== "",
-      });
+      const res = (options.edges?.spawn ?? spawnNative)(
+        execution.tsgo.binary,
+        effectiveArgs,
+        {
+          cwd: execution.compilerSelection.compilerArgsCwd,
+          additionalProjectRoots: [
+            execution.projectRoot,
+            path.dirname(execution.tsconfig),
+          ],
+          env,
+          encoding: "utf8",
+          // The installed compiler starts no process of its own; a custom
+          // executable may be a wrapper that does.
+          pipe: execution.tsgo.packageJson !== "",
+        },
+      );
       if (res.error) {
         throw new Error(
           "ttsc.build: failed to spawn " +
@@ -2224,7 +2233,7 @@ export namespace BuildExecution {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Snapshots and identity memoization grow with contributed path/alias bytes during synchronous discovery; the result transfers to the watch/cache caller. No process timeout or report ceiling is supplied here. Native capture/probe cleanup remains delegated and may be best effort; returning a snapshot does not certify descendant release.
    */
   export function discoverNativeProjectInputs(
-    options: TtscBuildOptions,
+    options: RunBuildOptions,
     execution: ReturnType<typeof resolveExecutionContext>,
   ): ITtscProjectInputSnapshot {
     const snapshots: ITtscProjectInputSnapshot[] = [];
@@ -2233,7 +2242,7 @@ export namespace BuildExecution {
         candidate.stage === "check" &&
         candidate.capabilities?.projectInputs === true,
     )) {
-      const res = spawnNative(
+      const res = (options.edges?.spawn ?? spawnNative)(
         plugin.binary,
         NativePluginArguments.createNativeProjectInputsArgs(execution, plugin),
         {
@@ -2345,7 +2354,7 @@ export namespace BuildExecution {
     let res: ReturnType<typeof spawnNative>;
     let programFiles: string[] | undefined;
     try {
-      res = spawnNative(plugin.binary, args, {
+      res = (options.edges?.spawn ?? spawnNative)(plugin.binary, args, {
         additionalProjectRoots: [path.dirname(execution.tsconfig)],
         cwd: execution.projectRoot,
         env,
@@ -2499,6 +2508,7 @@ export namespace BuildExecution {
     const selection = (nativePlugins: ITtscLoadedNativePlugin[]) => ({
       compilerSelection,
       cwd,
+      ...(options.edges === undefined ? {} : { edges: options.edges }),
       ...(identities === undefined ? {} : { identities }),
       nativePlugins,
       ...(pluginLoad === undefined ? {} : { pluginLoad }),
@@ -2534,7 +2544,9 @@ export namespace BuildExecution {
           cacheDir,
           env,
         });
-        pluginLoad = yield* loadProjectPlugins.steps({
+        pluginLoad = yield* (
+          options.edges?.plugins ?? loadProjectPlugins.steps
+        )({
           skipStandaloneCheck:
             dispatch === "one-shot" &&
             options.onProjectInputs === undefined &&

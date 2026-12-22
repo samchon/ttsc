@@ -1,4 +1,4 @@
-import type { listCompilerInputs } from "./listCompilerInputs";
+import type { ListingQuestion } from "./ListingQuestion";
 import { runOnListingThread } from "./runOnListingThread";
 
 /**
@@ -14,7 +14,7 @@ import { runOnListingThread } from "./runOnListingThread";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The thread's owner ends it with the answer.
  */
 export function listCompilerInputsInWorker(
-  ...request: Parameters<typeof listCompilerInputs>
-): Promise<ReturnType<typeof listCompilerInputs>> {
-  return runOnListingThread("inputs", ...request);
+  ...request: ListingQuestion.Request
+): Promise<ListingQuestion.Answer<"inputs">> {
+  return runOnListingThread("inputs", request);
 }

@@ -47,7 +47,10 @@ export function createCaseSensitivityObservations(
     Pick<
       FilesystemPathIdentityOperations,
       "lstat" | "platform" | "readdir" | "realpath"
-    >
+    > & {
+      /** Run one Windows command and return what it wrote. */
+      run: typeof runWindowsCommand;
+    }
   > = {},
 ): (directory: string) => boolean | undefined {
   const platform = operations.platform ?? process.platform;
@@ -55,6 +58,7 @@ export function createCaseSensitivityObservations(
     lstat: operations.lstat ?? fs.lstatSync,
     readdir: operations.readdir ?? fs.readdirSync,
     realpath: operations.realpath ?? physicalRealpath,
+    run: operations.run ?? runWindowsCommand,
   };
   const answers = new Map<string, boolean | undefined>();
   return (directory) => {
@@ -84,6 +88,7 @@ function filesystemDirectoryIsCaseSensitive(
     lstat(location: string): fs.Stats | fs.BigIntStats;
     readdir(directory: string): string[];
     realpath(location: string): string;
+    run: typeof runWindowsCommand;
   },
 ): boolean | undefined {
   const pathApi = platform === "win32" ? path.win32 : path.posix;
@@ -172,9 +177,7 @@ function filesystemDirectoryIsCaseSensitive(
   if (platform !== "win32") return undefined;
   // Node does not expose the Windows per-directory flag. Prefer fsutil's
   // read-only answer; unavailable capability remains unknown.
-  const queried = queryWindowsDirectoryCaseSensitivity(directory);
-  if (queried !== undefined) return queried;
-  return undefined;
+  return queryWindowsDirectoryCaseSensitivity(directory, operations.run);
 }
 
 /**
@@ -186,8 +189,9 @@ function filesystemDirectoryIsCaseSensitive(
  */
 function queryWindowsDirectoryCaseSensitivity(
   directory: string,
+  run: typeof runWindowsCommand,
 ): boolean | undefined {
-  const result = queryWindowsDirectoryCaseSensitivityBytes(directory);
+  const result = queryWindowsDirectoryCaseSensitivityBytes(directory, run);
   if (result === undefined) return undefined;
   const volumeRoot = path.win32.parse(directory).root;
   const direct = parseWindowsDirectoryCaseSensitivity(
@@ -196,33 +200,41 @@ function queryWindowsDirectoryCaseSensitivity(
     volumeRoot,
   );
   if (direct !== undefined) return direct;
-  const volume = queryWindowsDirectoryCaseSensitivityBytes(volumeRoot);
+  const volume = queryWindowsDirectoryCaseSensitivityBytes(volumeRoot, run);
   return parseWindowsDirectoryCaseSensitivity(result, volume, volumeRoot);
 }
 
 function queryWindowsDirectoryCaseSensitivityBytes(
   directory: string,
+  run: typeof runWindowsCommand,
 ): Buffer | undefined {
-  const args = ["file", "queryCaseSensitiveInfo", directory];
-  const result = E2ETrace.synchronous(
-    "fsutil.exe",
-    args,
-    {},
-    "path-case-probe",
-    () =>
-      HeldTerminationSignals.whileChildRuns(
-        () =>
-          OwnedSynchronousProcess.launch("fsutil.exe", args, {
-            windowsHide: true,
-          }) ??
-          childProcess.spawnSync("fsutil.exe", args, { windowsHide: true }),
-      ),
-  );
+  const result = run("fsutil.exe", [
+    "file",
+    "queryCaseSensitiveInfo",
+    directory,
+  ]);
   return result.error === undefined &&
     result.status === 0 &&
     Buffer.isBuffer(result.stdout)
     ? result.stdout
     : undefined;
+}
+
+/** The real command, under the process owner of the current task. */
+function runWindowsCommand(
+  command: string,
+  args: readonly string[],
+): Pick<
+  childProcess.SpawnSyncReturns<string | Buffer>,
+  "error" | "status" | "stdout"
+> {
+  return E2ETrace.synchronous(command, args, {}, "path-case-probe", () =>
+    HeldTerminationSignals.whileChildRuns(
+      () =>
+        OwnedSynchronousProcess.launch(command, args, { windowsHide: true }) ??
+        childProcess.spawnSync(command, args, { windowsHide: true }),
+    ),
+  );
 }
 
 function alternateCase(value: string): string {

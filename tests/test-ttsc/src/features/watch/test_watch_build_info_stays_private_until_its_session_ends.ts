@@ -13,8 +13,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * project must stay untouched (#1866). A reload keeps the files, so an edited
  * config re-checks only what moved.
  *
- * 1. Ask two sessions for their files: each has one directory of its own,
- *    outside the project, and nothing appears in the project.
+ * 1. Ask two sessions for their files: each has one directory of its own, outside
+ *    the project, and nothing appears in the project.
  * 2. Discard the emit state: the check state stays. Asking again names the same
  *    paths.
  * 3. Release both: the first directory is gone. The second was replaced by a

@@ -14,9 +14,10 @@ import type { TtscBuildOptions } from "../../../structures/internal/TtscBuildOpt
  * The call blocks its thread until the compiler exits.
  *
  * @param extra Arguments that follow every other one and so win over them.
- * @returns The lines printed and the absolute paths among them. A run that
- *   failed without listing any file throws.
- * @evidence contracts/common.md#principled-implementation The compiler's own `--listFilesOnly` report is the authority for membership, and a failed report without any file throws.
+ * @param compiler Answers in place of the installed compiler.
+ * @returns The lines printed and the absolute paths among them. A run that was
+ *   stopped, or failed without listing any file, throws.
+ * @evidence contracts/common.md#principled-implementation The compiler's own `--listFilesOnly` report is the authority for membership, and a stopped or failed report without the whole list throws.
  * @evidence contracts/common.md#clear-and-simple-design One native invocation and one line parser serve every question a watch asks the compiler.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Predicted outputs are never subtracted from the compiler's answer.
  * @evidence contracts/common.md#meaningful-documentation The prose states which thread a call occupies, what the extra arguments override and when it throws.
@@ -29,14 +30,15 @@ export function runCompilerListing(
   project: ITtscParsedProjectConfig,
   options: CompilerListingOptions,
   extra: readonly string[] = [],
+  compiler: CompilerListing = NATIVE_COMPILER,
 ): { files: string[]; lines: string[] } {
-  const env = SidecarEnvironment.merge(process.env, options.env);
-  const tsgo = resolveTsgo({
+  const env = SidecarEnvironment.merge(compiler.env, options.env);
+  const tsgo = compiler.resolve({
     binary: options.binary,
     cwd: project.root,
     env,
   });
-  const result = spawnNative(
+  const result = compiler.spawn(
     tsgo.binary,
     [
       "-p",
@@ -60,6 +62,12 @@ export function runCompilerListing(
       `ttsc: failed to list compiler inputs: ${result.error.message}`,
     );
   }
+  // The list is printed last, so a stopped compiler may have named a part.
+  if (result.status === null) {
+    throw new Error(
+      `ttsc: failed to list compiler inputs: the compiler was stopped by ${result.signal}`,
+    );
+  }
   const lines = outputText(result.stdout)
     .split(/\r?\n/)
     .map((line) => line.trim());
@@ -78,6 +86,22 @@ export function runCompilerListing(
   }
   return { files, lines };
 }
+
+/** Where a listing leaves this process. */
+type CompilerListing = {
+  /** What the caller's own variables are laid over. */
+  env: NodeJS.ProcessEnv;
+  resolve: (
+    options?: Parameters<typeof resolveTsgo>[0],
+  ) => ReturnType<typeof resolveTsgo>;
+  spawn: typeof spawnNative;
+};
+
+const NATIVE_COMPILER: CompilerListing = {
+  env: process.env,
+  resolve: resolveTsgo,
+  spawn: spawnNative,
+};
 
 /** What one listing is asked with beside its project; all of it is data. */
 type CompilerListingOptions = Pick<

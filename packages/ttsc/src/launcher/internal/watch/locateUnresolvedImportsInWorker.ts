@@ -1,4 +1,4 @@
-import type { locateUnresolvedImports } from "./locateUnresolvedImports";
+import type { ListingQuestion } from "./ListingQuestion";
 import { runOnListingThread } from "./runOnListingThread";
 
 /**
@@ -15,7 +15,7 @@ import { runOnListingThread } from "./runOnListingThread";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The thread's owner ends it with the answer.
  */
 export function locateUnresolvedImportsInWorker(
-  ...request: Parameters<typeof locateUnresolvedImports>
-): Promise<ReturnType<typeof locateUnresolvedImports>> {
-  return runOnListingThread("unresolved", ...request);
+  ...request: ListingQuestion.Request
+): Promise<ListingQuestion.Answer<"unresolved">> {
+  return runOnListingThread("unresolved", request);
 }

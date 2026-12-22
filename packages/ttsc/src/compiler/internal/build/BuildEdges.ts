@@ -1,0 +1,38 @@
+import type { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
+import type { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
+import type { ResidentCheckProcessOptions } from "../ResidentCheckProcessOptions";
+import type { ResidentCheckProcessPool } from "../ResidentCheckProcessPool";
+import type { spawnNative } from "../spawnNative";
+
+/**
+ * Where a build leaves this process: the programs it runs, the hosts it keeps
+ * and the plugins it builds.
+ *
+ * Each absent member is the real one. A caller that supplies a member answers
+ * in its place, so every request a build sends and its reaction to every answer
+ * can be decided without starting a program.
+ *
+ * @evidence contracts/common.md#principled-implementation The members are the only places a build or a watch cycle starts a program, so one supplied object controls every answer from outside.
+ * @evidence contracts/common.md#clear-and-simple-design Each member has the type of the operation it stands for, and absence selects that operation.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No member changes a decision; a supplied answer takes the path the real one takes.
+ * @evidence contracts/common.md#meaningful-documentation The prose states what the members are and what absence means.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation A type declaration starts no process and builds no path.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms A type declaration chooses no processing strategy.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type declaration computes nothing.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A type declaration holds no runtime resource.
+ */
+export interface BuildEdges {
+  /** Run one native command to its end: the compiler or a plugin's verb. */
+  readonly spawn?: typeof spawnNative;
+
+  /** Start a resident host of its own. */
+  readonly resident?: (
+    options: ResidentCheckProcessOptions,
+  ) => ResidentCheckProcessPool.Process;
+
+  /** Select the Node executable a plugin runs its JavaScript with. */
+  readonly node?: typeof resolveNodeBinary;
+
+  /** Load the project's plugins, building the ones without a binary. */
+  readonly plugins?: typeof loadProjectPlugins.steps;
+}
