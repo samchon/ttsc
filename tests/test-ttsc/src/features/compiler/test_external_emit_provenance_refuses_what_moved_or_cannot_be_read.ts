@@ -14,7 +14,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * stale output. The build itself must still run once and keep its status.
  *
  * 1. Move the executable, a response file and a source link at each observed
- *    moment, and end the producer early.
+ *    moment, remove a source, and end the producer early.
  * 2. Forward commands that must not be extended with a report, and answer the
  *    option query with layouts and texts the adapter cannot use.
  * 3. Give an observed host unusable source lists, and let it remove an output.
@@ -175,6 +175,15 @@ export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_re
       emit: (root) => {
         write(root);
         link(root, "other");
+      },
+    },
+    {
+      name: "source-removed",
+      proof: /^Provenance failed during output prediction: ENOENT/,
+      asked: true,
+      emit: (root) => {
+        write(root);
+        fs.rmSync(path.join(root, "src", "main.ts"));
       },
     },
     {
