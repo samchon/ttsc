@@ -14,9 +14,9 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
  *
  * A directory whose tracker heard nothing below it has unchanged files, and is
  * skipped while the environment it was last proven under is still this
- * process's prepared reading (`pluginBuildEnvironments`), which
- * holds only while the Go tool, its environment file, and the C toolchain it
- * names hold: the tracker watches the sources, not the toolchain outside them
+ * process's prepared reading (`pluginBuildEnvironments`), which holds only
+ * while the Go tool, its environment file, and the C toolchain it names hold:
+ * the tracker watches the sources, not the toolchain outside them
  * (samchon/ttsc#1516). Any other is proven by ttsc's rule
  * (`pluginSourceHolds`), since no one path's metadata stands for the files
  * below it. The proof lists the directory as the plugin build lists it, which a

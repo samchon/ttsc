@@ -62,6 +62,9 @@ function createProject() {
     const sources = fs
       .readdirSync(path.join(root, "src"))
       .map((name) => `src/${name}`);
+    const inputs = [...sources, "tsconfig.json"];
+    const hash = (file: string): string =>
+      compilerInputTextHash(Buffer.from(read(file)));
     return {
       type: "success",
       typescript: Object.fromEntries(
@@ -71,17 +74,23 @@ function createProject() {
         configs: ["tsconfig.json"],
         edges: Object.fromEntries(sources.map((file) => [file, []])),
         globals: [],
+        inputHashes: Object.fromEntries(
+          inputs.map((file) => [file, hash(file)]),
+        ),
         inputObservations: Object.fromEntries(
-          [...sources, "tsconfig.json"].map((file) => [
+          inputs.map((file) => [
             file,
             {
               readFile: {
-                hash: compilerInputTextHash(Buffer.from(read(file))),
+                hash: hash(file),
                 ok: true as const,
               },
               realpath: { ok: true as const, path: path.join(root, file) },
             },
           ]),
+        ),
+        inputRealpaths: Object.fromEntries(
+          inputs.map((file) => [file, path.join(root, file)]),
         ),
       },
     };
@@ -190,7 +199,11 @@ async function assertStates(): Promise<void> {
 
     await project.request("a.ts", { compilerOptions: { strict: true } });
     const [overlaid] = project.asked();
-    assert.equal(overlaid!.reuse, undefined, "another overlay, another project");
+    assert.equal(
+      overlaid!.reuse,
+      undefined,
+      "another overlay, another project",
+    );
     assert.notEqual(overlaid!.context.tsconfig, context.tsconfig);
     assert.equal(overlaid!.context.pluginConfigDir, project.root);
     assert.equal(

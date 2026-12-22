@@ -18,11 +18,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Publish four states, adopt the oldest, then publish the fifth and require the
  *    literal four survivors including the adopted state.
- * 2. Name a process the system reports gone, and this live one. Publish 33
- *    other identities and require all kept while this process uses them; end
- *    their session by naming the gone process in their use markers, publish
- *    again, and require the identity's live state plus the newest 32 others,
- *    since a process keeps only its latest state of an identity live.
+ * 2. Name a process the system reports gone, and this live one. Publish 33 other
+ *    identities and require all kept while this process uses them; end their
+ *    session by naming the gone process in their use markers, publish again,
+ *    and require the identity's live state plus the newest 32 others, since a
+ *    process keeps only its latest state of an identity live.
  * 3. Require dead lock/write removal and preservation of live lock/old write.
  * 4. Publish two distinguishable states of one identity; refuse adoption of one
  *    while adopting the other state's exact serialized consumer data; then

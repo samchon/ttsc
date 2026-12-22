@@ -64,18 +64,12 @@ export async function preparePluginBuildEnvironments(
     if (current.get(directory) !== undefined) continue;
     awaited = true;
     try {
-      await readings.prepare(
-        directory,
-        false,
-        projectRoot,
-      );
+      await readings.prepare(directory, false, projectRoot);
     } catch {
       // Keep unavailable authority for admission rather than cold fallback.
     }
   }
-  const environments = awaited
-    ? readings.cachedAll(sources.keys())
-    : current;
+  const environments = awaited ? readings.cachedAll(sources.keys()) : current;
   const refresh: string[] = [];
   for (const [directory, state] of sources) {
     try {
@@ -106,11 +100,7 @@ export async function preparePluginBuildEnvironments(
   }
   for (const directory of refresh) {
     try {
-      await readings.prepare(
-        directory,
-        true,
-        projectRoot,
-      );
+      await readings.prepare(directory, true, projectRoot);
     } catch {
       // Synchronous admission requalifies after this asynchronous window.
     }

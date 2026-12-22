@@ -51,6 +51,8 @@ import { WATCH_PROBE_DIRECTORY_PREFIX } from "./WATCH_PROBE_DIRECTORY_PREFIX";
 export function sweepAbandonedWatchProbes(
   parent: string,
   prefix: string = WATCH_PROBE_DIRECTORY_PREFIX,
+  /** Whether the process of an id has ended. */
+  gone: (pid: number) => boolean = isProcessGone,
 ): void {
   let entries: string[];
   try {
@@ -63,7 +65,7 @@ export function sweepAbandonedWatchProbes(
     const suffix = entry.slice(prefix.length);
     if (!/^[1-9]\d*$/.test(suffix)) continue;
     const owner = Number(suffix);
-    if (owner === process.pid || !isProcessGone(owner)) continue;
+    if (owner === process.pid || !gone(owner)) continue;
     try {
       fs.rmSync(path.join(parent, entry), { force: true, recursive: true });
     } catch {

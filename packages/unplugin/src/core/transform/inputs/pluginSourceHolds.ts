@@ -11,9 +11,9 @@ import { pluginSourceFilesDigest } from "./pluginSourceFilesDigest";
  * (samchon/ttsc#1493).
  *
  * The view's build-environment reading is reused while its toolchain witnesses
- * hold, and is read again before a mismatch rejects the state.
- * This avoids repeatedly rejecting a new build solely because the consumer
- * retained an older environment reading.
+ * hold, and is read again before a mismatch rejects the state. This avoids
+ * repeatedly rejecting a new build solely because the consumer retained an
+ * older environment reading.
  *
  * The source digest is reused only while metadata and fresh clock-separability
  * evidence permit it. Otherwise source bytes are read again. Unavailable source

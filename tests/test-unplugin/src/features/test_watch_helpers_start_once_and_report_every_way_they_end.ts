@@ -98,7 +98,9 @@ async function assertBroker(): Promise<void> {
   first.child.stdout.write('{"id":1,"directory":"C:\\\\real","filename":"a');
   await settle();
   assert.deepEqual(first.heard, [], "half a line is no message");
-  first.child.stdout.write('.ts","eventType":"change"}\r\n{"id":1,"gap":true}\n');
+  first.child.stdout.write(
+    '.ts","eventType":"change"}\r\n{"id":1,"gap":true}\n',
+  );
   await settle();
   assert.deepEqual(first.heard.splice(0), ["change C:\\link a.ts", "gap"]);
   first.current.transport!.close();
@@ -119,7 +121,7 @@ async function assertBroker(): Promise<void> {
     ["exit", false, (c) => c.emit("exit", 1, null)],
     ["signal", false, (c) => c.emit("exit", null, "SIGKILL")],
   ] as [string, boolean, (child: (typeof windows.children)[0]) => void][]) {
-    const starts = windows.requests.length;
+    const starts: number = windows.requests.length;
     const { current, child, heard } = open();
     assert.equal(windows.requests.length, starts + 1, `${name}: a new process`);
     end(child);
@@ -160,7 +162,7 @@ async function assertBroker(): Promise<void> {
   mac.children[1]!.emit("exit", 0, null);
 
   // A broker that cannot start throws, and keeps no holder.
-  const starts = windows.requests.length;
+  const starts: number = windows.requests.length;
   assert.throws(
     () =>
       getWatchBroker({ ...host("win32", windows), resolveBinary: () => null }),
@@ -216,7 +218,7 @@ async function assertLinuxHelper(): Promise<void> {
     ["process error", false, (c) => c.emit("error", new Error("EIO"))],
     ["broken output", true, (c) => c.stdout.destroy(new Error("EPIPE"))],
   ] as [string, boolean, (child: (typeof processes.children)[0]) => void][]) {
-    const starts = processes.requests.length;
+    const starts: number = processes.requests.length;
     const { current, child, heard } = open();
     assert.deepEqual(processes.requests.slice(starts), [
       {
@@ -246,7 +248,7 @@ async function assertLinuxHelper(): Promise<void> {
   const silent = open();
   silent.child.emit("exit", 2, null);
   assert.deepEqual(silent.heard, ["sync false", "end"]);
-  const starts = processes.requests.length;
+  const starts: number = processes.requests.length;
   assert.equal(getLinuxWatchHelper(host), undefined);
   assert.equal(processes.requests.length, starts, "a refused binary");
   refused().delete(BINARY);

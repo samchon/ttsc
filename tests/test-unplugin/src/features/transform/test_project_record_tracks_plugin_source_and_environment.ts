@@ -55,17 +55,10 @@ export async function test_project_record_tracks_plugin_source_and_environment()
     buildEnvironments: readings,
   };
   const deliver = (): void => {
-    const digest = pluginSourceState(
-      source,
-      undefined,
-      undefined,
-      filesystem,
-    );
+    const digest = pluginSourceState(source, undefined, undefined, filesystem);
     assert.ok(digest, "the source must be readable");
     writeProjectRecordFile(file, {
-      compilerArguments: captureCompilerArguments(
-        resolveCompilerEnvironment(),
-      ),
+      compilerArguments: captureCompilerArguments(resolveCompilerEnvironment()),
       inputs: {
         [source]: {
           identity: source,
@@ -81,8 +74,7 @@ export async function test_project_record_tracks_plugin_source_and_environment()
   };
   const refresh = (view = filesystem): void =>
     refreshProjectRecordFiles(tool, undefined, view);
-  const signal = (): number | undefined =>
-    readProjectRecordFile(file)?.signal;
+  const signal = (): number | undefined => readProjectRecordFile(file)?.signal;
   deliver();
   assert.equal(signal(), 0, "first delivered record");
   refresh();
@@ -95,11 +87,7 @@ export async function test_project_record_tracks_plugin_source_and_environment()
   }
   fs.writeFileSync(path.join(source, "extra.go"), sourceBytes);
   refresh();
-  assert.equal(
-    signal(),
-    1,
-    "new Go source invalidates the delivered baseline",
-  );
+  assert.equal(signal(), 1, "new Go source invalidates the delivered baseline");
   deliver();
   refresh();
   assert.equal(signal(), 0, "current delivered state recovers quiet");

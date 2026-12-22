@@ -32,9 +32,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *   a different filter with the restart error; an invalid filter throws TypeError
  *   at register and the earlier pending filter still selects the next load.
  * @evidence contracts/testing.md#independent-expectations
- *   Literal filters, load counts and the missing-project rejection define the
- *   expected outcomes; no locked or pending value is read from product state
- *   to compute them.
+ *   Literal filters, load counts and the error a pending plugin throws when the
+ *   transform reads it define the expected outcomes; no locked or pending value
+ *   is read from product state to compute them.
  * @evidence contracts/testing.md#distinguishing-cases
  *   An odd load count with a global pattern versus an equal call, an equal versus
  *   a different filter after the lock, and an invalid versus an accepted filter
@@ -42,9 +42,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership
  *   One discoverable unit supplies a controlled Bun runtime global only during
  *   direct source operations and restores its exact descriptor in finally.
- *   The supported plugin setup and onLoad API runs over literal temporary files
- *   and a missing project file; no built entry, Bun process or native producer
- *   runs, and stable-Bun acceptance stays with test_bun_filter_runs_under_real_bun.
+ *   The supported plugin setup and onLoad API runs over literal temporary files,
+ *   and the pending plugin throws before a compile; no built entry, Bun process
+ *   or native producer runs.
  */
 export async function test_bun_register_filter_keeps_locked_options_stable(): Promise<void> {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "Bun");
@@ -71,14 +71,21 @@ export async function test_bun_register_filter_keeps_locked_options_stable(): Pr
 
     const pending = await installLoader();
     const probe = {
-      plugins: [{ transform: "./plugin.cjs", name: "probe" }],
-      project: path.join(root, "missing-tsconfig.json"),
+      plugins: [
+        {
+          transform: "./plugin.cjs",
+          toJSON: (): never => {
+            throw new Error("transform reached");
+          },
+        },
+      ],
+      project: path.join(root, "tsconfig.json"),
     };
     register({ filter: /main\.ts$/, ...probe });
     assert.throws(() => register({ filter: "main.ts" as never }), TypeError);
     await assert.rejects(
       pending.loader({ path: main }),
-      /tsconfig not found/,
+      /transform reached/,
       "an invalid register call must not replace the pending options",
     );
   } finally {

@@ -55,25 +55,41 @@ import { readTtscTransformSession } from "./readTtscTransformSession";
  * @evidence contracts/performance.md#reuse-equivalent-work Parent and worker processes retain the inherited store capability, while compile identity, state proof and publication reuse remain with the claim/adoption owners.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Recognized clock and legacy children classified not live are recursively reclaimed. Inherited, live and unrecognized children bypass reclamation; a failed removal aborts opening, so no count or byte bound is enforced here. The environment retains the current address; claimSharedCompile owns best-effort publication pruning. Synchronous operations leave no open handle.
  */
-export function openTtscTransformSession(): string | undefined {
-  const inherited = readTtscTransformSession();
+export function openTtscTransformSession(
+  /** What the session is opened on; this process and its user when omitted. */
+  host: {
+    /** Environment the pooled workers inherit. */
+    environment: NodeJS.ProcessEnv;
+    isProcessGone: (pid: number) => boolean;
+    openTransformPool: (directory: string) => void;
+    /** The checked directory of the user, or a checked child of it. */
+    stateDirectory: (segment?: string) => string | undefined;
+  } = {
+    environment: process.env,
+    isProcessGone,
+    openTransformPool: (directory) => TtscCompiler.openTransformPool(directory),
+    stateDirectory: userStateDirectory,
+  },
+): string | undefined {
+  const inherited = readTtscTransformSession(host.environment);
   if (inherited !== undefined) {
     return inherited;
   }
   try {
-    const root = userStateDirectory();
+    const root = host.stateDirectory();
     if (root === undefined) return undefined;
     for (const entry of fs.readdirSync(root)) {
       const match = /^([1-9][0-9]*)-(?:clock|[A-Za-z0-9]{6})$/.exec(entry);
       const owner = match === null ? undefined : Number(match[1]);
-      if (owner !== undefined && isProcessGone(owner)) {
+      if (owner !== undefined && host.isProcessGone(owner)) {
         fs.rmSync(path.join(root, entry), { force: true, recursive: true });
       }
     }
-    const store = userStateDirectory(SHARED_STORE);
+    const store = host.stateDirectory(SHARED_STORE);
     if (store === undefined) return undefined;
-    process.env[TTSC_TRANSFORM_SESSION_ENV] = store;
-    TtscCompiler.openTransformPool(root);
+    // The workers inherit the store only once the whole session is open.
+    host.openTransformPool(root);
+    host.environment[TTSC_TRANSFORM_SESSION_ENV] = store;
     return store;
   } catch {
     return undefined;

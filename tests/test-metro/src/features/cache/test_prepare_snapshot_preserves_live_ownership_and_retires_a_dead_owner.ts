@@ -16,8 +16,8 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  * 1. Prepare a bare project and write one version-five worker document.
  * 2. Hold the lock with this process's PID and assert a private token without
  *    changing the epoch or pending worker.
- * 3. Replace the owner with a process the system reports gone, verify retirement and
- *    retained work, then prepare again and verify the unchanged epoch and
+ * 3. Replace the owner with a process the system reports gone, verify retirement
+ *    and retained work, then prepare again and verify the unchanged epoch and
  *    merge.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls source fingerprint.prepareSnapshot directly over a real temporary directory. Live ownership produces nonce: plus 32 hex digits without rewriting the main epoch or removing the worker. A proven-dead owner produces the same token grammar, retires the fixed lock to its token-named quarantine and retains the worker; a later preparation keeps the epoch, includes the recorded path and removes every worker document.

@@ -12,8 +12,8 @@ import { createMovingEnvironmentUnitFixture } from "../../internal/transform-pro
  * forcing a later silent validation to reprove a move arriving during proof.
  *
  * The recorded state belongs to the moved environment, but the proof starts
- * before the move, which the first source metadata read causes. A
- * successful comparison cannot retroactively certify the post-proof label.
+ * before the move, which the first source metadata read causes. A successful
+ * comparison cannot retroactively certify the post-proof label.
  *
  * 1. Supply an environment that moves during the proof and record the moved state.
  * 2. Validate through the environment move and require true with before label.

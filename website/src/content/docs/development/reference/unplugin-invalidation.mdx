@@ -95,6 +95,8 @@ A rejected CLI/config load can fail before a Program exists. Native transform an
 
 ## Capture
 
+The compile itself is a capability of the observed filesystem (`compile`), which the host answers with `TtscCompiler`. A unit test supplies it and so proves the whole path without a compiler.
+
 `generation/captureTransformGeneration.ts`, in order: the configuration state (`tsconfig/readTransformTsconfigState.ts`), the walk before the compile (`project/collectProjectInputSnapshot.ts`, `project/walkProjectInputs.ts`), the project tracker opened before the compile, the session claim (adopt a publication of this exact state, or take the lock), the compile on a worker thread (`ttsc`'s `transformAsync`), the walk after, the external-input snapshot (`validation/captureExternalInputSnapshot.ts`), the universal host-input capture (`validation/captureUniversalHostInputValidation.ts`), the graph proofs (`validation/compilerGraphInputProofFailures.ts`), and the stability verdict.
 
 Neither walk reads a file whose separable metadata still matches a proven signature (samchon/ttsc#2163): the walk before the compile takes the proofs of the project's last accepted generation under the same root and case rule (`generation/inheritedProjectWalkProof.ts`), the walk after takes the first walk's, and the graph proofs take the second walk's hash for a compiler read it equals. An edit therefore costs reads of the edited files alone.

@@ -13,8 +13,8 @@ import { createMovingEnvironmentUnitFixture } from "../../internal/transform-pro
  * Verifies tree capture records the environment its proof started under, so a
  * move during proof requires a later silent delivery to reprove the tree.
  *
- * The first source metadata read moves the supplied environment. The result holds
- * the source's state under the moved one, so the proof succeeds.
+ * The first source metadata read moves the supplied environment. The result
+ * holds the source's state under the moved one, so the proof succeeds.
  *
  * 1. Supply an environment that moves during the proof and a moved-state envelope.
  * 2. Capture through the first-read environment move and require successful tree

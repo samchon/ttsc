@@ -26,7 +26,10 @@ export function test_process_is_gone_only_by_the_systems_definite_answer(): void
   const status = (state: string, threads: string): string =>
     `Name:\tZ (zombie)\nUmask:\t0022\nState:\t${state}\nPid:\t7\n${threads}SigQ:\t0/1\n`;
   const error = (code?: string) => () => {
-    throw Object.assign(new Error("signal"), code === undefined ? {} : { code });
+    throw Object.assign(
+      new Error("signal"),
+      code === undefined ? {} : { code },
+    );
   };
   const found = (): void => undefined;
   const zombie = status("Z (zombie)", "Threads:\t1\n");

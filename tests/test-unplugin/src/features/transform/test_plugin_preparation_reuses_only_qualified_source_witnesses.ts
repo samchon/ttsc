@@ -22,11 +22,11 @@ import { supplyBuildEnvironments } from "../../internal/supplyBuildEnvironments"
  * the environment under which that exact state was proven. Preparation must use
  * the same premises rather than enumerate that source before every reuse.
  *
- * 1. Prove a source under a supplied environment and count source metadata
- *    work across repeated and concurrent preparation requests.
+ * 1. Prove a source under a supplied environment and count source metadata work
+ *    across repeated and concurrent preparation requests.
  * 2. Withdraw each source-witness premise and require direct source proof.
- * 3. Edit, rename and remove source inputs and change the environment,
- *    requiring rejection followed by recovery from actual restored state.
+ * 3. Edit, rename and remove source inputs and change the environment, requiring
+ *    rejection followed by recovery from actual restored state.
  *
  * @evidence contracts/testing.md#behavioral-verification
  *   Actual preparePluginBuildEnvironments and matchesUniversalHostInputTrees

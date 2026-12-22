@@ -64,7 +64,7 @@ export async function test_project_records_bind_compiler_arguments_before_host_r
     readProjectRecordFile(file)?.compilerArguments,
     compilerArguments,
   );
-  const bridge = openHostWatchBridge(root);
+  const bridge = openHostWatchBridge(root, {}, true);
   try {
     refreshProjectRecordFile(file, bridge, undefined, changed);
     assert.equal(readProjectRecordFile(file)?.signal, 2);

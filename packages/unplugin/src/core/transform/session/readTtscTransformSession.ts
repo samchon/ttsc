@@ -22,8 +22,11 @@ import { TTSC_TRANSFORM_SESSION_ENV } from "./TTSC_TRANSFORM_SESSION_ENV";
  * @evidence contracts/performance.md#efficient-algorithms One environment value is checked with native absolute-path grammar before at most one following stat. Native pathname resolution and filesystem access are part of that cost; syscall count does not bound their duration. No directory listing, record parse or output population is constructed.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Re-read per call because the environment can change; the shared store itself is the reuse.
  */
-export function readTtscTransformSession(): string | undefined {
-  const directory = process.env[TTSC_TRANSFORM_SESSION_ENV];
+export function readTtscTransformSession(
+  /** Environment that names the store, this process's own when omitted. */
+  environment: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+  const directory = environment[TTSC_TRANSFORM_SESSION_ENV];
   if (directory === undefined || !path.isAbsolute(directory)) {
     return undefined;
   }

@@ -212,6 +212,18 @@ export interface TtscTransformFilesystemOperations {
   /**
    * Transform the project in the observed filesystem. Omitted, the host's own
    * `TtscCompiler` does.
+   *
+   * The answer is proven against the observed filesystem like the host's own,
+   * so a wrong one is refused rather than delivered.
+   *
+   * @evidence contracts/common.md#principled-implementation The view that proves an answer also names who gives it, so one generation never mixes two hosts.
+   * @evidence contracts/common.md#clear-and-simple-design One request and one answer, both the public types of the compiler.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Every proof runs for a supplied answer too.
+   * @evidence contracts/common.md#meaningful-documentation The paragraphs state the default and what a supplied answer cannot bypass.
+   * @evidence contracts/portability.md#os-neutral-implementation The request names native paths and an environment, and no platform.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Only the signature is declared here; the cost belongs to its implementation.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Only the signature is declared here; the generation cache decides when it is called.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only the signature is declared here; the cost belongs to its implementation.
    */
   compile?: (
     context: ITtscCompilerContext,

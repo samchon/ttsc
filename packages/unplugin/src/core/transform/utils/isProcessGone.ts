@@ -6,7 +6,8 @@ import fs from "node:fs";
  * Locks, partial writes, probe directories and sessions name their owner by its
  * id, and what a gone owner left behind is reclaimed. A wrong `true` takes a
  * live owner's storage, so every answer but a definite one counts as running:
- * an id that is no positive integer, a refused signal and an unreadable status.
+ * an id that is no positive integer, a refused signal and an unreadable
+ * status.
  *
  * Signal zero still reaches a Linux zombie, a process that has exited and only
  * waits for its parent to collect it. A parent that never collects, such as a
@@ -59,5 +60,6 @@ const HOST = {
   signal: (pid: number): void => {
     process.kill(pid, 0);
   },
-  status: (pid: number): string => fs.readFileSync(`/proc/${pid}/status`, "utf8"),
+  status: (pid: number): string =>
+    fs.readFileSync(`/proc/${pid}/status`, "utf8"),
 };
