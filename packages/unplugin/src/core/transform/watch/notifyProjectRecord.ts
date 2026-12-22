@@ -10,6 +10,8 @@ import { restoredModules } from "../../bridge/restoredModules";
 import { warnUnwritableProjectRecord } from "../../bridge/warnUnwritableProjectRecord";
 import { writeProjectRecordFile } from "../../bridge/writeProjectRecordFile";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
+import { envelopeDerivation } from "../envelope/envelopeDerivation";
+import { envelopeGraphIndexes } from "../envelope/envelopeGraphIndexes";
 import { TtscProjectRecordUnwritableError } from "../errors/TtscProjectRecordUnwritableError";
 import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
@@ -335,6 +337,15 @@ function recordOf(
       : { compilerArguments: cached.compilerArguments }),
     ...(dependencies.length === 0 ? {} : { dependencies }),
     ...(environmentInputs === undefined ? {} : { environmentInputs }),
+    // A result without the list leaves the member out, which says it is unknown.
+    ...(cached.result.type === "success" &&
+    Array.isArray(cached.result.graph?.globals)
+      ? {
+          globals: [
+            ...envelopeGraphIndexes(envelopeDerivation(cached), cached).globals,
+          ].sort(),
+        }
+      : {}),
     inputs: {},
     membership:
       cached.projectDirectories === undefined

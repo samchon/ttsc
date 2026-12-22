@@ -25,7 +25,7 @@ import { projectSignals } from "./projectSignals";
  *
  * @evidence contracts/common.md#principled-implementation The older state is compared where it is overwritten, the one moment at which both states are known, whichever tool writes.
  * @evidence contracts/common.md#clear-and-simple-design Four operations: a build start told all modules, a delivery ends that, and a writer keeps what cached modules depend on and tells those the difference reaches.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Whatever the newer generation cannot answer for, an unreadable record or a vanished input, reaches every module.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Whatever the newer generation cannot answer for, an unreadable record, a vanished input or a file that left the global scope, reaches every module.
  * @evidence contracts/common.md#meaningful-documentation The prose names the two sequences that lose the evidence and what an unneeded signal costs.
  * @evidence contracts/portability.md#os-neutral-implementation Records and signals keep native paths; comparison uses recorded states instead of file times.
  * @evidence contracts/performance.md#efficient-algorithms A project without module signals costs one directory listing. Otherwise a write reads each short signal, compares two records' inputs once, and moves only what the difference reaches.
@@ -116,9 +116,11 @@ export namespace restoredModules {
    * Move the signals of the modules that differ between the `previous` record,
    * the one on disk, and `next`, which the caller writes afterwards.
    *
-   * @param affected The matcher of the generation `next` states. It suffices
-   *   without the older one: where an import path to a changed file ended, the
-   *   file that ended it changed too and is still reached.
+   * @param affected The matcher of the generation `next` states. It suffices for
+   *   imports without the older one: where an import path to a changed file
+   *   ended, the file that ended it changed too and is still reached. A global
+   *   has no such path, so a changed file that stopped declaring globals
+   *   reaches every module (`TtscProjectRecord.globals`).
    * @throws When a signal cannot be moved. The older record must then stay, so
    *   that the next build start finds the project moved.
    * @evidence contracts/common.md#principled-implementation Signals move before the record, so a process that dies in between leaves a project the next start proves moved.
@@ -177,10 +179,18 @@ function difference(
   // No module delivered before was routed by a config the older record lacks.
   for (const file of next.routed ?? [])
     if (previous.inputs[file] === undefined) files.delete(path.resolve(file));
+  if (files.size === 0) return files;
+  // No module names an import for a global, so the newer graph cannot say whom
+  // a file reached that declares none any more.
+  if (previous.globals === undefined) return undefined;
+  const ended = new Set(previous.globals.map((file) => path.resolve(file)));
+  for (const file of next.globals ?? []) ended.delete(path.resolve(file));
   const present = new Set(
     Object.keys(next.inputs).map((file) => path.resolve(file)),
   );
-  return [...files].every((file) => present.has(file)) ? files : undefined;
+  return [...files].every((file) => present.has(file) && !ended.has(file))
+    ? files
+    : undefined;
 }
 
 /** What a compile depends on beside its input files, as comparable text. */

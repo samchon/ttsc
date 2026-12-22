@@ -73,6 +73,14 @@ export interface TtscProjectRecord {
   environmentInputs?: Record<string, string | null>;
 
   /**
+   * The files whose global declarations every module could use, as the
+   * generation's graph listed them; absent when it gave no list. A module names
+   * no import for a global, so once such a file declares none, only this list
+   * still says that it reached the module (`restoredModules`).
+   */
+  globals?: readonly string[];
+
+  /**
    * Evidenced delivery inputs, keyed by absolute path, with the state the
    * generation recorded for them. An input whose generation recorded no state,
    * a failed compile's recovery input among them, carries the state the adapter

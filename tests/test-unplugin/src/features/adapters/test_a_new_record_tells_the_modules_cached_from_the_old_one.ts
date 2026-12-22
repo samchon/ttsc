@@ -31,9 +31,11 @@ import { createGraphProject } from "../../internal/transform-project-cache/creat
  * 2. Edit the type between a build start's proof and the first compile.
  * 3. Compile an equal state, a state all modules were already told of, and one
  *    whose session has a bridge for the modules.
- * 4. Delete a file and compile.
- * 5. Restate the record without a config that only routed a restored module, before
- *    and after that config changed. Assert which signals moved in each step.
+ * 4. Let a file declare a global, stop declaring it and change again. Then delete a
+ *    file, and compile after each step.
+ * 5. Restate the record without a config that only routed a restored module,
+ *    before and after that config changed. Restate it without the list of its
+ *    globals. Assert which signals moved in each step.
  *
  * @evidence contracts/testing.md#behavioral-verification Real deliveries write real records and signals, and the case compares the bytes a host's snapshot would.
  * @evidence contracts/testing.md#independent-expectations Which modules import the edited type follows from their sources.
@@ -158,6 +160,26 @@ export async function test_a_new_record_tells_the_modules_cached_from_the_old_on
       "a bridge moves them itself",
     );
 
+    // No import leads to a global, before or after the file declares it.
+    project.write("env.d.ts", "declare const env: 1;\n");
+    assert.deepEqual(
+      await moved(() => deliver(["leaf.ts"])),
+      modules,
+      "a file that declares a global",
+    );
+    project.write("env.d.ts", "export {};\ndeclare const env: 1;\n");
+    assert.deepEqual(
+      await moved(() => deliver(["leaf.ts"])),
+      modules,
+      "a file that declares it no more",
+    );
+    project.write("env.d.ts", "export {};\ndeclare const env: 2;\n");
+    assert.deepEqual(
+      await moved(() => deliver(["leaf.ts"])),
+      [],
+      "a file that no module uses",
+    );
+
     // The new graph no longer names the file, so it cannot say whom it reached.
     fs.unlinkSync(project.file("loose.ts"));
     assert.deepEqual(
@@ -192,6 +214,15 @@ export async function test_a_new_record_tells_the_modules_cached_from_the_old_on
     const left = restoredModules.inherit(routing, without);
     assert.deepEqual(left, without, "a config that changed goes");
     assert.deepEqual(await tell(routing, left), modules);
+
+    // An older version of the adapter kept no list of the globals.
+    const { globals, ...unlisted } = without;
+    assert.deepEqual(globals, []);
+    const others = Object.fromEntries(Object.entries(without.inputs).slice(1));
+    const added = (previous: TtscProjectRecord) =>
+      moved(() => restoredModules.tell(record, previous, without, () => false));
+    assert.deepEqual(await added({ ...without, inputs: others }), []);
+    assert.deepEqual(await added({ ...unlisted, inputs: others }), modules);
 
     const environment = { ...without, environmentInputs: { MODE: "other" } };
     assert.deepEqual(await tell(without, environment), modules);

@@ -10,9 +10,9 @@ import { createSuppliedCompilerProject } from "./createSuppliedCompilerProject";
  * `a.ts` and `b.ts` import a type from `types.ts`. A bundler never loads that
  * file, because the import is erased. Nothing imports the modules `leaf.ts` and
  * `gone.ts`, and `loose.ts` is a root file that is neither imported nor loaded.
- * Every declaration file is global. The compiler writes all that a module
- * depends on into its output, so an output is stale exactly when it differs
- * from {@link createGraphProject}'s `output`.
+ * A declaration file is global until it exports something. The compiler writes
+ * all that a module depends on into its output, so an output is stale exactly
+ * when it differs from {@link createGraphProject}'s `output`.
  */
 export function createGraphProject() {
   const project = createSuppliedCompilerProject();
@@ -23,7 +23,9 @@ export function createGraphProject() {
       ([, target]) => `${target}.ts`,
     );
   const globals = (): string[] =>
-    list().filter((name) => name.endsWith(".d.ts"));
+    list().filter(
+      (name) => name.endsWith(".d.ts") && !/^export /m.test(project.read(name)),
+    );
   /** What a compile of the current files makes of a module. */
   const output = (name: string): string =>
     [

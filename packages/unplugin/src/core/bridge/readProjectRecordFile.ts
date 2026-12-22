@@ -57,6 +57,7 @@ export function readProjectRecordFile(
       !isStrings(candidate.dependencies)) ||
     (candidate.environmentInputs !== undefined &&
       !isEnvironmentInputs(candidate.environmentInputs)) ||
+    (candidate.globals !== undefined && !isStrings(candidate.globals)) ||
     (candidate.recoveryTree !== undefined &&
       !isRecoveryTree(candidate.recoveryTree)) ||
     (candidate.routed !== undefined && !isStrings(candidate.routed)) ||
@@ -75,6 +76,7 @@ export function readProjectRecordFile(
     ...(candidate.environmentInputs === undefined
       ? {}
       : { environmentInputs: candidate.environmentInputs }),
+    ...(candidate.globals === undefined ? {} : { globals: candidate.globals }),
     inputs: candidate.inputs,
     membership: candidate.membership,
     ...(candidate.privateStorage === true
