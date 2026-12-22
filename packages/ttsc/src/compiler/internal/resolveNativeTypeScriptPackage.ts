@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 import { ConfigJsonText } from "../../internal/ConfigJsonText";
+import { resolvePackageManifestPath } from "./resolvePackageManifestPath";
 
 /**
  * Find native TypeScript from a filename used as a Node resolution anchor.
@@ -65,7 +66,7 @@ export function resolveNativeTypeScriptPackage(
     if (name === "typescript" && selected) return selected;
     let packageJson: string;
     try {
-      packageJson = requireFrom.resolve(`${name}/package.json`);
+      packageJson = resolvePackageManifestPath(requireFrom, name);
     } catch {
       continue;
     }

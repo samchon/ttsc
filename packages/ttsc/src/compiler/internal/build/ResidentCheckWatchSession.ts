@@ -64,8 +64,9 @@ import { withWorkspaceInputFiles } from "./withWorkspaceInputFiles";
  * Where the installed compiler checks or emits by itself, ttsc's helper binary
  * answers from a Program it keeps, if it holds the same compiler. An edit then
  * starts no process and costs the files it affects (samchon/ttsc#2601).
- * Otherwise the compiler starts once per cycle with upstream incremental
- * state.
+ * Otherwise the compiler starts once per cycle with upstream incremental state.
+ * Each cycle proves the installed compiler first, and another one resets the
+ * session (samchon/ttsc#2729).
  *
  * The watch launcher must serialize cycles and use reload when invocation
  * selection or startup environment changes. A session does not independently
@@ -203,7 +204,7 @@ export class ResidentCheckWatchSession {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Failed resident transport retires that process and uses the established real check command; the fallback neither drops forwarded compiler options nor converts a nonzero check into success.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs document serialization, stable startup inputs, reload and failed-sidecar behavior instead of claiming arbitrary option changes are handled automatically.
    * @evidence contracts/portability.md#os-neutral-implementation Native binary existence and cache freshness use filesystem helpers; all commands preserve selected cwd and use native process/environment abstractions without shell interpolation.
-   * @evidence contracts/performance.md#efficient-algorithms Warm cycles avoid project/plugin re-resolution until a missing binary or changed subscribed topology resets selection. Check-stage sidecars stay resident on both analysis and emitting cycles, direct `tsgo` checks and emits reuse private incremental build info, and only emitting transform hosts without `residentBuild` still run whole-program native work; existence/cache touches, optional onProjectInputs discovery, command/key construction, per-entry unions/sorts, delegated host work and output normalization/merging retain their actual entry/text/byte costs.
+   * @evidence contracts/performance.md#efficient-algorithms Warm cycles look the compiler up once and avoid project/plugin re-resolution until a replaced compiler, a missing binary or changed subscribed topology resets selection. Check-stage sidecars stay resident on both analysis and emitting cycles, direct `tsgo` checks and emits reuse private incremental build info, and only emitting transform hosts without `residentBuild` still run whole-program native work; existence/cache touches, optional onProjectInputs discovery, command/key construction, per-entry unions/sorts, delegated host work and output normalization/merging retain their actual entry/text/byte costs.
    * @evidence contracts/performance.md#reuse-equivalent-work Selected context and capable check hosts survive stable cycles. Shared analysis runs both stages on one Program; a change request updates it or a standalone resident according to the actual watch delta. Direct `tsgo` checks and emits carry private incremental state. An emitting transform host is asked through `build-serve` or loads a fresh Program. Reload and topology transitions reset selection. A delegated-only change reuses the root's own result and current outputs within the same generation.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The session retains active sidecars and per-entry pending changes; transport failure retires its process and awaits actual close before fallback. Reset clears active state but not unknown retiring ownership or its rejection. Unconsumed path sets have no finite bound while an earlier entry repeatedly fails; child close does not certify descendants.
    */
@@ -317,6 +318,12 @@ export class ResidentCheckWatchSession {
       for (const plugin of execution.nativePlugins)
         this.binaries.add(plugin.binary);
     } else {
+      // A package manager may have installed another compiler, which neither
+      // the hosts nor the plugins built for this one can stand for.
+      if (!BuildExecution.compilerStands(options, execution)) {
+        await this.resetForRun("replaced-compiler");
+        return this.runCycle(options, {});
+      }
       // The session keeps running the plugin binaries it resolved without
       // resolving them again, so it records each cycle's use in their cache
       // entries, and a binary the cache removed anyway sends the session back

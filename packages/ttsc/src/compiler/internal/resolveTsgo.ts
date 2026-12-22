@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 
 import { resolveNativeTypeScriptPackage } from "./resolveNativeTypeScriptPackage";
+import { resolvePackageManifestPath } from "./resolvePackageManifestPath";
 import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
 
 /**
@@ -200,8 +201,9 @@ function resolveInstalled(
   const platformResolver = createRequire(packageJson);
   let platformPackageJson: string;
   try {
-    platformPackageJson = platformResolver.resolve(
-      `${platformPackage}/package.json`,
+    platformPackageJson = resolvePackageManifestPath(
+      platformResolver,
+      platformPackage,
     );
   } catch {
     throw new Error(

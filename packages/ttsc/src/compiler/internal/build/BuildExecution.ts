@@ -2748,13 +2748,7 @@ export namespace BuildExecution {
     const project = compilerSelection.project;
     const tsconfig = project.path;
     const projectRoot = project.root;
-    const tsgo = resolveTsgo({
-      ...options,
-      cwd: projectRoot,
-      // Public options carry overrides; resolver env is a complete snapshot.
-      // Keep the original overrides for per-invocation channel ownership.
-      env: compilerEnv(options.env),
-    });
+    const { executable, tsgo } = selectCompiler(options, projectRoot);
     let pluginSetupFailure: TtscBuildResult | undefined;
     let nativePlugins: ITtscLoadedNativePlugin[] = [];
     let pluginLoad: ReturnType<typeof loadProjectPlugins> | undefined;
@@ -2771,6 +2765,7 @@ export namespace BuildExecution {
       compilerSelection,
       cwd,
       ...(options.edges === undefined ? {} : { edges: options.edges }),
+      executable,
       ...(identities === undefined ? {} : { identities }),
       nativePlugins,
       ...(pluginLoad === undefined ? {} : { pluginLoad }),
@@ -2850,6 +2845,61 @@ export namespace BuildExecution {
       };
     }
     return selection(nativePlugins);
+  }
+
+  /**
+   * Whether a new selection would find the compiler `execution` holds, with the
+   * same package metadata and the same executable. A compiler that cannot be
+   * selected any more is not that one, and the next selection says why.
+   *
+   * A path alone does not tell it: npm writes another version to the same path,
+   * and pnpm keeps the former one for another package of the workspace
+   * (samchon/ttsc#2729).
+   */
+  export function compilerStands(
+    options: RunBuildOptions,
+    execution: Pick<
+      ReturnType<typeof resolveExecutionContext>,
+      "executable" | "projectRoot" | "tsgo"
+    >,
+  ): boolean {
+    try {
+      const { executable, tsgo } = selectCompiler(
+        options,
+        execution.projectRoot,
+      );
+      return (
+        executable === execution.executable &&
+        tsgo.binary === execution.tsgo.binary &&
+        tsgo.gitHead === execution.tsgo.gitHead &&
+        tsgo.packageJson === execution.tsgo.packageJson &&
+        tsgo.version === execution.tsgo.version
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /** Select the project's compiler and stamp the executable it is now. */
+  function selectCompiler(options: RunBuildOptions, projectRoot: string) {
+    const tsgo = resolveTsgo({
+      ...options,
+      cwd: projectRoot,
+      // Public options carry overrides; resolver env is a complete snapshot.
+      // Keep the original overrides for per-invocation channel ownership.
+      env: compilerEnv(options.env),
+    });
+    const stat = fs.statSync(tsgo.binary, { bigint: true });
+    return {
+      executable: [
+        stat.dev,
+        stat.ino,
+        stat.size,
+        stat.mtimeNs,
+        stat.ctimeNs,
+      ].join(":"),
+      tsgo,
+    };
   }
 
   /**

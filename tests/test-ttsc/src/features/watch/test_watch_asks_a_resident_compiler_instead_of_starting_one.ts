@@ -36,10 +36,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    host writes.
  * 6. Select a compiler without a package or a declared commit, or list emitted
  *    files: no host starts.
+ * 7. Install another compiler during the watch (samchon/ttsc#2729): the next edit
+ *    ends the former host and starts one for the new compiler, or fails while
+ *    none is installed.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, plan and build policy run whole cycles over an installed package; processes, the plugin load and their answers are supplied and recorded.
  * @evidence contracts/testing.md#independent-expectations Each start, request and compiler run follows from the authored edits and answers, and the arguments are the compiler's command line.
- * @evidence contracts/testing.md#distinguishing-cases Emit and check, no plugin, a check plugin and a workspace, a failed check, a joined source, four ways a host cannot serve and three selections it must not.
+ * @evidence contracts/testing.md#distinguishing-cases Emit and check, no plugin, a check plugin and a workspace, a failed check, a joined source, four ways a host cannot serve, three selections it must not and four replacements of the compiler beside unchanged ones.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over test-owned projects; no compiler, host or plugin build starts.
  */
 export async function test_watch_asks_a_resident_compiler_instead_of_starting_one(): Promise<void> {
@@ -477,5 +480,49 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     } finally {
       await alone.close();
     }
+  }
+
+  // 7. A host never answers for a compiler installed after it.
+  const replaced = open();
+  try {
+    const change = { changed: [replaced.index] };
+    const install = (manifest: Record<string, unknown>): void =>
+      fs.writeFileSync(
+        replaced.at("node_modules", "typescript", "package.json"),
+        JSON.stringify({ name: "typescript", ...manifest }),
+      );
+    const renewed = ["tsc ends", "tsc starts", "tsc {}"];
+    await replaced.run({});
+    for (const [version, gitHead] of [
+      ["7.1.2", "fedcba9876543210"],
+      ["7.1.3", "fedcba9876543210"],
+    ] as const) {
+      install({ version, gitHead });
+      assert.deepEqual(await replaced.steps(change), renewed, version);
+      assert.deepEqual(replaced.starts.at(-1)!.args.slice(0, 4), [
+        "__compile-serve",
+        replaced.compiler,
+        version,
+        gitHead,
+      ]);
+      assert.deepEqual(await replaced.steps(change), [edited], version);
+    }
+
+    // Only the executable: its size differs whatever the clock's step is.
+    fs.writeFileSync(replaced.compiler, "another");
+    assert.deepEqual(await replaced.steps(change), renewed);
+    assert.deepEqual(await replaced.steps(change), [edited]);
+
+    // A package manager removes the former compiler before it writes the next.
+    fs.rmSync(replaced.compiler);
+    await assert.rejects(replaced.run(change), /existing absolute path/);
+    assert.deepEqual(replaced.log, ["tsc ends"]);
+    fs.writeFileSync(replaced.compiler, "");
+    assert.deepEqual(await replaced.steps(change), ["tsc starts", "tsc {}"]);
+
+    install({ version: "7.1.3" });
+    assert.deepEqual(await replaced.steps(change), ["tsc ends", "compile"]);
+  } finally {
+    await replaced.close();
   }
 }
