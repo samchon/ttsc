@@ -461,6 +461,29 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     }
   }
 
+  // A malformed entry of a tsconfig is reported. The language service's entry
+  // beside it is not ttsc's (samchon/ttsc#2871).
+  for (const entry of [{}, { name: "empty", transform: "" }]) {
+    fs.writeFileSync(
+      file("malformed.json"),
+      JSON.stringify({
+        compilerOptions: { plugins: [{ name: "next" }, entry] },
+      }),
+    );
+    assert.throws(
+      () =>
+        go.run(() =>
+          loadProjectPlugins({
+            binary: "",
+            cwd: root,
+            env,
+            tsconfig: file("malformed.json"),
+          }),
+        ),
+      /plugin entry is missing a string "transform" field/,
+    );
+  }
+
   // 4. The proposal of "nested" shares its observations of the toolchain with
   // the selection that admits it, unless Go ran between the two.
   const pair = ["nested", "two"];

@@ -121,6 +121,8 @@ export namespace ProjectPluginEntries {
    * The project's plugin entries in declaration order: `entries` when a caller
    * passed an explicit list, otherwise the tsconfig's `compilerOptions.plugins`
    * followed by the plugins its direct dependencies publish automatically.
+   * Language service plugins of the tsconfig are left out. An explicit list is
+   * written for ttsc, so each of its entries is kept.
    *
    * @evidence contracts/common.md#principled-implementation Explicit array selection bypasses automatic discovery; inherited relative entries use their declaring directories, while bare entries and automatic dependency lookup use the consuming project's package authority.
    * @evidence contracts/common.md#clear-and-simple-design One ordered entry operation delegates package lookup and contains the invocation's deduplication state, leaving descriptor evaluation to the loader.
@@ -145,7 +147,9 @@ export namespace ProjectPluginEntries {
         config,
       }));
     }
-    const configured = project.compilerOptions.plugins.map((config, index) => {
+    const configured: ProjectPluginEntry[] = [];
+    for (const [index, config] of project.compilerOptions.plugins.entries()) {
+      if (isLanguageServicePlugin(config)) continue;
       // A bare package specifier resolves from the consumer's dependencies,
       // not from the tsconfig that declared
       // it: an `extends`ed base config (a shared `tests/config/tsconfig.json`)
@@ -159,12 +163,27 @@ export namespace ProjectPluginEntries {
         declaringDir !== undefined
           ? declaringDir
           : consumerDir;
-      return { baseDir, config };
-    });
+      configured.push({ baseDir, config });
+    }
     return [
       ...configured,
       ...discoverPackagePluginEntries(consumerDir, configured, discovery),
     ];
+  }
+
+  /**
+   * Whether a tsconfig entry is for TypeScript's language service, which shares
+   * `compilerOptions.plugins` with ttsc and selects its plugins by `name`, as
+   * `{ "name": "next" }` does (samchon/ttsc#2871). An entry that states a
+   * `transform` is ttsc's whatever its value, and one with neither key is
+   * nobody's: both stay, so that the loader reports a malformed one.
+   */
+  function isLanguageServicePlugin(config: ITtscProjectPluginConfig): boolean {
+    return (
+      !Object.prototype.hasOwnProperty.call(config, "transform") &&
+      typeof config.name === "string" &&
+      config.name.length !== 0
+    );
   }
 
   function discoverPackagePluginEntries(

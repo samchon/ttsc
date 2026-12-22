@@ -583,6 +583,8 @@ Contributor source hashes fold into the plugin cache key, so consumers with the 
 
 `ttsc` owns `transform` and `enabled`. Every other key on a `compilerOptions.plugins[]` entry is plugin-owned config, passed through unchanged via `--plugins-json` (see [below](#--plugins-json) for the verbatim-passthrough rule). Ts-patch words such as `before`, `after`, or `phase` carry no special meaning to `ttsc`. Descriptors choose only between the public `"transform"` and `"check"` stages.
 
+TypeScript's language service shares the `compilerOptions.plugins[]` list and selects its own plugins by `name`. `ttsc` passes over an entry that has a `name` and no `transform`, such as the `{ "name": "next" }` that Next.js writes. An entry with neither key, or with a `transform` that is not a non-empty string, is an error.
+
 ## Disabled Entries
 
 `enabled: false` disables a plugin entry before loading:
