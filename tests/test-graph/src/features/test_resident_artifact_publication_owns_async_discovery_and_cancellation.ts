@@ -160,9 +160,13 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
       [documents, node, [orders]],
     ],
     [[], [documents, node, [events]], [documents, node, []]],
+    // A stated completeness ends the question an empty set would leave open.
+    [undefined, [documents, "[]", null]],
+    [[events], [documents, "[]", null], [documents, node, [events]]],
+    [[], [documents, "[]", null], [documents, "[]"]],
   ] as [
     string[] | undefined,
-    ...[inputs: string, nodes: string, pendingSources?: string[]][],
+    ...[inputs: string, nodes: string, pendingSources?: string[] | null][],
   ][]) {
     const started = Date.now();
     const answered = await publishArtifactsResident(

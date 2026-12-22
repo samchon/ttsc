@@ -246,9 +246,13 @@ async function verifyConcurrent(): Promise<void> {
       result: '{"verb":"graph-nodes"}',
       pendingSources: ["/p/*.ts"],
     });
+    const complete = daemon.ask("graph-nodes", false);
+    await admitted(ports, 3);
+    port.events.line('{"code":0,"result":[],"pendingSources":null}');
+    assert.deepEqual(await complete, { result: "[]", pendingSources: null });
     assert.deepEqual(
       port.writes.map((request) => request.verb),
-      ["project-inputs", "graph-nodes"],
+      ["project-inputs", "graph-nodes", "graph-nodes"],
     );
     assert.equal(ports.length, 1);
   } finally {

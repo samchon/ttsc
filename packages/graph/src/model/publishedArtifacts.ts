@@ -384,9 +384,10 @@ function readsDocuments(output: string | null): boolean {
  * The sources whose change can add to these answers: globs, an empty list for
  * any source, or undefined when every answer is complete.
  *
- * A sidecar that says nothing is taken as complete once it published. One that
- * reads documents and published none may be too old to say, or may have been
- * asked by the direct command, which cannot.
+ * A complete answer states null. A sidecar too old to say, and one asked by the
+ * direct command, state nothing: such an answer is taken as complete once it
+ * published, and as open to any source when it reads documents and published
+ * none.
  */
 function pendingSources(
   snapshots: readonly (string | null)[],
@@ -395,6 +396,7 @@ function pendingSources(
   const sources: string[] = [];
   for (const [index, answer] of answers.entries()) {
     const stated = answer?.pendingSources;
+    if (stated === null) continue;
     if (stated === undefined) {
       if (
         readsDocuments(snapshots[index]!) &&

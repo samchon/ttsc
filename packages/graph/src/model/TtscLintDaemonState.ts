@@ -163,7 +163,7 @@ interface IReply {
 interface IEnvelope {
   code?: unknown;
   result?: unknown;
-  pendingSources?: string[];
+  pendingSources?: string[] | null;
 }
 
 /**
@@ -182,7 +182,8 @@ interface IEnvelope {
 function answerOf(envelope: IEnvelope): ITtscLintDaemonAnswer {
   const result =
     envelope.result === undefined ? "null" : JSON.stringify(envelope.result);
-  return Array.isArray(envelope.pendingSources)
-    ? { result, pendingSources: envelope.pendingSources }
+  const { pendingSources } = envelope;
+  return pendingSources === null || Array.isArray(pendingSources)
+    ? { result, pendingSources }
     : { result };
 }

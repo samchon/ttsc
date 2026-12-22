@@ -50,6 +50,8 @@ export class TtscGraphSessionState {
     | undefined;
   private current: TtscGraphMemory | undefined;
   private shardStore = new TtscGraphShardStore();
+  /** The sources of the last accepted generation, whose peer may be gone. */
+  private sources: readonly { readonly file: string }[] = [];
   /** Changes that arrived and that the host has not been told about. */
   private changes: TtscGraphSessionState.IChange[] = [];
   private closed = false;
@@ -239,16 +241,18 @@ export class TtscGraphSessionState {
                 this.current,
                 delta,
               );
-              this.changes.push({
-                project,
-                complete: delta === undefined,
-                sources:
-                  delta === undefined
-                    ? dump.provenance.sources.map((source) => source.file)
-                    : [...delta.removed, ...delta.added].flatMap((shard) =>
-                        shard.source === undefined ? [] : [shard.source.file],
-                      ),
-              });
+              if (delta === undefined)
+                this.replaceSources(project, dump.provenance.sources);
+              else {
+                this.sources = dump.provenance.sources;
+                this.changes.push({
+                  project,
+                  complete: false,
+                  sources: [...delta.removed, ...delta.added].flatMap((shard) =>
+                    shard.source === undefined ? [] : [shard.source.file],
+                  ),
+                });
+              }
               return graph;
             },
           );
@@ -262,14 +266,32 @@ export class TtscGraphSessionState {
         // the optional request field and retains the complete-dump response.
         const dump = response.dump!;
         this.current = TtscGraphMemory.from(dump);
-        this.changes.push({
-          project: dump.project,
-          complete: true,
-          sources: dump.provenance.sources.map((source) => source.file),
-        });
+        this.replaceSources(dump.project, dump.provenance.sources);
       }
     }
     return this.current!;
+  }
+
+  /**
+   * Record the sources of a complete generation, and apart from them the ones
+   * it lost: it names no deleted source, and the peer that would have reported
+   * the deletion may be gone.
+   */
+  private replaceSources(
+    project: string,
+    sources: readonly { readonly file: string }[],
+  ): void {
+    const files = sources.map((source) => source.file);
+    this.changes.push({ project, complete: true, sources: files });
+    const kept = new Set(files);
+    const lost = this.sources.filter((source) => !kept.has(source.file));
+    if (lost.length !== 0)
+      this.changes.push({
+        project,
+        complete: false,
+        sources: lost.map((source) => source.file),
+      });
+    this.sources = sources;
   }
 
   private assertResponseSemantics(response: ITtscGraphSnapshot): void {
@@ -489,7 +511,10 @@ export namespace TtscGraphSessionState {
     /** The changed sources, a removed one included. */
     sources: readonly string[];
 
-    /** Whether these are all sources, which of them moved being unknown. */
+    /**
+     * Whether these are all sources, which of them moved being unknown. The
+     * ones a complete generation lost follow as a change of their own.
+     */
     complete: boolean;
   }
 

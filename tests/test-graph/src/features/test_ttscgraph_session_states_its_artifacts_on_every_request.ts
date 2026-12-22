@@ -31,6 +31,8 @@ import { sessionTransaction } from "./internal/sessionTransactions";
  * 7. Edit, add and remove one source of a sharded generation, and require exactly
  *    those named, again after a failed completion and not once it was
  *    answered.
+ * 8. Lose the peer, delete two sources, and require the next complete generation to
+ *    name them apart (samchon/ttsc#2466).
  *
  * @evidence contracts/testing.md#behavioral-verification TtscGraphNativeArguments.serve("/fixture", "tsconfig.json", null) must not include "--artifacts"; four graph() requests must stay on one port and forward host artifacts "", "", "artifact path.json", "" in order, after an initial response and then unchanged responses. A change the host answers with completed artifacts costs exactly one more write, which carries them.
  * @evidence contracts/testing.md#independent-expectations The expected artifact answers, the absence of the flag, the write counts and the port count of one are authored literals; the first two writes are counted before the host answer changes. The host stub supplies every answer, so the test verifies forwarding rather than real artifact discovery.
@@ -160,7 +162,8 @@ async function namesChangedSources(): Promise<void> {
   ): Promise<void> => {
     const graph = session.graph();
     void graph.catch(() => undefined);
-    const writes = ports[0]?.writes.length ?? 0;
+    const last = ports.at(-1);
+    const writes = last?.live ? last.writes.length : 0;
     const port = await admitted(ports, writes + 1);
     session.receive(port.peer, {
       id: Number(port.writes.at(-1)!.id),
@@ -196,7 +199,7 @@ async function namesChangedSources(): Promise<void> {
         sources: ["c.ts", "b.ts", "b.ts", "d.ts"],
       },
     ];
-    assert.deepEqual(told, [
+    assert.deepEqual(told.splice(0), [
       [
         {
           project: "/fixture",
@@ -206,6 +209,22 @@ async function namesChangedSources(): Promise<void> {
       ],
       edit,
       edit,
+    ]);
+
+    // A source deleted while no peer watched is named by its absence alone.
+    const abandoned = new AbortController();
+    const cancelled = session.graph({ signal: abandoned.signal });
+    void cancelled.catch(() => undefined);
+    await admitted(ports, ports[0]!.writes.length + 1);
+    abandoned.abort();
+    await assert.rejects(cancelled, /cancelled/);
+    await send(generationOf([source("a.ts", "1"), source("e.ts", "1")]));
+    assert.equal(ports.length, 2);
+    assert.deepEqual(told, [
+      [
+        { project: "/fixture", complete: true, sources: ["a.ts", "e.ts"] },
+        { project: "/fixture", complete: false, sources: ["b.ts", "d.ts"] },
+      ],
     ]);
   } finally {
     await session.close();
