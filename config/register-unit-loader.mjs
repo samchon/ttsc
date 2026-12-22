@@ -90,12 +90,14 @@ function collectExportNames(filename, visiting = new Set()) {
 // into explicit live getters here; runtime requires still resolve through the
 // registered `.ts` extension below.
 function rewriteCommonJsReExports(filename, source) {
-  const used = directExportNames(source);
+  // Few modules have an `export *`, so the others are not searched for names.
+  let used;
   let ordinal = 0;
   return source.replace(RE_EXPORT_STAR, (match, literal) => {
     const specifier = literal.slice(1, -1);
     const target = typescriptReExportTarget(filename, specifier);
     if (target === undefined) return match;
+    used ??= directExportNames(source);
     const binding = `__ttscReexport${ordinal++}`;
     const lines = [`var ${binding} = require(${literal});`];
     for (const name of collectExportNames(target)) {
