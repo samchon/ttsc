@@ -12,6 +12,7 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/microsoft/typescript-go/shim/vfs/cachedvfs"
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
 // residentPrograms is the warm-Program cache the resident lsp-serve loop
@@ -313,12 +314,20 @@ func (w *serveRequestStderr) message() string {
 // @evidence contracts/portability.md#os-neutral-implementation Changed file URIs pass through native URI conversion and physical project identity helpers, so source matching uses compiler paths instead of assumed drive spelling or case folding.
 // @evidence contracts/performance.md#efficient-algorithms Each line is read and parsed, and changed/external URI bytes are normalized before the chosen verb. For each retained Program, the compiler's path index resolves changed sources. Each distinct source is considered for an update once and checked in the current Program after preceding updates. Unknown paths may need a physical path lookup. Compiler and verb workloads remain input-dependent, and marshaling and encoding add payload bytes and buffers.
 // @evidence contracts/performance.md#reuse-equivalent-work Fixed session options define Program keys, and caller-reported compatible changed sources use compiler updates; unknown non-external topology changes drop entries, and the first reader of a generation builds its standalone checker. Acquisition clears the previous project-cycle memo before each reused evaluation. Rule-config memo reuse separately validates recorded config files, dependency fingerprints and auto-discovery topology. Omitted changes or incorrect external classifications are not independently discovered by this protocol, and effectful verb results have no address-only cache.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Within the supported single fixed-project session, one current Program entry is retained; updates/invalidation/exit drop standalone checkers and references. The latest project-cycle memo can remain until the next acquisition/update/invalidation. The rule memo holds one resolver snapshot, while executable config caches retain separate process/disk history without eviction here. Deferred session cleanup clears the global caches, and streams remain caller-owned. Input/response, Program and dependency bytes have no fixed cap or caller deadline; blocked streams/evaluators can keep the synchronous session alive.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Within the supported single fixed-project session, one current Program entry is retained; updates/invalidation/exit drop standalone checkers and references. The latest project-cycle memo can remain until the next acquisition/update/invalidation. The rule memo holds one resolver snapshot, while executable config caches retain separate process/disk history without eviction here. Deferred session cleanup clears the global caches, and streams remain caller-owned. Once the daemon idles for residentmemory.IdlePeriod after an answer, a residentmemory.Releaser returns the garbage of its answers to the OS, and a request cancels a release that has not started. Input/response, Program and dependency bytes have no fixed cap or caller deadline; blocked streams/evaluators can keep the synchronous session alive.
 func RunLSPServe(in io.Reader, out io.Writer, args []string) int {
   return runLSPServeWithIO(in, out, os.Stderr, args)
 }
 
 func runLSPServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int {
+  return serveLSPRequests(in, out, errOut, args, residentmemory.New(nil, residentmemory.IdlePeriod))
+}
+
+// serveLSPRequests answers the requests of in until it ends. An editor leaves
+// the daemon idle between edits, and a graph session leaves it with no Program
+// at all, so the loop tells memory when a request arrives and once its answer
+// is written. Exit joins no release, since it returns all memory.
+func serveLSPRequests(in io.Reader, out, errOut io.Writer, args []string, memory *residentmemory.Releaser) int {
   if in == nil {
     in = strings.NewReader("")
   }
@@ -349,10 +358,12 @@ func runLSPServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int {
   for {
     raw, err := reader.ReadString('\n')
     if line := strings.TrimSpace(raw); line != "" {
+      memory.BeforeRequest()
       if err := handleServeLSPLine(line, base, encoder); err != nil {
         fmt.Fprintf(errOut, "@ttsc/lint lsp-serve: write error: %v\n", err)
         return 2
       }
+      memory.AfterAnswer()
     }
     if err != nil {
       if err != io.EOF {
