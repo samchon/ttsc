@@ -19,9 +19,9 @@ import (
 // 1. Create a project with aliases used in every supported specifier form.
 // 2. Run transform through the shared command dispatch so the compiler parses the source.
 // 3. Assert each alias form is rewritten and non-module calls are ignored.
-// @evidence contracts/testing.md#behavioral-verification Transform JSON holds the alias target's own source too, and for one importer rewrites static imports and re-exports, import-equals and bare require (the original = require("@lib/message") spelling must be absent), dynamic imports, type imports and external-module augmentation to .js-relative specifiers; fn("@lib/message"), obj.require("@lib/message"), a namespace and an unmatched declared module remain. Two later check --quiet runs over no-rootDir projects (include list, and files list with an external file) must succeed silently.
+// @evidence contracts/testing.md#behavioral-verification Transform JSON holds the alias target's own source too, and for one importer rewrites static imports and re-exports, import-equals and bare require (the original = require("@lib/message") spelling must be absent), dynamic imports, type imports and external-module augmentation to .js-relative specifiers; fn("@lib/message"), obj.require("@lib/message"), a namespace and an unmatched declared module remain. A silent build of a project without rootDir emits require("./src/lib/message.js"), and a silent check accepts a files list with an external file.
 // @evidence contracts/testing.md#independent-expectations The authored path mappings yield literal .js-relative specifiers, while non-module expressions retain their original authored text. Returned text is checked rather than evaluated.
-// @evidence contracts/testing.md#distinguishing-cases The fixture distinguishes supported module syntax from fn calls, obj.require and unmatched declarations, then checks local and external files lists without rootDir. It does not independently prove runtime behavior for every syntax form.
+// @evidence contracts/testing.md#distinguishing-cases The fixture distinguishes supported module syntax from fn calls, obj.require and unmatched declarations, then builds a local and checks an external files list without rootDir. The local output layout starts at the tsconfig's directory, so a root taken from src gives another specifier. It does not independently prove runtime behavior for every syntax form.
 // @evidence contracts/testing.md#execution-ownership The named entry is in test/unit and calls utility.RunCommandWithIO, the dispatch the standalone main delegates to, in this Go process with the paths plugin linked by the driver import and a t-owned fixture project; no built binary or child process is started.
 func TestCommandRewritesAllModuleSpecifierForms(t *testing.T) {
   root := shared.SeedProject(t, map[string]string{
@@ -84,13 +84,16 @@ void load;
   }
 
   localNoRootDir := shared.SeedProject(t, map[string]string{
-    "tsconfig.json":      `{"compilerOptions":{"target":"ES2022","lib":["ES5"],"skipLibCheck":true,"module":"commonjs","strict":true,"paths":{"@lib/*":["./src/lib/*"]}},"include":["src"]}`,
+    "tsconfig.json":      `{"compilerOptions":{"target":"ES2022","lib":["ES5"],"skipLibCheck":true,"module":"commonjs","strict":true,"paths":{"@lib/*":["./src/lib/*"]},"outDir":"dist"},"files":["main.ts"]}`,
     "src/lib/message.ts": `export const message = "ok";` + "\n",
-    "src/main.ts":        `import { message } from "@lib/message";` + "\n" + `export const value = message;` + "\n",
+    "main.ts":            `import { message } from "@lib/message";` + "\n" + `export const value = message;` + "\n",
   })
-  code, stdout, stderr = runCommand("check", "--cwd="+localNoRootDir, "--tsconfig="+filepath.Join(localNoRootDir, "tsconfig.json"), "--plugins-json="+pathsManifest(t), "--quiet")
+  code, stdout, stderr = runCommand("build", "--emit", "--cwd="+localNoRootDir, "--tsconfig="+filepath.Join(localNoRootDir, "tsconfig.json"), "--plugins-json="+pathsManifest(t), "--quiet")
   if code != 0 || stdout != "" || stderr != "" {
-    t.Fatalf("local no-rootDir check mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+    t.Fatalf("local no-rootDir build mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+  }
+  if js := readFile(t, filepath.Join(localNoRootDir, "dist", "main.js")); !strings.Contains(js, `require("./src/lib/message.js")`) {
+    t.Fatalf("a project without rootDir kept its alias:\n%s", js)
   }
 
   // A sibling temp dir keeps the file outside the tsconfig directory: a

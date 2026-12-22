@@ -24,8 +24,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    realpath records.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the four real descriptor factories (@ttsc/lint, banner, paths, strip) over a temporary project and asserts the returned source directories and the hostInputs, hostInputHashes and hostInputRealpaths records they build.
- * @evidence contracts/testing.md#independent-expectations The expectation is a relation, not a copied table: sources must be pairwise different and every reported host input must be an absolute path present in both companion records, and the authored project config file must be reported. None of these values are read from a fixed list of descriptor contents.
- * @evidence contracts/testing.md#distinguishing-cases Four descriptors with one shared uniqueness set distinguish a collision between any two sources; the paths descriptor, which reads no file, must not be required to report inputs while the other three must report the config they discover. Stage and capability contents are not asserted here.
+ * @evidence contracts/testing.md#independent-expectations The expectation is a relation, not a copied table: sources must be pairwise different and every reported host input must be an absolute path present in both companion records, and the authored project config file must be reported. Only the paths descriptor, which has no varying part but its source, is an authored literal.
+ * @evidence contracts/testing.md#distinguishing-cases Four descriptors with one shared uniqueness set distinguish a collision between any two sources; the paths descriptor, which reads no file, must not be required to report inputs while the other three must report the config they discover. The constant paths descriptor is compared whole, so a lost capability or another stage fails; the stage and capabilities of the other three are not asserted here.
  * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/utility; it loads the TypeScript factories through createRequire and runs discovery over a TestProject.tmpdir containing only `{}` JSON config files, with no native build, installed artifact or product host.
  */
 export function test_ttsc_utility_plugin_descriptors_declare_distinct_sources_and_complete_host_inputs() {
@@ -70,7 +70,17 @@ export function test_ttsc_utility_plugin_descriptors_declare_distinct_sources_an
     sources.add(descriptor.source);
 
     if (name === "paths") {
-      assert.equal(descriptor.hostInputs, undefined);
+      assert.deepEqual(descriptor, {
+        capabilities: {
+          emitProvenance: true,
+          environmentInputs: true,
+          preservesCheckSources: true,
+        },
+        hostInputHashes: {},
+        name: "@ttsc/paths",
+        source: path.join(TestProject.WORKSPACE_ROOT, "packages/paths/driver"),
+        stage: "transform",
+      });
       continue;
     }
     assert.ok(Array.isArray(descriptor.hostInputs), `${name}: hostInputs`);

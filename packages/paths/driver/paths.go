@@ -201,7 +201,8 @@ type rewriter struct {
   // rootDir anchors each source suffix placed beneath outDir.
   rootDir string
 
-  // sourceFiles maps canonical source identities to original normalized names.
+  // sourceFiles maps canonical source identities to original normalized names,
+  // without the sources of installed packages, which have no output.
   sourceFiles map[string]string
 
   // resolvedSpecs caches specifier -> source lookup results for this Program.
@@ -278,8 +279,12 @@ func newRewriter(prog *driver.Program) *rewriter {
   if out.rootDir == "" {
     out.rootDir = inferredRootDir(string(options.ConfigFilePath), fileNames, string(cwd), caseSensitivity)
   }
-  for _, name := range fileNames {
-    out.sourceFiles[out.sourceKey(name)] = name
+  for index, file := range files {
+    // The compiler emits no source of an installed package, so an alias that
+    // names one has no output to point at (samchon/ttsc#2381).
+    if !prog.TSProgram.IsSourceFileFromExternalLibrary(file) {
+      out.sourceFiles[out.sourceKey(fileNames[index])] = fileNames[index]
+    }
   }
   if options.Paths != nil {
     for key, targets := range options.Paths.Entries() {
@@ -569,7 +574,8 @@ func (r *rewriter) resolveSourceUncached(specifier string, importer *shimast.Sou
 }
 
 // compilerSource returns the Program source the compiler resolves specifier to.
-// A declaration or a file outside the Program has no output to name.
+// A declaration, a source of an installed package and a file outside the Program
+// have no output to name.
 func (r *rewriter) compilerSource(specifier string, importer *shimast.SourceFile) (string, bool) {
   if r.resolveModule == nil {
     return "", false
