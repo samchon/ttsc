@@ -6,6 +6,7 @@ import { CompilerDiagnostics } from "../../../../../packages/ttsc/src/compiler/i
 import { TsgoArguments } from "../../../../../packages/ttsc/src/compiler/internal/build/TsgoArguments";
 import { runtimeCompilerArgs } from "../../../../../packages/ttsc/src/launcher/internal/runtimeCompilerArgs";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -161,10 +162,14 @@ export function test_emit_arguments_follow_the_passed_check_and_ts_imports(): vo
     ...silent,
     stderr: "error TS5096: Option can only be used when noEmit is set.\n",
   });
-  for (const spoken of [
-    { ...silent, stderr: "reported" },
-    { ...silent, stdout: "reported" },
-    { ...silent, diagnostics: [] },
-  ])
-    assert.equal(CompilerDiagnostics.renderSilentFailure(spoken), spoken);
+  const ledger = new TestFailureLedger();
+  for (const [name, spoken] of Object.entries({
+    "error text": { ...silent, stderr: "reported" },
+    "output text": { ...silent, stdout: "reported" },
+    "no entry": { ...silent, diagnostics: [] },
+  }))
+    ledger.row(name, () =>
+      assert.equal(CompilerDiagnostics.renderSilentFailure(spoken), spoken),
+    );
+  ledger.throwIfFailed("results that need no text");
 }

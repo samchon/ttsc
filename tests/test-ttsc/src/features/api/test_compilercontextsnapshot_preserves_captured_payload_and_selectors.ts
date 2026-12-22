@@ -147,11 +147,20 @@ export function test_compilercontextsnapshot_preserves_captured_payload_and_sele
     CompilerContextSnapshot.restorePlugins({ plugins: [] }, []).plugins,
     [],
   );
-  for (const malformed of [
-    () => CompilerContextSnapshot.restorePlugins(workerContext, [wire]),
-    () => CompilerContextSnapshot.restorePlugins({ plugins: false }, []),
-  ])
-    assert.throws(malformed, {
-      message: "ttsc: compiler plugin snapshot transfer is inconsistent",
-    });
+  for (const [name, malformed] of [
+    [
+      "mismatched lengths",
+      () => CompilerContextSnapshot.restorePlugins(workerContext, [wire]),
+    ],
+    [
+      "a channel for no plugins",
+      () => CompilerContextSnapshot.restorePlugins({ plugins: false }, []),
+    ],
+  ] as const)
+    ledger.row(name, () =>
+      assert.throws(malformed, {
+        message: "ttsc: compiler plugin snapshot transfer is inconsistent",
+      }),
+    );
+  ledger.throwIfFailed("inconsistent transfers");
 }

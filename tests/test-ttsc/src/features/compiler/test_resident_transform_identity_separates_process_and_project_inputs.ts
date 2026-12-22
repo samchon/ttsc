@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 import { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHosts";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -83,15 +84,18 @@ export function test_resident_transform_identity_separates_process_and_project_i
   assert.equal(windows.PATH, "parent");
   assert.equal(windows.SYSTEMROOT, "D:\\Other");
   assert.equal(windows.APPDATA, undefined);
+  const ledger = new TestFailureLedger();
   for (const [platform, same] of [
     ["win32", true],
     ["linux", false],
     ["darwin", false],
   ] as const)
-    assert.equal(
-      on(platform, { PATH: "p", mode: "a" }).key ===
-        on(platform, { PATH: "p", MODE: "a" }).key,
-      same,
-      platform,
+    ledger.row(platform, () =>
+      assert.equal(
+        on(platform, { PATH: "p", mode: "a" }).key ===
+          on(platform, { PATH: "p", MODE: "a" }).key,
+        same,
+      ),
     );
+  ledger.throwIfFailed("the letter case of a variable's name");
 }

@@ -8,6 +8,7 @@ import {
   packageManifestProjection,
 } from "../../../../../packages/ttsc/src/internal/compilerInput";
 import type { ITtscCompilerTransformation } from "../../../../../packages/ttsc/src/structures/ITtscCompilerTransformation";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -85,39 +86,36 @@ export function test_graph_manifest_projections_cover_only_manifests_the_compile
     },
   };
 
-  for (const line of ["7.1"] as const) {
-    const projected = graphManifestProjections(graph, root, line);
-    const projection = (file: string) => {
+  const projected = graphManifestProjections(graph, root, "7.1");
+  const ledger = new TestFailureLedger();
+  for (const [file, expected] of [
+    ["package.json", packageManifestProjection(bytes.project, "7.1")],
+    [
+      "node_modules/dep/package.json",
+      packageManifestProjection(bytes.dependency, "7.1"),
+    ],
+    ["data/package.json", undefined],
+    ["base/package.json", undefined],
+    ["node_modules/mapper/package.json", undefined],
+    ["node_modules/moved/package.json", undefined],
+    ["src/main.ts", undefined],
+  ] as const)
+    ledger.row(file, () => {
       const observed = projected.inputObservations?.[file]?.readFile;
-      return observed?.ok === true ? observed.manifestProjection : undefined;
-    };
-    assert.equal(
-      projection("package.json"),
-      packageManifestProjection(bytes.project, line),
-    );
-    assert.equal(
-      projection("node_modules/dep/package.json"),
-      packageManifestProjection(bytes.dependency, line),
-    );
-    for (const file of [
-      "data/package.json",
-      "base/package.json",
-      "node_modules/mapper/package.json",
-      "node_modules/moved/package.json",
-      "src/main.ts",
-    ])
-      assert.equal(projection(file), undefined, `${line}: ${file}`);
-    assert.deepEqual(
-      projected.inputObservations?.["node_modules/absent/package.json"],
-      { readFile: { ok: false } },
-    );
-    // The recorded hash is kept beside the projection.
-    assert.equal(
-      projected.inputObservations?.["package.json"]?.readFile?.ok === true &&
-        projected.inputObservations["package.json"].readFile.hash,
-      recorded.project,
-    );
-  }
+      assert.ok(observed?.ok === true);
+      assert.equal(observed.manifestProjection, expected);
+    });
+  ledger.throwIfFailed("projections of the recorded reads");
+  assert.deepEqual(
+    projected.inputObservations?.["node_modules/absent/package.json"],
+    { readFile: { ok: false } },
+  );
+  // The recorded hash is kept beside the projection.
+  assert.equal(
+    projected.inputObservations?.["package.json"]?.readFile?.ok === true &&
+      projected.inputObservations["package.json"].readFile.hash,
+    recorded.project,
+  );
   // A member spelled in another case is the same file to a case-insensitive
   // compiler.
   const insensitive = graphManifestProjections(

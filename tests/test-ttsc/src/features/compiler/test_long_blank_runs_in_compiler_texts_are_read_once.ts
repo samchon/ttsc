@@ -4,6 +4,7 @@ import vm from "node:vm";
 import { CompilerDiagnosticReports } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerDiagnosticReports";
 import { DescriptorEmitIndependence } from "../../../../../packages/ttsc/src/launcher/internal/runtime/DescriptorEmitIndependence";
 import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -54,13 +55,23 @@ export function test_long_blank_runs_in_compiler_texts_are_read_once(): void {
   };
 
   // 1. The lines of a report and of the table.
-  for (const underline of ["  ~", " ~~~  ", "   "])
-    assert.equal(repeated(underline, ""), "", JSON.stringify(underline));
-  assert.match(repeated("  ~x", ""), /^a\.ts:1:1/);
   const table = "Found 1 error.\n\nErrors  Files\n";
-  for (const row of ["     1  a.ts:1\n", "    12     a b.ts:34\n"])
-    assert.equal(repeated("  ~", table + row), "", row);
-  assert.equal(repeated("  ~", `${table}     1  a.ts\n`), "     1  a.ts\n");
+  const ledger = new TestFailureLedger();
+  for (const [underline, row, left] of [
+    ["  ~", "", ""],
+    [" ~~~  ", "", ""],
+    ["   ", "", ""],
+    ["  ~", "     1  a.ts:1\n", ""],
+    ["  ~", "    12     a b.ts:34\n", ""],
+    ["  ~", "     1  a.ts\n", "     1  a.ts\n"],
+  ] as const)
+    ledger.row(JSON.stringify([underline, row]), () =>
+      assert.equal(repeated(underline, row === "" ? "" : table + row), left),
+    );
+  ledger.row("an underline that ends in a letter", () =>
+    assert.match(repeated("  ~x", ""), /^a\.ts:1:1/),
+  );
+  ledger.throwIfFailed("lines of a repeated report");
 
   // 2. The same lines with a long run in them.
   assert.ok(within(() => repeated(`${blanks}x`, "")).endsWith("x\n\n"));

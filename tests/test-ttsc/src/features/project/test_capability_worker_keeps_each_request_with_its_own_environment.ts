@@ -5,6 +5,7 @@ import path from "node:path";
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { TtsxNodeOptions } from "../../../../../packages/ttsc/src/internal/TtsxNodeOptions";
 import { CapabilityPluginResolver } from "../../../../../packages/ttsc/src/plugin/CapabilityPluginResolver";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
@@ -108,16 +109,19 @@ export async function test_capability_worker_keeps_each_request_with_its_own_env
   assert.equal(await second.isCurrent(), false);
 
   // 2. The environment after the answer.
+  const ledger = new TestFailureLedger();
   for (const [name, change] of [
     ["an untrusted option", { NODE_OPTIONS: "--conditions=unit" }],
     ["another variable", { TTSC_UNIT_VALUE: "1" }],
     ["no runtime", { TTSC_NODE_BINARY: path.join(root, "absent") }],
-  ] as const) {
-    select("one", change);
-    assert.equal(await first.isCurrent(), false, name);
-    select("one");
-    assert.equal(await first.isCurrent(), true, `${name}, restored`);
-  }
+  ] as const)
+    await ledger.rowAsync(name, async () => {
+      select("one", change);
+      assert.equal(await first.isCurrent(), false, "changed");
+      select("one");
+      assert.equal(await first.isCurrent(), true, "restored");
+    });
+  ledger.throwIfFailed("environments after the answer");
   select("refusing", { NODE_OPTIONS: "--no-warnings" });
   reply = () => ({ status: 9, stderr: "not allowed in NODE_OPTIONS" });
   for (const pass of [1, 2]) {
