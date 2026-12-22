@@ -47,35 +47,48 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  */
 export async function test_watch_topology_tracks_every_member_across_random_edits(): Promise<void> {
   const platforms = ["win32", "linux", "darwin"] as const;
-  for (let seed = 1; seed <= 12; ++seed)
-    await run(seed, platforms[seed % platforms.length]!);
+  const roots = Array.from({ length: 12 }, (_, index) => prepare(index + 1));
+  // Every package.json predates its first listing by more than the slack
+  // (#2018). The trees age together, so this waits about once.
+  for (const root of roots) await waitPastFileTimeSlack(root);
+  for (const [index, root] of roots.entries()) {
+    const seed = index + 1;
+    await run(root, seed, platforms[seed % platforms.length]!);
+  }
 }
 
-async function run(
-  seed: number,
-  platform: "darwin" | "linux" | "win32",
-): Promise<void> {
+/** Write one seed's project and return its folder. */
+function prepare(seed: number): string {
   const root = TestProject.physicalPath(
     TestProject.tmpdir(`ttsc-watch-random-members-${seed}-`),
   );
   const source = path.join(root, "src");
-  const main = path.join(source, "main.ts");
-  const manifest = path.join(root, "package.json");
   fs.mkdirSync(source, { recursive: true });
-  fs.writeFileSync(main, "export const main = 0;\n");
+  fs.writeFileSync(path.join(source, "main.ts"), "export const main = 0;\n");
   for (let index = 0; index < 4; ++index)
     fs.writeFileSync(
       path.join(source, `spare${index}.ts`),
       `export const spare${index} = ${index};\n`,
     );
-  fs.writeFileSync(manifest, JSON.stringify({ name: "fixture" }));
+  fs.writeFileSync(
+    path.join(root, "package.json"),
+    JSON.stringify({ name: "fixture" }),
+  );
   fs.writeFileSync(
     path.join(root, "tsconfig.json"),
     JSON.stringify({ files: ["src/main.ts"] }),
   );
-  // package.json predates the first listing by more than the slack (#2018).
-  await waitPastFileTimeSlack(root);
+  return root;
+}
 
+async function run(
+  root: string,
+  seed: number,
+  platform: "darwin" | "linux" | "win32",
+): Promise<void> {
+  const source = path.join(root, "src");
+  const main = path.join(source, "main.ts");
+  const manifest = path.join(root, "package.json");
   const sources = (): string[] => {
     const found: string[] = [];
     const walk = (directory: string): void => {

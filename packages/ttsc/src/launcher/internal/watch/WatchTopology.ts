@@ -183,7 +183,7 @@ export class WatchTopology {
     witness: [string, string];
   }[] = [];
   private workspaceCursor = 0;
-  private workspaceTimer: NodeJS.Timeout | undefined;
+  private cancelWorkspacePoll: (() => void) | undefined;
 
   /**
    * What each plugin input held when last observed, by path key: the digest a
@@ -456,6 +456,9 @@ export class WatchTopology {
    * @param backend Whose rules the opened watches follow: what a recursive one
    *   hears, which names arrive and what is lost without notice. It says
    *   nothing about paths, which follow the filesystem of this process.
+   * @param scheduleMetadataPoll Run the next reading of workspace metadata once,
+   *   later, and return its cancellation; a timer that keeps no process alive
+   *   by default.
    */
   public constructor(
     private readonly options: WatchTopologyOptions,
@@ -469,6 +472,7 @@ export class WatchTopology {
     private readonly getCompilerInputsInBackground: typeof listCompilerInputsInWorker = listCompilerInputsInWorker,
     locateUnresolvedImports: typeof locateUnresolvedImportsInWorker = locateUnresolvedImportsInWorker,
     private readonly backend: WatchBackend = NATIVE_BACKEND,
+    private readonly scheduleMetadataPoll: ScheduleMetadataPoll = pollMetadataLater,
   ) {
     this.beginLexicalTransaction();
     this.unresolvedImports = new UnresolvedImportWatch({
@@ -1491,8 +1495,8 @@ export class WatchTopology {
       ITtscCompilerTransformation.ISuccess["workspaceInputs"]
     >,
   ): void {
-    clearTimeout(this.workspaceTimer);
-    this.workspaceTimer = undefined;
+    this.cancelWorkspacePoll?.();
+    this.cancelWorkspacePoll = undefined;
     this.workspaceCursor = 0;
     const entries: typeof this.workspaceEntries = [];
     const seen = new Map<string, string>();
@@ -1511,12 +1515,11 @@ export class WatchTopology {
     this.scheduleWorkspacePoll();
   }
 
-  /** Poll exact metadata in a single off-thread, bounded lane. */
+  /** Read exact metadata again later, a bounded batch at a time. */
   private scheduleWorkspacePoll(): void {
     if (this.closed || this.workspaceEntries.length === 0) return;
-    this.workspaceTimer = setTimeout(() => {
-      this.workspaceTimer = undefined;
-      if (this.closed) return;
+    this.cancelWorkspacePoll = this.scheduleMetadataPoll(() => {
+      this.cancelWorkspacePoll = undefined;
       const end = this.workspaceCursor + 256;
       const batch = this.workspaceEntries.slice(this.workspaceCursor, end);
       const readings = PluginBuildEnvironmentWitness.retryBaseline(
@@ -1533,7 +1536,7 @@ export class WatchTopology {
       this.scheduleWorkspacePoll();
       for (const anchor of changed)
         this.callbacks.onInputChange({ kind: "plugin", path: anchor });
-    }, 200).unref();
+    });
   }
 
   /**
@@ -1622,8 +1625,8 @@ export class WatchTopology {
   public close(): void {
     this.closed = true;
     this.announceClose();
-    clearTimeout(this.workspaceTimer);
-    this.workspaceTimer = undefined;
+    this.cancelWorkspacePoll?.();
+    this.cancelWorkspacePoll = undefined;
     this.workspaceEntries = [];
     if (this.pluginAliasRetry !== undefined) {
       clearImmediate(this.pluginAliasRetry.immediate);
@@ -5227,6 +5230,15 @@ type WatchBackend = {
 const NATIVE_BACKEND: WatchBackend = {
   platform: process.platform,
   streams: () => FseventsStreams.shared() !== undefined,
+};
+
+/** Run a poll once, later, and return its cancellation. */
+type ScheduleMetadataPoll = (poll: () => void) => () => void;
+
+const pollMetadataLater: ScheduleMetadataPoll = (poll) => {
+  const timer = setTimeout(poll, 200);
+  timer.unref();
+  return () => clearTimeout(timer);
 };
 
 type ResolvedWatchTopology = {
