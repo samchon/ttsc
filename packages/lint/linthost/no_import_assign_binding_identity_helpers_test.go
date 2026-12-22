@@ -35,7 +35,7 @@ export const member = { deep: 0 };
     t.Fatal("no-import-assign did not request the checker required for binding identity")
   }
   engine.SetCurrentDirectory(root)
-  program, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+  program, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{
     forceNoEmit:      true,
     needsRuleChecker: true,
   })

@@ -41,6 +41,7 @@ func TestLintFixtureCorpus(t *testing.T) {
   }
   for _, fixture := range cases {
     t.Run(fixture.RelativeFile, func(t *testing.T) {
+      t.Parallel()
       projectRoot := t.TempDir()
       if err := materializeCorpusProject(projectRoot, fixture); err != nil {
         t.Fatal(err)
@@ -74,7 +75,7 @@ func TestLintFixtureCorpus(t *testing.T) {
         project.identity = normalizeProjectIdentity(project.identity, projectRoot, filepath.Join(projectRoot, "tsconfig.json"))
         findings = project.runCycleOver(engine, []*shimast.SourceFile{file})
       } else {
-        project, _, err := loadProgram(projectRoot, "tsconfig.json", loadProgramOptions{
+        project, _, err := loadFixtureProgram(t, projectRoot, loadProgramOptions{
           forceNoEmit: true, needsRuleChecker: engine.needsStandalone,
         })
         if project != nil {

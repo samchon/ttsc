@@ -27,7 +27,7 @@ func TestCheckServeGlobalDependency(t *testing.T) {
     t.Run(tc.name, func(t *testing.T) {
       root := t.TempDir()
       writeFile(t, filepath.Join(root, "tsconfig.json"), `{
-        "compilerOptions": {"skipDefaultLibCheck": true, "target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true,"allowUmdGlobalAccess":true}
+        "compilerOptions": {"skipDefaultLibCheck": true, "lib":["ES2022"], "target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true,"allowUmdGlobalAccess":true}
       }`)
       writeFile(t, filepath.Join(root, "lint.config.json"), `{"rules":{"typescript/await-thenable":"error"}}`)
       writeFile(t, filepath.Join(root, "consumer.ts"), "export async function read() { return await "+tc.consumer+"; }\n")

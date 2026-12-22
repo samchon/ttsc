@@ -72,7 +72,7 @@ contextual(function () { return nestedFunctionCached.catch(() => undefined); });
 contextual(function () { return nestedFunctionUncached.catch(() => undefined); });
 `)
 
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{
     needsRuleChecker: true,
   })
   if err != nil {

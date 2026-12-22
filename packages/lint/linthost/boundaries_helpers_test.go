@@ -109,7 +109,7 @@ func runBoundaryRuleProgram(
     t.Fatalf("%s config: %v", ruleName, err)
   }
   engine.SetCurrentDirectory(root)
-  program, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+  program, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{
     forceNoEmit:      true,
     needsRuleChecker: engine.NeedsTypeChecker(),
   })

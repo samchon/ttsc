@@ -209,7 +209,7 @@ function checkUncertainArray<U>(
     }
   }
   root := seedLintProject(t, source)
-  program, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true})
+  program, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{forceNoEmit: true})
   if err != nil {
     t.Fatal(err)
   }

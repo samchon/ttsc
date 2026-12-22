@@ -44,7 +44,7 @@ func TestCheckServeEditLintsProviderKinds(t *testing.T) {
   } {
     t.Run(c.name, func(t *testing.T) {
       root := t.TempDir()
-      writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true,"types":[]},"include":["*.ts"]}`)
+      writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true,"types":[]},"include":["*.ts"]}`)
       writeFile(t, filepath.Join(root, "a.ts"), body)
       writeFile(t, filepath.Join(root, "m.ts"), "export { type Shape } from \"./a\";\n")
       writeFile(t, filepath.Join(root, "leaf.ts"), "export interface Box { value: number }\n")

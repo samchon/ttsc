@@ -24,7 +24,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership The Go unit owns its temporary source files and restores every test-owned registry entry.
 func TestProgramContributorsShareStandaloneChecker(t *testing.T) {
   root := t.TempDir()
-  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"include":["*.ts"]}`)
+  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"]},"include":["*.ts"]}`)
   files := []string{"a.ts", "b.ts", "c.ts", "d.ts"}
   for _, file := range files {
     writeFile(t, filepath.Join(root, file), "export const value = 1;\n")

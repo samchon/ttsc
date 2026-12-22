@@ -68,7 +68,7 @@ export type AbstractOpener = abstract new (value: string) => AbstractDeclared;
 export type ConcreteOpener = new (value: string) => ConcreteDeclared;
 `)
 
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{
     needsRuleChecker: true,
   })
   if err != nil {

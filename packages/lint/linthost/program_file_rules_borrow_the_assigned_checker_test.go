@@ -35,7 +35,7 @@ func (r checkerAffinityRule) Check(ctx *Context, node *shimast.Node) {
 // @evidence contracts/testing.md#execution-ownership The Go unit exercises the actual Program and lint engine over temporary files without installing or launching a host.
 func TestProgramFileRulesBorrowTheAssignedChecker(t *testing.T) {
   root := t.TempDir()
-  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"es2022","strict":true},"files":["a.ts","b.ts","c.ts"]}`)
+  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"target":"es2022","strict":true},"files":["a.ts","b.ts","c.ts"]}`)
   writeFile(t, filepath.Join(root, "a.ts"), "export async function a() { await 1; }\n")
   writeFile(t, filepath.Join(root, "b.ts"), "export async function b() { await Promise.resolve(1); }\n")
   writeFile(t, filepath.Join(root, "c.ts"), "export async function c() { await false; }\nconst invalid: string = 1;\n")

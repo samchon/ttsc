@@ -58,7 +58,7 @@ func TestResidentBoundaryRulesFollowMovedTargetsOnly(t *testing.T) {
       linkWorkspaceDirectory(t, linked, filepath.Join(root, "src", "linkA"))
       t.Cleanup(func() { _ = os.Remove(linked) })
       writeFile(t, filepath.Join(root, "tsconfig.json"), `{
-        "compilerOptions": {"skipDefaultLibCheck": true, "target":"ES2022","module":"ESNext","moduleResolution":"Bundler","noEmit":true},
+        "compilerOptions": {"skipDefaultLibCheck": true, "lib":["ES2022"], "target":"ES2022","module":"ESNext","moduleResolution":"Bundler","noEmit":true},
         "include": ["src/app"]
       }`)
       configure := func(allowed ...string) {

@@ -27,7 +27,7 @@ func TestTypeAliasReferenceNodeUsesBorrowedBuilderContext(t *testing.T) {
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true},"files":["main.ts"]}`)
   writeFile(t, filepath.Join(root, "main.ts"), `type Pair<T> = [T, T]; namespace Named { export type Pair<T> = [T, T]; } class Holder { value!: Pair<string>; qualified!: Named.Pair<string>; }`)
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{})
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{})
   if err != nil {
     t.Fatal(err)
   }

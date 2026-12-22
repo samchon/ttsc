@@ -19,7 +19,7 @@ func TestNoUnnecessaryTypeArgumentsLeavesUnresolvedAliasesAlone(t *testing.T) {
       root := seedLintProject(t, "import { Box } from './"+module+"';\ntype Result = Box<string>;\n")
       writeFile(t, filepath.Join(root, "src", "cycle-a.ts"), "export { Box } from './cycle-b';\n")
       writeFile(t, filepath.Join(root, "src", "cycle-b.ts"), "export { Box } from './cycle-a';\n")
-      prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true, needsRuleChecker: true})
+      prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{forceNoEmit: true, needsRuleChecker: true})
       if err != nil || len(diags) != 0 {
         t.Fatalf("load: err=%v diagnostics=%v", err, diags)
       }

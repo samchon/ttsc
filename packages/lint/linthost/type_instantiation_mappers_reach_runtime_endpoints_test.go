@@ -54,7 +54,7 @@ export class Holder {
 }
 `)
 
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{
     needsRuleChecker: true,
   })
   if err != nil {

@@ -28,7 +28,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership In-process Programs over a temporary project; both are closed.
 func TestCheckLoadedProgramLintsOnlyFilesItAffects(t *testing.T) {
   root := t.TempDir()
-  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true,"types":[]},"include":["src"]}`)
+  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true,"types":[]},"include":["src"]}`)
   edited := filepath.Join(root, "src", "a.ts")
   writeFile(t, edited, "export function value(): number { return 1; }\n")
   writeFile(t, filepath.Join(root, "src", "b.ts"), "import { value } from \"./a\";\nexport const next = value();\n")

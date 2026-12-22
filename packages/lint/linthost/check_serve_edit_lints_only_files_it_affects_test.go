@@ -63,7 +63,7 @@ func TestCheckServeEditLintsOnlyFilesItAffects(t *testing.T) {
         return "import { Shape } from \"./m\";\nexport function unused(): number { " + body + " }\nexport type Used = Shape;\ndeclare global { var shared: " + c.global + "; }\n"
       }
       root := t.TempDir()
-      writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true,"stripInternal":true,"types":[]},"include":["*.ts"]}`)
+      writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true,"stripInternal":true,"types":[]},"include":["*.ts"]}`)
       writeFile(t, filepath.Join(root, "a.ts"), source(initial))
       writeFile(t, filepath.Join(root, "m.ts"), "export { type Shape, internal } from \"./a\";\n")
       writeFile(t, filepath.Join(root, "p.ts"), provider("return 1;"))

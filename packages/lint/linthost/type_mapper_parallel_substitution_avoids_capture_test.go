@@ -41,7 +41,7 @@ func TestTypeMapperParallelSubstitutionAvoidsCapture(t *testing.T) {
 }
 `)
 
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{
     needsRuleChecker: true,
   })
   if err != nil {

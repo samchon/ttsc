@@ -45,7 +45,7 @@ func TestCheckIncrementalBodyEditsKeepInternalDeclarationSignatures(t *testing.T
   source := func(index, body int) string {
     return fmt.Sprintf("/** @internal */\nexport const hidden%d = 1;\nexport function value%d(): number { return %d; }\n", index, index, body)
   }
-  write("tsconfig.json", `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true,"noEmit":true,"stripInternal":true,"types":[]},"include":["src"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"strict":true,"noEmit":true,"stripInternal":true,"types":[]},"include":["src"]}`)
   write("lint.config.json", `{"rules":{"no-var":"error"}}`)
   for index := range count {
     write(fmt.Sprintf("src/value%d.ts", index), source(index, 0))
