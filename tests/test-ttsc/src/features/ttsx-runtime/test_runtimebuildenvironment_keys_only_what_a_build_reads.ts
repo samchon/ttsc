@@ -83,6 +83,32 @@ export function test_runtimebuildenvironment_keys_only_what_a_build_reads(): voi
     );
   }
 
+  // Under forced color each capability is one decision of the compiler.
+  for (const [extra, decided] of [
+    [{}, []],
+    [{ OS: "Windows_NT" }, ["windows"]],
+    [{ WT_SESSION: "7f3c" }, ["windows-terminal"]],
+    [{ TERM_PROGRAM: "vscode" }, ["vscode"]],
+    [{ TERM_PROGRAM: "other" }, []],
+    [{ COLORTERM: "truecolor" }, ["rich"]],
+    [{ TERM: "xterm-256color" }, ["rich"]],
+    [{ COLORTERM: "ansi", TERM: "xterm" }, []],
+  ] as [NodeJS.ProcessEnv, string[]][])
+    try {
+      assert.deepEqual(
+        runtimeBuildEnvironment({ ...extra, FORCE_COLOR: "1" }, "linux"),
+        [
+          ...["rich", "vscode", "windows-terminal", "windows"].map((name) => [
+            `<color:${name}>`,
+            decided.includes(name),
+          ]),
+          ["<color>", true],
+        ],
+      );
+    } catch (cause) {
+      failures.push(new Error(`color of ${JSON.stringify(extra)}`, { cause }));
+    }
+
   // Windows reads one variable under every spelling; elsewhere another spelling
   // is another variable, which no build process reads.
   const spelled: NodeJS.ProcessEnv = {

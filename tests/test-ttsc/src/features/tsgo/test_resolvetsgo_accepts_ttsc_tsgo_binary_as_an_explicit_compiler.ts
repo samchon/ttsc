@@ -23,7 +23,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls resolveTsgo with only an env TTSC_TSGO_BINARY and asserts the returned binary path and the "custom" version for an existing absolute file, then asserts the throw for a relative path and for a missing absolute path.
  * @evidence contracts/testing.md#independent-expectations The expected binary is the authored temp path and the expected version is the literal "custom" the resolver contract defines for explicit overrides; no package.json is read or needed, and the error is matched by the literal phrase "existing absolute path".
- * @evidence contracts/testing.md#distinguishing-cases The existing absolute file is accepted, while "relative-tsgo" (relative, nonexistent) and a nonexistent absolute path inside the temp directory are refused. A relative path that exists is not covered, so the two refusal conditions are not separated from each other.
+ * @evidence contracts/testing.md#distinguishing-cases The existing absolute file is accepted, while an existing file named by a relative path and a nonexistent absolute path are refused, one for each condition.
  * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/tsgo; it calls resolveTsgo directly over an empty file in a TestProject.tmpdir directory, which is never executed. No typescript package is installed and no compiler is launched.
  */
 export function test_resolvetsgo_accepts_ttsc_tsgo_binary_as_an_explicit_compiler() {
@@ -37,7 +37,9 @@ export function test_resolvetsgo_accepts_ttsc_tsgo_binary_as_an_explicit_compile
 
   assert.equal(resolved.binary, binary);
   assert.equal(resolved.version, "custom");
-  for (const override of ["relative-tsgo", path.join(root, "missing-tsgo")]) {
+  // The runner's own manifest exists, so only its spelling refuses it.
+  assert.ok(fs.existsSync("package.json"));
+  for (const override of ["package.json", path.join(root, "missing-tsgo")]) {
     assert.throws(
       () => resolveTsgo({ env: { TTSC_TSGO_BINARY: override } }),
       /existing absolute path/,
