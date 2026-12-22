@@ -21,8 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Requires the real packages/vscode/bin/install.js and calls createCodeCommand for linux and for win32 (with injected existsSync/spawnSync), and findWindowsCodeCommand, asserting the full returned command objects including the TTSC_VSCODE_COMMAND_SHIM_ARG_n environment slots and windowsVerbatimArguments.
  * @evidence contracts/testing.md#independent-expectations The expected objects are literal: the argument `C:\tmp & 100%\ttsc.vsix` contains a space, an ampersand and a percent sign and must appear quoted inside its own environment slot, while the cmd payload only holds %slot% placeholders. cmd.exe itself never interprets these strings in this test, so the quoting is checked as data, not as shell behavior.
- * @evidence contracts/testing.md#distinguishing-cases The linux platform returns a direct `code` command with unmodified args; win32 returns the cmd shim. For lookup, an absent installation yields the default `code.cmd` and a present LOCALAPPDATA installation is chosen while the differing path `where.exe` reports does not exist. The ProgramFiles candidates and a where.exe result that does exist are not covered.
- * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/ttscserver; it loads install.js without running its CLI main and calls the two exported functions with injected filesystem and process doubles, so no VS Code, cmd.exe or child process runs.
+ * @evidence contracts/testing.md#distinguishing-cases The linux platform returns a direct `code` command with unmodified args; win32 returns the cmd shim. For lookup, an absent installation yields the default `code.cmd` and a present LOCALAPPDATA installation is chosen while the differing path `where.exe` reports does not exist. Every candidate place is chosen when the earlier ones are absent, and a failed where.exe adds none. The script itself distinguishes a missing CLI, a failed and a signalled one, a missing package and an unknown word.
+ * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/ttscserver; it loads install.js without running its CLI main and calls its exported functions with injected filesystem and process doubles, so no VS Code, cmd.exe or child process runs.
  */
 export const test_vscode_install_script_uses_windows_command_shim = () => {
   const repo = TestProject.WORKSPACE_ROOT;
@@ -46,6 +46,7 @@ export const test_vscode_install_script_uses_windows_command_shim = () => {
         windowsVerbatimArguments?: boolean;
       };
     };
+    main: (argv: string[], system: object) => number;
     findWindowsCodeCommand: (
       env?: NodeJS.ProcessEnv,
       deps?: {
@@ -111,4 +112,108 @@ export const test_vscode_install_script_uses_windows_command_shim = () => {
       windowsVerbatimArguments: true,
     },
   });
+
+  // Every place is tried in order, and `where.exe` answers after them.
+  const places = [
+    codeCmd,
+    "C:\\Program Files\\Microsoft VS Code\\bin\\code.cmd",
+    "C:\\Program Files (x86)\\Microsoft VS Code\\bin\\code.cmd",
+    "D:\\first\\code.cmd",
+    "D:\\second\\code.cmd",
+  ];
+  const everywhere = {
+    ...env,
+    ProgramFiles: "C:\\Program Files",
+    "ProgramFiles(x86)": "C:\\Program Files (x86)",
+  };
+  const lookup = (present: string[], error?: Error): string =>
+    mod.findWindowsCodeCommand(everywhere, {
+      existsSync: (candidate) => present.includes(candidate),
+      spawnSync: () => ({ stdout: ` ${places[3]}\r\n${places[4]}\n`, error }),
+    });
+  places.forEach((place, index) =>
+    assert.equal(lookup(places.slice(index)), place),
+  );
+  assert.equal(lookup(places.slice(3), new Error("ENOENT")), "code.cmd");
+
+  // Backslashes before a quote and at the end would end the quoting early.
+  assert.equal(
+    mod.createCodeCommand(['a\\"b\\'], "win32", env, deps).options.env!
+      .TTSC_VSCODE_COMMAND_SHIM_ARG_1,
+    '"a\\\\\\"b\\\\"',
+  );
+
+  // The script answers with the status of the last command.
+  const run = (props: {
+    argv: string[];
+    platform?: string;
+    answers?: object[];
+    bundled?: boolean;
+  }): { status: number; ran: string[]; said: string } => {
+    const ran: string[] = [];
+    const said: string[] = [];
+    const answers = [...(props.answers ?? [])];
+    const status = mod.main(props.argv, {
+      env: {},
+      error: (line: string) => said.push(line),
+      existsSync: (candidate: string) =>
+        candidate.endsWith(".vsix") && props.bundled !== false,
+      platform: props.platform ?? "linux",
+      spawnSync: (command: string, argv: string[], options: any) => {
+        if (command === "where.exe") return { stdout: "" };
+        assert.equal(options.stdio, "inherit");
+        ran.push([command, argv[0]].join(" "));
+        return answers.shift();
+      },
+    });
+    assert.equal(answers.length, 0, "every authored answer is used");
+    return { status, ran, said: said.join("\n") };
+  };
+  const missing = { error: Object.assign(new Error(), { code: "ENOENT" }) };
+  const both = ["code --uninstall-extension", "code --install-extension"];
+  for (const [props, status, ran, said] of [
+    [{ argv: [], answers: [{ status: 9 }, { status: 0 }] }, 0, both, /^$/],
+    [
+      { argv: ["install"], answers: [{ status: 0 }, { status: 3 }] },
+      3,
+      both,
+      /^$/,
+    ],
+    [
+      { argv: ["install"], answers: [{ status: 0 }, { status: null }] },
+      1,
+      both,
+      /^$/,
+    ],
+    [
+      { argv: ["install"], answers: [missing] },
+      1,
+      both.slice(0, 1),
+      /not found on PATH[^]*Install from VSIX > .*\.vsix/,
+    ],
+    [{ argv: ["install"], bundled: false }, 1, [], /No \.vsix bundled/],
+    [
+      { argv: ["uninstall"], answers: [{ status: 0 }] },
+      0,
+      both.slice(0, 1),
+      /^$/,
+    ],
+    [
+      { argv: ["uninstall"], answers: [missing] },
+      1,
+      both.slice(0, 1),
+      /not found on PATH(?![^]*Install from VSIX)/,
+    ],
+    [
+      { argv: ["uninstall"], platform: "win32", answers: [{ status: 4 }] },
+      4,
+      ["cmd.exe /d"],
+      /^VS Code CLI exited with status 4\.$/,
+    ],
+    [{ argv: ["remove"] }, 1, [], /^Usage: /],
+  ] as [Parameters<typeof run>[0], number, string[], RegExp][]) {
+    const answer = run(props);
+    assert.deepEqual([answer.status, answer.ran], [status, ran]);
+    assert.match(answer.said, said);
+  }
 };
