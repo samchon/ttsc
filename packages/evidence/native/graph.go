@@ -121,6 +121,7 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
   // a second scan over ctx.Sources.
   declared := config
   config = activeGraphConfig(config, markdownClaims, prismaClaims, typescript)
+  cycle.Pending = pendingGraphInputs(declared, config)
   if tsRefConfig := localTypeScriptReferenceConfig(config); len(tsRefConfig.Claims) != 0 {
     cycle.Dependencies.include(tsRefConfig, root, sourcePaths)
     extendTypeScriptInventoriesMatched(root, ctx.Sources, tsRefConfig, typescript, governed, sourcePaths)

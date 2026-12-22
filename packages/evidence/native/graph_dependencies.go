@@ -120,7 +120,7 @@ func (graphRule) ReuseProjectState(state any, changes rule.ProjectSourceChanges)
   if !ok || cycle == nil || !cycle.Dependencies.reusable(changes) {
     return nil, false
   }
-  return &graphCycleState{Corpus: cycle.Corpus, Dependencies: cycle.Dependencies}, true
+  return &graphCycleState{Corpus: cycle.Corpus, Pending: cycle.Pending, Dependencies: cycle.Dependencies}, true
 }
 
 // loadedModules records what the TypeScript loader took from the Program.

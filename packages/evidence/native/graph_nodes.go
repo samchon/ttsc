@@ -2,6 +2,44 @@ package evidence
 
 import "github.com/samchon/ttsc/packages/lint/rule"
 
+// PendingGraphInputs names the sources whose change can make GraphNodes return
+// an artifact it withholds now. No input means that the set is complete.
+func (graphRule) PendingGraphInputs(ctx *rule.GraphContext) []rule.ProjectInput {
+  if ctx == nil {
+    return nil
+  }
+  cycle, published := ctx.State.(*graphCycleState)
+  if !published || cycle == nil {
+    return nil
+  }
+  return cycle.Pending
+}
+
+// pendingGraphInputs collects the files of every TypeScript claim that
+// activation dropped although it references an artifact GraphNodes publishes.
+//
+// Markdown and Prisma claims need no entry, because ProjectInputs declares
+// their files already.
+func pendingGraphInputs(declared graphConfig, active graphConfig) []rule.ProjectInput {
+  kept := map[int]bool{}
+  for _, claim := range active.Claims {
+    kept[claim.Index] = true
+  }
+  var inputs []rule.ProjectInput
+  for _, claim := range declared.Claims {
+    if claim.Type != artifactTypeScript || kept[claim.Index] {
+      continue
+    }
+    for _, reference := range claim.References {
+      if reference.Type != artifactTypeScript {
+        inputs = append(inputs, globInputs(claim.Root, claim.Files)...)
+        break
+      }
+    }
+  }
+  return inputs
+}
+
 // GraphNodes publishes the artifacts this project's configured references
 // selected, so a consumer can answer what a citation names rather than only who
 // wrote it.
@@ -19,6 +57,9 @@ import "github.com/samchon/ttsc/packages/lint/rule"
 // TypeScript units are not published. The graph already holds every TypeScript
 // declaration as a real node resolved by the checker, and a second node for the
 // same symbol under an evidence address would make one declaration two things.
+//
+// An inactive claim's references are not loaded, so their artifacts are missing
+// until PendingGraphInputs' sources give the claim a host.
 func (graphRule) GraphNodes(ctx *rule.GraphContext) []rule.GraphNode {
   if ctx == nil {
     return nil
