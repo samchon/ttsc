@@ -4,12 +4,16 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { envelopeDerivation } from "../../../../../packages/unplugin/src/core/transform/envelope/envelopeDerivation";
+import { selectDependencyEntries } from "../../../../../packages/unplugin/src/core/transform/envelope/selectDependencyEntries";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
+import type { TtscWatchInput } from "../../../../../packages/unplugin/src/core/transform/watch/TtscWatchInput";
 import { notifyFailedGenerationInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyFailedGenerationInputs";
 import { notifyWatchInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyWatchInputs";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import type { ViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/ViteServeInputWatch";
 import { createViteServeWatchHooks } from "../../../../../packages/unplugin/src/core/vite/createViteServeWatchHooks";
+import { TestProject } from "../../../../utils/src/TestProject";
 import { createWatchInputUnitFixture } from "../../internal/transform-complete/createWatchInputUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -31,6 +35,9 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *    consulted routing configs carry independently hashed current bytes and
  *    physical identities in one batch. This is omission of unvalidated proof,
  *    not a claim that a planted stale evidence object was withdrawn.
+ * 4. Offer one generation to a host's group from a plain and from a linked root,
+ *    with the group accepting and refusing, and look dependency lists up by key
+ *    and by file while counting the index builds.
  *
  * @evidence contracts/testing.md#behavioral-verification Source notifyWatchInputs and notifyFailedGenerationInputs preserve configured/physical project spellings, while createViteServeWatchHooks forwards the exact compiler batch and mode discriminator. Source notifyWatchInputs must register only universal inputs without dependencies, graph a/b/ambient without self or unreachable edges, a deduplicated graph/dependency union, and the two original alias-dependent watch lists. The helper invokes the actual source owner with each delivered file. Two direct calls with Bun's callback-absent hook shape must return undefined without invoking markVolatile or altering the observed consumer baseline.
  * @evidence contracts/testing.md#independent-expectations Literal graph edges and dependencies reproduce the original E2E inputs; enumerated expected paths reproduce their five watch-list assertions. Real links establish equal physical files independently. Expected lists do not call the selector, traversal or normalization under test. Without a consuming module/project channel no handoff or refused-record volatility is owed; independent copies and native bytes check that both calls preserve their input.
@@ -385,6 +392,12 @@ export function test_watch_inputs_preserve_graph_dependency_and_alias_rules(): v
       fs.rmSync(linkedRoot, { recursive: true, force: true });
     }
   });
+  check("one generation serves a joined group and either project spelling", () =>
+    assertGenerationInputsAreShared(root),
+  );
+  check("a declared dependency list is found by its key before its file", () =>
+    assertDependencyListLookup(root),
+  );
   check("Vite compiler input channel stays separate from runtime hooks", () => {
     const calls: Parameters<ViteServeInputWatch["replace"]>[] = [];
     const serveInputs: Pick<ViteServeInputWatch, "replace"> = {
@@ -441,4 +454,137 @@ export function test_watch_inputs_preserve_graph_dependency_and_alias_rules(): v
   });
   if (errors.length !== 0)
     throw new AggregateError(errors, "watch-input graph/dependency matrix");
+}
+
+/**
+ * Offer the generation's inputs to a host's group. A project without a link
+ * joins it, and registers its own inputs when the group refuses. A linked
+ * project never joins, and each spelling reuses only its own input objects.
+ */
+function assertGenerationInputsAreShared(root: string): void {
+  const physical = TestProject.physicalPath(root);
+  const linked = root + "-shared-generation";
+  fs.symlinkSync(
+    physical,
+    linked,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const names = ["plugin.cjs", "src/types.d.ts", "tsconfig.json"];
+  const generation = (projectRoot: string) => ({
+    projectRoot,
+    tsconfig: path.join(projectRoot, "tsconfig.json"),
+    membershipPolicy: readProjectMembershipPolicy(
+      path.join(projectRoot, "tsconfig.json"),
+    ),
+    inputHashes: {},
+    scratchDirectory: path.join(projectRoot, "disposed"),
+    result: {
+      type: "success" as const,
+      typescript: { "src/main.ts": "export const value = 1;\n" },
+      hostInputs: ["plugin.cjs", "tsconfig.json"],
+      dependencies: { "src/main.ts": ["src/types.d.ts"] },
+    },
+  });
+  const deliver = (
+    cached: ReturnType<typeof generation>,
+    spelling: string,
+    joins: boolean,
+  ) => {
+    let asked = 0;
+    const batches: TtscWatchInput[][] = [];
+    notifyWatchInputs(
+      {
+        reuseWatchInputs: true,
+        addWatchFiles: (inputs) => {
+          batches.push([...inputs]);
+        },
+        watchGeneration: () => {
+          ++asked;
+          return joins;
+        },
+      },
+      cached,
+      path.join(spelling, "src", "main.ts"),
+      {
+        consulted: [],
+        filesystem: DEFAULT_FILESYSTEM_OPERATIONS,
+        tsconfig: cached.tsconfig,
+      },
+    );
+    return { asked, batches };
+  };
+  const files = (batch: readonly TtscWatchInput[]) =>
+    batch.map((input) => input.file).sort();
+  try {
+    const direct = generation(physical);
+    assert.deepEqual(deliver(direct, physical, true), {
+      asked: 1,
+      batches: [],
+    });
+    const refused = deliver(direct, physical, false);
+    assert.equal(refused.asked, 1);
+    assert.deepEqual(
+      refused.batches.map(files),
+      [names.map((name) => path.join(physical, name)).sort()],
+      "a refused group leaves the module its own registration",
+    );
+    const through = generation(linked);
+    const typed = [linked, physical, linked].map((spelling) => {
+      const { asked, batches } = deliver(through, spelling, true);
+      assert.equal(asked, 0, "a linked project registers each module alone");
+      assert.deepEqual(batches.map(files), [
+        names.map((name) => path.join(spelling, name)).sort(),
+      ]);
+      const input = batches[0]!.find(
+        ({ file }) => file === path.join(spelling, "src", "types.d.ts"),
+      );
+      assert.ok(input !== undefined && Object.isFrozen(input));
+      return input;
+    });
+    assert.equal(typed[0], typed[2], "one spelling reuses its input");
+    assert.notEqual(typed[0], typed[1]);
+  } finally {
+    fs.rmSync(linked, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Prefer a list under the exact project key to an earlier alias of the file,
+ * find an alias by identity, and build that index once for all files.
+ */
+function assertDependencyListLookup(root: string): void {
+  const projectRoot = TestProject.physicalPath(root);
+  const main = path.join(projectRoot, "src", "main.ts");
+  const other = path.join(projectRoot, "src", "other.ts");
+  let enumerations = 0;
+  const dependencies = new Proxy<Record<string, string[]>>(
+    {
+      [main]: ["alias.d.ts"],
+      "src/main.ts": ["exact.d.ts"],
+      [other]: ["other.d.ts"],
+    },
+    {
+      ownKeys: (target) => {
+        ++enumerations;
+        return Reflect.ownKeys(target);
+      },
+    },
+  );
+  const state = envelopeDerivation({
+    projectRoot,
+    result: { type: "success", typescript: {} },
+  });
+  const select = (file: string, declared?: Record<string, string[]>) =>
+    selectDependencyEntries(state, { file, projectRoot }, declared);
+  assert.deepEqual(select(main, dependencies), ["exact.d.ts"]);
+  assert.equal(enumerations, 0, "an exact key needs no index");
+  assert.deepEqual(select(other, dependencies), ["other.d.ts"]);
+  assert.deepEqual(select(other, dependencies), ["other.d.ts"]);
+  // An inherited member of the producer's record declares nothing.
+  assert.equal(
+    select(path.join(projectRoot, "constructor"), dependencies),
+    undefined,
+  );
+  assert.equal(enumerations, 1, "every file shares one index");
+  assert.equal(select(main), undefined);
 }
