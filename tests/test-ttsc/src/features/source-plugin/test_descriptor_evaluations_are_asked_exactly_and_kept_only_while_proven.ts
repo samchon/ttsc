@@ -510,24 +510,26 @@ export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_whil
   assert.equal(load("index.cjs").count, 0);
 
   // An editor that is no Node hosts a load whose environment names no runtime.
-  const [host, located] = [process.execPath, process.env.TTSC_NODE_BINARY];
-  evaluator.probe = ({ binary }) =>
-    binary === file("tools/editor")
+  const located = process.env.TTSC_NODE_BINARY;
+  probed.clear();
+  evaluator.probe = ({ binary }) => {
+    probed.add(binary);
+    return binary === file("tools/editor")
       ? { status: 1 }
       : AuthoredDescriptorEvaluator.runtime(node);
+  };
   fs.appendFileSync(file("plugin/index.cjs"), "// hosted\n");
-  process.execPath = file("tools/editor");
-  try {
-    const hosted = load("index.cjs", undefined, {
-      TTSC_NODE_BINARY: undefined,
-    });
-    assert.deepEqual(
-      hosted.evaluations.map(({ command }) => command.binary),
-      [node],
-    );
-  } finally {
-    process.execPath = host;
-  }
+  const hosted = load(
+    "index.cjs",
+    undefined,
+    { TTSC_NODE_BINARY: undefined },
+    { host: file("tools/editor") },
+  );
+  assert.deepEqual(
+    hosted.evaluations.map(({ command }) => command.binary),
+    [node],
+  );
+  assert.deepEqual([...probed].slice(0, 2), [file("tools/editor"), "node"]);
   assert.equal(process.env.TTSC_NODE_BINARY, located, "lent for one load");
   assert.equal(load("index.cjs").count, 0, "one runtime, one answer");
   fs.appendFileSync(file("plugin/index.cjs"), "// moved\n");

@@ -107,6 +107,8 @@ import { validatePluginSource } from "./validatePluginSource";
  *   native environment-name identity. Defaults to `process.env` for CLI
  *   callers, so ambient behavior is unchanged.
  * @param options.file - Path to the tsconfig/jsconfig file.
+ * @param options.host - Runtime of this process, for a load whose environment
+ *   names none.
  * @param options.pluginConfigDir - Caller-declared consumer directory for
  *   plugin packages, factory contexts and config-file discovery.
  * @param options.projectRoot - Override the source root, native working
@@ -139,6 +141,12 @@ export function loadProjectPlugins(options: {
 
   /** Explicit project config, resolved from cwd. */
   file?: string;
+
+  /**
+   * Runtime of this process, asked when no environment names one;
+   * `process.execPath` by default.
+   */
+  host?: string;
 
   /**
    * Record store the caller already opened for this invocation, so its later
@@ -625,6 +633,7 @@ export namespace loadProjectPlugins {
       effectiveEnv,
       identities,
       additionalProjectRoots,
+      options.host,
     );
     // An evaluation runs a descriptor for as long as it likes.
     if (evaluated.some((entry) => !entry.recorded)) cache.forget();
@@ -2743,6 +2752,7 @@ function withPluginLoaderEnv<T>(
   loadEnv: NodeJS.ProcessEnv,
   identities: PluginContentIdentities.Store | undefined,
   additionalProjectRoots: readonly string[],
+  host: string | undefined,
 ): T {
   const previousNode = process.env.TTSC_NODE_BINARY;
   const previousTtsx = process.env.TTSC_TTSX_BINARY;
@@ -2754,6 +2764,7 @@ function withPluginLoaderEnv<T>(
       process.cwd(),
       identities,
       additionalProjectRoots,
+      host,
     );
     if (node !== undefined) process.env.TTSC_NODE_BINARY = node;
   }
