@@ -8,6 +8,8 @@
 package linthost
 
 import (
+  "maps"
+  "strconv"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -160,6 +162,14 @@ func noDupeElseIfEqualTokens(file *shimast.SourceFile, left, right *shimast.Node
   if leftText == "" || rightText == "" {
     return false
   }
+  if leftText == rightText {
+    return true
+  }
+  // The scanner alone reads the text after a substitution and the body of a
+  // regular expression as code, so `//` there would hide a difference.
+  if noDupeElseIfHoldsRawText(left) || noDupeElseIfHoldsRawText(right) {
+    return false
+  }
 
   leftScanner := shimscanner.NewScanner()
   leftScanner.SetText(leftText)
@@ -180,8 +190,21 @@ func noDupeElseIfEqualTokens(file *shimast.SourceFile, left, right *shimast.Node
   }
 }
 
+func noDupeElseIfHoldsRawText(node *shimast.Node) bool {
+  found := false
+  walkDescendants(node, func(child *shimast.Node) {
+    switch child.Kind {
+    case shimast.KindRegularExpressionLiteral, shimast.KindTemplateExpression, shimast.KindJsxText:
+      found = true
+    }
+  })
+  return found
+}
+
 // noExAssign: `try { } catch (e) { e = 1; }` — reassigning the catch
-// binding silently throws away the error.
+// binding silently throws away the error. Every name of a destructured
+// parameter and every form of write counts, and a nested declaration of the
+// same name hides the parameter.
 type noExAssign struct{}
 
 func (noExAssign) Name() string           { return "no-ex-assign" }
@@ -195,36 +218,113 @@ func (noExAssign) Check(ctx *Context, node *shimast.Node) {
   if binding == nil {
     return
   }
-  name := identifierText(binding.Name())
-  if name == "" {
-    return
-  }
-  walkAssignments(clause.Block, name, func(target *shimast.Node) {
-    ctx.Report(target, "Do not assign to the exception parameter.")
+  names := map[string]bool{}
+  noExAssignPatternNames(binding.Name(), names)
+  // A default inside a pattern is met through the pattern and by itself.
+  reported := map[*shimast.Node]bool{}
+  noExAssignWrites(clause.Block, names, func(target *shimast.Node) {
+    if !reported[target] {
+      reported[target] = true
+      ctx.Report(target, "Do not assign to the exception parameter.")
+    }
   })
 }
 
-// walkAssignments invokes `report` on every `<name> = ...` shape inside
-// `root`. It is retained for noExAssign's catch-block-local scan; class and
-// function assignment rules require checker binding identity and live in
-// their dedicated files.
-func walkAssignments(root *shimast.Node, name string, report func(*shimast.Node)) {
-  if root == nil {
+// noExAssignWrites reports every write below root to one of names that root and
+// the scopes under it do not declare again.
+func noExAssignWrites(root *shimast.Node, names map[string]bool, report func(*shimast.Node)) {
+  hidden := map[string]bool{}
+  noExAssignDeclaredNames(root, hidden)
+  visible := names
+  for name := range hidden {
+    if visible[name] {
+      visible = maps.Clone(visible)
+      delete(visible, name)
+    }
+  }
+  if len(visible) == 0 {
     return
   }
-  root.ForEachChild(func(child *shimast.Node) bool {
-    if child == nil {
-      return false
+  for _, target := range writeTargetIdentifiers(root) {
+    if visible[identifierText(target)] {
+      report(target)
     }
-    if child.Kind == shimast.KindBinaryExpression {
-      expr := child.AsBinaryExpression()
-      if expr != nil && expr.OperatorToken != nil && isAssignmentOperator(expr.OperatorToken.Kind) {
-        if identifierText(expr.Left) == name {
-          report(expr.Left)
-        }
+  }
+  root.ForEachChild(func(child *shimast.Node) bool {
+    noExAssignWrites(child, visible, report)
+    return false
+  })
+}
+
+// noExAssignDeclaredNames adds the names node declares for itself. A `var` in a
+// plain block of the clause writes the parameter instead of hiding it.
+func noExAssignDeclaredNames(node *shimast.Node, names map[string]bool) {
+  addList := func(list *shimast.Node) {
+    if list != nil && list.Kind == shimast.KindVariableDeclarationList && !shimast.IsVar(list) {
+      for _, declaration := range list.AsVariableDeclarationList().Declarations.Nodes {
+        noExAssignPatternNames(declaration.Name(), names)
       }
     }
-    walkAssignments(child, name, report)
+  }
+  addStatements := func(statements *shimast.NodeList) {
+    if statements == nil {
+      return
+    }
+    for _, statement := range statements.Nodes {
+      switch statement.Kind {
+      case shimast.KindVariableStatement:
+        addList(statement.AsVariableStatement().DeclarationList)
+      case shimast.KindFunctionDeclaration, shimast.KindClassDeclaration:
+        noExAssignPatternNames(statement.Name(), names)
+      }
+    }
+  }
+  switch node.Kind {
+  case shimast.KindBlock:
+    addStatements(node.AsBlock().Statements)
+  case shimast.KindCaseBlock:
+    if clauses := node.AsCaseBlock().Clauses; clauses != nil {
+      for _, clause := range clauses.Nodes {
+        addStatements(clause.AsCaseOrDefaultClause().Statements)
+      }
+    }
+  case shimast.KindForStatement:
+    addList(node.AsForStatement().Initializer)
+  case shimast.KindForInStatement, shimast.KindForOfStatement:
+    addList(node.AsForInOrOfStatement().Initializer)
+  case shimast.KindCatchClause:
+    if declaration := node.AsCatchClause().VariableDeclaration; declaration != nil {
+      noExAssignPatternNames(declaration.Name(), names)
+    }
+  default:
+    if !isFunctionLikeKind(node) {
+      return
+    }
+    if node.Kind == shimast.KindFunctionExpression {
+      noExAssignPatternNames(node.Name(), names)
+    }
+    for _, parameter := range node.Parameters() {
+      noExAssignPatternNames(parameter.Name(), names)
+    }
+    if body := node.Body(); body != nil {
+      collectHoistedVarsInto(body, func(name string, _ *shimast.Node) { names[name] = true })
+    }
+  }
+}
+
+// noExAssignPatternNames adds every name a binding name or pattern declares.
+func noExAssignPatternNames(name *shimast.Node, names map[string]bool) {
+  if name == nil {
+    return
+  }
+  if text := identifierText(name); text != "" {
+    names[text] = true
+    return
+  }
+  name.ForEachChild(func(element *shimast.Node) bool {
+    if element.Kind == shimast.KindBindingElement {
+      noExAssignPatternNames(element.Name(), names)
+    }
     return false
   })
 }
@@ -259,30 +359,29 @@ func (noMisleadingCharacterClass) Check(ctx *Context, node *shimast.Node) {
 
 // regexHasSurrogatePair reports whether the regex source text src contains
 // a non-BMP character (code point >= U+10000) inside a character class
-// without the `u` flag. Such characters are stored as surrogate pairs in
+// without the `u` or `v` flag. Such characters are stored as surrogate pairs in
 // the source and the class will only match one half of the pair.
 func regexHasSurrogatePair(src string) bool {
-  // Strip the trailing flags so we don't misread the `u` flag — it
-  // suppresses this rule.
   end := strings.LastIndex(src, "/")
-  if end < 0 {
+  if end < 0 || strings.ContainsAny(src[end+1:], "uv") {
     return false
   }
-  flags := src[end+1:]
-  if strings.ContainsRune(flags, 'u') {
-    return false
-  }
-  body := src[:end]
-  in := false
-  for _, r := range body {
-    switch r {
-    case '[':
-      in = true
-    case ']':
-      in = false
-    }
-    if in && r >= 0x10000 {
+  inClass, escaped := false, false
+  for _, r := range src[:end] {
+    if inClass && r >= 0x10000 {
       return true
+    }
+    if escaped {
+      escaped = false
+      continue
+    }
+    switch r {
+    case '\\':
+      escaped = true
+    case '[':
+      inClass = true
+    case ']':
+      inClass = false
     }
   }
   return false
@@ -316,15 +415,15 @@ func (noPrototypeBuiltins) Check(ctx *Context, node *shimast.Node) {
   if call == nil || call.Expression == nil {
     return
   }
-  if call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  callee := stripParens(call.Expression)
+  if callee == nil {
     return
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
+  member, ok := referenceMemberParts(callee)
+  if !ok || member.private || member.staticKey == nil {
     return
   }
-  method := identifierText(access.Name())
-  switch method {
+  switch method := *member.staticKey; method {
   case "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable":
     ctx.Report(node, "Do not access Object.prototype method '"+method+"' from target object.")
   }
@@ -345,7 +444,7 @@ func (noAsyncPromiseExecutor) Check(ctx *Context, node *shimast.Node) {
   if ne.Arguments == nil || len(ne.Arguments.Nodes) == 0 {
     return
   }
-  executor := ne.Arguments.Nodes[0]
+  executor := stripParens(ne.Arguments.Nodes[0])
   if executor == nil {
     return
   }
@@ -375,27 +474,30 @@ func (noControlRegex) Check(ctx *Context, node *shimast.Node) {
 
 // regexContainsControl reports whether the regex source text src contains a
 // literal control character (U+0000–U+001F, excluding \t, \n, \r) or a
-// \xNN / \uNNNN escape that resolves to a control character.
+// \xNN, \uNNNN or, in Unicode mode, \u{N} escape of one. An escape without its
+// digits spells the letter.
 func regexContainsControl(src string) bool {
+  unicodeMode := strings.ContainsAny(src[strings.LastIndexByte(src, '/')+1:], "uv")
+  isControl := func(digits string) bool {
+    value, err := strconv.ParseUint(digits, 16, 32)
+    return err == nil && value < 0x20
+  }
   for i := 0; i < len(src); i++ {
     c := src[i]
     if c == '\\' && i+1 < len(src) {
-      next := src[i+1]
-      if next == 'x' && i+3 < len(src) {
-        value := hexDigit(src[i+2])*16 + hexDigit(src[i+3])
-        if value >= 0 && value < 0x20 {
+      rest := src[i+2:]
+      switch src[i+1] {
+      case 'x':
+        if len(rest) >= 2 && isControl(rest[:2]) {
           return true
         }
-        i += 3
-        continue
-      }
-      if next == 'u' && i+5 < len(src) {
-        value := hexDigit(src[i+2])*4096 + hexDigit(src[i+3])*256 + hexDigit(src[i+4])*16 + hexDigit(src[i+5])
-        if value >= 0 && value < 0x20 {
+      case 'u':
+        if len(rest) >= 4 && isControl(rest[:4]) {
           return true
         }
-        i += 5
-        continue
+        if digits, _, closed := strings.Cut(rest, "}"); unicodeMode && closed && digits != "" && digits[0] == '{' && isControl(digits[1:]) {
+          return true
+        }
       }
       i++
       continue
@@ -449,12 +551,11 @@ func (noIrregularWhitespace) Check(ctx *Context, node *shimast.Node) {
         }
       })
     }
-    for _, span := range stringSpans {
-      if offset >= span[0] && offset < span[1] {
-        return true
-      }
+    // Offsets and spans both ascend, so a passed span is never asked again.
+    for len(stringSpans) != 0 && stringSpans[0][1] <= offset {
+      stringSpans = stringSpans[1:]
     }
-    return false
+    return len(stringSpans) != 0 && offset >= stringSpans[0][0]
   }
   for i, r := range text {
     if isIrregularWhitespace(r) && !inString(i) {

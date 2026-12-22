@@ -2603,7 +2603,7 @@ const user = { ["displayName"]: "Ada" };
 
 ### `no-useless-concat`
 
-Reject `"a" + "b"` and similar concatenations where every operand is a literal string.
+Reject `"a" + "b"` and similar concatenations where two string or template literals stand beside one `+` on the same line. A literal split over lines is allowed.
 
 Example:
 
