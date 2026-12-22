@@ -24,10 +24,13 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * 4. Reach old files through links older and newer than the reference: pointing
  *    a link elsewhere leaves its target's stamps old, so only the link's own
  *    show that the compile read another file (samchon/ttsc#2807).
+ * 5. Rename an old folder into place above an input, which moves only that
+ *    folder's change time (samchon/ttsc#2818), and add an entry to another,
+ *    which moves both of its times and stays recordable.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session stats and reads a real file; the returned hash and the thrown refusal and its reason are observed directly.
  * @evidence contracts/testing.md#independent-expectations The references are derived from the file's own device and modification stamp, so each expectation follows from ordering alone.
- * @evidence contracts/testing.md#distinguishing-cases A reference after the stamps, one before them, a map without the file's device, an unstamped session and an absent input separate admission from each refusal; each link place is admitted before it moves and refused after, beside an unlinked input that stays admitted.
+ * @evidence contracts/testing.md#distinguishing-cases A reference after the stamps, one before them, a map without the file's device, an unstamped session and an absent input separate admission from each refusal; each link place and a renamed folder are admitted before the move and refused after, beside a folder that gains an entry and stays admitted.
  * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export; the test owns its temporary file and removes it in finally.
  */
 export function test_runtimeinputcontents_refuses_inputs_the_clock_cannot_order(): void {
@@ -110,26 +113,33 @@ export function test_runtimeinputcontents_refuses_inputs_the_clock_cannot_order(
       ],
       ["ordered", false, true, "ordered", "ordered"],
     );
-    ordersEveryLink(root);
+    ordersEveryPath(root);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
 
 /**
- * Every place a link can stand on the way to an input: ordered while it is
- * older than the reference, refused once it moved, whether the session reads
- * the input before the move or after it.
+ * Every place a link or a renamed folder can stand on the way to an input:
+ * ordered while it is older than the reference, refused once it moved, whether
+ * the session reads the input before the move or after it. A folder that only
+ * gains an entry stays ordered.
  */
-function ordersEveryLink(temporary: string): void {
+function ordersEveryPath(temporary: string): void {
   const root = fs.realpathSync.native(temporary);
   const at = (...names: string[]): string => path.join(root, ...names);
-  for (const file of ["old/main.ts", "old/peer/main.ts", "new/main.ts"]) {
+  for (const file of [
+    "old/main.ts",
+    "old/peer/main.ts",
+    "new/main.ts",
+    "holder/plain/main.ts",
+    "package/lib/src/main.ts",
+    "package/staged/src/main.ts",
+  ]) {
     fs.mkdirSync(path.dirname(at(file)), { recursive: true });
     fs.writeFileSync(at(file), `export const file = "${file}";\n`);
   }
   fs.mkdirSync(at("old/sub"));
-  fs.mkdirSync(at("holder"));
   const link = (name: string, target: string): void =>
     fs.symlinkSync(target, at(name), "junction");
   const unlink = (name: string): void =>
@@ -143,21 +153,67 @@ function ordersEveryLink(temporary: string): void {
   link("above", at("holder"));
   link("listed", at("old"));
 
+  const point =
+    (name: string, target = "new"): (() => void) =>
+    () => {
+      unlink(name);
+      link(name, at(target));
+    };
+  const replace = (): void => {
+    fs.renameSync(at("package/lib"), at("package/earlier"));
+    fs.renameSync(at("package/staged"), at("package/lib"));
+  };
+  let added = 0;
+  const add = (): void =>
+    fs.writeFileSync(at("holder/plain", `${added++}.log`), "");
+
   const places: [
     place: string,
-    moved: string | undefined,
     read: string,
+    change: () => void,
+    outcome: "moved" | "ordered",
     listed?: boolean,
   ][] = [
-    ["a folder link above the input", "folder", at("folder/main.ts")],
-    ["the second link of a chain", "inner", at("outer/main.ts")],
-    ["the first link of a chain", "outer", at("outer/main.ts")],
-    ["a link below another link", "holder/deep", at("above/deep/main.ts")],
-    ["a listed folder", "listed", at("listed"), true],
-    ["no link at all", undefined, at("old/main.ts")],
+    [
+      "a folder link above the input",
+      at("folder/main.ts"),
+      point("folder"),
+      "moved",
+    ],
+    [
+      "the second link of a chain",
+      at("outer/main.ts"),
+      point("inner"),
+      "moved",
+    ],
+    ["the first link of a chain", at("outer/main.ts"), point("outer"), "moved"],
+    [
+      "a link below another link",
+      at("above/deep/main.ts"),
+      point("holder/deep"),
+      "moved",
+    ],
+    ["a listed folder", at("listed"), point("listed"), "moved", true],
+    [
+      "a folder renamed into place",
+      at("package/lib/src/main.ts"),
+      replace,
+      "moved",
+    ],
+    [
+      "a folder that gained an entry",
+      at("holder/plain/main.ts"),
+      add,
+      "ordered",
+    ],
     // The temporary folder's own spelling, which macOS reaches through a link
     // on another device.
-    ["the system's own link", undefined, path.join(temporary, "old/main.ts")],
+    [
+      "the system's own link",
+      path.join(temporary, "holder/plain/main.ts"),
+      add,
+      "ordered",
+    ],
   ];
   // Creating these links needs a privilege on Windows.
   if (process.platform !== "win32") {
@@ -165,13 +221,23 @@ function ordersEveryLink(temporary: string): void {
     link("near", at("old/sub"));
     link("old/sub/relative", "../peer");
     places.push(
-      ["the input itself", "file.ts", at("file.ts")],
-      ["a relative link", "old/sub/relative", at("near/relative/main.ts")],
+      [
+        "the input itself",
+        at("file.ts"),
+        point("file.ts", "new/main.ts"),
+        "moved",
+      ],
+      [
+        "a relative link",
+        at("near/relative/main.ts"),
+        point("old/sub/relative"),
+        "moved",
+      ],
     );
   }
 
   const device = fs.statSync(root, { bigint: true }).dev;
-  for (const [place, moved, read, listed] of places) {
+  for (const [place, read, change, outcome, listed] of places) {
     const stamped = new Map([[device, nextFilesystemTick()]]);
     const settle = (between?: () => void): string => {
       const session = RuntimeInputContents.open(
@@ -184,22 +250,16 @@ function ordersEveryLink(temporary: string): void {
       else assert.notEqual(session.observe([read])[0]![2], null, place);
       between?.();
       try {
-        session.settleLinks();
+        session.settlePaths();
       } catch (error) {
         assert.ok(error instanceof RuntimeInputContents.UnsettledInput, place);
         return error.unreferenced ? "unreferenced" : "moved";
       }
       return "ordered";
     };
-    const move = (): void => {
-      if (moved === undefined) return;
-      unlink(moved);
-      link(moved, moved === "file.ts" ? at("new/main.ts") : at("new"));
-    };
-    const expected = moved === undefined ? "ordered" : "moved";
     assert.deepEqual(
-      [settle(), settle(move), settle()],
-      ["ordered", expected, expected],
+      [settle(), settle(change), settle()],
+      ["ordered", outcome, outcome],
       place,
     );
   }
