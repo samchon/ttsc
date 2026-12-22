@@ -48,26 +48,44 @@ const inProcess = [
 ]
   .map((word) => JSON.stringify(word.replaceAll(path.sep, "/")))
   .join(" ");
+// The checks `go test` makes of every package before it runs the tests, as
+// defaultVetFlags of cmd/go names them.
+const checks = [
+  "atomic",
+  "bools",
+  "buildtag",
+  "directive",
+  "errorsas",
+  "ifaceassert",
+  "nilfunc",
+  "printf",
+  "slog",
+  "stringintconv",
+  "tests",
+].map((name) => `-${name}`);
+// Without a mode, test the first-party packages. "programs" tests the programs
+// instead. "vet" compiles and vets both with their tests, but links and runs
+// nothing, so one broken file is known within minutes.
+const mode = process.argv[2] ?? "test";
+if (!["test", "programs", "vet"].includes(mode))
+  throw new Error(`Unknown mode: ${mode}`);
 // The time of every top-level test, known only from Go's event stream.
 const tests = [];
-const populations = [refuseOwnPrograms(), refuseUnlistedLintTests()];
-const onlyPrograms = process.argv[2] === "programs";
-if (onlyPrograms) populations.push(refuseSystemFiles());
+const populations =
+  mode === "vet" ? [] : [refuseOwnPrograms(), refuseUnlistedLintTests()];
+if (mode === "programs") populations.push(refuseSystemFiles());
 populations.push(await run([
-  "test",
-  "-count=1",
-  "-exec",
-  inProcess,
-  ...(onlyPrograms ? programs : firstParty),
+  ...(mode === "programs" ? [] : firstParty),
+  ...(mode === "test" ? [] : programs),
   // Recursive Go patterns stop at nested module boundaries, including shims.
-  ...(onlyPrograms ? [] : ["shim/ast", "shim/compiler", "shim/vfs", "tools/gen_facade", "tools/gen_shims", "tools/shim_audit"]).map(
+  ...(mode === "programs" ? [] : ["shim/ast", "shim/compiler", "shim/vfs", "tools/gen_facade", "tools/gen_shims", "tools/shim_audit"]).map(
     (name) => `./packages/ttsc/${name}/...`,
   ),
 ]));
 // Modules outside go.work, each with one or two small test binaries. They run
 // together, because most of their time is a link that uses one processor. Every
 // one runs even when another fails.
-if (!onlyPrograms) populations.push(...await Promise.all([
+if (mode !== "programs") populations.push(...await Promise.all([
   ["packages/ttsc/test/go-transformer", "./..."],
   ["packages/ttsc/test/fixtures/process-observer", "./..."],
   // Its compile-probe folder builds only inside a host.
@@ -77,11 +95,7 @@ if (!onlyPrograms) populations.push(...await Promise.all([
   ["packages/ttsc/bridge/ast", "./..."],
   ["packages/ttsc/bridge/compiler", "./..."],
   ["packages/ttsc/bridge/vfs", "./..."],
-].map(([module, packages]) =>
-  run([
-    "-C", module, "test", "-count=1", "-exec", inProcess, packages,
-  ], { ...process.env, GOWORK: "off" }),
-)));
+].map(([module, packages]) => run([packages], module))));
 if (tests.length) {
   console.log("Slowest Go tests");
   for (const { Package, Test, Elapsed } of tests
@@ -170,20 +184,37 @@ function refuseSystemFiles() {
 // CI receipt gate. The console still reads like plain `go test`: package
 // lines print as they arrive, a test's own output prints only when it fails,
 // and the slowest tests are named at the end.
-async function run(args, env = process.env) {
+//
+// TTSC_CI_GO_VETTED says that the mode "vet" already passed for these files on
+// this system, so the tests do not repeat its checks. A `module` lies outside
+// go.work.
+async function run(packages, module) {
   const { COMPILE } = platformPackage;
-  const json = process.env.TTSC_CI_GO_JSON;
+  const json = mode === "vet" ? undefined : process.env.TTSC_CI_GO_JSON;
   if (json && !path.isAbsolute(json))
     throw new Error(`TTSC_CI_GO_JSON must be an absolute file path: ${json}`);
-  args.splice(
-    args.indexOf("test") + 1,
-    0,
-    ...COMPILE.flags,
-    ...(json ? ["-json"] : []),
-  );
+  const args = [
+    ...(module ? ["-C", module] : []),
+    ...(mode === "vet"
+      ? ["vet", ...COMPILE.flags, ...checks]
+      : [
+          "test",
+          ...COMPILE.flags,
+          ...(json ? ["-json"] : []),
+          ...(process.env.TTSC_CI_GO_VETTED ? ["-vet=off"] : []),
+          "-count=1",
+          "-exec",
+          inProcess,
+        ]),
+    ...packages,
+  ];
   const child = spawn("go", args, {
     cwd: root,
-    env: { ...env, ...COMPILE.env },
+    env: {
+      ...process.env,
+      ...COMPILE.env,
+      ...(module ? { GOWORK: "off" } : {}),
+    },
     stdio: ["inherit", json ? "pipe" : "inherit", "inherit"],
   });
   const exited = new Promise((resolve) => {
@@ -192,7 +223,7 @@ async function run(args, env = process.env) {
       resolve(1);
     });
     child.once("close", (code, signal) => {
-      if (signal) console.error(`Go test terminated by ${signal}`);
+      if (signal) console.error(`Go ${mode} terminated by ${signal}`);
       resolve(code ?? 1);
     });
   });

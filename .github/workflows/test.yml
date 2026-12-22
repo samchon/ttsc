@@ -13,8 +13,48 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Whatever does not compile fails here within minutes, and the jobs below then
+  # take no runner. Types come first, because they need no Go cache.
+  compile:
+    name: test (compile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+        id: install
+      # The test projects read the declarations of the packages, and Metro reads
+      # both forms of the adapters'. The jobs below only transpile.
+      - name: Type-check every package and test project
+        shell: bash
+        run: |
+          pnpm --filter "./packages/*" --filter "!./packages/ttsc-*" --filter "!./packages/graph-*" --filter "!@ttsc/metro" -r --no-bail exec tsc
+          pnpm --filter @ttsc/unplugin exec node scripts/emit-dual-declarations.mjs
+          pnpm --filter @ttsc/metro exec tsc
+          pnpm --filter "./tests/*" -r --no-bail exec tsc --noEmit -p tsconfig.json
+      # A type error must not hide a Go error.
+      - name: Restore Go modules and objects
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm run test:go:vet
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+
   test:
     name: test (${{ matrix.platform }})
+    needs: compile
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -44,7 +84,7 @@ jobs:
           go-version: ${{ steps.go.outputs.go-version }}
       - run: pnpm install --frozen-lockfile
       # Units run no native program, so they need only the JavaScript they import.
-      # build.yml reports the type errors; here one would hide every test result.
+      # The job `compile` has checked its types.
       - name: Prepare the JavaScript artifacts of the units
         id: unit-build
         run: |
@@ -65,6 +105,8 @@ jobs:
         env:
           # Go's event stream feeds the receipt gate; the console stays plain.
           TTSC_CI_GO_JSON: ${{ runner.temp }}/go-7.1.jsonl
+          # The other systems still vet the files that only they build.
+          TTSC_CI_GO_VETTED: ${{ runner.os == 'Linux' && '1' || '' }}
         run: |
           if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
           pnpm run test:go
@@ -162,6 +204,7 @@ jobs:
   # longest tests of the suite could start (config/test-go.mjs).
   programs:
     name: test (programs)
+    needs: compile
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -183,6 +226,8 @@ jobs:
           go-version: ${{ steps.go.outputs.go-version }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test:go:programs
+        env:
+          TTSC_CI_GO_VETTED: "1"
 
   boundaries:
     name: boundaries (${{ matrix.cell }})
