@@ -12,7 +12,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Ask with no readers, with each kind of reader record, and with a reader
  *    directory that is a file or a link. Only the ended reader's record goes,
- *    and one a machine crash emptied.
+ *    and one a machine crash emptied. No reader registers through the link.
  * 2. Register readers that differ in one part of their identity: each gets its
  *    own record, and the one of an ended reader goes.
  * 3. Put another process's record into this process's own reservation: the next
@@ -87,6 +87,11 @@ export function test_pluginbinaryuse_keeps_a_binary_for_every_unproven_reader():
   fs.mkdirSync(linked);
   fs.symlinkSync(nobody, path.join(linked, ".binary-users"), "junction");
   assert.equal(PluginBinaryUse.hasLiveOwners(linked), true);
+  assert.throws(
+    () => PluginBinaryUse.retain(linked, new Map()),
+    /invalid plugin binary reader directory/,
+  );
+  assert.deepEqual(fs.readdirSync(nobody), [], "no record leaves the cache");
 
   // 2. One record for each process, and none left of an ended one.
   const shared = path.join(root, "shared");

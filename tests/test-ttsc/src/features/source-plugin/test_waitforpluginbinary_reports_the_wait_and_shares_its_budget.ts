@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { SourceNativeRetirement } from "../../../../../packages/ttsc/src/internal/SourceNativeRetirement";
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
 import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
@@ -22,7 +23,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    50: it still ends at 100. A wait with 20 milliseconds left sleeps no
  *    longer.
  * 3. Publish the binary and release the lock between the wait's look at the binary
- *    and its look at the lock: the wait returns the binary.
+ *    and its look at the lock: the wait returns the binary, also when a native
+ *    reader still protected it at the first look.
  * 4. Wait without a lock: a published binary is returned, and without one the key
  *    is released at once (samchon/ttsc#421).
  *
@@ -127,6 +129,27 @@ export function test_waitforpluginbinary_reports_the_wait_and_shares_its_budget(
       wait({ quiet: true }, undefined, (...looked) => {
         fs.writeFileSync(binary, "");
         releasePluginBuildLock(lockDir, lease);
+        return inspectPluginBuildLock(...looked);
+      }),
+      { outcome: "published" },
+    );
+
+    // The same, with a native reader the holder settles before it releases.
+    fs.unlinkSync(binary);
+    const scope = SourceNativeRetirement.createScope("wait-test");
+    const guarded = SourceNativeRetirement.run(scope, () => {
+      const taken = acquire();
+      SourceNativeRetirement.begin("reader");
+      return taken;
+    });
+    lease = guarded;
+    assert.deepEqual(
+      wait({ quiet: true }, undefined, (...looked) => {
+        fs.writeFileSync(binary, "");
+        SourceNativeRetirement.run(scope, () => {
+          SourceNativeRetirement.settle("reader", "joined");
+          releasePluginBuildLock(lockDir, guarded);
+        });
         return inspectPluginBuildLock(...looked);
       }),
       { outcome: "published" },

@@ -192,12 +192,7 @@ function prunePluginCacheEntries(
   for (const entry of [...remaining].sort(
     (a, b) => b.lastUsedAt - a.lastUsedAt,
   )) {
-    if (pluginCacheEntryHasActiveBuild(entry)) {
-      protectedEntries.add(entry.dir);
-      continue;
-    }
-    if (options.now - entry.lastUsedAt > options.protectedAgeMs) continue;
-    if (protectedBytes >= options.targetBytes) continue;
+    if (options.now - entry.lastUsedAt > options.protectedAgeMs) break;
     if (protectedBytes + entry.size > options.targetBytes) continue;
     protectedEntries.add(entry.dir);
     protectedBytes += entry.size;
@@ -210,18 +205,6 @@ function prunePluginCacheEntries(
     if (removeCacheEntry(entry)) total -= entry.size;
   }
   return total;
-}
-
-/** Protect a binary while current or previous-protocol ownership may be live. */
-function pluginCacheEntryHasActiveBuild(entry: PluginCacheEntry): boolean {
-  const lockDir = `${entry.dir}.lock`;
-  try {
-    if (pluginCacheEntryHasLiveV2Build(entry)) return true;
-    return inspectPluginBuildLock(lockDir).state === "active";
-  } catch {
-    // Malformed or unreadable coordination state cannot disprove ownership.
-    return true;
-  }
 }
 
 /**
@@ -570,15 +553,15 @@ function removeUnusedLockRoot(
 
 /**
  * Acquire a key to delete what it protects. One generation whose qualified
- * holder ended may be retired before one acquisition retry. A deadline or
- * missing owner never authorizes GC stealing, and neither does a legacy lock.
+ * holder ended may be retired before one acquisition retry, and so may a lock of
+ * the oldest protocol, as a build does. A deadline or missing owner never
+ * authorizes GC stealing.
  */
 function acquireForRemoval(lockDir: string): PluginBuildLockLease | null {
   const lease = acquirePluginBuildLock(lockDir);
   if (lease !== null) return lease;
   const observed = inspectPluginBuildLock(lockDir);
   return observed.state === "abandoned" &&
-    observed.fence.protocol === "v3" &&
     reclaimPluginBuildLock(lockDir, observed.fence)
     ? acquirePluginBuildLock(lockDir)
     : null;

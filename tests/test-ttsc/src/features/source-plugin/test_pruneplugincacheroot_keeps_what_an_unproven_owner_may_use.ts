@@ -15,8 +15,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * ended.
  *
  * 1. Old entries: a lock of the previous protocol keeps its binary while its owner
- *    lives or its generation cannot be read, and not after its owner ended. A
- *    build whose lock was taken from it keeps the binary until it reports its
+ *    lives or its generation cannot be read, and not after its owner ended. The
+ *    same holds for a lock of the oldest protocol, which goes a month after it
+ *    was moved aside. A build whose lock was taken from it keeps the binary until it reports its
  *    end. A lock whose holder ended keeps nothing.
  * 2. A retired generation whose record names another generation, or that is a link,
  *    proves nothing: it stays, and so does the binary.
@@ -83,6 +84,21 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
   const free = seed("previous-free", 31);
   fs.mkdirSync(`${free}.lock.v2`);
 
+  // The oldest protocol, and a lock of it that was moved aside a month ago.
+  const oldest = (name: string, owner: object): string => {
+    const entry = seed(name, 31);
+    fs.mkdirSync(`${entry}.lock`);
+    fs.writeFileSync(
+      path.join(`${entry}.lock`, "owner.json"),
+      JSON.stringify(owner),
+    );
+    return entry;
+  };
+  const aside = path.join(root, `past.lock.retired-${"3".repeat(32)}`);
+  fs.mkdirSync(aside);
+  const month = new Date(now - 31 * 24 * 60 * 60 * 1000);
+  fs.utimesSync(aside, month, month);
+
   // A build whose lock another process took, such as after a stop.
   const robbed = seed("robbed", 31);
   const lost = acquire(robbed);
@@ -123,6 +139,9 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     previousLiving: previous("previous-living", living, "1".repeat(32)),
     previousUnreadable: previous("previous-unreadable", ended, "unreadable"),
     previousEnded: previous("previous-ended", ended, "2".repeat(32)),
+    oldestLiving: oldest("oldest-living", living),
+    oldestEnded: oldest("oldest-ended", ended),
+    aside,
     free,
     robbed,
     abandoned,
@@ -174,6 +193,7 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
   assert.deepEqual(present(entries), [
     "previousLiving",
     "previousUnreadable",
+    "oldestLiving",
     "robbed",
     "mismatched",
     "foreign",
