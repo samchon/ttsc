@@ -8,7 +8,10 @@ import {
   loadProjectPlugins,
   path,
 } from "../../../internal/ttsc/internal/project";
-import { createFakeGoBinary } from "../../../internal/ttsc/internal/source-build";
+import {
+  createFakeGoBinary,
+  fakeLocalGoEnvironment,
+} from "../../../internal/ttsc/internal/source-build";
 
 const childProcess = { ...nodeChildProcessForTrace, ...E2eProcessTrace };
 
@@ -168,10 +171,14 @@ export const test_loadprojectplugins_tracks_bun_esm_descriptor_dependencies =
 
     const fakeGo = path.join(root, "fake-go");
     fs.mkdirSync(fakeGo, { recursive: true });
-    const evaluatorEnv: NodeJS.ProcessEnv = {
+    const toolEnv = {
       ...process.env,
+      ...fakeLocalGoEnvironment(fakeGo),
       TTSC_GO_BINARY: createFakeGoBinary(fakeGo),
       TTSC_GO_CACHE_DIR: path.join(root, "go-cache"),
+    };
+    const evaluatorEnv: NodeJS.ProcessEnv = {
+      ...toolEnv,
       TTSC_NODE_BINARY: bunBinary,
     };
     delete evaluatorEnv.TTSC_BUN_DESCRIPTOR_SOURCE;
@@ -228,11 +235,7 @@ export const test_loadprojectplugins_tracks_bun_esm_descriptor_dependencies =
       ].join("\n"),
       "utf8",
     );
-    const workerEnv: NodeJS.ProcessEnv = {
-      ...process.env,
-      TTSC_GO_BINARY: createFakeGoBinary(fakeGo),
-      TTSC_GO_CACHE_DIR: path.join(root, "go-cache"),
-    };
+    const workerEnv: NodeJS.ProcessEnv = { ...toolEnv };
     delete workerEnv.TTSC_NODE_BINARY;
     delete workerEnv.TTSC_BUN_DESCRIPTOR_SOURCE;
     const fromBunParent = childProcess.spawnSync(bunBinary, [worker], {

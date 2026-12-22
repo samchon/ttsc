@@ -272,8 +272,10 @@ function fakeGoScript(root: string): string {
 }
 
 /**
- * Give a scripted Go lock fixture a stable local SDK and version observation.
- * The caller shares the returned environment across key and build actors.
+ * Give a scripted Go fixture a stable local SDK and version observation. The
+ * caller shares the returned environment across key and build actors. Without it
+ * the scripted tool reports no `GOROOT`, and the loader then runs `go env` and
+ * `go mod edit` again for every module file it reads.
  */
 function fakeLocalGoEnvironment(root: string): Record<string, string> {
   const sdk = path.join(root, "fake-go-sdk");
