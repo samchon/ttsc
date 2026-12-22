@@ -486,7 +486,7 @@ export class ResidentCheckWatchSession {
           : undefined;
       let asked = false;
       const pending = this.pendingChanges.get(EMIT_HOST_ENTRY);
-      const emitted =await WatchInputPublication.runAsync(
+      const emitted = awaitWatchInputPublication.runAsync(
         BuildExecution.runPreparedEmitSteps(
           {
             ...buildOptions,
