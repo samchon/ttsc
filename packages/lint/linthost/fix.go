@@ -127,7 +127,7 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
     }
     totalFixes += fixed
     state.followChanges(true, moved)
-    if _, refreshed := refreshCascadeProgram(prog, moved); !refreshed {
+    if !refreshCascadeProgram(prog, moved) {
       prog, code = reloadFixProgram(prog, opts, load, stderr)
       if code != 0 {
         return code
@@ -243,16 +243,17 @@ func reloadFixProgram(current *program, opts *subcommandOpts, options loadProgra
 // write has already reached disk, so one reconstruction reads the whole batch
 // at its new text, which is the batch order Session.ApplyAll uses for an
 // overlay. False means a path is not a source file and the caller reloads.
-func refreshCascadeProgram(prog *program, written []string) (cascadePass, bool) {
+func refreshCascadeProgram(prog *program, written []string) bool {
   if prog == nil || len(written) == 0 {
-    return cascadePass{}, true
+    return true
   }
+  before := prog.tsProgram
   updates, loads, ok := prog.applyChangedSources(written, nil)
-  pass := cascadePass{Parsed: prog.lastParsed, Loads: loads, Updates: updates}
   if cascadeObserved != nil {
-    *cascadeObserved = append(*cascadeObserved, pass)
+    parsed := replacedSources(before.SourceFiles(), prog.tsProgram.SourceFiles())
+    *cascadeObserved = append(*cascadeObserved, cascadePass{Parsed: parsed, Loads: loads, Updates: updates})
   }
-  return pass, ok
+  return ok
 }
 
 // fileFixes groups all pending automatic TextEdit fixes for a single file,

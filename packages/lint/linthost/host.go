@@ -109,9 +109,6 @@ type program struct {
   // A resident editor sets an overlay so unsaved buffers and in-memory fix
   // passes reach the compiler without a project copy (#2177, #2178).
   sourceFS vfs.FS
-  // lastParsed is how many SourceFiles the latest applyChangedSources replaced.
-  // A file whose text already matched is not counted.
-  lastParsed int
   // retainIncremental makes programDiagnostics carry upstream per-file
   // semantic diagnostics from one Program generation to the next, as
   // `tsc --watch` does (#2011). Only resident check-serve sets it: a one-shot
@@ -995,10 +992,6 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
   if !ok {
     return 0, 0, false
   }
-  var before []*shimast.SourceFile
-  if p.tsProgram != nil {
-    before = append([]*shimast.SourceFile(nil), p.tsProgram.SourceFiles()...)
-  }
   for _, path := range changed {
     if p.sourceFileByPath(path) == nil {
       continue
@@ -1009,12 +1002,24 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
       loads++
     }
   }
-  after := []*shimast.SourceFile(nil)
-  if p.tsProgram != nil {
-    after = p.tsProgram.SourceFiles()
-  }
-  p.lastParsed = replacedSources(before, after)
   return updates, loads, true
+}
+
+// rememberGeneration returns a function that puts the current generation back
+// after updates, with the checkers and the compiler report that belong to it. A
+// Program never changes, so it answers as before for the texts it was built
+// from. The caller has put those texts back first.
+func (p *program) rememberGeneration() (restore func()) {
+  tsProgram, checker, lookups := p.tsProgram, p.checker, p.lookups
+  diagnostics, diagnosticsOf := p.diagnostics, p.diagnosticsOf
+  return func() {
+    if p.tsProgram == tsProgram {
+      return
+    }
+    p.tsProgram, p.checker, p.lookups = tsProgram, checker, lookups
+    p.diagnostics, p.diagnosticsOf = diagnostics, diagnosticsOf
+    p.projectCycle = nil
+  }
 }
 
 // readSource reads a file through the program's overlay, or the operating
@@ -1039,7 +1044,8 @@ func (p *program) compilerHostFS() vfs.FS {
 
 // replacedSources counts files whose SourceFile pointer changed. The parse
 // cache returns the previous pointer when the text is unchanged, so a new
-// pointer is a file this generation parsed.
+// pointer is a file this generation parsed. It reads the whole list, so only an
+// observed command calls it.
 func replacedSources(before, after []*shimast.SourceFile) int {
   previous := make(map[string]*shimast.SourceFile, len(before))
   for _, file := range before {

@@ -453,13 +453,11 @@ func lspOverlayCommand(
       fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
       return nil, 2
     }
-    before := append([]*shimast.SourceFile(nil), prog.tsProgram.SourceFiles()...)
+    before := prog.tsProgram
     prog.applyChange(target)
-    parsed := 0
-    if prog.tsProgram != nil {
-      parsed = replacedSources(before, prog.tsProgram.SourceFiles())
+    if commandWork != nil {
+      commandWork.parsed(replacedSources(before.SourceFiles(), prog.tsProgram.SourceFiles()))
     }
-    commandWork.parsed(parsed)
   }
   if !converged {
     fmt.Fprintf(stderr, "@ttsc/lint: LSP %s cascade did not converge after %d passes\n", opts.command, maxPasses)
@@ -486,6 +484,7 @@ func borrowOverlayProgram(
     acquired, diags, _, err := acquireProgram(opts, engine.needsStandalone)
     if err == nil && len(diags) == 0 && acquired != nil && acquired.sourceFS != nil {
       prev, had := editorLint.overlay.Get(target)
+      putBack := acquired.rememberGeneration()
       if err := setOverlayText(acquired, target, start); err != nil {
         return nil, restore, release, 2
       }
@@ -496,6 +495,8 @@ func borrowOverlayProgram(
         } else {
           unsetOverlayText(acquired, target)
         }
+        putBack()
+        // The saved text can have moved while the command ran.
         acquired.applyChange(target)
       }
       return acquired, restore, release, 0

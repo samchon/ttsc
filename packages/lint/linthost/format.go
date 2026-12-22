@@ -154,7 +154,7 @@ func formatCascade(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
     }
     previous = writes
     state.followChanges(true, written)
-    if _, refreshed := refreshCascadeProgram(prog, written); !refreshed {
+    if !refreshCascadeProgram(prog, written) {
       prog, code = reloadFixProgram(prog, opts, load, stderr)
       if code != 0 {
         return formatOutcome{}, code

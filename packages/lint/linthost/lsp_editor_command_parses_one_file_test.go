@@ -16,7 +16,8 @@ import (
 //
 //  1. Fix no-var and prefer-const in a project with twenty other files.
 //  2. Require zero copied files, zero full loads, and one parsed file per
-//     writing pass. The disk text stays the original var declaration.
+//     writing pass. The disk text stays the original var declaration, and the
+//     daemon holds the very generation the command borrowed (#2567).
 //  3. Run a rule that never stops editing. The command fails and the resident
 //     document is the original text again.
 //  4. Run a rule whose edit gives the document a syntax error. The editor
@@ -52,6 +53,11 @@ func TestLSPEditorCommandParsesOneFile(t *testing.T) {
   if warmed.Code != 0 {
     t.Fatalf("warmup diagnostics code %d", warmed.Code)
   }
+  resident, _, _, err := acquireProgram(base, false)
+  if err != nil || resident == nil {
+    t.Fatalf("resident program: %v", err)
+  }
+  warm := resident.tsProgram
   uriArg, _ := json.Marshal(uri)
   args, _ := json.Marshal([]json.RawMessage{uriArg})
   resp := sendEditorRequest(t, base, serveLSPRequest{
@@ -82,6 +88,9 @@ func TestLSPEditorCommandParsesOneFile(t *testing.T) {
     }
   }
   assertFileText(t, main, "var legacy = 1;\nexport {};\n")
+  if resident.tsProgram != warm {
+    t.Fatal("the command left another generation than the one it borrowed")
+  }
 
   const looping = "editor-command/loop"
   installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
