@@ -36,27 +36,24 @@ populations.push(await run([
     (name) => `./packages/ttsc/${name}/...`,
   ),
 ]));
-// This maintained fixture has its own dependency-free module outside go.work.
-// Run its direct units independently without changing consumer workspace inputs.
-populations.push(await run([
-  "-C", "packages/ttsc/test/go-transformer", "test", "-count=1", "-exec", inProcess, "./...",
-], { ...process.env, GOWORK: "off" }));
-// The process-lifetime observer is another standalone fixture module. Its
-// original-handle units must run even when another Go population fails.
-populations.push(await run([
-  "-C", "packages/ttsc/test/fixtures/process-observer", "test", "-count=1", "-exec", inProcess, "./...",
-], { ...process.env, GOWORK: "off" }));
-// The shared native cache-probe fixture owns its portable gate receipt tests.
-// Keep this standalone module independent of product and observer failures.
-populations.push(await run([
-  "-C", "packages/unplugin/test/fixtures/native-transform-producer", "test", "-count=1", "-exec", inProcess, ".",
-], { ...process.env, GOWORK: "off" }));
-// The 7.1 bridges are standalone modules: Go admits their imports of the
-// compiler's internal tree only inside their own module graph.
-for (const bridge of ["ast", "compiler", "vfs"])
-  populations.push(await run([
-    "-C", `packages/ttsc/bridge/${bridge}`, "test", "-count=1", "-exec", inProcess, "./...",
-  ], { ...process.env, GOWORK: "off" }));
+// Modules outside go.work, each with one or two small test binaries. They run
+// together, because most of their time is a link that uses one processor. Every
+// one runs even when another fails.
+populations.push(...await Promise.all([
+  ["packages/ttsc/test/go-transformer", "./..."],
+  ["packages/ttsc/test/fixtures/process-observer", "./..."],
+  // Its compile-probe folder builds only inside a host.
+  ["packages/unplugin/test/fixtures/native-transform-producer", "."],
+  // Go admits the bridges' imports of the compiler's internal tree only inside
+  // their own module graph.
+  ["packages/ttsc/bridge/ast", "./..."],
+  ["packages/ttsc/bridge/compiler", "./..."],
+  ["packages/ttsc/bridge/vfs", "./..."],
+].map(([module, packages]) =>
+  run([
+    "-C", module, "test", "-count=1", "-exec", inProcess, packages,
+  ], { ...process.env, GOWORK: "off" }),
+)));
 process.exitCode = populations.find((status) => status !== 0) ?? 0;
 
 // A test can still start a program by its path: its own binary, or the Go SDK it
