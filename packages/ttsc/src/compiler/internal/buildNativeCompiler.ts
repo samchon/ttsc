@@ -20,6 +20,8 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * identity are established by the owning builder; metadata labels alone do not
  * certify every toolchain upgrade.
  *
+ * @param options The project, its environment and the installed package.
+ * @param build Builds the host from the request this function composes.
  * @returns Absolute path to the compiled host executable.
  * @evidence contracts/common.md#principled-implementation The source-plugin artifact owner builds cmd/ttsc against the selected line and its configured compiler source. It keys the overlay content, with the package version and module text as supplemental inputs.
  * @evidence contracts/common.md#clear-and-simple-design This adapter supplies the host source, cache anchor and version tokens while buildSourcePlugin owns compilation, locking and artifact admission.
@@ -32,29 +34,34 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  *
  * @evidence contracts/portability.md#os-neutral-implementation Node path joining selects the package source directory and the owning builder selects native executable/toolchain behavior; no shell command or fixed platform executable name is constructed here.
  */
-export function buildNativeCompiler(options: {
-  /** Project anchor used by the owning source-plugin cache resolver. */
-  cacheBaseDir: string;
+export function buildNativeCompiler(
+  options: {
+    /** Project anchor used by the owning source-plugin cache resolver. */
+    cacheBaseDir: string;
 
-  /** Optional explicit cache directory, interpreted by the artifact builder. */
-  cacheDir?: string;
+    /** Optional explicit cache directory, interpreted by the artifact builder. */
+    cacheDir?: string;
 
-  /** Complete environment used to select and key the native host build. */
-  env?: NodeJS.ProcessEnv;
+    /** Complete environment used to select and key the native host build. */
+    env?: NodeJS.ProcessEnv;
 
-  /** Installed ttsc package containing cmd/ttsc and its module metadata. */
-  packageRoot: string;
+    /** Installed ttsc package containing cmd/ttsc and its module metadata. */
+    packageRoot: string;
 
-  /**
-   * The compiler line of the project at cacheBaseDir when the caller already
-   * resolved it (`CompilerTarget.resolve`); resolved here otherwise.
-   */
-  line?: CompilerTarget.Line;
-}): string {
+    /**
+     * The compiler line of the project at cacheBaseDir when the caller already
+     * resolved it (`CompilerTarget.resolve`); resolved here otherwise.
+     */
+    line?: CompilerTarget.Line;
+  },
+  build: (
+    request: Parameters<typeof buildSourcePlugin>[0],
+  ) => string = buildSourcePlugin,
+): string {
   const callerEnv = SidecarEnvironment.merge(options.env ?? process.env);
   const line =
     options.line ?? CompilerTarget.resolve(options.cacheBaseDir, callerEnv);
-  return buildSourcePlugin({
+  return build({
     baseDir: options.cacheBaseDir,
     cacheDir: options.cacheDir,
     env: CompilerTarget.buildEnv(callerEnv, line, options.cacheBaseDir),
