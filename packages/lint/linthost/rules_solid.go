@@ -630,8 +630,11 @@ func (s *solidState) reportComponentsReturnOnce(ctx *Context) {
       ctx.Report(ret, "Solid components run once; move early return conditions inside JSX.")
     }
     last := returns[len(returns)-1].AsReturnStatement()
-    if last != nil && solidIsConditional(stripParens(last.Expression)) {
-      ctx.Report(last.Expression, "Move conditional component returns inside JSX.")
+    if last == nil {
+      continue
+    }
+    if value := stripParens(last.Expression); solidIsConditional(value) {
+      ctx.Report(value, "Move conditional component returns inside JSX.")
     }
   }
 }
@@ -873,7 +876,8 @@ func (s *solidState) reportPreferClassList(ctx *Context) {
     if name != "class" && name != "className" {
       continue
     }
-    if solidOpeningHasAttr(attr.Parent, "classList") {
+    // An attribute stands in the attribute list of its element.
+    if attr.Parent != nil && solidOpeningHasAttr(attr.Parent.Parent, "classList") {
       continue
     }
     expr := solidJSXAttrExpression(attr)
@@ -1078,6 +1082,10 @@ func (s *solidState) reportStyleProp(ctx *Context) {
 // the outer container.
 func (s *solidState) reportValidateJSXNesting(ctx *Context) {
   for _, opening := range s.jsxOpenings {
+    // The parent of a self-closing element is the element around it.
+    if opening.Kind != shimast.KindJsxOpeningElement {
+      continue
+    }
     parentTag := solidJSXOpeningTag(opening)
     forbidden := solidJSXForbiddenChildren(parentTag)
     if len(forbidden) == 0 {
@@ -1209,9 +1217,9 @@ func solidFunctionName(node *shimast.Node) string {
       return identifierText(decl.Name())
     }
   case shimast.KindFunctionExpression:
-    expr := node.AsFunctionExpression()
-    if expr != nil {
-      return identifierText(expr.Name())
+    // Without a name of its own it takes the name of its variable.
+    if name := identifierText(node.AsFunctionExpression().Name()); name != "" {
+      return name
     }
   }
   if node.Parent != nil && node.Parent.Kind == shimast.KindVariableDeclaration {
