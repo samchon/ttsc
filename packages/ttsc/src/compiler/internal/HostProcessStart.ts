@@ -40,15 +40,6 @@ export namespace HostProcessStart {
    * The lock of this thread: the one its creator handed on, or its own. The
    * first cell is one while the lock is taken. The second is one from the first
    * {@link handOn} on.
-   *
-   * @evidence contracts/common.md#principled-implementation Shared memory is the one state that every thread of the process sees at once.
-   * @evidence contracts/common.md#clear-and-simple-design Two 32-bit integers, each zero or one, stand in one shared memory.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The lock belongs to the starting code and replaces no global operation.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states where the lock comes from and what each cell means.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation Shared memory behaves the same on every platform.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms A value runs no algorithm.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A value computes nothing.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Eight bytes live as long as the threads that share them.
    */
   export const lock: Int32Array =
     received(workerData) ?? new Int32Array(new SharedArrayBuffer(8));
