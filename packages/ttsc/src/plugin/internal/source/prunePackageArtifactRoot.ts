@@ -14,6 +14,12 @@ import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
  * passed here. Metadata accounting is bounded and cannot establish a hard disk
  * ceiling while another process writes or a protected generation remains.
  *
+ * Counting stops at the entry limit, and a population that large is reclaimed
+ * like one over the size limit; refusing it would exempt the largest roots from
+ * both limits. Removal unlinks an entry that is a link and never follows it.
+ *
+ * @param options.inspect Metadata of one entry, replaceable by tests.
+ * @param options.maxEntries Entries a kept population may have.
  * @evidence contracts/common.md#principled-implementation The same maintenance and native-guard gates used by the owning Go cache precede deletion of the sibling artifact population.
  * @evidence contracts/common.md#clear-and-simple-design One idle/size decision reclaims a complete base-and-overlay generation, leaving future builds to prepare a fresh root.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown files, aliases and unresolved native owners refuse reclamation rather than being silently ignored.
@@ -21,12 +27,16 @@ import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
  * @evidence contracts/portability.md#os-neutral-implementation Native path, directory and metadata APIs inspect ordinary entries on Windows and POSIX.
  * @evidence contracts/performance.md#efficient-algorithms A bounded metadata walk visits at most 100000 entries and six directory levels; it reads no body bytes.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work This routine decides deletion from mutable ownership and filesystem state, not reusable compilation identity.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Sixteen GiB or 30 idle days triggers best-effort generation removal; active/unknown owners, locked files and errors can defer reclamation without a hard ceiling.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Sixteen GiB, 100000 entries or 30 idle days triggers best-effort generation removal; active/unknown owners, locked files and errors can defer reclamation without a hard ceiling.
  */
 export function prunePackageArtifactRoot(
   goBuildRoot: string,
   artifactRoot: string,
   now: number = Date.now(),
+  options: {
+    inspect?: (file: string) => IArtifactEntry;
+    maxEntries?: number;
+  } = {},
 ): void {
   let intent:
     | GoBuildCacheCoordination.GoBuildCacheCoordinationRecord
@@ -65,8 +75,12 @@ export function prunePackageArtifactRoot(
     const marker = path.join(physical, ".last-used");
     const lastUsed = SourceBuildCacheLayout.readTimestamp(marker);
     const expired = lastUsed !== null && now - lastUsed > 30 * DAY_MS;
-    const bytes = countArtifactBytes(physical);
-    if (expired || bytes > 16 * GIB) fs.rmSync(physical, { recursive: true });
+    const oversized = exceedsArtifactBudget(
+      physical,
+      options.maxEntries ?? 100000,
+      options.inspect ?? fs.lstatSync,
+    );
+    if (expired || oversized) fs.rmSync(physical, { recursive: true });
   } catch {
     // A failed ownership observation or locked Windows body defers collection.
   } finally {
@@ -77,24 +91,36 @@ export function prunePackageArtifactRoot(
 const DAY_MS = 24 * 60 * 60 * 1000;
 const GIB = 1024 * 1024 * 1024;
 
-function countArtifactBytes(root: string): number {
+/** What the count reads of one entry. */
+type IArtifactEntry = Pick<
+  fs.Stats,
+  "isDirectory" | "isFile" | "isSymbolicLink" | "size"
+>;
+
+/**
+ * Whether `root` holds more than 16 GiB or `maxEntries` entries. An entry that
+ * no artifact writer makes throws, which keeps the whole root.
+ */
+function exceedsArtifactBudget(
+  root: string,
+  maxEntries: number,
+  inspect: (file: string) => IArtifactEntry,
+): boolean {
   let entries = 0;
   let total = 0;
-  const walk = (directory: string, depth: number): void => {
+  const walk = (directory: string, depth: number): boolean => {
     if (depth > 6) throw new Error("artifact directory depth exceeds policy");
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-      if (++entries > 100000)
-        throw new Error("artifact entry count exceeds policy");
-      const child = path.join(directory, entry.name);
-      const info = fs.lstatSync(child);
+    for (const name of fs.readdirSync(directory)) {
+      if (++entries > maxEntries) return true;
+      const child = path.join(directory, name);
+      const info = inspect(child);
       if (info.isSymbolicLink()) throw new Error("aliased artifact entry");
-      if (info.isDirectory()) walk(child, depth + 1);
-      else if (info.isFile()) total += info.size;
+      if (info.isDirectory()) {
+        if (walk(child, depth + 1)) return true;
+      } else if (info.isFile()) total += info.size;
       else throw new Error("unknown artifact entry");
-      if (!Number.isSafeInteger(total))
-        throw new Error("artifact size exceeds policy");
     }
+    return false;
   };
-  walk(root, 0);
-  return total;
+  return walk(root, 0) || total > 16 * GIB;
 }
