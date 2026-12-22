@@ -195,6 +195,25 @@ export namespace RuntimeBuildInputs {
       });
     if (identities === undefined)
       return refuse("content-identity-store-unavailable");
+    // The compiler's library lies beside its executable, and every project of
+    // the store selects from it.
+    let library: string | undefined;
+    try {
+      library = path.dirname(fs.realpathSync.native(execution.tsgo.binary));
+    } catch {
+      /* Its files keep each project's own record. */
+    }
+    const openContents = (
+      codec?: RuntimeInputContents.Codec,
+      stamped?: boolean | ReadonlyMap<bigint, bigint>,
+    ): RuntimeInputContents.Session =>
+      RuntimeInputContents.open(
+        execution.tsconfig,
+        identities,
+        codec,
+        stamped,
+        library,
+      );
     let inspected: ReturnType<typeof CompilerArgumentsInspection.inspect>;
     try {
       inspected = CompilerArgumentsInspection.inspect(
@@ -338,12 +357,7 @@ export namespace RuntimeBuildInputs {
       output: string,
       stamped: boolean | ReadonlyMap<bigint, bigint>,
     ): Generator<void, void> {
-      const contents = RuntimeInputContents.open(
-        execution.tsconfig,
-        identities,
-        RuntimeInputProof.textCodec,
-        stamped,
-      );
+      const contents = openContents(RuntimeInputProof.textCodec, stamped);
       const manifests: Record<string, string> = {};
       try {
         traced = yield* CompilerTraceObservations.observeSteps({
@@ -571,11 +585,7 @@ export namespace RuntimeBuildInputs {
               first?: readonly string[],
             ): string | undefined => {
               if (result.compilerObservations === undefined) return "";
-              const contents = RuntimeInputContents.open(
-                execution.tsconfig,
-                identities,
-                RuntimeInputProof.textCodec,
-              );
+              const contents = openContents(RuntimeInputProof.textCodec);
               try {
                 return RuntimeInputProof.replay(
                   result.compilerObservations,
@@ -594,11 +604,7 @@ export namespace RuntimeBuildInputs {
               first?: readonly string[],
             ): Generator<void, string | undefined> {
               if (result.compilerObservations === undefined) return "";
-              const contents = RuntimeInputContents.open(
-                execution.tsconfig,
-                identities,
-                RuntimeInputProof.textCodec,
-              );
+              const contents = openContents(RuntimeInputProof.textCodec);
               try {
                 return yield* RuntimeInputProof.replaySteps(
                   result.compilerObservations,
@@ -803,10 +809,7 @@ export namespace RuntimeBuildInputs {
           // The selected sources are witnessed first: their physical
           // directories name the package scopes whose manifests, present or
           // absent, are inputs of the same compile.
-          const contents = RuntimeInputContents.open(
-            execution.tsconfig,
-            identities,
-          );
+          const contents = openContents();
           const inputs = new Set([
             ...listed,
             ...execution.project.configPaths,

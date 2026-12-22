@@ -22,13 +22,13 @@ import { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheF
  * hit cost more than the compile it replaced.
  *
  * @evidence contracts/common.md#principled-implementation A row pairs one file's content hash with its physical path and its device, inode, mode, size, modification and change stamps, written only around an actual byte read whose metadata held still. It stands only while all of them still match and both stamps precede the store's same-device reference; current absence is observed separately.
- * @evidence contracts/common.md#clear-and-simple-design One record per subject holds every row, so a population costs one record read, and each file is judged alone, so a change costs that file's bytes.
+ * @evidence contracts/common.md#clear-and-simple-design One record per subject, and one for the files all subjects share, hold every row, so a population costs at most two record reads, and each file is judged alone, so a change costs that file's bytes.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unavailable, unseparable or moved observations read real content, a file that moves during its read fails the capture, and compiler selection is never inferred from recorded paths.
  * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes content reuse from source selection, states the regression this shape prevents and the metadata authority and fallback.
  * @evidence contracts/portability.md#os-neutral-implementation Native lstat, realpath and bigint metadata retain physical targets and device-specific stamp authority, without platform case guesses.
  * @evidence contracts/performance.md#efficient-algorithms A capture reads one record and performs one native metadata request per selected path plus one physical resolution per distinct directory; it reads the bytes only of files whose row no longer holds.
  * @evidence contracts/performance.md#reuse-equivalent-work Captures in any process share a file's hash while that file's separable metadata and physical path equal the row's; an edit, replacement, retarget or fresh stamp withdraws that row alone.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The collected identity store owns one record per subject, rewritten to the rows of the latest population only when a row changed; a session's maps live until it closes, and no handle is retained.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The collected identity store owns one record per subject, rewritten to the rows of the latest population only when a row changed, and one per shared directory, bounded by its files; a session's maps live until it closes, and no handle is retained.
  */
 export namespace RuntimeInputContents {
   /**
@@ -140,6 +140,10 @@ export namespace RuntimeInputContents {
    *   the bytes the compiler read. A map supplies the clock references of a
    *   store opened before an earlier compile instead, for a compile whose
    *   witnesses are taken by a later process.
+   * @param shared Physical directory whose files every project of the store
+   *   selects, such as the compiler's own library. Their rows lie in one record
+   *   per store under the same proof rules, so the next project reads none of
+   *   them again (samchon/ttsc#2205).
    * @evidence contracts/common.md#principled-implementation A non-link entry's physical path is its directory's physical path plus its own name, so one resolution per directory states what a resolution per file stated; link entries keep their own resolution. A read is bracketed by equal metadata and physical observations, and a row is recorded only when both were separable.
    * @evidence contracts/common.md#clear-and-simple-design Record reading, per-path witnessing and publication are the session's three steps; the identity store keeps location, version and collection.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing, foreign or malformed records and rows mean a real read, never an empty or guessed hash; a non-missing native error never becomes absence.
@@ -154,25 +158,35 @@ export namespace RuntimeInputContents {
     store: PluginContentIdentities.Store | undefined,
     codec: Codec = RAW,
     stamped: boolean | ReadonlyMap<bigint, bigint> = false,
+    shared?: string,
   ): Session {
-    const location =
-      store === undefined
-        ? undefined
-        : PluginContentIdentities.recordLocation(
-            store,
-            `${KIND}:${codec.name}`,
-            subject,
-          );
-    const known =
-      store === undefined || location === undefined
-        ? new Map<string, StoredRow>()
-        : readRecord(location, store.version, subject);
+    const ledger = (subject: string): Ledger => {
+      const location =
+        store === undefined
+          ? undefined
+          : PluginContentIdentities.recordLocation(
+              store,
+              `${KIND}:${codec.name}`,
+              subject,
+            );
+      return {
+        subject,
+        location,
+        known:
+          store === undefined || location === undefined
+            ? new Map<string, StoredRow>()
+            : readRecord(location, store.version, subject),
+        current: new Map(),
+        changed: false,
+        reused: false,
+      };
+    };
+    const own = ledger(subject);
+    // Read with the first file it holds, so a session without one never pays.
+    let common: Ledger | undefined;
     const directories = new Map<string, string>();
     const observed = new Map<string, Row>();
-    const current = new Map<string, StoredRow>();
     let contentReads = 0;
-    let changed = false;
-    let reused = false;
 
     const directory = (location: string): string => {
       let physical = directories.get(location);
@@ -223,15 +237,21 @@ export namespace RuntimeInputContents {
             false,
           );
       }
-      const row = known.get(file);
+      // Projects reach a shared file by their own spellings, so its row is
+      // named by its physical path.
+      const isShared =
+        shared !== undefined && before.physical.startsWith(shared + path.sep);
+      const record = isShared ? (common ??= ledger(shared)) : own;
+      const name = isShared ? before.physical : file;
+      const row = record.known.get(name);
       if (
         state.separable &&
         row !== undefined &&
         row[0] === before.physical &&
         row[1] === state.signature
       ) {
-        reused = true;
-        current.set(file, row);
+        record.reused = true;
+        record.current.set(name, row);
         return [file, before.physical, row[2]];
       }
       const hash = codec.digest(fs.readFileSync(file));
@@ -247,8 +267,8 @@ export namespace RuntimeInputContents {
       )
         throw new Error("Compiler input changed during observation.");
       if (state.separable && settled.separable) {
-        current.set(file, [before.physical, state.signature, hash]);
-        changed = true;
+        record.current.set(name, [before.physical, state.signature, hash]);
+        record.changed = true;
       }
       return [file, before.physical, hash];
     };
@@ -286,31 +306,15 @@ export namespace RuntimeInputContents {
           return row;
         }),
       close: (complete = false) => {
-        if (location !== undefined && store !== undefined) {
-          // A session that witnessed its whole population replaces the record:
-          // a recorded path the population no longer selects, or no longer
-          // proves, leaves it. A partial one, such as a replay that stopped at
-          // the first moved input, keeps every row it did not witness; replacing
-          // the record with the few rows a failed proof reached made the next
-          // capture read every file again (samchon/ttsc#1859).
-          const rows = complete ? current : new Map([...known, ...current]);
-          if (changed || (complete && current.size !== known.size))
-            try {
-              fs.mkdirSync(path.dirname(location), { recursive: true });
-              SourceBuildCacheLayout.replaceCacheMetadataFile(
-                location,
-                JSON.stringify({
-                  format: FORMAT,
-                  version: store.version,
-                  subject,
-                  rows: Object.fromEntries(rows),
-                } satisfies IRecord),
-              );
-            } catch {
-              // A record is an optimization; the witnesses just read stand.
-            }
-          else if (reused) recordCacheFileUse(location);
-        }
+        // A session that witnessed its whole population replaces the record:
+        // a recorded path the population no longer selects, or no longer
+        // proves, leaves it. A partial one, such as a replay that stopped at
+        // the first moved input, keeps every row it did not witness; replacing
+        // the record with the few rows a failed proof reached made the next
+        // capture read every file again (samchon/ttsc#1859). One project never
+        // selects the whole shared population, so that record only gains rows.
+        publish(own, store, complete);
+        if (common !== undefined) publish(common, store, false);
         E2ETrace.capabilityResolution("runtime-input-content", {
           project: subject,
           inputs: observed.size,
@@ -421,6 +425,45 @@ export namespace RuntimeInputContents {
 
   /** A file's physical path, metadata signature and raw SHA-256. */
   type StoredRow = [physical: string, signature: string, hash: string];
+
+  /** One record as a session read it, with the rows the session proved. */
+  interface Ledger {
+    subject: string;
+    location: string | undefined;
+    known: Map<string, StoredRow>;
+    current: Map<string, StoredRow>;
+    changed: boolean;
+    reused: boolean;
+  }
+
+  /** Write a ledger whose rows changed, or stamp the use of an unchanged one. */
+  function publish(
+    ledger: Ledger,
+    store: PluginContentIdentities.Store | undefined,
+    complete: boolean,
+  ): void {
+    const { subject, location, known, current } = ledger;
+    if (location === undefined || store === undefined) return;
+    if (!ledger.changed && !(complete && current.size !== known.size)) {
+      if (ledger.reused) recordCacheFileUse(location);
+      return;
+    }
+    const rows = complete ? current : new Map([...known, ...current]);
+    try {
+      fs.mkdirSync(path.dirname(location), { recursive: true });
+      SourceBuildCacheLayout.replaceCacheMetadataFile(
+        location,
+        JSON.stringify({
+          format: FORMAT,
+          version: store.version,
+          subject,
+          rows: Object.fromEntries(rows),
+        } satisfies IRecord),
+      );
+    } catch {
+      // A record is an optimization; the witnesses just read stand.
+    }
+  }
 
   interface IRecord {
     format: string;
