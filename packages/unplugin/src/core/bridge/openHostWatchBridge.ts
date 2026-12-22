@@ -288,7 +288,7 @@ export function openHostWatchBridge(
     project.timer = timer;
   };
 
-  /** Let another module probe once the host has let go of the one that did. */
+  /** Owe the probe's run anew once a build has ended without it. */
   const handProbeOn = (record: string, project: BridgeProject): void => {
     const { probe } = project;
     if (probe === undefined || project.owed.has(probe.module)) return;
@@ -537,12 +537,11 @@ export function openHostWatchBridge(
           if (!project.watched) project.owed.clear();
         } else if (completed)
           for (const [key, owedIn] of project.owed) {
-            const probe =
-              project.probe?.module === key ? project.probe : undefined;
-            if (owedIn === pass || probe?.asked === false) continue;
+            if (owedIn === pass) continue;
             project.owed.delete(key);
             // The host was asked to run it and did not, so it holds it no more.
-            if (probe !== undefined) forget(project, key);
+            if (project.probe?.module === key && project.probe.asked)
+              forget(project, key);
           }
         handProbeOn(record, project);
         // A build that failed is not repeated for what it already knew.

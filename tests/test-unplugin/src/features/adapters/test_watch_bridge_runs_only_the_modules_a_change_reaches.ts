@@ -374,8 +374,10 @@ async function assertProjectSignal(): Promise<void> {
     // The module that shows what an unread input reaches is as current as the
     // others until it is asked, and another takes over if the host dropped it.
     assert.deepEqual(host.hear("loose.d.ts"), []);
+    host.begin();
     assert.deepEqual(MODULES.map(ask), [false, false, false]);
-    assert.deepEqual(host.advance(1_000), ["project"]);
+    host.bridge.compiled();
+    assert.deepEqual(host.advance(50), ["project"]);
     assert.deepEqual(MODULES.map(ask), [true, false, false]);
     host.begin();
     host.bridge.compiled();
