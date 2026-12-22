@@ -386,7 +386,9 @@ export namespace PluginBuildEnvironmentWitness {
    * preparation and build epochs in that trace; it does not change validation
    * or authorize publication. A supplied native observation map belongs to one
    * synchronous batch only; never reuse it after an await, delivery,
-   * environment mutation or publication boundary.
+   * environment mutation or publication boundary. `host` carries the ambient
+   * variables and the platform whose naming rule finds them, by default those
+   * of this process.
    *
    * @evidence contracts/common.md#principled-implementation Universal comparison requires every dependency to match its pre-read signature and immediately rejects a refused or changed path.
    * @evidence contracts/common.md#clear-and-simple-design Validation uses the same signature helper as capture, keeping identity and timestamp policy in one place.
@@ -403,6 +405,7 @@ export namespace PluginBuildEnvironmentWitness {
     observation?: string,
     currentReadings?: Map<string, string>,
     references?: ReadonlyMap<bigint, bigint>,
+    host: Pick<NodeJS.Process, "env" | "platform"> = process,
   ): boolean {
     let observed = 0;
     for (const [file, recorded] of witness) {
@@ -420,7 +423,7 @@ export namespace PluginBuildEnvironmentWitness {
         return false;
       let current = currentReadings?.get(file);
       if (current === undefined) {
-        current = currentSignature(file);
+        current = currentSignature(file, host);
         currentReadings?.set(file, current);
         ++observed;
         ++nativeObservations;
@@ -600,7 +603,10 @@ export namespace PluginBuildEnvironmentWitness {
     return digest;
   }
 
-  function currentSignature(file: string): string {
+  function currentSignature(
+    file: string,
+    host: Pick<NodeJS.Process, "env" | "platform"> = process,
+  ): string {
     if (file.startsWith(CONTENT_PREFIX)) {
       try {
         return executableDigest(file.slice(CONTENT_PREFIX.length));
@@ -609,7 +615,7 @@ export namespace PluginBuildEnvironmentWitness {
       }
     }
     if (file.startsWith(ENVIRONMENT_PREFIX))
-      return environmentSignature(file.slice(ENVIRONMENT_PREFIX.length));
+      return environmentSignature(file.slice(ENVIRONMENT_PREFIX.length), host);
     if (file.startsWith(LINK_PREFIX))
       return linkSignature(file.slice(LINK_PREFIX.length));
     if (file.startsWith(DIRECTORY_PREFIX))
@@ -626,15 +632,18 @@ export namespace PluginBuildEnvironmentWitness {
   const ENVIRONMENT_PREFIX = "\0environment:";
   const TOOLCHAIN_PROBE = "\0requires-toolchain-probe";
 
-  function environmentSignature(name: string): string {
+  function environmentSignature(
+    name: string,
+    host: Pick<NodeJS.Process, "env" | "platform">,
+  ): string {
     const actualName =
-      process.platform === "win32"
-        ? Object.keys(process.env).find(
+      host.platform === "win32"
+        ? Object.keys(host.env).find(
             (key) => key.toLowerCase() === name.toLowerCase(),
           )
         : name;
     return JSON.stringify([
-      actualName === undefined ? null : (process.env[actualName] ?? null),
+      actualName === undefined ? null : (host.env[actualName] ?? null),
     ]);
   }
 

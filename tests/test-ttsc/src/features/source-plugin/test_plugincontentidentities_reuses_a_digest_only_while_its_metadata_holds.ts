@@ -24,14 +24,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Give a file a stamp the reference cannot separate; the record must be neither
  *    trusted nor rewritten.
  * 4. Refuse a store whose root lies inside a plugin source.
- * 5. Acquire a temporary reference only on demand and only on a different device.
- *    Simulate a second device while checking the probe writes and directory
- *    reuse against the real filesystem.
+ * 5. Hand the store a second reference for another device; it must ask for it only
+ *    when a proof needs one, once per store, and keep its own reference.
+ * 6. Mint the real temporary reference: nothing for a covered device, otherwise
+ *    one stamp from a private directory every mint reuses.
  *
- * @evidence contracts/testing.md#behavioral-verification PluginContentIdentities.open, sourceDirectory and separable run against a real module directory and a real cache root; the observable result is the returned digest, the record file on disk, and whether a temporary-volume clock probe is written.
- * @evidence contracts/testing.md#independent-expectations Direct pluginSourceDigest calls are the oracle for fresh readings and the corrupted literal for a reused record. Exclusive probe opens under the temporary reference directory verify once-per-store minting.
- * @evidence contracts/testing.md#distinguishing-cases Unchanged separable metadata reuses; identical-byte rewrite, content edit, addition, rename and deletion reread; an unseparable stamp neither reuses nor records; a cache root inside the source refuses the store; open() alone and same-device proofs never write in os.tmpdir(), while a cross-device proof mints the temporary reference once per store, preserves owned precedence, and reuses the private directory across stores. Executable and GOROOT records share digest and are covered by their own units and the E2E warm-load budget.
- * @evidence contracts/testing.md#execution-ownership The unit calls the source operations over a copied package fixture and restores the wrapped stat and open operations in finally.
+ * @evidence contracts/testing.md#behavioral-verification PluginContentIdentities.open, sourceDirectory, separable and temporaryReference run against a real module directory and a real cache root; the observable result is the returned digest, the record file on disk, the requests for a second reference and the directory its probe leaves.
+ * @evidence contracts/testing.md#independent-expectations Direct pluginSourceDigest calls are the oracle for fresh readings and the corrupted literal for a reused record. Authored devices and stamps of the second reference decide which proofs separate.
+ * @evidence contracts/testing.md#distinguishing-cases Unchanged separable metadata reuses; identical-byte rewrite, content edit, addition, rename and deletion reread; an unseparable stamp neither reuses nor records; a cache root inside the source refuses the store; opening and same-device proofs ask for no second reference, while cross-device proofs, listings and an explicit request each ask once per store. Executable and GOROOT records share digest and are covered by their own units and the E2E warm-load budget.
+ * @evidence contracts/testing.md#execution-ownership The unit calls the source operations over a copied package fixture and passes the second reference in; no filesystem operation is replaced and nothing starts.
  */
 export function test_plugincontentidentities_reuses_a_digest_only_while_its_metadata_holds(): void {
   const root = TestProject.physicalPath(
@@ -60,12 +61,13 @@ export function test_plugincontentidentities_reuses_a_digest_only_while_its_meta
     const past = new Date(Date.now() - 3_600_000);
     for (const file of listFiles(module)) fs.utimesSync(file, past, past);
   };
-  const open = (): PluginContentIdentities.Store => {
-    const store = PluginContentIdentities.open({
-      projectRoot: root,
-      cacheDir: cache,
-      env: {},
-    });
+  const open = (
+    temporary?: typeof PluginContentIdentities.temporaryReference,
+  ): PluginContentIdentities.Store => {
+    const store = PluginContentIdentities.open(
+      { projectRoot: root, cacheDir: cache, env: {} },
+      temporary,
+    );
     assert.ok(store, "a cache outside the sources opens a store");
     return store;
   };
@@ -169,153 +171,105 @@ export function test_plugincontentidentities_reuses_a_digest_only_while_its_meta
     assert.equal(fs.existsSync(path.join(module, "cache")), false);
   });
 
-  verify(
-    "temporary-volume reference is minted lazily on cross-device proof and reuses its directory",
-    () => {
-      const uid =
-        typeof process.getuid === "function" ? process.getuid() : undefined;
-      const temporary = systemTempOutsideProject(root);
-      const directory = path.join(
-        temporary,
-        uid === undefined
-          ? "ttsc-clock-references"
-          : `ttsc-clock-references-${uid}`,
-      );
-      const ownedDev = fs.lstatSync(cache, { bigint: true }).dev;
-      const countTemporaryProbes = <T>(
-        run: () => T,
-        temporaryDev?: bigint,
-      ): { probes: string[]; value: T } => {
-        const probes: string[] = [];
-        const originalOpenSync = fs.openSync;
-        const originalStatSync = fs.statSync;
-        fs.statSync = ((file: fs.PathLike, options?: fs.StatOptions) => {
-          const stats = originalStatSync(file, options);
-          if (
-            temporaryDev !== undefined &&
-            file === temporary &&
-            options?.bigint
-          )
-            return Object.assign(stats!, { dev: temporaryDev });
-          return stats;
-        }) as typeof fs.statSync;
-        fs.openSync = ((
-          file: fs.PathLike,
-          flags: fs.OpenMode,
-          mode?: fs.Mode,
-        ) => {
-          if (
-            typeof file === "string" &&
-            flags === "wx" &&
-            path.dirname(path.resolve(file)) === path.resolve(directory)
-          ) {
-            probes.push(file);
-          }
-          return originalOpenSync(file, flags, mode);
-        }) as typeof fs.openSync;
-        try {
-          return { probes, value: run() };
-        } finally {
-          fs.openSync = originalOpenSync;
-          fs.statSync = originalStatSync;
-        }
-      };
+  const device = fs.lstatSync(cache, { bigint: true }).dev;
+  verify("a second reference is asked for once and only when needed", () => {
+    const foreign = device + 1n;
+    const stats = (dev: bigint, stamp: bigint): fs.BigIntStats =>
+      ({ dev, mtimeNs: stamp, ctimeNs: stamp }) as fs.BigIntStats;
+    /** A store whose second reference is authored, and the requests for it. */
+    const observed = () => {
+      const requests: [string, bigint[]][] = [];
+      const store = open((projectRoot, owned) => {
+        requests.push([projectRoot, [...owned.keys()]]);
+        return {
+          references: new Map([
+            [device, 1n],
+            [foreign, 100n],
+          ]),
+          listings: new Set([foreign]),
+        };
+      });
+      return { requests, store };
+    };
+    const once: [string, bigint[]][] = [[root, [device]]];
 
-      // open() alone and a same-device proof must not touch os.tmpdir().
-      const { probes: openProbes, value: firstStore } = countTemporaryProbes(
-        () => {
-          const store = open();
-          const ownedStamp = store.references.get(ownedDev);
-          assert.notEqual(
-            ownedStamp,
-            undefined,
-            "cache root device must be covered by owned references",
-          );
-          PluginContentIdentities.sourceDirectory(store, module);
-          return store;
-        },
+    const lazy = observed();
+    const own = lazy.store.references.get(device);
+    assert.ok(own !== undefined && own > 1n, "the cache root has a reference");
+    PluginContentIdentities.sourceDirectory(lazy.store, module);
+    lazy.store.listings.has(device);
+    assert.deepEqual(lazy.requests, [], "the cache's own device needs no other");
+    for (const [dev, stamp, separable] of [
+      [foreign, 99n, true],
+      [foreign, 100n, false],
+      [device + 2n, 0n, false],
+    ] as const)
+      assert.equal(
+        PluginContentIdentities.separable(
+          lazy.store.references,
+          stats(dev, stamp),
+          true,
+        ),
+        separable,
+        `device +${dev - device}, stamp ${stamp}`,
       );
-      assert.deepEqual(
-        openProbes,
-        [],
-        `open() and same-device proofs must not write probes in os.tmpdir(), got ${JSON.stringify(openProbes)}`,
-      );
-      const ownedStampBefore = firstStore.references.get(ownedDev);
+    assert.equal(lazy.store.listings.has(foreign), true);
+    assert.deepEqual(lazy.requests, once);
+    assert.equal(
+      lazy.store.references.get(device),
+      own,
+      "the second reference never replaces the store's own",
+    );
 
-      // A proof encountering a device absent from owned.references mints the
-      // temporary reference at most once per store, keeping owned precedence.
-      const sampleStats = fs.lstatSync(main, { bigint: true });
-      const foreignStats = (dev: bigint): fs.BigIntStats =>
-        ({
-          ...sampleStats,
-          dev,
-          mtimeNs: 0n,
-          ctimeNs: 0n,
-        }) as fs.BigIntStats;
-      const { probes: sameDeviceProbes } = countTemporaryProbes(() => {
-        PluginContentIdentities.ensureTemporaryReference(open());
-      }, ownedDev);
-      assert.deepEqual(
-        sameDeviceProbes,
-        [],
-        "a same-device probe adds no authority",
-      );
-      const { probes: firstCrossProbes } = countTemporaryProbes(() => {
-        PluginContentIdentities.separable(
-          firstStore.references,
-          foreignStats(ownedDev + 1n),
-        );
-        PluginContentIdentities.separable(
-          firstStore.references,
-          foreignStats(ownedDev + 2n),
-        );
-      }, ownedDev + 1n);
-      assert.equal(
-        firstCrossProbes.length,
-        1,
-        `expected 1 temporary probe across repeated cross-device proofs on one store, got ${firstCrossProbes.length}`,
-      );
-      assert.equal(
-        firstStore.references.get(ownedDev),
-        ownedStampBefore,
-        "owned reference must keep precedence over temporary reference on the same device",
-      );
+    const listed = observed();
+    assert.equal(listed.store.listings.has(foreign), true);
+    assert.deepEqual(listed.requests, once);
 
-      const first = fs.lstatSync(directory, { bigint: true });
-      const { probes: secondCrossProbes } = countTemporaryProbes(() => {
-        const secondStore = open();
-        PluginContentIdentities.separable(
-          secondStore.references,
-          foreignStats(ownedDev + 1n),
-        );
-      }, ownedDev + 1n);
-      assert.equal(
-        secondCrossProbes.length,
-        1,
-        "a fresh store must mint its own temporary reference when a cross-device proof needs one",
-      );
-      const second = fs.lstatSync(directory, { bigint: true });
-      assert.equal(first.isDirectory(), true);
-      assert.equal(second.ino, first.ino, "the directory is not recreated");
-      if (uid !== undefined) assert.equal(first.mode & 0o077n, 0n);
+    const forced = observed();
+    PluginContentIdentities.ensureTemporaryReference(forced.store);
+    PluginContentIdentities.ensureTemporaryReference(forced.store);
+    assert.equal(forced.store.references.has(foreign), true);
+    assert.deepEqual(forced.requests, once);
+  });
 
-      // Explicit pre-compile forcing mints once per store and stays idempotent.
-      const { probes: forcedProbes } = countTemporaryProbes(() => {
-        const thirdStore = open();
-        PluginContentIdentities.ensureTemporaryReference(thirdStore);
-        PluginContentIdentities.ensureTemporaryReference(thirdStore);
-        PluginContentIdentities.separable(
-          thirdStore.references,
-          foreignStats(ownedDev + 1n),
-        );
-      }, ownedDev + 1n);
-      assert.equal(
-        forcedProbes.length,
-        1,
-        `expected 1 temporary probe for explicit ensureTemporaryReference plus later cross-device check, got ${forcedProbes.length}`,
+  verify("the temporary reference comes from one private directory", () => {
+    const temporary = systemTempOutsideProject(root);
+    const dev = fs.statSync(temporary, { bigint: true }).dev;
+    const covered = PluginContentIdentities.temporaryReference(
+      root,
+      new Map([[dev, 1n]]),
+    );
+    assert.equal(covered.references.size, 0, "a covered device needs no probe");
+    assert.equal(covered.listings.size, 0);
+
+    const uid =
+      typeof process.getuid === "function" ? process.getuid() : undefined;
+    const directory = path.join(
+      temporary,
+      uid === undefined
+        ? "ttsc-clock-references"
+        : `ttsc-clock-references-${uid}`,
+    );
+    const mint = (): bigint => {
+      const minted = PluginContentIdentities.temporaryReference(
+        root,
+        new Map(),
       );
-    },
-  );
+      assert.deepEqual([...minted.references.keys()], [dev]);
+      return fs.lstatSync(directory, { bigint: true }).ino;
+    };
+    assert.equal(mint(), mint(), "the directory is not recreated");
+    const stats = fs.lstatSync(directory);
+    assert.equal(stats.isDirectory(), true);
+    if (uid !== undefined) assert.equal(stats.mode & 0o077, 0);
+    assert.deepEqual(
+      fs
+        .readdirSync(directory)
+        .filter((name) => name.startsWith(`clock-${process.pid}-`)),
+      [],
+      "a probe is removed at once",
+    );
+  });
 
   if (failures.length !== 0)
     throw new AggregateError(failures, "content identity matrix failed");

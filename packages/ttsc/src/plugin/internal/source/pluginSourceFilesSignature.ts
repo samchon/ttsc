@@ -36,6 +36,8 @@ import { collectPluginSourceFiles } from "./collectPluginSourceFiles";
  * @param listing A directory's metadata evidence, and an earlier listing to
  *   replay; without it the population is always walked and no listing is
  *   returned.
+ * @param enumerate The walk that selects the population, called only when no
+ *   listing can be replayed.
  * @evidence contracts/common.md#principled-implementation Each selected file's relative path and caller-supplied metadata enter the signature, while all separability flags must hold; absent metadata rejects the proof rather than pretending an unreadable file is unchanged. A replayed listing stands only while every recorded directory's stamps equal the ones taken before its entries were read and the host offers them as separable evidence; a walk records a listing only when the root and every directory were stated that way.
  * @evidence contracts/common.md#clear-and-simple-design The shared file population stays with ttsc while the observing owner supplies filesystem stamps and its clock-based separability judgment; one function walks or replays and both produce the same signature.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The function does not infer safe reuse from a quiet watcher or a convenient timestamp; the consumer must establish each stamp's separability, and a moved or unstated directory is walked again rather than assumed unchanged.
@@ -61,6 +63,7 @@ export function pluginSourceFilesSignature(
     /** A listing an earlier call returned for this directory. */
     known?: IPluginSourceListing;
   },
+  enumerate: typeof collectPluginSourceFiles = collectPluginSourceFiles,
 ):
   | {
       separable: boolean;
@@ -80,7 +83,7 @@ export function pluginSourceFilesSignature(
   const directories: [string, string][] | undefined =
     listing === undefined ? undefined : [];
   let stated = directories !== undefined;
-  const files = collectPluginSourceFiles(
+  const files = enumerate(
     directory,
     directories === undefined
       ? undefined
