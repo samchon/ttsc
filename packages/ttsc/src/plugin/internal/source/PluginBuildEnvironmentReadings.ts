@@ -62,10 +62,7 @@ export namespace PluginBuildEnvironmentReadings {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The shape grants no reuse.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The shape owns nothing.
    */
-  export interface Scope {
-    readonly cwd: () => string;
-    readonly env: NodeJS.ProcessEnv;
-  }
+  export type Scope = Pick<NodeJS.Process, "cwd" | "env">;
 
   const readings = new Map<string, Reading>();
   const pending = new Map<string, Promise<string>>();
@@ -130,8 +127,7 @@ export namespace PluginBuildEnvironmentReadings {
     for (const directory of directories) {
       if (result.has(directory)) continue;
       const known = readings.get(
-        anchorDirectory(directory, scope) +
-          (variables ??= key("", scope.env)),
+        anchorDirectory(directory, scope) + (variables ??= key("", scope.env)),
       );
       result.set(
         directory,
@@ -177,7 +173,8 @@ export namespace PluginBuildEnvironmentReadings {
     const known = refresh ? undefined : cached(directory, scope);
     if (known !== undefined) return known;
     const env = SidecarEnvironment.merge(scope.env);
-    if (projectRoot !== undefined) projectRoot = anchorDirectory(projectRoot, scope);
+    if (projectRoot !== undefined)
+      projectRoot = anchorDirectory(projectRoot, scope);
     const identities =
       projectRoot === undefined
         ? undefined

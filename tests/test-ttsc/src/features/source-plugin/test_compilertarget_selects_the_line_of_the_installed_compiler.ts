@@ -101,7 +101,7 @@ export function test_compilertarget_selects_the_line_of_the_installed_compiler()
     ),
     "each newer version warns once",
   );
-  assert.deepEqual(requests, []);
+  assert.equal(requests.length, 0);
 
   // 3. A custom compiler: a script runs under this Node, a binary by itself.
   const script = path.join(root, "custom-tsc.cjs");
