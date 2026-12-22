@@ -77,6 +77,9 @@ type boundaryDependenciesEntity struct {
   Entry   bool
   Private bool
   Unknown bool
+  // File is the path of the importing file, whose Source a selector may give
+  // by any suffix. It is empty for an imported entity.
+  File string
 }
 
 type boundaryDependenciesDescription struct {
@@ -614,6 +617,7 @@ func describeBoundaryDependency(
   dependency boundaryDependency,
 ) boundaryDependenciesDescription {
   from := boundaryDependenciesEntityFromFile(source, string(ctx.File.FileName()), "local")
+  from.File = string(ctx.File.FileName())
   resolvedPath, resolved := resolveBoundaryDependencyPath(ctx, dependency)
   local := dependency.relative || (resolved && boundaryDependenciesProjectLocalPath(ctx.CurrentDirectory, resolvedPath))
   if local {
@@ -628,7 +632,7 @@ func describeBoundaryDependency(
       From:       from,
       To:         to,
       Dependency: dependency,
-      Internal:   target != nil && source.RootPath != "" && source.RootPath == target.RootPath,
+      Internal:   target != nil && sameBoundaryElement(source, target),
     }
   }
 
@@ -817,7 +821,7 @@ func boundaryDependenciesEntityMatches(selector boundaryDependenciesEntitySelect
     selector.Sources,
     entity.Source,
     boundaryPackageName(entity.Source),
-  ) {
+  ) && (entity.File == "" || !matchAnyBoundaryPattern(selector.Sources, boundaryPathCandidates(entity.File)...)) {
     return false
   }
   if len(selector.Paths) > 0 && !matchAnyBoundaryPattern(

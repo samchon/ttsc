@@ -62,7 +62,7 @@ func (boundariesElementTypes) Check(ctx *Context, node *shimast.Node) {
       continue
     }
     target := classifyBoundaryFileCached(ctx, decoded.compiled, targetPath)
-    if target == nil {
+    if target == nil || sameBoundaryElement(source, target) {
       continue
     }
     policy, rule := evaluateBoundaryPolicy(opts, source.Type, target.Type)
@@ -88,7 +88,8 @@ func (boundariesExternal) Check(ctx *Context, node *shimast.Node) {
     }
     name := boundaryPackageName(dep.specifier)
     disallowed := matchAnyBoundaryPattern(opts.Disallow, dep.specifier, name)
-    allowed := len(opts.Allow) == 0 || matchAnyBoundaryPattern(opts.Allow, dep.specifier, name)
+    allowed := len(opts.Allow) == 0 || !namesBoundaryPackage(dep.specifier) ||
+      matchAnyBoundaryPattern(opts.Allow, dep.specifier, name)
     if !disallowed && allowed {
       continue
     }
@@ -121,7 +122,7 @@ func (boundariesEntryPoint) Check(ctx *Context, node *shimast.Node) {
     if target == nil || len(target.Entry) == 0 {
       continue
     }
-    if source != nil && source.RootPath == target.RootPath {
+    if source != nil && sameBoundaryElement(source, target) {
       continue
     }
     if matchBoundaryElementLocalPattern(target.Entry, target) {
@@ -157,7 +158,7 @@ func (boundariesNoPrivate) Check(ctx *Context, node *shimast.Node) {
     if target == nil || len(target.Private) == 0 {
       continue
     }
-    if source.RootPath == target.RootPath || !matchBoundaryElementLocalPattern(target.Private, target) {
+    if sameBoundaryElement(source, target) || !matchBoundaryElementLocalPattern(target.Private, target) {
       continue
     }
     reportBoundaryDependency(ctx, dep, fmt.Sprintf("Do not import private boundary file %q from another element.", target.RelativePath))
@@ -234,14 +235,24 @@ type boundaryPolicyRule struct {
 }
 
 type boundaryFile struct {
-  Element      boundaryElement
-  Type         string
-  Path         string
+  Element boundaryElement
+  Type    string
+  Path    string
+  // RelativePath is the suffix of Path that the element's pattern matches.
   RelativePath string
-  RootPath     string
-  LocalPath    string
-  Entry        boundaryStringList
-  Private      boundaryStringList
+  // RootPath is the folder of the element that holds the file, from the start
+  // of Path. LocalPath is the rest of Path below it.
+  RootPath  string
+  LocalPath string
+  Entry     boundaryStringList
+  Private   boundaryStringList
+}
+
+// sameBoundaryElement reports whether two files belong to one element: the same
+// type in the same folder. One pattern may match many folders, and patterns of
+// different types may share one.
+func sameBoundaryElement(left, right *boundaryFile) bool {
+  return left.Type == right.Type && left.RootPath == right.RootPath
 }
 
 type boundaryDependency struct {
@@ -259,7 +270,12 @@ type compiledBoundaryElement struct {
   element     boundaryElement
   normPattern string
   patternRe   *regexp.Regexp
-  staticRoot  string
+  // rootRe matches the folder of one element, or is nil when the pattern
+  // names none.
+  rootRe *regexp.Regexp
+  // staticRoot is the part of the pattern before its first wildcard. The
+  // longest one decides between several patterns that match a file.
+  staticRoot string
 }
 
 type compiledBoundaryElements struct {
@@ -340,7 +356,8 @@ func compileBoundaryElements(elements []boundaryElement) compiledBoundaryElement
       element:     elem,
       normPattern: normPattern,
       patternRe:   re,
-      staticRoot:  boundaryElementStaticRoot(normPattern),
+      rootRe:      boundaryElementRootRegexp(normPattern),
+      staticRoot: boundaryElementStaticRoot(normPattern),
     })
   }
   if len(compiled) == 0 {
@@ -573,6 +590,7 @@ func classifyBoundaryFileCompiled(fileName, cwd string, elements []compiledBound
   normalized := normalizeBoundaryPath(fileName)
   candidates := boundaryPathCandidatesNormalized(fileName, normalized, cwd)
   var best *boundaryFile
+  bestRank := 0
   for i := range elements {
     ce := &elements[i]
     rel := ""
@@ -587,25 +605,20 @@ func classifyBoundaryFileCompiled(fileName, cwd string, elements []compiledBound
     if !matched {
       continue
     }
-    root := ce.staticRoot
-    if root == "" {
-      if slash := strings.LastIndex(rel, "/"); slash >= 0 {
-        root = rel[:slash]
-      }
+    root := boundaryElementRoot(ce.rootRe, rel)
+    rank := len(ce.staticRoot)
+    if rank == 0 {
+      rank = len(root)
     }
-    local := rel
-    if root != "" {
-      local = strings.TrimPrefix(rel, root)
-      local = strings.TrimPrefix(local, "/")
-    }
-    if best == nil || len(root) > len(best.RootPath) {
+    if best == nil || rank > bestRank {
+      bestRank = rank
       best = &boundaryFile{
         Element:      ce.element,
         Type:         ce.element.Type,
         Path:         normalized,
         RelativePath: rel,
-        RootPath:     root,
-        LocalPath:    local,
+        RootPath:     strings.TrimSuffix(normalized, rel) + root,
+        LocalPath:    strings.TrimPrefix(strings.TrimPrefix(rel, root), "/"),
         Entry:        ce.element.Entry,
         Private:      ce.element.Private,
       }
@@ -769,11 +782,25 @@ func boundaryPatternRegexp(pattern string) *regexp.Regexp {
   if cached, ok := boundaryPatterns.Load(pattern); ok {
     return cached.(*regexp.Regexp)
   }
-  expr := regexp.QuoteMeta(pattern)
-  expr = strings.ReplaceAll(expr, `\*\*`, ".*")
-  expr = strings.ReplaceAll(expr, `\*`, `[^/]*`)
-  expr = strings.ReplaceAll(expr, `\?`, `[^/]`)
-  re, err := regexp.Compile("^" + expr + "$")
+  var expr strings.Builder
+  segments := strings.Split(pattern, "/")
+  for index, segment := range segments {
+    last := index == len(segments)-1
+    if segment == "**" && !last {
+      // Any number of directories, including none.
+      expr.WriteString("(?:.*/)?")
+      continue
+    }
+    segment = regexp.QuoteMeta(segment)
+    segment = strings.ReplaceAll(segment, `\*\*`, ".*")
+    segment = strings.ReplaceAll(segment, `\*`, `[^/]*`)
+    segment = strings.ReplaceAll(segment, `\?`, `[^/]`)
+    expr.WriteString(segment)
+    if !last {
+      expr.WriteByte('/')
+    }
+  }
+  re, err := regexp.Compile("^" + expr.String() + "$")
   if err != nil {
     re = nil
   }
@@ -820,8 +847,35 @@ func boundaryPathCandidatesNormalized(rawPath, normalized, cwd string) []string 
   return candidates
 }
 
-func boundaryElementRoot(pattern, matched string) string {
-  return boundaryElementRootNormalized(strings.TrimPrefix(normalizeBoundaryPath(pattern), "./"), matched)
+// boundaryElementRootRegexp matches the folder that a pattern's file part and
+// the `**` before it lie in: `src/features/*` for `src/features/*/**/*.ts`. It
+// returns nil when nothing precedes them.
+func boundaryElementRootRegexp(pattern string) *regexp.Regexp {
+  segments := strings.Split(pattern, "/")
+  segments = segments[:len(segments)-1]
+  for len(segments) > 0 && segments[len(segments)-1] == "**" {
+    segments = segments[:len(segments)-1]
+  }
+  if len(segments) == 0 {
+    return nil
+  }
+  return boundaryPatternRegexp(strings.Join(segments, "/"))
+}
+
+// boundaryElementRoot returns the outermost folder of matched that rootRe
+// matches, or the file's own folder when the pattern names none.
+func boundaryElementRoot(rootRe *regexp.Regexp, matched string) string {
+  if rootRe != nil {
+    for index := range len(matched) {
+      if matched[index] == '/' && rootRe.MatchString(matched[:index]) {
+        return matched[:index]
+      }
+    }
+  }
+  if slash := strings.LastIndex(matched, "/"); slash >= 0 {
+    return matched[:slash]
+  }
+  return ""
 }
 
 func boundaryElementStaticRoot(pattern string) string {
@@ -841,14 +895,11 @@ func boundaryElementStaticRoot(pattern string) string {
   return root
 }
 
-func boundaryElementRootNormalized(pattern, matched string) string {
-  if root := boundaryElementStaticRoot(pattern); root != "" {
-    return root
-  }
-  if slash := strings.LastIndex(matched, "/"); slash >= 0 {
-    return matched[:slash]
-  }
-  return ""
+// namesBoundaryPackage reports whether a specifier can name a package. A subpath
+// import (`#a`), an absolute path and the aliases `~/a` and `@/a` cannot.
+func namesBoundaryPackage(specifier string) bool {
+  return !strings.HasPrefix(specifier, "#") && !strings.HasPrefix(specifier, "/") &&
+    !strings.HasPrefix(specifier, "~") && !strings.HasPrefix(specifier, "@/")
 }
 
 func boundaryPackageName(specifier string) string {

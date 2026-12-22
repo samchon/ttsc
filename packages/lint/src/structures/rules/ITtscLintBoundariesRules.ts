@@ -35,7 +35,8 @@ export interface ITtscLintBoundariesRules {
    * Element entries declare type labels and matching paths. The separate rules
    * list selects source types and allowed or rejected target types.
    *
-   * Imports that fall outside the allow-list are reported.
+   * Imports that fall outside the allow-list are reported. An import within one
+   * element is not a dependency between elements and is never checked.
    *
    * @reference https://github.com/javierbrea/eslint-plugin-boundaries/blob/master/docs/rules/element-types.md
    */
