@@ -99,7 +99,8 @@ export interface ITtscLintTypeScriptRules {
    * the literal type, and signals "this is a constant" at the call site. Retain
    * the getter's instance or static ownership when choosing the field. Skipped
    * when the class also declares a `set` accessor for the same member name —
-   * the setter's side effects cannot be reproduced by a field.
+   * the setter's side effects cannot be reproduced by a field — and when the
+   * getter has `override`, because a field cannot override an accessor.
    *
    * @reference https://typescript-eslint.io/rules/class-literal-property-style
    */
@@ -144,10 +145,13 @@ export interface ITtscLintTypeScriptRules {
   "typescript/consistent-type-definitions"?: TtscLintRuleSetting;
 
   /**
-   * Require type-only re-exports to use `export type { ... }` instead of the
-   * value form `export { ... }` when the exported binding only refers to a type
-   * alias or interface in the same file. The type form has no runtime cost and
-   * signals intent to the downstream import.
+   * Require exports of names that are only types to use `export type { ... }`
+   * instead of the value form `export { ... }`. The type form has no runtime
+   * cost and signals intent to the downstream import.
+   *
+   * Requires the Checker, which resolves names of the same file, imports,
+   * re-exports and `export *` alike. A type beside a value in one export is
+   * reported too. A name that does not resolve is accepted.
    *
    * @reference https://typescript-eslint.io/rules/consistent-type-exports
    */
@@ -170,7 +174,9 @@ export interface ITtscLintTypeScriptRules {
    * Require function and method declarations with bodies to carry an explicit
    * return-type annotation, including non-exported declarations. Implicit
    * return types let downstream consumers depend on inference details that can
-   * shift with future edits; the explicit annotation pins the contract.
+   * shift with future edits; the explicit annotation pins the contract. A method
+   * of an object literal whose type is written, and a function that only returns
+   * a function with a written return type, are accepted.
    *
    * @reference https://typescript-eslint.io/rules/explicit-function-return-type
    */
@@ -990,11 +996,14 @@ export interface ITtscLintTypeScriptRules {
   /**
    * Reject private class fields that could carry `readonly`.
    *
-   * Requires the Checker. Reports initialized `private` or `#name` fields
-   * without resolved reassignment in their source file. Assignments, updates,
-   * destructuring and nested callbacks use member declaration identity, so
-   * aliases and equally named fields of other classes remain distinct. Mutating
-   * an object stored in a field does not replace that field.
+   * Requires the Checker. Reports `private` or `#name` fields and private
+   * parameter properties without resolved reassignment in their source file
+   * outside the constructor. Assignments, updates, destructuring and nested
+   * callbacks use member declaration identity, so aliases and equally named
+   * fields of other classes remain distinct. Mutating an object stored in a
+   * field does not replace that field. A field that nothing assigns, an
+   * `accessor` field, and an initialized field without an annotation that the
+   * constructor assigns again are accepted.
    *
    * Dynamic indexed writes conservatively retain the receiver's resolved
    * properties. Reflective and `any`-typed mutation are outside this analysis;
@@ -1042,10 +1051,12 @@ export interface ITtscLintTypeScriptRules {
    * `this` instead of the enclosing class name so subclass call sites keep the
    * narrower receiver type and method-chaining stays polymorphic.
    *
-   * Type-aware via the Checker. Fires only when the method declares an explicit
-   * non-`this` return-type annotation and every normal completion returns
-   * exactly `this`. Bare returns and reachable fallthrough prevent a finding;
-   * throws do not introduce another return value. Nested functions have their
+   * Type-aware via the Checker. Fires only when the return-type annotation of a
+   * method, or of an arrow function in a property, names the class and every
+   * normal completion returns exactly `this`. Bare returns and reachable
+   * fallthrough prevent a finding, unless the class stands in a union such as
+   * `A | undefined`, which also admits returned values that are no instance.
+   * Throws do not introduce another return value. Nested functions have their
    * own return boundary. Methods with no annotation, methods with at least one
    * non-`this` return, `async` methods, generators, constructors, accessors,
    * and static methods are skipped — each has return-shape semantics the `this`
@@ -1185,9 +1196,9 @@ export interface ITtscLintTypeScriptRules {
    * the canonical order eliminates that discussion from review.
    *
    * AST-only baseline: ordering is decided by syntactic group (keyword
-   * primitive vs. named reference vs. nullish) and a within-group source-text
-   * sort. Nested unions / intersections are skipped — only the outermost shape,
-   * the one the author wrote, fires the diagnostic.
+   * primitive vs. named reference vs. nullish) and a within-group sort of the
+   * source text that ignores case and compares digits as numbers. An
+   * intersection inside a union is judged by itself.
    *
    * @reference https://typescript-eslint.io/rules/sort-type-constituents
    */

@@ -102,7 +102,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/consistent-type-assertions`](#rule-typescript-consistent-type-assertions): Prefer the `as` form of type assertions over the angle-bracket form `<T>expr`.
 - [`typescript/consistent-generic-constructors`](#rule-typescript-consistent-generic-constructors): Reject the redundant pattern where a variable is annotated with a generic type AND the same generic arguments.
 - [`typescript/consistent-type-definitions`](#rule-typescript-consistent-type-definitions): Enforce one consistent shape for object types.
-- [`typescript/consistent-type-exports`](#rule-typescript-consistent-type-exports): Require type-only re-exports to use `export type { ... }` instead of the value form `export { ... }`.
+- [`typescript/consistent-type-exports`](#rule-typescript-consistent-type-exports): Require exports of types to use `export type { ... }` instead of the value form `export { ... }`.
 - [`typescript/consistent-type-imports`](#rule-typescript-consistent-type-imports): Require imports that only reference types to use `import type {}`.
 - [`typescript/sort-type-constituents`](#rule-typescript-sort-type-constituents): Require union and intersection type constituents.
 
@@ -114,7 +114,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/ban-ts-comment`](#rule-typescript-ban-ts-comment): Reject `@ts-<directive>` comments or require descriptions after directives.
 - [`typescript/ban-tslint-comment`](#rule-typescript-ban-tslint-comment): Reject `// tslint:disable` and related TSLint directive comments left behind from the legacy TSLint era.
 - [`typescript/class-literal-property-style`](#rule-typescript-class-literal-property-style): Prefer a `static readonly` field over a `get` accessor.
-- [`typescript/explicit-function-return-type`](#rule-typescript-explicit-function-return-type): Require every exported function and method declaration to carry an explicit return-type annotation.
+- [`typescript/explicit-function-return-type`](#rule-typescript-explicit-function-return-type): Require every function and method declaration to carry an explicit return-type annotation.
 - [`typescript/explicit-member-accessibility`](#rule-typescript-explicit-member-accessibility): Require an explicit accessibility modifier on every class member declaration.
 - [`typescript/method-signature-style`](#rule-typescript-method-signature-style): Prefer a function-property signature over a shorthand method signature in interfaces and type literals.
 - [`typescript/non-nullable-type-assertion-style`](#rule-typescript-non-nullable-type-assertion-style): Reject `x as Foo` assertions whose target type is the non-nullable version of `x`'s static type.
@@ -251,7 +251,7 @@ Prefer a `static readonly` field over a `get` accessor whose body is a single `r
 
 The getter form re-runs the body on every read and obscures that the value is fixed; a readonly field is shorter, narrows to the literal type, and signals "this is a constant" at the call site.
 
-Skipped when the class also declares a `set` accessor for the same member name, the setter's side effects cannot be reproduced by a field.
+Skipped when the class also declares a `set` accessor for the same member name, whose side effects a field cannot reproduce, and when the getter has `override`, because a field cannot override an accessor.
 
 Example:
 
@@ -329,18 +329,18 @@ type Shape = {
 
 ### `typescript/consistent-type-exports`
 
-Require type-only re-exports to use `export type { ... }` instead of the value form `export { ... }` when the exported binding only refers to a type alias or interface in the same file.
+Require exports of names that are only types to use `export type { ... }` instead of the value form `export { ... }`.
 
 The type form has no runtime cost and signals intent to the downstream import.
+
+Type-aware via the Checker, which resolves names of the same file, imports, re-exports and `export *` alike. A type beside a value in one export is reported too.
 
 Example:
 
 ```ts
-interface MixedType {
+interface OnlyType {
   ok: true;
 }
-
-const mixedValue = { ok: true };
 
 // reports: typescript/consistent-type-exports (error)
 export { OnlyType };
@@ -365,9 +365,11 @@ const x: Foo | null = null;
 
 ### `typescript/explicit-function-return-type`
 
-Require every exported function and method declaration to carry an explicit return-type annotation.
+Require every function and method declaration with a body to carry an explicit return-type annotation.
 
 Implicit return types let downstream consumers depend on inference details that can shift with future edits; the explicit annotation pins the contract.
+
+A method of an object literal whose type is written, and a function that only returns a function with a written return type, are accepted.
 
 Example:
 
@@ -1699,11 +1701,9 @@ function rejectStringLiteral(): Promise<never> {
 
 Reject private class fields that could carry `readonly`.
 
-AST-only baseline: fires on a `PropertyDeclaration` inside a class body that is `private` (or uses the `#name` private-hash form), does not already carry `readonly`, and is initialized at the declaration site.
+Type-aware via the Checker. Fires on a `private` or `#name` field and on a private parameter property that no code of the source file writes outside the constructor.
 
-A field initialized at declaration time is set before the constructor runs, so locking it as `readonly` rules out accidental reassignments without changing runtime behavior.
-
-The fully type-aware upstream rule also walks assignments inside the constructor and other methods; the AST baseline targets the narrow but safe shape.
+A field that nothing assigns, an `accessor` field, and an initialized field without an annotation that the constructor assigns again pass. Reflective and `any`-typed writes are not seen.
 
 Example:
 
@@ -1764,11 +1764,9 @@ const match = text.match(/invoice/);
 
 When an instance method always `return this`, declare its return type as `this` instead of the enclosing class name so subclass call sites keep the narrower receiver type and method-chaining stays polymorphic.
 
-Type-aware via the Checker. Fires only when the method declares an explicit non-`this` return-type annotation AND every value-returning `return` statement in the body returns exactly `this`.
+Type-aware via the Checker. Fires only when the return-type annotation of a method, or of an arrow function in a property, names the class and every completion returns exactly `this`. In a union such as `A | undefined`, returned values that are no instance are accepted beside it.
 
-Methods with no annotation, methods with at least one non-`this` return, `async` methods, generators, constructors.
-
-Accessors, and static methods are skipped, each has return-shape semantics the `this` rewrite does not preserve.
+Methods with no annotation, `async` methods, generators, constructors, accessors and static methods are skipped, each has return-shape semantics the `this` rewrite does not preserve.
 
 Example:
 
@@ -1974,9 +1972,9 @@ Require union and intersection type constituents to be listed in a canonical gro
 
 Two authors writing the same set of values can otherwise disagree on the spelling, and the canonical order eliminates that discussion from review.
 
-AST-only baseline: ordering is decided by syntactic group (keyword primitive vs. named reference vs. nullish) and a within-group source-text sort.
+AST-only baseline: ordering is decided by syntactic group (keyword primitive vs. named reference vs. nullish) and a within-group sort of the source text that ignores case and compares digits as numbers.
 
-Nested unions / intersections are skipped, only the outermost shape, the one the author wrote, fires the diagnostic.
+An intersection inside a union is judged by itself.
 
 Example:
 

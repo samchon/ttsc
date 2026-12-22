@@ -23,8 +23,8 @@ import (
 //
 // The diagnostic anchors to the union / intersection node so the
 // rendered location names the whole type, not just one constituent.
-// One report per misordered type is enough — the autofixer would
-// rewrite the entire list together anyway.
+// An intersection inside a union has an order of its own and is judged
+// by itself.
 type sortTypeConstituents struct{}
 
 func (sortTypeConstituents) Name() string {
@@ -41,13 +41,6 @@ func (sortTypeConstituents) Check(ctx *Context, node *shimast.Node) {
   if len(types) < 2 {
     return
   }
-  // Skip nested unions/intersections — the outermost shape is the one
-  // the user wrote, and reporting on every nesting level would
-  // double-fire on `(A | B) | C` shapes.
-  if node.Parent != nil &&
-    (node.Parent.Kind == shimast.KindUnionType || node.Parent.Kind == shimast.KindIntersectionType) {
-    return
-  }
   entries := make([]sortTypeConstituentsEntry, len(types))
   for i, t := range types {
     entries[i] = sortTypeConstituentsEntry{
@@ -62,7 +55,7 @@ func (sortTypeConstituents) Check(ctx *Context, node *shimast.Node) {
     if sorted[i].group != sorted[j].group {
       return sorted[i].group < sorted[j].group
     }
-    return sorted[i].text < sorted[j].text
+    return sortTypeConstituentsPrecedes(sorted[i].text, sorted[j].text)
   })
   for i := range entries {
     if entries[i].index != sorted[i].index {
@@ -74,6 +67,39 @@ func (sortTypeConstituents) Check(ctx *Context, node *shimast.Node) {
       return
     }
   }
+}
+
+// sortTypeConstituentsPrecedes orders two texts as a reader does: letters
+// without their case and a run of digits by its number, so `a | B` and
+// `1 | 2 | 10` are in order.
+func sortTypeConstituentsPrecedes(left, right string) bool {
+  digits := func(text string) int {
+    end := 0
+    for end < len(text) && text[end] >= '0' && text[end] <= '9' {
+      end++
+    }
+    return end
+  }
+  left, right = strings.ToLower(left), strings.ToLower(right)
+  for left != "" && right != "" {
+    i, j := digits(left), digits(right)
+    if i == 0 || j == 0 {
+      if left[0] != right[0] {
+        return left[0] < right[0]
+      }
+      left, right = left[1:], right[1:]
+      continue
+    }
+    a, b := strings.TrimLeft(left[:i], "0"), strings.TrimLeft(right[:j], "0")
+    if len(a) != len(b) {
+      return len(a) < len(b)
+    }
+    if a != b {
+      return a < b
+    }
+    left, right = left[i:], right[j:]
+  }
+  return left == "" && right != ""
 }
 
 // sortTypeConstituentsEntry is one constituent's sort key. `index`
