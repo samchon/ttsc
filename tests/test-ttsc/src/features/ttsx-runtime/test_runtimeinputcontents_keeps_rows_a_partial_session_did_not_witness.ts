@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { nextFilesystemTick } from "../../internal/nextFilesystemTick";
 
 /**
  * Verifies a content session that witnessed only part of its population keeps
@@ -40,7 +41,7 @@ export function test_runtimeinputcontents_keeps_rows_a_partial_session_did_not_w
     const open = () => {
       // A row is kept only for a file whose stamps end before the store's
       // clock reference, so the clock first leaves the tick of the last write.
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60);
+      nextFilesystemTick();
       const store = PluginContentIdentities.open({
         projectRoot: root,
         cacheDir: path.join(root, "cache"),

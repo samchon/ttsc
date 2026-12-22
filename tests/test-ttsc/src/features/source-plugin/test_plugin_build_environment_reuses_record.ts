@@ -95,7 +95,8 @@ export function test_plugin_build_environment_reuses_record(): void {
       env,
       projectRoot: root,
       request: path.join(root, "plugin.cjs"),
-      runtime: process.execPath,
+      // Any regular file: every call hashes its bytes.
+      runtime: go.binary,
       version: "unit",
     });
   assert.notEqual(descriptor(base), null);

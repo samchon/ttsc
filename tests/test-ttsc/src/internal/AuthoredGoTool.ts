@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { answerCommands } from "./answerCommands";
+import { nextFilesystemTick } from "./nextFilesystemTick";
 
 /**
  * Answer the Go queries of a source plugin load without starting a process.
@@ -68,7 +69,7 @@ export class AuthoredGoTool {
    * store proves bytes from metadata only when a file it writes now is later.
    */
   public static settle(): void {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60);
+    nextFilesystemTick();
   }
 
   /** Run one synchronous task whose Go commands this tool answers. */

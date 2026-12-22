@@ -6,6 +6,7 @@ import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin
 import { collectPluginSourceFiles } from "../../../../../packages/ttsc/src/plugin/internal/source/collectPluginSourceFiles";
 import { pluginSourceDigest } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceDigest";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../internal/nextFilesystemTick";
 
 /**
  * Verifies a plugin source record keeps the listing its walk read and replays
@@ -60,11 +61,10 @@ export function test_plugin_source_listing_replaces_enumeration_while_directory_
     fs.renameSync(`${file}.txt`, file);
   }
   const device = fs.statSync(module, { bigint: true }).dev;
-  const sleeper = new Int32Array(new SharedArrayBuffer(4));
   const settle = (): void => {
     const past = new Date(Date.now() - 3_600_000);
     for (const file of listFiles(module)) fs.utimesSync(file, past, past);
-    Atomics.wait(sleeper, 0, 0, 30);
+    nextFilesystemTick();
   };
   const open = (): PluginContentIdentities.Store => {
     const store = PluginContentIdentities.open({
@@ -116,7 +116,7 @@ export function test_plugin_source_listing_replaces_enumeration_while_directory_
   settle();
   let shown = false;
   for (let attempt = 0; attempt < 10 && !shown; attempt += 1) {
-    if (attempt > 0) Atomics.wait(sleeper, 0, 0, 30);
+    if (attempt > 0) nextFilesystemTick();
     shown = open().listings.has(device);
   }
   assert.ok(shown, "a device that moves directory stamps is admitted");

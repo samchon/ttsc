@@ -9,6 +9,7 @@ import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin
 import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
 import { readPluginBuildEnvironment } from "../../../../../packages/ttsc/src/plugin/internal/source/readPluginBuildEnvironment";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../internal/nextFilesystemTick";
 
 /**
  * Verifies the answers a plugin load keeps for later processes are served only
@@ -57,9 +58,6 @@ export function test_plugin_load_answers_hold_only_while_their_inputs_do(): void
     entry.value = mark(entry.value);
     fs.writeFileSync(files[0]!, JSON.stringify(entry));
   };
-  const settle = (): void => {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60);
-  };
 
   // 1. The build environment.
   const compiler = path.join(root, "cc.cmd");
@@ -79,14 +77,14 @@ export function test_plugin_load_answers_hold_only_while_their_inputs_do(): void
     assert.ok(witness.has(compiler), "the caller receives the witness");
     return digest;
   };
-  settle();
+  nextFilesystemTick(root);
   const fresh = read();
   markAnswer("plugin-build-environment", (value) => ({
     ...value,
     value: "marked",
   }));
   assert.equal(read(), "marked", "an unchanged environment serves its record");
-  settle();
+  nextFilesystemTick(root);
   fs.writeFileSync(compiler, "compiler-b\n");
   const moved = read();
   assert.notEqual(moved, "marked", "a moved witness refuses its record");
@@ -96,6 +94,9 @@ export function test_plugin_load_answers_hold_only_while_their_inputs_do(): void
   const base = SidecarEnvironment.merge(process.env, {
     NODE_OPTIONS: undefined,
   });
+  // Every call hashes the runtime's bytes, so a small file stands in for Node.
+  const runtime = path.join(root, "node");
+  fs.writeFileSync(runtime, "authored runtime");
   const locate = (extra: NodeJS.ProcessEnv): string | null =>
     PluginDescriptorEvaluationCache.locate({
       cacheDir,
@@ -113,11 +114,11 @@ export function test_plugin_load_answers_hold_only_while_their_inputs_do(): void
       env: { ...base, ...extra },
       projectRoot: root,
       request: path.join(root, "plugin.cjs"),
-      runtime: process.execPath,
+      runtime,
       version: "plugin-load-answers-unit",
     });
   const plain = locate({});
-  assert.ok(plain !== null, "the real Node executable identifies an entry");
+  assert.ok(plain !== null, "a readable runtime identifies an entry");
   assert.equal(
     locate({ TTSX_RUNTIME_RUN_DIR: path.join(root, "run-1") }),
     plain,

@@ -6,6 +6,7 @@ import path from "node:path";
 import { CompilerTraceObservations } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerTraceObservations";
 import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { nextFilesystemTick } from "../../internal/nextFilesystemTick";
 
 /**
  * Verifies a project's directory listings are recorded only when they are the
@@ -44,12 +45,10 @@ export function test_compilertraceobservations_refuse_a_listing_that_moved_after
     const references = path.join(root, "references");
     fs.mkdirSync(references);
     // Each reference must be strictly newer than every stamp before it.
-    const pause = () =>
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
     const mint = () => {
-      pause();
+      nextFilesystemTick();
       const minted = PluginContentIdentities.mintReference(references);
-      pause();
+      nextFilesystemTick();
       return minted;
     };
     const observe = (stamped: ReadonlyMap<bigint, bigint>) => {

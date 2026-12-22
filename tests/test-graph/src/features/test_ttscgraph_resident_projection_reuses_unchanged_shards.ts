@@ -138,17 +138,25 @@ export function test_ttscgraph_resident_projection_reuses_unchanged_shards(): vo
   assert.equal(largeModel.named("Large").length, count);
   assert.equal(largeModel.symbols("Large").length, count);
   assert.equal(largeModel.outgoing(large.key).length, count);
-  for (const [index, node] of large.nodes.entries()) {
-    assert.equal(largeModel.node(node.id)!.name, "Large");
-    assert.deepEqual(largeModel.edges[index], {
-      from: large.key,
-      to: node.id,
-      kind: "contains",
-    });
-    assert.equal(largeModel.named("Large")[index], largeModel.node(node.id));
-    assert.equal(largeModel.symbols("Large")[index], largeModel.node(node.id));
-    assert.equal(largeModel.incoming(node.id)[0], largeModel.edges[index]);
-  }
+  // One assertion for the whole population: an assertion per member costs more
+  // than the projection itself.
+  const named = largeModel.named("Large"),
+    symbols = largeModel.symbols("Large");
+  const misplaced = large.nodes.findIndex(({ id }, index) => {
+    const node = largeModel.node(id),
+      edge = largeModel.edges[index]!;
+    return !(
+      node?.name === "Large" &&
+      named[index] === node &&
+      symbols[index] === node &&
+      edge.from === large.key &&
+      edge.to === id &&
+      edge.kind === "contains" &&
+      Object.keys(edge).length === 3 &&
+      largeModel.incoming(id)[0] === edge
+    );
+  });
+  assert.equal(misplaced, -1, large.nodes[misplaced]?.id);
 }
 
 /** Each step's model must equal one a cold store builds from the same shards. */
