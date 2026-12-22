@@ -64,6 +64,8 @@ type hostOptions struct {
 
   // failureInputs receives the loader's actual pre-Program recovery graph.
   failureInputs func(*driver.TransformGraph)
+  // failurePluginInputs receives what the plugins of such a load reported.
+  failurePluginInputs func(driver.PluginInputReports)
   // incrementalDiagnostics asks the load for driver.LoadProgramOptions'
   // IncrementalDiagnostics; resident check-serve sets it (#2011).
   incrementalDiagnostics bool
@@ -189,12 +191,20 @@ func runCheck(args []string, linked []any, stdout, stderr io.Writer) (status int
   opts.noEmit = true
   var prog *driver.Program
   var recovery *driver.TransformGraph
+  var reports driver.PluginInputReports
   if opts.checkObservationsJSON != "" {
     opts.failureInputs = func(graph *driver.TransformGraph) { recovery = graph }
+    opts.failurePluginInputs = func(reported driver.PluginInputReports) { reports = reported }
   }
   defer func() {
     if opts.checkObservationsJSON != "" {
-      if err := driver.WriteCheckRecoveryObservationsJSON(opts.checkObservationsJSON, prog, recovery); err != nil {
+      var err error
+      if prog != nil {
+        err = driver.WriteCheckObservationsJSON(opts.checkObservationsJSON, prog)
+      } else {
+        err = driver.WriteFailedCheckObservationsJSON(opts.checkObservationsJSON, recovery, reports)
+      }
+      if err != nil {
         fmt.Fprintf(opts.stderr, "ttsc utility: check observations write failed: %v\n", err)
         if status == 0 {
           status = 3
@@ -831,6 +841,7 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
     TsgoArgs:               opts.tsgoArgs,
     FS:                     opts.fs,
     OnFailureInputs:        opts.failureInputs,
+    OnFailurePluginInputs:  opts.failurePluginInputs,
     IncrementalDiagnostics: opts.incrementalDiagnostics,
     LinkedPlugins:          &entries,
     SourceOutput:           opts.residentTransform,

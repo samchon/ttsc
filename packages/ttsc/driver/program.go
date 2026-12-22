@@ -475,6 +475,12 @@ type LoadProgramOptions struct {
   // Successful loads expose their graph through NewTransformGraph instead.
   OnFailureInputs func(*TransformGraph)
 
+  // OnFailurePluginInputs receives what the linked plugins reported to have
+  // read if this load ends without a Program, which otherwise answers for them
+  // (samchon/ttsc#2836). It runs synchronously, at most once, also when a
+  // plugin's own error ended the load.
+  OnFailurePluginInputs func(PluginInputReports)
+
   // IncrementalDiagnostics makes whole-Program Diagnostics carry upstream
   // per-file semantic diagnostics from one generation to the next, as
   // `tsc --watch` does (samchon/ttsc#2011). Only a resident host that moves the
@@ -913,6 +919,13 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   pluginState, err := loadLinkedPluginState(cwd, tsconfigPath, options.LinkedPlugins)
   if err != nil {
     return nil, nil, err
+  }
+  if options.OnFailurePluginInputs != nil {
+    defer func() {
+      if program == nil {
+        options.OnFailurePluginInputs(pluginState.inputReports())
+      }
+    }()
   }
   preamble, err := pluginState.sourcePreamble()
   if err != nil {

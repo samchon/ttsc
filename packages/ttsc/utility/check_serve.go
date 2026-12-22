@@ -332,10 +332,17 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
     if s.retired != nil {
       opts.lendFrom = s.retired.Program()
     }
+    // The repair of a file a plugin read must ask for the next cycle, also when
+    // that file is why no Program exists (samchon/ttsc#2836).
+    var reports driver.PluginInputReports
+    opts.failurePluginInputs = func(reported driver.PluginInputReports) { reports = reported }
     loaded, entries, loadDiags, ok := loadUtilityProgramWithDiagnostics(opts)
     if !ok || loaded == nil {
       driver.WritePrettyDiagnostics(&stderr, loadDiags, opts.cwd)
-      return checkServeResponse{Status: 2, Stdout: stdout.String(), Stderr: stderr.String()}
+      return checkServeResponse{
+        Status: 2, Stdout: stdout.String(), Stderr: stderr.String(),
+        HostInputs: reports.HostInputs, HostInputHashes: reports.HostInputHashes,
+      }
     }
     s.closeRetired()
     s.loads++

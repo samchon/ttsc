@@ -101,13 +101,32 @@ func WriteCheckObservationsJSON(fileName string, program *Program) error {
 // @evidence contracts/performance.md#reuse-equivalent-work The invocation's existing observations supply metadata without another compiler load or filesystem proof read.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns Program/recovery lifetimes and the final artifact; call-local snapshots and encoding buffers add no historical registry, and the shared publisher closes temporary handles.
 func WriteCheckRecoveryObservationsJSON(fileName string, program *Program, recovery *TransformGraph) error {
+  return writeCheckObservations(fileName, program, recovery, PluginInputReports{})
+}
+
+// WriteFailedCheckObservationsJSON publishes what a check load that ended
+// without a Program had read: the compiler's recovery graph, from the load's
+// OnFailureInputs, and the linked plugins' reports, from its
+// OnFailurePluginInputs. The document stays marked incomplete.
+//
+// @evidence contracts/common.md#principled-implementation Both arguments come from the load that failed, so a watch can follow the file whose repair ends the failure.
+// @evidence contracts/common.md#clear-and-simple-design The successful and the failed check share one document writer.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The reports never make the document complete, and nothing is read again.
+// @evidence contracts/common.md#meaningful-documentation The comment names the source of each argument and the marker that stays.
+// @evidence contracts/portability.md#os-neutral-implementation The shared writer admits only an absolute path and keeps reported spellings.
+// @evidence contracts/performance.md#efficient-algorithms One encoding pass over the reported files and predicates.
+// @evidence contracts/performance.md#reuse-equivalent-work The failed load's own observations are published without another load.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Encoding buffers are call-local, and the caller owns the document.
+func WriteFailedCheckObservationsJSON(fileName string, recovery *TransformGraph, reports PluginInputReports) error {
+  return writeCheckObservations(fileName, nil, recovery, reports)
+}
+
+// writeCheckObservations writes program's observations, or recovery and reports
+// when the load left no Program.
+func writeCheckObservations(fileName string, program *Program, recovery *TransformGraph, reports PluginInputReports) error {
   if !filepath.IsAbs(fileName) {
     return fmt.Errorf("driver: check observations path must be absolute: %q", fileName)
   }
-  inputs := []string{}
-  hashes := map[string]*string{}
-  realpaths := map[string]*string{}
-  var environment map[string]*string
   var workspace linkedWorkspaceChecks
   var complete *bool
   var graph *TransformGraph
@@ -124,22 +143,23 @@ func WriteCheckRecoveryObservationsJSON(fileName string, program *Program, recov
     if program.TSProgram != nil {
       graph = NewTransformGraph(program, string(program.TSProgram.GetCurrentDirectory()))
     }
-    if recorded := program.PluginHostInputs(); recorded != nil {
-      inputs = recorded
-    }
-    if recorded := program.PluginHostInputHashes(); recorded != nil {
-      hashes = recorded
-    }
-    if recorded := program.PluginHostInputRealpaths(); recorded != nil {
-      realpaths = recorded
-    }
-    environment = program.PluginEnvironmentInputs()
+    reports = program.plugins.inputReports()
     workspace = program.linkedWorkspaceChecks
     // Taken after the graph, whose resolution replay joins this population, so
     // a predicate that moved while the Program was in use withdraws it.
     compiler, compilerComplete = program.CompilerObservations()
   }
-  data, err := json.Marshal(checkObservationRecord{workspace, graph, inputs, hashes, realpaths, environment, complete, compiler, compilerComplete})
+  // The launcher requires the three host input fields, empty ones included.
+  if reports.HostInputs == nil {
+    reports.HostInputs = []string{}
+  }
+  if reports.HostInputHashes == nil {
+    reports.HostInputHashes = map[string]*string{}
+  }
+  if reports.HostInputRealpaths == nil {
+    reports.HostInputRealpaths = map[string]*string{}
+  }
+  data, err := json.Marshal(checkObservationRecord{workspace, graph, reports.HostInputs, reports.HostInputHashes, reports.HostInputRealpaths, reports.EnvironmentInputs, complete, compiler, compilerComplete})
   if err != nil {
     return err
   }
