@@ -31,7 +31,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases Nested read-only subdirectories and read-only files materialized once, overwritten by a second materialize, written into, and removed cleanly; the case reports its skip on Windows, which has no such modes.
  * @evidence contracts/testing.md#execution-ownership A unit test over one owned temporary directory; it spawns no Go process, builds no binary and restores source permissions in finally so exit cleanup removes the tree.
  */
-export function test_materialize_makes_read_only_source_copies_writable_and_removable(): void | false {
+export function test_materialize_makes_read_only_source_copies_writable_and_removable():
+  | void
+  | false {
   // Windows has no permission modes that deny a write to the owner.
   if (process.platform === "win32") return false;
 

@@ -83,7 +83,11 @@ async function runFile(file: string): Promise<UnitWorkerPool.IResult[]> {
   recordImport("returned");
   if (typeof exports[expected] !== "function")
     return [
-      fail(expected, `Missing callable export ${expected} in ${file}`, undefined),
+      fail(
+        expected,
+        `Missing callable export ${expected} in ${file}`,
+        undefined,
+      ),
     ];
 
   const results: UnitWorkerPool.IResult[] = [];

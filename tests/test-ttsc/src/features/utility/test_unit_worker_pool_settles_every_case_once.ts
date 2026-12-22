@@ -9,8 +9,8 @@ import { UnitWorkerPool } from "../../../../utils/src/internal/UnitWorkerPool";
  * Verifies the unit worker pool settles every case once, whatever a case does
  * to its worker, and keeps cases out of each other's state.
  *
- * 1. Run cases that kill, exit, abandon or break their worker beside ordinary
- *    ones in two workers, and compare every outcome and its output.
+ * 1. Run cases that kill, exit, abandon or break their worker beside ordinary ones
+ *    in two workers, and compare every outcome and its output.
  * 2. Let two cases wait for each other, so only overlapping workers finish.
  * 3. Run three cases that each require a clean state and then spoil it.
  * 4. End a case that never returns.

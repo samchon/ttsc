@@ -22,7 +22,11 @@ import path from "node:path";
  */
 export function test_boundary_receipts_count_from_each_cells_newest_attempt(): void {
   const root = TestProject.tmpdir("ttsc-boundary-attempts-");
-  for (const name of ["linux-x64-1", "linux-x64-typescript-7.1-1", "linux-x64-2"])
+  for (const name of [
+    "linux-x64-1",
+    "linux-x64-typescript-7.1-1",
+    "linux-x64-2",
+  ])
     fs.mkdirSync(path.join(root, `boundary-observations-${name}`));
   const select = (attempt: string) => {
     const result = spawnSync(

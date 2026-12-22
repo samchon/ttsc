@@ -20,7 +20,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases Two same-length non-UTF-8 targets with identical bytes require distinct physical witnesses. Windows and macOS volumes cannot hold such a name, so the case reports its skip there.
  * @evidence contracts/testing.md#execution-ownership One private temporary tree contains the targets, alias and copies. Cleanup uses the authored byte paths without recursing through the alias, and no Go process is needed.
  */
-export function test_materialize_preserves_lexical_compiler_source_alias(): void | false {
+export function test_materialize_preserves_lexical_compiler_source_alias():
+  | void
+  | false {
   // Windows names are UTF-16, and APFS stores only UTF-8 names.
   if (process.platform !== "linux") return false;
 
