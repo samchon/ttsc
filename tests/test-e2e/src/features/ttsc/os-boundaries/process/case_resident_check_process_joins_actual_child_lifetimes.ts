@@ -17,8 +17,9 @@ const { spawn, spawnSync } = E2eProcessTrace;
  * they never answer a check request or impersonate a native compiler.
  *
  * 1. End input for zero and nonzero children and distinguish strict shutdown.
- * 2. Reject forced termination of a child that ignores input EOF, also while the
- *    parent's callbacks stay busy.
+ * 2. Reject forced termination of an idle child that ignores input EOF, also while
+ *    the parent's callbacks stay busy, and accept it for a child that still owes a
+ *    reply.
  * 3. Distinguish parent exit from inherited output pipe closure.
  * 4. Block the parent once while one owner has just been asked to close and three
  *    others are in their grace, forced-join and inherited-pipe phases, and
@@ -27,7 +28,7 @@ const { spawn, spawnSync } = E2eProcessTrace;
  *
  * @evidence contracts/testing.md#behavioral-verification The actual ResidentCheckProcess sends EOF and joins real child processes; literal success, exit-two, forced and unjoined assertions distinguish its retirement outcomes. A separate process importing that selected owner exits after unknown joining fails while its external pipe holder survives naturally. Actual owner-thread startup exit and exception must leave repeated close and wait rejected without a child-close receipt.
  * @evidence contracts/testing.md#independent-expectations Authored children use Node exit statuses and inherited OS pipes, not check results; a living pipe owner cannot establish completed close merely because its parent exited.
- * @evidence contracts/testing.md#distinguishing-cases Zero EOF succeeds, exit two permits known-failure joining but rejects strict close, ignored EOF forces rejection, and short versus long inherited pipe holds distinguish actual join from its deadline. Unread input exceeds pipe capacity and requires pending rejection, forced-close failure and actual PID absence. One three-second parent block covers the original same-stack ordering and later grace, forced-join and inherited-pipe phases; EOF markers, actual parent absence and living children observed immediately before the block establish those phases independently. A busy setImmediate chain must not postpone ignored-EOF retirement indefinitely. The separate owner process exits before its five-second external descendant while repeated close and wait remain failures. Worker startup exit and exception contrast with the terminal receipts required by successful joins.
+ * @evidence contracts/testing.md#distinguishing-cases Zero EOF succeeds, exit two permits known-failure joining but rejects strict close, ignored EOF forces rejection, and short versus long inherited pipe holds distinguish actual join from its deadline. Unread input exceeds pipe capacity and requires pending rejection, a successful close although the busy child had to be killed, and actual PID absence, in contrast with the idle child that ignores EOF. One three-second parent block covers the original same-stack ordering and later grace, forced-join and inherited-pipe phases; EOF markers, actual parent absence and living children observed immediately before the block establish those phases independently. A busy setImmediate chain must not postpone ignored-EOF retirement indefinitely. The separate owner process exits before its five-second external descendant while repeated close and wait remain failures. Worker startup exit and exception contrast with the terminal receipts required by successful joins.
  * @evidence contracts/testing.md#execution-ownership The existing installation caller supplies the candidate SDK constructor/module URL; direct invocation without options imports maintained source and is not installed certification. Ordinary generic feature discovery does not repeat this case_ entry. Historical target matrix size is not actual executed coverage.
  * @evidence contracts/e2e.md#necessary-boundary Actual child exit, EOF and inherited stdout closure cannot be established by a simulated event emitter or direct state assertions.
  * @evidence contracts/e2e.md#shared-execution Eleven direct child roles, four pipe holders, one blocker, one observer process and its child/pipe holder, plus two owner-failure observers imply twenty-one nominal process starts plus one worker thread per selected resident client. The selected installation supplies constructor/module URL; scripts are shared without merging independent lifetime transitions or emulating compiler replies.
@@ -281,10 +282,9 @@ export const case_resident_check_process_joins_actual_child_lifetimes =
             changed: ["x".repeat(8 * 1024 * 1024)],
           });
           void pending.catch(() => {});
-          await assert.rejects(
-            role.owner.close(),
-            /required forced termination/,
-          );
+          // A host that still owes a reply cannot read the end of its input, so
+          // ending it by force is an ordinary stop.
+          await role.owner.close();
           await assert.rejects(pending);
           await role.owner.waitForExit();
           await role.exited();
