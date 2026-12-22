@@ -1,8 +1,13 @@
 package driver_test
 
 import (
+  "os"
   "path/filepath"
+  "strings"
   "testing"
+
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -10,6 +15,8 @@ import (
 type linkedPluginProbe struct {
   applied  int
   contexts []driver.PluginContext
+  // apply, when set, is what the program hook does besides recording.
+  apply func() error
 }
 
 func (p *linkedPluginProbe) SourcePreamble(ctx driver.PluginContext) (string, error) {
@@ -20,45 +27,50 @@ func (p *linkedPluginProbe) SourcePreamble(ctx driver.PluginContext) (string, er
 func (p *linkedPluginProbe) ApplyProgram(_ *driver.Program, ctx driver.PluginContext) error {
   p.applied++
   p.contexts = append(p.contexts, ctx)
+  if p.apply != nil {
+    return p.apply()
+  }
   return nil
 }
 
-// TestDriverLinkedPluginsRegistersAndAppliesProgram Verifies that registered
-// package hooks receive their paired manifest entry.
+// TestDriverLinkedPluginsRegistersAndAppliesProgram Verifies that each
+// registered package's hooks receive its own manifest entry, and that a build
+// keeps the text it read when a hook writes a source file.
 //
-// Locks the generic linked-host contract introduced for non-main transform
-// packages: a registered package is paired with the manifest entry ttsc forwards
-// through TTSC_LINKED_PLUGINS_JSON even though the entry's name ("whatever")
-// has no relation to the package. A single registration and a single entry are
-// used, so the case does not distinguish pairing by order from any other
-// one-to-one pairing.
+// A host pairs the packages linked into it with the entries ttsc forwards
+// through TTSC_LINKED_PLUGINS_JSON by order, since an entry's name has no
+// relation to a package. The first hook also rewrites the source on disk, as a
+// code generator does: the pass that runs it must still emit the text its
+// diagnostics describe.
 //
-//  1. Register a probe that implements both linked plugin hooks.
-//  2. Load a real Program with one linked plugin manifest entry.
-//  3. Assert the source preamble was returned, ApplyProgram ran once, and both
-//     hooks received the Program's cwd, the tsconfig name and that entry's name
-//     and config.
+//  1. Register two probes and load a Program with two manifest entries.
+//  2. Emit it, with the first program hook writing new text to the source.
+//  3. Require both preambles in registration order, one application each, and
+//     in every hook the Program's cwd, the tsconfig name and its own entry.
+//  4. Require the first text in the output and the second one on disk.
 //
-// @evidence contracts/testing.md#behavioral-verification LoadProgram returns the probe preamble and ApplyLinkedPlugins calls its hook once with two captured contexts containing cwd, tsconfig, manifest name and answer.
-// @evidence contracts/testing.md#independent-expectations The registered probe and literal manifest whatever/answer 42 establish the expected hook effects and context fields.
-// @evidence contracts/testing.md#distinguishing-cases One registration pairs with one entry; this case cannot distinguish pairing by order from other one-to-one strategies.
+// @evidence contracts/testing.md#behavioral-verification LoadProgram returns both preambles and EmitAllRaw applies each probe once; every captured context holds cwd, tsconfig and its entry, and the output holds the text the load read.
+// @evidence contracts/testing.md#independent-expectations The literal manifest, its answers and the two authored source texts establish the expected context fields and output.
+// @evidence contracts/testing.md#distinguishing-cases Two entries distinguish pairing by order from handing every hook the first or last entry; a second read of the source after the hooks would emit the second text.
 // @evidence contracts/testing.md#execution-ownership The Go test/driver unit resets the registry and invokes linked hooks in process with a temporary Program; it builds no linked host.
 func TestDriverLinkedPluginsRegistersAndAppliesProgram(t *testing.T) {
   resetLinkedPluginRegistry()
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"whatever","stage":"transform","config":{"answer":42}}]`)
-  probe := &linkedPluginProbe{}
-  driver.RegisterPlugin(probe)
-
+  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"whatever","stage":"transform","config":{"answer":42}},{"name":"other","stage":"transform","config":{"answer":43}}]`)
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
-  "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020" },
+  "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "outDir": "bin" },
   "files": ["index.ts"]
 }
 `)
-  writeProjectFile(t, root, "index.ts", `export const value = 1;
-`)
+  writeProjectFile(t, root, "index.ts", "export const value = 1;\n")
+  first := &linkedPluginProbe{apply: func() error {
+    return os.WriteFile(filepath.Join(root, "index.ts"), []byte("export const value = 2;\n"), 0o644)
+  }}
+  second := &linkedPluginProbe{}
+  driver.RegisterPlugin(first)
+  driver.RegisterPlugin(second)
 
-  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{})
+  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
   if err != nil {
     t.Fatal(err)
   }
@@ -66,23 +78,39 @@ func TestDriverLinkedPluginsRegistersAndAppliesProgram(t *testing.T) {
     t.Fatalf("unexpected diagnostics: %#v", diags)
   }
   defer prog.Close()
-
-  if prog.SourcePreamble != "// linked preamble\n" {
+  if prog.SourcePreamble != "// linked preamble\n// linked preamble\n" {
     t.Fatalf("source preamble mismatch: %q", prog.SourcePreamble)
   }
-  if err := prog.ApplyLinkedPlugins(); err != nil {
-    t.Fatal(err)
+
+  output := ""
+  _, diags, err = prog.EmitAllRaw(func(_ shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
+    output += text
+    return nil
+  })
+  if err != nil || len(diags) != 0 {
+    t.Fatalf("EmitAllRaw: diagnostics=%#v err=%v", diags, err)
   }
-  if probe.applied != 1 || len(probe.contexts) != 2 {
-    t.Fatalf("plugin hooks were not called: applied=%d contexts=%#v", probe.applied, probe.contexts)
+  if !strings.Contains(output, "exports.value = 1;") {
+    t.Errorf("the emit left the text it had read:\n%s", output)
   }
-  rootSlash := filepath.ToSlash(root)
-  for _, ctx := range probe.contexts {
-    if filepath.ToSlash(ctx.Cwd) != rootSlash || ctx.Tsconfig != "tsconfig.json" {
-      t.Fatalf("context paths mismatch: %#v", ctx)
+  if text, err := os.ReadFile(filepath.Join(root, "index.ts")); err != nil || string(text) != "export const value = 2;\n" {
+    t.Errorf("the source on disk is %q, %v", text, err)
+  }
+  for _, probe := range []struct {
+    probe  *linkedPluginProbe
+    name   string
+    answer float64
+  }{{first, "whatever", 42}, {second, "other", 43}} {
+    if probe.probe.applied != 1 || len(probe.probe.contexts) != 2 {
+      t.Fatalf("%s: applied=%d contexts=%#v", probe.name, probe.probe.applied, probe.probe.contexts)
     }
-    if ctx.Entry.Name != "whatever" || ctx.Entry.Config["answer"] != float64(42) {
-      t.Fatalf("manifest entry mismatch: %#v", ctx.Entry)
+    for _, ctx := range probe.probe.contexts {
+      if filepath.ToSlash(ctx.Cwd) != filepath.ToSlash(root) || ctx.Tsconfig != "tsconfig.json" {
+        t.Errorf("%s: context paths mismatch: %#v", probe.name, ctx)
+      }
+      if ctx.Entry.Name != probe.name || ctx.Entry.Config["answer"] != probe.answer {
+        t.Errorf("%s: manifest entry mismatch: %#v", probe.name, ctx.Entry)
+      }
     }
   }
 }
