@@ -233,10 +233,11 @@ export type RunBuildOptions = TtscBuildOptions & {
   reportProgramFiles?: boolean;
 
   /**
-   * The last file of the list this watch's previous compiler run printed, kept
-   * by the watch's owner for one project. A failing run's list counts only when
-   * it is known to be whole (`CompilerProgramFiles.known`); without this memory
-   * every failing run leaves the watch to list the project.
+   * The last file of the last list known to be whole, kept by the watch's owner
+   * for one project. A failing run's list counts only when it is known to be
+   * whole (`CompilerProgramFiles.known`). With this memory a refused list is
+   * replaced by one counted listing, whose end the next failing run repeats;
+   * without it the reader lists the project after every failing run.
    */
   lastProgramFile?: { file?: string };
 

@@ -82,13 +82,17 @@ export namespace CompilerProgramFiles {
    * Windows it then has an exit status like a run that found errors, so a
    * status other than zero proves nothing. The list is whole when the run
    * succeeded, when the compiler printed as many `Files:` after it, or when it
-   * ends with the same file as the list of an earlier run: two runs are not cut
-   * after the same file, and the last file of a Program seldom changes.
+   * ends with the same file as an earlier list that was whole: the last file of
+   * a Program seldom changes.
+   *
+   * Two lists of which neither is proved say nothing about each other. The
+   * compiler writes in blocks, so two ended runs are cut after the same file.
    *
    * @param run The files of one run, its exit status and its standard output.
-   * @param last The end of the earlier list, which this run's replaces.
+   * @param last The end of the last whole list. A list known to be whole
+   *   replaces it; a refused one leaves it.
    * @returns False when the list may be a part. Its reader lists the project.
-   * @evidence contracts/common.md#principled-implementation Success, the compiler's own count and an equal end of two independent runs are the only proofs.
+   * @evidence contracts/common.md#principled-implementation Success, the compiler's own count and the end of a list proved before are the only proofs.
    * @evidence contracts/common.md#clear-and-simple-design One predicate serves listings and builds; only a repeated build supplies the memory.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An unproved list is refused instead of taken for a smaller Program.
    * @evidence contracts/common.md#meaningful-documentation The prose names the outcome that looks alike on Windows and each proof.
@@ -103,13 +107,12 @@ export namespace CompilerProgramFiles {
   ): boolean {
     const end = run.files.at(-1);
     if (run.status === null || end === undefined) return false;
-    const repeated = last?.file === end;
-    if (last !== undefined) last.file = end;
-    return (
+    const whole =
       run.status === 0 ||
-      repeated ||
-      Number(/^Files:\s+(\d+)\s*$/m.exec(run.stdout)?.[1]) === run.files.length
-    );
+      last?.file === end ||
+      Number(/^Files:\s+(\d+)\s*$/m.exec(run.stdout)?.[1]) === run.files.length;
+    if (whole && last !== undefined) last.file = end;
+    return whole;
   }
 
   /**

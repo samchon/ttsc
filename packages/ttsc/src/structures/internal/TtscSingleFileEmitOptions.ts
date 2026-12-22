@@ -59,9 +59,9 @@ export interface TtscSingleFileEmitOptions extends TtscCommonOptions {
   ) => void;
 
   /**
-   * The end of the list the watch's previous build reported, which its owner
-   * keeps from build to build so a failing build's list can be known to be
-   * whole (samchon/ttsc#2461).
+   * The end of the last list known to be whole, which the watch's owner keeps
+   * from build to build so a failing build's list can be known to be whole
+   * (samchon/ttsc#2461).
    */
   lastProgramFile?: { file?: string };
 }

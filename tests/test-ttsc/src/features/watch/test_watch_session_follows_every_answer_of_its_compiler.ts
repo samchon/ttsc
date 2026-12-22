@@ -20,7 +20,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Emit first, edit, break, mend: one identical request each, the private state
  *    of the first run still there, and the Program's files reported whether or
  *    not the compiler found errors. A list beside a failing status counts with a
- *    count, or once another run ended with the same file.
+ *    count, or with the end of the last whole list; two equal cuts prove nothing.
  * 2. Change a delegated project only: nothing runs after a current emit, and the
  *    emit runs again after a failed one.
  * 3. Reload: the changed configuration is read and the private state stays.
@@ -64,6 +64,8 @@ export async function test_watch_session_follows_every_answer_of_its_compiler():
   type Asked = { args: string[]; cwd: string | undefined; kept: boolean };
   const asked: Asked[] = [];
   let answer: Answer = {};
+  /** What a listing answers, which a cycle asks for after a refused list. */
+  let counted: Answer = {};
   /** The private file a run was given, if any. */
   const stateOf = (args: readonly string[]): string | undefined => {
     const index = args.indexOf("--tsBuildInfoFile");
@@ -88,7 +90,7 @@ export async function test_watch_session_follows_every_answer_of_its_compiler():
         status: 0,
         stderr: "",
         stdout: listing,
-        ...answer,
+        ...(args.includes("--listFilesOnly") ? counted : answer),
       };
     },
   };
@@ -156,30 +158,37 @@ export async function test_watch_session_follows_every_answer_of_its_compiler():
     assert.equal(failed.stderr, broken, "the errors without the listing");
     assert.deepEqual(only(), { args: emitting, cwd: root, kept: true });
 
-    // On Windows an ended compiler leaves the status of errors (#2461). Its
-    // list is refused; so is a new end, until a second run ends there.
-    const ended = (files: readonly string[]) =>
-      cycle(
+    // On Windows an ended compiler leaves the status of errors (#2461). A list
+    // with another end than the last whole one is refused, however often it
+    // comes, and one counted listing answers in its place.
+    const print = (files: readonly string[]): string =>
+      files.map((file) => `${file}\n`).join("");
+    const cut = [library, a];
+    const grown = [...program, at("src", "c.ts")];
+    for (const [name, files, whole, members, runs] of [
+      ["a cut list", cut, program, program, 2],
+      ["the same cut again", cut, program, program, 2],
+      ["the known end", program, undefined, program, 1],
+      ["a new end", grown, grown, grown, 2],
+      ["the new end again", grown, undefined, grown, 1],
+      ["a cut listing", cut, undefined, undefined, 2],
+      ["the same after it", cut, undefined, undefined, 2],
+      ["the end known before", grown, undefined, grown, 1],
+    ] as const) {
+      counted =
+        whole === undefined
+          ? { status: 1, stdout: print(cut) }
+          : {
+              status: 1,
+              stdout: `${broken}${print(whole)}Files:   ${whole.length}\n`,
+            };
+      const { programFiles } = await cycle(
         { changed: [a] },
-        { status: 1, stdout: files.map((file) => `${file}\n`).join("") },
+        { status: 1, stdout: print(files) },
       );
-    const c = at("src", "c.ts");
-    for (const [files, members] of [
-      [[library, a], undefined],
-      [program, undefined],
-      [program, program],
-      [
-        [library, b],
-        [library, b],
-      ],
-      [[...program, c], undefined],
-      [
-        [...program, c],
-        [...program, c],
-      ],
-      [program, undefined],
-    ] as const)
-      assert.deepEqual((await ended(files)).programFiles, members);
+      assert.deepEqual(programFiles, members, name);
+      assert.equal(asked.length, runs, name);
+    }
     const counting = await cycle(
       { changed: [a] },
       { status: 1, stdout: `${broken}${library}\n${a}\nFiles:   2\nLines:  9\n` },

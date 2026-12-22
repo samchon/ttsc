@@ -1524,15 +1524,17 @@ export namespace BuildExecution {
       programFiles === undefined || res.status === null
         ? undefined
         : CompilerProgramFiles.split(stdout);
+    const known =
+      listed === undefined
+        ? undefined
+        : wholeProgramFiles(execution, options, {
+            files: listed.files,
+            status: res.status,
+            stdout,
+          });
     return normalizeBuildOutput(
       {
-        ...(listed !== undefined &&
-        CompilerProgramFiles.known(
-          { files: listed.files, status: res.status, stdout },
-          options.lastProgramFile,
-        )
-          ? { programFiles: listed.files }
-          : {}),
+        ...(known === undefined ? {} : { programFiles: known }),
         status: res.status ?? 1,
         stdout:
           listed !== undefined && programFiles === "hidden"
@@ -1579,6 +1581,36 @@ export namespace BuildExecution {
         `ttsc.build: the compiler ended with status ${status} before its list of files was whole`,
       );
     return [];
+  }
+
+  /**
+   * The files of a run's Program, or undefined when nothing proves them.
+   *
+   * A watch, which supplies `lastProgramFile`, would list the project after a
+   * refused list. The listing runs here instead, because only its counted end
+   * can prove the lists of the next failing runs. Otherwise a project that
+   * fails from its first build is listed in every cycle. When that listing
+   * fails too, the watch lists and reports the failure.
+   */
+  function wholeProgramFiles(
+    execution: ReturnType<typeof resolveExecutionContext>,
+    options: RunBuildOptions,
+    run: { files: readonly string[]; status: number | null; stdout: string },
+  ): readonly string[] | undefined {
+    const last = options.lastProgramFile;
+    if (CompilerProgramFiles.known(run, last)) return run.files;
+    // A run that named no file failed before it had a Program.
+    if (last === undefined || run.status === null || run.files.length === 0)
+      return undefined;
+    let files: readonly string[];
+    try {
+      files = listProgramFiles(execution, options);
+    } catch {
+      return undefined;
+    }
+    if (files.length === 0) return undefined;
+    last.file = files.at(-1);
+    return files;
   }
 
   /**
@@ -1945,14 +1977,16 @@ export namespace BuildExecution {
         listsProgram && res.status !== null
           ? CompilerProgramFiles.split(output)
           : undefined;
+      const known =
+        listed === undefined
+          ? undefined
+          : wholeProgramFiles(execution, options, {
+              files: listed.files,
+              status: res.status,
+              stdout: output,
+            });
       const captured = {
-        ...(listed !== undefined &&
-        CompilerProgramFiles.known(
-          { files: listed.files, status: res.status, stdout: output },
-          options.lastProgramFile,
-        )
-          ? { programFiles: listed.files }
-          : {}),
+        ...(known === undefined ? {} : { programFiles: known }),
         status: res.status ?? 1,
         stdout:
           traced !== undefined
@@ -2030,17 +2064,16 @@ export namespace BuildExecution {
     }
     if (
       options.forceEmitProvenance === true &&
-      result.programFiles !== undefined &&
-      !CompilerProgramFiles.known(
-        {
+      result.programFiles !== undefined
+    )
+      result = {
+        ...result,
+        programFiles: wholeProgramFiles(execution, options, {
           files: result.programFiles,
           status: result.status,
           stdout: result.stdout,
-        },
-        options.lastProgramFile,
-      )
-    )
-      result = { ...result, programFiles: undefined };
+        }),
+      };
     const displayed = applyEmittedFileListing(result, userListedEmitted);
     const privateBuildInfoFile =
       options.watchBuildInfoFile ?? runtimeBuildInfoFile;

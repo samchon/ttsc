@@ -116,10 +116,12 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
   const known = programs.length;
   fs.writeFileSync(at("src/b/index.ts"), 'export const second: number = "";\n');
   // The list of a failed build can be cut. It is believed only when it ends
-  // like the one before (samchon/ttsc#2461).
-  for (const [memory, named] of [
-    [{}, 0],
-    [lastProgramFile, 1],
+  // like the last whole one (samchon/ttsc#2461). Otherwise one counted listing
+  // answers, and its end proves the next failed build.
+  const memory = {};
+  for (const [name, runs] of [
+    ["nothing known", 2],
+    ["a known end", 1],
   ] as const) {
     assert.throws(
       () =>
@@ -130,9 +132,11 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
         }),
       /ttsc single-file emit exited \d+\n[^]*src\/b\/index\.ts[^]*TS2322/,
     );
+    assert.equal(compiler.commands.length, runs, name);
     released("a type error elsewhere");
-    assert.equal(programs.length, known + named);
+    assert.deepEqual(programs.at(-1), programs[known - 1], name);
   }
+  assert.equal(programs.length, known + 2, "each failed build names its files");
   assert.deepEqual(reported, [2322], "and what it failed for");
   fs.writeFileSync(at("src/b/index.ts"), "export const second = 2;\n");
   fs.writeFileSync(at("tsconfig.json"), "{");
