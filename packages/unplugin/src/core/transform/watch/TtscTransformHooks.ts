@@ -183,6 +183,13 @@ export interface TtscTransformHooks {
      * watches, esbuild, leaves this unset.
      */
     watching?: boolean;
+
+    /**
+     * Whether the session's bridge moves the signal of each module a change
+     * reaches. Left unset, a delivery that writes a new state over the record
+     * moves them (`restoredModules`).
+     */
+    signalsModules?: boolean;
   };
 
   /**

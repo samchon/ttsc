@@ -59,6 +59,7 @@ export function readProjectRecordFile(
       !isEnvironmentInputs(candidate.environmentInputs)) ||
     (candidate.recoveryTree !== undefined &&
       !isRecoveryTree(candidate.recoveryTree)) ||
+    (candidate.routed !== undefined && !isStrings(candidate.routed)) ||
     (candidate.workspaceReplayRequired !== undefined &&
       candidate.workspaceReplayRequired !== true)
   ) {
@@ -82,6 +83,7 @@ export function readProjectRecordFile(
     ...(candidate.recoveryTree === undefined
       ? {}
       : { recoveryTree: candidate.recoveryTree }),
+    ...(candidate.routed === undefined ? {} : { routed: candidate.routed }),
     ...(candidate.workspaceReplayRequired === true
       ? { workspaceReplayRequired: true as const }
       : {}),

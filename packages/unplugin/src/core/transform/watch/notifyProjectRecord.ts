@@ -5,6 +5,8 @@ import type { TtscProjectRecord } from "../../bridge/TtscProjectRecord";
 import { membershipRecordDigest } from "../../bridge/membershipRecordDigest";
 import { privateProjectRecordAvailable } from "../../bridge/privateProjectRecordAvailable";
 import { projectRecordFile } from "../../bridge/projectRecordFile";
+import { readProjectRecordFile } from "../../bridge/readProjectRecordFile";
+import { restoredModules } from "../../bridge/restoredModules";
 import { warnUnwritableProjectRecord } from "../../bridge/warnUnwritableProjectRecord";
 import { writeProjectRecordFile } from "../../bridge/writeProjectRecordFile";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
@@ -92,6 +94,11 @@ const HANDED = new WeakMap<
  * is handed the digest of the bytes written for the generation to compare
  * against instead (`TtscProjectRegistration.digest`).
  *
+ * A write over another state first moves the signals of the modules the
+ * difference reaches (`restoredModules`), since no later proof can find that
+ * state again. The bridge of a watching host that depends on them does so
+ * itself, for it knows which modules its host is running.
+ *
  * A record lives below the host's tool directory, or, when that cannot be
  * written, below the fallback the host accepts (`fallbackToolDirectory`,
  * samchon/ttsc#1480): the first place a write lands is the one handed over,
@@ -166,6 +173,15 @@ export function notifyProjectRecord(
     ];
     ++handed.revision;
   }
+  const { routed } = handed;
+  // The compiler never read a config that only routed modules, so its graph
+  // names no module for one, while its edit can route any of them elsewhere.
+  const affected: TtscProjectRegistration["affected"] =
+    matcher &&
+    ((file, changed) => {
+      for (const input of changed) if (routed.has(input)) return true;
+      return matcher(file, changed);
+    });
   const records = projectRecordDirectories(project).map(
     ({ directory, privateStorage }) => ({
       file: projectRecordFile(directory, cached.tsconfig),
@@ -192,11 +208,16 @@ export function notifyProjectRecord(
       handed.written.delete(file);
     }
     try {
+      const previous = readProjectRecordFile(file);
+      const next = restoredModules.inherit(previous, {
+        ...recordOf(cached, [...handed.evidenced, ...routed.values()]),
+        ...(privateStorage ? { privateStorage: true as const } : {}),
+        ...(routed.size === 0 ? {} : { routed: [...routed.keys()].sort() }),
+      });
+      if (project.signalsModules !== true)
+        restoredModules.tell(file, previous, next, affected);
       handed.written.set(file, {
-        digest: writeProjectRecordFile(file, {
-          ...recordOf(cached, [...handed.evidenced, ...handed.routed.values()]),
-          ...(privateStorage ? { privateStorage: true as const } : {}),
-        }),
+        digest: writeProjectRecordFile(file, next),
         privateStorage,
         revision: handed.revision,
       });
@@ -222,19 +243,10 @@ export function notifyProjectRecord(
     written.privateStorage === record.privateStorage
       ? written.digest
       : undefined;
-  const { routed } = handed;
+  restoredModules.delivered(record.file);
   project.register({
     ...(digest === undefined ? {} : { digest }),
-    // The compiler never read a config that only routed modules, so its graph
-    // names no module for one, while its edit can route any of them elsewhere.
-    ...(matcher === undefined
-      ? {}
-      : {
-          affected: (file: string, changed: ReadonlySet<string>) => {
-            for (const input of changed) if (routed.has(input)) return true;
-            return matcher(file, changed);
-          },
-        }),
+    ...(affected === undefined ? {} : { affected }),
     ...(record.privateStorage
       ? { [MANAGED_PROJECT_RECORDS]: true as const }
       : {}),

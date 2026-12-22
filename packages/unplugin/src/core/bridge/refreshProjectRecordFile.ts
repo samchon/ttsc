@@ -9,6 +9,7 @@ import { projectRecordMoved } from "./projectRecordMoved";
 import { projectRecordWatchInputs } from "./projectRecordWatchInputs";
 import { projectSignals } from "./projectSignals";
 import { readProjectRecordFile } from "./readProjectRecordFile";
+import { restoredModules } from "./restoredModules";
 import { signalProjectRecordFile } from "./signalProjectRecordFile";
 
 /**
@@ -104,7 +105,8 @@ export function refreshProjectRecordFile(
   // writer caught mid-write loses its bytes to the move, which its own host
   // hears and runs on, and a record another process removed stays removed.
   if (record === undefined) {
-    signalProjectRecordFile(file, privateStorage, required);
+    if (signalProjectRecordFile(file, privateStorage, required))
+      restoredModules.toldAll(file);
     return;
   }
   // Nothing will write this project again: the record's own rule, that it
@@ -128,7 +130,10 @@ export function refreshProjectRecordFile(
     return;
   }
   if (record.workspaceReplayRequired === true) {
-    signalProjectRecordFile(file, privateStorage, required || opaqueRestore);
+    if (
+      signalProjectRecordFile(file, privateStorage, required || opaqueRestore)
+    )
+      restoredModules.toldAll(file);
     return false;
   }
   if (bridge !== undefined) {
@@ -164,5 +169,6 @@ export function refreshProjectRecordFile(
   // A module deleted while nothing ran moved the project too, so an unchanged
   // project is not listed.
   projectSignals.list(file, new Map());
-  signalProjectRecordFile(file, privateStorage, required);
+  if (signalProjectRecordFile(file, privateStorage, required))
+    restoredModules.toldAll(file);
 }

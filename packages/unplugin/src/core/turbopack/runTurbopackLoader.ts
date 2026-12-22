@@ -144,6 +144,7 @@ export function runTurbopackLoader(
                   watchProject: addDependency,
                 },
               }),
+            signalsModules: bridge !== undefined,
             toolDirectory,
             // Turbopack takes no record outside its root, so a watching worker
             // refuses a module it could hand none (samchon/ttsc#1480).

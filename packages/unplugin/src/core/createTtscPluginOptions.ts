@@ -810,6 +810,7 @@ export function createTtscPluginOptions(
                     [MANAGED_PROJECT_RECORDS]: "fallbackToolDirectory" as const,
                     fallbackToolDirectory: fallback,
                   }),
+              signalsModules: bridge !== undefined && native !== undefined,
               watching: bridge !== undefined,
             },
           }),

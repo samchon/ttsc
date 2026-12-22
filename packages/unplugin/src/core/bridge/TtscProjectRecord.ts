@@ -96,6 +96,13 @@ export interface TtscProjectRecord {
   /** Source observation taken before the failed compiler invocation. */
   recoveryTree?: { file: string; digest: string | null };
 
+  /**
+   * The {@link inputs} that only routed a module to the project. The compiler
+   * never read them, so a later generation names them only once it delivers a
+   * module they route. Its record keeps the ones that still hold.
+   */
+  routed?: readonly string[];
+
   /** A restoring host must request delivery under a newly resolved workspace. */
   workspaceReplayRequired?: true;
 

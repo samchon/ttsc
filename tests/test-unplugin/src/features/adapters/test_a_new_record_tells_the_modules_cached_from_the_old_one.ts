@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import type { TtscProjectRecord } from "../../../../../packages/unplugin/src/core/bridge/TtscProjectRecord";
+import { hostToolDirectory } from "../../../../../packages/unplugin/src/core/bridge/hostToolDirectory";
+import { projectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/projectRecordFile";
+import { projectSignals } from "../../../../../packages/unplugin/src/core/bridge/projectSignals";
+import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/readProjectRecordFile";
+import { refreshProjectRecordFiles } from "../../../../../packages/unplugin/src/core/bridge/refreshProjectRecordFiles";
+import { registerProjectRecord } from "../../../../../packages/unplugin/src/core/bridge/registerProjectRecord";
+import { restoredModules } from "../../../../../packages/unplugin/src/core/bridge/restoredModules";
+import { resolveOptions } from "../../../../../packages/unplugin/src/core/options/resolveOptions";
+import { hostInputStateHash } from "../../../../../packages/unplugin/src/core/transform/inputs/hostInputStateHash";
+import { transformTtsc } from "../../../../../packages/unplugin/src/core/transform/transformTtsc";
+import { captureCompilerArguments } from "../../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
+import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
+import { TestProject } from "../../../../utils/src/TestProject";
+import { createGraphProject } from "../../internal/transform-project-cache/createGraphProject";
+
+/**
+ * Verifies that a delivery which writes a new state over a project's record
+ * tells the modules that a persistent cache holds from the old one
+ * (samchon/ttsc#2669).
+ *
+ * The next build start only compares the disk with the record. Once the record
+ * states the newer state, webpack would restore a stale module forever.
+ *
+ * 1. Deliver every module of a project to a host that keeps them, then edit a type
+ *    and let a tool that names no module compile.
+ * 2. Edit the type between a build start's proof and the first compile.
+ * 3. Compile an equal state, a state all modules were already told of, and one
+ *    whose session has a bridge for the modules.
+ * 4. Delete a file and compile.
+ * 5. Restate the record without a config that only routed a restored module, before
+ *    and after that config changed. Assert which signals moved in each step.
+ *
+ * @evidence contracts/testing.md#behavioral-verification Real deliveries write real records and signals, and the case compares the bytes a host's snapshot would.
+ * @evidence contracts/testing.md#independent-expectations Which modules import the edited type follows from their sources.
+ * @evidence contracts/testing.md#distinguishing-cases A change unheard by the start against one it heard, an equal state, a vanished input, and a bridge that owns the signals.
+ * @evidence contracts/testing.md#execution-ownership One in-process unit. The compiler is supplied, each compile cache stands for one process, and none is started.
+ */
+export async function test_a_new_record_tells_the_modules_cached_from_the_old_one(): Promise<void> {
+  const project = createGraphProject();
+  const toolDirectory = hostToolDirectory(project.root);
+  const record = projectRecordFile(toolDirectory, project.tsconfig);
+  const modules = project.modules();
+  const deliver = async (
+    names: readonly string[],
+    host: { namesModules?: false; signalsModules?: true } = {},
+  ): Promise<void> => {
+    const { cache } = project.worker(
+      TestProject.tmpdir("ttsc-unplugin-record-writer-"),
+    );
+    for (const name of names) {
+      const file = project.file(name);
+      await transformTtsc(
+        file,
+        project.read(name),
+        resolveOptions({ project: project.tsconfig }),
+        undefined,
+        cache,
+        {
+          project: {
+            register: (registration) =>
+              void registerProjectRecord({
+                addWatchFile: () => undefined,
+                registration,
+                ...(host.namesModules === false
+                  ? {}
+                  : {
+                      module: {
+                        file,
+                        watchModule: () => undefined,
+                        watchProject: () => undefined,
+                      },
+                    }),
+              }),
+            ...(host.signalsModules === true ? { signalsModules: true } : {}),
+            toolDirectory,
+          },
+          watching: false,
+        },
+      );
+    }
+  };
+  const prove = (): void =>
+    refreshProjectRecordFiles(
+      toolDirectory,
+      undefined,
+      undefined,
+      captureCompilerArguments(resolveCompilerEnvironment()).identity,
+    );
+  const signals = (): Map<string, string> =>
+    new Map(
+      ["project", ...modules].map((name) => [
+        name,
+        fs.readFileSync(
+          name === "project"
+            ? projectSignals.ofProject(record)
+            : projectSignals.ofModule(record, project.file(name)),
+          "utf8",
+        ),
+      ]),
+    );
+  const moved = async (step: () => unknown): Promise<string[]> => {
+    const before = signals();
+    await step();
+    return [...signals()]
+      .filter(([name, text]) => before.get(name) !== text)
+      .map(([name]) => name);
+  };
+
+  try {
+    await deliver(modules);
+    assert.deepEqual(await moved(prove), [], "an unchanged project");
+
+    project.write("types.ts", "export type T = 1 | 2;\n");
+    assert.deepEqual(
+      await moved(() => deliver(["leaf.ts"], { namesModules: false })),
+      ["a.ts", "b.ts"],
+      "another tool wrote the record",
+    );
+    assert.deepEqual(await moved(prove), [], "the start finds nothing moved");
+
+    project.write("types.ts", "export type T = 1 | 2 | 3;\n");
+    project.write("leaf.ts", "export const leaf = 22;\n");
+    assert.deepEqual(
+      await moved(() => deliver(["leaf.ts"])),
+      ["a.ts", "b.ts"],
+      "an edit after the start's proof",
+    );
+    assert.deepEqual(
+      await moved(() => deliver(modules)),
+      [],
+      "another process with the same state",
+    );
+
+    project.write("types.ts", "export type T = 1;\n");
+    assert.deepEqual(await moved(prove), ["project"], "the start hears it");
+    assert.deepEqual(
+      await moved(() => deliver(modules)),
+      [],
+      "every module was told by the start",
+    );
+
+    project.write("types.ts", "export type T = 1 | 4;\n");
+    assert.deepEqual(
+      await moved(() => deliver(["leaf.ts"])),
+      ["a.ts", "b.ts"],
+      "the start's signal covers no later change",
+    );
+
+    project.write("types.ts", "export type T = 1 | 5;\n");
+    assert.deepEqual(
+      await moved(() => deliver(["leaf.ts"], { signalsModules: true })),
+      [],
+      "a bridge moves them itself",
+    );
+
+    // The new graph no longer names the file, so it cannot say whom it reached.
+    fs.unlinkSync(project.file("loose.ts"));
+    assert.deepEqual(
+      await moved(() => deliver(["leaf.ts"])),
+      modules,
+      "a vanished input",
+    );
+
+    // A config that only routed `b.ts`, which the present build restored.
+    const config = path.join(project.root, "routing.json");
+    fs.writeFileSync(config, "{}");
+    const without = readProjectRecordFile(record)!;
+    const routing: TtscProjectRecord = {
+      ...without,
+      inputs: {
+        ...without.inputs,
+        [config]: {
+          identity: config,
+          missing: false,
+          state: { codec: "host", hash: hostInputStateHash(config)! },
+        },
+      },
+      routed: [config],
+    };
+    const tell = (previous: TtscProjectRecord, next: TtscProjectRecord) =>
+      moved(() => restoredModules.tell(record, previous, next, () => true));
+    const kept = restoredModules.inherit(routing, without);
+    assert.deepEqual(kept, routing, "a config that holds stays");
+    assert.deepEqual(await tell(routing, kept), []);
+    assert.deepEqual(await tell(without, routing), [], "a config that is new");
+    fs.writeFileSync(config, '{"files":[]}');
+    const left = restoredModules.inherit(routing, without);
+    assert.deepEqual(left, without, "a config that changed goes");
+    assert.deepEqual(await tell(routing, left), modules);
+  } finally {
+    project.release();
+  }
+}
