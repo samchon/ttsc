@@ -27,6 +27,7 @@ func TestDriverReportsInvalidProjectConfig(t *testing.T) {
   // driver should return diagnostics before any Program is opened.
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "not-a-module-kind"
   },
   "files": ["index.ts"]

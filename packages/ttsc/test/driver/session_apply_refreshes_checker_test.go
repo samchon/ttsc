@@ -26,7 +26,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership Go test/driver owns and closes an in-process resident Session, applies one overlay edit and queries actual current diagnostics.
 func TestDriverSessionApplyRefreshesChecker(t *testing.T) {
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true},"files":["index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["index.ts"]}`)
   file := filepath.Join(root, "index.ts")
   writeProjectFile(t, root, "index.ts", "export const value: number = 1;\n")
 

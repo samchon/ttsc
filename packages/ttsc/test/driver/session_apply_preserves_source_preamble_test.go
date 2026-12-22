@@ -22,7 +22,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership Go unit TestDriverSessionApplyPreservesSourcePreamble is discovered by go test in test/driver and invokes source/shim operations directly. Temporary filesystem inputs do not install a consumer or build a host artifact.
 func TestDriverSessionApplyPreservesSourcePreamble(t *testing.T) {
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true},"files":["index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["index.ts"]}`)
   writeProjectFile(t, root, "index.ts", "export const value = 1;\n")
   preamble := "declare const injected: number;\n"
 

@@ -31,6 +31,7 @@ func TestDriverEmitFileRewritesSingleSource(t *testing.T) {
   // still resolving the rewrite against the selected source path.
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020",
     "outDir": "bin",

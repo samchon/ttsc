@@ -9,7 +9,7 @@ import (
 // TestDriverRewriteLexicalCallSites Verifies call selection uses executable
 // syntax independently of each inert text context and distinct receiver.
 //
-// The public runtime case combines these inputs. This direct matrix keeps each
+// TestDriverRewriteLexicalIdentity combines these inputs. This direct matrix keeps each
 // lexical distinction observable even when another context also has a defect.
 // Exact output bytes preserve comments and literal spellings around the splice.
 //

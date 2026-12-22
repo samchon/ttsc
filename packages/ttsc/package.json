@@ -96,6 +96,7 @@
     "go:vet": "go vet ./...",
     "shim:audit": "node scripts/shim-audit.cjs",
     "shim:facade": "go -C tools/gen_facade run .",
+    "shim:facade:check": "go -C tools/gen_facade run . -check",
     "shim:audit:test": "go -C tools/shim_audit test -mod=readonly -count=1 ./...",
     "evidence": "evidence"
   },

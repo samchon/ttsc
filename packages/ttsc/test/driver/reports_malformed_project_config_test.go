@@ -23,7 +23,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership Go test/driver invokes the source loader against a temporary config directly; no compiler CLI or native producer is started.
 func TestDriverReportsMalformedProjectConfig(t *testing.T) {
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions": {`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions": {"lib":["es5"],"skipDefaultLibCheck":true,`)
 
   prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{})
   if err != nil {

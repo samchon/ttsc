@@ -19,16 +19,17 @@ import (
 //
 // 1. Place fifteen generated-looking locals before the namespace import.
 // 2. Emit its public driver rewrite and inspect the bare namespace binding.
-// 3. Require the literal exported replacement; runtime loading belongs to TestDriverRewriteRuntimeBatch.
+// 3. Require the literal exported replacement.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls actual LoadProgram and EmitAll, requiring the unsuffixed __importStar binding and literal rewritten export.
 // @evidence contracts/testing.md#independent-expectations Authored namespace import and literal rewritten-namespace independently define binding shape and replacement.
 // @evidence contracts/testing.md#distinguishing-cases Fifteen suffixed locals coexist with the intentionally bare namespace binding; default imports are covered by the suffix unit.
-// @evidence contracts/testing.md#execution-ownership The Go driver unit directly emits and inspects its private Program output; Node consumption moved to the separately selected runtime batch.
+// @evidence contracts/testing.md#execution-ownership The Go driver unit loads, emits and inspects its own Program in process over a temporary project; the end-to-end suite owns running emitted modules in Node.
 func TestDriverRewriteDerivesNamespaceImportBareBinding(t *testing.T) {
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020",
     "outDir": "bin",

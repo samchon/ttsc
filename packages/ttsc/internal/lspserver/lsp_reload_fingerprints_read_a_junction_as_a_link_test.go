@@ -80,7 +80,7 @@ func TestReloadFingerprintsReadAJunctionAsALink(t *testing.T) {
       parent: {"link": fmt.Sprintf("%x", file.Sum(nil))},
     },
   })
-  if err != nil || !inputs.current() || inputs.matchesChange(junction) {
+  if err != nil || !inputs.current() || inputs.matchesChange(newProjectInputProbes(), junction) {
     t.Fatalf("stable junction selection must stay current: %v", err)
   }
   replacement := t.TempDir()
@@ -90,7 +90,7 @@ func TestReloadFingerprintsReadAJunctionAsALink(t *testing.T) {
   if err := windowsjunction.Create(junction, replacement); err != nil {
     t.Fatal(err)
   }
-  if inputs.current() || !inputs.matchesChange(junction) {
+  if inputs.current() || !inputs.matchesChange(newProjectInputProbes(), junction) {
     t.Fatal("replacing the junction must invalidate the native selection")
   }
 }

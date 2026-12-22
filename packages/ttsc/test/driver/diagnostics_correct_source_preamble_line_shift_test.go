@@ -128,6 +128,7 @@ func TestDiagnosticsCorrectSourcePreambleLineShift(t *testing.T) {
       }
       writeProjectFile(t, root, "tsconfig.json", fmt.Sprintf(`{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020",
     "strict": true

@@ -28,6 +28,7 @@ func TestDriverDiagnosticShapes(t *testing.T) {
   // column offsets consistently with TypeScript-Go.
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020"
   },

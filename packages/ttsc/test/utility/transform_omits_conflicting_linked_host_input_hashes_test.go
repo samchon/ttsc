@@ -45,7 +45,7 @@ func TestUtilityTransformOmitsConflictingLinkedHostInputHashes(t *testing.T) {
   input := filepath.Join(root, "strip.config.cjs")
   driver.RegisterPlugin(conflictingHostInputPlugin{input: input})
   writeProjectFile(t, root, "tsconfig.json", `{
-  "compilerOptions": { "module": "commonjs", "target": "es2020" },
+  "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020" },
   "files": ["index.ts"]
 }
 `)

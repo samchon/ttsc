@@ -29,6 +29,7 @@ func TestUtilityFilterUnknownWrapperArgs(t *testing.T) {
   // points at argument filtering instead of TypeScript diagnostics.
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020"
   },

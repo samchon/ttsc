@@ -70,7 +70,7 @@ func TestTransformGraphReflectsSourceBeforePluginMutation(t *testing.T) {
   driver.RegisterPlugin(specifierRewritePlugin{from: "./types", to: "./rewritten"})
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
-  "compilerOptions": { "module": "commonjs", "target": "es2020", "strict": true },
+  "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "strict": true },
   "files": ["main.ts", "types.ts"]
 }
 `)

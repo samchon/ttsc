@@ -36,6 +36,7 @@ func TestDriverEmitRawWriteCallbackSurvivesManyParallelEmitIterations(t *testing
   }
   writeProjectFile(t, root, "tsconfig.json", fmt.Sprintf(`{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020",
     "outDir": "bin",

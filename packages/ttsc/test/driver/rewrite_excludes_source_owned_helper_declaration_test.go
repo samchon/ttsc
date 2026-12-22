@@ -17,9 +17,7 @@ import (
 //
 // The preserved esModuleInterop:false input is a removed compiler option in the
 // pinned upstream; its checker and helper emission keep interop enabled.
-// Parsing must still preserve the explicit raw false value. The separate
-// direct compiler/Node-oracle batch owns the equivalent runtime value check;
-// this case does not certify that batch's execution or producer sharing.
+// Parsing must still preserve the explicit raw false value.
 //
 // 1. Load the original explicit-false fixture and assert its parsed raw option.
 // 2. Emit the imported rewrite, find its separate binding and retain the decoy call.
@@ -28,11 +26,12 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Calls actual LoadProgram and asserts the parsed ESModuleInterop value is explicit false, then EmitAll requires an emitter binding distinct from plugin_99, the retained decoy call and rewritten export.
 // @evidence contracts/testing.md#independent-expectations Authored esModuleInterop:false independently requires the parsed raw false value; literal plugin_99 decoy and rewritten-import replacement independently distinguish source-owned and emitter-owned declarations.
 // @evidence contracts/testing.md#distinguishing-cases Both declarations share __importDefault(require("./plugin")) shape; the original removed esModuleInterop:false input is preserved without claiming it disables pinned-upstream interop.
-// @evidence contracts/testing.md#execution-ownership The Go driver unit inspects actual in-process emission only; its original runtime decoy/value oracle is a separate batch subcase.
+// @evidence contracts/testing.md#execution-ownership The Go driver unit loads, emits and inspects its own Program in process over a temporary project; the end-to-end suite owns running emitted modules in Node.
 func TestDriverRewriteExcludesSourceOwnedHelperDeclaration(t *testing.T) {
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020",
     "outDir": "bin",

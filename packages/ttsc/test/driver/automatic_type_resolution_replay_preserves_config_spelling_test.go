@@ -3,7 +3,6 @@ package driver_test
 import (
   "fmt"
   "os"
-  "os/exec"
   "path/filepath"
   "runtime"
   "testing"
@@ -11,7 +10,7 @@ import (
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
+  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
 // TestAutomaticTypeResolutionReplayPreservesConfigSpelling verifies stable
@@ -30,7 +29,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Loads real authored configurations and inspects actual resolution tasks, unchanged replay and graph proof failures through the in-process compiler API.
 // @evidence contracts/testing.md#independent-expectations Literal required directive names, missing-types unresolved status and exact lexical synthetic/source filenames are established from authored fixture layout; expected filenames are composed without the resolver.
 // @evidence contracts/testing.md#distinguishing-cases Four wrapper/link combinations retain mixed-case cwd, package/scoped/relative/wildcard directives and the ordinary source reference; unchanged proofs are distinguished from the sibling retargeting case.
-// @evidence contracts/testing.md#execution-ownership The owning driver Go entry runs each named layout in process and closes its programs. Windows Node creates only a junction fixture; no compiled host or package installation is exercised.
+// @evidence contracts/testing.md#execution-ownership The owning driver Go entry runs each named layout in process and closes its programs. A Windows junction fixture is created in process; no compiled host or package installation is exercised.
 func TestAutomaticTypeResolutionReplayPreservesConfigSpelling(t *testing.T) {
   for _, wrapped := range []bool{false, true} {
     for _, linked := range []bool{false, true} {
@@ -65,12 +64,8 @@ func TestAutomaticTypeResolutionReplayPreservesConfigSpelling(t *testing.T) {
           target := filepath.Join(root, filepath.FromSlash(packageDirectory))
           link := filepath.Join(root, "node_modules", "client-pkg")
           if runtime.GOOS == "windows" {
-            command := exec.Command("node", "-e", `require("node:fs").symlinkSync(process.argv[1], process.argv[2], "junction")`, target, link)
-            observation := e2etrace.BeginCommand(command, "CombinedOutput", "automatic-type-junction-fixture")
-            output, err := command.CombinedOutput()
-            observation.Result(err)
-            if err != nil {
-              t.Fatalf("create package junction: %v: %s", err, output)
+            if err := windowsjunction.Create(link, target); err != nil {
+              t.Fatalf("create package junction: %v", err)
             }
           } else if err := os.Symlink(target, link); err != nil {
             t.Fatal(err)

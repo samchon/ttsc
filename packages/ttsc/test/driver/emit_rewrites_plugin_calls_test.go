@@ -31,6 +31,7 @@ func TestDriverEmitRewritesPluginCalls(t *testing.T) {
   // same host, parser, checker, and emitter path used by the native binary.
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020",
     "outDir": "bin",

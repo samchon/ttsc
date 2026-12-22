@@ -77,6 +77,7 @@ export const dep: number = 1;
 `)
   writeProjectFile(t, root, "proj/tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "moduleResolution": "bundler",
     "rootDir": "src",

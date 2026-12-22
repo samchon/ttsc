@@ -35,6 +35,7 @@ func TestDriverEmitRawSerializesWriteCallbackUnderParallelEmit(t *testing.T) {
   names := []string{"index", "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"}
   writeProjectFile(t, root, "tsconfig.json", fmt.Sprintf(`{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020",
     "outDir": "bin",

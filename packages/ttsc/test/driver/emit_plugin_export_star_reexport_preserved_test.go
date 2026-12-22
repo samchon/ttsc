@@ -29,7 +29,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership The owning driver unit runs its actual in-process visitor and compiler with a disposable Program, local write map and deferred close; no executable artifact is consumed.
 func TestEmitWithPluginTransformerExportStarReexportPreserved(t *testing.T) {
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"module":"commonjs","target":"es2020","outDir":"bin","strict":true},"files":["dep.ts","index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"commonjs","target":"es2020","outDir":"bin","strict":true},"files":["dep.ts","index.ts"]}`)
   writeProjectFile(t, root, "dep.ts", "export const helper = (x: number): number => x + 1;\n")
   writeProjectFile(t, root, "index.ts", strings.Join([]string{
     "export * from \"./dep\";",

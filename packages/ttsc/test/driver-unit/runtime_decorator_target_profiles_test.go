@@ -2,7 +2,6 @@ package driver_test
 
 import (
   "encoding/json"
-  "fmt"
   "os"
   "path/filepath"
   "strings"
@@ -15,9 +14,7 @@ import (
 )
 
 // TestRuntimeDecoratorTargetProfiles observes actual compiler emit without a
-// native executable or Node host. Each subtest prints its emitted JavaScript as
-// a TTSC_RUNTIME_EMIT_V1 record for a Node VM consumer file; this test itself
-// only inspects the emitted text.
+// native executable or Node host. Each subtest inspects the emitted text.
 //
 // 1. Emit the seven existing valid target and decorator profiles.
 // 2. Check invalid decorator admission and three distinct missing-library inputs.
@@ -135,11 +132,6 @@ export function optional(value?: { answer: number }) { return value?.answer; }
       if output == "" {
         t.Fatal("index.js was not emitted")
       }
-      record, err := json.Marshal(map[string]string{"name": c.name, "javascript": output})
-      if err != nil {
-        t.Fatal(err)
-      }
-      fmt.Printf("TTSC_RUNTIME_EMIT_V1:%s\n", record)
       if got := strings.Contains(output, "?.answer"); !c.members && got != c.optional {
         t.Fatalf("optional chaining: got %v, want %v\n%s", got, c.optional, output)
       }

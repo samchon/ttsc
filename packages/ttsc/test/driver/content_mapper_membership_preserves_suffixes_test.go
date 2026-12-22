@@ -12,18 +12,19 @@ import (
 //
 // Lowercasing dotted I changes the root universe a watcher would observe.
 //
-//  1. Load a real mapper project with an unimported dotted-I root.
+//  1. Load a mapper project with an unimported dotted-I root.
 //  2. Require that root in the native Program and its exact suffix in metadata.
 //  3. Close the Program and its mapper through the ordinary owner.
 //
 // @evidence contracts/testing.md#behavioral-verification Real LoadProgram enumerates an unimported mapper root and NewTransformGraph must report its original suffix; a lowercase-only projection loses that root's watcher admission.
 // @evidence contracts/testing.md#independent-expectations The authored extension and root filename are literal dotted I, so the expected suffix follows configuration rather than reconstructed native metadata.
 // @evidence contracts/testing.md#distinguishing-cases Ordinary SQL import and an unimported Unicode root coexist; exact dotted I must remain and its unrelated lowercase i must not be invented. The installed adapter scenario owns add/remove invalidation.
-// @evidence contracts/testing.md#execution-ownership The driver unit owns one temporary mapper project, real native Program and Node mapper, and closes the Program on every acquired path.
+// @evidence contracts/testing.md#execution-ownership The driver unit owns one temporary mapper project, native Program and in-process mapper, and closes the Program on every acquired path.
 func TestContentMapperMembershipPreservesSuffixes(t *testing.T) {
   root := writeContentMapperProject(t)
+  serveContentMapper(t)
   writeProjectFile(t, root, "tsconfig.json", `{
-    "compilerOptions": { "module": "commonjs", "target": "es2020", "strict": true },
+    "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "strict": true },
     "include": ["*"],
     "contentMappers": [{ "package": "sql-mapper", "extensions": [".sql", ".İ"] }]
   }`)

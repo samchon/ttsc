@@ -28,7 +28,7 @@ func TestLoadProgramPreservesCompilerArgumentCwd(t *testing.T) {
   a, b := filepath.Join(root, "A"), filepath.Join(root, "B")
   for _, dir := range []string{a, b} {
     writeProjectFile(t, dir, "tsconfig.json", `{"extends":"./base.json","files":["main.ts"]}`)
-    writeProjectFile(t, dir, "base.json", `{"compilerOptions":{"module":"commonjs","target":"es2020","rootDir":".","outDir":"configured"}}`)
+    writeProjectFile(t, dir, "base.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"commonjs","target":"es2020","rootDir":".","outDir":"configured"}}`)
     writeProjectFile(t, dir, "main.ts", "export const value = 1;\n")
   }
   writeProjectFile(t, a, "args.rsp", "--project ../B/tsconfig.json --outDir products --rootDir ../B\n")

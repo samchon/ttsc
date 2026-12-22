@@ -27,7 +27,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership The owning driver Go unit invokes direct compiler/transformer APIs with captured writes and private Program cleanup; no product binary or runtime consumer runs.
 func TestEmitWithPluginTransformerNamespace(t *testing.T) {
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"module":"commonjs","target":"es2020","outDir":"bin","strict":true},"files":["index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"commonjs","target":"es2020","outDir":"bin","strict":true},"files":["index.ts"]}`)
   writeProjectFile(t, root, "index.ts", "export namespace Foo { export const bar = (k: string): string[] => [k]; }\nexport const x: number = 0;\n")
   prog, diagnostics, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
   if err != nil || len(diagnostics) != 0 {

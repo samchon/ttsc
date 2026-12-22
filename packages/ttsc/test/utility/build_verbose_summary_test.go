@@ -29,6 +29,7 @@ func TestUtilityBuildVerboseSummary(t *testing.T) {
   // option parsing and summary output.
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020",
     "outDir": "bin"

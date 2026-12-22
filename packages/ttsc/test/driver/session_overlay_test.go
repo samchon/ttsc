@@ -24,7 +24,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership Direct Go NewSession, Apply, and SourceText own a private project with deferred Close. Go discovers TestDriverSessionAppliesIncrementalOverlayEdit under ./test/driver.
 func TestDriverSessionAppliesIncrementalOverlayEdit(t *testing.T) {
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true},"files":["a.ts","b.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["a.ts","b.ts"]}`)
   writeProjectFile(t, root, "a.ts", "import { b } from \"./b\";\nexport const a: number = b();\n")
   writeProjectFile(t, root, "b.ts", "export function b(): number {\n  return 1;\n}\n")
 
@@ -67,7 +67,7 @@ func TestDriverSessionAppliesIncrementalOverlayEdit(t *testing.T) {
 // @evidence contracts/testing.md#execution-ownership The direct Go Session owns and closes its temporary three-file project. Go discovers TestDriverSessionRebuildsWhenImportGraphChanges under ./test/driver.
 func TestDriverSessionRebuildsWhenImportGraphChanges(t *testing.T) {
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true},"files":["a.ts","b.ts","c.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["a.ts","b.ts","c.ts"]}`)
   writeProjectFile(t, root, "a.ts", "import { b } from \"./b\";\nexport const a: number = b();\n")
   writeProjectFile(t, root, "b.ts", "export function b(): number {\n  return 1;\n}\n")
   writeProjectFile(t, root, "c.ts", "export function c(): number {\n  return 5;\n}\n")

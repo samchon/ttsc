@@ -191,6 +191,7 @@ func writeNoEmitMultiFileProject(t *testing.T) string {
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "target": "es2022",
     "module": "commonjs",
     "strict": true,

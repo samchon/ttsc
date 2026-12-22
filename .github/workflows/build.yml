@@ -53,6 +53,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Check the public compiler surface against the pinned 7.1 release.
       - run: pnpm --filter ttsc shim:audit
+      - run: pnpm --filter ttsc shim:facade:check
       # Generated flag tables and the flags reference must match the launcher
       # schema and the pinned compiler declarations.
       - run: pnpm run check:flags

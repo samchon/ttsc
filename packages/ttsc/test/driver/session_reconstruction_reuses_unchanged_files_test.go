@@ -30,7 +30,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership Go test/driver owns its temporary project and closes both sessions.
 func TestDriverSessionReconstructionReusesUnchangedFiles(t *testing.T) {
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true},"files":["a.ts","b.ts","c.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["a.ts","b.ts","c.ts"]}`)
   writeProjectFile(t, root, "a.ts", "import { b } from \"./b\";\nexport const a: number = b;\n")
   writeProjectFile(t, root, "b.ts", "export const b: number = 1;\n")
   writeProjectFile(t, root, "c.ts", "export const c: boolean = 1;\n")

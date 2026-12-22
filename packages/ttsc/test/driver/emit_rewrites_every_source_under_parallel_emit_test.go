@@ -36,6 +36,7 @@ func TestDriverEmitRewritesEverySourceUnderParallelEmit(t *testing.T) {
   names := []string{"index", "alpha", "beta", "gamma"}
   writeProjectFile(t, root, "tsconfig.json", fmt.Sprintf(`{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020",
     "outDir": "bin",

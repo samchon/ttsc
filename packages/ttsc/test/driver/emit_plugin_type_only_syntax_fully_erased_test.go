@@ -30,7 +30,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership The owning Go driver unit executes actual compiler/visitor APIs with private Program and local writes and deferred close; generated text is inspected without a host executable.
 func TestEmitWithPluginTransformerTypeOnlySyntaxFullyErased(t *testing.T) {
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"module":"commonjs","target":"es2020","outDir":"bin","strict":true},"files":["index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"commonjs","target":"es2020","outDir":"bin","strict":true},"files":["index.ts"]}`)
   writeProjectFile(t, root, "index.ts", strings.Join([]string{
     "type Greeting<T extends string> = `hello ${T}`;",     // template literal type
     "type IsString<T> = T extends string ? true : false;", // conditional type

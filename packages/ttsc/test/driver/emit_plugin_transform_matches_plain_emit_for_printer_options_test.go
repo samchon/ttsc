@@ -245,6 +245,7 @@ func TestEmitPluginTransformMatchesPlainEmitForPrinterOptions(t *testing.T) {
       root := t.TempDir()
       writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "outDir": "bin",
     "strict": true,

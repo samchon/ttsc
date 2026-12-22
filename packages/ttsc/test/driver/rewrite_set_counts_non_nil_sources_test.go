@@ -30,6 +30,7 @@ func TestDriverRewriteSetCountsNonNilSources(t *testing.T) {
   }
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020"
   },

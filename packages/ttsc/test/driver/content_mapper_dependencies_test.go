@@ -3,10 +3,10 @@ package driver_test
 import (
   "os"
   "path/filepath"
-  "strings"
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/test/contentmapper"
 )
 
 // TestContentMapperDependenciesFollowTheUpstreamProject verifies declared
@@ -20,19 +20,27 @@ import (
 //  3. Reject a malformed upstream watched-file declaration and close every load.
 //
 // @evidence contracts/testing.md#behavioral-verification Real LoadProgram and NewTransformGraph expose manifest/schema inputs for both the source and mapped member; fresh loads read changed or absent schema and invalid declarations produce errors. Every acquired Program is closed through cleanup and explicit closure.
-// @evidence contracts/testing.md#independent-expectations Literal upstream manifest and schema paths are the expected dependency set; authored string/number text and TS2322 diagnostics distinguish mapper execution epochs independently of reported hashes.
+// @evidence contracts/testing.md#independent-expectations Literal upstream manifest and schema paths are the expected dependency set; authored string/number text and TS2322 diagnostics distinguish mapper answers independently of reported hashes.
 // @evidence contracts/testing.md#distinguishing-cases Configured dynamic versus existing static and permission-disabled fixtures, changed versus absent schema, per-file completeness and malformed relative watched paths cover declaration and failure boundaries.
-// @evidence contracts/testing.md#execution-ownership The Go driver runner discovers this 7.1-only entry, which loads the native compiler in-process and owns the protocol's necessary Node child and temporary project; it does not install a consumer or launch a separate compiler host.
+// @evidence contracts/testing.md#execution-ownership The Go driver runner discovers this 7.1-only entry, which loads the native compiler in-process and answers the mapper protocol in the same process over a temporary project; the end-to-end suite owns a mapper's real process.
 func TestContentMapperDependenciesFollowTheUpstreamProject(t *testing.T) {
   root := writeContentMapperProject(t)
   schema := filepath.Join(root, "node_modules", "sql-mapper", "schema.txt")
   writeProjectFile(t, root, "node_modules/sql-mapper/schema.txt", "string")
-  writeProjectFile(t, root, "node_modules/sql-mapper/package.json", `{"name":"sql-mapper","version":"1.0.0","typescript":{"contentMapper":{"exec":["node","./mapper.js"],"dynamicConfig":true}}}`)
-  script := strings.Replace(contentMapperMapperScript,
-    `return { configIdentity: "" };`,
-    `return { configIdentity: "schema", watchedFiles: [require("node:path").join(__dirname, "schema.txt")] };`, 1)
-  script = strings.Replace(script, `": string };\n"`, `": " + (fs.existsSync(require("node:path").join(__dirname,"schema.txt")) ? fs.readFileSync(require("node:path").join(__dirname,"schema.txt"),"utf8") : "string") + " };\n"`, 1)
-  writeProjectFile(t, root, "node_modules/sql-mapper/mapper.js", script)
+  writeProjectFile(t, root, "node_modules/sql-mapper/package.json", `{"name":"sql-mapper","version":"1.0.0","typescript":{"contentMapper":{"exec":["mapper"],"dynamicConfig":true}}}`)
+  watched := schema
+  contentmapper.Serve(t, contentmapper.Mapper{
+    Open: func(string) map[string]any {
+      return map[string]any{"configIdentity": "schema", "watchedFiles": []string{watched}}
+    },
+    Transform: func(_, content string) string {
+      kind, err := os.ReadFile(schema)
+      if err != nil {
+        kind = []byte("string")
+      }
+      return contentmapper.Query(content, string(kind))
+    },
+  })
   options := driver.LoadProgramOptions{TsgoArgs: []string{"--runExternalCode"}}
   // Both relative and absolute fallback coordinates are valid, including a
   // native mapper resolving a short Windows ancestor to its long spelling.
@@ -106,7 +114,7 @@ func TestContentMapperDependenciesFollowTheUpstreamProject(t *testing.T) {
       t.Fatal(err)
     }
   }
-  writeProjectFile(t, root, "node_modules/sql-mapper/mapper.js", strings.Replace(script, `require("node:path").join(__dirname, "schema.txt")`, `"relative.txt"`, 1))
+  watched = "relative.txt"
   program, diags, err := driver.LoadProgram(root, "tsconfig.json", options)
   if err != nil {
     t.Fatal(err)

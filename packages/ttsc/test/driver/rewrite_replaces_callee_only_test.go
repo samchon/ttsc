@@ -32,6 +32,7 @@ func TestDriverRewriteReplacesCalleeOnly(t *testing.T) {
   // or redirect the call without owning the original arguments.
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020",
     "outDir": "bin",

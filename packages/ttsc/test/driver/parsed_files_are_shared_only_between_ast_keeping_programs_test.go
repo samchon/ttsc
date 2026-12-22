@@ -48,7 +48,7 @@ func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
   resetLinkedPluginRegistry()
   t.Cleanup(resetLinkedPluginRegistry)
   root := t.TempDir()
-  config := `{"compilerOptions":{"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler"},"include":["src"]}`
+  config := `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler"},"include":["src"]}`
   writeProjectFile(t, root, "alpha/tsconfig.json", config)
   writeProjectFile(t, root, "alpha/src/index.ts", "export const alpha = 1;\n")
   for _, name := range []string{"beta", "gamma"} {

@@ -40,7 +40,7 @@ func TestTransformSubcommandEmitsRelativeKeyedEnvelope(t *testing.T) {
   cwd := filepath.Join(root, "proj")
   writeProjectFile(t, root, "ext.ts", "export const ext: number = 7;\n")
   writeProjectFile(t, cwd, "tsconfig.json", `{
-  "compilerOptions": { "module": "commonjs", "target": "es2020", "strict": true },
+  "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "strict": true },
   "files": ["a.ts", "b.ts", "../ext.ts"]
 }
 `)

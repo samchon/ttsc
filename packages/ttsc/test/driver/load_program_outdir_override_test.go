@@ -30,6 +30,7 @@ func TestDriverLoadProgramOutDirOverride(t *testing.T) {
   // location should come from LoadProgramOptions.OutDir.
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020"
   },

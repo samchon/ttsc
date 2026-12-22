@@ -28,7 +28,7 @@ func TestAutomaticTypeResolutionReplayPreservesCwdWithoutConfig(t *testing.T) {
   for _, types := range []string{`["client-pkg/client"]`, `[]`} {
     t.Run(types, func(t *testing.T) {
       root := filepath.Join(t.TempDir(), "ConfiglessProject")
-      writeProjectFile(t, root, "tsconfig.json", fmt.Sprintf(`{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","types":%s},"files":["index.ts"]}`, types))
+      writeProjectFile(t, root, "tsconfig.json", fmt.Sprintf(`{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"esnext","moduleResolution":"bundler","types":%s},"files":["index.ts"]}`, types))
       writeProjectFile(t, root, "index.ts", "export const value = true;\n")
       writeProjectFile(t, root, "node_modules/client-pkg/package.json", `{"name":"client-pkg","version":"1.0.0","exports":{"./client":"./client.d.ts"}}`)
       writeProjectFile(t, root, "node_modules/client-pkg/client.d.ts", "declare const client: string;\n")

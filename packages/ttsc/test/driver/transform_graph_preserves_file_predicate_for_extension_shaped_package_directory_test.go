@@ -23,7 +23,7 @@ import (
 func TestTransformGraphPreservesFilePredicateForExtensionShapedPackageDirectory(t *testing.T) {
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
-  "compilerOptions": { "allowJs": true, "module": "nodenext", "moduleResolution": "nodenext", "noImplicitAny": false, "target": "es2022" },
+  "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "allowJs": true, "module": "nodenext", "moduleResolution": "nodenext", "noImplicitAny": false, "target": "es2022" },
   "files": ["src/main.ts"]
 }
 `)

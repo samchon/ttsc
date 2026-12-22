@@ -29,6 +29,7 @@ func TestEmitRawDeclarationDirOutputsSurviveOutDirContainment(t *testing.T) {
   writeSelfReferencedDependencyProject(t, root)
   writeProjectFile(t, root, "proj/tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "moduleResolution": "bundler",
     "rootDir": "src",

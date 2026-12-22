@@ -45,7 +45,7 @@ func TestModuleResolutionReplayRetainsASymlinkedWinner(t *testing.T) {
     t.Fatalf("prepare directory symlink: %v", err)
   }
   writeProjectFile(t, root, "tsconfig.json", `{
-  "compilerOptions": { "allowJs": true, "module": "commonjs", "target": "es2022" },
+  "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "allowJs": true, "module": "commonjs", "target": "es2022" },
   "files": ["src/main.ts"]
 }`)
   writeProjectFile(t, root, "src/main.ts", "import { winner } from '../link/value';\nexport function main(): void { winner(); }\n")

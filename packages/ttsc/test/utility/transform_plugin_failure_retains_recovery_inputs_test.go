@@ -40,7 +40,7 @@ func TestTransformPluginFailureRetainsRecoveryInputs(t *testing.T) {
   root := t.TempDir()
   input := filepath.Join(root, "plugin.config.json")
   driver.RegisterPlugin(failureHostInputPlugin{input: input})
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"module":"commonjs","target":"es2020"},"files":["main.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"commonjs","target":"es2020"},"files":["main.ts"]}`)
   writeProjectFile(t, root, "main.ts", "export const value = 1;\n")
   var stdout, stderr bytes.Buffer
   code := utility.RunTransformWithIO([]string{"--cwd", root, "--plugins-json", `[{"name":"failure","stage":"transform","config":{}}]`}, &stdout, &stderr)

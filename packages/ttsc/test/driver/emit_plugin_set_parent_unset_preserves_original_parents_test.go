@@ -30,7 +30,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership The owning Go driver unit directly executes visitor/compiler APIs with private Program and local write map and deferred close; no runtime or built-plugin process runs.
 func TestEmitWithPluginTransformerSetParentUnsetPreservesOriginalParents(t *testing.T) {
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"module":"commonjs","target":"es2020","outDir":"bin","strict":true},"files":["index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"commonjs","target":"es2020","outDir":"bin","strict":true},"files":["index.ts"]}`)
   writeProjectFile(t, root, "index.ts", strings.Join([]string{
     "export namespace Domain {",
     "  export const tag = \"d\";",

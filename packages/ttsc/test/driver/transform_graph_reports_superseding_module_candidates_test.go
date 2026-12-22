@@ -27,7 +27,7 @@ import (
 func TestTransformGraphReportsSupersedingModuleCandidates(t *testing.T) {
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
-  "compilerOptions": { "allowJs": true, "module": "commonjs", "target": "es2022" },
+  "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "allowJs": true, "module": "commonjs", "target": "es2022" },
   "files": ["src/main.ts"]
 }
 `)

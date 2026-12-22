@@ -30,7 +30,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership The owning Go driver unit invokes real compiler/visitor APIs with private Program and captured writes and deferred close; successful emitted structure, not runtime binding of synthObj, is claimed.
 func TestEmitWithSyntheticMemberAccessDoesNotPanicWithConstEnum(t *testing.T) {
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"module":"commonjs","target":"es2020","outDir":"bin","strict":true},"files":["index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"commonjs","target":"es2020","outDir":"bin","strict":true},"files":["index.ts"]}`)
   writeProjectFile(t, root, "index.ts", "const enum E { A = 1, B = 2 }\nexport const a = 0;\nexport const e = E.A;\nexport const f = E.B;\n")
 
   prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})

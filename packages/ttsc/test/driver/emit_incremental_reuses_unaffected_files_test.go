@@ -42,7 +42,7 @@ func TestEmitIncrementalReusesUnaffectedFiles(t *testing.T) {
       t.Fatal(err)
     }
   }
-  write("tsconfig.json", `{"compilerOptions":{"strict":true,"target":"es2022","module":"commonjs","rootDir":"src","types":[]},"include":["src"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"es2022","module":"commonjs","rootDir":"src","types":[]},"include":["src"]}`)
   write("src/model.ts", "export const enum Kind { A = 1 }\nexport interface Shape { value: number; }\n")
   write("src/consumer.ts", "import { Kind, type Shape } from './model';\nimport { leaf } from './leaf';\nexport const item: Shape = { value: Kind.A };\nexport const leafValue = leaf();\n")
   write("src/leaf.ts", "export function leaf(): number { return 1; }\n")

@@ -24,7 +24,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership The driver Go runner discovers this direct compiler-API test; a private temporary project and each Program are owned by the test, with cleanup closing every acquired checker lease.
 func TestResponseFileReadsRemainCompilerGraphInputs(t *testing.T) {
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"module":"commonjs","target":"es2020"},"files":["index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"commonjs","target":"es2020"},"files":["index.ts"]}`)
   writeProjectFile(t, root, "index.ts", "export const value: string = undefined;\n")
   writeProjectFile(t, root, "args/main.rsp", "@nested.rsp\n")
   for _, strict := range []string{"--strict", "--strict false"} {

@@ -37,7 +37,7 @@ func TestWorkspaceFileTransformChains(t *testing.T) {
   defer resetLinkedPluginRegistry()
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
-    "compilerOptions":{"module":"commonjs","target":"es2022","outDir":"dist","sourceMap":true,"declaration":true,"types":[]},
+    "compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"commonjs","target":"es2022","outDir":"dist","sourceMap":true,"declaration":true,"types":[]},
     "files":["app/index.ts"]
   }`)
   writeProjectFile(t, root, "app/index.ts", `export { value as alpha } from "../alpha/index";
@@ -210,7 +210,7 @@ export const value = 0;`)
   writeProjectFile(t, root, "alpha/unused.ts", "export const unused = 1;\n")
   writeProjectFile(t, root, "alpha/tsconfig.json", `{"extends":"../tsconfig.json","files":["index.ts","ambient.d.ts","unused.ts"]}`)
   assertAlpha("0")
-  writeProjectFile(t, root, "alpha/tsconfig.json", `{"compilerOptions":{"module":"esnext","target":"es2017","strict":true,"types":[]},"files":["index.ts","unused.ts"]}`)
+  writeProjectFile(t, root, "alpha/tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"esnext","target":"es2017","strict":true,"types":[]},"files":["index.ts","unused.ts"]}`)
   assertAlpha("0")
 
   // A sibling with divergent module/target/unimported files still runs its own

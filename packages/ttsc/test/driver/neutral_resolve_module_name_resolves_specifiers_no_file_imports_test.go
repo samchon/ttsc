@@ -35,7 +35,7 @@ func TestNeutralResolveModuleNameResolvesSpecifiersNoFileImports(t *testing.T) {
     t.Fatal(err)
   }
   files := map[string]string{
-    "tsconfig.json":                 `{"compilerOptions":{"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","types":[],"strict":true,"noEmit":true,"paths":{"@scope/mapped":["./loaded.ts"]}},"files":["index.ts","loaded.ts"]}`,
+    "tsconfig.json":                 `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","types":[],"strict":true,"noEmit":true,"paths":{"@scope/mapped":["./loaded.ts"]}},"files":["index.ts","loaded.ts"]}`,
     "package.json":                  `{"type":"module"}`,
     "index.ts":                      `export const index = 1;`,
     "loaded.ts":                     `export const loaded = 2;`,

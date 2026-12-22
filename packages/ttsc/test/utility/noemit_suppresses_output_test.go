@@ -30,6 +30,7 @@ func TestUtilityNoEmitSuppressesOutput(t *testing.T) {
   // no-emit option, so any output file is a command-branch regression.
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020",
     "outDir": "bin"

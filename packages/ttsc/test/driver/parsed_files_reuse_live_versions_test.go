@@ -23,7 +23,7 @@ func TestDriverParsedFilesReuseLiveVersions(t *testing.T) {
   const original = "export const value = 1;\n"
   const edited = "export const value = 2;\n"
   const name = "index.ts"
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"types":[]},"files":["index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"types":[]},"files":["index.ts"]}`)
   cache := shimcompiler.NewParsedFileCache()
   load := func(text string) *driver.Program {
     t.Helper()
