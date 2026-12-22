@@ -21,8 +21,8 @@ import { createSyntheticGraph } from "../internal/resolverGraph";
  * 4. Fan one call out to eight and nine callees, as ordinary steps and as hubs,
  *    and require only the flow that lost its ninth step to say it is
  *    truncated.
- * 5. Reach a twelve-caller function at the end of the traced depth, and require its
- *    step only when it calls more than one thing (samchon/ttsc#2816).
+ * 5. Reach a twelve-caller function at the end of the traced depth, and require
+ *    its step only when it calls more than one thing (samchon/ttsc#2816).
  *
  * @evidence contracts/testing.md#behavioral-verification Actual runTour over TtscGraphMemory retains auditWrite in the terminal-only twelve-caller universe and the inbound Service.report-to-commitTx step before flushBuffer in the separate intermediate-hub universe. The named flows assert literal steps and reached handles; every returned flow additionally checks its step source against retained start/reached names.
  * @evidence contracts/testing.md#independent-expectations Authored nodes, module exports and call edges specify eleven callers plus the named Service method, exactly twelve incoming calls, and the optional downstream flushBuffer. Literal expected action IDs and call-step strings follow those topologies, not another tour's output. The source-name coherence check intentionally covers source endpoints; it does not claim a general target-endpoint check.
