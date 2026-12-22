@@ -25,7 +25,7 @@ type pathsRewriter struct {
   sourceFiles       map[string]string
   resolvedSpecs     map[string]pathsResolvedSpec
   resolvedOutputs   map[string]string
-  resolveModule     func(importer *shimast.SourceFile, specifier string) string
+  resolveModule     func(importer *shimast.SourceFile, specifier string) (file string, resolved bool)
 }
 
 type pathsResolvedSpec struct {

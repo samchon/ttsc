@@ -265,9 +265,10 @@ type rewriter struct {
   // resolvedOutputs caches source -> emitted output path mappings for this Program.
   resolvedOutputs map[string]string
 
-  // resolveModule names the file the compiler resolves an importer's specifier
-  // to, or "". It is nil in a rewriter built without a Program.
-  resolveModule func(importer *shimast.SourceFile, specifier string) string
+  // resolveModule reports whether the compiler resolves an importer's specifier
+  // and names the file, or "" for an installed package. It is nil in a rewriter
+  // built without a Program.
+  resolveModule func(importer *shimast.SourceFile, specifier string) (file string, resolved bool)
 }
 
 type resolvedSpec struct {
@@ -316,7 +317,7 @@ func newRewriter(prog *driver.Program) *rewriter {
     return out
   }
   out.checker = prog.Checker
-  out.resolveModule = func(importer *shimast.SourceFile, specifier string) string {
+  out.resolveModule = func(importer *shimast.SourceFile, specifier string) (string, bool) {
     return resolvedModuleFile(prog.TSProgram, importer, specifier)
   }
   options := prog.ParsedConfig.ParsedConfig.CompilerOptions
@@ -362,28 +363,37 @@ func fileSystemCaseSensitivity(prog *driver.Program) shimtspath.CaseSensitivity 
   return shimvfs.CaseSensitivityOf(prog.FS)
 }
 
-// resolvedModuleFile returns the file the compiler resolves specifier to from
-// importer, or "" for an unresolved name and for an installed package.
+// resolvedModuleFile reports whether the compiler resolves specifier from
+// importer. It names the file, or "" for an installed package.
 //
 // The Program already holds the resolution of every import. It holds none for
 // a require call in TypeScript, so that one is resolved here. The mode does not
 // choose between paths targets. It only decides whether a target may be a
 // directory or omit its extension, which CommonJS allows. So any mode that
 // recorded a file answers, and CommonJS answers the rest.
-func resolvedModuleFile(program *shimcompiler.Program, importer *shimast.SourceFile, specifier string) string {
+func resolvedModuleFile(program *shimcompiler.Program, importer *shimast.SourceFile, specifier string) (file string, resolved bool) {
   if importer == nil {
-    return ""
+    return "", false
   }
   for _, mode := range []shimcore.ResolutionMode{shimcore.ResolutionModeNone, shimcore.ResolutionModeCommonJS, shimcore.ResolutionModeESM} {
-    if resolved := program.GetResolvedModule(importer, specifier, mode); resolved.IsResolved() && !resolved.IsExternalLibraryImport {
-      return string(resolved.ResolvedFileName)
+    if module := program.GetResolvedModule(importer, specifier, mode); module.IsResolved() {
+      if !module.IsExternalLibraryImport {
+        return string(module.ResolvedFileName), true
+      }
+      resolved = true
     }
   }
-  resolved := shimcompiler.ResolveModuleName(program, specifier, importer.FileName(), shimcore.ResolutionModeCommonJS)
-  if !resolved.IsResolved() || resolved.IsExternalLibraryImport {
-    return ""
+  if resolved {
+    return "", true
   }
-  return string(resolved.ResolvedFileName)
+  module := shimcompiler.ResolveModuleName(program, specifier, importer.FileName(), shimcore.ResolutionModeCommonJS)
+  if !module.IsResolved() {
+    return "", false
+  }
+  if module.IsExternalLibraryImport {
+    return "", true
+  }
+  return string(module.ResolvedFileName), true
 }
 
 // project returns held for this generation: held itself while every specifier
@@ -614,6 +624,9 @@ func (r *rewriter) rewriteFromDir(fromDir string, specifier string, importer *sh
 // it before anything else. Otherwise the compiler's answer comes first: only it
 // knows whether an earlier target is a directory and which file the
 // package.json there names. The layout rules answer what it leaves unresolved.
+// A name it resolves to a file without an output stays as authored, a
+// declaration included: a later target is a module the type checker never read
+// (samchon/ttsc#2830).
 func (r *rewriter) resolveSource(specifier string, importer *shimast.SourceFile) (string, bool) {
   if r.resolvedSpecs != nil {
     if cached, ok := r.resolvedSpecs[specifier]; ok {
@@ -640,8 +653,8 @@ func (r *rewriter) resolveSourceUncached(specifier string, importer *shimast.Sou
         if source, ok := r.lookupFile(candidate); ok {
           return source, true
         }
-        if source, ok := r.compilerSource(specifier, importer); ok {
-          return source, true
+        if source, resolved := r.compilerSource(specifier, importer); resolved {
+          return source, source != ""
         }
       }
       if source, ok := r.lookupSource(candidate); ok {
@@ -653,18 +666,19 @@ func (r *rewriter) resolveSourceUncached(specifier string, importer *shimast.Sou
   return "", false
 }
 
-// compilerSource returns the Program source the compiler resolves specifier to.
-// A declaration, a source of an installed package and a file outside the Program
-// have no output to name.
-func (r *rewriter) compilerSource(specifier string, importer *shimast.SourceFile) (string, bool) {
+// compilerSource reports whether the compiler resolves specifier and returns the
+// Program source it names. The source is "" for a declaration, a source of an
+// installed package and a file outside the Program, which have no output.
+func (r *rewriter) compilerSource(specifier string, importer *shimast.SourceFile) (source string, resolved bool) {
   if r.resolveModule == nil {
     return "", false
   }
-  source, ok := r.sourceFiles[r.sourceKey(r.resolveModule(importer, specifier))]
-  if !ok || isDeclarationSource(source) {
-    return "", false
+  file, resolved := r.resolveModule(importer, specifier)
+  source = r.sourceFiles[r.sourceKey(file)]
+  if isDeclarationSource(source) {
+    source = ""
   }
-  return source, true
+  return source, resolved
 }
 
 // lookupSource checks whether candidate corresponds to a Program source that
