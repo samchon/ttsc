@@ -21,7 +21,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestFailedPrismaClaimPopulationDoesNotBecomeInactive is a Go unit entry in the native test process; it decodes an in-memory configuration and calls activeGraphConfig on constructed inventories, with no Prisma bridge, consumer install or product host.
  */
 func TestFailedPrismaClaimPopulationDoesNotBecomeInactive(t *testing.T) {
-  root := t.TempDir()
+  root := newMemoryProject("", nil).root
   config := decodeInventoryConfig(t, root, `{"claims":[{
     "type":"prisma",
     "files":["prisma/schema/main.prisma"],

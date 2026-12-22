@@ -4,8 +4,6 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcore "github.com/microsoft/typescript-go/shim/core"
   shimparser "github.com/microsoft/typescript-go/shim/parser"
-  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
-  "path/filepath"
   "sort"
   "strings"
   "testing"
@@ -53,7 +51,7 @@ export type {
   typeOnlyFunction as TypeOnlyFunction,
 };
 `
-  absolute := shimtspath.RootedFilePathFromAbsolute(filepath.Join(t.TempDir(), "exports.ts"))
+  absolute := testSourcePath("exports.ts")
   file := shimparser.ParseSourceFile(
     shimast.SourceFileParseOptions{FileName: absolute},
     source,

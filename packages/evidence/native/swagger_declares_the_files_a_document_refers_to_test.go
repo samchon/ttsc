@@ -23,7 +23,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Quoted, escaped, plain, commented and flow values are separate. A fragment of the same document, a URL and a value that is no reference name no file. A missing file is declared, because its appearance is what matters. A document that only a disabled reference names declares nothing.
 // @evidence contracts/testing.md#execution-ownership In-process functions over text and t.TempDir.
 func TestSwaggerDeclaresTheFilesADocumentRefersTo(t *testing.T) {
-  directory := filepath.Join(t.TempDir(), "api")
+  directory := newMemoryProject("api", nil).root
   for text, want := range map[string]string{
     `{"$ref": "./orders.json"}`:                   "orders.json",
     `{"$ref":"paths\/orders.json#\/get"}`:         "paths/orders.json",

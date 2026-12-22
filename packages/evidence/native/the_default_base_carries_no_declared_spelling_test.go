@@ -25,7 +25,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestTheDefaultBaseCarriesNoDeclaredSpelling is a selectable native Go unit entry. resolvePopulationBase and populationRootLabel are called directly, and runRootedGraph holds the files in memory, parses the TypeScript fixture and calls graphRule.Check in-process; no consumer, Node process or product host is started.
  */
 func TestTheDefaultBaseCarriesNoDeclaredSpelling(t *testing.T) {
-  root := filepath.Join(t.TempDir(), "project")
+  root := newMemoryProject("project", nil).root
   for _, declared := range []string{"", ".", "./"} {
     base := resolvePopulationBase(root, declared)
     if !base.Default || base.Declared != "" {

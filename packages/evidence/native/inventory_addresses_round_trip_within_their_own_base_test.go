@@ -26,7 +26,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestInventoryAddressesRoundTripWithinTheirOwnBase is one native Go unit entry in this file. The repository runner selects it in its unit population and calls the rule/parser/cache owner in the shared Go test process; authored inventories or fixture files establish inputs without installing a consumer or starting a product host.
  */
 func TestInventoryAddressesRoundTripWithinTheirOwnBase(t *testing.T) {
-  root := filepath.Join(t.TempDir(), "packages", "backend")
+  root := filepath.Join(newMemoryProject("", nil).root, "packages", "backend")
   project := resolvePopulationBase(root, "")
   shared := resolvePopulationBase(root, "../../docs")
 

@@ -21,7 +21,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestFailedTypeScriptClaimPopulationDoesNotBecomeInactive is a Go unit entry in the native test process; it decodes an in-memory configuration and calls activeGraphConfig on constructed inventories, with no consumer install or product host.
  */
 func TestFailedTypeScriptClaimPopulationDoesNotBecomeInactive(t *testing.T) {
-  root := t.TempDir()
+  root := newMemoryProject("", nil).root
   config := decodeInventoryConfig(t, root, `{"claims":[{
     "type":"typescript",
     "files":["src/claim.ts"],

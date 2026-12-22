@@ -26,7 +26,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestAWalkFailureNamesAPathAReaderCanOpen is a Go unit entry in the native test process; it calls resolvePopulationBase and the message builder on constructed values with no filesystem walk, consumer install or product host.
  */
 func TestAWalkFailureNamesAPathAReaderCanOpen(t *testing.T) {
-  workspace := t.TempDir()
+  workspace := newMemoryProject("", nil).root
   root := filepath.Join(workspace, "project")
   cause := errors.New("permission denied")
   for _, entry := range []struct {

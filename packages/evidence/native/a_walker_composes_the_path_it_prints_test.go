@@ -27,8 +27,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestAWalkerComposesThePathItPrints is a Go unit entry in the native test process; it calls unreadableEntryProblem on constructed OS-native paths with no filesystem walk, consumer install or product host.
  */
 func TestAWalkerComposesThePathItPrints(t *testing.T) {
-  workspace := t.TempDir()
-  base := resolvePopulationBase(filepath.Join(workspace, "project"), "../documents")
+  base := resolvePopulationBase(newMemoryProject("project", nil).root, "../documents")
   current := filepath.Join(base.Absolute, "requirements", "private")
   problem, relevant := unreadableEntryProblem(
     base,

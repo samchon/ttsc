@@ -23,7 +23,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestPopulationLoaderFailureSuppressesMatchedNoFilesDerivative is a Go unit entry beside the owning evidence package. The repository Go runner executes it in the native test process; fixtures and direct rule calls exercise portable operations without installing a consumer or building a producer.
  */
 func TestPopulationLoaderFailureSuppressesMatchedNoFilesDerivative(t *testing.T) {
-  root := t.TempDir()
+  root := newMemoryProject("", nil).root
   config := decodeInventoryConfig(t, root, `{"claims":[{
     "type":"typescript",
     "files":["src/claim.ts"],

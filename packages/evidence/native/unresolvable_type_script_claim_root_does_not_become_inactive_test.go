@@ -24,8 +24,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestUnresolvableTypeScriptClaimRootDoesNotBecomeInactive is a Go unit entry beside the owning evidence package. The repository Go runner executes it in the native test process; fixtures and direct rule calls exercise portable operations without installing a consumer or building a producer.
  */
 func TestUnresolvableTypeScriptClaimRootDoesNotBecomeInactive(t *testing.T) {
-  root := t.TempDir()
-  config := decodeInventoryConfig(t, root, `{"claims":[{
+  config := newMemoryProject("", nil).config(t, `{"claims":[{
     "type":"typescript",
     "root":"missing-source-root",
     "files":["src/**/*.ts"],

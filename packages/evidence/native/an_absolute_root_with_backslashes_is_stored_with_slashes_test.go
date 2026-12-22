@@ -1,9 +1,6 @@
 package evidence
 
-import (
-  "path/filepath"
-  "testing"
-)
+import "testing"
 
 /**
  * Verifies an absolute root written with backslashes is stored and named in one
@@ -33,7 +30,7 @@ func TestAnAbsoluteRootWithBackslashesIsStoredWithSlashes(t *testing.T) {
   if normalized != "C:/contracts" {
     t.Fatalf("normalized = %q, want %q", normalized, "C:/contracts")
   }
-  base := resolvePopulationBase(filepath.Join(t.TempDir(), "project"), normalized)
+  base := resolvePopulationBase(newMemoryProject("project", nil).root, normalized)
   if base.Declared != "C:/contracts" {
     t.Fatalf("declared = %q, want %q", base.Declared, "C:/contracts")
   }

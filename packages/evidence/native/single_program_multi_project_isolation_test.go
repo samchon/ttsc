@@ -35,10 +35,10 @@ import (
  * @evidence contracts/testing.md#behavioral-verification graphRule.Check is invoked sequentially for five sibling projects sharing one []*shimast.SourceFile slice and distinct ProjectIdentity roots; cycle one must pass all five with per-project Corpus.Markdown isolation, a private-helper edit in human must preserve clean results and evaluation-cache digest equality, removing human's @evidence tag must fail only human, and adding a new Markdown heading in render must fail only render.
  * @evidence contracts/testing.md#independent-expectations Single-Program multi-project execution requires strict per-project isolation under ProjectIdentity, zero cross-project finding leakage, and exact invalidation when either a TypeScript citation or a Markdown contract changes.
  * @evidence contracts/testing.md#distinguishing-cases Clean five-project baseline, non-contract private-helper edit (must stay clean and keep identical semantic hash), broken TypeScript citation in human (fails only human), and edited Markdown contract in render (fails only render) isolate every invalidation boundary.
- * @evidence contracts/testing.md#execution-ownership TestSingleProgramMultiProjectIsolation is a Go unit entry in packages/evidence/native using t.TempDir contracts, in-memory shim SourceFiles, and direct graphRule.Check calls without spawning a product host or subprocess.
+ * @evidence contracts/testing.md#execution-ownership TestSingleProgramMultiProjectIsolation is a Go unit entry in packages/evidence/native using contracts and shim SourceFiles in memory, and direct graphRule.Check calls without spawning a product host or subprocess.
  */
 func TestSingleProgramMultiProjectIsolation(t *testing.T) {
-  workspace := linkedPopulationWorkspace(t)
+  workspace := newMemoryProject("", nil)
   names := []string{"human", "render", "ingest", "engine", "interface"}
 
   parseAt := func(absPath string, content string) *shimast.SourceFile {
@@ -56,11 +56,9 @@ func TestSingleProgramMultiProjectIsolation(t *testing.T) {
   sharedSources := make([]*shimast.SourceFile, 0, len(names)+1)
 
   for _, name := range names {
-    pkgRoot := filepath.Join(workspace, "packages", name)
+    pkgRoot := filepath.Join(workspace.root, "packages", name)
     roots[name] = pkgRoot
-    writeMarkdownCaptureFiles(t, pkgRoot, map[string]string{
-      "docs/spec.md": "## " + name + " requirement {#" + name + "-req}\nContract for " + name + ".\n",
-    })
+    workspace.inputs.write(filepath.Join(pkgRoot, "docs", "spec.md"), "## "+name+" requirement {#"+name+"-req}\nContract for "+name+".\n")
     tsPath := filepath.Join(pkgRoot, "src", "index.ts")
     tsContent := "/**\n * @evidence docs/spec.md#" + name + "-req Implements " + name + ".\n */\nexport function run(): void {}\n"
     sourceIndex[name] = len(sharedSources)
@@ -97,6 +95,7 @@ func TestSingleProgramMultiProjectIsolation(t *testing.T) {
       options,
       reporter,
     )
+    ctx.Inputs = workspace.inputs
     graphRule{}.Check(ctx)
     return reporter
   }
@@ -171,9 +170,7 @@ func TestSingleProgramMultiProjectIsolation(t *testing.T) {
     humanPath,
     "/**\n * @evidence docs/spec.md#human-req Implements human.\n */\nexport function run(): void {}\n",
   )
-  writeMarkdownCaptureFiles(t, roots["render"], map[string]string{
-    "docs/spec.md": "## render requirement {#render-req}\nContract.\n\n## new requirement {#render-new}\nAdded.\n",
-  })
+  workspace.inputs.write(filepath.Join(roots["render"], "docs", "spec.md"), "## render requirement {#render-req}\nContract.\n\n## new requirement {#render-new}\nAdded.\n")
   for _, name := range names {
     reporter := runProject(name)
     if name == "render" {

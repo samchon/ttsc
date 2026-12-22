@@ -18,7 +18,7 @@ import "testing"
  * @evidence contracts/testing.md#execution-ownership TestPopulationsAskEachSelectionOnce is a Go unit entry that calls the selection directly, without a filesystem.
  */
 func TestPopulationsAskEachSelectionOnce(t *testing.T) {
-  root := t.TempDir()
+  root := newMemoryProject("", nil).root
   config := decodeInventoryConfig(t, root, `{"claims":[
     {"type":"typescript","files":["src/**"],"symbol":"type","reference":[
       {"type":"markdown","files":["docs/**/*.md","!docs/old/**"],"symbol":"h2"},

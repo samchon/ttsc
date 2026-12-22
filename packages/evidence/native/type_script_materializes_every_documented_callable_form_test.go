@@ -4,8 +4,6 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcore "github.com/microsoft/typescript-go/shim/core"
   shimparser "github.com/microsoft/typescript-go/shim/parser"
-  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
-  "path/filepath"
   "sort"
   "strings"
   "testing"
@@ -72,7 +70,7 @@ class Internal {
   method(): void {}
 }
 `
-  absolute := shimtspath.RootedFilePathFromAbsolute(filepath.Join(t.TempDir(), "api.ts"))
+  absolute := testSourcePath("api.ts")
   file := shimparser.ParseSourceFile(
     shimast.SourceFileParseOptions{FileName: absolute},
     source,

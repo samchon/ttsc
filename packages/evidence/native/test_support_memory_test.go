@@ -196,6 +196,11 @@ func (project memoryProject) config(t *testing.T, raw string) graphConfig {
 
 // check runs the graph rule over the project and returns what it reported.
 func (project memoryProject) check(config string, severity rule.Severity) *capturedProjectReporter {
+  return project.checkWith(graphRule{}, config, severity)
+}
+
+// checkWith is check for a rule whose bridge the case supplies.
+func (project memoryProject) checkWith(graph graphRule, config string, severity rule.Severity) *capturedProjectReporter {
   reporter := &capturedProjectReporter{}
   context := rule.NewProjectContext(
     project.identity(),
@@ -214,6 +219,6 @@ func (project memoryProject) check(config string, severity rule.Severity) *captu
       return string(source.FileName()) == name
     })
   }
-  graphRule{}.Check(context)
+  graph.Check(context)
   return reporter
 }

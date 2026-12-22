@@ -3,6 +3,8 @@ package evidence
 import (
   "path/filepath"
   "testing"
+
+  "github.com/samchon/ttsc/packages/lint/rule"
 )
 
 /**
@@ -18,18 +20,18 @@ import (
  *  2. Leave its selected section uncited.
  *  3. Assert the location ascends project-relatively and the target does not.
  *
- * @evidence contracts/testing.md#behavioral-verification runRootedGraphIn runs the graph rule with a Markdown reference rooted at the absolute temp `docs` directory (a sibling of the project) over requirements/**, with the one section left uncited; the test requires `Missing acknowledgement for 'requirements/pricing.md#discounts'` and a message containing `at ../docs/requirements/pricing.md:1`.
+ * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs with a Markdown reference rooted at the absolute `docs` directory (a sibling of the project) over requirements/**, with the one section left uncited; the test requires `Missing acknowledgement for 'requirements/pricing.md#discounts'` and a message containing `at ../docs/requirements/pricing.md:1`.
  * @evidence contracts/testing.md#independent-expectations Both strings are authored literals: the target is addressed relative to the declared root, while the file location ascends project-relatively so a reader can open it from the project directory.
  * @evidence contracts/testing.md#distinguishing-cases The target spelling (root-relative) and the location spelling (project-relative) must differ in the same diagnostic; a resolver that used either spelling for both would fail one of the two assertions.
- * @evidence contracts/testing.md#execution-ownership TestAnAbsoluteRootLeavesFileLocationsProjectRelative is a Go unit entry in the native test process; runRootedGraphIn writes the workspace to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestAnAbsoluteRootLeavesFileLocationsProjectRelative is a Go unit entry in the native test process; the graph rule reads a workspace in memory, with no consumer install or product host.
  */
 func TestAnAbsoluteRootLeavesFileLocationsProjectRelative(t *testing.T) {
-  workspace := t.TempDir()
-  docs := filepath.ToSlash(filepath.Join(workspace, "docs"))
-  messages := runRootedGraphIn(t, workspace, map[string]string{
+  project := newMemoryProject("project", map[string]string{
     "docs/requirements/pricing.md": "## Discounts {#discounts}\n",
     "project/src/sale.ts":          "export interface ISale {}\n",
-  }, `{"claims":[{
+  })
+  docs := filepath.ToSlash(filepath.Join(filepath.Dir(project.root), "docs"))
+  messages := project.check(`{"claims":[{
     "type":"typescript",
     "files":["src/**/*.ts"],
     "symbol":"type",
@@ -39,7 +41,7 @@ func TestAnAbsoluteRootLeavesFileLocationsProjectRelative(t *testing.T) {
       "files":["requirements/**"],
       "symbol":"h2"
     }
-  }]}`)
+  }]}`, rule.SeverityError).messages
   assertProblemContains(
     t,
     messages,

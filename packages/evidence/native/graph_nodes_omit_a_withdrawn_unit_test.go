@@ -67,10 +67,11 @@ func TestGraphNodesOmitAWithdrawnUnit(t *testing.T) {
   if len(problems) != 0 {
     t.Fatalf("the probe configuration did not decode: %v", problems)
   }
-  resolveGraphBases(t.TempDir(), &config)
+  project := newMemoryProject("", nil)
+  resolveGraphBases(project.root, &config)
 
   nodes := graphRule{}.GraphNodes(&rule.GraphContext{
-    Identity: rule.ProjectIdentity{PhysicalProjectRoot: t.TempDir()},
+    Identity: project.identity(),
     State: &graphCycleState{Corpus: graphCorpus{
       Config: config,
       Prisma: map[string]*artifactInventory{

@@ -228,17 +228,17 @@ func TestEvidenceBridge(t *testing.T) {
   isolateSwaggerCache(t)
   prismaSchemas = newPrismaCache()
   asked := []string{}
-  messages := runRootedGraphThrough(t, t.TempDir(), map[string]string{
-    "project/src/sale.ts":     "export interface ISale {}\n",
-    "project/prisma/a.prisma": "model A {\n  id Int @id\n}\n",
-    "project/a.json":          swaggerCacheDocument,
-  }, `{"claims":[{"type":"typescript","files":["src/**/*.ts"],"symbol":"type","reference":[{"type":"prisma","files":["prisma/*.prisma"],"symbol":"model"},{"type":"swagger","file":"a.json"}]}]}`, nil, graphRule{bridge: evidenceBridgeEdge{
+  messages := newMemoryProject("", map[string]string{
+    "src/sale.ts":     "export interface ISale {}\n",
+    "prisma/a.prisma": "model A {\n  id Int @id\n}\n",
+    "a.json":          swaggerCacheDocument,
+  }).checkWith(graphRule{bridge: evidenceBridgeEdge{
     lookPath: noProcess.lookPath,
     run: func(command *exec.Cmd) error {
       asked = append(asked, command.Args[len(command.Args)-1])
       return errors.New("no answer")
     },
-  }})
+  }}, `{"claims":[{"type":"typescript","files":["src/**/*.ts"],"symbol":"type","reference":[{"type":"prisma","files":["prisma/*.prisma"],"symbol":"model"},{"type":"swagger","file":"a.json"}]}]}`, rule.SeverityError).messages
   sort.Strings(asked)
   if !reflect.DeepEqual(asked, []string{"loadPrismaModels", "loadSwaggerOperations"}) || countProblemsContaining(messages, "no answer") != 2 {
     t.Errorf("one check asked %q and reported %q", asked, messages)

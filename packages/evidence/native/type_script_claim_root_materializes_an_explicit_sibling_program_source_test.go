@@ -28,7 +28,6 @@ func TestTypeScriptClaimRootMaterializesAnExplicitSiblingProgramSource(t *testin
     map[string]string{
       "packages/api/src/structures/ISale.ts": "/** @evidence docs/spec.md#sale Required contract. */\nexport interface ISale {}",
     },
-    []string{"packages/api/src/structures/ISale.ts"},
     `{"claims":[{
       "type":"typescript",
       "root":"../api",

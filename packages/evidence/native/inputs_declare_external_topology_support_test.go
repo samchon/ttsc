@@ -18,7 +18,7 @@ var _ rule.ProjectInputRule = graphRule{}
 func declaredInputs(t *testing.T, options string) []rule.ProjectInput {
   t.Helper()
   return graphRule{}.ProjectInputs(rule.NewProjectInputContext(
-    rule.ProjectIdentity{PhysicalProjectRoot: t.TempDir()},
+    newMemoryProject("", nil).identity(),
     rule.SeverityError,
     json.RawMessage(options),
   ))

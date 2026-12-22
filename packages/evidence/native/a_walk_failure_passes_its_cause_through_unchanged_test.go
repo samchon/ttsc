@@ -2,7 +2,6 @@ package evidence
 
 import (
   "errors"
-  "path/filepath"
   "strings"
   "testing"
 )
@@ -34,7 +33,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestAWalkFailurePassesItsCauseThroughUnchanged is a Go unit entry in the native test process; it calls resolvePopulationBase and the message builder on constructed values with no filesystem access, consumer install or product host.
  */
 func TestAWalkFailurePassesItsCauseThroughUnchanged(t *testing.T) {
-  root := filepath.Join(t.TempDir(), "project")
+  root := newMemoryProject("project", nil).root
   cause := errors.New(`open C:\Users\one\documents\private: Access is denied.`)
   problem := unreadableWalkEntryProblem(
     resolvePopulationBase(root, "../documents"),

@@ -29,11 +29,6 @@ func TestTypeScriptClaimRootKeepsOtherProgramRootsOutOfItsInventory(t *testing.T
       "packages/backend/src/controller.ts":   "export function controller(): void {}",
       "packages/tools/src/generate.ts":       "export function generate(): void {}",
     },
-    []string{
-      "packages/api/src/structures/ISale.ts",
-      "packages/backend/src/controller.ts",
-      "packages/tools/src/generate.ts",
-    },
     `{"claims":[{
       "type":"typescript",
       "root":"../api",

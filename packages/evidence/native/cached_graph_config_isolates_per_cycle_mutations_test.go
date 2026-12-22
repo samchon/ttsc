@@ -47,7 +47,7 @@ func TestCachedGraphConfigIsolatesPerCycleMutations(t *testing.T) {
     t.Fatalf("first decode problems: %v", problems)
   }
   resolveGraphSeverities(&first, rule.SeverityWarn)
-  resolveGraphBases(t.TempDir(), &first)
+  resolveGraphBases(newMemoryProject("", nil).root, &first)
   first.Claims[0].References[0].Level = rule.SeverityOff
 
   second, problems := decodeGraphConfig(raw)
