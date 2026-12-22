@@ -35,6 +35,8 @@ const PRODUCER = path.resolve("/producer/ttscgraph");
  *    path, and compare the requests and the artifacts the producer is given.
  * 3. Run without a producer installed, with a malformed command line and with a
  *    failure that is not the user's.
+ * 4. Follow the imports of the launcher and of the package entry, and require none
+ *    to reach the MCP SDK (samchon/ttsc#2691).
  *
  * @evidence contracts/testing.md#behavioral-verification The launcher, loader, session and publication run whole over a supplied machine; their requests, status, messages, errors and artifact files are read.
  * @evidence contracts/testing.md#independent-expectations The valid dump is the one the real command printed for the shared contract. The other answers are what Node reports for a program that cannot start, exits or is signalled, and each expected status and message is written out.
@@ -338,4 +340,27 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });
   }
+
+  // 4. No command but the server pays for the server.
+  const loaded = importedPackages(["internal/launchGraph.ts", "index.ts"]);
+  assert.ok(loaded.has("ttsc") && loaded.has("node:http"));
+  assert.deepEqual(
+    [...loaded].filter((name) => /mcp|modelcontextprotocol/u.test(name)),
+    [],
+  );
+}
+
+/** The packages that loading these files of the graph's source loads too. */
+function importedPackages(entries: readonly string[]): Set<string> {
+  const packages = new Set<string>();
+  const root = path.join(TestProject.WORKSPACE_ROOT, "packages/graph/src");
+  const files = new Set(entries.map((entry) => path.join(root, entry)));
+  for (const file of files)
+    for (const [, specifier] of fs
+      .readFileSync(file, "utf8")
+      .matchAll(/^(?:import|export|\}) (?!type )[^;]*?from "([^"]+)";/gmu))
+      if (specifier!.startsWith("."))
+        files.add(`${path.resolve(path.dirname(file), specifier!)}.ts`);
+      else packages.add(specifier!);
+  return packages;
 }

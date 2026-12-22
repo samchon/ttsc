@@ -5,7 +5,6 @@ import { publishArtifacts } from "./model/publishedArtifacts";
 import { ensureExecutable } from "./nativeExecutable";
 import { resolveGraphBinary } from "./resolveGraphBinary";
 import type { reflectGraph } from "./server/createServer";
-import { startServer } from "./server/startServer";
 import { runView } from "./view";
 
 // The server version reported in the MCP handshake; read from this package.
@@ -31,7 +30,7 @@ const VERSION: string = (require("../package.json") as { version: string })
  * @evidence contracts/portability.md#os-neutral-implementation Native lanes resolve this package's installed platform binary and pass argv directly; stdio MCP uses Node transport APIs without shell path construction.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources starts the stdio server (owned by startServer), runs a synchronous dump child to completion or hands over to runView, and keeps no handle itself.
  * @evidenceExclude contracts/performance.md#efficient-algorithms dispatches on the first argv token to one lane and the lanes own the work.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work runs one launcher lane per process invocation, so there is nothing to share.
+ * @evidence contracts/performance.md#reuse-equivalent-work One lane runs per process, and only the MCP lane loads the server's modules.
  */
 export function runGraph(
   argv: readonly string[] = process.argv.slice(2),
@@ -43,6 +42,10 @@ export function runGraph(
 
   const { cwd, tsconfig, runExternalCode } =
     TtscGraphLauncherArguments.project(argv);
+  // The other commands, and a program that imports this package for its loader,
+  // have no use for the MCP SDK behind this module.
+  const { startServer } =
+    require("./server/startServer") as typeof import("./server/startServer");
   void startServer(
     { cwd, tsconfig, runExternalCode, version: VERSION },
     host,
