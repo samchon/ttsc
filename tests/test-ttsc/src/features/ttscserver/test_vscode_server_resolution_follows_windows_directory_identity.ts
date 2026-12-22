@@ -16,7 +16,7 @@ import * as mod from "../../../../../packages/vscode/src/serverResolution";
  *
  * @evidence contracts/testing.md#behavioral-verification rootKey, planNonOverlappingClientRoots and selectDeepestRootForPath join aliases of ordinary directories, separate the case-sensitive ones and select the deepest owner.
  * @evidence contracts/testing.md#independent-expectations The injected map and per-directory case setting define identity; expected roots are literals and not lowercased strings.
- * @evidence contracts/testing.md#distinguishing-cases A drive alias and folded segments against two sensitive siblings, an existing against a missing descendant in each kind, a nested against an outer owner, and a file without an owner. Folding every path fails the sensitive rows and comparing text fails the ordinary ones.
+ * @evidence contracts/testing.md#distinguishing-cases A drive alias, a junction, an 8.3 name and folded segments against two sensitive siblings, an existing against a missing descendant in each kind, a nested against an outer owner, and a file without an owner. Folding every path fails the sensitive rows and comparing text fails the ordinary ones.
  * @evidence contracts/testing.md#execution-ownership This unit runs the real identity resolver with supplied directory observations, so its result does not depend on the host's file system; no language client starts.
  */
 export function test_vscode_server_resolution_follows_windows_directory_identity() {
@@ -33,7 +33,13 @@ export function test_vscode_server_resolution_follows_windows_directory_identity
       "C:\\Repo\\Packages",
       "C:\\Repo\\Packages\\Demo",
       "C:\\Repo\\Packages\\Demo\\src",
-    ].map((directory) => [directory.toLowerCase(), directory]),
+    ].flatMap((directory) =>
+      // A junction on another drive and an 8.3 name lead to the same folder.
+      ["C:\\Repo", "D:\\Link", "C:\\REPO~1"].map((alias) => [
+        directory.replace("C:\\Repo", () => alias).toLowerCase(),
+        directory,
+      ]),
+    ) as [string, string][],
   );
   const identities = mod.createServerRootPathIdentityContext("win32", {
     caseSensitive: (directory) =>
@@ -62,6 +68,14 @@ export function test_vscode_server_resolution_follows_windows_directory_identity
   assert.equal(same("C:\\REPO\\packages", "c:\\repo\\PACKAGES"), true);
   assert.equal(same("C:\\Repo\\Future.ts", "c:\\repo\\future.ts"), true);
   assert.deepEqual(plan(["C:\\Repo", "c:\\repo"]), ["C:\\Repo"]);
+  for (const alias of ["D:\\Link", "C:\\REPO~1"]) {
+    assert.equal(same(alias, "C:\\Repo"), true);
+    assert.equal(plan(["C:\\Repo", alias]).length, 1);
+    assert.equal(
+      ownerOf(`${alias}\\Packages\\Demo\\src\\main.ts`, ["C:\\Repo"]),
+      "C:\\Repo",
+    );
+  }
   const demo = "C:\\Repo\\Packages\\Demo";
   assert.equal(
     ownerOf("c:\\repo\\packages\\demo\\src\\main.ts", ["C:\\Repo", demo]),

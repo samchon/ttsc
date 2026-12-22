@@ -162,7 +162,9 @@ export const test_vscode_install_script_uses_windows_command_shim = () => {
       spawnSync: (command: string, argv: string[], options: any) => {
         if (command === "where.exe") return { stdout: "" };
         assert.equal(options.stdio, "inherit");
-        ran.push([command, argv[0]].join(" "));
+        ran.push([command, ...argv].join(" "));
+        if (command === "cmd.exe")
+          said.push(options.env.TTSC_VSCODE_COMMAND_SHIM_ARG_2);
         return answers.shift();
       },
     });
@@ -170,7 +172,18 @@ export const test_vscode_install_script_uses_windows_command_shim = () => {
     return { status, ran, said: said.join("\n") };
   };
   const missing = { error: Object.assign(new Error(), { code: "ENOENT" }) };
-  const both = ["code --uninstall-extension", "code --install-extension"];
+  const { version } = requireFromRepo("./packages/vscode/package.json");
+  const vsix = path.join(
+    repo,
+    "packages",
+    "vscode",
+    "dist",
+    `ttsc-vscode-${version}.vsix`,
+  );
+  const both = [
+    "code --uninstall-extension samchon.ttsc",
+    `code --install-extension ${vsix} --force`,
+  ];
   for (const [props, status, ran, said] of [
     [{ argv: [], answers: [{ status: 9 }, { status: 0 }] }, 0, both, /^$/],
     [
@@ -207,8 +220,8 @@ export const test_vscode_install_script_uses_windows_command_shim = () => {
     [
       { argv: ["uninstall"], platform: "win32", answers: [{ status: 4 }] },
       4,
-      ["cmd.exe /d"],
-      /^VS Code CLI exited with status 4\.$/,
+      [`cmd.exe /d /s /c ${payload.replace(/ %[^ ]*3%/, "")}`],
+      /^"samchon\.ttsc"\nVS Code CLI exited with status 4\.$/,
     ],
     [{ argv: ["remove"] }, 1, [], /^Usage: /],
   ] as [Parameters<typeof run>[0], number, string[], RegExp][]) {

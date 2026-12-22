@@ -77,7 +77,7 @@ func TestPluginEndpointDispatchesRegisteredPlugins(t *testing.T) {
   }
 
   unknown := api.Call("plugin", host.Options{{Name: "name", Value: "missing"}})
-  if unknown.Code != 2 || unknown.Stderr != "host: unknown plugin \"missing\"\n" {
+  if unknown.Code != 2 || unknown.Stdout != "" || unknown.Stderr != "host: unknown plugin \"missing\"\n" {
     t.Fatalf("unknown plugin response = %#v", unknown)
   }
   endpoint := api.Call("missing", nil)
