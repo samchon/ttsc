@@ -17,8 +17,8 @@ import {
  * 1. Relate a hub to two declarations that differ in one criterion, in both
  *    directions, and ask details and entrypoints for one reference and for two.
  * 2. Trace the hub to one node forward, backward and by impact.
- * 3. Join two unconnected ends by six shared symbols, and draw a trace longer than
- *    its step list.
+ * 3. Join two unconnected ends by seven shared symbols and a file, draw a trace
+ *    longer than its step list, and give limits that are no whole number.
  *
  * @evidence contracts/testing.md#behavioral-verification The real runDetails, runEntrypoints and runTrace over the real memory index answer every row, and the kept names, their order, the truncation mark and the roles are compared.
  * @evidence contracts/testing.md#independent-expectations Each row names the relation that must stay, written by hand from the documented criteria.
@@ -83,11 +83,12 @@ export function test_ttscgraph_short_lists_keep_what_matters_first(): void {
     ],
   );
 
-  // What both ends hold comes before what they merely call: 7, 4, 3 and 2.
+  // What both ends hold comes before what they merely call: 7, 4, 4, 3 and 2.
   const shared: [string, string, string][] = [
     ["call", "calls", "calls"],
     ["read", "accesses", "calls"],
     ["value", "calls", "calls"],
+    ["held", "accesses", "accesses"],
     ["state", "accesses", "accesses"],
     ["foreign", "accesses", "accesses"],
   ];
@@ -99,17 +100,21 @@ export function test_ttscgraph_short_lists_keep_what_matters_first(): void {
         "src/s.ts#call:function",
         "src/s.ts#read:function",
         "src/s.ts#value:variable",
-        "src/s.ts#state:variable",
+        "src/s.ts#held:function",
+        "src/s.ts#state:property",
         "src/s.ts#user:function",
         ["src/s.ts#foreign:variable", { external: true }],
       ],
       edges: [
-        ...shared.flatMap(([name, first, second]) => [
-          `start ${first} ${name}`,
-          `end ${second} ${name}`,
+        ...shared.flatMap(([name, first, second], index) => [
+          `start ${first} ${name} ${index + 1}`,
+          `end ${second} ${name} ${index + 11}`,
         ]),
-        "user accesses start",
-        "user accesses end",
+        // A file is no symbol to inspect, though it touches both ends.
+        "src/top.ts accesses start 1",
+        "src/top.ts accesses end 2",
+        "user accesses start 21",
+        "user accesses end 22",
       ],
     },
     { from: "start", to: "end" },
@@ -117,14 +122,16 @@ export function test_ttscgraph_short_lists_keep_what_matters_first(): void {
   assert.deepEqual(
     apart.junctions?.map(({ name, fromStart, fromTarget }) => [
       name,
-      fromStart.outgoing,
-      fromTarget.outgoing,
+      ...[fromStart, fromTarget].map(
+        ({ kind, outgoing, evidence }) =>
+          `${outgoing ? "out" : "in"} ${kind} ${evidence?.file}:${evidence?.startLine}`,
+      ),
     ]),
     [
-      ["state", true, true],
-      ["user", false, false],
-      ["value", true, true],
-      ["read", true, true],
+      ["state", "out accesses src/x.ts:5", "out accesses src/y.ts:15"],
+      ["held", "out accesses src/x.ts:4", "out accesses src/y.ts:14"],
+      ["user", "in accesses src/s.ts:21", "in accesses src/s.ts:22"],
+      ["value", "out calls src/x.ts:3", "out calls src/y.ts:13"],
     ],
   );
 
@@ -146,6 +153,28 @@ export function test_ttscgraph_short_lists_keep_what_matters_first(): void {
     assert.equal(result.truncated, hops < 13);
     assert.equal(result.steps?.[0], "hub -[calls at src/hub.ts:1]-> task0");
   }
+
+  // A limit is a whole number of at least one, or the default.
+  const chain: IGraphScene = {
+    nodes: Array.from({ length: 14 }, (_, i) => `src/n.ts#n${i}:function`),
+    edges: Array.from({ length: 13 }, (_, i) => `n${i} calls n${i + 1}`),
+  };
+  for (const [limit, depth, nodes] of [
+    [undefined, 3, 12],
+    [Number.NaN, 3, 12],
+    [0, 1, 1],
+    [1.9, 1, 1],
+  ] as const) {
+    const deep = trace(chain, { from: "n0", maxDepth: limit });
+    assert.equal(deep.reached.length, depth, `depth ${limit}`);
+    const broad = trace(wide, { from: "hub", maxNodes: limit });
+    assert.equal(broad.reached.length, nodes, `nodes ${limit}`);
+  }
+  for (const [to, length] of [
+    ["n12", 13],
+    ["n13", 0],
+  ] as const)
+    assert.equal(trace(chain, { from: "n0", to }).path?.length, length);
 }
 
 /** A relation kind with its position, then what its far end is. */

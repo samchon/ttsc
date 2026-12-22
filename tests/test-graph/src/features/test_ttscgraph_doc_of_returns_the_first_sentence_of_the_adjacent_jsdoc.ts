@@ -25,7 +25,7 @@ const digest = (value: string | Buffer): string =>
  *
  * @evidence contracts/testing.md#behavioral-verification docOf over a TtscGraphSourceReader must return "Parses the input." for a single-line JSDoc, "Loads the config from disk." for a multi-line JSDoc whose later sentence and @param tag are dropped, the same text across blank lines, a sentence without a period whole, "v1.2 is fine." where an inner period precedes a digit, and a 200-character cut ending in an ellipsis; and undefined for a tag-only JSDoc, a plain block comment, a line comment, preceding code and a declaration on line 1.
  * @evidence contracts/testing.md#independent-expectations The expected sentences are literals read off the authored comments by the documented rule (first sentence of the prose before any tag, a period ends a sentence only before whitespace or the end, 200 characters at most); the source digests are computed in the test with node:crypto.
- * @evidence contracts/testing.md#distinguishing-cases Each positive case varies one property of the comment (single or multi line, trailing tag, blank-line gap, inner period, length) against negatives that vary what sits above the declaration (plain comment, line comment, code, nothing); a comment above a different declaration than the one asked about and unreadable sources are owned by the reader tests.
+ * @evidence contracts/testing.md#distinguishing-cases Each positive case varies one property of the comment (single or multi line, trailing tag, blank-line gap, inner period, length) against negatives that vary what sits above the declaration (plain comment, alone and under a JSDoc of something else, line comment, code, nothing); a comment above a different declaration than the one asked about and unreadable sources are owned by the reader tests.
  * @evidence contracts/testing.md#execution-ownership The src/features export calls the reader and docOf over in-memory bytes in the unit process; no producer, session or filesystem is used.
  */
 export function test_ttscgraph_doc_of_returns_the_first_sentence_of_the_adjacent_jsdoc(): void {
@@ -119,6 +119,12 @@ export function test_ttscgraph_doc_of_returns_the_first_sentence_of_the_adjacent
     "plain block comment",
     "/* Not documentation. */\nexport const g = 7;\n",
     2,
+    undefined,
+  );
+  expect(
+    "plain block comment under a JSDoc",
+    "/** Of something else. */\n/* Not documentation. */\nexport const k = 11;\n",
+    3,
     undefined,
   );
   expect(

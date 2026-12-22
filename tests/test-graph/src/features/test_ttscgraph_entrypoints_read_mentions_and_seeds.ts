@@ -93,17 +93,20 @@ export function test_ttscgraph_entrypoints_read_mentions_and_seeds(): void {
     edges: [
       "src/hub.ts exports hub",
       "hub calls a 7",
+      "hub calls a 8",
+      "src/m.ts calls hub",
       "b calls hub",
       "c calls hub",
     ],
   };
-  for (const [neighbors, out, incoming, truncated] of [
-    [undefined, 0, 0, true],
-    [1, 1, 1, true],
-    [2, 1, 2, undefined],
-    [9, 1, 2, undefined],
+  const busy = { ...hub, edges: [...hub.edges!, "a calls hub"] };
+  for (const [scene, neighbors, out, incoming, truncated] of [
+    [hub, undefined, 0, 0, true],
+    [hub, 1, 1, 1, true],
+    [hub, 2, 1, 2, undefined],
+    [busy, 9, 1, 2, true],
   ] as const) {
-    const { result } = entrypoints(hub, "hub", { neighbors });
+    const { result } = entrypoints(scene, "hub", { neighbors });
     const [seed] = result.neighborhood;
     assert.equal(seed?.dependsOn.length, out);
     assert.equal(seed?.dependedOnBy.length, incoming);
