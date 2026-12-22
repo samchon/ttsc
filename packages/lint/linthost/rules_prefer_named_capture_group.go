@@ -7,10 +7,9 @@
 //
 // AST-only: scan the pattern of every `RegularExpressionLiteral`,
 // stepping past escapes and character classes (where `(` is a literal
-// '(' rather than a group opener). Each `(` that is not followed by `?:`,
-// `?<name>`, `?<=`, `?<!`, `?=`, or `?!` is an unnamed capture group and
-// fires the rule. Character-class contents are skipped because '(' there
-// is a literal byte, never a group opener.
+// '(' rather than a group opener). Each `(` that no `?` follows is an
+// unnamed capture group and fires the rule. Character-class contents are
+// skipped because '(' there is a literal byte, never a group opener.
 package linthost
 
 import shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -37,11 +36,12 @@ func (preferNamedCaptureGroup) Check(ctx *Context, node *shimast.Node) {
 }
 
 // regexpHasUnnamedCapture reports whether `pattern` contains at least
-// one capturing group that is neither a non-capturing group (`(?:…)`),
-// a named group (`(?<name>…)`), nor a lookaround assertion (`(?=…)`,
-// `(?!…)`, `(?<=…)`, `(?<!…)`). The scan skips escape sequences and
-// character-class contents because `(` is a literal byte in those
-// positions and never opens a group.
+// one capturing group without a name. Every other group starts with `(?`:
+// non-capturing (`(?:…)`), flag modifiers (`(?i:…)`), named (`(?<name>…)`)
+// and lookaround (`(?=…)`, `(?!…)`, `(?<=…)`, `(?<!…)`). The scan skips
+// escape sequences and character-class contents because `(` is a literal
+// byte in those positions and never opens a group. A nested `v` class needs
+// no depth, since `(` must be escaped inside one.
 func regexpHasUnnamedCapture(pattern string) bool {
   inClass := false
   for i := 0; i < len(pattern); i++ {
@@ -60,35 +60,9 @@ func regexpHasUnnamedCapture(pattern string) bool {
       inClass = true
       continue
     }
-    if ch != '(' {
-      continue
-    }
-    // `(` is a group opener; classify what follows.
-    if i+1 >= len(pattern) || pattern[i+1] != '?' {
+    if ch == '(' && (i+1 >= len(pattern) || pattern[i+1] != '?') {
       return true
     }
-    if i+2 >= len(pattern) {
-      // `(?` with nothing after — treat as malformed but not flagged;
-      // the parser would have rejected this regex if it was truly
-      // invalid, so leave it alone.
-      continue
-    }
-    switch pattern[i+2] {
-    case ':', '=', '!':
-      // non-capturing or lookahead
-      continue
-    case '<':
-      if i+3 < len(pattern) && (pattern[i+3] == '=' || pattern[i+3] == '!') {
-        // lookbehind `(?<=` / `(?<!`
-        continue
-      }
-      // named capture `(?<name>…)`
-      continue
-    }
-    // `(?` followed by something else (e.g. an inline flag group).
-    // Treat as unnamed; ESLint flags these too because they still
-    // capture under the standard regex semantics they target.
-    return true
   }
   return false
 }

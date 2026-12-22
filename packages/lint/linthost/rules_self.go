@@ -2,9 +2,10 @@ package linthost
 
 import shimast "github.com/microsoft/typescript-go/shim/ast"
 
-// noSelfAssign: detect `x = x` / `obj.foo = obj.foo`. Both sides must be the
-// same reference chain (see isSameReference), so a call on either side, whose
-// result can differ between evaluations, is never reported.
+// noSelfAssign: detect `x = x` / `obj.foo = obj.foo`, their logical forms such
+// as `x ??= x`, and destructuring that copies a value onto itself. Both sides
+// must be the same reference chain (see isSameReference), so a call on either
+// side, whose result can differ between evaluations, is never reported.
 // https://eslint.org/docs/latest/rules/no-self-assign
 type noSelfAssign struct{}
 
@@ -15,7 +16,12 @@ func (noSelfAssign) Check(ctx *Context, node *shimast.Node) {
   if expr == nil || expr.OperatorToken == nil {
     return
   }
-  if expr.OperatorToken.Kind != shimast.KindEqualsToken {
+  switch expr.OperatorToken.Kind {
+  case shimast.KindEqualsToken,
+    shimast.KindAmpersandAmpersandEqualsToken,
+    shimast.KindBarBarEqualsToken,
+    shimast.KindQuestionQuestionEqualsToken:
+  default:
     return
   }
   left := stripParens(expr.Left)
@@ -23,25 +29,115 @@ func (noSelfAssign) Check(ctx *Context, node *shimast.Node) {
   if left == nil || right == nil {
     return
   }
-  if !isAssignableLeftHand(left) {
+  if isAssignableLeftHand(left) {
+    if isSameReference(left, right) {
+      ctx.Report(node, noSelfAssignMessage)
+    }
     return
   }
-  if isSameReference(left, right) {
-    ctx.Report(node, "Self-assignment of a variable.")
+  noSelfAssignPattern(ctx, left, right)
+}
+
+const noSelfAssignMessage = "Self-assignment of a variable."
+
+// noSelfAssignPattern reports each value of the literal `right` that the
+// destructuring target `left` writes back where it came from. It pairs array
+// elements by position and properties by static key, and stops where a spread
+// makes the pairing unknown.
+func noSelfAssignPattern(ctx *Context, left, right *shimast.Node) {
+  left = stripParens(left)
+  right = stripParens(right)
+  if left == nil || right == nil {
+    return
   }
+  if isAssignableLeftHand(left) {
+    if isSameReference(left, right) {
+      ctx.Report(right, noSelfAssignMessage)
+    }
+    return
+  }
+  if left.Kind != right.Kind {
+    return
+  }
+  switch left.Kind {
+  case shimast.KindSpreadElement:
+    noSelfAssignPattern(ctx, left.AsSpreadElement().Expression, right.AsSpreadElement().Expression)
+  case shimast.KindArrayLiteralExpression:
+    targets := left.AsArrayLiteralExpression().Elements.Nodes
+    values := right.AsArrayLiteralExpression().Elements.Nodes
+    for i := 0; i < len(targets) && i < len(values); i++ {
+      // `[...a] = [...a, b]` gives `a` one value more.
+      if targets[i].Kind == shimast.KindSpreadElement && i < len(values)-1 {
+        return
+      }
+      noSelfAssignPattern(ctx, targets[i], values[i])
+      if values[i].Kind == shimast.KindSpreadElement {
+        return
+      }
+    }
+  case shimast.KindObjectLiteralExpression:
+    values := map[string]*shimast.Node{}
+    for _, property := range right.AsObjectLiteralExpression().Properties.Nodes {
+      if property.Kind == shimast.KindSpreadAssignment {
+        // A later spread can replace every earlier property.
+        values = map[string]*shimast.Node{}
+        continue
+      }
+      // An accessor, a method or a later duplicate replaces the value too.
+      if key := staticPropertyKey(nil, property.Name()); key != "" {
+        values[key] = noSelfAssignPropertyValue(property)
+      }
+    }
+    for _, property := range left.AsObjectLiteralExpression().Properties.Nodes {
+      if property.Kind == shimast.KindSpreadAssignment {
+        continue
+      }
+      if value := values[staticPropertyKey(nil, property.Name())]; value != nil {
+        noSelfAssignPattern(ctx, noSelfAssignPropertyValue(property), value)
+      }
+    }
+  }
+}
+
+// noSelfAssignPropertyValue returns the value or target a property holds, or
+// nil when it has a default or is not a plain property.
+func noSelfAssignPropertyValue(property *shimast.Node) *shimast.Node {
+  switch property.Kind {
+  case shimast.KindPropertyAssignment:
+    return property.AsPropertyAssignment().Initializer
+  case shimast.KindShorthandPropertyAssignment:
+    if property.AsShorthandPropertyAssignment().ObjectAssignmentInitializer == nil {
+      return property.Name()
+    }
+  }
+  return nil
 }
 
 // isSameReference reports whether two expressions denote the same reference
 // without evaluating anything: identifiers, `this`, `super` and literals with
 // the same value, and property or element accesses whose objects and keys are
 // themselves the same reference. Any other shape, notably a call, is never the
-// same reference, because evaluating it twice can yield different values. This
-// mirrors the reference comparison ESLint's no-self-assign and no-self-compare
-// share.
+// same reference, because evaluating it twice can yield different values.
+// `a.b`, `a?.b` and `a["b"]` read one member, while `a.#b` reads another.
+// This mirrors the reference comparison ESLint's no-self-assign uses. A type
+// assertion differs from its operand, since `x = x as T` changes a type.
 func isSameReference(left, right *shimast.Node) bool {
   left = stripParens(left)
   right = stripParens(right)
-  if left == nil || right == nil || left.Kind != right.Kind {
+  if left == nil || right == nil {
+    return false
+  }
+  if a, ok := referenceMemberParts(left); ok {
+    b, ok := referenceMemberParts(right)
+    if !ok || a.private != b.private || !isSameReference(a.object, b.object) {
+      return false
+    }
+    if a.staticKey != nil && b.staticKey != nil {
+      return *a.staticKey == *b.staticKey
+    }
+    return isSameReference(a.dynamicKey, b.dynamicKey)
+  }
+  if left.Kind != right.Kind {
     return false
   }
   switch left.Kind {
@@ -54,22 +150,13 @@ func isSameReference(left, right *shimast.Node) bool {
     return stringLiteralText(left) == stringLiteralText(right)
   case shimast.KindNumericLiteral, shimast.KindBigIntLiteral:
     return numericLiteralText(left) == numericLiteralText(right)
-  case shimast.KindPropertyAccessExpression:
-    a, b := left.AsPropertyAccessExpression(), right.AsPropertyAccessExpression()
-    return a != nil && b != nil && identifierText(a.Name()) == identifierText(b.Name()) &&
-      isSameReference(a.Expression, b.Expression)
-  case shimast.KindElementAccessExpression:
-    a, b := left.AsElementAccessExpression(), right.AsElementAccessExpression()
-    return a != nil && b != nil && isSameReference(a.Expression, b.Expression) &&
-      isSameReference(a.ArgumentExpression, b.ArgumentExpression)
   }
   return false
 }
 
-// isAssignableLeftHand reports whether node can appear as the left-hand side
-// of a plain assignment expression. Only simple identifier and member-access
-// shapes are checked here; complex destructuring patterns are excluded because
-// a textual equality test would produce too many false negatives.
+// isAssignableLeftHand reports whether node is a single assignment target, an
+// identifier or a member access. Destructuring targets are read by
+// noSelfAssignPattern.
 func isAssignableLeftHand(node *shimast.Node) bool {
   if node == nil {
     return false

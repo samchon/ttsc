@@ -2,9 +2,8 @@ package linthost
 
 import shimast "github.com/microsoft/typescript-go/shim/ast"
 
-// noEval: forbid `eval(...)` calls. Members of nested namespaces (e.g.
-// `globalThis.eval(...)`) are not flagged here — that's
-// `no-implied-eval`, which we don't ship in v0.
+// noEval: forbid `eval(...)` calls and the indirect calls that run the same
+// function in the global scope: `(0, eval)(...)` and `globalThis.eval(...)`.
 // https://eslint.org/docs/latest/rules/no-eval
 type noEval struct{}
 
@@ -15,9 +14,34 @@ func (noEval) Check(ctx *Context, node *shimast.Node) {
   if call == nil {
     return
   }
-  if callCalleeName(call) == "eval" {
+  callee := stripParens(call.Expression)
+  for callee != nil && callee.Kind == shimast.KindBinaryExpression &&
+    callee.AsBinaryExpression().OperatorToken.Kind == shimast.KindCommaToken {
+    callee = stripParens(callee.AsBinaryExpression().Right)
+  }
+  if globalFunctionName(callee, "window", "globalThis", "global") == "eval" {
     ctx.Report(node, "eval can be harmful.")
   }
+}
+
+// globalFunctionName returns the name of a global function that callee reads,
+// bare or as a member of one of the named global objects. It returns "" for
+// every other expression.
+func globalFunctionName(callee *shimast.Node, objects ...string) string {
+  callee = stripParens(callee)
+  if callee == nil {
+    return ""
+  }
+  if member, ok := referenceMemberParts(callee); ok && member.staticKey != nil && !member.private {
+    object := identifierText(stripParens(member.object))
+    for _, name := range objects {
+      if object == name {
+        return *member.staticKey
+      }
+    }
+    return ""
+  }
+  return identifierText(callee)
 }
 
 // noScriptUrl: forbid `"javascript:..."` literals. Often used to inject

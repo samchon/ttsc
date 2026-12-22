@@ -1,0 +1,110 @@
+package linthost
+
+import (
+  "reflect"
+  "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
+
+// TestSmallCoreRulesReadEverySpellingOfAReference verifies small core rules
+// judge a reference by what it names, not by one way to write it.
+//
+// `a.b`, `a["b"]` and `a.#b` are read by several rules. A rule that sees only
+// the first misses the second, and one that drops the private name takes two
+// different members for the same.
+//
+//  1. Run each rule on the forms it must report and on their nearest twins.
+//  2. Require the exact text of every finding, in order.
+//
+// @evidence contracts/testing.md#behavioral-verification The engine runs each registered rule on parsed source and returns its findings.
+// @evidence contracts/testing.md#independent-expectations The run-time meaning of each authored form decides the row, as the upstream rules document it.
+// @evidence contracts/testing.md#distinguishing-cases Private names, static and dynamic keys, spreads, scopes and ambient code stand beside the nearest form with the other result.
+// @evidence contracts/testing.md#execution-ownership Every row parses one text in the lint Go process without a Program.
+func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
+  for _, row := range []struct {
+    rule, source string
+    want         []string
+  }{
+    {"no-self-compare", "class A { #a; #b; f() { return this.#a === this.#a; } }", []string{"this.#a === this.#a"}},
+    {"no-self-compare", "class A { #a; #b; f() { return this.#a === this.#b || this.#a === this['#a']; } }", nil},
+    {"no-self-compare", "a.b === a['b']; a[b] < a[(b)]; a?.b !== a.b; a[0] == a[0]; null === null;", []string{"a.b === a['b']", "a[b] < a[(b)]", "a?.b !== a.b", "a[0] == a[0]", "null === null"}},
+    {"no-self-compare", "a.b === a[b]; a[b] === a[c]; a.b === b; a() === a(); a[b()] === a[b()]; a === (a as T); 1 === '1'; a + a;", nil},
+
+    {"no-self-assign", "a &&= a; a ||= a; a ??= a; a.b = a['b']; this.a = (this.a);", []string{"a &&= a", "a ||= a", "a ??= a", "a.b = a['b']", "this.a = (this.a)"}},
+    {"no-self-assign", "a += a; a -= a; a = b; a = a as T; a = a!; a.b = c.b;", nil},
+    {"no-self-assign", "[a, b] = [a, c]; [, b] = [a, b]; [a, ...b] = [c, ...b]; [[a]] = [[a]]; [a.b] = [a.b];", []string{"a", "b", "b", "a", "a.b"}},
+    {"no-self-assign", "[a, b] = [b, a]; [...a] = [...a, b]; [a, b] = [...c, b]; [a = 1] = [a]; [a] = a; [a, b] = [];", nil},
+    {"no-self-assign", "({ a } = { a }); ({ a: b, c } = { d, a: b }); ({ ['a']: b } = { a: b }); ({ a: [b] } = { a: [b] }); ({ a } = { ...b, a });", []string{"a", "b", "b", "b", "a"}},
+    {"no-self-assign", "({ a } = { a, ...b }); ({ a = 1 } = { a }); ({ a: b } = { b }); ({ a } = { a() {} }); ({ a } = { a, get a() { return 1; } }); ({ ...a } = { ...a }); ({ [a]: b } = { [a]: b });", nil},
+
+    {"no-iterator", "a.__iterator__; a['__iterator__']; a?.[`__iterator__`];", []string{"a.__iterator__", "a['__iterator__']", "a?.[`__iterator__`]"}},
+    {"no-iterator", "a[__iterator__]; __iterator__; f({ __iterator__: 1 }); a['iterator'];", nil},
+    {"no-proto", "a.__proto__; a['__proto__']; a.b['__proto__'] = c;", []string{"a.__proto__", "a['__proto__']", "a.b['__proto__']"}},
+    {"no-proto", "a[__proto__]; f({ __proto__: b }); class A { #__proto__; f() { return this.#__proto__; } }", nil},
+
+    {"no-throw-literal", "throw 'a';", []string{"'a'"}},
+    {"no-throw-literal", "throw `a ${b}`;", []string{"`a ${b}`"}},
+    {"no-throw-literal", "throw 'a' + b;", []string{"'a' + b"}},
+    {"no-throw-literal", "throw { a };", []string{"{ a }"}},
+    {"no-throw-literal", "throw ['a'];", []string{"['a']"}},
+    {"no-throw-literal", "throw () => a;", []string{"() => a"}},
+    {"no-throw-literal", "throw function () {};", []string{"function () {}"}},
+    {"no-throw-literal", "throw class {};", []string{"class {}"}},
+    {"no-throw-literal", "throw !a;", []string{"!a"}},
+    {"no-throw-literal", "throw a++;", []string{"a++"}},
+    {"no-throw-literal", "throw typeof a;", []string{"typeof a"}},
+    {"no-throw-literal", "throw void 0;", []string{"void 0"}},
+    {"no-throw-literal", "throw delete a.b;", []string{"delete a.b"}},
+    {"no-throw-literal", "throw undefined;", []string{"undefined"}},
+    {"no-throw-literal", "throw ('a' as any);", []string{"('a' as any)"}},
+    {"no-throw-literal", "throw (a, 'b');", []string{"(a, 'b')"}},
+    {"no-throw-literal", "throw a = 'b';", []string{"a = 'b'"}},
+    {"no-throw-literal", "throw a += b;", []string{"a += b"}},
+    {"no-throw-literal", "throw a && 'b';", []string{"a && 'b'"}},
+    {"no-throw-literal", "throw 'a' || 'b';", []string{"'a' || 'b'"}},
+    {"no-throw-literal", "throw a ? 'b' : 1;", []string{"a ? 'b' : 1"}},
+    {"no-throw-literal", "function f() { throw a; throw a.b; throw a(); throw new A(); throw this; throw a`b`; throw a?.b; throw a!; throw (a as Error); }", nil},
+    {"no-throw-literal", "async function* f() { throw await a; throw yield a; throw import('a'); }", nil},
+    {"no-throw-literal", "function f() { throw ('a', b); throw a = b; throw a ??= 'b'; throw 'a' && b; throw a || 'b'; throw 'a' ?? b; throw a ? b : 'c'; }", nil},
+
+    {"no-eval", "eval(a); (eval)(a); eval?.(a); (0, eval)(a); globalThis.eval(a); window['eval'](a); global.eval(a);", []string{"eval(a)", "(eval)(a)", "eval?.(a)", "(0, eval)(a)", "globalThis.eval(a)", "window['eval'](a)", "global.eval(a)"}},
+    {"no-eval", "a.eval(b); evaluate(a); window[eval](a); (eval, a)(b); this.eval(a); new Function(a);", nil},
+
+    {"typescript/no-non-null-asserted-nullish-coalescing", "a! ?? b; (a.b!) ?? c; a! ?? b!;", []string{"a!", "a.b!", "a!"}},
+    {"typescript/no-non-null-asserted-nullish-coalescing", "a ?? b!; a!.b ?? c; a! || b; a! && b;", nil},
+
+    {"typescript/no-unsafe-declaration-merging", "interface A {} class A {} namespace N { class B {} interface B {} } function f() { class C {} interface C {} }", []string{"interface A {}", "interface B {}", "interface C {}"}},
+    {"typescript/no-unsafe-declaration-merging", "class A {} namespace N { interface A {} class B {} } interface B {} function f() { interface A {} } interface C {} interface C {}", nil},
+
+    {"typescript/no-dynamic-delete", "delete a[b]; delete (a[b]); delete a[-b]; delete a[+1]; delete a['b' + c]; delete a[b()];", []string{"delete a[b]", "delete (a[b])", "delete a[-b]", "delete a[+1]", "delete a['b' + c]", "delete a[b()]"}},
+    {"typescript/no-dynamic-delete", "delete a[-1]; delete a[1]; delete a['b']; delete a[`b`]; delete a.b; delete a[b].c;", nil},
+
+    {"prefer-named-capture-group", "f(/(a)/, /(?i:(a))/, /[(](a)/, /\\((a)/, /[[a]b](a)/v);", []string{"/(a)/", "/(?i:(a))/", "/[(](a)/", "/\\((a)/", "/[[a]b](a)/v"}},
+    {"prefer-named-capture-group", "f(/(?i:a)/, /(?-i:a)/, /(?:a)/, /(?<a>b)/, /(?=a)(?!b)(?<=c)(?<!d)/, /[(a)]/, /\\(a\\)/, /[\\](]/);", nil},
+
+    {"prefer-rest-params", "function f() { return arguments; } function g() { return arguments[0]; } function h() { return { arguments }; } class A { constructor() { f(arguments); } b() { arguments; } }", []string{"arguments", "arguments", "arguments", "arguments", "arguments"}},
+    {"prefer-rest-params", "function f() { return () => arguments[0]; } function g(a = arguments) {} function h() { arguments; arguments; }", []string{"arguments", "arguments", "arguments"}},
+    {"prefer-rest-params", "function f() { arguments.length; a.arguments; f({ arguments: 1 }); const { arguments: b } = a; } () => arguments; arguments; function g(): void;", nil},
+
+    {"init-declarations", "let a, b = 1, c: string; var d; for (let i, j = 0; ; ) {} function f() { let e; }", []string{"a", "c: string", "d", "i", "e"}},
+    {"init-declarations", "declare let a: string; declare namespace N { let b: string; } declare global { var c: string; } for (const d of e) {} for (let f in g) {} for (var h of i) {} let j = 1;", nil},
+
+    {"grouped-accessor-pairs", "class A { get #a() { return 1; } b; set #a(v) {} get ['c']() { return 1; } d; set c(v) {} }", []string{"set #a(v) {}", "set c(v) {}"}},
+    {"grouped-accessor-pairs", "f({ get [`a`]() { return 1; }, b: 1, set 'a'(v) {}, get 1() { return 1; }, c: 1, set [1](v) {} });", []string{"set 'a'(v) {}", "set [1](v) {}"}},
+    {"grouped-accessor-pairs", "class A { get #a() { return 1; } b; set '#a'(v) {} static get c() { return 1; } d; set c(v) {} get [e]() { return 1; } f; set [e](v) {} get #g() { return 1; } set #g(v) {} }", nil},
+  } {
+    engine, err := newRuleSnapshotEngine(row.rule, nil)
+    if err != nil {
+      t.Fatal(err)
+    }
+    findings := engine.Run([]*shimast.SourceFile{parseTS(t, row.source)}, nil)
+    var got []string
+    for _, finding := range findings {
+      got = append(got, row.source[finding.Pos:finding.End])
+    }
+    if !reflect.DeepEqual(got, row.want) {
+      t.Errorf("%s on %q reports %q, want %q", row.rule, row.source, got, row.want)
+    }
+  }
+}

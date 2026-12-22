@@ -529,7 +529,7 @@ function take(
 
 ### `init-declarations`
 
-Require every `var` / `let` declaration to be initialized at its declaration site.
+Require every `var` / `let` declaration to be initialized at its declaration site. Ambient declarations and the variables of `for...in` and `for...of` are exempt.
 
 Example:
 
@@ -2338,7 +2338,7 @@ class UsesThisFirst extends Base {
 
 ### `no-throw-literal`
 
-Reject throwing non-Error operands (`throw "boom"`, `throw 1`).
+Reject throwing an expression that is never an Error, such as `throw "boom"`, `throw "code " + n` or `throw { code: 1 }`.
 
 Example:
 
@@ -2929,7 +2929,7 @@ const bin = parseInt("11", 2);
 
 ### `prefer-rest-params`
 
-Reject reading from `arguments` in a non-arrow function body, prefer the ES2015 rest-parameter form `(...args)`, which declares the variadic contract on the signature and yields a real array.
+Reject reading from `arguments` in a non-arrow function body, prefer the ES2015 rest-parameter form `(...args)`, which declares the variadic contract on the signature and yields a real array. Named members such as `arguments.length` stay allowed.
 
 Example:
 

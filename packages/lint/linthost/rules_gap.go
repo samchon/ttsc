@@ -110,10 +110,14 @@ func (noDynamicDelete) Name() string           { return "typescript/no-dynamic-d
 func (noDynamicDelete) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindDeleteExpression} }
 func (noDynamicDelete) Check(ctx *Context, node *shimast.Node) {
   del := node.AsDeleteExpression()
-  if del == nil || del.Expression == nil || del.Expression.Kind != shimast.KindElementAccessExpression {
+  if del == nil {
     return
   }
-  access := del.Expression.AsElementAccessExpression()
+  target := stripParens(del.Expression)
+  if target == nil || target.Kind != shimast.KindElementAccessExpression {
+    return
+  }
+  access := target.AsElementAccessExpression()
   if access == nil || isStaticPropertyKey(access.ArgumentExpression) {
     return
   }
@@ -122,7 +126,8 @@ func (noDynamicDelete) Check(ctx *Context, node *shimast.Node) {
 
 // isStaticPropertyKey reports whether node is a literal key that can
 // appear in a delete expression without triggering noDynamicDelete:
-// string literals, no-substitution template literals, and numeric literals.
+// string literals, no-substitution template literals, and numeric literals,
+// also negative ones.
 func isStaticPropertyKey(node *shimast.Node) bool {
   node = stripParens(node)
   if node == nil {
@@ -133,6 +138,11 @@ func isStaticPropertyKey(node *shimast.Node) bool {
     shimast.KindNoSubstitutionTemplateLiteral,
     shimast.KindNumericLiteral:
     return true
+  case shimast.KindPrefixUnaryExpression:
+    prefix := node.AsPrefixUnaryExpression()
+    operand := stripParens(prefix.Operand)
+    return prefix.Operator == shimast.KindMinusToken && operand != nil &&
+      operand.Kind == shimast.KindNumericLiteral
   }
   return false
 }
@@ -154,9 +164,6 @@ func (noNonNullAssertedNullishCoalescing) Check(ctx *Context, node *shimast.Node
   }
   if left := stripParens(expr.Left); left != nil && left.Kind == shimast.KindNonNullExpression {
     ctx.Report(left, "Nullish coalescing is unnecessary after a non-null assertion.")
-  }
-  if right := stripParens(expr.Right); right != nil && right.Kind == shimast.KindNonNullExpression {
-    ctx.Report(right, "Nullish coalescing is unnecessary before a non-null assertion.")
   }
 }
 
@@ -713,16 +720,18 @@ func (noUnsafeDeclarationMerging) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (noUnsafeDeclarationMerging) Check(ctx *Context, node *shimast.Node) {
-  classes := map[string]bool{}
+  // Declarations merge only inside one block, so the block is part of the key.
+  type binding struct {
+    scope *shimast.Node
+    name  string
+  }
+  classes := map[binding]bool{}
   var interfaces []*shimast.Node
   walkDescendants(node, func(child *shimast.Node) {
     switch child.Kind {
     case shimast.KindClassDeclaration:
-      decl := child.AsClassDeclaration()
-      if decl != nil {
-        if name := identifierText(decl.Name()); name != "" {
-          classes[name] = true
-        }
+      if name := identifierText(child.Name()); name != "" {
+        classes[binding{child.Parent, name}] = true
       }
     case shimast.KindInterfaceDeclaration:
       interfaces = append(interfaces, child)
@@ -734,7 +743,7 @@ func (noUnsafeDeclarationMerging) Check(ctx *Context, node *shimast.Node) {
       continue
     }
     name := identifierText(decl.Name())
-    if name != "" && classes[name] {
+    if classes[binding{ifaceNode.Parent, name}] {
       ctx.Report(ifaceNode, "Unsafe declaration merging between class and interface '"+name+"'.")
     }
   }

@@ -22,15 +22,7 @@ func (noAlert) Check(ctx *Context, node *shimast.Node) {
   if call == nil {
     return
   }
-  name := callCalleeName(call)
-  if member, ok := referenceMemberParts(stripParens(call.Expression)); ok && member.staticKey != nil {
-    // The browser's global object holds the same functions.
-    switch identifierText(stripParens(member.object)) {
-    case "window", "globalThis":
-      name = *member.staticKey
-    }
-  }
-  switch name {
+  switch name := globalFunctionName(call.Expression, "window", "globalThis"); name {
   case "alert", "confirm", "prompt":
     ctx.Report(node, "Unexpected "+name+".")
   }

@@ -38,8 +38,9 @@ func (groupedAccessorPairs) Check(ctx *Context, node *shimast.Node) {
   order := groupedAccessorOrder(ctx)
 
   type slot struct {
-    name   string
-    static bool
+    name    string
+    private bool
+    static  bool
   }
   type entry struct {
     index int
@@ -57,11 +58,16 @@ func (groupedAccessorPairs) Check(ctx *Context, node *shimast.Node) {
     if member.Kind != shimast.KindGetAccessor && member.Kind != shimast.KindSetAccessor {
       continue
     }
-    name := classMemberName(member)
+    // `get ["a"]` and `set a` are one property, `#a` and `"#a"` are two.
+    private := member.Name() != nil && member.Name().Kind == shimast.KindPrivateIdentifier
+    name := staticPropertyKey(nil, member.Name())
+    if private {
+      name = shimast.NodeText(member.Name())
+    }
     if name == "" {
       continue
     }
-    key := slot{name: name, static: hasModifier(member, shimast.KindStaticKeyword)}
+    key := slot{name: name, private: private, static: hasModifier(member, shimast.KindStaticKeyword)}
     if groups[key] == nil {
       groups[key] = &[]entry{}
       groupOrder = append(groupOrder, key)
