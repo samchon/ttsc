@@ -27,7 +27,8 @@ import (
 //  2. Group the sources of a graph over all four.
 //  3. List the files that decide the answer for each.
 //  4. Ask about one source per repository while Git answers, finds nothing, stops
-//     midway or is not installed for one of them.
+//     midway or is not installed for one of them. The project is the root of the
+//     first, so no submodule may be asked about it (samchon/ttsc#2820).
 //  5. Ask for a project whose own folder Git ignores, and for one it does not
 //     (samchon/ttsc#2769).
 //  6. Write a question and read answers.

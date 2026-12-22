@@ -135,9 +135,10 @@ func GitIgnoredPaths(project string, files []string, git GitCommand) map[string]
   ignored := map[string]bool{}
   repositories := newGitRepositories()
   groups, spellings := repositories.group(files)
-  folder, below := "", func(string) bool { return false }
+  folder, holder, below := "", "", func(string) bool { return false }
   if project != "" {
     folder = filepath.Dir(repositories.locate(filepath.Join(project, "tsconfig.json")))
+    holder = repositories.top(folder)
     below = func(path string) bool {
       return strings.HasPrefix(filepath.Clean(path), strings.TrimSuffix(folder, string(filepath.Separator))+string(filepath.Separator))
     }
@@ -146,8 +147,10 @@ func GitIgnoredPaths(project string, files []string, git GitCommand) map[string]
     if top == "" {
       continue
     }
-    // No rule can ignore the root of its own worktree.
-    asksFolder := top != folder && slices.ContainsFunc(owned, below)
+    // Only the repository that holds the folder can ignore it, and none can
+    // ignore the root of its own worktree. The folder is outside a submodule
+    // below it.
+    asksFolder := top == holder && top != folder
     if asksFolder {
       owned = append(owned, folder)
     }
