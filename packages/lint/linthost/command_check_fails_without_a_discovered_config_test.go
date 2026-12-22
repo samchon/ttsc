@@ -24,6 +24,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The configured control on the same clean source shows the failure comes from the missing config, not from the project or the entry.
 // @evidence contracts/testing.md#execution-ownership This Go unit runs the check entry point in process on a temporary project. LoadRuleConfig units own the message's search origins; `utility/lint-transport` shows the installed launcher returning a lint config failure's status.
 func TestCommandCheckFailsWithoutADiscoveredConfig(t *testing.T) {
+  runBesideOthers(t)
   root := seedCommandLintCorpusProject(t, `{ "rules": { "no-var": "error" } }`, "export const value = \"no-config\";\n")
   check := func() (int, string, string) {
     var stdout, stderr bytes.Buffer
