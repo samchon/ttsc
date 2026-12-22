@@ -174,8 +174,9 @@ export class ResidentCheckProcess {
   }
 
   /**
-   * Await actual child close and the owner thread, requiring graceful zero
-   * exit. Repeated calls share retirement but retain strict shutdown failure.
+   * Await actual child close and the owner thread. Which ends count as an
+   * ordinary stop is the verdict of `ResidentCheckProcessHost.close`. Repeated
+   * calls share retirement but retain a shutdown failure.
    *
    * @evidence contracts/common.md#principled-implementation Success requires the host's actual-close receipt, strict status validation and owner-thread exit.
    * @evidence contracts/common.md#clear-and-simple-design Strict shutdown adds status validation to the same joining promise used by recovery.

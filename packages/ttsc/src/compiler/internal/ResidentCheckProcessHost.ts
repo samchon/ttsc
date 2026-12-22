@@ -53,6 +53,8 @@ export class ResidentCheckProcessHost {
   private closing = false;
   private didClose = false;
   private forced = false;
+  /** Whether a reply was still owed when the caller asked for the stop. */
+  private stoppedBusy = false;
   private flushDeadline: NodeJS.Timeout | undefined;
   private terminationTimer: NodeJS.Timeout | undefined;
   private terminationDeadline: NodeJS.Timeout | undefined;
@@ -197,6 +199,8 @@ export class ResidentCheckProcessHost {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Disposal clears pending callbacks and requests stdin EOF while preserving output until actual close or a failed join timer. Failed join destroys/unrefs owned transport and removes request listeners without proving child/descendant termination; timer delivery depends on the event loop, and the client object can still retain its ChildProcess.
    */
   public dispose(): void {
+    if (this.failure === undefined)
+      this.stoppedBusy = this.pending.length > this.pendingHead;
     this.fail(new Error("ttsc: resident check host disposed"));
   }
 
@@ -205,11 +209,17 @@ export class ResidentCheckProcessHost {
    * forced, signalled or nonzero exit rejects; repeated calls share
    * retirement.
    *
-   * @evidence contracts/common.md#principled-implementation EOF is sent on the owned input and success requires the child's actual close with status zero, never merely a successful kill request.
+   * Two ends belong to an ordinary stop and succeed (samchon/ttsc#2311). A host
+   * in the middle of a check cannot read the end of its input, so the forced
+   * termination of a host that still owed a reply is the designed stop. A
+   * terminal sends its interrupt to the whole process group, so a host can end by
+   * `SIGINT` before it is asked. Both still require the actual close event.
+   *
+   * @evidence contracts/common.md#principled-implementation EOF is sent on the owned input and success requires the child's actual close, with status zero unless the stop itself ended a busy or interrupted child; a successful kill request alone never suffices.
    * @evidence contracts/common.md#clear-and-simple-design Retirement and join are shared with dispose; this awaitable boundary adds exit validation for callers that must release process ownership.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Forced and unknown termination remain failures rather than fabricated graceful completion.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unjoined termination, a forced idle child, another signal and a nonzero status remain failures rather than fabricated graceful completion.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the child-close authority, success condition and repeated-call behavior.
-   * @evidence contracts/portability.md#os-neutral-implementation Native stdin EOF and child close events work through Node's process API; forced signalling is a failure rather than a portable graceful-stop assumption.
+   * @evidence contracts/portability.md#os-neutral-implementation Native stdin EOF and child close events work through Node's process API; only the exit of a child that still owed a reply may come from forced signalling.
    * @evidence contracts/performance.md#efficient-algorithms Closing performs one retirement traversal and constant-time exit validation; no polling population grows over the lifetime.
    * @evidence contracts/performance.md#reuse-equivalent-work Repeated closes reuse the single actual-exit promise but never reuse an earlier process's exit as proof for another child.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Actual close clears termination timers. A failed event-loop-scheduled join deadline destroys/unrefs transport and removes request listeners while retaining terminal failure; unref releases event-loop liveness, not the client object's ChildProcess reference or proof of physical child/descendant termination.
@@ -219,8 +229,11 @@ export class ResidentCheckProcessHost {
     await this.exited;
     // A kill request can race with a natural exit. Actual zero-status close
     // remains graceful even when the request reached an already exiting child.
-    if (this.forced && this.child.signalCode === "SIGKILL")
+    if (this.forced && this.child.signalCode === "SIGKILL") {
+      if (this.stoppedBusy) return;
       throw new Error("ttsc: resident check host required forced termination");
+    }
+    if (this.child.signalCode === "SIGINT") return;
     if (this.child.exitCode !== 0 || this.child.signalCode !== null)
       throw this.exitError();
   }
