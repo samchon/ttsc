@@ -293,18 +293,22 @@ func TestEmitPluginTransformKeepsWhatTheCompilerLowers(t *testing.T) {
         },
         {
           // An access of the plugin has no parse original, so the inliner must
-          // pass it by and still inline the authored ones.
+          // pass it by and still inline the authored ones, also of an enum whose
+          // declaration the plugin rebuilt.
           name:   "constants",
-          source: "const enum Color { Red = 5, Green = 1, Blue = 2 }\nexport const a = 0;\nexport const picked: Color = Color.Green;\nexport const other = Color.Blue;\n",
+          source: "const enum Color { Red = 5, Green = 1, Blue = 2 }\nexport const a = 0;\nexport const picked: Color = Color.Green;\nexport const other = Color.Blue;\nexport const rebuilt = Color.Red;\n",
           replace: func(ec *shimprinter.EmitContext, node *shimast.Node) *shimast.Node {
+            f := ec.Factory
+            if node.Kind == shimast.KindNumericLiteral && node.Text() == "5" {
+              return f.NewNumericLiteral("6", 0)
+            }
             if node.Kind != shimast.KindNumericLiteral || node.Text() != "0" {
               return nil
             }
-            f := ec.Factory
             member := f.NewPropertyAccessExpression(f.NewIdentifier("synthObj"), nil, f.NewIdentifier("X"), shimast.NodeFlagsNone)
             return f.NewElementAccessExpression(member, nil, f.NewNumericLiteral("3", 0), shimast.NodeFlagsNone)
           },
-          want: []string{"exports.a = synthObj.X[3];", "exports.picked = 1 /* Color.Green */;", "exports.other = 2 /* Color.Blue */;"},
+          want: []string{"exports.a = synthObj.X[3];", "exports.picked = 1 /* Color.Green */;", "exports.other = 2 /* Color.Blue */;", "exports.rebuilt = 5 /* Color.Red */;"},
           lack: []string{"var Color", "Color = {}", "= Color.Green;"},
         },
         {

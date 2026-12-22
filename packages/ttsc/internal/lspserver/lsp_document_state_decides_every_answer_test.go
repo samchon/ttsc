@@ -284,12 +284,12 @@ func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
     kind      int
     want      []string
   }{
-    {"a changed data input", "file:///inputs/rules.txt", fileChangeTypeChanged, []string{"update file:///inputs/rules.txt, external file:///inputs/rules.txt", "hints", "inputs", "project findings [rule]"}},
-    {"a deleted data input", "file:///inputs/rules.txt", fileChangeTypeDeleted, []string{"update file:///inputs/rules.txt, external file:///inputs/rules.txt", "hints", "inputs", "project findings [rule]"}},
-    {"a changed source input", "file:///inputs/rules.ts", fileChangeTypeChanged, []string{"update file:///inputs/rules.ts, external file:///inputs/rules.ts", "hints", "inputs", "project findings []"}},
+    {"a changed data input", "file:///inputs/rules.txt", fileChangeTypeChanged, []string{"update file:///inputs/rules.txt, external file:///inputs/rules.txt of [rule]", "hints", "inputs", "project findings [rule]"}},
+    {"a deleted data input", "file:///inputs/rules.txt", fileChangeTypeDeleted, []string{"update file:///inputs/rules.txt, external file:///inputs/rules.txt of [rule]", "hints", "inputs", "project findings [rule]"}},
+    {"a changed source input", "file:///inputs/rules.ts", fileChangeTypeChanged, []string{"update file:///inputs/rules.ts, external file:///inputs/rules.ts of all", "hints", "inputs", "project findings []"}},
     {"a deleted source input", "file:///inputs/rules.ts", fileChangeTypeDeleted, []string{"reload", "hints", "inputs", "project findings []"}},
-    {"a source of the project", "file:///src/main.ts", fileChangeTypeChanged, []string{"update file:///src/main.ts, external ", "hints"}},
-    {"a file nobody reads", "file:///src/notes.txt", fileChangeTypeChanged, []string{"update file:///src/notes.txt, external "}},
+    {"a source of the project", "file:///src/main.ts", fileChangeTypeChanged, []string{"update file:///src/main.ts, external", "hints"}},
+    {"a file nobody reads", "file:///src/notes.txt", fileChangeTypeChanged, []string{"update file:///src/notes.txt, external"}},
   } {
     t.Run("watched/"+row.name, func(t *testing.T) {
       synctest.Test(t, func(t *testing.T) {
@@ -353,8 +353,17 @@ func (source *stateSource) InvalidateResidentPrograms(uris ...string) {
   }
 }
 
-func (source *stateSource) InvalidateResidentProgramsForOwnedWatchedChanges(changed []string, external []string, _ map[string][]string) {
-  source.log = append(source.log, "update "+strings.Join(changed, " ")+", external "+strings.Join(external, " "))
+func (source *stateSource) InvalidateResidentProgramsForOwnedWatchedChanges(changed []string, external []string, owners map[string][]string) {
+  text := "update " + strings.Join(changed, " ") + ", external"
+  for _, uri := range external {
+    // No list of owners means every plugin, an empty one means none.
+    whose := "all"
+    if owners[uri] != nil {
+      whose = fmt.Sprint(owners[uri])
+    }
+    text += " " + uri + " of " + whose
+  }
+  source.log = append(source.log, text)
 }
 
 func (source *stateSource) RefreshCompletionHints() { source.log = append(source.log, "hints") }
