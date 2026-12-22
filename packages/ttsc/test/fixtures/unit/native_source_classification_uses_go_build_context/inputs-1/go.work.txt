@@ -1,2 +1,0 @@
-go 1.26
-use ./missing-decoy

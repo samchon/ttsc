@@ -1,4 +1,0 @@
-//go:build ttsc_selected
-
-package main
-func main() {}
