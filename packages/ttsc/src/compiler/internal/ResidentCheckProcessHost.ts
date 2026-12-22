@@ -213,7 +213,8 @@ export class ResidentCheckProcessHost {
    * in the middle of a check cannot read the end of its input, so the forced
    * termination of a host that still owed a reply is the designed stop. A
    * terminal sends its interrupt to the whole process group, so a host can end by
-   * `SIGINT` before it is asked. Both still require the actual close event.
+   * `SIGINT` before it is asked. Windows reports that end as an exit code,
+   * without a signal. Both still require the actual close event.
    *
    * @evidence contracts/common.md#principled-implementation EOF is sent on the owned input and success requires the child's actual close, with status zero unless the stop itself ended a busy or interrupted child; a successful kill request alone never suffices.
    * @evidence contracts/common.md#clear-and-simple-design Retirement and join are shared with dispose; this awaitable boundary adds exit validation for callers that must release process ownership.
@@ -233,7 +234,12 @@ export class ResidentCheckProcessHost {
       if (this.stoppedBusy) return;
       throw new Error("ttsc: resident check host required forced termination");
     }
-    if (this.child.signalCode === "SIGINT") return;
+    if (
+      this.child.signalCode === "SIGINT" ||
+      (process.platform === "win32" &&
+        this.child.exitCode === STATUS_CONTROL_C_EXIT)
+    )
+      return;
     if (this.child.exitCode !== 0 || this.child.signalCode !== null)
       throw this.exitError();
   }
@@ -487,6 +493,9 @@ function parseResidentCheckResult(
     },
   };
 }
+
+/** The exit code of a Windows process its console's Ctrl+C ended. */
+const STATUS_CONTROL_C_EXIT = 0xc000013a;
 
 /** How a Go host names a default library it read from the compiler bundle. */
 const BUNDLED_LIBRARY_PREFIX = "bundled:///libs/";

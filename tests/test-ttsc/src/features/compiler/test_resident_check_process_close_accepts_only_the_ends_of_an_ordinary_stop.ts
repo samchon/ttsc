@@ -15,12 +15,12 @@ import { ResidentCheckProcessHost } from "../../../../../packages/ttsc/src/compi
  *    request rejects and the close succeeds.
  * 2. Stop an idle host that ignores the end of its input: the forced end rejects.
  * 3. Close a host that ended by `SIGINT`, by `SIGTERM` and with a status of its
- *    own: only the first one succeeds.
+ *    own: only the first one succeeds. On Windows the first end is an exit code.
  *
  * @evidence contracts/testing.md#behavioral-verification The production host owns real child processes and joins their actual close events.
  * @evidence contracts/testing.md#independent-expectations The authored child programs decide how each process ends, and the issue decides which ends are an ordinary stop.
  * @evidence contracts/testing.md#distinguishing-cases A busy and an idle host receive the same forced end, and an interrupt differs from another signal and from a nonzero status only by its cause.
- * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export; every host is closed and joined concurrently, so the case lasts one grace period. Windows has no signal death to observe.
+ * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export; every host is closed and joined concurrently, so the case lasts one grace period. Windows has no signal death to observe, so its interrupt status takes that place.
  */
 export async function test_resident_check_process_close_accepts_only_the_ends_of_an_ordinary_stop(): Promise<void> {
   const start = (program: string): ResidentCheckProcessHost =>
@@ -47,7 +47,10 @@ export async function test_resident_check_process_close_accepts_only_the_ends_of
       assert.rejects(host.close(), /code 3/),
     ),
   ];
-  if (process.platform !== "win32")
+  // The code Windows gives a process that a console Ctrl+C ended.
+  if (process.platform === "win32")
+    outcomes.push(ended("process.exit(0xc000013a)").then((host) => host.close()));
+  else
     outcomes.push(
       ended('process.kill(process.pid, "SIGINT")').then((host) => host.close()),
       ended('process.kill(process.pid, "SIGTERM")').then((host) =>
