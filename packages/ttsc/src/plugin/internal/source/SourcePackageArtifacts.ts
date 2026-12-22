@@ -58,6 +58,9 @@ export namespace SourcePackageArtifacts {
     pluginName: string;
     projectRoot?: string;
     ttscVersion: string;
+
+    /** The largest package listing to accept; 256 MiB by default. */
+    maximumListingBytes?: number;
   }): {
     env: NodeJS.ProcessEnv;
     actionGraph: string;
@@ -131,7 +134,7 @@ export namespace SourcePackageArtifacts {
       throw new Error(
         `ttsc: publisher package receipts failed: ${listed.error?.message ?? goCommandFailure(listed)}`,
       );
-    if (Buffer.byteLength(listed.stdout, "utf8") > 256 << 20)
+    if (Buffer.byteLength(listed.stdout, "utf8") > (opts.maximumListingBytes ?? 256 << 20))
       throw new Error("ttsc: publisher package receipts exceed 256 MiB");
     fs.writeFileSync(packages, listed.stdout, { encoding: "utf8", flag: "wx" });
     const program = [helper, "-root", path.join(directory, "overlay")]
@@ -279,6 +282,9 @@ export namespace SourcePackageArtifacts {
     pluginName: string;
     quiet?: boolean;
     ttscVersion: string;
+
+    /** The installed platform package; the one of this system by default. */
+    installed?: InstalledPlatform;
   }): Selection {
     const optedIn =
       SidecarEnvironment.read(opts.env, "TTSC_PACKAGE_ARTIFACTS") === "1";
@@ -297,9 +303,9 @@ export namespace SourcePackageArtifacts {
     if (!optedIn) return ordinary("disabled");
     if (SidecarEnvironment.read(opts.env, "GOCACHEPROG"))
       return ordinary("caller-gocacheprog");
-    const helper = resolveHelper(opts.env);
+    const helper = resolveHelper(opts.env, opts.installed);
     if (helper === null) return ordinary("helper-unavailable");
-    const release = resolveManifest(opts.env);
+    const release = resolveManifest(opts.env, opts.installed);
     if (release === null) return ordinary("manifest-unavailable");
     let raw: Buffer;
     try {
@@ -561,6 +567,8 @@ export namespace SourcePackageArtifacts {
    * Report the completed Go client's bounded local action counters. A missing
    * or malformed optional receipt never changes build success.
    *
+   * @param write Receives the diagnostic line; standard error by default.
+   *
    * @evidence contracts/common.md#principled-implementation The Go helper alone counts exact get outcomes and publishes its receipt after close; preparation counts are not substituted for package hits.
    * @evidence contracts/common.md#clear-and-simple-design A single post-build read emits bounded hit/miss diagnostics and removes the one-use receipt.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing receipt is reported as unavailable, not as zero misses or complete publisher coverage.
@@ -574,6 +582,9 @@ export namespace SourcePackageArtifacts {
     selection: Selection,
     pluginName: string,
     quiet: boolean,
+    write: (line: string) => void = (line) => {
+      process.stderr.write(line);
+    },
   ): void {
     if (selection.usageReceiptPath === undefined) return;
     const location = selection.usageReceiptPath;
@@ -673,13 +684,13 @@ export namespace SourcePackageArtifacts {
             : undefined,
       });
       if (!quiet)
-        process.stderr.write(
+        write(
           `ttsc: package artifacts: ${counts.baseHits} publisher hits, ` +
             `${counts.overlayHits} local hits, ${counts.misses} misses, ${counts.puts} puts.\n`,
         );
     } catch {
       if (!quiet)
-        process.stderr.write(
+        write(
           "ttsc: package artifact usage receipt unavailable.\n",
         );
     } finally {
@@ -690,7 +701,24 @@ export namespace SourcePackageArtifacts {
   }
 }
 
-function resolveHelper(env: NodeJS.ProcessEnv): string | null {
+/** Where the platform package with the helper and its manifest is installed. */
+interface InstalledPlatform {
+  platform: NodeJS.Platform;
+
+  /** Locate its package.json, or throw. */
+  manifest: () => string;
+}
+
+const INSTALLED_PLATFORM: InstalledPlatform = {
+  platform: process.platform,
+  manifest: () =>
+    require.resolve(`@ttsc/${process.platform}-${process.arch}/package.json`),
+};
+
+function resolveHelper(
+  env: NodeJS.ProcessEnv,
+  installed: InstalledPlatform = INSTALLED_PLATFORM,
+): string | null {
   const explicit = SidecarEnvironment.read(env, "TTSC_PACKAGE_ARTIFACT_HELPER");
   if (explicit !== undefined) {
     return path.isAbsolute(explicit) && ordinaryFile(explicit)
@@ -698,13 +726,11 @@ function resolveHelper(env: NodeJS.ProcessEnv): string | null {
       : null;
   }
   try {
-    const location = require.resolve(
-      `@ttsc/${process.platform}-${process.arch}/package.json`,
-    );
+    const location = installed.manifest();
     const candidate = path.join(
       path.dirname(location),
       "bin",
-      process.platform === "win32" ? "ttsc-cache.exe" : "ttsc-cache",
+      installed.platform === "win32" ? "ttsc-cache.exe" : "ttsc-cache",
     );
     return ordinaryFile(candidate) ? candidate : null;
   } catch {
@@ -714,6 +740,7 @@ function resolveHelper(env: NodeJS.ProcessEnv): string | null {
 
 function resolveManifest(
   env: NodeJS.ProcessEnv,
+  installed: InstalledPlatform = INSTALLED_PLATFORM,
 ): { path: string; digest: string } | null {
   const explicit = SidecarEnvironment.read(
     env,
@@ -729,9 +756,7 @@ function resolveManifest(
       : null;
   }
   try {
-    const location = require.resolve(
-      `@ttsc/${process.platform}-${process.arch}/package.json`,
-    );
+    const location = installed.manifest();
     const value = ConfigJsonText.parse(fs.readFileSync(location, "utf8"));
     if (
       value === null ||
