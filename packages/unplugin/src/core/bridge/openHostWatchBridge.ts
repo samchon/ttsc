@@ -257,6 +257,7 @@ export function openHostWatchBridge(
     if (building || project.owed.size === 0) return;
     const timer = later(() => {
       if (project.timer !== timer) return;
+      let answered: readonly TtscWatchInput[] | undefined;
       for (const key of [...project.owed.keys()]) {
         const signal =
           key === EVERY
@@ -266,13 +267,10 @@ export function openHostWatchBridge(
         if (signal === undefined || (key !== EVERY && !fs.existsSync(key)))
           forget(project, key);
         else if (project.probe?.module === key) {
-          const inputs = recordedInputs(record, project.probe.files);
-          if (inputs === undefined) continue;
-          // The report ended the conditions of what changed.
+          answered = recordedInputs(record, project.probe.files);
+          if (answered === undefined) continue;
           project.owed.delete(key);
           project.probe = undefined;
-          project.inputs = inputs;
-          observer.replace(record, inputs, false, observer.begin());
         } else if (
           host.pooled === true &&
           projectSignals.acknowledged(signal)
@@ -281,6 +279,8 @@ export function openHostWatchBridge(
       }
       move(record, project, [...project.owed.keys()]);
       schedule(record, project, Math.min(delay * 4, MAX_TIMER_DELAY_MS));
+      // Last, because it can report a change at once, which owes runs anew.
+      if (answered !== undefined) reobserve(record, project, answered);
     }, delay);
     project.timer = timer;
   };
@@ -454,10 +454,27 @@ export function openHostWatchBridge(
         file: input.file,
       });
     }
-    project.inputs = inputs;
-    observer.replace(record, inputs, false, observer.begin());
+    // First, because a change that the observation reports restates the record.
     recordWithout(record, files, walks);
+    reobserve(record, project, inputs);
     return true;
+  };
+
+  /**
+   * Observe `inputs` for a project whose report ended their conditions, without
+   * a compile that read them.
+   *
+   * The observer may hold a report on another of them for the end of its event
+   * wave, and a new registration drops that report. So no moment is named as
+   * the one the inputs were read at, and each is compared with the disk now.
+   */
+  const reobserve = (
+    record: string,
+    project: BridgeProject,
+    inputs: readonly TtscWatchInput[],
+  ): void => {
+    project.inputs = inputs;
+    observer.replace(record, inputs);
   };
 
   const observer = createInputObserver(
