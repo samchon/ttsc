@@ -3,10 +3,12 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { MessageChannel } from "node:worker_threads";
 
+import type { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHosts";
 import type { BuildExecution as BuildExecutionType } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
 import type { BuildTiming as BuildTimingType } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildTiming";
-import type { ResidentTransformServeHosts as ResidentTransformServeHostsType } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHosts";
+import type { transformProjectInMemory as transformProjectInMemoryType } from "../../../../../packages/ttsc/src/compiler/internal/transformProjectInMemory";
 import type { OwnedSynchronousProcess as OwnedSynchronousProcessType } from "../../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
 import type { loadProjectPlugins as loadProjectPluginsType } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -17,26 +19,25 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * executable transform host declaring `preservesCheckSources`, while keeping
  * legacy executable hosts separate.
  *
- * Each host links TypeScript-Go, which dominates this case. A composition whose
- * runtime another step already executes is therefore proven by the packages its
- * `go build` receives (#2226).
+ * What the loader decides is which packages a host contains, so a recorded `go
+ * build` proves it without compiling TypeScript-Go. The one host that Go builds
+ * and runs here imports only the fixture's registry (#2226).
  *
  * 1. Record the `go build` of each composition: check + linked transform with a
  *    warm reload, check + executable host, the standalone fallback when
  *    `skipStandaloneCheck` declines, and a legacy host without
  *    `preservesCheckSources`. Assert the packages in each host, which plugins
  *    share a binary and which shared check is planned.
- * 2. Link the check alone and transform two source versions. Its adapter must run
- *    twice in one process, report through its contributor and preserve each
- *    original source verbatim.
+ * 2. Transform with the check alone. The utility host must hold the check and be
+ *    asked for the untouched source and the check's diagnostics.
  * 3. Link the check and a linked transform into the executable host and run the
  *    shared native check: both registrations and the host must run in one
- *    process.
+ *    process, in the order of the manifest.
  *
- * @evidence contracts/testing.md#behavioral-verification The production loader selects, keys and composes every host. The command seam runs each real Go command except `go build` of the recorded loads; two hosts are compiled by Go and executed through TtscCompiler and BuildExecution.runSharedNativeCheck.
- * @evidence contracts/testing.md#independent-expectations Literal entry and package names state what each host must contain. Authored registration strings and markers prove which code ran in a linked host.
+ * @evidence contracts/testing.md#behavioral-verification The production loader selects, keys and composes every host. The command seam runs each real Go command except `go build` of the recorded loads. The production launcher composes the check-only request, and Go compiles the host that BuildExecution.runSharedNativeCheck executes.
+ * @evidence contracts/testing.md#independent-expectations Literal entry and package names state what each host must contain. Authored registration strings and markers prove which code ran in the linked host, which itself refuses a manifest that differs from its registrations.
  * @evidence contracts/testing.md#distinguishing-cases A linked transform, an opted-in executable host, a declined standalone skip, a legacy host, a check without a transform and a host with both kinds cover every loader path. The exact build list also fails when a load compiles a host again.
- * @evidence contracts/testing.md#execution-ownership The test owns its temporary project, the cache of recorded builds and their lock retirements. The linked hosts come from the run's shared plugin cache. No repository package is written.
+ * @evidence contracts/testing.md#execution-ownership The test owns its temporary project, the cache of recorded builds, their lock retirements and the message channel. The linked host comes from the run's shared plugin cache. What a utility host answers to the check-only request is the Go unit `TestTransformReturnsCheckOnlySourceVerbatim`.
  */
 export async function test_load_project_plugins_links_check_contributors_and_executable_host(): Promise<void> {
   const root = TestProject.physicalPath(
@@ -60,10 +61,23 @@ export async function test_load_project_plugins_links_check_contributors_and_exe
       "check-mod/registry/registry.go": [
         "package registry",
         "",
+        "// Names lists the rules the check's contributors registered.",
         "var Names []string",
         "",
         "func Register(name string) {",
         "  Names = append(Names, name)",
+        "}",
+        "",
+        "// Plugin is one linked registration, in Go's initialization order.",
+        "type Plugin struct {",
+        "  Name  string",
+        "  Check func() string",
+        "}",
+        "",
+        "var Plugins []Plugin",
+        "",
+        "func Link(name string, check func() string) {",
+        "  Plugins = append(Plugins, Plugin{name, check})",
         "}",
         "",
       ].join("\n"),
@@ -86,27 +100,13 @@ export async function test_load_project_plugins_links_check_contributors_and_exe
         "",
         "import (",
         '  "strings"',
-        '  "os"',
-        '  "strconv"',
         '  "example.com/sharedcheckprobe/registry"',
-        '  "github.com/samchon/ttsc/packages/ttsc/driver"',
         ")",
         "",
-        "func init() { driver.RegisterPlugin(probeCheck{}) }",
-        "",
-        "type probeCheck struct{}",
-        "",
-        "func (probeCheck) CheckDiagnostics(_ *driver.Program, _ driver.PluginContext) []driver.Diagnostic {",
-        '  if name := os.Getenv("PROBE_PIDS"); name != "" {',
-        "    f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)",
-        "    if err != nil { panic(err) }",
-        "    defer f.Close()",
-        '    f.WriteString(strconv.Itoa(os.Getpid())+"\\n")',
-        "  }",
-        "  return []driver.Diagnostic{{",
-        "    Severity: driver.SeverityWarning,",
-        '    Message:  "linked-check:" + strings.Join(registry.Names, ","),',
-        "  }}",
+        "func init() {",
+        '  registry.Link("probe-check", func() string {',
+        '    return "linked-check:" + strings.Join(registry.Names, ",")',
+        "  })",
         "}",
         "",
       ].join("\n"),
@@ -123,19 +123,13 @@ export async function test_load_project_plugins_links_check_contributors_and_exe
         "",
         "go 1.26",
         "",
-        "require github.com/samchon/ttsc/packages/ttsc v0.0.0",
-        "",
       ].join("\n"),
       "linked-transform-mod/plugin/transform.go": [
         "package linkedtransformprobe",
         "",
-        'import "github.com/samchon/ttsc/packages/ttsc/driver"',
+        'import "example.com/sharedcheckprobe/registry"',
         "",
-        "func init() { driver.RegisterPlugin(noop{}) }",
-        "",
-        "type noop struct{}",
-        "",
-        "func (noop) CheckProgram(_ *driver.Program, _ driver.PluginContext) error { return nil }",
+        'func init() { registry.Link("probe-linked-transform", nil) }',
         "",
       ].join("\n"),
       "exec-host/go.mod": [
@@ -143,39 +137,40 @@ export async function test_load_project_plugins_links_check_contributors_and_exe
         "",
         "go 1.26",
         "",
-        "require github.com/samchon/ttsc/packages/ttsc v0.0.0",
-        "",
       ].join("\n"),
+      // Like the driver, the host pairs manifest entries with registrations by
+      // position and runs a check only when the launcher asks for it.
       "exec-host/main.go": [
         "package main",
         "",
         "import (",
-        '  "flag"',
+        '  "encoding/json"',
         '  "fmt"',
         '  "os"',
-        '  "github.com/samchon/ttsc/packages/ttsc/driver"',
+        '  "example.com/sharedcheckprobe/registry"',
         ")",
         "",
         "func main() {",
-        "  fs := flag.NewFlagSet(os.Args[1], flag.ExitOnError)",
-        '  cwd := fs.String("cwd", "", "")',
-        '  tsconfig := fs.String("tsconfig", "tsconfig.json", "")',
-        '  _ = fs.String("plugins-json", "", "")',
-        "  _ = fs.Parse(os.Args[2:])",
-        "  prog, diags, err := driver.LoadProgram(*cwd, *tsconfig, driver.LoadProgramOptions{ForceNoEmit: true})",
-        "  if err != nil {",
+        "  var entries []struct{ Name, Stage string }",
+        '  if err := json.Unmarshal([]byte(os.Getenv("TTSC_LINKED_PLUGINS_JSON")), &entries); err != nil {',
         "    fmt.Fprintln(os.Stderr, err)",
         "    os.Exit(2)",
         "  }",
-        "  if prog != nil {",
-        "    defer prog.Close()",
-        "    diags = append(diags, prog.Diagnostics()...)",
-        "  }",
-        "  driver.WritePrettyDiagnostics(os.Stderr, diags, *cwd)",
-        '  fmt.Println("exec-host-ok")',
-        "  if driver.CountErrors(diags) != 0 {",
+        "  if len(entries) != len(registry.Plugins) {",
+        '    fmt.Fprintln(os.Stderr, "manifest", entries, "registrations", len(registry.Plugins))',
         "    os.Exit(2)",
         "  }",
+        "  for i, entry := range entries {",
+        "    plugin := registry.Plugins[i]",
+        '    if entry.Name != plugin.Name || (entry.Stage == "check") != (plugin.Check != nil) {',
+        '      fmt.Fprintln(os.Stderr, "manifest", entry, "registration", plugin.Name)',
+        "      os.Exit(2)",
+        "    }",
+        '    if plugin.Check != nil && os.Getenv("TTSC_LINKED_CHECK_DIAGNOSTICS") == "1" {',
+        "      fmt.Fprintln(os.Stderr, plugin.Check())",
+        "    }",
+        "  }",
+        '  fmt.Println("exec-host-ok:" + os.Args[1])',
         "}",
         "",
       ].join("\n"),
@@ -245,12 +240,10 @@ export async function test_load_project_plugins_links_check_contributors_and_exe
     require("./lib/internal/OwnedSynchronousProcess.js") as {
       OwnedSynchronousProcess: typeof OwnedSynchronousProcessType;
     };
-  const { ResidentTransformServeHosts } =
-    require("./lib/compiler/internal/ResidentTransformServeHosts.js") as {
-      ResidentTransformServeHosts: typeof ResidentTransformServeHostsType;
+  const { transformProjectInMemory } =
+    require("./lib/compiler/internal/transformProjectInMemory.js") as {
+      transformProjectInMemory: typeof transformProjectInMemoryType;
     };
-  const { TtscCompiler } =
-    require("./lib/TtscCompiler.js") as typeof import("../../../../../packages/ttsc/src/TtscCompiler");
 
   const load = (
     cacheDir: string,
@@ -390,6 +383,68 @@ export async function test_load_project_plugins_links_check_contributors_and_exe
     assert.equal(legacy.check.binary, fallback.check.binary);
     assert.notEqual(legacy.check.binary, legacy.transforms[0]!.binary);
     assert.equal(plan(legacy), undefined);
+
+    // 2. The check without a transform. A resident utility host must be asked
+    // for the source as authored, with the check's diagnostics.
+    const calls: ResidentTransformServeHosts.ICall[] = [];
+    const authored = "export const answer = 42;\n";
+    const { port1, port2 } = new MessageChannel();
+    const flag = new Int32Array(new SharedArrayBuffer(4));
+    port2.postMessage = (call: ResidentTransformServeHosts.ICall) => {
+      calls.push(call);
+      port1.postMessage({
+        status: 0,
+        stderr: "",
+        stdout: JSON.stringify({
+          diagnostics: [{ category: "warning", messageText: "from the host" }],
+          typescript: { "src/index.ts": authored },
+        }),
+      });
+      Atomics.store(flag, 0, 1);
+    };
+    try {
+      const answer = OwnedSynchronousProcess.run(scope, () =>
+        transformProjectInMemory(
+          {
+            cacheDir: path.join(root, ".cache"),
+            cwd: root,
+            plugins: [{ transform: "./plugins/check.cjs" }],
+            tsconfig: path.join(root, "tsconfig.json"),
+          },
+          { flag, port: port2 },
+        ),
+      );
+      assert.deepEqual(builds.splice(0), [
+        { contributors: linkedCheck, entry: "./cmd/utility-host" },
+      ]);
+      assert.equal(calls.length, 1);
+      const [call] = calls;
+      assert.ok(call!.args.includes("--source-only"));
+      assert.ok(call!.args.includes("--noEmit"));
+      assert.equal(call!.env.TTSC_LINKED_CHECK_DIAGNOSTICS, "transform");
+      const manifest = "--plugins-json=";
+      for (const text of [
+        call!.args
+          .find((arg) => arg.startsWith(manifest))
+          ?.slice(manifest.length),
+        call!.env.TTSC_LINKED_PLUGINS_JSON,
+      ])
+        assert.deepEqual(
+          (JSON.parse(text ?? "[]") as { name: string; stage: string }[]).map(
+            ({ name, stage }) => [name, stage],
+          ),
+          [["probe-check", "check"]],
+        );
+      assert.equal(answer.result.status, 0);
+      assert.deepEqual(answer.typescript, { "src/index.ts": authored });
+      assert.deepEqual(
+        answer.result.diagnostics.map(({ messageText }) => messageText),
+        ["from the host"],
+      );
+    } finally {
+      port1.close();
+      port2.close();
+    }
   } finally {
     // The build locks end their heartbeats before the fixture is released.
     assert.deepEqual(
@@ -399,42 +454,6 @@ export async function test_load_project_plugins_links_check_contributors_and_exe
       [],
     );
   }
-
-  // 2. The check without a transform, answered by one resident utility host.
-  const pids = path.join(root, "check-pids");
-  const compiler = new TtscCompiler({
-    cwd: root,
-    cacheDir: TestProject.sharedPluginCache(),
-    tsconfig: path.join(root, "tsconfig.json"),
-    plugins: [{ transform: "./plugins/check.cjs" }],
-    env: { PROBE_PIDS: pids },
-  });
-  const file = path.join(root, "src/index.ts");
-  try {
-    for (const value of [42, 43]) {
-      const source = `export   const answer = ${value}; // retained\n`;
-      fs.writeFileSync(file, source);
-      const answer = await compiler.transformAsync();
-      assert.equal(
-        answer.type,
-        "success",
-        JSON.stringify(answer).slice(0, 500),
-      );
-      assert.equal(answer.typescript["src/index.ts"], source);
-      assert.deepEqual(
-        answer.diagnostics?.map(({ category, messageText }) => [
-          category,
-          messageText,
-        ]),
-        [["warning", "linked-check:evidence-probe"]],
-      );
-    }
-  } finally {
-    ResidentTransformServeHosts.dispose();
-  }
-  const checks = fs.readFileSync(pids, "utf8").trim().split(/\r?\n/);
-  assert.equal(checks.length, 2);
-  assert.equal(new Set(checks).size, 1);
 
   // 3. One executable host holds the linked transform and the check, in the
   // order the native registrations are addressed by.
@@ -457,6 +476,6 @@ export async function test_load_project_plugins_links_check_contributors_and_exe
     BuildTiming.createBuildTiming({}),
   );
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /exec-host-ok/);
+  assert.match(result.stdout, /exec-host-ok:check/);
   assert.match(result.stderr, /linked-check:evidence-probe/);
 }
