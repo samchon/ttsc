@@ -13,46 +13,28 @@ func (forDirection) Check(ctx *Context, node *shimast.Node) {
   if loop == nil || loop.Condition == nil || loop.Incrementor == nil {
     return
   }
-  cond := loop.Condition
-  if cond.Kind != shimast.KindBinaryExpression {
+  cond := stripParens(loop.Condition)
+  if cond == nil || cond.Kind != shimast.KindBinaryExpression {
     return
   }
   bin := cond.AsBinaryExpression()
   if bin == nil || bin.OperatorToken == nil {
     return
   }
-  leftName := identifierText(bin.Left)
-  rightName := identifierText(bin.Right)
-  if leftName == "" && rightName == "" {
-    return
-  }
-  directionFromCondition := 0
+  // `i < limit` ends when its left side grows or its right side shrinks.
+  leftDirection := 0
   switch bin.OperatorToken.Kind {
   case shimast.KindLessThanToken, shimast.KindLessThanEqualsToken:
-    // `i < limit` requires increment
-    if leftName != "" {
-      directionFromCondition = +1
-    } else {
-      directionFromCondition = -1
-    }
+    leftDirection = +1
   case shimast.KindGreaterThanToken, shimast.KindGreaterThanEqualsToken:
-    if leftName != "" {
-      directionFromCondition = -1
-    } else {
-      directionFromCondition = +1
-    }
+    leftDirection = -1
   default:
     return
   }
-  counterName := leftName
-  if counterName == "" {
-    counterName = rightName
-  }
-  directionFromIncr := updateDirection(loop.Incrementor, counterName)
-  if directionFromIncr == 0 {
-    return
-  }
-  if directionFromIncr*directionFromCondition < 0 {
+  // Either side may be the counter, as in `limit > i`.
+  update := stripParens(loop.Incrementor)
+  if updateDirection(update, identifierText(stripParens(bin.Left)))*leftDirection < 0 ||
+    updateDirection(update, identifierText(stripParens(bin.Right)))*leftDirection > 0 {
     ctx.Report(loop.Incrementor, "The update clause in this loop moves the variable in the wrong direction.")
   }
 }
@@ -60,7 +42,8 @@ func (forDirection) Check(ctx *Context, node *shimast.Node) {
 // updateDirection returns the direction (+1 for incrementing, -1 for
 // decrementing, 0 for unknown) that the incrementor expression moves the
 // named counter variable. Only simple patterns are recognised: i++, i--,
-// ++i, --i, i += N, and i -= N. Compound or computed expressions return 0.
+// ++i, --i, i += N, and i -= N with a signed number N. The sign of a variable
+// or computed step is unknown, so that returns 0.
 func updateDirection(node *shimast.Node, counter string) int {
   if node == nil || counter == "" {
     return 0
@@ -105,15 +88,21 @@ func updateDirection(node *shimast.Node, counter string) int {
     default:
       return 0
     }
-    // A negated operand flips the step, so `i += -1` decrements; any other
-    // unary operand has a sign this check does not evaluate.
+    // A negated operand flips the step, so `i += -1` decrements.
     right := stripParens(bin.Right)
     if right != nil && right.Kind == shimast.KindPrefixUnaryExpression {
       prefix := right.AsPrefixUnaryExpression()
-      if prefix == nil || prefix.Operator != shimast.KindMinusToken {
+      switch prefix.Operator {
+      case shimast.KindMinusToken:
+        direction = -direction
+      case shimast.KindPlusToken:
+      default:
         return 0
       }
-      return -direction
+      right = stripParens(prefix.Operand)
+    }
+    if step := numericLiteralText(right); step == "" || step == "0" || step == "0n" {
+      return 0
     }
     return direction
   }

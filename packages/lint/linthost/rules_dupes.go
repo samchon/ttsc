@@ -49,17 +49,29 @@ func (noDupeKeys) Check(ctx *Context, node *shimast.Node) {
   if obj == nil || obj.Properties == nil {
     return
   }
-  seen := make(map[string]bool, len(obj.Properties.Nodes))
+  // A getter and a setter share a key. Every other pair, such as a getter
+  // beside a value, replaces the earlier property.
+  const get, set, value = 1, 2, 3
+  seen := make(map[string]int, len(obj.Properties.Nodes))
   for _, prop := range obj.Properties.Nodes {
-    key := propertyKey(ctx.File, prop)
+    if prop == nil || prop.Kind == shimast.KindSpreadAssignment {
+      continue
+    }
+    key := staticPropertyKey(ctx.File, prop.Name())
     if key == "" {
       continue
     }
-    if seen[key] {
-      ctx.Report(prop, "Duplicate key '"+key+"'.")
-      continue
+    kind := value
+    switch prop.Kind {
+    case shimast.KindGetAccessor:
+      kind = get
+    case shimast.KindSetAccessor:
+      kind = set
     }
-    seen[key] = true
+    if seen[key]&kind != 0 {
+      ctx.Report(prop, "Duplicate key '"+key+"'.")
+    }
+    seen[key] |= kind
   }
 }
 

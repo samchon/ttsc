@@ -890,7 +890,7 @@ function f(x: number) {
 
 ### `no-cond-assign`
 
-Reject assignment expressions inside conditions, such as `if (x = y)`, almost always a typo for `==` / `===`.
+Reject assignment expressions inside conditions, such as `if (x = y)`, almost always a typo for `==` / `===`. An extra pair of parentheses, as in `if ((x = y))`, marks the assignment as intended.
 
 Example:
 
@@ -898,9 +898,7 @@ Example:
 let a = 0;
 let b = 1;
 // reports: no-cond-assign (error)
-if ((a = b)) {
-  console.log(a);
-}
+const c = (a = b) ? "yes" : "no";
 ```
 
 <a id="rule-no-console"></a>
@@ -2453,7 +2451,7 @@ function hasUnsafeNegation(key: string, object: Record<string, unknown>) {
 
 ### `no-unsafe-optional-chaining`
 
-Reject member access or call expressions that chain off an optional chain without continuing the chain. `(obj?.foo).bar` throws a TypeError if obj is null/undefined; the chain must continue with `?.` to remain safe.
+Reject member access or call expressions that chain off an optional chain without continuing the chain. `(obj?.foo).bar` throws a TypeError if obj is null/undefined; the chain must continue with `?.` to remain safe. The rule also rejects a chain where `undefined` throws: `new`, a template tag, a spread into an array or call, the right side of `in` and `instanceof`, `for...of`, `extends`, and destructuring.
 
 Example:
 
@@ -2891,7 +2889,7 @@ const a = Object.prototype.hasOwnProperty.call(target, "x");
 
 Prefer object-spread `{ ...a, ...b }` over `Object.assign({}, a, b)`.
 
-Only fires when the first argument is an empty object literal, mutating `Object.assign(target, ...)` calls are left alone because the spread form does not preserve their observable side effects.
+Only fires when the first argument is an empty object literal, mutating `Object.assign(target, ...)` calls are left alone because the spread form does not preserve their observable side effects. A call with a spread argument, `Object.assign({}, ...sources)`, has no spread form.
 
 Example:
 

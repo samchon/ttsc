@@ -57,7 +57,7 @@ func (noExtraBooleanCast) Check(ctx *Context, node *shimast.Node) {
     if outer == nil || outer.Operator != shimast.KindExclamationToken {
       return
     }
-    operand := outer.Operand
+    operand := stripParens(outer.Operand)
     if operand == nil || operand.Kind != shimast.KindPrefixUnaryExpression {
       return
     }
@@ -379,13 +379,28 @@ func comparableLiteralKind(node *shimast.Node) string {
   return ""
 }
 
-// useIsNaN: `x === NaN` is always false. Use `Number.isNaN(x)`.
+// useIsNaN: `x === NaN` is always false. Use `Number.isNaN(x)`. A switch
+// compares the same way, so `switch (NaN)` and `case NaN` never match.
 // https://eslint.org/docs/latest/rules/use-isnan
 type useIsNaN struct{}
 
-func (useIsNaN) Name() string           { return "use-isnan" }
-func (useIsNaN) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindBinaryExpression} }
+func (useIsNaN) Name() string { return "use-isnan" }
+func (useIsNaN) Visits() []shimast.Kind {
+  return []shimast.Kind{shimast.KindBinaryExpression, shimast.KindSwitchStatement, shimast.KindCaseClause}
+}
 func (useIsNaN) Check(ctx *Context, node *shimast.Node) {
+  switch node.Kind {
+  case shimast.KindSwitchStatement:
+    if statement := node.AsSwitchStatement(); isNaNReference(statement.Expression) {
+      ctx.Report(statement.Expression, "'switch(NaN)' can never match a case clause. Use Number.isNaN instead of the switch.")
+    }
+    return
+  case shimast.KindCaseClause:
+    if clause := node.AsCaseClause(); isNaNReference(clause.Expression) {
+      ctx.Report(clause.Expression, "'case NaN' can never match. Use Number.isNaN before the switch.")
+    }
+    return
+  }
   expr := node.AsBinaryExpression()
   if expr == nil || expr.OperatorToken == nil {
     return
@@ -440,11 +455,7 @@ func (validTypeof) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(literal, "Invalid typeof comparison value.")
     return
   }
-  value := stringLiteralText(literal)
-  if value == "" {
-    return
-  }
-  if !isValidTypeofString(value) {
+  if isStringLikeLiteral(literal) && !isValidTypeofString(stringLiteralText(literal)) {
     ctx.Report(literal, "Invalid typeof comparison value.")
   }
 }
@@ -489,8 +500,8 @@ func isNegZero(node *shimast.Node) bool {
 }
 
 // noCondAssign: `if (a = b)` is almost always a typo for `if (a == b)`.
-// Default mode matches ESLint's `except-parens` — wrapping in `( )`
-// silences the rule.
+// Default mode matches ESLint's `except-parens`: one more pair of `( )` than
+// the syntax needs silences the rule.
 // https://eslint.org/docs/latest/rules/no-cond-assign
 type noCondAssign struct{}
 
@@ -516,7 +527,11 @@ func (noCondAssign) Check(ctx *Context, node *shimast.Node) {
   case shimast.KindForStatement:
     test = node.AsForStatement().Condition
   case shimast.KindConditionalExpression:
+    // An assignment cannot stand here without its first pair.
     test = node.AsConditionalExpression().Condition
+    if test != nil && test.Kind == shimast.KindParenthesizedExpression {
+      test = test.AsParenthesizedExpression().Expression
+    }
   }
   if test == nil {
     return
@@ -603,12 +618,16 @@ func (noConstantCondition) Check(ctx *Context, node *shimast.Node) {
       return
     }
   }
-  if isConstantTruthyOrFalsy(test) {
+  if isConstantExpression(ctx.File, test, true) {
     ctx.Report(test, "Unexpected constant condition.")
   }
 }
 
-func isConstantTruthyOrFalsy(node *shimast.Node) bool {
+// isConstantExpression reports whether node always has the same value or, for a
+// condition, the same truthiness. An object is a new value each time, but it is
+// always truthy. This is ESLint's `isConstant`.
+func isConstantExpression(file *shimast.SourceFile, node *shimast.Node, condition bool) bool {
+  node = stripParens(node)
   if node == nil {
     return false
   }
@@ -622,17 +641,91 @@ func isConstantTruthyOrFalsy(node *shimast.Node) bool {
     shimast.KindTrueKeyword,
     shimast.KindFalseKeyword,
     shimast.KindNullKeyword,
-    shimast.KindArrayLiteralExpression,
-    shimast.KindObjectLiteralExpression,
     shimast.KindArrowFunction,
-    shimast.KindFunctionExpression:
+    shimast.KindFunctionExpression,
+    shimast.KindVoidExpression,
+    shimast.KindOmittedExpression:
     return true
+  case shimast.KindIdentifier:
+    return identifierText(node) == "undefined"
+  case
+    shimast.KindObjectLiteralExpression,
+    shimast.KindClassExpression,
+    shimast.KindNewExpression:
+    return condition
+  case shimast.KindArrayLiteralExpression:
+    if condition {
+      return true
+    }
+    for _, element := range node.AsArrayLiteralExpression().Elements.Nodes {
+      if element.Kind == shimast.KindSpreadElement {
+        element = element.AsSpreadElement().Expression
+      }
+      if !isConstantExpression(file, element, false) {
+        return false
+      }
+    }
+    return true
+  case shimast.KindTemplateExpression:
+    template := node.AsTemplateExpression()
+    // A part with text of its own makes the whole string truthy.
+    hasText := len(nodeText(file, template.Head)) > len("`${")
+    constant := true
+    for index, child := range template.TemplateSpans.Nodes {
+      span := child.AsTemplateSpan()
+      delimiters := len("}${")
+      if index == len(template.TemplateSpans.Nodes)-1 {
+        delimiters = len("}`")
+      }
+      hasText = hasText || len(nodeText(file, span.Literal)) > delimiters
+      constant = constant && isConstantExpression(file, span.Expression, false)
+    }
+    return constant || condition && hasText
+  case shimast.KindTypeOfExpression:
+    return condition || isConstantExpression(file, node.AsTypeOfExpression().Expression, false)
   case shimast.KindPrefixUnaryExpression:
     prefix := node.AsPrefixUnaryExpression()
-    if prefix == nil {
+    return isConstantExpression(file, prefix.Operand, prefix.Operator == shimast.KindExclamationToken)
+  case shimast.KindBinaryExpression:
+    expr := node.AsBinaryExpression()
+    left := func(condition bool) bool { return isConstantExpression(file, expr.Left, condition) }
+    right := func(condition bool) bool { return isConstantExpression(file, expr.Right, condition) }
+    switch operator := expr.OperatorToken.Kind; operator {
+    case shimast.KindCommaToken, shimast.KindEqualsToken:
+      return right(condition)
+    case shimast.KindBarBarEqualsToken:
+      return condition && decidesLogicalExpression(expr.Right, shimast.KindBarBarToken)
+    case shimast.KindAmpersandAmpersandEqualsToken:
+      return condition && decidesLogicalExpression(expr.Right, shimast.KindAmpersandAmpersandToken)
+    case shimast.KindBarBarToken, shimast.KindAmpersandAmpersandToken, shimast.KindQuestionQuestionToken:
+      return left(condition) && right(condition) ||
+        decidesLogicalExpression(expr.Left, operator) ||
+        condition && decidesLogicalExpression(expr.Right, operator)
+    case shimast.KindInKeyword:
       return false
+    default:
+      return !isAssignmentOperator(operator) && left(false) && right(false)
     }
-    return isConstantTruthyOrFalsy(prefix.Operand)
+  }
+  return false
+}
+
+// decidesLogicalExpression reports whether an operand alone settles `||` or
+// `&&`: `true` for the first, `false` or a `void` expression for the second.
+func decidesLogicalExpression(node *shimast.Node, operator shimast.Kind) bool {
+  node = stripParens(node)
+  if node == nil {
+    return false
+  }
+  switch node.Kind {
+  case shimast.KindTrueKeyword:
+    return operator == shimast.KindBarBarToken
+  case shimast.KindFalseKeyword, shimast.KindVoidExpression:
+    return operator == shimast.KindAmpersandAmpersandToken
+  case shimast.KindBinaryExpression:
+    expr := node.AsBinaryExpression()
+    return expr.OperatorToken.Kind == operator &&
+      (decidesLogicalExpression(expr.Left, operator) || decidesLogicalExpression(expr.Right, operator))
   }
   return false
 }
