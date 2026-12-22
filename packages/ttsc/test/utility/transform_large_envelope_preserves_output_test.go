@@ -26,7 +26,7 @@ func TestTransformLargeEnvelopePreservesOutput(t *testing.T) {
   t.Setenv(driver.LinkedPluginsEnv, "")
   for _, payload := range []string{strings.Repeat("x", 128*1024), "small"} {
     root := t.TempDir()
-    writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"target":"es2020","module":"commonjs"},"files":["index.ts"]}`)
+    writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"target":"es2020","module":"commonjs"},"files":["index.ts"]}`)
     writeProjectFile(t, root, "index.ts", "export const payload = \""+payload+"\";\n")
     stdout, stderr := os.Stdout, os.Stderr
     code, out, errOut := captureUtilityOutput(t, func() int {

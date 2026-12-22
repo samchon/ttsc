@@ -34,7 +34,7 @@ func TestTransformReturnsCheckOnlySourceVerbatim(t *testing.T) {
   driver.RegisterPlugin(checkOnlySourceProbe{})
   t.Setenv("TTSC_LINKED_CHECK_DIAGNOSTICS", "transform")
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"target":"es2022","types":[]},"files":["index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"target":"es2022","types":[]},"files":["index.ts"]}`)
   options := []string{"--cwd", root, "--tsconfig", "tsconfig.json", "--noEmit"}
   args := append(append([]string{}, options...), "--plugins-json", `[{"name":"probe","stage":"check"}]`)
   verbatim := append(append([]string{}, args...), "--source-only")

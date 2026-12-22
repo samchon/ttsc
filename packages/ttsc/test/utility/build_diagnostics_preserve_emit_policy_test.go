@@ -24,6 +24,8 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Default and false allow output while true withholds it; a forwarded false overrides configured true. An unimported root must emit alongside the entry, while noEmit, invalid compiler options, check and transform remain negative neighbors.
 // @evidence contracts/testing.md#execution-ownership This Go owning unit invokes utility entrypoints in-process with captured streams and temporary projects. Each build owns and closes its actual Program; two additional check/transform calls use the semantic fixture. It launches no Node/compiler subprocess and its temporary owner removes artifacts after each case.
 func TestUtilityBuildDiagnosticsPreserveEmitPolicy(t *testing.T) {
+  // No row names a plugin, so no build here touches the manifest variable.
+  t.Parallel()
   for _, row := range []struct {
     name, source, policy, forwarded, diagnostic string
     writes, noEmit                              bool
@@ -39,8 +41,9 @@ func TestUtilityBuildDiagnosticsPreserveEmitPolicy(t *testing.T) {
     {name: "invalid-option", source: `export const value = 1;`, policy: `,"module":"invalid-module"`, diagnostic: "TS6046"},
   } {
     t.Run(row.name, func(t *testing.T) {
+      t.Parallel()
       root := t.TempDir()
-      config := `{"compilerOptions":{"target":"es2020","module":"commonjs","outDir":"lib","declaration":true,"declarationMap":true,"sourceMap":true` + row.policy + `},"files":["entry.ts","unused.ts"]}`
+      config := `{"compilerOptions":{"lib":["es5"],"target":"es2020","module":"commonjs","outDir":"lib","declaration":true,"declarationMap":true,"sourceMap":true` + row.policy + `},"files":["entry.ts","unused.ts"]}`
       writeProjectFile(t, root, "tsconfig.json", config)
       writeProjectFile(t, root, "entry.ts", row.source)
       writeProjectFile(t, root, "unused.ts", `export const unused = "independent-unused-root";`)

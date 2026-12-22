@@ -383,11 +383,13 @@ func registerResidentPlugins(strip residentStripPlugin) {
 }
 
 // residentTransformProject writes four sources: two that import nothing, one
-// importer and one global declaration.
+// importer and one global declaration. Every answer is compared with a one-shot
+// run that loads and checks its libraries again, so the project names the
+// smallest one.
 func residentTransformProject(t *testing.T) string {
   t.Helper()
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist"},"include":["src"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist"},"include":["src"]}`)
   writeProjectFile(t, root, "src/a.ts", "export const a = 1;\n")
   writeProjectFile(t, root, "src/b.ts", "debugger;\nexport const b = 1;\n")
   writeProjectFile(t, root, "src/c.ts", "import { a } from \"./a\";\nexport function c(): number {\n  return a;\n}\n")
