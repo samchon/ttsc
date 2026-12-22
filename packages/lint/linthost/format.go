@@ -145,7 +145,7 @@ func formatCascade(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
           path:    path,
           last:    last.rules,
           prior:   prior.rules,
-          repeats: prior.before == last.after && prior.after == last.before,
+          repeats: prior.before == last.after,
         })
       }
       if len(outcome.unsettled) > 0 {

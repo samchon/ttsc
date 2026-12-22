@@ -55,6 +55,14 @@ func TestFormatPolicySelectsRulesAndFiles(t *testing.T) {
       files:   []file{{name: "src/main.ts", format: formatted, fix: linted}},
     },
     {
+      name:    "scoped rules without a format block",
+      configs: []map[string]any{{"files": []any{"src/**"}, "rules": noVar}},
+      files: []file{
+        {name: "src/main.ts", format: formatted, fix: linted},
+        {name: "other/main.ts", outOfScope: true, format: source, fix: source},
+      },
+    },
+    {
       name:    "rules beside a format block",
       configs: []map[string]any{{"rules": noVar, "format": semi}},
       files:   []file{{name: "src/main.ts", format: formatted, fix: both}},
