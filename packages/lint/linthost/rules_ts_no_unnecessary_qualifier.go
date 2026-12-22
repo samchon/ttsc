@@ -24,7 +24,7 @@ import (
 //     (`symbolIsNamespaceInScope`), and
 //  2. the member name, looked up unqualified from the head's location,
 //     resolves to the same symbol the qualified access reaches
-//     (`getSymbolsInScope` + export-symbol equality).
+//     (name lookup + export-symbol equality).
 //
 // The second clause is what keeps a shadowed member (`const bar` hiding
 // `Foo.bar`) or a shadowed namespace name (`const Foo = { bar }`) from
@@ -37,8 +37,7 @@ func (noUnnecessaryQualifier) Name() string {
 }
 
 // NeedsTypeChecker marks the rule type-aware: it resolves the head and
-// member symbols and enumerates the in-scope bindings through
-// Context.Checker, so the engine must acquire a checker for it.
+// member symbols and looks the bare name up through Context.Checker, so the engine must acquire a checker for it.
 func (noUnnecessaryQualifier) NeedsTypeChecker() bool {
   return true
 }
@@ -174,20 +173,15 @@ func noUnnecessaryQualifierSymbolIsNamespaceInScope(ctx *Context, enclosing []*s
   return false
 }
 
-// noUnnecessaryQualifierSymbolInScope is the Go port of upstream
-// `getSymbolInScope`: it returns the first symbol named `name` that the
-// checker reports as visible (with the given meaning `flags`) from the
-// `head` location, or nil when the name is not in scope.
+// noUnnecessaryQualifierSymbolInScope answers upstream's `getSymbolInScope`:
+// it returns the symbol that `name` alone reaches from the `head` location with
+// the given meaning `flags`, or nil when the name is not in scope. Upstream
+// searches a list of everything in scope, which holds all globals.
 func noUnnecessaryQualifierSymbolInScope(ctx *Context, head *shimast.Node, flags shimast.SymbolFlags, name string) *shimast.Symbol {
   if name == "" {
     return nil
   }
-  for _, symbol := range ctx.Checker.GetSymbolsInScope(head, flags) {
-    if symbol != nil && shimast.SymbolNameOf(symbol) == name {
-      return symbol
-    }
-  }
-  return nil
+  return ctx.Checker.ResolveName(name, head, flags, false /*excludeGlobals*/)
 }
 
 func init() {
