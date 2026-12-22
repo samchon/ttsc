@@ -54,6 +54,23 @@ func TestFormatParameterPropertiesBreakTheList(t *testing.T) {
       src:  "class A {\n  constructor(private x: Foo, public y: Bar,) {}\n}\n",
       want: "class A {\n  constructor(\n    private x: Foo,\n    public y: Bar\n  ) {}\n}\n",
     },
+    // One missing break is enough, wherever it is missing.
+    {
+      name: "first parameter behind the parenthesis",
+      src:  "class A {\n  constructor(private x: Foo,\n    public y: Bar,\n  ) {}\n}\n",
+      want: "class A {\n  constructor(\n    private x: Foo,\n    public y: Bar\n  ) {}\n}\n",
+    },
+    {
+      name: "two parameters on one line",
+      src:  "class A {\n  constructor(\n    private x: Foo, public y: Bar\n  ) {}\n}\n",
+      want: "class A {\n  constructor(\n    private x: Foo,\n    public y: Bar\n  ) {}\n}\n",
+    },
+    {
+      name: "parenthesis behind the last parameter",
+      src:  "class A {\n  constructor(\n    private x: Foo,\n    public y: Bar) {}\n}\n",
+      want: "class A {\n  constructor(\n    private x: Foo,\n    public y: Bar\n  ) {}\n}\n",
+    },
+    {name: "parameter over several lines", src: "class A {\n  constructor(private x: {\n    a: Foo;\n  }, public y: Bar) {}\n}\n"},
     // The text of a parameter moves whole; a comment beside one has no place.
     {
       name: "comment openers inside parameters",

@@ -58,6 +58,21 @@ func TestFormatBraceContinuationPlacesEveryKeyword(t *testing.T) {
     {name: "else at a wrong column", options: tab, src: "if (a) x();\n   else y();\n", want: "if (a) x();\nelse y();\n"},
     {name: "else behind a switch", options: tab, src: "if (a) switch (b) {\n} else y();\n", want: "if (a) switch (b) {\n}\nelse y();\n"},
     {name: "while behind a statement", options: tab, src: "do tick(); while (ready);\n", want: "do tick();\nwhile (ready);\n"},
+    // What belongs to the statement stands before it on its line.
+    {
+      name:    "else of a chain",
+      options: tab,
+      src:     "function f() {\n  if (a) x();\n  else if (b) y(); else z();\n}\n",
+      want:    "function f() {\n  if (a) x();\n  else if (b) y();\n  else z();\n}\n",
+    },
+    {
+      name:    "else of a chain behind a block",
+      options: tab,
+      src:     "if (a) {\n} else if (b) y(); else if (c) z(); else w();\n",
+      want:    "if (a) {\n} else if (b) y();\nelse if (c) z();\nelse w();\n",
+    },
+    {name: "labels", options: tab, src: "  a: 나: if (b) x(); else y();\n", want: "  a: 나: if (b) x();\n  else y();\n"},
+    {name: "leading comment", options: tab, src: "  /* c */ if (a) x(); else y();\n", want: "  /* c */ if (a) x();\n  else y();\n"},
     {name: "crlf", options: `{"endOfLine":"crlf"}`, src: "if (a) x(); else y();\r\n", want: "if (a) x();\r\nelse y();\r\n"},
 
     // Nothing to do, or not yet: the column is unknown until the statement has
@@ -68,5 +83,7 @@ func TestFormatBraceContinuationPlacesEveryKeyword(t *testing.T) {
     {name: "line comment", options: tab, src: "if (a) {\n  x();\n}\n// note\nelse {\n  y();\n}\n"},
     {name: "block comment", options: tab, src: "if (a) {\n  x();\n} /* note */ else {\n  y();\n}\n"},
     {name: "shared line", options: tab, src: "function f() {\n  foo(); if (a) x(); else y();\n}\n"},
+    {name: "shared line behind a comment", options: tab, src: "foo(); /* c */ if (a) x(); else y();\n"},
+    {name: "body of another branch", options: tab, src: "if (a) do x(); while (b);\n"},
   })
 }

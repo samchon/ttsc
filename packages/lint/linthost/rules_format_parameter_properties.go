@@ -24,7 +24,8 @@ import (
 // width-driven reflow. The rule rewrites only the `(...)` parameter
 // region and emits no trailing comma, format/trailing-comma adds it on
 // the now-multi-line list, so the two rules stay disjoint. Idempotent:
-// an already-broken list contains a newline and is skipped.
+// a list whose parameters and closing parenthesis all start their own line is
+// skipped.
 type formatParameterProperties struct{ optionsRule }
 
 // formatParameterPropertiesOptions carries the indentation + EOL settings
@@ -99,7 +100,21 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
   }
   region := src[openPos : closePos+1]
   if strings.ContainsRune(region, '\n') {
-    return // already multi-line
+    ownLine := func(pos int) bool {
+      return isIndentation(src[lineStartOffset(ctx.File, pos):pos])
+    }
+    broken := ownLine(closePos)
+    for _, param := range params {
+      start := shimscanner.SkipTrivia(src, param.Pos())
+      // Moving a parameter over several lines would leave its inner lines behind.
+      if sliceContainsNewline(src, start, param.End()) {
+        return
+      }
+      broken = broken && ownLine(start)
+    }
+    if broken {
+      return
+    }
   }
   // The rewrite copies each parameter with the comments inside it. One outside
   // of them would be lost, so abstain.

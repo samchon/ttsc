@@ -1,8 +1,6 @@
 package linthost
 
 import (
-  "strings"
-
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
@@ -179,7 +177,11 @@ func placeBraceContinuation(
 // statement starts on, which is the column Prettier gives the pushed-down
 // keyword, and reports whether that column is knowable yet.
 //
-// A statement sharing its line with something else has no column of its own,
+// A block comment in front of the statement, a label, and the `else` of an
+// `else if` chain belong to the statement's own line. Nothing would ever give
+// the statement behind them a line, so the column is that of the first of them.
+//
+// A statement sharing its line with another one has no column of its own,
 // and nothing would repair a keyword pushed to column zero: `format/indent`
 // visits statement-list members, closing-brace lines, and member headers, and a
 // continuation-keyword line is none of the three. So the rule abstains, lets
@@ -188,45 +190,17 @@ func placeBraceContinuation(
 // not-first-on-its-line abstention for the same reason.
 func braceContinuationIndent(file *shimast.SourceFile, node *shimast.Node) (string, bool) {
   src := file.Text()
-  start := shimscanner.SkipTrivia(src, node.Pos())
-  if start < 0 || start > len(src) {
-    return "", false
-  }
-  lineStart := lineStartOffset(file, start)
-  indentEnd := lineStart
-  for indentEnd < start && (src[indentEnd] == ' ' || src[indentEnd] == '\t') {
-    indentEnd++
-  }
-  // A label prefix is part of the statement's own line rather than another
-  // statement sharing it, and nothing downstream would ever give a labeled body
-  // its own line, so refusing here would strand the keyword permanently.
-  if !isBraceContinuationLabelPrefix(src[indentEnd:start]) {
-    return "", false
-  }
-  return src[lineStart:indentEnd], true
-}
-
-// isBraceContinuationLabelPrefix reports whether `prefix` is empty or a run of
-// `identifier :` labels, the only thing allowed to precede a statement on the
-// line whose indent the pushed-down keyword adopts.
-func isBraceContinuationLabelPrefix(prefix string) bool {
   for {
-    prefix = strings.TrimLeft(prefix, " \t")
-    if prefix == "" {
-      return true
+    start := leadingCommentOnLine(src, node.Pos(), shimscanner.SkipTrivia(src, node.Pos()))
+    if indent := src[lineStartOffset(file, start):start]; isIndentation(indent) {
+      return indent, true
     }
-    name := 0
-    for name < len(prefix) && isBraceContinuationIdentifierByte(prefix[name]) {
-      name++
+    parent := node.Parent
+    if parent == nil || parent.Kind != shimast.KindLabeledStatement &&
+      (parent.Kind != shimast.KindIfStatement || parent.AsIfStatement().ElseStatement != node) {
+      return "", false
     }
-    if name == 0 {
-      return false
-    }
-    rest := strings.TrimLeft(prefix[name:], " \t")
-    if !strings.HasPrefix(rest, ":") {
-      return false
-    }
-    prefix = rest[1:]
+    node = parent
   }
 }
 
