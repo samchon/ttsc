@@ -2,158 +2,155 @@ package linthost
 
 import (
   "encoding/json"
+  "strings"
   "testing"
 )
 
-// TestFormatBlockPropagatesPrettierOptionsToRule verifies the
-// translation table from Prettier-flat keys to rule-option JSON.
+// TestFormatBlockPropagatesPrettierOptionsToRule verifies the rules, severities and
+// options that the `format` block produces.
 //
-// This case pins the authored nondefault settings at the engine-options
-// boundary. If their translation regressed
-// silently (mapped `singleQuote: true` to `prefer: "double"`, etc.),
-// every downstream rule would see the wrong option blob, which is worse
-// than a load-time error, because diagnostics would still fire,
-// just incorrectly.
+// The block is the only owner of format rules. They stay out of `ttsc check`
+// unless `severity` asks for them, but keep their options for `ttsc format`.
 //
-//  1. Build an ITtscLintConfig object whose `format` block exercises one non-default value per
-//     mapping cell: semi, singleQuote, trailingComma, printWidth,
-//     tabWidth, useTabs, endOfLine, sortImports.order, jsDoc with
-//     tagSynonyms.
-//  2. Parse it and inspect the option blob attached to each rule.
-//  3. Assert every cell decodes to the expected JSON.
-//  4. Retain isolated format-only width120 and semi:false inputs from loader donors.
-//     These assert direct normalization, not the actual CJS/TS loader connection.
+//  1. Load configurations without a block, with an empty one, with a severity
+//     and with a `format/*` entry in `rules`.
+//  2. Require the enabled rules of each.
+//  3. Load blocks that set options, one alone and many together.
+//  4. Require the exact fields each rule receives, and no payload for a rule
+//     that is switched off.
 //
-// @evidence contracts/testing.md#behavioral-verification parseExternalConfigStore emits never semis, single quotes, es5 commas, width100/tab4/tabs/crlf, exact import order, and foo-to-bar JSDoc synonym options; isolated format-only objects preserve width120 and never semis.
-// @evidence contracts/testing.md#independent-expectations Public format keys have documented meanings that determine literal rule-option values; independent JSON decoding checks each authored nondefault value rather than using the expansion to create expectations.
-// @evidence contracts/testing.md#distinguishing-cases Owns all originally authored nondefault mapping cells, including complete import-order sequence, plus isolated width120/semi:false objects whose nonempty option payloads and decoded literals are checked. Field type errors and explicit opt-outs are separate tests.
-// @evidence contracts/testing.md#execution-ownership This discoverable Go entry owns the original object and two named t.Run format-only subcases. Each authored object reaches parseExternalConfigStore and independent decoding of each RuleOptions payload in-process; configuration translation is observed without installing Prettier or formatting a consumer.
+// @evidence contracts/testing.md#behavioral-verification Every case loads a whole configuration through the entry the command uses and reads the rules and options it hands to the engine.
+// @evidence contracts/testing.md#independent-expectations Option names and values are written by hand from Prettier's option names and each rule's documented options.
+// @evidence contracts/testing.md#distinguishing-cases The sorting rule is off by default and the documentation rule is on, and each is switched the other way. An ordinary rule stays enabled beside a missing block.
+// @evidence contracts/testing.md#execution-ownership The cases decode maps in this process.
 func TestFormatBlockPropagatesPrettierOptionsToRule(t *testing.T) {
-  resolver, err := parseExternalConfigStore(map[string]any{
-    "format": map[string]any{
-      "semi":          false,
-      "singleQuote":   true,
-      "trailingComma": "es5",
-      "printWidth":    100,
-      "tabWidth":      4,
-      "useTabs":       true,
-      "endOfLine":     "crlf",
-      "sortImports":   map[string]any{"order": []any{"<THIRD_PARTY_MODULES>", "^[./]"}},
-      "jsDoc": map[string]any{
-        "tagSynonyms": map[string]any{"foo": "bar"},
+  load := func(config map[string]any) RuleResolver {
+    t.Helper()
+    resolver, err := parseExternalConfigStore(config, "")
+    if err != nil {
+      t.Fatalf("%v: %v", config, err)
+    }
+    return resolver
+  }
+
+  // Severities.
+  enabled := load(map[string]any{"rules": map[string]any{"no-var": "error"}}).EnabledRuleConfig()
+  if enabled["no-var"] != SeverityError {
+    t.Errorf("an ordinary rule stays enabled without a format block: %v", enabled)
+  }
+  for name := range enabled {
+    if isRegisteredFormatRule(name) {
+      t.Errorf("%s is enabled without a format block", name)
+    }
+  }
+  byDefault := []string{"format/semi", "format/quotes", "format/trailing-comma", "format/print-width", "format/jsdoc"}
+  for severity, want := range map[string]Severity{"": SeverityOff, "warning": SeverityWarn} {
+    format := map[string]any{}
+    if severity != "" {
+      format["severity"] = severity
+    }
+    resolver := load(map[string]any{"format": format})
+    enabled := resolver.EnabledRuleConfig()
+    for _, name := range byDefault {
+      if got, found := enabled[name]; got != want || found != (want != SeverityOff) {
+        t.Errorf("severity %q: %s is %v", severity, name, got)
+      }
+      if name != "format/jsdoc" && len(resolver.RuleOptions(name)) == 0 {
+        t.Errorf("severity %q: %s has no options for the format command", severity, name)
+      }
+    }
+    if _, found := enabled["format/sort-imports"]; found {
+      t.Errorf("severity %q: sorting is on without being asked for", severity)
+    }
+  }
+
+  // Options. Each expectation lists fields the payload must hold.
+  for _, c := range []struct {
+    name   string
+    config map[string]any
+    want   map[string]string
+  }{
+    {
+      name: "every option",
+      config: map[string]any{"format": map[string]any{
+        "semi": false, "singleQuote": true, "trailingComma": "es5",
+        "printWidth": 100, "tabWidth": 4, "useTabs": true, "endOfLine": "crlf",
+        "sortImports": map[string]any{
+          "order": []any{"<TYPES>", "", "^[./]"}, "caseSensitive": true, "combineTypeAndValue": true, "unsafeSortRuntimeImports": true,
+        },
+        "jsDoc": map[string]any{"tagSynonyms": map[string]any{"foo": "bar"}, "sortTags": true},
+      }},
+      want: map[string]string{
+        "format/semi":           `{"prefer":"never"}`,
+        "format/quotes":         `{"prefer":"single"}`,
+        "format/trailing-comma": `{"mode":"es5"}`,
+        "format/print-width":    `{"printWidth":100,"tabWidth":4,"useTabs":true,"endOfLine":"crlf"}`,
+        "format/sort-imports":   `{"order":["<TYPES>","","^[./]"],"caseSensitive":true,"combineTypeAndValue":true,"unsafeSortRuntimeImports":true,"endOfLine":"crlf"}`,
+        "format/jsdoc":          `{"tagSynonyms":{"foo":"bar"},"sortTags":true}`,
       },
     },
-  }, "")
-  if err != nil {
-    t.Fatalf("parseExternalConfigStore: %v", err)
+    {
+      name:   "one width",
+      config: map[string]any{"format": map[string]any{"printWidth": 120}},
+      want:   map[string]string{"format/print-width": `{"printWidth":120}`},
+    },
+    {
+      name:   "one semicolon option",
+      config: map[string]any{"format": map[string]any{"semi": false}},
+      want:   map[string]string{"format/semi": `{"prefer":"never"}`},
+    },
+    {
+      name: "a format rule among the rules is dropped",
+      config: map[string]any{
+        "format": map[string]any{"semi": true},
+        "rules":  map[string]any{"format/semi": []any{"off", map[string]any{"prefer": "never"}}},
+      },
+      want: map[string]string{"format/semi": `{"prefer":"always"}`},
+    },
+  } {
+    resolver := load(c.config)
+    for rule, fields := range c.want {
+      var want, got map[string]any
+      if err := json.Unmarshal([]byte(fields), &want); err != nil {
+        t.Fatal(err)
+      }
+      if err := json.Unmarshal(resolver.RuleOptions(rule), &got); err != nil {
+        t.Errorf("%s: %s has no readable options: %v", c.name, rule, err)
+        continue
+      }
+      for field, value := range want {
+        wanted, _ := json.Marshal(value)
+        if found, _ := json.Marshal(got[field]); string(found) != string(wanted) {
+          t.Errorf("%s: %s.%s is %s, want %s", c.name, rule, field, found, wanted)
+        }
+      }
+    }
   }
 
-  type semiOpts struct {
-    Prefer string `json:"prefer"`
+  // Which rules the block expands to.
+  if out, err := expandFormatBlock(nil); err != nil || out == nil || len(out) != 0 {
+    t.Errorf("a missing block expands to an empty map: %v, %v", out, err)
   }
-  var semi semiOpts
-  if err := json.Unmarshal(resolver.RuleOptions("format/semi"), &semi); err != nil {
-    t.Fatalf("decode semi: %v", err)
-  }
-  if semi.Prefer != "never" {
-    t.Errorf("semi: false should map to prefer=never, got %q", semi.Prefer)
-  }
-
-  type quotesOpts struct {
-    Prefer string `json:"prefer"`
-  }
-  var quotes quotesOpts
-  if err := json.Unmarshal(resolver.RuleOptions("format/quotes"), &quotes); err != nil {
-    t.Fatalf("decode quotes: %v", err)
-  }
-  if quotes.Prefer != "single" {
-    t.Errorf("singleQuote: true should map to prefer=single, got %q", quotes.Prefer)
-  }
-
-  type tcOpts struct {
-    Mode string `json:"mode"`
-  }
-  var tc tcOpts
-  if err := json.Unmarshal(resolver.RuleOptions("format/trailing-comma"), &tc); err != nil {
-    t.Fatalf("decode trailing-comma: %v", err)
-  }
-  if tc.Mode != "es5" {
-    t.Errorf("trailingComma should map verbatim, got %q", tc.Mode)
-  }
-
-  type pwOpts struct {
-    PrintWidth int    `json:"printWidth"`
-    TabWidth   int    `json:"tabWidth"`
-    UseTabs    bool   `json:"useTabs"`
-    EndOfLine  string `json:"endOfLine"`
-  }
-  var pw pwOpts
-  if err := json.Unmarshal(resolver.RuleOptions("format/print-width"), &pw); err != nil {
-    t.Fatalf("decode print-width: %v", err)
-  }
-  if pw.PrintWidth != 100 || pw.TabWidth != 4 || !pw.UseTabs || pw.EndOfLine != "crlf" {
-    t.Errorf("print-width options mismatch: %+v", pw)
-  }
-
-  type siOpts struct {
-    Order []string `json:"order"`
-  }
-  var si siOpts
-  if err := json.Unmarshal(resolver.RuleOptions("format/sort-imports"), &si); err != nil {
-    t.Fatalf("decode sort-imports: %v", err)
-  }
-  if len(si.Order) != 2 || si.Order[0] != "<THIRD_PARTY_MODULES>" || si.Order[1] != "^[./]" {
-    t.Errorf("sort-imports order mismatch: %+v", si.Order)
-  }
-
-  type jdOpts struct {
-    TagSynonyms map[string]string `json:"tagSynonyms"`
-  }
-  var jd jdOpts
-  if err := json.Unmarshal(resolver.RuleOptions("format/jsdoc"), &jd); err != nil {
-    t.Fatalf("decode jsdoc: %v", err)
-  }
-  if jd.TagSynonyms["foo"] != "bar" {
-    t.Errorf("jsdoc tagSynonyms mismatch: %+v", jd.TagSynonyms)
-  }
-
-  t.Run("format-only printWidth120", func(t *testing.T) {
-    isolated, err := parseExternalConfigStore(map[string]any{
-      "format": map[string]any{"printWidth": 120},
-    }, "")
+  for _, c := range []struct {
+    format map[string]any
+    rule   string
+    want   string
+  }{
+    {map[string]any{}, "format/jsdoc", `["off",`},
+    {map[string]any{"jsDoc": false}, "format/jsdoc", `null`},
+    {map[string]any{}, "format/sort-imports", `null`},
+    {map[string]any{"sortImports": false}, "format/sort-imports", `null`},
+    {map[string]any{"sortImports": true}, "format/sort-imports", `["off",{}]`},
+  } {
+    out, err := expandFormatBlock(c.format)
     if err != nil {
-      t.Fatalf("parse format-only printWidth: %v", err)
+      t.Errorf("%v: %v", c.format, err)
+      continue
     }
-    payload := isolated.RuleOptions("format/print-width")
-    if len(payload) == 0 {
-      t.Fatal("format-only printWidth must retain an option payload")
+    _, found := out[c.rule]
+    entry, _ := json.Marshal(out[c.rule])
+    if found != (c.want != `null`) || !strings.HasPrefix(string(entry), c.want) {
+      t.Errorf("%v: %s expands to %s, want %s", c.format, c.rule, entry, c.want)
     }
-    var decoded pwOpts
-    if err := json.Unmarshal(payload, &decoded); err != nil {
-      t.Fatalf("decode format-only printWidth: %v", err)
-    }
-    if decoded.PrintWidth != 120 {
-      t.Fatalf("format-only printWidth want 120, got %d", decoded.PrintWidth)
-    }
-  })
-
-  t.Run("format-only semi false", func(t *testing.T) {
-    isolated, err := parseExternalConfigStore(map[string]any{
-      "format": map[string]any{"semi": false},
-    }, "")
-    if err != nil {
-      t.Fatalf("parse format-only semi: %v", err)
-    }
-    payload := isolated.RuleOptions("format/semi")
-    if len(payload) == 0 {
-      t.Fatal("format-only semi must retain an option payload")
-    }
-    var decoded semiOpts
-    if err := json.Unmarshal(payload, &decoded); err != nil {
-      t.Fatalf("decode format-only semi: %v", err)
-    }
-    if decoded.Prefer != "never" {
-      t.Fatalf("format-only semi false want prefer=never, got %q", decoded.Prefer)
-    }
-  })
+  }
 }

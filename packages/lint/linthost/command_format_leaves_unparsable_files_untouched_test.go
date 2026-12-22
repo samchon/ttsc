@@ -1,54 +1,144 @@
 package linthost
 
 import (
-  "path/filepath"
+  "bytes"
   "strings"
   "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+
+  publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
+// breakingFormatRule gives a file a syntax error.
+type breakingFormatRule struct{}
+
+func init() { publicrule.Register(breakingFormatRule{}) }
+
+func (breakingFormatRule) Name() string   { return "test/breaking-format" }
+func (breakingFormatRule) IsFormat() bool { return true }
+func (breakingFormatRule) Visits() []shimast.Kind {
+  return []shimast.Kind{shimast.KindSourceFile}
+}
+
+func (breakingFormatRule) Check(ctx *publicrule.Context, node *shimast.Node) {
+  if text := ctx.File.Text(); strings.HasPrefix(text, "const broken") {
+    ctx.ReportRangeFix(0, 0, "open", publicrule.TextEdit{Pos: 0, End: 0, Text: "("})
+  }
+}
+
 // TestCommandFormatLeavesUnparsableFilesUntouched verifies a file with a syntax
-// error keeps its bytes, because its tree is the parser's guess and an edit
+// error keeps its text, because its tree is the parser's guess and an edit
 // computed from it can destroy what the user wrote.
 //
-//  1. Seed a file with an unclosed list, a file with merge conflict markers and
-//     a valid file, all with text the formatter would change.
-//  2. Run the public format command once.
-//  3. Require exit code 2, a report that names both broken files, and an edit
-//     in the valid file only.
+//  1. Drop each token of every statement in the syntax corpus, and cut the
+//     statement off before that token.
+//  2. Where that leaves an error, require the same text without a walk. Where it
+//     leaves other valid syntax, require every remaining token.
+//  3. Let a rule's own edit make the error, and require the original text.
+//  4. Require exit code 2 and a report that names each of those files.
 //
-// @evidence contracts/testing.md#behavioral-verification The public command decides the exit code, the report and every byte on disk.
-// @evidence contracts/testing.md#independent-expectations The broken sources are compared with the text authored here, and the valid one with Prettier's layout.
-// @evidence contracts/testing.md#distinguishing-cases The valid file proves the run still formats, so a command that gives up on the project fails.
-// @evidence contracts/testing.md#execution-ownership One temporary project belongs to this test, which removes it.
+// @evidence contracts/testing.md#behavioral-verification The command's per-file formatter decides the text, and its outcome gives the exit code and the report.
+// @evidence contracts/testing.md#independent-expectations The source is the expectation. The compiler's own parser decides which texts hold an error.
+// @evidence contracts/testing.md#distinguishing-cases Every kind of syntax is broken at every token. Both populations have a floor, so a parser that accepts or rejects everything fails. TestFormatPreservesEverySyntax shows the same statements change while they are whole.
+// @evidence contracts/testing.md#execution-ownership Everything stays in memory.
 func TestCommandFormatLeavesUnparsableFilesUntouched(t *testing.T) {
-  root := t.TempDir()
-  writeFile(t, filepath.Join(root, "tsconfig.json"), `{
-  "compilerOptions": { "target": "ES2022", "module": "commonjs", "noEmit": true },
-  "include": ["src"]
-}
-`)
-  seedLintConfig(t, root, map[string]any{"format": map[string]any{}})
-  broken := map[string]string{
-    "unclosed.ts": "const a = 'x'\nfunction f( {\n  return [1,2\n}\n",
-    "conflict.ts": "<<<<<<< HEAD\nconst a = 'x'\n=======\nconst a = 'y'\n>>>>>>> other\n",
+  memoryFormatter := func(format map[string]any) fileFormatter {
+    rules, err := parseExternalConfigStore(map[string]any{"format": format}, "/project")
+    if err != nil {
+      t.Fatal(err)
+    }
+    return newMemoryFormatter(t, rules, "/project")
   }
-  for name, text := range broken {
-    writeFile(t, filepath.Join(root, "src", name), text)
-  }
-  valid := filepath.Join(root, "src", "valid.ts")
-  writeFile(t, valid, "const a = 'x'\n")
-
-  code, stdout, stderr := runCommand(t, []string{
-    "format", "--cwd", root, "--plugins-json", lintManifest(t),
-  })
-  if code != 2 {
-    t.Errorf("want exit code 2 for unformatted files, got %d stdout=%q stderr=%q", code, stdout, stderr)
-  }
-  for name, text := range broken {
-    assertFileText(t, filepath.Join(root, "src", name), text)
-    if !strings.Contains(stderr, name) {
-      t.Errorf("the report does not name %s: %q", name, stderr)
+  formatter := memoryFormatter(map[string]any{})
+  everyToken := func(t *testing.T, formatter fileFormatter) {
+    broken, valid := 0, 0
+    for _, source := range formatSyntaxCorpus() {
+      path := "/project/main" + source.ext
+      pieces := syntaxPieces(t, source)
+      if len(pieces) > 1 {
+        pieces = pieces[1:]
+      }
+      for _, piece := range pieces {
+        for _, unit := range syntaxUnits(parseSourceText(t, path, piece)) {
+          for _, text := range []string{piece[:unit.start] + piece[unit.end:], piece[:unit.start]} {
+            before := parseSourceText(t, path, text)
+            result := formatter.format(before)
+            if len(before.Diagnostics()) != 0 {
+              broken++
+              if result.text != text || result.walks != 0 || result.edits != 0 {
+                t.Errorf("an unparsable file was edited\nsource %q\ngot    %q", text, result.text)
+              }
+              continue
+            }
+            valid++
+            if result.unsettled != nil || result.corrupted != nil {
+              t.Errorf("unsettled=%+v corrupted=%+v\nsource %q\ngot    %q",
+                result.unsettled, result.corrupted, text, result.text)
+              continue
+            }
+            after := parseSourceText(t, path, result.text)
+            if change := syntaxChange(before, after, false); change != "" {
+              t.Errorf("%s\nsource %q\ngot    %q", change, text, result.text)
+            } else if again := formatter.format(after); again.text != result.text {
+              t.Errorf("a second format changed the text\nsource %q\nfirst  %q\nsecond %q", text, result.text, again.text)
+            }
+          }
+        }
+      }
+    }
+    if broken < 1000 || valid < 1000 {
+      t.Errorf("%d broken and %d valid texts do not cover the corpus", broken, valid)
     }
   }
-  assertFileText(t, valid, "const a = \"x\";\n")
+  t.Run("every token", func(t *testing.T) { everyToken(t, formatter) })
+  t.Run("every token without semicolons", func(t *testing.T) {
+    everyToken(t, memoryFormatter(map[string]any{"semi": false, "trailingComma": "none", "arrowParens": "avoid", "printWidth": 20}))
+  })
+
+  outcome := formatOutcome{}
+  conflict := "<<<<<<< HEAD\nconst a = 'x'\n=======\nconst a = 'y'\n>>>>>>> other\n"
+  file := parseSourceText(t, "/project/conflict.ts", conflict)
+  if result := formatter.format(file); result.text != conflict || result.walks != 0 || result.edits != 0 {
+    t.Errorf("conflict markers: %+v, want the text untouched and no walk", result)
+  }
+  outcome.unparsed = file.Diagnostics()
+  // The cascade over a contributor's rules drops the edits of such a file.
+  whole := parseSourceText(t, "/project/whole.ts", "const a = 'x'\n")
+  if kept := parsedFormatFindings([]*Finding{{File: file}, {File: whole}}); len(kept) != 1 || kept[0].File != whole {
+    t.Errorf("the cascade keeps %d findings, want the one of the whole file", len(kept))
+  }
+
+  name := breakingFormatRule{}.Name()
+  rules, err := collectConfigStore(map[string]any{
+    "format": map[string]any{}, "rules": map[string]any{name: "error"},
+  }, "/project", "")
+  if err != nil {
+    t.Fatal(err)
+  }
+  engine, err := newFormatEngine(rules, "/project")
+  if err != nil {
+    t.Fatal(err)
+  }
+  breaking := fileFormatter{engine: engine, currentDirectory: "/project", cycle: &cycleMemo{}}
+  const source = "const broken = 1;\n"
+  result := breaking.format(parseSourceText(t, "/project/broken.ts", source))
+  if result.text != source || result.edits != 0 || result.unsettled != nil || result.corrupted == nil {
+    t.Fatalf("a rule that breaks its file: %+v, want the original text", result)
+  }
+  result.corrupted.path = "/project/broken.ts"
+  outcome.corrupted = append(outcome.corrupted, *result.corrupted)
+
+  var stdout, stderr bytes.Buffer
+  if code := outcome.report(&subcommandOpts{cwd: "/project", verbose: true}, &stdout, &stderr); code != 2 || stdout.Len() != 0 {
+    t.Errorf("code=%d stdout=%q, want 2 and no output", code, stdout.String())
+  }
+  for _, text := range []string{
+    "conflict.ts",
+    "@ttsc/lint: formatting /project/broken.ts with [" + name + "] gave it a syntax error; the file was left as it was\n",
+  } {
+    if !strings.Contains(stderr.String(), text) {
+      t.Errorf("the report lacks %q: %q", text, stderr.String())
+    }
+  }
 }

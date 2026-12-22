@@ -23,6 +23,8 @@ type formatOutcome struct {
   unparsed []*shimast.Diagnostic
   // corrupted lists the files whose own formatted text did not parse, by path.
   corrupted []corruptedFormat
+  // failed is the write that ended the command, whose other counts are partial.
+  failed error
 }
 
 // unsettledFormat is one file's last two passes, whose rules oppose each other.
@@ -41,6 +43,10 @@ type corruptedFormat struct {
 
 // report prints the outcome and returns the command's exit code.
 func (o formatOutcome) report(opts *subcommandOpts, stdout, stderr io.Writer) int {
+  if o.failed != nil {
+    fmt.Fprintln(stderr, o.failed)
+    return 3
+  }
   code := 0
   if len(o.unsettled) > 0 {
     code = 2
@@ -128,14 +134,43 @@ func formatProject(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
     results[i] = formatter.format(files[i])
   })
 
-  outcome := formatOutcome{}
-  work := formatWork{Loaded: len(prog.tsProgram.SourceFiles())}
+  outcome, work := formatter.publish(diskSources, results)
+  if formatObserved != nil {
+    work.Loaded = len(prog.tsProgram.SourceFiles())
+    *formatObserved = work
+  }
+  return outcome, 0
+}
+
+// sourceStore is where formatted files come from and go to.
+type sourceStore struct {
+  // replace writes after over before, or reports false when path no longer
+  // holds before.
+  replace func(path, before, after string) (bool, error)
+  // read returns the present text of path.
+  read func(path string) (string, bool)
+}
+
+var diskSources = sourceStore{replace: writeEditedSource, read: readSourceText}
+
+// fileFormatter formats single files for an engine that formatsAlone. Its
+// workers share the resolved policy of the command.
+type fileFormatter struct {
+  engine           *Engine
+  currentDirectory string
+  cycle            *cycleMemo
+}
+
+// publish writes the results in order and sums them up. It stops at the first
+// file that cannot be written.
+func (f fileFormatter) publish(sources sourceStore, results []formattedSource) (formatOutcome, formatWork) {
+  outcome, work := formatOutcome{}, formatWork{}
   for _, result := range results {
-    path := absoluteProjectPath(prog.cwd, string(result.file.FileName()))
-    result, wrote, err := formatter.write(path, result)
+    path := absoluteProjectPath(f.currentDirectory, string(result.file.FileName()))
+    result, wrote, err := f.write(sources, path, result)
     if err != nil {
-      fmt.Fprintln(stderr, err)
-      return formatOutcome{}, 3
+      outcome.failed = err
+      return outcome, work
     }
     work.Walks += result.walks
     work.Parsed += result.parsed
@@ -153,18 +188,7 @@ func formatProject(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
       outcome.corrupted = append(outcome.corrupted, *result.corrupted)
     }
   }
-  if formatObserved != nil {
-    *formatObserved = work
-  }
-  return outcome, 0
-}
-
-// fileFormatter formats single files for an engine that formatsAlone. Its
-// workers share the resolved policy of the command.
-type fileFormatter struct {
-  engine           *Engine
-  currentDirectory string
-  cycle            *cycleMemo
+  return outcome, work
 }
 
 // format applies format edits to file until a pass finds none.
@@ -223,19 +247,19 @@ func (f fileFormatter) walk(file *shimast.SourceFile) []*Finding {
   }}, 1)[0]
 }
 
-// write puts result on disk and reports whether it did. A file that something
-// else saved since it was read is formatted again from its new text, so that the
-// save survives; one that keeps changing is left to whatever writes it.
-func (f fileFormatter) write(path string, result formattedSource) (formattedSource, bool, error) {
+// write stores result and reports whether it did. A file that something else
+// saved since it was read is formatted again from its new text, so that the save
+// survives; one that keeps changing is left to whatever writes it.
+func (f fileFormatter) write(sources sourceStore, path string, result formattedSource) (formattedSource, bool, error) {
   for range maxFormatPasses {
     if result.text == result.file.Text() {
       return result, false, nil
     }
-    wrote, err := writeEditedSource(path, result.file.Text(), result.text)
+    wrote, err := sources.replace(path, result.file.Text(), result.text)
     if err != nil || wrote {
       return result, wrote, err
     }
-    text, ok := readSourceText(path)
+    text, ok := sources.read(path)
     if !ok {
       return result, false, fmt.Errorf("@ttsc/lint: cannot read %s", path)
     }

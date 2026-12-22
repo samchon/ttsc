@@ -1,0 +1,52 @@
+package linthost
+
+import "testing"
+
+// TestFormatParameterPropertiesBreakTheList verifies two small layout rules:
+// the parameter list of a constructor that declares properties, and the
+// parentheses of `??` inside a conditional.
+//
+//  1. Write constructors with properties, with plain parameters and with one
+//     or no parameter.
+//  2. Write conditionals with `??`, with logical operators and with
+//     parentheses.
+//  3. Run each rule alone and require the changed text, or no finding.
+//
+// @evidence contracts/testing.md#behavioral-verification The rules decide parsed sources and their edits are applied to the text, so every case compares a whole file.
+// @evidence contracts/testing.md#independent-expectations Sources and expectations are authored by hand.
+// @evidence contracts/testing.md#distinguishing-cases `override` alone declares a property and a decorator does not. The exact CRLF text rejects a line feed alone.
+// @evidence contracts/testing.md#execution-ownership Each case parses one source and runs one rule in this process, without a disk, checker or child process.
+func TestFormatParameterPropertiesBreakTheList(t *testing.T) {
+  const two = `{"tabWidth":2}`
+  assertFormatRuleCases(t, "format/parameter-properties", []formatRuleCase{
+    {
+      name:    "properties",
+      options: two,
+      src:     "class A {\n  constructor(private x: Foo, public y: Bar) {}\n}\n",
+      want:    "class A {\n  constructor(\n    private x: Foo,\n    public y: Bar\n  ) {}\n}\n",
+    },
+    {
+      name:    "override",
+      options: two,
+      src:     "class Ctrl extends Base {\n  constructor(override rate: number, kind: string) {}\n}\n",
+      want:    "class Ctrl extends Base {\n  constructor(\n    override rate: number,\n    kind: string\n  ) {}\n}\n",
+    },
+    {
+      name:    "crlf",
+      options: `{"tabWidth":2,"endOfLine":"crlf"}`,
+      src:     "class A {\r\n  constructor(private x: Foo, public y: Bar) {}\r\n}\r\n",
+      want:    "class A {\r\n  constructor(\r\n    private x: Foo,\r\n    public y: Bar\r\n  ) {}\r\n}\r\n",
+    },
+    {name: "broken list", options: two, src: "class A {\n  constructor(\n    private x: Foo,\n    public y: Bar,\n  ) {}\n}\n"},
+    {name: "decorated plain parameter", options: two, src: "class A {\n  constructor(@Inject() rate: Foo, kind: Bar) {}\n}\n"},
+    {name: "plain parameters", options: two, src: "class A {\n  constructor(x: Foo, y: Bar) {}\n}\n"},
+    {name: "one property", options: two, src: "class A {\n  constructor(private readonly x: Foo) {}\n}\n"},
+    {name: "no parameter", options: two, src: "class A {\n  constructor() {}\n}\n"},
+  })
+  assertFormatRuleCases(t, "format/ternary-nullish-parens", []formatRuleCase{
+    {name: "nullish", src: "const r = a ?? b ? c ?? d : e ?? f;\n", want: "const r = (a ?? b) ? (c ?? d) : (e ?? f);\n"},
+    {name: "logical branch", src: "const r = cond ? a || b : (c ?? d);\n"},
+    {name: "logical condition", src: "const r = a && b ? c || d : (e ?? f);\n"},
+    {name: "parenthesized", src: "const r = (a ?? b) ? (c ?? d) : (e ?? f);\n"},
+  })
+}

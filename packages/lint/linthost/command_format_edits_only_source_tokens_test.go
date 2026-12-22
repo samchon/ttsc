@@ -8,13 +8,13 @@ import "testing"
 //
 //  1. Put comment-shaped, quote-shaped and declaration-shaped text where the
 //     parser reads a template, JSX text, a regular expression or JSDoc.
-//  2. Format every source as its own file of one project.
-//  3. Require those files unchanged, beside real tokens the same rules rewrite.
+//  2. Format each source, and format each result again.
+//  3. Require those sources unchanged, beside real tokens the same rules rewrite.
 //
-// @evidence contracts/testing.md#behavioral-verification The public command formats real files and the test reads them back from disk.
+// @evidence contracts/testing.md#behavioral-verification The engine and passes of the format command decide every whole text.
 // @evidence contracts/testing.md#independent-expectations Every expected text is authored here. An unchanged source is already in Prettier's layout.
 // @evidence contracts/testing.md#distinguishing-cases A real comment, literal, parameter and declaration header still change, so a formatter that skips whole files fails.
-// @evidence contracts/testing.md#execution-ownership One command per configuration owns a temporary project that the test removes.
+// @evidence contracts/testing.md#execution-ownership Every source is parsed and formatted in memory.
 func TestCommandFormatEditsOnlySourceTokens(t *testing.T) {
   assertFormatCases(t, map[string]any{}, []formatCase{
     {

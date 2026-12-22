@@ -69,24 +69,12 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
     fmt.Fprintln(stderr, err)
     return 2
   }
-  // `ttsc fix` runs lint autofixes AND format-rule edits in one pass. Formatting
-  // is configured solely through the `format` block (a format/* key in `rules`
-  // is dropped), so wrap the resolver in formatCommandResolver to force-activate
-  // the format rules that block configured — the same promotion `ttsc format`
-  // applies to a configured block.
-  //
-  // The configured resolver shares its format-rule roster across the fix
-  // cascade. A plain fix with no `format` block applies lint fixes alone.
-  // `ttsc format` owns the always-on default rules. This policy is pinned by
-  // command_fix_skips_default_formatting_that_format_applies_test.go and the
-  // website lint docs.
-  engine := NewEngineWithResolver(newConfiguredFormatCommandResolver(rules))
-  if err := engine.ConfigError(); err != nil {
+  engine, err := newFixEngine(rules, opts.cwd)
+  if err != nil {
     fmt.Fprintln(stderr, err)
     return 2
   }
   engine.SetSerial(opts.singleThreaded)
-  engine.SetCurrentDirectory(opts.cwd)
   load := loadProgramOptions{
     needsRuleChecker: engine.needsStandalone,
     parsedFiles:      shimcompiler.NewParsedFileCache(),
@@ -187,6 +175,24 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
     fmt.Fprintf(stdout, "@ttsc/lint: fixed=%d edits\n", totalFixes)
   }
   return 0
+}
+
+// newFixEngine prepares the engine of a fix command in cwd.
+//
+// `ttsc fix` runs lint autofixes AND format-rule edits in one pass. Formatting
+// is configured solely through the `format` block (a format/* key in `rules`
+// is dropped), so the resolver is wrapped in formatCommandResolver to
+// force-activate the format rules that block configured — the same promotion
+// `ttsc format` applies to a configured block.
+//
+// The configured resolver shares its format-rule roster across the fix
+// cascade. A plain fix with no `format` block applies lint fixes alone.
+// `ttsc format` owns the always-on default rules. This policy is pinned by
+// format_policy_selects_rules_and_files_test.go and the website lint docs.
+func newFixEngine(rules RuleResolver, cwd string) (*Engine, error) {
+  engine := NewEngineWithResolver(newConfiguredFormatCommandResolver(rules))
+  engine.SetCurrentDirectory(cwd)
+  return engine, engine.ConfigError()
 }
 
 // loadFixProgram loads the TypeScript program for a fix/format pass with

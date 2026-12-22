@@ -1,8 +1,6 @@
 package linthost
 
 import (
-  "os"
-  "path/filepath"
   "strings"
   "testing"
 
@@ -21,10 +19,10 @@ import (
 // 2. Format twice and require original tokens, fragments and stable output.
 // 3. Require long calls in braced bodies and standalone calls to reflow.
 //
-// @evidence contracts/testing.md#behavioral-verification Nine subcases run the in-process `format` command twice (printWidth 80) on an over-wide unbraced `if`, `else if`, `else`, `while`, `for(;;)`, `for-of`, `for-in`, `do-while` and `with` form, requiring exit 0, the condition fragment and the throw branch still present, and the second output equal to the first; a final project at width 40 requires exactly five `standalone(` calls to be broken across lines with a stable second pass.
+// @evidence contracts/testing.md#behavioral-verification The command's formatter runs twice (printWidth 80) over nine sources, each an over-wide unbraced `if`, `else if`, `else`, `while`, `for(;;)`, `for-of`, `for-in`, `do-while` and `with` form, requiring that it settles, the condition fragment and the throw branch still present, and no edit in the second run; a final source at width 40 requires exactly five `standalone(` calls to be broken across lines with a stable second run.
 // @evidence contracts/testing.md#independent-expectations Each pass compares token kinds and exact token text with the authored input, preserving control-flow keywords, operators, bindings, argument order and literal values; only a trailing comma immediately before a closing parenthesis is ignored in the braced fixture. A literal token table independently pins template heads/middles/tails across nested interpolation and following code; whitespace inside template tokens remains significant. The throw fragment independently preserves the exact interpolated template. The five broken-call count and second-pass equality are separate layout and convergence assertions, not the semantic oracle.
 // @evidence contracts/testing.md#distinguishing-cases Separates nine unbraced control-flow forms from braced bodies and a standalone call that must reflow. Original-token equality rejects stable deletion or mutation of control-flow and call operands, while the broken-call count rejects complete abstention in the braced fixture. The template-token-oracle subcase preserves nested braces/templates and multiple interpolations, while distinguishing template data from following code trivia. No full canonical whitespace layout is asserted; these explicit-semicolon fixtures do not cover whitespace-sensitive automatic semicolon insertion.
-// @evidence contracts/testing.md#execution-ownership In-process Go unit: each format subcase seeds a temp-dir project and calls run with the format subcommand twice; this entry also owns the named template-token-oracle scanner subcase. No child process, built binary or installed consumer.
+// @evidence contracts/testing.md#execution-ownership This Go unit formats texts in memory; this entry also owns the named template-token-oracle scanner subcase.
 func TestCommandFormatPrintWidthConvergesOnUnbracedControlFlow(t *testing.T) {
   type token struct {
     kind shimast.Kind
@@ -116,57 +114,34 @@ func TestCommandFormatPrintWidthConvergesOnUnbracedControlFlow(t *testing.T) {
     "do " + branch + " while (" + condition + ");\n",
     "with (fs.existsSync(entry)) " + branch + "\n",
   }
+  // format settles the source at the width and requires that it stays so.
+  format := func(width int, source string) string {
+    t.Helper()
+    rules, err := parseExternalConfigStore(map[string]any{"format": map[string]any{"printWidth": width}}, "/project")
+    if err != nil {
+      t.Fatal(err)
+    }
+    formatter := newMemoryFormatter(t, rules, "/project")
+    got := formatInMemory(t, formatter, "/project/main.ts", source).text
+    if again := formatInMemory(t, formatter, "/project/main.ts", got); again.edits != 0 {
+      t.Fatalf("second format changed output: %s", again.text)
+    }
+    return got
+  }
   for _, source := range sources {
-    t.Run(source[:strings.IndexByte(source, ' ')], func(t *testing.T) {
-      root := seedLintProject(t, source)
-      seedLintConfig(t, root, map[string]any{"format": map[string]any{"printWidth": 80}})
-      main := filepath.Join(root, "src", "main.ts")
-      var previous string
-      for pass := 0; pass < 2; pass++ {
-        code, _, stderr := runCommand(t, []string{"format", "--cwd", root, "--plugins-json", lintManifest(t), "--single-threaded"})
-        if code != 0 {
-          t.Fatalf("pass %d: code=%d stderr=%q", pass, code, stderr)
-        }
-        bytes, err := os.ReadFile(main)
-        if err != nil {
-          t.Fatal(err)
-        }
-        got := string(bytes)
-        if !strings.Contains(got, "fs.existsSync(entry)") || !strings.Contains(got, branch) {
-          t.Fatalf("unsupported fragments changed: %s", got)
-        }
-        requireOriginalTokens(t, source, got, false)
-        if pass > 0 && got != previous {
-          t.Fatalf("second format changed output: %s", got)
-        }
-        previous = got
-      }
-    })
+    got := format(80, source)
+    if !strings.Contains(got, "fs.existsSync(entry)") || !strings.Contains(got, branch) {
+      t.Fatalf("unsupported fragments changed: %s", got)
+    }
+    requireOriginalTokens(t, source, got, false)
   }
   source := "if (ready) {\n  standalone(\"alpha\", \"bravo\", \"charlie\");\n}\n" +
     "if (ready) while (ready) {\n  standalone(\"alpha\", \"bravo\", \"charlie\");\n}\n" +
     "const formatted = standalone(\"alpha\", \"bravo\", \"charlie\");\n" +
     "if (standalone(\"alpha\", \"bravo\", \"charlie\")) {} else if (standalone(\"alpha\", \"bravo\", \"charlie\")) {}\n"
-  root := seedLintProject(t, source)
-  seedLintConfig(t, root, map[string]any{"format": map[string]any{"printWidth": 40}})
-  var previous string
-  for pass := 0; pass < 2; pass++ {
-    code, _, stderr := runCommand(t, []string{"format", "--cwd", root, "--plugins-json", lintManifest(t), "--single-threaded"})
-    if code != 0 {
-      t.Fatalf("braced pass %d: code=%d stderr=%q", pass, code, stderr)
-    }
-    bytes, err := os.ReadFile(filepath.Join(root, "src", "main.ts"))
-    if err != nil {
-      t.Fatal(err)
-    }
-    got := string(bytes)
-    if strings.Count(got, "standalone(\n") != 5 {
-      t.Fatalf("calls did not reflow: %s", got)
-    }
-    requireOriginalTokens(t, source, got, true)
-    if pass > 0 && got != previous {
-      t.Fatalf("braced second format changed output: %s", got)
-    }
-    previous = got
+  got := format(40, source)
+  if strings.Count(got, "standalone(\n") != 5 {
+    t.Fatalf("calls did not reflow: %s", got)
   }
+  requireOriginalTokens(t, source, got, true)
 }

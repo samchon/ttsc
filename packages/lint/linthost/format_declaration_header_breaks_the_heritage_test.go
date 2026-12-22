@@ -1,0 +1,135 @@
+package linthost
+
+import "testing"
+
+// TestFormatDeclarationHeaderBreaksTheHeritage verifies the layout of the type
+// parameters and clauses in the header of a class or interface.
+//
+// A header that fits stays on one line. Otherwise its type parameters, its
+// clauses or the type arguments of its single base break, and the brace of a
+// class with a body goes to its own line under broken clauses.
+//
+//  1. Write headers that fit, that miss the width by one column, that break
+//     once and that break into one name per line.
+//  2. Add the headers the rule leaves: commented, or with nothing to break.
+//  3. Run the rule alone and require the laid out text, or no finding.
+//
+// @evidence contracts/testing.md#behavioral-verification The rule decides parsed sources and its edits are applied to the text, so every case compares a whole file.
+// @evidence contracts/testing.md#independent-expectations Sources and expectations are authored by hand in Prettier's layout.
+// @evidence contracts/testing.md#distinguishing-cases Two headers differ by one column around the width. An interface and a class with the same clauses place the brace differently, as do an empty body and a filled one. The exact CRLF texts reject a line feed alone.
+// @evidence contracts/testing.md#execution-ownership Each case parses one source and runs one rule in this process, without a disk, checker or child process.
+func TestFormatDeclarationHeaderBreaksTheHeritage(t *testing.T) {
+  const (
+    narrow     = `{"printWidth":50,"tabWidth":2}`
+    wide       = `{"printWidth":80,"tabWidth":2}`
+    narrowCRLF = `{"printWidth":50,"tabWidth":2,"endOfLine":"crlf"}`
+    wideCRLF   = `{"printWidth":80,"tabWidth":2,"endOfLine":"crlf"}`
+  )
+  assertFormatRuleCases(t, "format/declaration-header", []formatRuleCase{
+    {name: "broken header that fits", options: wide, src: "interface F\n  extends A {\n  a: number;\n}\n", want: "interface F extends A {\n  a: number;\n}\n"},
+    {
+      name:    "empty body one column too wide",
+      options: wide,
+      src:     "interface I extends Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Bbbbbbbbbbbbbbbbbbbb {}\n",
+      want:    "interface I\n  extends Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Bbbbbbbbbbbbbbbbbbbb {}\n",
+    },
+    {name: "empty body at the width", options: wide, src: "interface I extends Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Bbbbbbbbbbbbbbbbbbbb {}\n"},
+
+    // One clause with several types.
+    {
+      name:    "interface clause on one line",
+      options: wide,
+      src:     "interface Iiiiiiiiiiiiiiiiii extends Firstttttttttttttttt, Secondddddddddddddddd, Third {\n  x: number;\n}\n",
+      want:    "interface Iiiiiiiiiiiiiiiiii\n  extends Firstttttttttttttttt, Secondddddddddddddddd, Third {\n  x: number;\n}\n",
+    },
+    {
+      name:    "interface clause with a line per type",
+      options: narrow,
+      src:     "interface B extends First, Second, Third, Fourth, Fifth, Sixth {\n  a: number;\n}\n",
+      want:    "interface B\n  extends\n    First,\n    Second,\n    Third,\n    Fourth,\n    Fifth,\n    Sixth {\n  a: number;\n}\n",
+    },
+    {
+      name:    "interface clause under crlf",
+      options: narrowCRLF,
+      src:     "interface B extends First, Second, Third, Fourth, Fifth, Sixth {\r\n  a: number;\r\n}\r\n",
+      want:    "interface B\r\n  extends\r\n    First,\r\n    Second,\r\n    Third,\r\n    Fourth,\r\n    Fifth,\r\n    Sixth {\r\n  a: number;\r\n}\r\n",
+    },
+    {
+      name:    "class clause on one line",
+      options: wide,
+      src:     "class Booooooooooooooo implements Firstttttttttttttttt, Secondddddddddddddddd, Third {\n  x = 1;\n}\n",
+      want:    "class Booooooooooooooo\n  implements Firstttttttttttttttt, Secondddddddddddddddd, Third\n{\n  x = 1;\n}\n",
+    },
+    {
+      name:    "class clause with a line per type",
+      options: wide,
+      src:     "class Booooooooooooooo implements Firstttttttttttttttt, Secondddddddddddddddd, Thirddddddddddddddddd, Fourthhhhhhhhhhhhhhh {\n  x = 1;\n}\n",
+      want:    "class Booooooooooooooo\n  implements\n    Firstttttttttttttttt,\n    Secondddddddddddddddd,\n    Thirddddddddddddddddd,\n    Fourthhhhhhhhhhhhhhh\n{\n  x = 1;\n}\n",
+    },
+
+    // Two clauses.
+    {
+      name:    "two clauses",
+      options: narrow,
+      src:     "class C extends Base implements First, Second, Third, Fourth {\n  a = 1;\n}\n",
+      want:    "class C\n  extends Base\n  implements First, Second, Third, Fourth\n{\n  a = 1;\n}\n",
+    },
+    {
+      name:    "two clauses under crlf",
+      options: narrowCRLF,
+      src:     "class C extends Base implements First, Second, Third, Fourth {\r\n  a = 1;\r\n}\r\n",
+      want:    "class C\r\n  extends Base\r\n  implements First, Second, Third, Fourth\r\n{\r\n  a = 1;\r\n}\r\n",
+    },
+    {
+      name:    "two clauses above an empty body",
+      options: wide,
+      src:     "export class Fooooooooooo extends Baaaaaaaaaar implements Iiiiiiiiii, Jjjjjjjjjj {}\n",
+      want:    "export class Fooooooooooo\n  extends Baaaaaaaaaar\n  implements Iiiiiiiiii, Jjjjjjjjjj {}\n",
+    },
+
+    // Type parameters and arguments.
+    {
+      name:    "type parameters",
+      options: narrow,
+      src:     "interface D<TKey extends string, TValue extends object> extends Base<TKey> {\n  a: number;\n}\n",
+      want:    "interface D<\n  TKey extends string,\n  TValue extends object,\n> extends Base<TKey> {\n  a: number;\n}\n",
+    },
+    {
+      name:    "default of a type parameter",
+      options: narrow,
+      src:     "class E<TVeryLongTypeParam extends SomeConstraint = DefaultType> {\n  a = 1;\n}\n",
+      want:    "class E<\n  TVeryLongTypeParam extends SomeConstraint =\n    DefaultType,\n> {\n  a = 1;\n}\n",
+    },
+    {
+      name:    "default of a type parameter under crlf",
+      options: narrowCRLF,
+      src:     "class E<TVeryLongTypeParam extends SomeConstraint = DefaultType> {\r\n  a = 1;\r\n}\r\n",
+      want:    "class E<\r\n  TVeryLongTypeParam extends SomeConstraint =\r\n    DefaultType,\r\n> {\r\n  a = 1;\r\n}\r\n",
+    },
+    {
+      name:    "type arguments of the only base",
+      options: wide,
+      src:     "export class KafkaRequestSerializer implements Serializer<any, KafkaRequest | Promise<KafkaRequest>> {\n  serialize() {}\n}\n",
+      want:    "export class KafkaRequestSerializer implements Serializer<\n  any,\n  KafkaRequest | Promise<KafkaRequest>\n> {\n  serialize() {}\n}\n",
+    },
+    {
+      name:    "type arguments of the only base under crlf",
+      options: wideCRLF,
+      src:     "export class KafkaRequestSerializer implements Serializer<any, KafkaRequest | Promise<KafkaRequest>> {\r\n  serialize() {}\r\n}\r\n",
+      want:    "export class KafkaRequestSerializer implements Serializer<\r\n  any,\r\n  KafkaRequest | Promise<KafkaRequest>\r\n> {\r\n  serialize() {}\r\n}\r\n",
+    },
+
+    {
+      name:    "type parameters without a trailing comma",
+      options: `{"printWidth":50,"tabWidth":2,"trailingComma":"none"}`,
+      src:     "interface D<TKeyVeryLong extends string, TValue> extends Base<TKeyVeryLong> {\n  a: number;\n}\n",
+      want:    "interface D<\n  TKeyVeryLong extends string,\n  TValue\n> extends Base<TKeyVeryLong> {\n  a: number;\n}\n",
+    },
+
+    // Left alone although too wide.
+    {name: "comment", options: narrow, src: "interface Bbbbbbbbbbbb /* note */ extends FirstParentName, SecondParentName, Third {\n  a: number;\n}\n"},
+    {name: "type parameters and two clauses", options: narrow, src: "class C<TKeyVeryLong extends string> extends Base implements First, Second {\n  a = 1;\n}\n"},
+    {name: "only base with one argument", options: wide, src: "export interface Foo extends Baseeeeeeeeeeeeeeeee<SomeVeryLongSingleTypeArgumentNameHere> {}\n"},
+    {name: "only base", options: narrow, src: "interface A extends SomeReallyLongBaseInterfaceName<WithArgs> {\n  a: number;\n}\n"},
+  })
+}

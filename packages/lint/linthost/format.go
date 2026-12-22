@@ -67,18 +67,12 @@ func runFormat(opts *subcommandOpts, stdout, stderr io.Writer) int {
     fmt.Fprintln(stderr, err)
     return 2
   }
-  resolver, err := newFormatCommandResolver(rules, opts.cwd, "")
+  engine, err := newFormatEngine(rules, opts.cwd)
   if err != nil {
     fmt.Fprintln(stderr, err)
     return 2
   }
-  engine := newEngineWithResolver(resolver, true)
-  if err := engine.ConfigError(); err != nil {
-    fmt.Fprintln(stderr, err)
-    return 2
-  }
   engine.SetSerial(opts.singleThreaded)
-  engine.SetCurrentDirectory(opts.cwd)
 
   format := formatCascade
   if engine.formatsAlone() {
@@ -89,6 +83,19 @@ func runFormat(opts *subcommandOpts, stdout, stderr io.Writer) int {
     return code
   }
   return outcome.report(opts, stdout, stderr)
+}
+
+// newFormatEngine prepares the engine of a format command in cwd. Rules without
+// a `format` block get the documented defaults, under the editor settings that
+// hold for every language.
+func newFormatEngine(rules RuleResolver, cwd string) (*Engine, error) {
+  resolver, err := newFormatCommandResolver(rules, cwd, "")
+  if err != nil {
+    return nil, err
+  }
+  engine := newEngineWithResolver(resolver, true)
+  engine.SetCurrentDirectory(cwd)
+  return engine, engine.ConfigError()
 }
 
 // formatCascade formats a project whose format rules include a contributor's.
@@ -124,8 +131,8 @@ func formatCascade(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
     state.finishLintCycle(prog)
     fixed, written, err := applyFindingFixesWithTrace(opts.cwd, findings, writes)
     if err != nil {
-      fmt.Fprintln(stderr, err)
-      return formatOutcome{}, 3
+      outcome.failed = err
+      return outcome, 0
     }
     if len(written) == 0 {
       break

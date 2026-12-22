@@ -13,16 +13,17 @@ import (
 //
 // The transport prefix must be removed before decoding JSONC while a BOM
 // inside a string remains data. These cases pin that document boundary,
-// malformed-input fallback, ancestor discovery, and command-level output.
+// malformed-input fallback and ancestor discovery. How an override reaches the
+// text belongs to TestFormatPolicySelectsRulesAndFiles.
 //
 //  1. Load BOM-prefixed JSONC and boundary cases through the real ancestor walk.
 //  2. Compare valid BOM and no-BOM settings while preserving an embedded BOM.
-//  3. Run the format command and assert the editor indentation reaches the file.
+//  3. Require no overrides from malformed input.
 //
-// @evidence contracts/testing.md#behavioral-verification Writes `.vscode/settings.json` files (with and without a leading UTF-8 BOM) into temp directories and calls editorFormatOverrides and loadNearestVSCodeSettings: BOM-prefixed JSONC with comments and trailing commas resolves from an ancestor directory, a BOM `{}` parses empty, BOM and plain copies give equal overrides, an embedded BOM stays string data, a BOM-only or malformed file reports not-ok with no overrides, and the format command applies a BOM-prefixed tabSize 4.
-// @evidence contracts/testing.md#independent-expectations Expected values are authored literals from the editor-setting mapping (tabSize 4 to tabWidth 4, insertSpaces false to useTabs true, `\r\n` to crlf, and tabSize 3 with insertSpaces true to tabWidth 3/useTabs false for both parity inputs) and from the format command output `function f() {\n    return 1;\n}\n`; they are not derived from the resolver's traversal or merely from agreement between two resolver results.
-// @evidence contracts/testing.md#distinguishing-cases Separate subcases distinguish a BOM from no BOM, a BOM at the start from one inside a string value, valid from malformed or empty-after-BOM input, nearest-ancestor discovery from a nested directory, and resolver output from the full format command.
-// @evidence contracts/testing.md#execution-ownership In-process Go unit: calls editorFormatOverrides, loadNearestVSCodeSettings and run (format subcommand) against temp-dir settings files; no VS Code, child process, built binary or installed consumer.
+// @evidence contracts/testing.md#behavioral-verification Writes `.vscode/settings.json` files (with and without a leading UTF-8 BOM) into temp directories and calls editorFormatOverrides and loadNearestVSCodeSettings: BOM-prefixed JSONC with comments and trailing commas resolves from an ancestor directory, a BOM `{}` parses empty, BOM and plain copies give equal overrides, an embedded BOM stays string data, and a BOM-only or malformed file reports not-ok with no overrides.
+// @evidence contracts/testing.md#independent-expectations Expected values are authored literals from the editor-setting mapping (tabSize 4 to tabWidth 4, insertSpaces false to useTabs true, `\r\n` to crlf, and tabSize 3 with insertSpaces true to tabWidth 3/useTabs false for both parity inputs); they are not derived from the resolver's traversal or merely from agreement between two resolver results.
+// @evidence contracts/testing.md#distinguishing-cases Separate subcases distinguish a BOM from no BOM, a BOM at the start from one inside a string value, valid from malformed or empty-after-BOM input, and nearest-ancestor discovery from a nested directory.
+// @evidence contracts/testing.md#execution-ownership In-process Go unit: calls editorFormatOverrides and loadNearestVSCodeSettings against temp-dir settings files; no command, VS Code, child process, built binary or installed consumer.
 func TestEditorFormatOverridesAcceptsUTF8BOM(t *testing.T) {
   bom := []byte{0xEF, 0xBB, 0xBF}
   writeSettings := func(t *testing.T, root string, body []byte) {
@@ -122,32 +123,6 @@ func TestEditorFormatOverridesAcceptsUTF8BOM(t *testing.T) {
           t.Fatalf("malformed settings should fall back to defaults, got %#v", got)
         }
       })
-    }
-  })
-
-  t.Run("format command uses BOM settings", func(t *testing.T) {
-    root := seedLintProject(t, "function f() {\nreturn 1;\n}\n")
-    writeSettings(t, root, withBOM(`{
-  // Exercise the same JSONC boundary through the command front door.
-  "editor.tabSize": 4,
-  "editor.insertSpaces": true,
-}`))
-
-    code, stdout, stderr := runCommand(t, []string{
-      "format",
-      "--cwd", root,
-      "--plugins-json", lintManifest(t),
-    })
-    if code != 0 || stdout != "" || stderr != "" {
-      t.Fatalf("format command mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
-    }
-    output, err := os.ReadFile(filepath.Join(root, "src", "main.ts"))
-    if err != nil {
-      t.Fatalf("read formatted source: %v", err)
-    }
-    want := "function f() {\n    return 1;\n}\n"
-    if string(output) != want {
-      t.Fatalf("formatted output mismatch:\nwant %q\ngot  %q", want, string(output))
     }
   })
 }

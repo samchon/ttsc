@@ -1,0 +1,72 @@
+package linthost
+
+import (
+  "strings"
+  "testing"
+)
+
+// TestFormatJsdocRenamesOnlyTags verifies which tag names the documentation
+// rule replaces.
+//
+// Built-in and configured synonyms become one name. Text that only looks like
+// a tag stays: an address, the body of an example and a string literal. A
+// configured name that is no tag name is ignored, so the built-in one applies.
+//
+//  1. Write synonyms, canonical tags and lookalikes, with a synonym beside
+//     each lookalike.
+//  2. Run the rule alone, with valid and malformed configured names.
+//  3. Require only the tags renamed, or no finding.
+//
+// @evidence contracts/testing.md#behavioral-verification The rule decides parsed sources and its edits are applied to the text, so every case compares a whole file.
+// @evidence contracts/testing.md#independent-expectations Sources and expectations are authored by hand from the documented synonyms.
+// @evidence contracts/testing.md#distinguishing-cases Every lookalike stands beside a tag that does change, and the tag that closes an example is once canonical and once a synonym. An empty name, one with a space and one with a mark are all malformed.
+// @evidence contracts/testing.md#execution-ownership Each case parses one source and runs one rule in this process, without a disk, checker or child process.
+func TestFormatJsdocRenamesOnlyTags(t *testing.T) {
+  const (
+    address = "/**\n * Mailto: user@return-handler@example.com\n */\nexport const x = 1;\n"
+    strs    = "export const s = \"/** @return number */\";\nexport const t = `/** @arg x */`;\nconsole.log(s, t);\n"
+    example = "/**\n * Outer description.\n * @return {number} the outer doc that gets rewritten\n * @example\n * function demo() {\n" +
+      " *   // @return inside example body — should NOT be rewritten\n * }\n * @description trailing canonical tag closes the example\n */\nexport const value = 1;\n"
+  )
+  renamed := strings.Replace(example, "@return {number}", "@returns {number}", 1)
+  closing := func(text, tag string) string {
+    return strings.Replace(text, "@description trailing canonical tag closes the example", tag, 1)
+  }
+  cases := []formatRuleCase{
+    {
+      name: "arg and argument",
+      src:  "/**\n * @arg name The recipient name.\n * @argument greeting The greeting prefix.\n */\nexport function greet(name: string, greeting: string): string {\n  return greeting + name;\n}\n",
+      want: "/**\n * @param name The recipient name.\n * @param greeting The greeting prefix.\n */\nexport function greet(name: string, greeting: string): string {\n  return greeting + name;\n}\n",
+    },
+    {
+      name: "return",
+      src:  "/**\n * @return The user-facing message.\n */\nexport function greet(): string { return \"hi\"; }\n",
+      want: "/**\n * @returns The user-facing message.\n */\nexport function greet(): string { return \"hi\"; }\n",
+    },
+    {
+      name:    "configured",
+      options: `{"tagSynonyms":{"property":"prop"}}`,
+      src:     "/**\n * @property name\n * @return greeting\n */\nexport function greet(): string { return \"hi\"; }\n",
+      want:    "/**\n * @prop name\n * @returns greeting\n */\nexport function greet(): string { return \"hi\"; }\n",
+    },
+    {
+      name: "canonical tags",
+      src:  "/**\n * @param name The name.\n * @returns The greeting.\n * @description Builds a greeting.\n */\nexport function greet(name: string): string { return name; }\n",
+    },
+    {name: "address", src: address},
+    {name: "address beside a tag", src: "/** @return number */\n" + address, want: "/** @returns number */\n" + address},
+    {name: "strings", src: strs},
+    {name: "strings beside a tag", src: "/** @return number */\n" + strs, want: "/** @returns number */\n" + strs},
+    {name: "example", src: example, want: renamed},
+    {name: "example closed by a synonym", src: closing(example, "@arg trailing parameter"), want: closing(renamed, "@param trailing parameter")},
+  }
+  for name, malformed := range map[string]string{"empty": "", "space": "my tag", "mark": "returns!"} {
+    cases = append(cases, formatRuleCase{
+      name:    "malformed name " + name,
+      options: `{"tagSynonyms":{"return":"` + malformed + `","property":"prop"}}`,
+      src:     "/** @return number\n * @property name */\nexport const value = 1;\n",
+      want:    "/** @returns number\n * @prop name */\nexport const value = 1;\n",
+    })
+  }
+  assertFormatRuleCases(t, "format/jsdoc", cases)
+}

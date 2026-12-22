@@ -1488,7 +1488,7 @@ The existing `TestFormatBlockPropagatesPrettierOptionsToRule` format-only printW
 
 ### Binding imports share the existing runtime graph
 
-`TestFormatSortImportsPreservesBindingImportEvaluationOrder` transfers its exact default-plus-named b import followed by namespace a import to `TestFormatSortImportsPreservesSideEffectImports`, which runs the owning syntax rule and requires zero findings. Existing bare, namespace and separately owned explicit unsafe-reorder controls remain.
+`TestFormatSortImportsPreservesBindingImportEvaluationOrder` transfers its exact default-plus-named b import followed by namespace a import to `TestFormatSortImportsOrdersAndMergesTheBlock`, which runs the owning syntax rule and requires zero findings. Existing bare, namespace and separately owned explicit unsafe-reorder controls remain.
 
 The unchanged original `main.mjs`, `b.mjs` and `a.mjs` bytes are upfront inputs of the existing `runtime.mts` graph. The same real runtime process must print exactly one literal `b,a` line while retaining all previous status, TTSC_BATCH and marker assertions. Independent literals verify the original module bytes before execution and the complete subtree remains byte-identical afterward. A declaration-only file supplies type resolution; the raw ESM modules pass to Node without an additional compiler Program.
 

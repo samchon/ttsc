@@ -1,0 +1,47 @@
+package linthost
+
+import "testing"
+
+// TestFormatStatementSplitGivesEachStatementALine verifies the two rules that
+// place whole statements: one splits statements that share a line, the other
+// moves a lone guard semicolon onto the statement it guards.
+//
+//  1. Write statements that share a line, with a comment, an empty statement
+//     or a guard among them.
+//  2. Write a guard semicolon above statements that need it and that do not.
+//  3. Run each rule alone and require the placed text, or no finding.
+//
+// @evidence contracts/testing.md#behavioral-verification The rules decide parsed sources and their edits are applied to the text, so every case compares a whole file.
+// @evidence contracts/testing.md#independent-expectations Sources and expectations are authored by hand.
+// @evidence contracts/testing.md#distinguishing-cases A guard joins a parenthesis, a bracket and a template, but not a declaration, a commented statement or the end of the file, and not when semicolons are on.
+// @evidence contracts/testing.md#execution-ownership Each case parses one source and runs one rule in this process, without a disk, checker or child process.
+func TestFormatStatementSplitGivesEachStatementALine(t *testing.T) {
+  assertFormatRuleCases(t, "format/statement-split", []formatRuleCase{
+    {name: "two", src: "const a = 1; let b = 2;\n", want: "const a = 1;\nlet b = 2;\n"},
+    {name: "three", src: "const a = 1; const b = 2; const c = 3;\n", want: "const a = 1;\nconst b = 2;\nconst c = 3;\n"},
+    {name: "crlf", options: `{"endOfLine":"crlf"}`, src: "const a = 1; const b = 2;\r\n", want: "const a = 1;\r\nconst b = 2;\r\n"},
+    {
+      name: "in a block",
+      src:  "function f() {\n  const a = 1; const b = 2;\n}\n",
+      want: "function f() {\n  const a = 1;\n  const b = 2;\n}\n",
+    },
+    {name: "one per line", src: "const a = 1;\nconst b = 2;\nconst c = 3;\n"},
+    {name: "empty statements", src: "const a = 1;;;\n"},
+    {name: "comment between", src: "const a = 1; /*c*/ const b = 2;\n"},
+    {name: "block of a case", src: "switch (x) {\n  case 2: {\n    break;\n  }\n}\n"},
+    {name: "guard", options: `{"tabWidth":2}`, src: "// guard\n;(bar as Baz).qux()\n"},
+  })
+  const off = `{"semi":false}`
+  assertFormatRuleCases(t, "format/orphan-semi", []formatRuleCase{
+    {name: "guard of a parenthesis", options: off, src: "// guard\n;\n(bar as Baz).qux()\n", want: "// guard\n;(bar as Baz).qux()\n"},
+    {name: "guard of a bracket", options: off, src: ";\n[1, 2].forEach(visit)\n", want: ";[1, 2].forEach(visit)\n"},
+    {name: "guard of a template", options: off, src: ";\n`value`\n", want: ";`value`\n"},
+    {name: "joined guard", options: off, src: ";(bar as Baz).qux()\n"},
+    {name: "guard above a block comment", options: off, src: ";\n/* c */\n(bar as Baz).qux();\n"},
+    {name: "guard above a line comment", options: off, src: ";\n// c\n(bar as Baz).qux();\n"},
+    {name: "guard of a declaration", options: off, src: ";\nconst a = 1;\n"},
+    {name: "guard at the end", options: off, src: ";\n"},
+    {name: "guard at the end without a break", options: off, src: ";"},
+    {name: "guard with semicolons on", options: `{"semi":true}`, src: "foo();\n;\n(bar as Baz).qux();\n"},
+  })
+}
