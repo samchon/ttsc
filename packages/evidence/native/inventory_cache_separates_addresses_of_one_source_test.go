@@ -54,8 +54,12 @@ export const create = () => ({}), other = 1;
   if local == rooted || local.Address == rooted.Address {
     t.Fatalf("two addresses of one source share an inventory of %q", local.Address)
   }
-  if len(local.Units) < 4|| len(local.Declarations) != 3 || len(local.Reviews) != 1 || len(local.Unreadable) != 1 {
-    t.Fatalf("the source lost a kind of record: %d units, %d declarations, %d reviews, %d unreadable tags", len(local.Units), len(local.Declarations), len(local.Reviews), len(local.Unreadable))
+  if len(local.Units) < 4 || len(local.Declarations) != 3 || len(local.Reviews) != 1 || len(local.Unreadable) != 1 {
+    targets := []string{}
+    for _, declaration := range local.Declarations {
+      targets = append(targets, declaration.Target)
+    }
+    t.Fatalf("the source lost a kind of record: %d units, declarations of %q, %d reviews, unreadable tags %q", len(local.Units), targets, len(local.Reviews), local.Unreadable)
   }
   if !strings.Contains(rooted.Unreadable[0], " at ../api/src/contracts.ts:") {
     t.Fatalf("the unreadable tag is reported elsewhere: %s", rooted.Unreadable[0])
