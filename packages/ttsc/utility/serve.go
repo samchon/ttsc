@@ -266,6 +266,10 @@ func (s *serveState) printed(key string) (string, bool) {
 // build transforms the whole project over the current overlay state, lending
 // it the committed generation's parsed files, and commits the result when it
 // succeeds. A failed build leaves the committed generation in place.
+//
+// It does not name what the plugins of a failed load had read, as check-serve
+// does (samchon/ttsc#2836), because nobody keeps the failure: the first one ends
+// the host, and after a later one the next update loads again.
 func (s *serveState) build() bool {
   opts := s.opts
   opts.lendFrom = s.lender
