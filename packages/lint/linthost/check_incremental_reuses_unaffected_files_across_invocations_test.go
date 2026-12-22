@@ -36,10 +36,12 @@ func (r incrementalTestProjectRule) Check(_ *publicrule.ProjectContext) {
 //  3. Verify exported type changes, diagnostics in unchanged files, global
 //     augmentation edits, lint config edits, compiler option edits and corrupt
 //     build information all produce the exact required diagnostics and counts.
+//  4. Move and then delete the module a barrel re-exports, and confirm the
+//     untouched importer gets its new lint finding and its new diagnostic.
 //
 // @evidence contracts/testing.md#behavioral-verification Exercises RunCheckWithIO directly across separate invocations sharing only the private incremental directory, observing real stdout/stderr diagnostics and check observation counts.
 // @evidence contracts/testing.md#independent-expectations Expected checked/linted file counts (1 for a private leaf edit, >=2 for an exported type change, full project for global/option/corrupt cases) and TS2322 diagnostics derive directly from the authored fixture graph.
-// @evidence contracts/testing.md#distinguishing-cases Separates private leaf edits, exported type edits, diagnostics in unchanged files, project-rule execution, global augmentation changes, lint config edits, compiler option changes and corrupt build information.
+// @evidence contracts/testing.md#distinguishing-cases Separates private leaf edits, exported type edits, diagnostics in unchanged files, project-rule execution, global augmentation changes, lint config edits, compiler option changes, corrupt build information and a barrel whose target moved or vanished.
 // @evidence contracts/testing.md#execution-ownership Owns temporary project and incremental directories in-process with buffered IO and restores the temporary project-rule registration via t.Cleanup.
 func TestCheckIncrementalReusesUnaffectedFilesAcrossInvocations(t *testing.T) {
   root := t.TempDir()
@@ -194,5 +196,29 @@ func TestCheckIncrementalReusesUnaffectedFilesAcrossInvocations(t *testing.T) {
   corrupt := run("corrupt")
   if corrupt.status != 0 || corrupt.checkedFiles != cold.checkedFiles || corrupt.lintedFiles != 5 {
     t.Fatalf("corrupt buildinfo expected full check=%d lint=5, got status=%d checked=%d linted=%d", cold.checkedFiles, corrupt.status, corrupt.checkedFiles, corrupt.lintedFiles)
+  }
+
+  // 9. A barrel whose target moved changes what its importers see, although
+  // neither the barrel nor an importer changed (samchon/ttsc#2222).
+  write("src/provider.ts", "export function load(): number { return 1; }\n")
+  write("src/barrel.ts", "export * from './provider';\n")
+  write("src/caller.ts", "import { load } from './barrel';\nload();\n")
+  if settled := run("barrel"); settled.status != 0 {
+    t.Fatalf("barrel check failed: status=%d stderr=%s", settled.status, settled.stderr)
+  }
+  if err := os.Remove(filepath.Join(root, "src", "provider.ts")); err != nil {
+    t.Fatal(err)
+  }
+  write("src/provider/index.ts", "export async function load(): Promise<number> { return 1; }\n")
+  moved := run("barrel-moved")
+  if moved.status == 0 || !strings.Contains(moved.stderr, "no-floating-promises") || !strings.Contains(moved.stderr, "caller.ts") {
+    t.Fatalf("a moved barrel target kept the findings of its importer: status=%d stderr=%s", moved.status, moved.stderr)
+  }
+  if err := os.Remove(filepath.Join(root, "src", "provider", "index.ts")); err != nil {
+    t.Fatal(err)
+  }
+  gone := run("barrel-target-gone")
+  if gone.status == 0 || !strings.Contains(gone.stderr, "TS2305") || !strings.Contains(gone.stderr, "caller.ts") {
+    t.Fatalf("a missing barrel target kept the diagnostics of its importer: status=%d stderr=%s", gone.status, gone.stderr)
   }
 }
