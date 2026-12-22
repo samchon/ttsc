@@ -630,13 +630,13 @@ Source: [`eslint-plugin-jest`](https://github.com/jest-community/eslint-plugin-j
 - [`jest/no-disabled-tests`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-no-disabled-tests.ts): reject `test.skip` / `it.skip` / `describe.skip` / `.todo` variants.
 - [`jest/no-done-callback`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-no-done-callback.ts): reject `done` callback parameters in Jest tests and lifecycle hooks.
 - [`jest/no-duplicate-hooks`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-no-duplicate-hooks.ts): reject duplicate setup/teardown hook calls in the same `describe`.
-- [`jest/no-export`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-no-export.ts): reject `export` statements inside Jest test files.
+- [`jest/no-export`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-no-export.ts): reject exports from files that declare a Jest test.
 - [`jest/no-focused-tests`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-no-focused-tests.ts): reject `test.only` / `it.only` / `describe.only`.
 - [`jest/no-hooks`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-no-hooks.ts): reject Jest `beforeEach` / `afterEach` / `beforeAll` / `afterAll` hooks.
 - [`jest/no-identical-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-no-identical-title.ts): reject duplicate Jest test or `describe` titles within the same suite scope.
 - [`jest/no-standalone-expect`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-no-standalone-expect.ts): reject `expect(...)` calls outside Jest tests and hooks.
 - [`jest/no-test-prefixes`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-no-test-prefixes.ts): reject the legacy `f`/`x` test prefixes (`fit`, `xit`, `fdescribe`, `xdescribe`).
-- [`jest/no-test-return-statement`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-no-test-return-statement.ts): reject `return` statements that return non-Promise values from a Jest test callback.
+- [`jest/no-test-return-statement`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-no-test-return-statement.ts): reject `return` statements with a value in the callback of a Jest test.
 - [`jest/prefer-to-have-length`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-prefer-to-have-length.ts): prefer `expect(value).toHaveLength(n)` over asserting on `value.length` with `toBe`.
 - [`jest/require-to-throw-message`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-require-to-throw-message.ts): require a message argument on `expect(...).toThrow(...)`.
 - [`jest/valid-describe-callback`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-valid-describe-callback.ts): validate the shape of Jest `describe` callbacks.
@@ -657,10 +657,10 @@ Source: [`@vitest/eslint-plugin`](https://github.com/vitest-dev/eslint-plugin-vi
 - [`vitest/no-focused-tests`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-no-focused-tests.ts): reject `test.only`, `it.only`, and `describe.only`.
 - [`vitest/no-identical-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-no-identical-title.ts): reject duplicate Vitest test or `describe` titles within the same suite scope.
 - [`vitest/no-standalone-expect`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-no-standalone-expect.ts): reject `expect(...)` calls outside Vitest tests and hooks.
-- [`vitest/no-test-return-statement`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-no-test-return-statement.ts): reject `return` statements that return non-Promise values from a Vitest test callback.
+- [`vitest/no-test-return-statement`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-no-test-return-statement.ts): reject `return` statements with a value in the callback of a Vitest test.
 - [`vitest/prefer-to-have-length`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-prefer-to-have-length.ts): prefer `expect(value).toHaveLength(n)` over asserting on `value.length` with `toBe`.
 - [`vitest/valid-describe-callback`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-valid-describe-callback.ts): validate the shape of Vitest `describe` callbacks.
-- [`vitest/valid-expect`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-valid-expect.ts): validate `expect(...)` arity and matcher chaining.
+- [`vitest/valid-expect`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-valid-expect.ts): validate `expect(...)` arity and matcher chaining: a value with an optional message, terminated by a matcher call, and async matchers properly awaited.
 - [`vitest/valid-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-valid-title.ts): require non-empty static Vitest test and `describe` titles.
 
 ### Testing Library
@@ -721,7 +721,7 @@ Source: [`eslint-plugin-playwright`](https://github.com/playwright-community/esl
 - [`playwright/no-networkidle`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-no-networkidle.ts): reject the `networkidle` load-state in `page.waitForLoadState` and navigation options.
 - [`playwright/no-nth-methods`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-no-nth-methods.ts): reject `.first()`, `.last()`, and `.nth(...)` on locators.
 - [`playwright/no-page-pause`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-no-page-pause.ts): reject `page.pause()` debugging calls.
-- [`playwright/no-skipped-test`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-no-skipped-test.ts): reject `test.skip`, `test.describe.skip`, and the conditional `test.skip()` annotation.
+- [`playwright/no-skipped-test`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-no-skipped-test.ts): reject `test.skip`, `test.describe.skip`, `test.step.skip`, and the conditional `test.skip()` annotation.
 - [`playwright/no-slowed-test`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-no-slowed-test.ts): reject `test.slow()` marks on Playwright tests.
 - [`playwright/no-standalone-expect`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-no-standalone-expect.ts): reject `expect(...)` calls outside the body of a Playwright test or lifecycle hook.
 - [`playwright/no-wait-for-navigation`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-no-wait-for-navigation.ts): reject `page.waitForNavigation`.
@@ -734,7 +734,7 @@ Source: [`eslint-plugin-playwright`](https://github.com/playwright-community/esl
 - [`playwright/require-to-pass-timeout`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-require-to-pass-timeout.ts): require an explicit `timeout` option on `expect(...).toPass(...)`.
 - [`playwright/require-to-throw-message`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-require-to-throw-message.ts): require a message argument on `expect(...).toThrow(...)`.
 - [`playwright/valid-describe-callback`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-valid-describe-callback.ts): validate the shape of Playwright `test.describe` callbacks.
-- [`playwright/valid-expect`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-valid-expect.ts): validate `expect(...)` arity and matcher chaining.
+- [`playwright/valid-expect`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-valid-expect.ts): validate the arguments of `expect(...)`.
 - [`playwright/valid-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-valid-title.ts): require non-empty static Playwright test and `describe` titles.
 
 ### Cypress
@@ -860,12 +860,12 @@ Source: [`eslint-plugin-unicorn`](https://github.com/sindresorhus/eslint-plugin-
 - [`unicorn/no-empty-file`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-empty-file.ts): reject source files whose only content is whitespace and/or comments.
 - [`unicorn/no-for-loop`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-for-loop.ts): prefer `for...of` over index-based `for` loops over arrays.
 - [`unicorn/no-hex-escape`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-hex-escape.ts): prefer Unicode escape (`\u00A9`) over hexadecimal escape (`\xA9`).
-- [`unicorn/no-immediate-mutation`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-immediate-mutation.ts): reject mutating a value on the same expression that produces it (`[...x].push(y)`); separate the construction and the mutation.
+- [`unicorn/no-immediate-mutation`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-immediate-mutation.ts): reject changing a variable directly after its assignment (`const a = [1]; a.push(2);`); write the change into the assigned value.
 - [`unicorn/no-instanceof-builtins`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-instanceof-builtins.ts): reject `instanceof Array`, `instanceof Error`, `instanceof Map`, etc.. They fail across realms and for subclasses.
 - [`unicorn/no-invalid-fetch-options`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-invalid-fetch-options.ts): reject GET / HEAD `fetch()` calls that also set a request `body`, which throws at runtime.
 - [`unicorn/no-invalid-remove-event-listener`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-invalid-remove-event-listener.ts): reject `removeEventListener` calls whose handler argument is a fresh function reference and therefore matches no registered listener.
 - [`unicorn/no-keyword-prefix`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-keyword-prefix.ts): reject identifiers that start with a reserved word (`newFoo`, `classBar`).
-- [`unicorn/no-lonely-if`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-lonely-if.ts): reject `if` as the only statement inside an `else` block; use `else if` instead.
+- [`unicorn/no-lonely-if`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-lonely-if.ts): reject `if` as the only statement inside an `if` without `else`; join the conditions with `&&`. The core `no-lonely-if` covers `else` blocks.
 - [`unicorn/no-magic-array-flat-depth`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-magic-array-flat-depth.ts): reject magic-number depth arguments to `Array#flat`; require `Infinity` or a named constant.
 - [`unicorn/no-named-default`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-named-default.ts): reject re-importing or re-exporting a default binding under a name that differs from the upstream binding.
 - [`unicorn/no-negated-condition`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-negated-condition.ts): reject negated conditions in `if`/`else` and ternaries when the positive form is shorter.
