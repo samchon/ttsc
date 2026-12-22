@@ -181,17 +181,17 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     },
   );
 
-  // A linked package is its target.
+  // A linked package is its target, whatever the bytes of another one are.
   const linked = LintConfigCase.tree({
     "first/entry.txt": "",
     "project/package.json": "{}\n",
     "project/lint.config.cjs": requested("linked"),
     "store/one/package.json": '{"name":"linked"}\n',
     "store/two/package.json": '{"name":"linked"}\n',
-    "store/two/index.js": exported("unused"),
   });
+  for (const store of ["one", "two"])
   fs.writeFileSync(
-    path.join(linked, "store/one/index.js"),
+    path.join(linked, "store", store, "index.js"),
     exported(path.join(linked, "first")),
   );
   const link = path.join(linked, "project/node_modules/linked");
@@ -213,6 +213,28 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
         edit(linked, "store/one/index.js", "//\n"),
       ],
     },
+  );
+
+  // What moves while the config runs is recorded, and proves nothing.
+  const moving = LintConfigCase.tree({
+    "package.json": "{}\n",
+    "helper.cjs": "module.exports = {};\n",
+    "lint.config.cjs": [
+      'const helper = require.resolve("./helper.cjs");',
+      "require(helper);",
+      'require("node:fs").writeFileSync(helper, "module.exports = 2;\\n");',
+      "module.exports = { rules: {} };",
+    ].join("\n"),
+  });
+  const helper = path.join(moving, "helper.cjs");
+  const moved = await LintConfigCase.evaluate(
+    path.join(moving, "lint.config.cjs"),
+  );
+  assert.deepEqual(
+    moved.dependencies!.find(
+      (dependency) => dependency.kind === "file" && dependency.path === helper,
+    ),
+    { ...LintConfigCase.fileRecord(helper), digest: "", identityStable: false },
   );
 }
 

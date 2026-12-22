@@ -1,0 +1,126 @@
+package linthost
+
+import (
+  "crypto/sha256"
+  "encoding/hex"
+  "encoding/json"
+  "os"
+  "path/filepath"
+  "strings"
+  "testing"
+)
+
+// TestConfigCacheReadsTheRecordTheDescriptorLeaves verifies the native host
+// takes a typed config from the record the descriptor factory stored for it.
+//
+// Both evaluate the same config in a process of their own. A key or a shape that
+// only one side changes would evaluate every edit twice, and no result differs.
+//
+//  1. Write the record at the path and in the shape the factory stores.
+//  2. Load the config, and require the recorded value without an evaluation.
+//  3. Damage the record, and move what it proves. Require one evaluation each.
+//
+// @evidence contracts/testing.md#behavioral-verification The production cache loader answers from the authored file, or asks the supplied evaluation, which counts its calls.
+// @evidence contracts/testing.md#independent-expectations The path and the JSON text are spelled out here. test_lint_descriptor_decides_from_supplied_evaluations requires the same key and shape of the factory, so neither side can move alone.
+// @evidence contracts/testing.md#distinguishing-cases A complete record contrasts with a truncated one, one without a proof, one of another version, one of another resolution root and one whose helper was edited.
+// @evidence contracts/testing.md#execution-ownership The evaluation is a supplied function, so no process starts. The records belong to unique temporary projects and are removed.
+func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
+  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
+  digest := func(text string) string {
+    sum := sha256.Sum256([]byte(text))
+    return hex.EncodeToString(sum[:])
+  }
+  const text, helperText = "export default authored;\n", "// helper\n"
+  cases := []struct {
+    name    string
+    version string
+    root    string
+    edit    func(record string) string
+    helper  string
+    want    int
+  }{
+    {name: "complete"},
+    {name: "truncated", edit: func(record string) string { return record[:len(record)-1] }, want: 1},
+    {name: "unproven", edit: func(record string) string {
+      return `{"value":{"rules":{"no-var":"error"}},"dependencies":[],"dependenciesTracked":true}`
+    }, want: 1},
+    {name: "another version", version: "v0", want: 1},
+    {name: "another root", root: "elsewhere", want: 1},
+    {name: "an edited helper", helper: "// edited\n", want: 1},
+  }
+  directory := filepath.Join(os.TempDir(), "ttsc-lint-config-cache")
+  if err := os.MkdirAll(directory, 0o755); err != nil {
+    t.Fatal(err)
+  }
+  for _, scenario := range cases {
+    project := realProjectPath(t.TempDir())
+    config, helper := filepath.Join(project, "lint.config.ts"), filepath.Join(project, "helper.ts")
+    writeFile(t, config, text)
+    writeFile(t, helper, helperText)
+    literal := func(value string) string {
+      body, err := json.Marshal(value)
+      if err != nil {
+        t.Fatal(err)
+      }
+      return string(body)
+    }
+    var proofs []string
+    for location, body := range map[string]string{config: text, helper: helperText} {
+      proofs = append(proofs, `{"digest":"`+digest(body)+`","identityStable":true,"kind":"file","path":`+
+        literal(location)+`,"realpath":`+literal(location)+`,"scope":"watch"}`)
+    }
+    record := `{"value":{"rules":{"no-var":"error"}},"dependencies":[` + strings.Join(proofs, ",") + `],"dependenciesTracked":true}`
+    if scenario.edit != nil {
+      record = scenario.edit(record)
+    }
+    version, root := scenario.version, project
+    if version == "" {
+      version = "v14"
+    }
+    if scenario.root != "" {
+      root = filepath.Join(project, scenario.root)
+    }
+    stored := filepath.Join(directory, digest(strings.Join([]string{version, "config-graph", root, config, text}, "\x00"))+".json")
+    own := configCacheKey("config-graph\x00"+project, config, []byte(text))
+    t.Cleanup(func() {
+      configEvalCacheMu.Lock()
+      delete(configEvalCache, own)
+      configEvalCacheMu.Unlock()
+      _ = os.Remove(stored)
+      _ = os.Remove(filepath.Join(directory, own+".json"))
+    })
+    writeFile(t, stored, record)
+    if scenario.helper != "" {
+      writeFile(t, helper, scenario.helper)
+    }
+
+    evaluations := 0
+    evaluated, err := loadCachedConfigEvaluationForRoot(config, project, func(string) (evaluatedConfigFile, error) {
+      evaluations++
+      return evaluatedConfigFile{
+        value:               map[string]any{"rules": map[string]any{"no-var": "off"}},
+        dependenciesTracked: true,
+        dependencyDigests: []configDependencyFingerprint{{
+          Path:           config,
+          Digest:         digest(text),
+          IdentityStable: true,
+          Kind:           configDependencyFile,
+          Realpath:       &config,
+          Scope:          configDependencyWatch,
+        }},
+      }, nil
+    })
+    if err != nil {
+      t.Fatalf("%s: %v", scenario.name, err)
+    }
+    value, _ := evaluated.value.(map[string]any)
+    rules, _ := value["rules"].(map[string]any)
+    severity := "error"
+    if scenario.want != 0 {
+      severity = "off"
+    }
+    if evaluations != scenario.want || rules["no-var"] != severity {
+      t.Errorf("%s: %d evaluations and no-var %v, want %d and %s", scenario.name, evaluations, rules["no-var"], scenario.want, severity)
+    }
+  }
+}

@@ -2,6 +2,7 @@ package linthost
 
 import (
   "bytes"
+  "path/filepath"
   "strings"
   "testing"
 )
@@ -18,10 +19,12 @@ import (
 //     daemon's stderr also receives.
 //  3. Send a static verb and assert its successful reply carries no error.
 //  4. Write past the reply limit and assert the text is cut and marked.
+//  5. Ask for the inputs of a project whose base config is broken, twice, then
+//     repair only that base and require a complete answer.
 //
 // @evidence contracts/testing.md#behavioral-verification The in-process serve handler answers real request lines; the decoded replies and the daemon's stderr are the observed behavior.
 // @evidence contracts/testing.md#independent-expectations The missing-argument and unknown-verb texts are the one-shot verbs' own stderr lines, written literally here; the limit comes from the reply contract.
-// @evidence contracts/testing.md#distinguishing-cases A failed reply without text, a reply that repeats an earlier request's text, a success that carries text and an unbounded or unmarked overflow each fail a distinct assertion. Unrepaired, the first reply carried no error text.
+// @evidence contracts/testing.md#distinguishing-cases A failed reply without text, a reply that repeats an earlier request's text, a success that carries text and an unbounded or unmarked overflow each fail a distinct assertion. A failure that was remembered would outlive the repair of a file the project config only names.
 // @evidence contracts/testing.md#execution-ownership The test drives handleServeLSPLine in process with a buffer for the daemon's stderr; no process starts.
 func TestLSPServeReplyCarriesAFailedVerbsStderr(t *testing.T) {
   installResidentEditor(t)
@@ -56,5 +59,21 @@ func TestLSPServeReplyCarriesAFailedVerbsStderr(t *testing.T) {
   }
   if message := overflow.message(); message != strings.Repeat("x", serveErrorLimit-1)+"y (stderr truncated)" {
     t.Fatalf("overflow message has %d bytes, ending %q", len(message), message[max(len(message)-24, 0):])
+  }
+
+  root := seedLintProject(t, "export const value = 1;\n")
+  shared := filepath.Join(root, "shared.json")
+  writeFile(t, filepath.Join(root, "lint.config.json"), `{"extends":"./shared.json"}`)
+  writeFile(t, shared, `{"rules":`)
+  project := &lspCommandOptions{cwd: root, pluginsJSON: lintManifest(t), tsconfig: "tsconfig.json", stderr: &daemon}
+  inputs := serveLSPRequest{Verb: "project-inputs"}
+  for range 2 {
+    if broken := sendEditorRequest(t, project, inputs); broken.Code != 2 || !strings.Contains(broken.Error, "shared.json") {
+      t.Fatalf("a config that cannot be read replied %d %q", broken.Code, broken.Error)
+    }
+  }
+  writeFile(t, shared, `{"rules":{"no-var":"error"}}`)
+  if repaired := sendEditorRequest(t, project, inputs); repaired.Code != 0 || repaired.Error != "" || !strings.Contains(string(repaired.Result), "shared.json") {
+    t.Fatalf("the repaired base replied %d %q %s", repaired.Code, repaired.Error, repaired.Result)
   }
 }
