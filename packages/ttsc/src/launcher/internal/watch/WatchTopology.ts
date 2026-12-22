@@ -50,6 +50,7 @@ import { listCompilerInputs } from "./listCompilerInputs";
 import { listCompilerInputsInWorker } from "./listCompilerInputsInWorker";
 import { literalGlobRoot } from "./literalGlobRoot";
 import { locateUnresolvedImportsInWorker } from "./locateUnresolvedImportsInWorker";
+import { matchesGlobSegment } from "./matchesGlobSegment";
 import {
   changedBeforeRead,
   planCompilerDirectoryWatchEvent,
@@ -7182,7 +7183,7 @@ function directoryEntryRecord(
 type CompiledGlobSegment =
   | { readonly kind: "globstar" }
   | { readonly kind: "literal"; readonly value: string }
-  | { readonly kind: "regex"; readonly regex: RegExp };
+  | { readonly kind: "pattern"; readonly pattern: string };
 
 interface CompiledProjectInputGlob {
   readonly caseInsensitive?: readonly CompiledGlobSegment[];
@@ -7419,13 +7420,7 @@ function compileProjectInputGlobSegment(pattern: string): CompiledGlobSegment {
   if (!pattern.includes("*") && !pattern.includes("?")) {
     return { kind: "literal", value: pattern };
   }
-  let source = "^";
-  for (const char of pattern) {
-    if (char === "*") source += ".*";
-    else if (char === "?") source += ".";
-    else source += char.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
-  }
-  return { kind: "regex", regex: new RegExp(`${source}$`, "u") };
+  return { kind: "pattern", pattern };
 }
 
 function matchCompiledGlobSegment(
@@ -7433,7 +7428,8 @@ function matchCompiledGlobSegment(
   candidate: string,
 ): boolean {
   if (segment.kind === "literal") return segment.value === candidate;
-  if (segment.kind === "regex") return segment.regex.test(candidate);
+  if (segment.kind === "pattern")
+    return matchesGlobSegment(segment.pattern, candidate);
   return true;
 }
 
