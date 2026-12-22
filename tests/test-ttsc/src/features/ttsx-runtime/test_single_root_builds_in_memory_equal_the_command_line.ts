@@ -102,7 +102,8 @@ export function test_single_root_builds_in_memory_equal_the_command_line(): void
 
   // 1. The caller of both routes takes this one, and nothing else is started.
   const outside = at("lib/tool.js");
-  const unnamed = path.join(emitDir, "unnamed.mjs");
+  // Two dots begin a name here and leave no directory (samchon/ttsc#2708).
+  const unnamed = path.join(emitDir, "..shared", "unnamed.mjs");
   const gone = path.join(emitDir, "gone.cjs");
   api.answer = {
     outputs: [

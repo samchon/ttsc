@@ -10,6 +10,7 @@ import { readEffectiveCompilerOptions } from "../../compiler/internal/readEffect
 import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { readCompilerOptionValues } from "../../flags/readCompilerOptionValues";
 import { hasProjectPluginEntries } from "../../plugin/internal/load/hasProjectPluginEntries";
+import { isPathWithin } from "../../plugin/internal/source/isPathWithin";
 import type { TtscCommonOptions } from "../../structures/internal/TtscCommonOptions";
 import { TypeScriptSyncApi } from "./TypeScriptSyncApi";
 import { compilerArgsAsConfigOptions } from "./compilerArgsAsConfigOptions";
@@ -246,13 +247,7 @@ export function buildSingleRootInMemory(props: {
     fs.mkdirSync(emitDir, { recursive: true });
     for (const [fileName, file] of emitted.outputFiles) {
       const output = path.resolve(fileName);
-      const relative = path.relative(emitDir, output);
-      if (
-        relative === "" ||
-        relative.startsWith("..") ||
-        path.isAbsolute(relative)
-      )
-        continue;
+      if (output === emitDir || !isPathWithin(output, emitDir)) continue;
       fs.mkdirSync(path.dirname(output), { recursive: true });
       fs.writeFileSync(output, file.text);
       if (!/\.(?:js|jsx|mjs|cjs)$/i.test(output)) continue;
