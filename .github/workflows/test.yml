@@ -13,8 +13,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Whatever does not compile fails here within minutes, and the jobs below then
-  # take no runner. Types come first, because they need no Go cache.
+  # Whatever does not compile or lacks its Evidence fails here within minutes, and
+  # the jobs below then take no runner. Go comes last, because it alone needs the
+  # Go cache.
   compile:
     name: test (compile)
     runs-on: ubuntu-latest
@@ -43,7 +44,11 @@ jobs:
           pnpm --filter @ttsc/unplugin exec node scripts/emit-dual-declarations.mjs
           pnpm --filter @ttsc/metro exec tsc
           pnpm --filter "./tests/*" -r --no-bail exec tsc --noEmit -p tsconfig.json
-      # A type error must not hide a Go error.
+      # One failed check must not hide what the next one finds.
+      - run: pnpm run evidence
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          EVID_CACHE_DIR: ${{ runner.temp }}/evidence-cache
       - name: Restore Go modules and objects
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         uses: ./.github/actions/prepare-test-caches

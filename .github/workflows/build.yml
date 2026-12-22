@@ -58,9 +58,6 @@ jobs:
       # Generated flag tables and the flags reference must match the launcher
       # schema and the pinned compiler declarations.
       - run: pnpm run check:flags
-      - run: pnpm run evidence
-        env:
-          EVID_CACHE_DIR: ${{ runner.temp }}/evidence-cache
       # A failed check above must not hide a build or type error below.
       - run: pnpm run build
         id: build

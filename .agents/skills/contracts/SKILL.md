@@ -31,7 +31,7 @@ From a package, `pnpm exec evidence list` and `pnpm exec evidence inspect '<targ
 
 Never narrow a selector or lower severity to pass the check. Exclude from selection only generated, copied or dependency material with verified provenance, and files the adapter cannot address. Answer for an unaddressable declaration on the nearest owner `inspect` shows, and review what no owner covers.
 
-Enroll tests in the existing Evidence step of `build.yml`.
+Enroll tests in the existing Evidence step of `test.yml`.
 
 ## Editing the checklists
 
