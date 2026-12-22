@@ -213,7 +213,8 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //     `incremental` on and off between two compiles.
 //  5. Edit in place and load again: the previous Program is garbage afterwards.
 //  6. Name an edited file as somebody else's input: the Program does not move.
-//     Leave an edit untold in an incomplete change: it is found.
+//     Leave an edit untold in an incomplete change: it is found. Edit a file
+//     again right after a compile read it: the next compile answers for that.
 //  7. Edit a config, a package.json and a JSX pragma of files in the Program:
 //     each moves more than its own text.
 //  8. Give commands that print, trace or name no config. Each is declined and
@@ -463,6 +464,22 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
       t.Errorf("the asked load did not happen: %+v", asked)
     }
   })
+  t.Run("overtaken edit", func(t *testing.T) {
+    for _, change := range []ResidentChange{{Complete: true, Paths: []string{"/project/src/value.ts"}}, {}} {
+      project := open(t, nil, `"strict":true`)
+      project.compile("first", ResidentChange{})
+      value := project.edit("src/value.ts", 1)
+      project.disk.overtaken = map[string]string{value: residentSources["src/value.ts"][2]}
+      // The next text breaks the reader, which the text told of does not.
+      if result := project.host.Compile(change); change.Complete && result.Status != 0 {
+        t.Errorf("the answer is not that of the text read first: %+v", result)
+      }
+      project.disk.overtaken = nil
+      if told := project.compile("told", ResidentChange{Complete: true, Paths: []string{value}}); told.Status == 0 {
+        t.Error("the later text did not reach the reader")
+      }
+    }
+  })
   t.Run("imported config", func(t *testing.T) {
     project := newResidentProject(t, nil)
     config := func(more string) string {
@@ -531,6 +548,113 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     project.disk.write(config, text)
     project.compile("restored", ResidentChange{Complete: true, Paths: []string{config}})
   })
+}
+
+// TestResidentCompilationCostsWhatTheEditMoved verifies which files each kind of
+// edit makes a resident compile read, ask about, check and write, so that no
+// cycle grows with the project (samchon/ttsc#2601, samchon/ttsc#2766).
+//
+//  1. Emit a project of four files. Then change nothing, save a file as it is,
+//     and edit its comment, its body and its declaration. Each compile reads that
+//     file once, resolves its name once and lists no directory. Only the
+//     declaration has the importer checked and written.
+//  2. Edit the config: every file is read once and none is parsed.
+//  3. Repeat without outputs, with build information, which is asked for before
+//     and after each compile, and as a composite project, which writes no
+//     declaration that stayed the same.
+//
+// @evidence contracts/testing.md#behavioral-verification The disk records every operation of the actual ResidentCompilation, and each compile is also compared with tsc.
+// @evidence contracts/testing.md#independent-expectations The paths follow from the authored sources: which file is edited, who imports it and which outputs the options name.
+// @evidence contracts/testing.md#distinguishing-cases Six kinds of change under four kinds of build separate a repeated read, a needless check, a needless write and a listing.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory disk; no process starts.
+func TestResidentCompilationCostsWhatTheEditMoved(t *testing.T) {
+  const source, config = "/project/src/value.ts", "/project/tsconfig.json"
+  for _, c := range []struct {
+    name    string
+    args    []string
+    options string
+    // writes says that outputs are written, records that build information is,
+    // and skips that an equal declaration is not.
+    writes, records, skips bool
+  }{
+    {name: "emit", writes: true},
+    {name: "no emit", args: []string{"--noEmit"}},
+    {name: "incremental", options: `,"incremental":true`, writes: true, records: true},
+    {name: "composite", options: `,"composite":true`, writes: true, records: true, skips: true},
+  } {
+    project := newResidentProject(t, c.args)
+    project.configure(`"strict":true` + c.options)
+    for _, name := range []string{"src/value.ts", "src/reader.ts", "src/other.ts"} {
+      project.edit(name, 0)
+    }
+    project.compile("first", ResidentChange{})
+    for _, s := range []struct {
+      name string
+      // text is what the source is saved with, and none leaves it alone.
+      text string
+      checked int
+      // declares says that the source's declaration moved, not its importer's.
+      declares bool
+    }{
+      {name: "nothing"},
+      {name: "saved", text: residentSources["src/value.ts"][0]},
+      {name: "comment", text: "export const value: number = /* Why. */ 1;\n", checked: 1},
+      {name: "body", text: residentSources["src/value.ts"][1], checked: 1},
+      {name: "declaration", text: residentSources["src/value.ts"][2], checked: 2, declares: true},
+    } {
+      change := ResidentChange{Complete: true}
+      var want []string
+      if s.text != "" {
+        project.disk.write(source, s.text)
+        change.Paths = []string{source}
+        want = append(want, "read "+source, "resolve "+source)
+      }
+      if c.writes && s.checked != 0 {
+        want = append(want, "write /project/dist/value.js")
+        if s.declares || !c.skips {
+          want = append(want, "write /project/dist/value.d.ts")
+        }
+        if s.declares {
+          want = append(want, "write /project/dist/reader.js")
+          if !c.skips {
+            want = append(want, "write /project/dist/reader.d.ts")
+          }
+        }
+      }
+      if c.records {
+        information := project.buildInformation()
+        want = append(want, "ask "+information, "ask "+information)
+        if s.checked != 0 {
+          want = append(want, "write "+information)
+        }
+      }
+      result := project.compile(c.name+", "+s.name, change)
+      if result.Loaded || result.Checked != s.checked {
+        t.Errorf("%s, %s: loaded=%v checked=%d, want %d", c.name, s.name, result.Loaded, result.Checked, s.checked)
+      }
+      // Upstream resolves the places of package manifests for each build
+      // information it may write.
+      did := slices.DeleteFunc(slices.Clone(project.disk.asked), func(act string) bool {
+        return c.records && strings.HasPrefix(act, "resolve ") && strings.HasSuffix(act, "/package.json")
+      })
+      slices.Sort(want)
+      slices.Sort(did)
+      if !slices.Equal(did, want) {
+        t.Errorf("%s, %s: the compiler did %q, want %q", c.name, s.name, did, want)
+      }
+    }
+    want := []string{"read " + config}
+    for _, member := range project.members {
+      want = append(want, "read "+member)
+    }
+    loaded := project.compile(c.name+", config", ResidentChange{Complete: true, Paths: []string{project.configure(`"strict":true,"removeComments":true` + c.options)}})
+    reads := slices.DeleteFunc(slices.Clone(project.disk.asked), func(act string) bool { return !strings.HasPrefix(act, "read ") })
+    slices.Sort(want)
+    slices.Sort(reads)
+    if !loaded.Loaded || loaded.Parsed != 0 || !slices.Equal(reads, want) {
+      t.Errorf("%s, config: loaded=%v parsed=%d read %q, want %q", c.name, loaded.Loaded, loaded.Parsed, reads, want)
+    }
+  }
 }
 
 // residentProject is one resident compile, and the disk it shares with nobody
@@ -613,6 +737,7 @@ func (p *residentProject) compile(name string, change ResidentChange) ResidentCo
   _, listing := p.tsc(copied(), append(slices.Clone(p.options.Args), "--listFilesOnly", "--pretty", "false"))
   disk, full := copied(), copied()
   status, output := p.tsc(disk, p.options.Args)
+  p.disk.asked = nil
   result := p.host.Compile(change)
   if p.forgets || result.Status != status || result.Output != output {
     // tsc may have repeated what its build information holds although the edit
@@ -767,6 +892,17 @@ type residentDisk struct {
   clock   int64
   // folds makes names equal that differ in letter case alone.
   folds bool
+  // asked lists what the compiler did with the disk: read, ask, list, resolve or
+  // write, each with the path.
+  asked []string
+  // overtaken holds the text a file gets right after it was read next.
+  overtaken map[string]string
+}
+
+func (d *residentDisk) note(act, name string) {
+  d.mutex.Lock()
+  defer d.mutex.Unlock()
+  d.asked = append(d.asked, act+" "+name)
 }
 
 var _ innervfs.FS = (*residentDisk)(nil)
@@ -805,16 +941,22 @@ func (d *residentDisk) CaseSensitivity() tspath.CaseSensitivity {
 }
 
 func (d *residentDisk) FileExists(file tspath.RootedFilePath) bool {
+  d.note("ask", file.AsString())
   _, ok := d.find(file.AsString())
   return ok
 }
 
 func (d *residentDisk) ReadFile(file tspath.RootedFilePath) (string, bool) {
+  d.note("read", file.AsString())
   found, ok := d.find(file.AsString())
+  if text, moves := d.overtaken[file.AsString()]; moves {
+    d.write(file.AsString(), text)
+  }
   return found.text, ok
 }
 
 func (d *residentDisk) WriteFile(file tspath.RootedFilePath, text string) error {
+  d.note("write", file.AsString())
   if slices.Contains(d.refused, file.AsString()) {
     return fs.ErrPermission
   }
@@ -857,6 +999,7 @@ func (d *residentDisk) DirectoryExists(directory tspath.RootedDirectoryPath) boo
 }
 
 func (d *residentDisk) GetAccessibleEntries(directory tspath.RootedDirectoryPath) innervfs.Entries {
+  d.note("list", directory.AsString())
   prefix := strings.TrimSuffix(directory.AsString(), "/") + "/"
   var entries innervfs.Entries
   d.mutex.RLock()
@@ -878,6 +1021,7 @@ func (d *residentDisk) GetAccessibleEntries(directory tspath.RootedDirectoryPath
 }
 
 func (d *residentDisk) Stat(name tspath.RootedPath) innervfs.FileInfo {
+  d.note("ask", name.AsString())
   if found, ok := d.find(name.AsString()); ok {
     return residentFileInfo{residentFile: found, name: path.Base(name.AsString())}
   }
@@ -885,6 +1029,7 @@ func (d *residentDisk) Stat(name tspath.RootedPath) innervfs.FileInfo {
 }
 
 func (d *residentDisk) Realpath(name tspath.RootedPath) tspath.RootedPath {
+  d.note("resolve", name.AsString())
   d.mutex.RLock()
   defer d.mutex.RUnlock()
   return tspath.RootedPathFromAbsolute(d.spelling(name.AsString()))

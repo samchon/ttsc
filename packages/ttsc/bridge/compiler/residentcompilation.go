@@ -20,6 +20,7 @@ import (
   innercore "github.com/microsoft/TypeScript/tsc/internal/core"
   "github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
   "github.com/microsoft/TypeScript/tsc/internal/execute/tsc"
+  innerparser "github.com/microsoft/TypeScript/tsc/internal/parser"
   innertsoptions "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
   "github.com/microsoft/TypeScript/tsc/internal/tspath"
   innervfs "github.com/microsoft/TypeScript/tsc/internal/vfs"
@@ -270,7 +271,11 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
   for _, path := range change.External {
     external[path] = struct{}{}
   }
-  var edited []*innerast.SourceFile
+  type edit struct {
+    options innerast.SourceFileParseOptions
+    text    string
+  }
+  var edited []edit
   for _, path := range change.Paths {
     name, ok := tspath.TryRootedFilePathFromAbsolute(path)
     if !ok {
@@ -291,18 +296,14 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
       return nil, false
     }
     if text != file.Text() {
-      edited = append(edited, file)
+      edited = append(edited, edit{file.ParseOptions(), text})
     }
   }
   next = c.program
-  for _, file := range edited {
-    parsed := host.GetSourceFile(file.ParseOptions())
-    if parsed == nil {
-      return nil, false
-    }
-    // The next Program takes this parse instead of making it again.
-    parsedHost := &parsedFileHost{CompilerHost: host, file: parsed}
-    if reused, _, ok := next.ReuseProgram(file.PathKey(), parsedHost, nil, nil); ok {
+  for _, change := range edited {
+    // The next Program takes this parse instead of reading the file again.
+    parsedHost := &parsedFileHost{CompilerHost: host, file: host.parse(change.options, change.text)}
+    if reused, _, ok := next.ReuseProgram(change.options.PathKey, parsedHost, nil, nil); ok {
       next = reused
       continue
     }
@@ -483,6 +484,13 @@ type parsingHost struct {
 func (h *parsingHost) GetSourceFile(options innerast.SourceFileParseOptions) *innerast.SourceFile {
   h.parsed.Add(1)
   return h.CompilerHost.GetSourceFile(options)
+}
+
+// parse parses a text that was read already, as the compiler's own host does
+// with the text it reads.
+func (h *parsingHost) parse(options innerast.SourceFileParseOptions, text string) *innerast.SourceFile {
+  h.parsed.Add(1)
+  return innerparser.ParseSourceFile(options, text, innercore.EnsureScriptKindFromFileName(options.FileName))
 }
 
 // parsedFileHost answers one file with the parse that was already made of it.
