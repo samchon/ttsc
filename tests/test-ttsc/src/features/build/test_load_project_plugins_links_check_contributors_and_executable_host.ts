@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
 import type { BuildExecution as BuildExecutionType } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
 import type { BuildTiming as BuildTimingType } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildTiming";
+import type { ResidentTransformServeHosts as ResidentTransformServeHostsType } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHosts";
+import type { OwnedSynchronousProcess as OwnedSynchronousProcessType } from "../../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
 import type { loadProjectPlugins as loadProjectPluginsType } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -14,24 +17,26 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * executable transform host declaring `preservesCheckSources`, while keeping
  * legacy executable hosts separate.
  *
- * 1. Build a self-contained Go check module (with a contributor package), a linked
- *    transform, and an executable transform host (with and without
- *    `preservesCheckSources`).
- * 2. Transform two source versions with the check alone. Its adapter must run
- *    twice in one process and preserve each original source verbatim. Load
- *    check + contributor + linked transform and run the shared native check,
- *    asserting both the check adapter and its contributor ran in one binary and
- *    a warm reload reuses the cache.
- * 3. Load check + contributor + executable transform host declaring
- *    `preservesCheckSources`, verifying shared binary, standalone fallback when
- *    `skipStandaloneCheck` returns false, and real single-Program execution.
- * 4. Load check + contributor + legacy executable transform host without
- *    `preservesCheckSources`, asserting separate binaries and no shared plan.
+ * Each host links TypeScript-Go, which dominates this case. A composition whose
+ * runtime another step already executes is therefore proven by the packages its
+ * `go build` receives (#2226).
  *
- * @evidence contracts/testing.md#behavioral-verification Real Go compilation through loadProjectPlugins and real child execution through BuildExecution.runSharedNativeCheck exercise the complete loader, workspace overlay, contributor init and driver dispatch pipeline.
- * @evidence contracts/testing.md#independent-expectations Authored contributor registration strings and host marker output prove both check contributors and transform host ran in the same binary and Program.
- * @evidence contracts/testing.md#distinguishing-cases Check contributors with a linked transform, check contributors with an opted-in executable host, standalone fallback when skipStandaloneCheck declines, and a legacy executable host without preservesCheckSources cover all four loader paths.
- * @evidence contracts/testing.md#execution-ownership The test owns its temporary fixture project and isolated plugin cache directory without touching repository packages.
+ * 1. Record the `go build` of each composition: check + linked transform with a
+ *    warm reload, check + executable host, the standalone fallback when
+ *    `skipStandaloneCheck` declines, and a legacy host without
+ *    `preservesCheckSources`. Assert the packages in each host, which plugins
+ *    share a binary and which shared check is planned.
+ * 2. Link the check alone and transform two source versions. Its adapter must run
+ *    twice in one process, report through its contributor and preserve each
+ *    original source verbatim.
+ * 3. Link the check and a linked transform into the executable host and run the
+ *    shared native check: both registrations and the host must run in one
+ *    process.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production loader selects, keys and composes every host. The command seam runs each real Go command except `go build` of the recorded loads; two hosts are compiled by Go and executed through TtscCompiler and BuildExecution.runSharedNativeCheck.
+ * @evidence contracts/testing.md#independent-expectations Literal entry and package names state what each host must contain. Authored registration strings and markers prove which code ran in a linked host.
+ * @evidence contracts/testing.md#distinguishing-cases A linked transform, an opted-in executable host, a declined standalone skip, a legacy host, a check without a transform and a host with both kinds cover every loader path. The exact build list also fails when a load compiles a host again.
+ * @evidence contracts/testing.md#execution-ownership The test owns its temporary project, the cache of recorded builds and their lock retirements. The linked hosts come from the run's shared plugin cache. No repository package is written.
  */
 export async function test_load_project_plugins_links_check_contributors_and_executable_host(): Promise<void> {
   const root = TestProject.physicalPath(
@@ -236,31 +241,51 @@ export async function test_load_project_plugins_links_check_contributors_and_exe
     require("./lib/compiler/internal/build/BuildTiming.js") as {
       BuildTiming: typeof BuildTimingType;
     };
+  const { OwnedSynchronousProcess } =
+    require("./lib/internal/OwnedSynchronousProcess.js") as {
+      OwnedSynchronousProcess: typeof OwnedSynchronousProcessType;
+    };
+  const { ResidentTransformServeHosts } =
+    require("./lib/compiler/internal/ResidentTransformServeHosts.js") as {
+      ResidentTransformServeHosts: typeof ResidentTransformServeHostsType;
+    };
+  const { TtscCompiler } =
+    require("./lib/TtscCompiler.js") as typeof import("../../../../../packages/ttsc/src/TtscCompiler");
 
-  const cacheDir = path.join(root, ".cache");
   const load = (
-    entries: { transform: string }[],
-    skipStandaloneCheck?: Parameters<
+    cacheDir: string,
+    transforms: readonly string[],
+    skipStandaloneCheck: Parameters<
       typeof loadProjectPlugins
     >[0]["skipStandaloneCheck"],
-  ) =>
-    loadProjectPlugins({
+  ) => {
+    const loaded = loadProjectPlugins({
       binary: process.execPath,
       cacheDir,
       cwd: root,
-      entries,
+      entries: ["check", ...transforms].map((name) => ({
+        transform: `./plugins/${name}.cjs`,
+      })),
       skipStandaloneCheck,
       tsconfig: path.join(root, "tsconfig.json"),
     });
-
+    return {
+      check: loaded.nativePlugins.find((p) => p.stage === "check")!,
+      loaded,
+      transforms: loaded.nativePlugins.filter((p) => p.stage === "transform"),
+    };
+  };
   const baseContext = BuildExecution.resolveExecutionContext({
     cwd: root,
     plugins: false,
     binary: process.execPath,
   });
+  const plan = (composition: ReturnType<typeof load>) =>
+    BuildExecution.planSharedNativeCheck(
+      { emit: false },
+      { ...baseContext, nativePlugins: composition.loaded.nativePlugins },
+    );
 
-  const { TtscCompiler } =
-    require("./lib/TtscCompiler.js") as typeof import("../../../../../packages/ttsc/src/TtscCompiler");
   fs.mkdirSync(path.join(root, "node_modules"), { recursive: true });
   fs.symlinkSync(
     fs.realpathSync.native(
@@ -269,153 +294,169 @@ export async function test_load_project_plugins_links_check_contributors_and_exe
     path.join(root, "node_modules", "typescript"),
     process.platform === "win32" ? "junction" : "dir",
   );
+
+  // 1. Recorded compositions. Every Go command but `go build` runs, so Go still
+  // resolves and classifies the packages of each composed workspace.
+  const builds: { contributors: string[]; entry: string }[] = [];
+  const retirements = new Set<Promise<unknown>>();
+  const scope: OwnedSynchronousProcessType.Scope = {
+    cancel: new SharedArrayBuffer(4),
+    launch: (command, args, options) => {
+      if (args[0] !== "build") return spawnSync(command, [...args], options);
+      assert.ok(typeof options.cwd === "string");
+      const contributors = path.join(options.cwd, "contrib");
+      const build = {
+        contributors: fs.existsSync(contributors)
+          ? fs.readdirSync(contributors).sort()
+          : [],
+        entry: args.at(-1)!,
+      };
+      builds.push(build);
+      fs.writeFileSync(
+        path.join(options.cwd, args[args.indexOf("-o") + 1]!),
+        JSON.stringify(build),
+      );
+      return {
+        output: [null, Buffer.alloc(0), Buffer.alloc(0)],
+        pid: 0,
+        signal: null,
+        status: 0,
+        stderr: Buffer.alloc(0),
+        stdout: Buffer.alloc(0),
+      };
+    },
+    retirements,
+  };
+  const recorded = (
+    transforms: readonly string[],
+    skipStandaloneCheck: Parameters<typeof load>[2],
+  ) => {
+    const composition = OwnedSynchronousProcess.run(scope, () =>
+      load(path.join(root, ".cache"), transforms, skipStandaloneCheck),
+    );
+    return { ...composition, builds: builds.splice(0) };
+  };
+  const linkedCheck = [
+    "zz_linked_check",
+    "zz_linked_check_contrib_000000_evidence",
+  ];
+  try {
+    // Check with its contributor and a linked transform: one utility host.
+    const utility = recorded(["linked-transform"], true);
+    assert.deepEqual(utility.builds, [
+      {
+        contributors: ["linked_000001", ...linkedCheck],
+        entry: "./cmd/utility-host",
+      },
+    ]);
+    assert.equal(utility.check.linkedCheck, true);
+    assert.equal(utility.check.binary, utility.transforms[0]!.binary);
+    assert.ok(
+      Object.prototype.hasOwnProperty.call(
+        utility.loaded.pluginSources,
+        path.join(root, "contrib-rule"),
+      ),
+      "pluginSources must include the linked check contributor directory",
+    );
+    assert.equal(plan(utility)?.host, utility.transforms[0]);
+
+    // A warm reload selects the same host and builds nothing.
+    const warm = recorded(["linked-transform"], true);
+    assert.deepEqual(warm.builds, []);
+    assert.equal(warm.check.binary, utility.check.binary);
+
+    // An executable host that preserves check sources takes the check in.
+    const executable = recorded(["exec-transform"], true);
+    assert.deepEqual(executable.builds, [
+      { contributors: linkedCheck, entry: "." },
+    ]);
+    assert.equal(executable.check.linkedCheck, true);
+    assert.equal(executable.check.binary, executable.transforms[0]!.binary);
+    assert.equal(plan(executable)?.host, executable.transforms[0]);
+
+    // An emitting build or a watch declines the skip and needs the check alone.
+    const fallback = recorded(["exec-transform"], () => false);
+    assert.deepEqual(fallback.builds, [
+      { contributors: ["evidence"], entry: "./cmd" },
+    ]);
+    assert.equal(fallback.check.linkedCheck, true);
+    assert.equal(fallback.transforms[0]!.binary, executable.check.binary);
+    assert.notEqual(fallback.check.binary, fallback.transforms[0]!.binary);
+
+    // A host without preservesCheckSources stays separate and plans nothing.
+    const legacy = recorded(["legacy-exec-transform"], true);
+    assert.deepEqual(legacy.builds, [{ contributors: [], entry: "." }]);
+    assert.equal(legacy.check.linkedCheck, undefined);
+    assert.equal(legacy.check.binary, fallback.check.binary);
+    assert.notEqual(legacy.check.binary, legacy.transforms[0]!.binary);
+    assert.equal(plan(legacy), undefined);
+  } finally {
+    // The build locks end their heartbeats before the fixture is released.
+    assert.deepEqual(
+      (await Promise.allSettled(retirements)).filter(
+        (result) => result.status === "rejected",
+      ),
+      [],
+    );
+  }
+
+  // 2. The check without a transform, answered by one resident utility host.
   const pids = path.join(root, "check-pids");
   const compiler = new TtscCompiler({
     cwd: root,
-    cacheDir,
+    cacheDir: TestProject.sharedPluginCache(),
     tsconfig: path.join(root, "tsconfig.json"),
     plugins: [{ transform: "./plugins/check.cjs" }],
     env: { PROBE_PIDS: pids },
   });
   const file = path.join(root, "src/index.ts");
-  for (const value of [42, 43]) {
-    const source = `export   const answer = ${value}; // retained\n`;
-    fs.writeFileSync(file, source);
-    const answer = await compiler.transformAsync();
-    assert.equal(answer.type, "success", JSON.stringify(answer).slice(0, 500));
-    if (answer.type === "success")
+  try {
+    for (const value of [42, 43]) {
+      const source = `export   const answer = ${value}; // retained\n`;
+      fs.writeFileSync(file, source);
+      const answer = await compiler.transformAsync();
+      assert.equal(
+        answer.type,
+        "success",
+        JSON.stringify(answer).slice(0, 500),
+      );
       assert.equal(answer.typescript["src/index.ts"], source);
+      assert.deepEqual(
+        answer.diagnostics?.map(({ category, messageText }) => [
+          category,
+          messageText,
+        ]),
+        [["warning", "linked-check:evidence-probe"]],
+      );
+    }
+  } finally {
+    ResidentTransformServeHosts.dispose();
   }
   const checks = fs.readFileSync(pids, "utf8").trim().split(/\r?\n/);
   assert.equal(checks.length, 2);
   assert.equal(new Set(checks).size, 1);
 
-  // Case 1: Check plugin WITH contributor + linked transform -> 1 shared utility binary.
-  const utilityLoad = load(
-    [
-      { transform: "./plugins/check.cjs" },
-      { transform: "./plugins/linked-transform.cjs" },
-    ],
+  // 3. One executable host holds the linked transform and the check, in the
+  // order the native registrations are addressed by.
+  const shared = load(
+    TestProject.sharedPluginCache(),
+    ["linked-transform", "exec-transform"],
     true,
   );
-  const utilityCheck = utilityLoad.nativePlugins.find(
-    (p) => p.stage === "check",
-  )!;
-  const utilityTransform = utilityLoad.nativePlugins.find(
-    (p) => p.stage === "transform",
-  )!;
-  assert.equal(utilityCheck.linkedCheck, true);
-  assert.equal(utilityCheck.binary, utilityTransform.binary);
-  assert.ok(
-    Object.prototype.hasOwnProperty.call(
-      utilityLoad.pluginSources,
-      path.join(root, "contrib-rule"),
-    ),
-    "pluginSources must include the linked check contributor directory",
+  assert.equal(shared.check.linkedCheck, true);
+  assert.deepEqual(
+    shared.loaded.nativePlugins.map((plugin) => plugin.binary),
+    Array(3).fill(shared.check.binary),
   );
-
-  // Warm reload reuses the exact same cached binary and records selection answers.
-  const utilityWarm = load(
-    [
-      { transform: "./plugins/check.cjs" },
-      { transform: "./plugins/linked-transform.cjs" },
-    ],
-    true,
-  );
-  assert.equal(
-    utilityWarm.nativePlugins.find((p) => p.stage === "check")!.binary,
-    utilityCheck.binary,
-  );
-
-  const utilityExecution = {
-    ...baseContext,
-    nativePlugins: utilityLoad.nativePlugins,
-  };
-  const utilityPlan = BuildExecution.planSharedNativeCheck(
-    { emit: false },
-    utilityExecution,
-  );
-  assert.ok(utilityPlan);
-  const utilityResult = BuildExecution.runSharedNativeCheck(
-    utilityPlan,
-    utilityExecution,
+  const sharedPlan = plan(shared);
+  assert.ok(sharedPlan);
+  assert.equal(sharedPlan.host.kind, "executable");
+  const result = BuildExecution.runSharedNativeCheck(
+    sharedPlan,
+    { ...baseContext, nativePlugins: shared.loaded.nativePlugins },
     BuildTiming.createBuildTiming({}),
   );
-  assert.equal(utilityResult.status, 0, utilityResult.stderr);
-  assert.match(utilityResult.stderr, /linked-check:evidence-probe/);
-
-  // Case 2: Check plugin WITH contributor + executable transform host declaring preservesCheckSources -> 1 shared binary.
-  const execLoad = load(
-    [
-      { transform: "./plugins/check.cjs" },
-      { transform: "./plugins/exec-transform.cjs" },
-    ],
-    true,
-  );
-  const execCheck = execLoad.nativePlugins.find((p) => p.stage === "check")!;
-  const execTransform = execLoad.nativePlugins.find(
-    (p) => p.stage === "transform",
-  )!;
-  assert.equal(execCheck.linkedCheck, true);
-  assert.equal(execCheck.binary, execTransform.binary);
-
-  const execExecution = {
-    ...baseContext,
-    nativePlugins: execLoad.nativePlugins,
-  };
-  const execPlan = BuildExecution.planSharedNativeCheck(
-    { emit: false },
-    execExecution,
-  );
-  assert.ok(execPlan);
-  assert.equal(execPlan.host, execTransform);
-  const execResult = BuildExecution.runSharedNativeCheck(
-    execPlan,
-    execExecution,
-    BuildTiming.createBuildTiming({}),
-  );
-  assert.equal(execResult.status, 0, execResult.stderr);
-  assert.match(execResult.stdout, /exec-host-ok/);
-  assert.match(execResult.stderr, /linked-check:evidence-probe/);
-
-  // Case 3: Standalone fallback when skipStandaloneCheck declines (e.g. emitting build or watch).
-  const execWithStandalone = load(
-    [
-      { transform: "./plugins/check.cjs" },
-      { transform: "./plugins/exec-transform.cjs" },
-    ],
-    () => false,
-  );
-  const fallbackCheck = execWithStandalone.nativePlugins.find(
-    (p) => p.stage === "check",
-  )!;
-  const fallbackTransform = execWithStandalone.nativePlugins.find(
-    (p) => p.stage === "transform",
-  )!;
-  assert.equal(fallbackCheck.linkedCheck, true);
-  assert.notEqual(fallbackCheck.binary, fallbackTransform.binary);
-
-  // Case 4: Legacy executable transform host WITHOUT preservesCheckSources stays separate.
-  const legacyLoad = load(
-    [
-      { transform: "./plugins/check.cjs" },
-      { transform: "./plugins/legacy-exec-transform.cjs" },
-    ],
-    true,
-  );
-  const legacyCheck = legacyLoad.nativePlugins.find(
-    (p) => p.stage === "check",
-  )!;
-  const legacyTransform = legacyLoad.nativePlugins.find(
-    (p) => p.stage === "transform",
-  )!;
-  assert.equal(legacyCheck.linkedCheck, undefined);
-  assert.notEqual(legacyCheck.binary, legacyTransform.binary);
-  assert.equal(
-    BuildExecution.planSharedNativeCheck(
-      { emit: false },
-      { ...baseContext, nativePlugins: legacyLoad.nativePlugins },
-    ),
-    undefined,
-  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /exec-host-ok/);
+  assert.match(result.stderr, /linked-check:evidence-probe/);
 }
