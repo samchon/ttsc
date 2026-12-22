@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheFileUse";
 import { ProcessTree } from "./ProcessTree";
 import { workspaceReferenceDependencies } from "./workspaceReferenceDependencies";
 import { writeRuntimeManifest } from "./writeRuntimeManifest";
@@ -178,6 +179,9 @@ export namespace RuntimeDependencyPrebuild {
    * entries of one config, such as a server and its test runner, reach
    * different projects, and under one name each run replaced the other's list.
    *
+   * An equal record stays in place and only its use is recorded, so an
+   * unchanged run writes no list (samchon/ttsc#2459).
+   *
    * @param props.runDirs The run directories whose processes noted projects.
    * @param props.completed Whether the program ended by itself. An interrupted
    *   one may not have reached its dependencies, so its empty list is dropped.
@@ -187,12 +191,12 @@ export namespace RuntimeDependencyPrebuild {
    * @param props.plugins The run's plugin policy.
    * @param props.canChange Current directory qualification for system storage.
    * @evidence contracts/common.md#principled-implementation The record holds the sorted distinct projects of this run, replacing the same entry's previous run's; an empty one states that a completed program served none.
-   * @evidence contracts/common.md#clear-and-simple-design One read per run directory and one atomic write.
+   * @evidence contracts/common.md#clear-and-simple-design One read per run directory and at most one atomic write.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An interrupted run that served no dependency leaves the record as it was, and an unreadable note writes nothing instead of an empty list.
    * @evidence contracts/common.md#meaningful-documentation The prose states when to call it.
    * @evidence contracts/portability.md#os-neutral-implementation Native read, write and rename within the store.
    * @evidence contracts/performance.md#efficient-algorithms Linear in the noted lines.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The record is a hint for later runs.
+   * @evidence contracts/performance.md#reuse-equivalent-work A record that already holds this list is kept.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One record per entry and policy, collected with the store's other files.
    */
   export function remember(props: {
@@ -221,6 +225,14 @@ export namespace RuntimeDependencyPrebuild {
       )
         return;
       const record = recordFile(props);
+      const recorded = readRecord(record, props.canChange !== undefined);
+      if (
+        recorded?.length === projects.length &&
+        recorded.every((project, index) => project === projects[index])
+      ) {
+        recordCacheFileUse(record);
+        return;
+      }
       const temporary = `${record}.${process.pid}.${crypto.randomUUID()}.tmp`;
       fs.mkdirSync(props.store, { recursive: true });
       fs.writeFileSync(temporary, JSON.stringify(projects), { flag: "wx" });
@@ -624,7 +636,10 @@ export namespace RuntimeDependencyPrebuild {
     const inherited = props.inherited ?? process.env;
     if (inherited.TTSX_RUNTIME_PREBUILD === "1") return [];
     if (props.canChange?.(props.store) === false) return [];
-    const recorded = readRecord(props);
+    const recorded = readRecord(
+      recordFile(props),
+      props.systemProjectRoots !== undefined,
+    );
     return (
       recorded ??
       workspaceReferenceDependencies(
@@ -635,15 +650,11 @@ export namespace RuntimeDependencyPrebuild {
     ).filter((project) => path.isAbsolute(project) && fs.existsSync(project));
   }
 
-  /** The recorded list of one entry, or undefined without a valid one. */
-  function readRecord(
-    props: Parameters<typeof start>[0],
-  ): string[] | undefined {
+  /** The list a record holds, or undefined without a valid one. */
+  function readRecord(record: string, guarded: boolean): string[] | undefined {
     try {
-      const record = recordFile(props);
       let text: string;
-      if (props.systemProjectRoots === undefined)
-        text = fs.readFileSync(record, "utf8");
+      if (!guarded) text = fs.readFileSync(record, "utf8");
       else {
         const descriptor = openHint(record, false);
         try {
