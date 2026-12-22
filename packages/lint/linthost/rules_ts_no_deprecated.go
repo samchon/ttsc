@@ -5,9 +5,8 @@
 // the dependency at the reference site. typescript-eslint:
 // https://typescript-eslint.io/rules/no-deprecated/
 //
-// Type-aware. The rule visits the AST kinds that name a symbol —
-// bare identifiers, property-access expressions, call / new
-// expressions, and JSX opening / self-closing tag names — and asks the
+// Type-aware. The rule visits each identifier, which every reference ends
+// with: the tail of a property access, a callee, a JSX tag name. It asks the
 // Checker for the symbol at the reference location, through its imports.
 // When a declaration carries a `@deprecated` JSDoc tag (attached either
 // to itself or to its statement — JSDoc on a VariableStatement covers
@@ -15,19 +14,12 @@
 // the reason when the tag gives one. A call is judged by the overload it
 // resolves to.
 //
-// To avoid double-firing and silencing the deprecation site itself:
-//
-//   - identifiers at a declaration-name position (`function foo`,
-//     `const foo`, `class Foo`, …) are skipped — they are the marker,
-//     not a reference;
-//   - the bare-identifier arm reports the canonical reference position
-//     for property-access tails, JSX tag names, and call / new callees,
-//     so the CallExpression, NewExpression, PropertyAccessExpression,
-//     and JSX-element arms register only to keep the rule honest about
-//     what it inspects — they don't report a second time.
+// Identifiers at a declaration-name position (`function foo`, `const foo`,
+// `class Foo`, …) are skipped — they are the marker, not a reference.
 package linthost
 
 import (
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -40,28 +32,9 @@ func (noDeprecated) NeedsTypeChecker() bool {
   return true
 }
 func (noDeprecated) Visits() []shimast.Kind {
-  return []shimast.Kind{
-    shimast.KindIdentifier,
-    shimast.KindPropertyAccessExpression,
-    shimast.KindCallExpression,
-    shimast.KindNewExpression,
-    shimast.KindJsxOpeningElement,
-    shimast.KindJsxSelfClosingElement,
-  }
+  return []shimast.Kind{shimast.KindIdentifier}
 }
 func (noDeprecated) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
-  // All non-identifier kinds delegate to the identifier walk for
-  // reporting — they're listed in Visits() to keep the contract
-  // explicit about which structural shapes carry symbol references,
-  // but the actual diagnostic is emitted once per identifier so a
-  // chain like `obj.method()` reports the `method` identifier, not
-  // the surrounding PropertyAccess and CallExpression as well.
-  if node.Kind != shimast.KindIdentifier {
-    return
-  }
   if noDeprecatedSkipIdentifier(node) {
     return
   }
@@ -94,11 +67,7 @@ func (noDeprecated) Check(ctx *Context, node *shimast.Node) {
   if tag == nil {
     return
   }
-  name := identifierText(node)
-  if name == "" {
-    name = shimast.SymbolNameOf(symbol)
-  }
-  message := "`" + name + "` is deprecated."
+  message := "`" + identifierText(node) + "` is deprecated."
   if comment := jsdocDeprecatedComment(tag); comment != "" {
     message = message + " " + comment
   }
@@ -116,10 +85,7 @@ func noDeprecatedSymbolOf(ctx *Context, node *shimast.Node) *shimast.Symbol {
     element := parent.AsBindingElement()
     names := element.PropertyName == node || element.PropertyName == nil && element.Name() == node
     if names && element.DotDotDotToken == nil && parent.Parent.Kind == shimast.KindObjectBindingPattern {
-      if source := ctx.Checker.GetTypeAtLocation(parent.Parent); source != nil {
-        return ctx.Checker.GetPropertyOfType(source, identifierText(node))
-      }
-      return nil
+      return ctx.Checker.GetPropertyOfType(ctx.Checker.GetTypeAtLocation(parent.Parent), identifierText(node))
     }
   }
   return ctx.Checker.GetSymbolAtLocation(node)
@@ -134,15 +100,11 @@ func noDeprecatedTagOfUse(ctx *Context, node *shimast.Node, symbol *shimast.Symb
   }
   child, parent := outsideWrappers(child)
   called := false
-  if parent != nil {
-    switch parent.Kind {
-    case shimast.KindCallExpression:
-      called = parent.AsCallExpression().Expression == child
-    case shimast.KindNewExpression:
-      called = parent.AsNewExpression().Expression == child
-    case shimast.KindTaggedTemplateExpression:
-      called = parent.AsTaggedTemplateExpression().Tag == child
-    }
+  switch parent.Kind {
+  case shimast.KindCallExpression, shimast.KindNewExpression:
+    called = parent.Expression() == child
+  case shimast.KindTaggedTemplateExpression:
+    called = parent.AsTaggedTemplateExpression().Tag == child
   }
   if called {
     if signature := ctx.Checker.GetResolvedSignature(parent); signature != nil && signature.Declaration() != nil {
@@ -150,10 +112,8 @@ func noDeprecatedTagOfUse(ctx *Context, node *shimast.Node, symbol *shimast.Symb
       if tag := deprecatedJSDocTagOf(declaration); tag != nil {
         return tag
       }
-      for _, candidate := range shimast.SymbolDeclarationsOf(symbol) {
-        if candidate == declaration {
-          return nil
-        }
+      if slices.Contains(shimast.SymbolDeclarationsOf(symbol), declaration) {
+        return nil
       }
     }
   }
@@ -175,9 +135,6 @@ func noDeprecatedTagOfUse(ctx *Context, node *shimast.Node, symbol *shimast.Symb
 // declaration kind without enumerating each one here.
 func noDeprecatedSkipIdentifier(node *shimast.Node) bool {
   parent := node.Parent
-  if parent == nil {
-    return true
-  }
   switch parent.Kind {
   case shimast.KindQualifiedName:
     return parent.AsQualifiedName().Left == node
@@ -185,36 +142,24 @@ func noDeprecatedSkipIdentifier(node *shimast.Node) bool {
     shimast.KindNamespaceImport, shimast.KindNamespaceExport:
     return true
   }
-  for parent != nil && parent.Kind == shimast.KindPropertyAccessExpression {
+  for parent.Kind == shimast.KindPropertyAccessExpression {
     parent = parent.Parent
   }
-  return parent != nil && parent.Kind == shimast.KindJsxClosingElement
+  return parent.Kind == shimast.KindJsxClosingElement
 }
 
 // noDeprecatedLocationIsDeclarationName reports whether `loc` is the
 // name node of one of `symbol`'s declarations — i.e. the deprecation
 // marker itself rather than a reference site.
 func noDeprecatedLocationIsDeclarationName(loc *shimast.Node, symbol *shimast.Symbol) bool {
-  if loc == nil || symbol == nil {
-    return false
-  }
-  for _, decl := range shimast.SymbolDeclarationsOf(symbol) {
-    if decl == nil {
-      continue
-    }
-    if decl.Name() == loc {
-      return true
-    }
-  }
-  return false
+  return slices.ContainsFunc(shimast.SymbolDeclarationsOf(symbol), func(declaration *shimast.Node) bool {
+    return declaration.Name() == loc
+  })
 }
 
 // findDeprecatedJSDocTag walks the symbol's declarations for a
 // `@deprecated` JSDoc tag and returns the first one found.
 func findDeprecatedJSDocTag(symbol *shimast.Symbol) *shimast.Node {
-  if symbol == nil {
-    return nil
-  }
   for _, decl := range shimast.SymbolDeclarationsOf(symbol) {
     if tag := deprecatedJSDocTagOf(decl); tag != nil {
       return tag
@@ -231,11 +176,11 @@ func findDeprecatedJSDocTag(symbol *shimast.Symbol) *shimast.Node {
 func deprecatedJSDocTagOf(node *shimast.Node) *shimast.Node {
   for n := node; n != nil; n = n.Parent {
     for _, jsdoc := range n.JSDoc(nil) {
-      data := jsdoc.AsJSDoc()
-      if data == nil || data.Tags == nil {
+      tags := jsdoc.AsJSDoc().Tags
+      if tags == nil {
         continue
       }
-      for _, tag := range data.Tags.Nodes {
+      for _, tag := range tags.Nodes {
         if tag.Kind == shimast.KindJSDocDeprecatedTag {
           return tag
         }
@@ -260,7 +205,7 @@ func jsdocDeprecatedComment(tag *shimast.Node) string {
   // break behind the link, so the source tells whether the next word is apart.
   // `{@link https://a.b}` has the name `https`.
   separator := func(end int) string {
-    if file != nil && end < len(file.Text()) && strings.IndexByte(" \t\r\n", file.Text()[end]) >= 0 {
+    if end < len(file.Text()) && strings.IndexByte(" \t\r\n", file.Text()[end]) >= 0 {
       return " "
     }
     return ""

@@ -12,10 +12,8 @@ import (
 )
 
 // noForInArray fires on `for (... in <expr>)` when the Checker reports that
-// `<expr>` is an array or tuple type. Type-aware: without a Checker the rule
-// cannot tell an array from a plain record-shaped object, so it bails to
-// avoid false positives. A union like `number[] | string[]` is still
-// array-like because every constituent is.
+// `<expr>` is an array or tuple type. A union like `number[] | string[]` is
+// still array-like because every constituent is.
 type noForInArray struct{}
 
 func (noForInArray) Name() string { return "typescript/no-for-in-array" }
@@ -26,21 +24,9 @@ func (noForInArray) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindForInStatement}
 }
 func (noForInArray) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
+  if noForInArrayIsArrayLike(ctx.Checker, ctx.Checker.GetTypeAtLocation(node.Expression())) {
+    ctx.Report(node, "Iterating an array with `for...in` yields enumerable property names (as strings), including inherited members. Use `for...of`, `forEach`, or an indexed `for` loop instead.")
   }
-  stmt := node.AsForInOrOfStatement()
-  if stmt == nil || stmt.Expression == nil {
-    return
-  }
-  t := ctx.Checker.GetTypeAtLocation(stmt.Expression)
-  if t == nil {
-    return
-  }
-  if !noForInArrayIsArrayLike(ctx.Checker, t) {
-    return
-  }
-  ctx.Report(node, "Iterating an array with `for...in` yields enumerable property names (as strings), including inherited members. Use `for...of`, `forEach`, or an indexed `for` loop instead.")
 }
 
 // noForInArrayIsArrayLike reports whether t is provably an array or tuple.
@@ -51,21 +37,12 @@ func (noForInArray) Check(ctx *Context, node *shimast.Node) {
 // they leak from generic helpers and would explode the false-positive volume
 // on otherwise legitimate `for...in` over a genuinely-keyed object.
 func noForInArrayIsArrayLike(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  if checker == nil || t == nil {
-    return false
-  }
+  t = typeBehindParameter(checker, t)
   flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return false
-  }
-  if flags&shimchecker.TypeFlagsInstantiableNonPrimitive != 0 {
-    constraint := checker.GetBaseConstraintOfType(t)
-    return constraint != t && noForInArrayIsArrayLike(checker, constraint)
-  }
   if flags&shimchecker.TypeFlagsUnion != 0 {
     found := false
     for _, part := range t.Types() {
-      if part == nil || part.Flags()&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined) != 0 {
+      if part.Flags()&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined) != 0 {
         continue
       }
       if !noForInArrayIsArrayLike(checker, part) {
@@ -83,13 +60,7 @@ func noForInArrayIsArrayLike(checker *shimchecker.Checker, t *shimchecker.Type) 
     }
     return false
   }
-  if shimchecker.Checker_isArrayType(checker, t) {
-    return true
-  }
-  if shimchecker.IsTupleType(t) {
-    return true
-  }
-  return false
+  return shimchecker.Checker_isArrayType(checker, t) || shimchecker.IsTupleType(t)
 }
 
 func init() {

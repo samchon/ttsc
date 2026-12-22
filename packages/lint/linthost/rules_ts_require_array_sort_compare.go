@@ -27,23 +27,10 @@ func (requireArraySortCompare) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (requireArraySortCompare) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return
-  }
   // Only fire when the callee is a property access ending in `.sort`
   // or `.toSorted` and the call passes zero arguments.
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
-  if !ok || (method != "sort" && method != "toSorted") {
-    return
-  }
-  if call.Arguments != nil && len(call.Arguments.Nodes) > 0 {
-    return
-  }
-  if receiver == nil {
+  receiver, method, ok := promisePropertyAccessParts(node.Expression())
+  if !ok || (method != "sort" && method != "toSorted") || len(node.Arguments()) != 0 {
     return
   }
   // `list?.sort()` sorts whenever there is a list.

@@ -6,11 +6,6 @@
 // explicitly (`if (true)`, deleting the dead arm, or widening the type)
 // is the fix. typescript-eslint:
 // https://typescript-eslint.io/rules/no-unnecessary-condition/
-//
-// Type-aware. Without a Checker the rule cannot tell `null` apart from
-// `string | null`, so Context.Checker == nil short-circuits each Check to
-// a no-op the way `strict-boolean-expressions` and `no-misused-promises`
-// do.
 package linthost
 
 import (
@@ -48,40 +43,21 @@ func (noUnnecessaryCondition) Visits() []shimast.Kind {
   }
 }
 func (noUnnecessaryCondition) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
   switch node.Kind {
-  case shimast.KindIfStatement:
-    if stmt := node.AsIfStatement(); stmt != nil {
-      noUnnecessaryConditionReport(ctx, stmt.Expression)
-    }
-  case shimast.KindWhileStatement:
-    if stmt := node.AsWhileStatement(); stmt != nil {
-      noUnnecessaryConditionReport(ctx, stmt.Expression)
-    }
-  case shimast.KindDoStatement:
-    if stmt := node.AsDoStatement(); stmt != nil {
-      noUnnecessaryConditionReport(ctx, stmt.Expression)
-    }
+  case shimast.KindIfStatement, shimast.KindWhileStatement, shimast.KindDoStatement:
+    noUnnecessaryConditionReport(ctx, node.Expression())
   case shimast.KindForStatement:
-    if stmt := node.AsForStatement(); stmt != nil {
-      noUnnecessaryConditionReport(ctx, stmt.Condition)
+    if condition := node.AsForStatement().Condition; condition != nil {
+      noUnnecessaryConditionReport(ctx, condition)
     }
   case shimast.KindConditionalExpression:
-    if expr := node.AsConditionalExpression(); expr != nil {
-      noUnnecessaryConditionReport(ctx, expr.Condition)
-    }
+    noUnnecessaryConditionReport(ctx, node.AsConditionalExpression().Condition)
   case shimast.KindPrefixUnaryExpression:
-    expr := node.AsPrefixUnaryExpression()
-    if expr != nil && expr.Operator == shimast.KindExclamationToken {
+    if expr := node.AsPrefixUnaryExpression(); expr.Operator == shimast.KindExclamationToken {
       noUnnecessaryConditionReport(ctx, expr.Operand)
     }
   case shimast.KindBinaryExpression:
     bin := node.AsBinaryExpression()
-    if bin == nil || bin.OperatorToken == nil {
-      return
-    }
     // Only `&&` / `||` test their left operand for truthiness. `??`
     // short-circuits on nullish, not on falsy, and is intentionally
     // out of scope — its dedicated rule
@@ -99,24 +75,15 @@ func (noUnnecessaryCondition) Check(ctx *Context, node *shimast.Node) {
 // the right operand of a tested `&&` / `||` is picked up here. Wrapping
 // parens are skipped via stripParens.
 func noUnnecessaryConditionReport(ctx *Context, expr *shimast.Node) {
-  if expr == nil {
-    return
-  }
   expr = stripParens(expr)
-  if expr == nil {
-    return
-  }
-  if expr.Kind == shimast.KindBinaryExpression {
-    bin := expr.AsBinaryExpression()
-    if bin != nil && bin.OperatorToken != nil {
-      switch bin.OperatorToken.Kind {
-      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken:
-        noUnnecessaryConditionReport(ctx, bin.Right)
-        return
-      }
-    }
-  }
   switch expr.Kind {
+  case shimast.KindBinaryExpression:
+    bin := expr.AsBinaryExpression()
+    switch bin.OperatorToken.Kind {
+    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken:
+      noUnnecessaryConditionReport(ctx, bin.Right)
+      return
+    }
   case shimast.KindTrueKeyword, shimast.KindFalseKeyword:
     // `while (true)` names its intent, which is what the rule asks for.
     return
@@ -128,16 +95,11 @@ func noUnnecessaryConditionReport(ctx *Context, expr *shimast.Node) {
     ctx.Report(expr, "Unnecessary conditional, value is always truthy.")
     return
   }
-  t := ctx.Checker.GetTypeAtLocation(expr)
-  if t == nil {
-    return
-  }
-  switch noUnnecessaryConditionEvaluate(ctx.Checker, t) {
+  switch noUnnecessaryConditionEvaluate(ctx.Checker, ctx.Checker.GetTypeAtLocation(expr)) {
   case truthStateAlwaysTruthy:
-    if noUnnecessaryConditionMayBeMissing(ctx.Checker, expr) {
-      return
+    if !noUnnecessaryConditionMayBeMissing(ctx.Checker, expr) {
+      ctx.Report(expr, "Unnecessary conditional, value is always truthy.")
     }
-    ctx.Report(expr, "Unnecessary conditional, value is always truthy.")
   case truthStateAlwaysFalsy:
     ctx.Report(expr, "Unnecessary conditional, value is always falsy.")
   }
@@ -147,7 +109,7 @@ func noUnnecessaryConditionReport(ctx *Context, expr *shimast.Node) {
 // an index signature or an array, at its end or before a `?.` of its chain. The
 // declared type leaves out the `undefined` of an absent entry.
 func noUnnecessaryConditionMayBeMissing(checker *shimchecker.Checker, expr *shimast.Node) bool {
-  for expr = stripParens(expr); expr != nil; expr = stripParens(expr.Expression()) {
+  for ; ; expr = stripParens(expr.Expression()) {
     switch expr.Kind {
     case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
       if member, ok := referenceMemberParts(expr); ok && !member.private &&
@@ -162,17 +124,16 @@ func noUnnecessaryConditionMayBeMissing(checker *shimchecker.Checker, expr *shim
       return false
     }
   }
-  return false
 }
 
 // noUnnecessaryConditionDeclares reports whether every non-nullable constituent
 // of holder declares a property named key. A nil key is one that is not static.
 func noUnnecessaryConditionDeclares(checker *shimchecker.Checker, holder *shimchecker.Type, key *string) bool {
-  if holder == nil || key == nil {
+  if key == nil {
     return false
   }
   for _, part := range promiseUnionParts(constrainedPromiseType(checker, holder)) {
-    if part == nil || part.Flags()&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined) != 0 {
+    if part.Flags()&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined) != 0 {
       continue
     }
     if checker.GetPropertyOfType(part, *key) == nil {

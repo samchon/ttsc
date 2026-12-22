@@ -42,34 +42,22 @@ func (noBaseToString) Visits() []shimast.Kind {
   }
 }
 func (noBaseToString) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
   switch node.Kind {
   case shimast.KindTemplateExpression:
-    expr := node.AsTemplateExpression()
     // A tag receives the values themselves and decides what they become.
-    if expr == nil || expr.TemplateSpans == nil || node.Parent != nil && node.Parent.Kind == shimast.KindTaggedTemplateExpression {
+    if isTaggedTemplateQuasi(node) {
       return
     }
-    for _, spanNode := range expr.TemplateSpans.Nodes {
-      span := spanNode.AsTemplateSpan()
-      if span == nil || span.Expression == nil {
-        continue
-      }
-      reportIfBaseToString(ctx, span.Expression)
+    for _, span := range node.AsTemplateExpression().TemplateSpans.Nodes {
+      reportIfBaseToString(ctx, span.Expression())
     }
   case shimast.KindBinaryExpression:
     bin := node.AsBinaryExpression()
-    if bin == nil || bin.OperatorToken == nil ||
-      bin.OperatorToken.Kind != shimast.KindPlusToken && bin.OperatorToken.Kind != shimast.KindPlusEqualsToken {
+    if bin.OperatorToken.Kind != shimast.KindPlusToken && bin.OperatorToken.Kind != shimast.KindPlusEqualsToken {
       return
     }
     left := stripParens(bin.Left)
     right := stripParens(bin.Right)
-    if left == nil || right == nil {
-      return
-    }
     leftType := ctx.Checker.GetTypeAtLocation(left)
     rightType := ctx.Checker.GetTypeAtLocation(right)
     // `+` asks `valueOf` before `toString`, so an own `valueOf` answers here.
@@ -83,28 +71,18 @@ func (noBaseToString) Check(ctx *Context, node *shimast.Node) {
       }
     }
   case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call == nil || call.Expression == nil || call.Arguments == nil {
-      return
+    if arguments := node.Arguments(); len(arguments) == 1 && readsGlobal(ctx, node.Expression(), "String") != "" {
+      reportIfBaseToString(ctx, arguments[0])
     }
-    if len(call.Arguments.Nodes) != 1 || readsGlobal(ctx, call.Expression, "String") == "" {
-      return
-    }
-    reportIfBaseToString(ctx, call.Arguments.Nodes[0])
   }
 }
 
 const baseToStringMessage = "Value implicitly coerces to '[object Object]'. Override `toString` or pass an explicit string representation."
 
 func reportIfBaseToString(ctx *Context, expr *shimast.Node) {
-  if expr == nil {
-    return
+  if !isSafeToStringType(ctx.Checker, ctx.Checker.GetTypeAtLocation(expr), "toString") {
+    ctx.Report(expr, baseToStringMessage)
   }
-  t := ctx.Checker.GetTypeAtLocation(expr)
-  if isSafeToStringType(ctx.Checker, t, "toString") {
-    return
-  }
-  ctx.Report(expr, baseToStringMessage)
 }
 
 // isStringLikeType reports whether t is provably string-typed (a
@@ -112,9 +90,6 @@ func reportIfBaseToString(ctx *Context, expr *shimast.Node) {
 // thereof). Used to decide whether the OTHER operand of a `+`
 // expression is being coerced.
 func isStringLikeType(t *shimchecker.Type) bool {
-  if t == nil {
-    return false
-  }
   flags := t.Flags()
   if flags&shimchecker.TypeFlagsStringLike != 0 {
     return true
@@ -139,14 +114,11 @@ func isStringLikeType(t *shimchecker.Type) bool {
 // answers as its constraint, and one without a constraint as `unknown`.
 // `methods` names the conversion methods that the context may call.
 func isSafeToStringType(checker *shimchecker.Checker, t *shimchecker.Type, methods ...string) bool {
-  if checker == nil || t == nil {
-    return true
-  }
   flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return true
-  }
-  if flags&(shimchecker.TypeFlagsStringLike|
+  if flags&(shimchecker.TypeFlagsAny|
+    shimchecker.TypeFlagsUnknown|
+    shimchecker.TypeFlagsNever|
+    shimchecker.TypeFlagsStringLike|
     shimchecker.TypeFlagsNumberLike|
     shimchecker.TypeFlagsBigIntLike|
     shimchecker.TypeFlagsBooleanLike|
@@ -157,7 +129,7 @@ func isSafeToStringType(checker *shimchecker.Checker, t *shimchecker.Type, metho
   }
   if flags&shimchecker.TypeFlagsInstantiableNonPrimitive != 0 {
     constraint := checker.GetBaseConstraintOfType(t)
-    return constraint == t || isSafeToStringType(checker, constraint, methods...)
+    return constraint == nil || constraint == t || isSafeToStringType(checker, constraint, methods...)
   }
   if flags&shimchecker.TypeFlagsUnion != 0 {
     for _, part := range t.Types() {
@@ -180,7 +152,7 @@ func isSafeToStringType(checker *shimchecker.Checker, t *shimchecker.Type, metho
       return true
     }
   }
-  if name := shimchecker.Checker_getPropertyNameForKnownSymbolName(checker, "toPrimitive"); name != "" && checker.GetPropertyOfType(t, name) != nil {
+  if name := shimchecker.Checker_getPropertyNameForKnownSymbolName(checker, "toPrimitive"); checker.GetPropertyOfType(t, name) != nil {
     return true
   }
   // These override `toString` at runtime while their declarations name none.
@@ -200,9 +172,6 @@ func typeOverridesObjectMethod(checker *shimchecker.Checker, t *shimchecker.Type
     return name == "toString"
   }
   for _, decl := range shimast.SymbolDeclarationsOf(prop) {
-    if decl == nil {
-      continue
-    }
     if !isGlobalObjectMember(decl) {
       return true
     }
@@ -215,18 +184,7 @@ func typeOverridesObjectMethod(checker *shimchecker.Checker, t *shimchecker.Type
 // A member of anything else (Array, Date, user classes, etc.) counts as a
 // real override.
 func isGlobalObjectMember(decl *shimast.Node) bool {
-  parent := decl.Parent
-  if parent == nil {
-    return false
-  }
-  if parent.Kind != shimast.KindInterfaceDeclaration {
-    return false
-  }
-  iface := parent.AsInterfaceDeclaration()
-  if iface == nil {
-    return false
-  }
-  return identifierText(iface.Name()) == "Object"
+  return decl.Parent.Kind == shimast.KindInterfaceDeclaration && identifierText(decl.Parent.Name()) == "Object"
 }
 
 func init() {

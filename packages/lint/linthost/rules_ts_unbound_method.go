@@ -39,34 +39,19 @@ func (unboundMethod) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindPropertyAccessExpression, shimast.KindBindingElement}
 }
 func (unboundMethod) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
   if node.Kind == shimast.KindBindingElement {
     checkUnboundMethodBinding(ctx, node)
     return
   }
-  access := node.AsPropertyAccessExpression()
-  if access == nil || access.Name() == nil {
-    return
+  if !unboundMethodSafePosition(node) && unboundMethodSymbolIsClassMethod(ctx.Checker.GetSymbolAtLocation(node.Name())) {
+    ctx.Report(node, unboundMethodMessage)
   }
-  if unboundMethodSafePosition(node) {
-    return
-  }
-  symbol := ctx.Checker.GetSymbolAtLocation(access.Name())
-  if symbol == nil {
-    return
-  }
-  if !unboundMethodSymbolIsClassMethod(symbol) {
-    return
-  }
-  ctx.Report(node, unboundMethodMessage)
 }
 
 // checkUnboundMethodBinding reports `const { method } = object`, which takes the
 // method away from its receiver as `object.method` does.
 func checkUnboundMethodBinding(ctx *Context, node *shimast.Node) {
-  if node.Parent == nil || node.Parent.Kind != shimast.KindObjectBindingPattern {
+  if node.Parent.Kind != shimast.KindObjectBindingPattern {
     return
   }
   element := node.AsBindingElement()
@@ -79,7 +64,7 @@ func checkUnboundMethodBinding(ctx *Context, node *shimast.Node) {
     return
   }
   source := ctx.Checker.GetTypeAtLocation(node.Parent)
-  if source != nil && unboundMethodSymbolIsClassMethod(ctx.Checker.GetPropertyOfType(source, name)) {
+  if unboundMethodSymbolIsClassMethod(ctx.Checker.GetPropertyOfType(source, name)) {
     ctx.Report(key, unboundMethodMessage)
   }
 }
@@ -89,11 +74,7 @@ func checkUnboundMethodBinding(ctx *Context, node *shimast.Node) {
 // or the object of another access such as `object.method.bind(object)`. It
 // follows `isSafeUse` of typescript-eslint.
 func unboundMethodSafePosition(node *shimast.Node) bool {
-  parent := node.Parent
-  if parent == nil {
-    return false
-  }
-  switch parent.Kind {
+  switch parent := node.Parent; parent.Kind {
   case shimast.KindIfStatement, shimast.KindForStatement, shimast.KindWhileStatement, shimast.KindDoStatement,
     shimast.KindSwitchStatement, shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression,
     shimast.KindPostfixUnaryExpression, shimast.KindTypeOfExpression, shimast.KindDeleteExpression,
@@ -152,16 +133,9 @@ func unboundMethodSymbolIsClassMethod(symbol *shimast.Symbol) bool {
     return false
   }
   for _, decl := range shimast.SymbolDeclarationsOf(symbol) {
-    if decl == nil {
-      continue
+    if decl.Kind == shimast.KindMethodDeclaration && !hasModifier(decl, shimast.KindStaticKeyword) && !takesNoReceiver(decl) {
+      return true
     }
-    if decl.Kind != shimast.KindMethodDeclaration {
-      continue
-    }
-    if hasModifier(decl, shimast.KindStaticKeyword) || takesNoReceiver(decl) {
-      continue
-    }
-    return true
   }
   return false
 }

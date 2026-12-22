@@ -16,19 +16,15 @@ import (
 // accepts about the types that have no parts, among them a type parameter
 // without a constraint.
 func typeIsAlways(checker *shimchecker.Checker, t *shimchecker.Type, accepts func(*shimchecker.Type) bool) bool {
-  if checker == nil || t == nil {
-    return false
-  }
   t = typeBehindParameter(checker, t)
   flags := t.Flags()
   if flags&shimchecker.TypeFlagsUnion != 0 {
-    parts := t.Types()
-    for _, part := range parts {
+    for _, part := range t.Types() {
       if !typeIsAlways(checker, part, accepts) {
         return false
       }
     }
-    return len(parts) != 0
+    return true
   }
   if flags&shimchecker.TypeFlagsIntersection != 0 {
     for _, part := range t.Types() {
@@ -71,11 +67,7 @@ func typeIsString(checker *shimchecker.Checker, t *shimchecker.Type) bool {
 // `undefined` are left out. The `lib` of a project decides which methods the
 // built-in types have, and a rule must not advise one that is missing.
 func typeDeclares(checker *shimchecker.Checker, t *shimchecker.Type, name string) bool {
-  if checker == nil || t == nil {
-    return false
-  }
-  t = checker.GetNonNullableType(t)
-  return t != nil && checker.GetPropertyOfType(t, name) != nil
+  return checker.GetPropertyOfType(checker.GetNonNullableType(t), name) != nil
 }
 
 // typeDescends reports whether accepts holds for every value of t, by its own
@@ -113,9 +105,6 @@ func typeIsLibraryInstance(checker *shimchecker.Checker, t *shimchecker.Type, na
 // holds for different types as well: `any` and everything, `{}` and
 // `{ a?: string }`. The printed type tells them apart.
 func typesAreSame(checker *shimchecker.Checker, a, b *shimchecker.Type) bool {
-  if a == nil || b == nil {
-    return false
-  }
   return a == b || checker.IsTypeAssignableTo(a, b) && checker.IsTypeAssignableTo(b, a) &&
     checker.TypeToString(a) == checker.TypeToString(b)
 }

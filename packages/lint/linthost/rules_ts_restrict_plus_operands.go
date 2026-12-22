@@ -14,10 +14,8 @@ import (
 )
 
 // restrictPlusOperands fires on `<lhs> + <rhs>` when the operands are
-// not both number-like, both string-like, or both bigint-like. The
-// rule is type-aware: without a Checker it cannot prove the operand
-// kinds, so it bails out to avoid false positives on plain JS or on
-// files that opt out of typechecking. `any` / `unknown` / `never`
+// not both number-like, both string-like, or both bigint-like.
+// `any` / `unknown` / `never`
 // operands are treated as unrestricted to keep false positives off
 // generic helpers; the upstream rule does the same.
 type restrictPlusOperands struct{}
@@ -30,27 +28,13 @@ func (restrictPlusOperands) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindBinaryExpression}
 }
 func (restrictPlusOperands) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
   expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
-    return
-  }
   // `a += b` coerces like `a + b`.
   if expr.OperatorToken.Kind != shimast.KindPlusToken && expr.OperatorToken.Kind != shimast.KindPlusEqualsToken {
     return
   }
-  if expr.Left == nil || expr.Right == nil {
-    return
-  }
-  left := ctx.Checker.GetTypeAtLocation(expr.Left)
-  right := ctx.Checker.GetTypeAtLocation(expr.Right)
-  if left == nil || right == nil {
-    return
-  }
-  leftKind := restrictPlusOperandsKind(ctx.Checker, left)
-  rightKind := restrictPlusOperandsKind(ctx.Checker, right)
+  leftKind := restrictPlusOperandsKind(ctx.Checker, ctx.Checker.GetTypeAtLocation(expr.Left))
+  rightKind := restrictPlusOperandsKind(ctx.Checker, ctx.Checker.GetTypeAtLocation(expr.Right))
   // Skip when the type of either side says nothing: any, unknown, never
   // or a type parameter without a constraint.
   if leftKind == restrictPlusOperandsAny || rightKind == restrictPlusOperandsAny {
