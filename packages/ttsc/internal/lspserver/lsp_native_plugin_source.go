@@ -235,7 +235,9 @@ type NativePluginSource struct {
   residents        map[string]*residentSidecar
   serveUnsupported map[string]bool
 
-  // overlayProvider reads the editor's dirty buffers at request time.
+  // overlayProvider reads the editor's dirty buffers at request time. residentMu
+  // guards it, since the constructor's hints refresh can ask before the proxy
+  // installs it.
   overlayProvider func() []DocumentOverlay
 
   processContext  context.Context
@@ -589,6 +591,8 @@ func (s *NativePluginSource) SetDocumentOverlayProvider(provider func() []Docume
   if s == nil {
     return
   }
+  s.residentMu.Lock()
+  defer s.residentMu.Unlock()
   s.overlayProvider = provider
 }
 
@@ -620,10 +624,16 @@ func (s *NativePluginSource) runExecuteCommand(
 }
 
 func (s *NativePluginSource) attachOverlays(req *serveClientRequest) {
-  if s == nil || s.overlayProvider == nil || req == nil {
+  if s == nil || req == nil {
     return
   }
-  buffers := s.overlayProvider()
+  s.residentMu.Lock()
+  provider := s.overlayProvider
+  s.residentMu.Unlock()
+  if provider == nil {
+    return
+  }
+  buffers := provider()
   if len(buffers) == 0 {
     return
   }

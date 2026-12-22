@@ -91,6 +91,9 @@ func TestOwnJobOrdersEveryHandshake(t *testing.T) {
         if string(data) != row.want {
           t.Fatalf("record:\n%s\nwant:\n%s", data, row.want)
         }
+        if value.Cleanup.BoundaryEmpty && job.alive != 0 {
+          t.Fatalf("an empty job was reported with %d processes in it", job.alive)
+        }
       }
     })
   }

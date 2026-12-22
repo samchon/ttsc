@@ -17,7 +17,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The actual protocol decoder and stdin/environment adapters preserve explicit arguments, empty values and binary input while refusing malformed or unsupported protocol records.
 // @evidence contracts/testing.md#independent-expectations Literal argument/environment vectors and byte sequences follow the version-one JSON contract; malformed records are independently enumerated rather than generated from decoder decisions.
-// @evidence contracts/testing.md#distinguishing-cases Positive empty and binary inputs contrast with unknown fields, unsupported versions, invalid base64, relative cwd, negative and overflow timeouts and multiple JSON values.
+// @evidence contracts/testing.md#distinguishing-cases Positive empty and binary inputs contrast with unknown fields, unsupported versions, an empty command, invalid base64, relative cwd, negative and overflow timeouts and multiple JSON values.
 // @evidence contracts/testing.md#execution-ownership This Go test invokes portable owning operations directly; no consumer installation, native producer or product host is started.
 func TestRequestPreservesNativeCommandInputs(t *testing.T) {
   root, err := filepath.Abs(t.TempDir())
@@ -59,6 +59,7 @@ func TestRequestPreservesNativeCommandInputs(t *testing.T) {
   for name, mutation := range map[string]func(map[string]any){
     "unknown":          func(value map[string]any) { value["shell"] = true },
     "version":          func(value map[string]any) { value["version"] = 2 },
+    "command":          func(value map[string]any) { value["command"] = "" },
     "relative-cwd":     func(value map[string]any) { value["cwd"] = "relative" },
     "missing-env":      func(value map[string]any) { delete(value, "env") },
     "base64":           func(value map[string]any) { value["inputBase64"] = "!" },

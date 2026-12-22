@@ -4,6 +4,7 @@ import (
   "bufio"
   "bytes"
   "context"
+  "encoding/json"
   "errors"
   "io"
   "os"
@@ -25,11 +26,13 @@ import (
 //
 //  1. Start a host, send each verb and require the literal request lines,
 //     including changes queued between requests, each reported once.
-//  2. Break the first answer in every way and require one retired process, the
-//     one-shot answer, and no second attempt.
-//  3. Break a later answer and require a new host that is asked again.
-//  4. Require separate hosts for entries whose start arguments differ.
-//  5. Close the source while an answer is pending and require its end, a retired
+//  2. Start a session and refresh its project inputs, and require that one host
+//     answered every read (samchon/ttsc#2469).
+//  3. Break the first answer in every way and require one retired process with
+//     closed pipes, the one-shot answer, and no second attempt.
+//  4. Break a later answer and require a new host that is asked again.
+//  5. Require separate hosts for entries whose start arguments differ.
+//  6. Close the source while an answer is pending and require its end, a retired
 //     host and no later start.
 //
 // @evidence contracts/testing.md#behavioral-verification The real source writes to and reads from pipes; only the start of the process is supplied, through the source's own field.
@@ -91,6 +94,58 @@ func TestResidentProtocolFollowsEveryAnswer(t *testing.T) {
     _, _ = io.WriteString(started.Stderr, "first\n\nsecond\n")
     if log := hosts.log.String(); log != "@ttsc/lint (resident): first\n@ttsc/lint (resident): second\n" {
       t.Fatalf("stderr of the host was logged as %q", log)
+    }
+  })
+
+  t.Run("session start", func(t *testing.T) {
+    hosts, _ := newAuthoredResidents(t)
+    root := t.TempDir()
+    snapshot, err := json.Marshal(LSPProjectInputSnapshot{Root: root})
+    if err != nil {
+      t.Fatal(err)
+    }
+    manifest, err := json.Marshal(NativePluginManifest{LSPPlugins: []NativeLSPPluginEntry{{Name: "@ttsc/lint", Binary: "/cache/plugin", ProjectInputs: true}}})
+    if err != nil {
+      t.Fatal(err)
+    }
+    background := make(chan struct{}, 2)
+    hosts.answer = func(string) (string, bool) {
+      result := `[]`
+      switch len(hosts.requests) {
+      case 1:
+        result = `["ttsc.fake.fix"]`
+      case 2:
+        result = `["source.fixAll.ttsc"]`
+      case 3:
+        result = string(snapshot)
+      case 4:
+        background <- struct{}{}
+      case 5:
+        result = string(snapshot)
+        background <- struct{}{}
+      }
+      return `{"result":` + result + `,"code":0}` + "\n", false
+    }
+    source, err := NewNativePluginSource(NativePluginSourceOptions{Cwd: root, ManifestJSON: string(manifest), Err: &hosts.log, processes: hosts.processes()})
+    if err != nil {
+      t.Fatal(err)
+    }
+    t.Cleanup(func() { _ = source.Close() })
+    <-background
+    source.RefreshProjectInputs()
+    <-background
+    want := []string{
+      `{"verb":"lsp-command-ids"}`,
+      `{"verb":"lsp-code-action-kinds"}`,
+      `{"verb":"project-inputs"}`,
+      `{"verb":"lsp-hints"}`,
+      `{"verb":"project-inputs"}`,
+    }
+    if !reflect.DeepEqual(hosts.requests, want) || len(hosts.starts) != 1 || hosts.direct != 0 {
+      t.Fatalf("%d hosts and %d one-shot commands answered %q", len(hosts.starts), hosts.direct, hosts.requests)
+    }
+    if ids, kinds := source.CommandIDs(), source.CodeActionKinds(); !reflect.DeepEqual(ids, []string{"ttsc.fake.fix"}) || !reflect.DeepEqual(kinds, []string{"source.fixAll.ttsc"}) || source.ProjectInputs().Root == "" {
+      t.Fatalf("the session started with %q, %q and %#v", ids, kinds, source.ProjectInputs())
     }
   })
 
@@ -214,6 +269,7 @@ type authoredResidents struct {
   requests []string
   retired  int
   direct   int
+  leaked   []string
   refused  error
   log      bytes.Buffer
 
@@ -232,7 +288,18 @@ func newAuthoredResidents(t *testing.T) (*authoredResidents, *NativePluginSource
     projectContextJSON: `{"mode":"strict"}`,
     err:                &hosts.log,
   }
-  source.processes = pluginProcesses{
+  source.processes = hosts.processes()
+  t.Cleanup(func() {
+    _ = source.Close()
+    if len(hosts.leaked) != 0 {
+      t.Errorf("hosts were retired with open pipes: %q", hosts.leaked)
+    }
+  })
+  return hosts, source
+}
+
+func (hosts *authoredResidents) processes() pluginProcesses {
+  return pluginProcesses{
     run: func(command *exec.Cmd) error {
       hosts.direct++
       _, err := io.WriteString(command.Stdout, `["direct"]`)
@@ -240,8 +307,6 @@ func newAuthoredResidents(t *testing.T) (*authoredResidents, *NativePluginSource
     },
     start: hosts.start,
   }
-  t.Cleanup(func() { _ = source.Close() })
-  return hosts, source
 }
 
 func (hosts *authoredResidents) start(command *exec.Cmd) (*residentProcess, error) {
@@ -269,6 +334,15 @@ func (hosts *authoredResidents) start(command *exec.Cmd) (*residentProcess, erro
     }
   })
   return &residentProcess{stdin: stdin, stdout: stdout, retire: func() {
+    // The pipes are the source's to close; a descriptor it leaves open is
+    // leaked once per restarted host.
+    if _, err := stdin.Write(nil); !errors.Is(err, io.ErrClosedPipe) {
+      hosts.leaked = append(hosts.leaked, "stdin")
+    }
+    if _, err := stdout.Read(nil); !errors.Is(err, io.ErrClosedPipe) {
+      hosts.leaked = append(hosts.leaked, "stdout")
+    }
+    _, _ = stdin.Close(), stdout.Close()
     process.Wait()
     hosts.retired++
   }}, nil

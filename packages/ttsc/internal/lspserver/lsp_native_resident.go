@@ -13,10 +13,9 @@ import (
   "time"
 )
 
-// The serve verbs below are routed to the resident daemon because they load a
-// Program.
-// lsp-command-ids / lsp-code-action-kinds run once at startup and never load one
-// (routing them would spawn the daemon on the initialize path);
+// The verbs that load a Program. The resident daemon answers every other read
+// verb too: the static lists, asked once at startup, start the daemon that the
+// first hints refresh needs anyway, and project-inputs uses its rule memo.
 // lsp-execute-command is sent here as well. The daemon borrows its Program
 // for rules that declare a cache scope and falls back inside the daemon when
 // a rule does not.
