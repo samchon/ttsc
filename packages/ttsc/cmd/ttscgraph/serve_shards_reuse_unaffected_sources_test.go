@@ -1,25 +1,31 @@
 package main
 
 import (
+  "maps"
   "os"
   "path/filepath"
-  "runtime"
+  "slices"
   "testing"
 )
 
-// TestServeShardsReuseUnaffectedSources verifies a private body edit advances
-// the authored changed source's shard key while the consumer and unrelated
-// peer keep their keys and are neither extracted nor upserted. The owner uses
-// declaration-shape comparison to select this closure; this unit observes the
-// selected files and publication, not declaration output or every public type.
+// TestServeShardsReuseUnaffectedSources verifies a transaction carries the
+// shards that moved and no other, whether the session applied an edit to its
+// Program or loaded a new one (samchon/ttsc#2667, samchon/ttsc#2668). The owner
+// uses declaration-shape comparison to select the edited closure; this unit
+// observes the selected files and publication, not declaration output or every
+// public type.
 //
 //  1. Commit a project where one source has a dependent and an unrelated peer.
-//  2. Change only the source's private function body and request another shard snapshot.
-//  3. Require one extracted source and no dependent or unrelated shard replacement.
+//  2. Change only the source's private function body and require one extracted
+//     source, one upsert, no delete, and one moved manifest entry.
+//  3. Create a package.json, which reloads the Program without moving a fact, and
+//     require an empty transaction to the same generation.
+//  4. Require a compact transaction to leave out the manifest always and the
+//     universe only when the base has it.
 //
-// @evidence contracts/testing.md#behavioral-verification Verifies the authored private-body edit changes and upserts the value source key, extracts only that source, and preserves the consumer/unrelated keys without their upserts. The forced declaration output and general public-type equivalence are not independently observed.
-// @evidence contracts/testing.md#independent-expectations The expectations are literal over value.ts, a dependent consumer.ts and an unrelated peer: a private body edit must give mode incremental with BaseSequence and BaseGeneration equal to the initial snapshot, a new key for value.ts whose old key is in Deletes, unchanged keys for the other two, exactly one extracted file (value.ts), preserved wire provenance for the unrelated source, and no upsert of the dependent or unrelated key. The test overwrites the unrelated source's physical provenance path with a foreign-looking path to prove the wire path is carried rather than recomputed.
-// @evidence contracts/testing.md#distinguishing-cases Commit a project where one source has a dependent and an unrelated peer; Change only the source's private function body and request another shard snapshot; Require one extracted source and no dependent or unrelated shard replacement.
+// @evidence contracts/testing.md#behavioral-verification The resident session answers real edits on disk; the transaction's upserts, deletes, manifest and extracted files are read. The forced declaration output and general public-type equivalence are not independently observed.
+// @evidence contracts/testing.md#independent-expectations The expectations are literal over value.ts, a dependent consumer.ts and an unrelated peer: one body is edited, so one shard moves under the key it had; a package.json without a field changes no fact, so nothing moves.
+// @evidence contracts/testing.md#distinguishing-cases An edit on the reused Program is contrasted with a reload, and a transaction with a base with the first one, which has none.
 // @evidence contracts/testing.md#execution-ownership TestServeShardsReuseUnaffectedSources is a Go source-unit entry. snapshotGraphShardState calls the actual prepareShardSnapshot transaction and completes each prepared projection, including fallback, with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeShardsReuseUnaffectedSources(t *testing.T) {
   root := t.TempDir()
@@ -61,27 +67,7 @@ func TestServeShardsReuseUnaffectedSources(t *testing.T) {
   if initialValueKey == "" || initialConsumerKey == "" || initialUnrelatedKey == "" {
     t.Fatal("initial generation omitted a fixture source key")
   }
-  unrelatedWireFile := session.graphStore.wireSources[string(unrelatedKeyFile)]
-  alteredUnrelatedProvenance := false
-  for index := range session.graphStore.provenance.Sources {
-    if session.graphStore.provenance.Sources[index].File != string(unrelatedKeyFile) {
-      continue
-    }
-    if runtime.GOOS == "windows" {
-      volume := "C:"
-      if filepath.VolumeName(root) == volume {
-        volume = "Z:"
-      }
-      session.graphStore.provenance.Sources[index].File = volume + "/unrelated.ts"
-    } else {
-      session.graphStore.provenance.Sources[index].File = "//foreign/share/unrelated.ts"
-    }
-    alteredUnrelatedProvenance = true
-    break
-  }
-  if unrelatedWireFile == "" || !alteredUnrelatedProvenance {
-    t.Fatal("unrelated source was absent from physical/wire provenance")
-  }
+  before := manifestDigests(initial)
   if err := os.WriteFile(valueFile, []byte("export function value(): number { return 2; }\n"), 0o644); err != nil {
     t.Fatal(err)
   }
@@ -92,37 +78,56 @@ func TestServeShardsReuseUnaffectedSources(t *testing.T) {
   if delta == nil || mode != serveModeIncremental || !changed || delta.BaseSequence != initial.Sequence || delta.BaseGeneration != initial.Generation {
     t.Fatalf("incremental coordinates: snapshot=%#v mode=%q changed=%v", delta, mode, changed)
   }
-  nextValueKey := session.graphStore.sourceKeys[string(valueKeyFile)]
-  if nextValueKey == "" || nextValueKey == initialValueKey {
-    t.Fatal("changed source retained its content-addressed shard key")
+  if keys := upsertedShardKeys(delta); !slices.Equal(keys, []string{initialValueKey}) || len(delta.Deletes) != 0 {
+    t.Fatalf("a body edit sent %v and deleted %v, want %s alone", keys, delta.Deletes, initialValueKey)
   }
-  if !containsUpsertedShardKey(delta, nextValueKey) {
-    t.Fatal("changed source's new shard key was not upserted")
+  after := manifestDigests(delta)
+  if after[initialValueKey] == before[initialValueKey] || after[initialValueKey] != delta.Upserts[0].Digest {
+    t.Fatalf("the edited shard has digest %s after %s", after[initialValueKey], before[initialValueKey])
   }
-  if !containsString(delta.Deletes, initialValueKey) {
-    t.Fatalf("delta did not delete superseded source shard %q: %v", initialValueKey, delta.Deletes)
-  }
-  if session.graphStore.sourceKeys[string(consumerKeyFile)] != initialConsumerKey || session.graphStore.sourceKeys[string(unrelatedKeyFile)] != initialUnrelatedKey {
-    t.Fatal("body edit moved an unchanged source shard identity")
+  after[initialValueKey] = before[initialValueKey]
+  if !maps.Equal(after, before) {
+    t.Fatal("a body edit moved another entry of the manifest")
   }
   if len(session.graphStore.extractedFiles) != 1 || session.graphStore.extractedFiles[0] != string(valueKeyFile) {
     t.Fatalf("private body edit extracted %v, want only %s", session.graphStore.extractedFiles, valueKeyFile)
   }
-  wireFilePreserved := false
-  for _, source := range session.graphStore.wireProvenance.Sources {
-    if source.File == unrelatedWireFile {
-      wireFilePreserved = true
-      break
-    }
+
+  // A reload and a rebuild hold every shard anew and send what moved.
+  writeGraphFile(t, filepath.Join(root, "package.json"), "{}")
+  reloaded, mode, changed, err := snapshotGraphShardState(session)
+  if err != nil || reloaded == nil || mode != serveModeReload || !changed {
+    t.Fatalf("a new package.json: snapshot=%v mode=%q changed=%v error=%v", reloaded != nil, mode, changed, err)
   }
-  if !wireFilePreserved {
-    t.Fatalf("unchanged wire provenance lost %q", unrelatedWireFile)
+  if len(reloaded.Upserts) != 0 || len(reloaded.Deletes) != 0 || !reloaded.universeHeld || reloaded.Generation != delta.Generation {
+    t.Fatalf("a reload without a moved fact sent %v and deleted %v", upsertedShardKeys(reloaded), reloaded.Deletes)
   }
-  for _, upsert := range delta.Upserts {
-    if upsert.Shard.Key == initialConsumerKey || upsert.Shard.Key == initialUnrelatedKey {
-      t.Fatalf("delta retransmitted byte-identical shard %q", upsert.Shard.Key)
-    }
+
+  // A receiver that asks for it is spared what it can derive.
+  reloaded.compact()
+  if reloaded.Manifest != nil || reloaded.Universe != nil {
+    t.Fatal("a compact transaction carries its base's manifest or universe")
   }
+  initial.compact()
+  if initial.Manifest != nil || initial.Universe == nil {
+    t.Fatal("a first compact transaction must carry its universe alone")
+  }
+}
+
+func manifestDigests(snapshot *serveGraphSnapshot) map[string]string {
+  digests := make(map[string]string, len(snapshot.Manifest))
+  for _, reference := range snapshot.Manifest {
+    digests[reference.Key] = reference.Digest
+  }
+  return digests
+}
+
+func upsertedShardKeys(snapshot *serveGraphSnapshot) []string {
+  keys := make([]string, 0, len(snapshot.Upserts))
+  for _, upsert := range snapshot.Upserts {
+    keys = append(keys, upsert.Shard.Key)
+  }
+  return keys
 }
 
 func containsString(values []string, expected string) bool {

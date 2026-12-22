@@ -9,18 +9,18 @@ import (
 // TestServeShardsRenameMovesSourceIdentity verifies a renamed source deletes its
 // old shard key and upserts a different key mapped to the new resident path.
 //
-// The consumer import is rewritten with the rename, and its committed key must
-// change. This unit observes resident-path membership and shard-key changes;
-// it does not inspect wire coordinate text, consumer upsert payloads, actual
+// The consumer import is rewritten with the rename, so its shard must be
+// replaced under the key it had. This unit observes resident-path membership
+// and shard keys; it does not inspect consumer upsert payloads, actual
 // resolution diagnostics, or consumer application of the move.
 //
 //  1. Commit a project whose consumer imports a source by its original path.
 //  2. Rename that source and repoint the import in the same generation.
-//  3. Require the old shard deleted, a new shard upserted, and the consumer's committed key changed.
+//  3. Require the old shard deleted, a new shard upserted, and the consumer's shard replaced.
 //
-// @evidence contracts/testing.md#behavioral-verification Verifies explicit deletion of the original shard key, resident membership and an upserted different key for the renamed source, and a nonempty changed consumer key. Wire coordinate text, consumer upsert payloads, and actual resolution diagnostics are not asserted.
-// @evidence contracts/testing.md#independent-expectations The expectations are literal over a consumer importing ./original: after renaming it to renamed.ts and repointing the import, the snapshot must be changed with BaseGeneration equal to the initial generation, Deletes must contain the old shard key, the store must drop the old source identity, the renamed source must hold a new, upserted shard key different from the old one, and the consumer's shard key must change. The test does not assert the new shard's coordinates text.
-// @evidence contracts/testing.md#distinguishing-cases Commit a project whose consumer imports a source by its original path; Rename that source and repoint the import in the same generation; Require the old shard deleted, a new shard upserted, and the consumer's committed key changed.
+// @evidence contracts/testing.md#behavioral-verification Verifies explicit deletion of the original shard key, resident membership and an upserted different key for the renamed source, and an upsert of the consumer under its own key. Consumer upsert payloads and actual resolution diagnostics are not asserted.
+// @evidence contracts/testing.md#independent-expectations The expectations are literal over a consumer importing ./original: after renaming it to renamed.ts and repointing the import, the snapshot must be changed with BaseGeneration equal to the initial generation, Deletes must contain the old shard key, the store must drop the old source identity, the renamed source must hold a new, upserted shard key different from the old one, and the consumer, whose file stays, must be upserted under the key it had.
+// @evidence contracts/testing.md#distinguishing-cases Commit a project whose consumer imports a source by its original path; Rename that source and repoint the import in the same generation; Require the old shard deleted, a new shard upserted, and the consumer's shard replaced.
 // @evidence contracts/testing.md#execution-ownership TestServeShardsRenameMovesSourceIdentity is a Go source-unit entry. snapshotGraphShardState calls the actual prepareShardSnapshot transaction and completes each prepared projection, including fallback, with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeShardsRenameMovesSourceIdentity(t *testing.T) {
   root := t.TempDir()
@@ -91,8 +91,7 @@ func TestServeShardsRenameMovesSourceIdentity(t *testing.T) {
   if !containsUpsertedShardKey(next, renamedKey) {
     t.Fatalf("generation did not publish the renamed source shard %q", renamedKey)
   }
-  nextConsumerKey := session.graphStore.sourceKeys[string(consumerKeyFile)]
-  if nextConsumerKey == "" || nextConsumerKey == initialConsumerKey {
-    t.Fatalf("dependent shard identity %q survived a repointed import", nextConsumerKey)
+  if session.graphStore.sourceKeys[string(consumerKeyFile)] != initialConsumerKey || !containsUpsertedShardKey(next, initialConsumerKey) {
+    t.Fatalf("generation did not replace the edited dependent shard %q", initialConsumerKey)
   }
 }

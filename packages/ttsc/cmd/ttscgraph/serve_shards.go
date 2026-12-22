@@ -7,6 +7,7 @@ import (
   "fmt"
   "maps"
   "path/filepath"
+  "reflect"
   "slices"
   "sort"
   "strings"
@@ -28,25 +29,46 @@ const graphSnapshotProtocolVersion = 1
 // BaseGeneration. The consumer validates and normalizes it into its own Graph
 // Snapshot Protocol before publication.
 type serveGraphSnapshot struct {
-  ProtocolVersion int                        `json:"protocolVersion"`
-  SchemaVersion   int                        `json:"schemaVersion"`
-  Project         string                     `json:"project"`
-  Tsconfig        string                     `json:"tsconfig"`
-  Producer        graph.Producer             `json:"producer"`
-  Capabilities    []string                   `json:"capabilities"`
-  Universe        graph.Universe             `json:"universe"`
-  Sequence        int                        `json:"sequence"`
-  Generation      string                     `json:"generation"`
-  BaseSequence    int                        `json:"baseSequence,omitempty"`
-  BaseGeneration  string                     `json:"baseGeneration,omitempty"`
-  Upserts         []serveGraphShardUpsert    `json:"upserts"`
-  Deletes         []string                   `json:"deletes"`
-  Manifest        []serveGraphShardReference `json:"manifest"`
+  ProtocolVersion int             `json:"protocolVersion"`
+  SchemaVersion   int             `json:"schemaVersion"`
+  Project         string          `json:"project"`
+  Tsconfig        string          `json:"tsconfig"`
+  Producer        graph.Producer  `json:"producer"`
+  Capabilities    []string        `json:"capabilities"`
+  Universe        *graph.Universe `json:"universe,omitempty"`
+  Sequence        int             `json:"sequence"`
+  Generation      string          `json:"generation"`
+  BaseSequence    int             `json:"baseSequence,omitempty"`
+  BaseGeneration  string          `json:"baseGeneration,omitempty"`
+
+  // Upserts are the shards whose digest differs from the base generation's, in
+  // key order. Without a base they are all shards.
+  Upserts  []serveGraphShardUpsert    `json:"upserts"`
+  Deletes  []string                   `json:"deletes"`
+  Manifest []serveGraphShardReference `json:"manifest,omitempty"`
+
+  // universeHeld reports that the base generation has the same universe.
+  universeHeld bool
+}
+
+// compact leaves out what a receiver holding the base derives itself: the
+// manifest, whose entries are its shards, and a universe that did not move.
+// Generation covers both, so comparing it proves the derived values
+// (samchon/ttsc#2667).
+func (s *serveGraphSnapshot) compact() {
+  s.Manifest = nil
+  if s.universeHeld {
+    s.Universe = nil
+  }
 }
 
 type serveGraphShardUpsert struct {
   Digest string          `json:"digest"`
   Shard  serveGraphShard `json:"shard"`
+
+  // encoded is the JSON of Shard that Digest was taken of. The answer carries
+  // these bytes instead of encoding the shard again.
+  encoded []byte
 }
 
 type serveGraphShardReference struct {
@@ -71,41 +93,55 @@ type committedServeGraphShard struct {
   shard  serveGraphShard
 }
 
+// serveGraphStore is the committed generation and the indexes its successor is
+// built from. A full projection makes a new store. An incremental one changes
+// this one in place, after everything that can fail has passed, so an edit
+// costs what it touches (samchon/ttsc#2668).
 type serveGraphStore struct {
-  sequence              int
-  generation            string
-  shards                map[string]committedServeGraphShard
-  nodes                 map[string]*graph.Node
-  provenance            graph.Provenance
-  wireProvenance        graph.Provenance
-  wireSources           map[string]string
-  identity              serveGraphIdentity
-  resolutionDigests     map[string]string
-  sourceKeys            map[string]string
-  dumpNodeFiles         map[string]string
-  reverseDependencies   map[string][]string
-  sourceExternal        map[string]map[string]bool
-  externalNodes         map[string]graph.DumpNode
-  externalReferences    map[string]int
-  externalNodeWireIDs   map[string]string
+  sequence   int
+  generation string
+  identity   serveGraphIdentity
+
+  // origin is the wire provenance without its sources, which the shards carry.
+  origin graph.Provenance
+
+  shards   map[string]committedServeGraphShard
+  manifest []serveGraphShardReference
+
+  // sourceKeys and sourceFiles lead from a compiler path to its shard and back.
+  // An incremental generation has the files of its base, so neither moves.
+  sourceKeys  map[string]string
+  sourceFiles map[string]string
+
+  // nodeOwners and references index the wire ids: the shard holding each node,
+  // and how many committed edges name it as their target.
+  nodeOwners map[string]string
+  references map[string]int
+
+  // externalNodes are the boundary leaves some edge names, by wire id.
+  externalNodes map[string]graph.DumpNode
+
+  // nodes is the endpoint index the next partial build reads. fileNodes lists
+  // the ids each authored file owns in it, and externalWireIDs leads from an
+  // external id in it to the wire id its references are counted under.
+  nodes           map[string]*graph.Node
+  fileNodes       map[string][]string
+  externalWireIDs map[string]string
+
   implementationSources map[string]map[string]bool
-  nodeOwners            map[string]string
-  incomingEdges         map[string]map[string]int
+  reverseDependencies   map[string][]string
 
   // extractedFiles records the exact authored closure read for this generation.
   // It supports phase/closure evidence without retaining an older generation.
   extractedFiles []string
 }
 
+// serveGraphIdentity is what every generation of one universe shares. universe
+// is the digest of the build universe.
 type serveGraphIdentity struct {
   project  string
   target   string
   universe string
-  producer graph.Producer
-
-  // caseSensitive belongs to the producing Program and governs every path in
-  // this committed shard generation, including provenance and external IDs.
-  caseSensitive bool
 }
 
 func (s *graphSession) snapshotShardsWithTiming() (*serveGraphSnapshot, string, bool, time.Duration, time.Duration, error) {
@@ -115,7 +151,7 @@ func (s *graphSession) snapshotShardsWithTiming() (*serveGraphSnapshot, string, 
     return nil, mode, changed, semanticDuration, preparationDuration, err
   }
   started := time.Now()
-  snapshot, _, err := publishShardProjection(prepared, &s.ignored)
+  snapshot, _, err := prepared.publish(s.ignored.answer(prepared.built, prepared.change.full))
   if err != nil {
     return nil, "", false, semanticDuration, preparationDuration + time.Since(started), err
   }
@@ -145,23 +181,17 @@ func (s *graphSession) prepareShardSnapshot() (*preparedShardProjection, string,
     s.pending = change
     return nil, "", false, duration, time.Since(exportStarted), err
   }
-  var own func(*preparedShardProjection) *preparedShardProjection
-  own = func(current *preparedShardProjection) *preparedShardProjection {
-    return &preparedShardProjection{built: current.built, change: change, publish: func(ignored map[string]bool) (*serveGraphSnapshot, *serveGraphStore, *preparedShardProjection, error) {
-      snapshot, store, fallback, err := current.publish(ignored)
-      if err != nil {
-        s.pending = change
-        return nil, nil, nil, err
-      }
-      if fallback != nil {
-        return nil, nil, own(fallback), nil
-      }
-      s.graphStore = store
-      s.pending = nil
-      return snapshot, store, nil, nil
-    }}
-  }
-  return own(prepared), change.mode, true, duration, time.Since(exportStarted), nil
+  publish := prepared.publish
+  return &preparedShardProjection{built: prepared.built, change: change, publish: func(ignored map[string]bool) (*serveGraphSnapshot, *serveGraphStore, error) {
+    snapshot, store, err := publish(ignored)
+    if err != nil {
+      s.pending = change
+      return nil, nil, err
+    }
+    s.graphStore = store
+    s.pending = nil
+    return snapshot, store, nil
+  }}, change.mode, true, duration, time.Since(exportStarted), nil
 }
 
 func (s *graphSession) prepareFullShardProjection() (*preparedShardProjection, error) {
@@ -169,102 +199,67 @@ func (s *graphSession) prepareFullShardProjection() (*preparedShardProjection, e
   built := graph.Build(program)
   graph.ApplyArtifacts(built, s.artifacts)
   texts := graph.SourceTexts(program)
+  paths := graph.NewWirePaths(s.cwd, program.TSProgram.UseCaseSensitiveFileNames())
   provenance := s.provenance(texts)
-  identity, wireProvenance, wireSources, err := newServeGraphIdentity(s.cwd, s.tsconfig, provenance, program.TSProgram.UseCaseSensitiveFileNames())
+  identity, origin, files, err := newServeGraphIdentity(paths, s.cwd, s.tsconfig, provenance)
   if err != nil {
     return nil, err
   }
-  return &preparedShardProjection{built: built, publish: func(ignored map[string]bool) (*serveGraphSnapshot, *serveGraphStore, *preparedShardProjection, error) {
-    facts, err := graph.NewDumpFacts(
-      built,
-      s.cwd,
-      ignored,
-      texts,
-    )
+  return &preparedShardProjection{built: built, publish: func(ignored map[string]bool) (*serveGraphSnapshot, *serveGraphStore, error) {
+    facts, err := graph.NewDumpFacts(built, paths, ignored, texts)
     if err != nil {
-      return nil, nil, nil, err
+      return nil, nil, err
     }
-    resolutionDigests, err := serveGraphResolutionDigests(program, s.cwd)
+    shards, sourceKeys, sourceFiles, err := openServeGraphShards(provenance, files, func(file string) ([]string, error) {
+      return serveGraphReferences(program, paths, file)
+    })
     if err != nil {
-      return nil, nil, nil, err
+      return nil, nil, err
     }
-    shards, sourceKeys, dumpNodeFiles, externalNodes, sourceExternal, err := partitionServeGraphFacts(
-      identity,
-      provenance,
-      facts,
-      nil,
-      nil,
-      resolutionDigests,
-    )
+    external, err := fillServeGraphShards(shards, facts)
     if err != nil {
-      return nil, nil, nil, err
+      return nil, nil, err
     }
-    if _, err := assignServeGraphDiagnostics(shards, identity, graph.NewDiagnostics(program), sourceKeys); err != nil {
-      return nil, nil, nil, err
+    if err := assignServeGraphDiagnostics(nil, shards, graph.NewDiagnostics(program), sourceKeys); err != nil {
+      return nil, nil, err
     }
-    externalReferences := map[string]int{}
-    for _, targets := range sourceExternal {
-      for id := range targets {
-        externalReferences[id]++
-      }
-    }
-    if err := installExternalShard(shards, identity, externalNodes, externalReferences); err != nil {
-      return nil, nil, nil, err
-    }
-    externalNodeWireIDs, err := serveGraphExternalNodeWireIDs(s.cwd, built.Nodes, identity.caseSensitive)
+    references := countServeGraphReferences(nil, shards)
+    maps.DeleteFunc(external, func(id string, _ graph.DumpNode) bool { return references[id] == 0 })
+    shards[externalServeGraphShardKey] = externalServeGraphShard(maps.Values(external))
+    externalWireIDs, err := serveGraphExternalWireIDs(paths, built.Nodes)
     if err != nil {
-      return nil, nil, nil, err
+      return nil, nil, err
     }
-    store := &serveGraphStore{
-      shards:                map[string]committedServeGraphShard{},
-      nodes:                 maps.Clone(built.Nodes),
-      provenance:            provenance,
-      wireProvenance:        wireProvenance,
-      wireSources:           wireSources,
-      identity:              identity,
-      resolutionDigests:     resolutionDigests,
-      sourceKeys:            sourceKeys,
-      dumpNodeFiles:         dumpNodeFiles,
-      reverseDependencies:   reverseGraphDependencies(program),
-      sourceExternal:        sourceExternal,
-      externalNodes:         externalNodes,
-      externalReferences:    externalReferences,
-      externalNodeWireIDs:   externalNodeWireIDs,
-      implementationSources: cloneServeGraphStringSets(built.ImplementationSources),
-      extractedFiles:        sortedSelectedFiles(authoredGraphFiles(program)),
-    }
-    snapshot, committed, nodeOwners, incomingEdges, err := commitServeGraphSnapshot(
-      identity,
-      wireProvenance,
-      s.graphStore,
-      shards,
-      nil,
-      true,
-    )
+    snapshot, store, err := commitServeGraphSnapshot(identity, origin, s.graphStore, shards, references)
     if err != nil {
-      return nil, nil, nil, err
+      return nil, nil, err
     }
-    store.sequence = snapshot.Sequence
-    store.generation = snapshot.Generation
-    store.shards = committed
-    store.nodeOwners = nodeOwners
-    store.incomingEdges = incomingEdges
-    return snapshot, store, nil, nil
+    store.sourceKeys = sourceKeys
+    store.sourceFiles = sourceFiles
+    store.externalNodes = external
+    store.nodes = map[string]*graph.Node{}
+    store.fileNodes = map[string][]string{}
+    store.externalWireIDs = externalWireIDs
+    store.addNodes(built.Nodes)
+    store.pruneExternalNodes()
+    store.implementationSources = built.ImplementationSources
+    store.reverseDependencies = reverseGraphDependencies(program)
+    store.extractedFiles = sortedSelectedFiles(authoredGraphFiles(program))
+    return snapshot, store, nil
   }}, nil
 }
 
 func (s *graphSession) prepareIncrementalShardProjection(change *graphChange) (*preparedShardProjection, error) {
   prior := s.graphStore
   program := s.compiler.Program()
-  if prior.identity.caseSensitive != program.TSProgram.UseCaseSensitiveFileNames() {
-    return s.prepareCompleteShardFallback(change)
-  }
   selected := invalidatedGraphFiles(program, prior.reverseDependencies, change.files, change.publicFiles)
   if len(selected) == 0 {
     // A changed declaration or virtual input outside the authored graph can
     // alter external endpoints and global types. Rebuild when no exact source
     // owner can be established instead of publishing an empty semantic delta.
-    return s.prepareCompleteShardFallback(change)
+    change.mode = serveModeRebuild
+    change.full = true
+    return s.prepareFullShardProjection()
   }
 
   // Re-export edges can stamp a declaration owned by a forward dependency.
@@ -319,239 +314,288 @@ func (s *graphSession) prepareIncrementalShardProjection(change *graphChange) (*
     }
   }
   texts := graph.SourceTextsForFiles(program, sortedSelectedFiles(projectionFiles))
-  provenance, wireProvenance, ok := advanceServeGraphProvenance(
-    prior.provenance,
-    prior.wireProvenance,
-    prior.wireSources,
-    program,
-    change.files,
-    s.diskDigests,
-  )
-  if !ok {
-    return s.prepareCompleteShardFallback(change)
-  }
-  identity := prior.identity
-  return &preparedShardProjection{built: partial, publish: func(ignored map[string]bool) (*serveGraphSnapshot, *serveGraphStore, *preparedShardProjection, error) {
-    facts, err := graph.NewDumpFacts(
-      partial,
-      s.cwd,
-      ignored,
-      texts,
-    )
+  paths := graph.NewWirePaths(s.cwd, program.TSProgram.UseCaseSensitiveFileNames())
+  return &preparedShardProjection{built: partial, publish: func(ignored map[string]bool) (*serveGraphSnapshot, *serveGraphStore, error) {
+    facts, err := graph.NewDumpFacts(partial, paths, ignored, texts)
     if err != nil {
-      return nil, nil, nil, err
+      return nil, nil, err
     }
-    selectedFiles := sortedSelectedFiles(selected)
-    for _, file := range selectedFiles {
-      if graphSourceFile(program, file) == nil {
-        fallback, err := s.prepareCompleteShardFallback(change)
-        return nil, nil, fallback, err
-      }
+    shards := reopenServeGraphShards(prior, selected)
+    for _, file := range change.files {
+      source := shards[prior.sourceKeys[file]].Source
+      source.Checker = graph.Digest(sha256.Sum256([]byte(program.SourceFile(file).Text())))
+      source.Disk = s.diskDigests[file]
     }
-    replacements, replacementSourceKeys, replacementDumpNodeFiles, discoveredExternal, replacementExternal, err := partitionServeGraphFacts(
-      identity,
-      provenance,
-      facts,
-      selected,
-      prior.externalNodes,
-      prior.resolutionDigests,
-    )
+    discovered, err := fillServeGraphShards(shards, facts)
     if err != nil {
-      return nil, nil, nil, err
-    }
-
-    nextShards := maps.Clone(prior.shards)
-    nextSourceExternal := maps.Clone(prior.sourceExternal)
-    nextExternalNodes := maps.Clone(prior.externalNodes)
-    nextExternalReferences := maps.Clone(prior.externalReferences)
-    nextSourceKeys := maps.Clone(prior.sourceKeys)
-    nextDumpNodeFiles := maps.Clone(prior.dumpNodeFiles)
-    for file := range selected {
-      key := nextSourceKeys[file]
-      if old := nextSourceExternal[key]; old != nil {
-        for id := range old {
-          nextExternalReferences[id]--
-        }
-      }
-      delete(nextSourceExternal, key)
-      delete(nextShards, key)
-      delete(nextSourceKeys, file)
-    }
-    for id, file := range nextDumpNodeFiles {
-      if selected[file] {
-        delete(nextDumpNodeFiles, id)
-      }
-    }
-    for file, key := range replacementSourceKeys {
-      nextSourceKeys[file] = key
-    }
-    for id, file := range replacementDumpNodeFiles {
-      nextDumpNodeFiles[id] = file
-    }
-    for key, targets := range replacementExternal {
-      nextSourceExternal[key] = targets
-      for id := range targets {
-        nextExternalReferences[id]++
-        if node, ok := discoveredExternal[id]; ok {
-          nextExternalNodes[id] = node
-        } else if node, ok := prior.externalNodes[id]; ok {
-          nextExternalNodes[id] = node
-        }
-      }
-    }
-    for id, count := range nextExternalReferences {
-      if count <= 0 {
-        delete(nextExternalReferences, id)
-        delete(nextExternalNodes, id)
-      }
-    }
-
-    nextRaw := rawServeShards(nextShards)
-    for key, shard := range replacements {
-      nextRaw[key] = shard
-    }
-    if err := installExternalShard(nextRaw, identity, nextExternalNodes, nextExternalReferences); err != nil {
-      return nil, nil, nil, err
+      return nil, nil, err
     }
     // An edit can move the findings of a file it does not re-extract: a syntax
     // error withholds the type errors of the whole Program while it stands.
-    dirty, err := assignServeGraphDiagnostics(nextRaw, identity, graph.NewDiagnostics(program), nextSourceKeys)
-    if err != nil {
-      return nil, nil, nil, err
+    if err := assignServeGraphDiagnostics(prior.shards, shards, graph.NewDiagnostics(program), prior.sourceKeys); err != nil {
+      return nil, nil, err
     }
-    for key := range replacements {
-      dirty[key] = true
-    }
-    dirty[externalServeGraphShardKey(identity)] = true
-
-    nextNodes := maps.Clone(prior.nodes)
-    for id, node := range nextNodes {
-      if selected[node.File] {
-        delete(nextNodes, id)
-      }
-    }
-
-    nextImplementationSources := cloneServeGraphStringSets(prior.implementationSources)
-    for id := range nextImplementationSources {
-      if selected[graph.NodeFile(id)] {
-        delete(nextImplementationSources, id)
-      }
-    }
-    for id, sources := range partial.ImplementationSources {
-      nextImplementationSources[id] = maps.Clone(sources)
-    }
-    for id, node := range partial.Nodes {
-      nextNodes[id] = node
-    }
-    nextExternalNodeWireIDs := maps.Clone(prior.externalNodeWireIDs)
-    changedExternalNodeWireIDs, err := serveGraphExternalNodeWireIDs(s.cwd, partial.Nodes, identity.caseSensitive)
-    if err != nil {
-      return nil, nil, nil, err
-    }
-    for id, wireID := range changedExternalNodeWireIDs {
-      nextExternalNodeWireIDs[id] = wireID
-    }
-    for id, node := range nextNodes {
-      if node.External {
-        wireID, exists := nextExternalNodeWireIDs[id]
-        if !exists {
-          return nil, nil, nil, fmt.Errorf("ttscgraph: external node %s has no wire identity", id)
+    references := countServeGraphReferences(prior, shards)
+    external := movedServeGraphExternals(prior, discovered, references)
+    if len(external) != 0 {
+      shards[externalServeGraphShardKey] = externalServeGraphShard(func(yield func(graph.DumpNode) bool) {
+        for id, node := range prior.externalNodes {
+          if _, moved := external[id]; !moved && !yield(node) {
+            return
+          }
         }
-        if nextExternalReferences[wireID] <= 0 {
-          delete(nextNodes, id)
-          delete(nextExternalNodeWireIDs, id)
+        for _, node := range external {
+          if node != nil && !yield(*node) {
+            return
+          }
         }
-      }
+      })
+    }
+    externalWireIDs, err := serveGraphExternalWireIDs(paths, partial.Nodes)
+    if err != nil {
+      return nil, nil, err
+    }
+    snapshot, step, err := advanceServeGraphSnapshot(prior, shards, references)
+    if err != nil {
+      return nil, nil, err
     }
 
-    snapshot, committed, nodeOwners, incomingEdges, err := commitServeGraphSnapshot(
-      identity,
-      wireProvenance,
-      prior,
-      nextRaw,
-      dirty,
-      false,
-    )
-    if err != nil {
-      return nil, nil, nil, err
+    // Nothing below can fail, so the store never holds half a generation.
+    prior.advance(snapshot, step)
+    for id, node := range external {
+      if node == nil {
+        delete(prior.externalNodes, id)
+      } else {
+        prior.externalNodes[id] = *node
+      }
     }
-    store := &serveGraphStore{
-      sequence:              snapshot.Sequence,
-      generation:            snapshot.Generation,
-      shards:                committed,
-      nodes:                 nextNodes,
-      provenance:            provenance,
-      wireProvenance:        wireProvenance,
-      wireSources:           maps.Clone(prior.wireSources),
-      identity:              identity,
-      resolutionDigests:     prior.resolutionDigests,
-      sourceKeys:            nextSourceKeys,
-      dumpNodeFiles:         nextDumpNodeFiles,
-      reverseDependencies:   prior.reverseDependencies,
-      sourceExternal:        nextSourceExternal,
-      externalNodes:         nextExternalNodes,
-      externalReferences:    nextExternalReferences,
-      externalNodeWireIDs:   nextExternalNodeWireIDs,
-      implementationSources: nextImplementationSources,
-      nodeOwners:            nodeOwners,
-      incomingEdges:         incomingEdges,
-      extractedFiles:        append([]string{}, selectedFiles...),
+    for file := range selected {
+      for _, id := range prior.fileNodes[file] {
+        delete(prior.nodes, id)
+      }
+      delete(prior.fileNodes, file)
     }
-    return snapshot, store, nil, nil
+    prior.addNodes(partial.Nodes)
+    maps.Copy(prior.externalWireIDs, externalWireIDs)
+    if len(external) != 0 || len(externalWireIDs) != 0 {
+      prior.pruneExternalNodes()
+    }
+    maps.DeleteFunc(prior.implementationSources, func(id string, _ map[string]bool) bool {
+      return selected[graph.NodeFile(id)]
+    })
+    maps.Copy(prior.implementationSources, partial.ImplementationSources)
+    prior.extractedFiles = sortedSelectedFiles(selected)
+    return snapshot, prior, nil
   }}, nil
 }
 
-func (s *graphSession) prepareCompleteShardFallback(change *graphChange) (*preparedShardProjection, error) {
-  change.mode = serveModeRebuild
-  change.full = true
-  return s.prepareFullShardProjection()
+// addNodes puts the nodes of a build into the endpoint index.
+func (s *serveGraphStore) addNodes(nodes map[string]*graph.Node) {
+  for id, node := range nodes {
+    s.nodes[id] = node
+    if !node.External && !graph.IsArtifactKind(node.Kind) {
+      s.fileNodes[node.File] = append(s.fileNodes[node.File], id)
+    }
+  }
 }
 
+// pruneExternalNodes drops the external nodes no committed edge names.
+func (s *serveGraphStore) pruneExternalNodes() {
+  for id, wire := range s.externalWireIDs {
+    if s.references[wire] == 0 {
+      delete(s.nodes, id)
+      delete(s.externalWireIDs, id)
+    }
+  }
+}
+
+// commitServeGraphSnapshot validates the complete shards of a full projection
+// and makes them a generation. With a prior one, the transaction carries only
+// the shards that differ from it.
 func commitServeGraphSnapshot(
   identity serveGraphIdentity,
-  provenance graph.Provenance,
+  origin graph.Provenance,
   prior *serveGraphStore,
   shards map[string]serveGraphShard,
-  dirty map[string]bool,
-  forceAll bool,
-) (*serveGraphSnapshot, map[string]committedServeGraphShard, map[string]string, map[string]map[string]int, error) {
-  manifest := make([]serveGraphShardReference, 0, len(shards))
-  current := make(map[string]committedServeGraphShard, len(shards))
-  keys := make([]string, 0, len(shards))
-  for key := range shards {
-    keys = append(keys, key)
+  references map[string]int,
+) (*serveGraphSnapshot, *serveGraphStore, error) {
+  store := &serveGraphStore{
+    identity:   identity,
+    origin:     origin,
+    shards:     make(map[string]committedServeGraphShard, len(shards)),
+    manifest:   make([]serveGraphShardReference, 0, len(shards)),
+    nodeOwners: map[string]string{},
+    references: references,
   }
-  sort.Strings(keys)
+  upserts := []serveGraphShardUpsert{}
+  keys := slices.Sorted(maps.Keys(shards))
   for _, key := range keys {
-    if !forceAll && prior != nil && !dirty[key] {
-      committed, exists := prior.shards[key]
-      if !exists {
-        return nil, nil, nil, nil, fmt.Errorf("ttscgraph: new graph shard %s was not marked dirty", key)
+    shard := shards[key]
+    digest, encoded, err := encodeServeGraphShard(&shard)
+    if err != nil {
+      return nil, nil, err
+    }
+    store.shards[key] = committedServeGraphShard{digest: digest, shard: shard}
+    store.manifest = append(store.manifest, serveGraphShardReference{Key: key, Digest: digest})
+    if prior == nil || prior.shards[key].digest != digest {
+      upserts = append(upserts, serveGraphShardUpsert{Digest: digest, Shard: shard, encoded: encoded})
+    }
+  }
+  if err := validateServeGraphShardHeaders(store.shards, origin.Universe); err != nil {
+    return nil, nil, err
+  }
+  for _, key := range keys {
+    shard := store.shards[key].shard
+    if err := validateServeGraphShardContents(key, shard); err != nil {
+      return nil, nil, err
+    }
+    for _, node := range shard.Nodes {
+      if owner, exists := store.nodeOwners[node.ID]; exists {
+        return nil, nil, fmt.Errorf("ttscgraph: node %s is owned by both %s and %s", node.ID, owner, key)
       }
-      current[key] = committed
-      manifest = append(manifest, serveGraphShardReference{Key: key, Digest: committed.digest})
-      continue
+      store.nodeOwners[node.ID] = key
+    }
+  }
+  for _, key := range keys {
+    if err := validateServeGraphShardEdges(key, store.shards[key].shard, func(id string) string { return store.nodeOwners[id] }); err != nil {
+      return nil, nil, err
+    }
+  }
+  deletes := []string{}
+  if prior != nil {
+    for _, reference := range prior.manifest {
+      if _, exists := store.shards[reference.Key]; !exists {
+        deletes = append(deletes, reference.Key)
+      }
+    }
+  }
+  snapshot, err := newServeGraphSnapshot(identity, origin, prior, store.manifest, upserts, deletes)
+  if err != nil {
+    return nil, nil, err
+  }
+  store.sequence = snapshot.Sequence
+  store.generation = snapshot.Generation
+  return snapshot, store, nil
+}
+
+// serveGraphStep is a validated change of a committed generation that has not
+// been applied. An empty owner marks a node the generation loses, and a
+// reference count is the change to the committed one.
+type serveGraphStep struct {
+  shards     map[string]committedServeGraphShard
+  manifest   []serveGraphShardReference
+  owners     map[string]string
+  references map[string]int
+}
+
+// advanceServeGraphSnapshot validates replacements of the prior generation's
+// shards. A retained shard was validated when it was committed, so a new
+// contradiction needs a replaced shard, and the indexes tell whether one
+// contradicts the rest. Nothing of the prior generation is changed here.
+func advanceServeGraphSnapshot(
+  prior *serveGraphStore,
+  shards map[string]serveGraphShard,
+  references map[string]int,
+) (*serveGraphSnapshot, *serveGraphStep, error) {
+  step := &serveGraphStep{
+    shards:     make(map[string]committedServeGraphShard, len(shards)),
+    manifest:   slices.Clone(prior.manifest),
+    owners:     map[string]string{},
+    references: references,
+  }
+  upserts := []serveGraphShardUpsert{}
+  keys := slices.Sorted(maps.Keys(shards))
+  for _, key := range keys {
+    held, exists := prior.shards[key]
+    if !exists {
+      return nil, nil, fmt.Errorf("ttscgraph: graph shard %s is absent from the base generation", key)
     }
     shard := shards[key]
-    normalizeServeGraphShard(&shard)
-    digest, err := serveGraphShardDigest(shard)
-    if err != nil {
-      return nil, nil, nil, nil, err
+    if err := validateServeGraphShardInput(key, held.shard, shard); err != nil {
+      return nil, nil, err
     }
-    current[key] = committedServeGraphShard{digest: digest, shard: shard}
-    manifest = append(manifest, serveGraphShardReference{Key: key, Digest: digest})
+    if err := validateServeGraphShardContents(key, shard); err != nil {
+      return nil, nil, err
+    }
+    digest, encoded, err := encodeServeGraphShard(&shard)
+    if err != nil {
+      return nil, nil, err
+    }
+    step.shards[key] = committedServeGraphShard{digest: digest, shard: shard}
+    for _, node := range held.shard.Nodes {
+      step.owners[node.ID] = ""
+    }
+    if digest == held.digest {
+      continue
+    }
+    index, _ := slices.BinarySearchFunc(step.manifest, key, func(reference serveGraphShardReference, key string) int {
+      return strings.Compare(reference.Key, key)
+    })
+    step.manifest[index].Digest = digest
+    upserts = append(upserts, serveGraphShardUpsert{Digest: digest, Shard: shard, encoded: encoded})
   }
-  var nodeOwners map[string]string
-  var incomingEdges map[string]map[string]int
-  var err error
-  if forceAll || prior == nil {
-    nodeOwners, incomingEdges, err = indexServeGraphShards(current, provenance.Universe)
-  } else {
-    nodeOwners, incomingEdges, err = updateServeGraphShardIndex(prior, current, dirty, provenance.Universe)
+  ownerOf := func(id string) string {
+    if owner, staged := step.owners[id]; staged {
+      return owner
+    }
+    return prior.nodeOwners[id]
   }
+  for _, key := range keys {
+    for _, node := range step.shards[key].shard.Nodes {
+      if owner := ownerOf(node.ID); owner != "" {
+        return nil, nil, fmt.Errorf("ttscgraph: node %s is owned by both %s and %s", node.ID, owner, key)
+      }
+      step.owners[node.ID] = key
+    }
+  }
+  for _, key := range keys {
+    if err := validateServeGraphShardEdges(key, step.shards[key].shard, ownerOf); err != nil {
+      return nil, nil, err
+    }
+  }
+  for id, owner := range step.owners {
+    if owner == "" && prior.references[id]+references[id] != 0 {
+      return nil, nil, fmt.Errorf("ttscgraph: removed node %s is still referenced by an unchanged shard", id)
+    }
+  }
+  snapshot, err := newServeGraphSnapshot(prior.identity, prior.origin, prior, step.manifest, upserts, []string{})
   if err != nil {
-    return nil, nil, nil, nil, err
+    return nil, nil, err
   }
+  return snapshot, step, nil
+}
+
+// advance applies a validated step.
+func (s *serveGraphStore) advance(snapshot *serveGraphSnapshot, step *serveGraphStep) {
+  s.sequence = snapshot.Sequence
+  s.generation = snapshot.Generation
+  s.manifest = step.manifest
+  maps.Copy(s.shards, step.shards)
+  for id, owner := range step.owners {
+    if owner == "" {
+      delete(s.nodeOwners, id)
+    } else {
+      s.nodeOwners[id] = owner
+    }
+  }
+  for id, change := range step.references {
+    if count := s.references[id] + change; count == 0 {
+      delete(s.references, id)
+    } else {
+      s.references[id] = count
+    }
+  }
+}
+
+// newServeGraphSnapshot names a validated generation and what leads to it.
+func newServeGraphSnapshot(
+  identity serveGraphIdentity,
+  origin graph.Provenance,
+  prior *serveGraphStore,
+  manifest []serveGraphShardReference,
+  upserts []serveGraphShardUpsert,
+  deletes []string,
+) (*serveGraphSnapshot, error) {
   generation, err := digestJSON(struct {
     Tsconfig     string                     `json:"tsconfig"`
     Producer     graph.Producer             `json:"producer"`
@@ -560,52 +604,35 @@ func commitServeGraphSnapshot(
     Manifest     []serveGraphShardReference `json:"manifest"`
   }{
     Tsconfig:     identity.target,
-    Producer:     provenance.Producer,
-    Capabilities: provenance.Capabilities,
-    Universe:     provenance.Universe,
+    Producer:     origin.Producer,
+    Capabilities: origin.Capabilities,
+    Universe:     origin.Universe,
     Manifest:     manifest,
   })
   if err != nil {
-    return nil, nil, nil, nil, err
-  }
-  sequence := 1
-  if prior != nil {
-    sequence = prior.sequence + 1
+    return nil, err
   }
   snapshot := &serveGraphSnapshot{
     ProtocolVersion: graphSnapshotProtocolVersion,
     SchemaVersion:   graph.DumpSchemaVersion,
     Project:         identity.project,
     Tsconfig:        identity.target,
-    Producer:        provenance.Producer,
-    Capabilities:    append([]string{}, provenance.Capabilities...),
-    Universe:        provenance.Universe,
-    Sequence:        sequence,
+    Producer:        origin.Producer,
+    Capabilities:    origin.Capabilities,
+    Universe:        &origin.Universe,
+    Sequence:        1,
     Generation:      generation,
-    Upserts:         []serveGraphShardUpsert{},
-    Deletes:         []string{},
+    Upserts:         upserts,
+    Deletes:         deletes,
     Manifest:        manifest,
   }
   if prior != nil {
+    snapshot.Sequence = prior.sequence + 1
     snapshot.BaseSequence = prior.sequence
     snapshot.BaseGeneration = prior.generation
-    for key := range prior.shards {
-      if _, exists := current[key]; !exists {
-        snapshot.Deletes = append(snapshot.Deletes, key)
-      }
-    }
-    sort.Strings(snapshot.Deletes)
+    snapshot.universeHeld = prior.identity.universe == identity.universe
   }
-  for _, key := range keys {
-    value := current[key]
-    if forceAll || prior == nil || prior.shards[key].digest != value.digest {
-      snapshot.Upserts = append(snapshot.Upserts, serveGraphShardUpsert{
-        Digest: value.digest,
-        Shard:  value.shard,
-      })
-    }
-  }
-  return snapshot, current, nodeOwners, incomingEdges, nil
+  return snapshot, nil
 }
 
 func validateServeGraphShardHeaders(shards map[string]committedServeGraphShard, universe graph.Universe) error {
@@ -645,109 +672,31 @@ func validateServeGraphShardHeaders(shards map[string]committedServeGraphShard, 
   return nil
 }
 
-func indexServeGraphShards(
-  shards map[string]committedServeGraphShard,
-  universe graph.Universe,
-) (map[string]string, map[string]map[string]int, error) {
-  if err := validateServeGraphShardHeaders(shards, universe); err != nil {
-    return nil, nil, err
+// validateServeGraphShardInput requires a replacement to describe the input of
+// the shard it replaces. The digests of a source may move, a config's may not:
+// a moved config makes another universe.
+func validateServeGraphShardInput(key string, held, next serveGraphShard) error {
+  same := next.Key == key &&
+    (held.Source == nil) == (next.Source == nil) &&
+    (held.Config == nil) == (next.Config == nil) &&
+    (held.Source == nil || held.Source.File == next.Source.File) &&
+    (held.Config == nil || *held.Config == *next.Config && len(next.Nodes) == 0 && len(next.Edges) == 0)
+  if !same {
+    return fmt.Errorf("ttscgraph: graph shard %s was replaced by one of another input", key)
   }
-  owners := map[string]string{}
-  incoming := map[string]map[string]int{}
-  for key, committed := range shards {
-    if err := validateServeGraphShardContents(key, committed.shard); err != nil {
-      return nil, nil, err
-    }
-    for _, node := range committed.shard.Nodes {
-      if owner, exists := owners[node.ID]; exists {
-        return nil, nil, fmt.Errorf("ttscgraph: node %s is owned by both %s and %s", node.ID, owner, key)
-      }
-      owners[node.ID] = key
-    }
-  }
-  for key, committed := range shards {
-    for _, edge := range committed.shard.Edges {
-      if owners[edge.From] != key {
-        return nil, nil, fmt.Errorf("ttscgraph: shard %s does not own edge source %s", key, edge.From)
-      }
-      if _, exists := owners[edge.To]; !exists {
-        return nil, nil, fmt.Errorf("ttscgraph: edge target is absent from committed shards: %s", edge.To)
-      }
-      addServeGraphIncomingEdge(incoming, edge.To, key)
-    }
-  }
-  return owners, incoming, nil
+  return nil
 }
 
-func updateServeGraphShardIndex(
-  prior *serveGraphStore,
-  current map[string]committedServeGraphShard,
-  dirty map[string]bool,
-  universe graph.Universe,
-) (map[string]string, map[string]map[string]int, error) {
-  if err := validateServeGraphShardHeaders(current, universe); err != nil {
-    return nil, nil, err
-  }
-  owners := maps.Clone(prior.nodeOwners)
-  incoming := cloneServeGraphIncomingEdges(prior.incomingEdges)
-  touched := maps.Clone(dirty)
-  for key := range prior.shards {
-    if _, exists := current[key]; !exists {
-      touched[key] = true
+func validateServeGraphShardEdges(key string, shard serveGraphShard, ownerOf func(string) string) error {
+  for _, edge := range shard.Edges {
+    if ownerOf(edge.From) != key {
+      return fmt.Errorf("ttscgraph: shard %s does not own edge source %s", key, edge.From)
+    }
+    if ownerOf(edge.To) == "" {
+      return fmt.Errorf("ttscgraph: edge target is absent from committed shards: %s", edge.To)
     }
   }
-  removedNodes := map[string]bool{}
-  for key := range touched {
-    committed, exists := prior.shards[key]
-    if !exists {
-      continue
-    }
-    for _, edge := range committed.shard.Edges {
-      removeServeGraphIncomingEdge(incoming, edge.To, key)
-    }
-    for _, node := range committed.shard.Nodes {
-      if owners[node.ID] == key {
-        delete(owners, node.ID)
-        removedNodes[node.ID] = true
-      }
-    }
-  }
-  for key := range dirty {
-    committed, exists := current[key]
-    if !exists {
-      return nil, nil, fmt.Errorf("ttscgraph: dirty graph shard %s is absent from the next generation", key)
-    }
-    if err := validateServeGraphShardContents(key, committed.shard); err != nil {
-      return nil, nil, err
-    }
-    for _, node := range committed.shard.Nodes {
-      if owner, exists := owners[node.ID]; exists {
-        return nil, nil, fmt.Errorf("ttscgraph: node %s is owned by both %s and %s", node.ID, owner, key)
-      }
-      owners[node.ID] = key
-    }
-  }
-  for key := range dirty {
-    for _, edge := range current[key].shard.Edges {
-      if owners[edge.From] != key {
-        return nil, nil, fmt.Errorf("ttscgraph: shard %s does not own edge source %s", key, edge.From)
-      }
-      if _, exists := owners[edge.To]; !exists {
-        return nil, nil, fmt.Errorf("ttscgraph: edge target is absent from committed shards: %s", edge.To)
-      }
-      addServeGraphIncomingEdge(incoming, edge.To, key)
-    }
-  }
-  for id := range removedNodes {
-    if _, exists := owners[id]; exists {
-      continue
-    }
-    if len(incoming[id]) != 0 {
-      return nil, nil, fmt.Errorf("ttscgraph: removed node %s is still referenced by an unchanged shard", id)
-    }
-    delete(incoming, id)
-  }
-  return owners, incoming, nil
+  return nil
 }
 
 func validateServeGraphShardContents(key string, shard serveGraphShard) error {
@@ -794,125 +743,129 @@ func validateServeGraphShardContents(key string, shard serveGraphShard) error {
   return nil
 }
 
-func cloneServeGraphIncomingEdges(input map[string]map[string]int) map[string]map[string]int {
-  cloned := make(map[string]map[string]int, len(input))
-  for id, owners := range input {
-    cloned[id] = maps.Clone(owners)
-  }
-  return cloned
-}
-
-func cloneServeGraphStringSets(input map[string]map[string]bool) map[string]map[string]bool {
-  cloned := make(map[string]map[string]bool, len(input))
-  for key, values := range input {
-    cloned[key] = maps.Clone(values)
-  }
-  return cloned
-}
-
-func serveGraphExternalNodeWireIDs(project string, nodes map[string]*graph.Node, caseSensitive ...bool) (map[string]string, error) {
-  ids := []string{}
+// serveGraphExternalWireIDs maps the external nodes of a build to the ids the
+// committed edges name them by.
+func serveGraphExternalWireIDs(paths *graph.WirePaths, nodes map[string]*graph.Node) (map[string]string, error) {
+  wires := map[string]string{}
   for id, node := range nodes {
-    if node.External {
-      ids = append(ids, id)
-    }
-  }
-  sort.Strings(ids)
-  return graph.WireNodeIDs(project, ids, caseSensitive...)
-}
-
-func addServeGraphIncomingEdge(incoming map[string]map[string]int, target, owner string) {
-  owners := incoming[target]
-  if owners == nil {
-    owners = map[string]int{}
-    incoming[target] = owners
-  }
-  owners[owner]++
-}
-
-func removeServeGraphIncomingEdge(incoming map[string]map[string]int, target, owner string) {
-  owners := incoming[target]
-  if owners == nil {
-    return
-  }
-  if owners[owner] <= 1 {
-    delete(owners, owner)
-  } else {
-    owners[owner]--
-  }
-  if len(owners) == 0 {
-    delete(incoming, target)
-  }
-}
-
-func partitionServeGraphFacts(
-  identity serveGraphIdentity,
-  provenance graph.Provenance,
-  facts graph.DumpFacts,
-  selected map[string]bool,
-  knownExternal map[string]graph.DumpNode,
-  resolutionDigests map[string]string,
-) (
-  map[string]serveGraphShard,
-  map[string]string,
-  map[string]string,
-  map[string]graph.DumpNode,
-  map[string]map[string]bool,
-  error,
-) {
-  shards := map[string]serveGraphShard{}
-  sourceKeys := map[string]string{}
-  relativeToPhysical := map[string]string{}
-  for _, source := range provenance.Sources {
-    if selected != nil && !selected[source.File] {
+    if !node.External {
       continue
     }
-    relative, err := serveGraphFile(identity.project, source.File, identity.caseSensitive)
+    wire, err := paths.NodeID(id)
     if err != nil {
-      return nil, nil, nil, nil, nil, err
+      return nil, err
     }
-    sourceCopy := source
-    sourceCopy.File = relative
-    key := sourceServeGraphShardKey(identity, relative, source, resolutionDigests[source.File])
-    if prior, exists := relativeToPhysical[relative]; exists {
-      // Provenance authenticated aliases before partitioning. Retain both raw
-      // input owners, but never combine distinct semantic resolution scopes.
-      if sourceKeys[prior] != key {
-        return nil, nil, nil, nil, nil, fmt.Errorf("ttscgraph: source aliases %q and %q have conflicting resolution or generation proof at %q", prior, source.File, relative)
+    wires[id] = wire
+  }
+  return wires, nil
+}
+
+// countServeGraphReferences tells how the edges of shards change the number of
+// references to each target. Without a prior generation that is their number.
+func countServeGraphReferences(prior *serveGraphStore, shards map[string]serveGraphShard) map[string]int {
+  counts := map[string]int{}
+  for key, shard := range shards {
+    if prior != nil {
+      for _, edge := range prior.shards[key].shard.Edges {
+        counts[edge.To]--
       }
-      sourceKeys[source.File] = key
+    }
+    for _, edge := range shard.Edges {
+      counts[edge.To]++
+    }
+  }
+  return counts
+}
+
+// movedServeGraphExternals tells which external endpoints a step adds or
+// changes, and by nil which ones lose their last reference. None means that
+// the external shard stays as it is.
+func movedServeGraphExternals(prior *serveGraphStore, discovered map[string]graph.DumpNode, references map[string]int) map[string]*graph.DumpNode {
+  moved := map[string]*graph.DumpNode{}
+  for id, node := range discovered {
+    if prior.references[id]+references[id] == 0 {
       continue
     }
-    shards[key] = emptyServeGraphShard(key, &sourceCopy)
-    sourceKeys[source.File] = key
-    relativeToPhysical[relative] = source.File
-  }
-  if selected == nil {
-    for _, config := range provenance.Universe.Configs {
-      relative, err := serveGraphFile(identity.project, config.File, identity.caseSensitive)
-      if err != nil {
-        return nil, nil, nil, nil, nil, err
-      }
-      configCopy := config
-      configCopy.File = relative
-      key := configServeGraphShardKey(identity, relative, config.Digest)
-      shard := emptyServeGraphShard(key, nil)
-      shard.Config = &configCopy
-      shards[key] = shard
-      if _, exists := sourceKeys[config.File]; !exists {
-        sourceKeys[config.File] = key
-      }
-      relativeToPhysical[relative] = config.File
+    if held, exists := prior.externalNodes[id]; !exists || !reflect.DeepEqual(held, node) {
+      moved[id] = &node
     }
   }
-  metadataKey := metadataServeGraphShardKey(identity)
-  shards[metadataKey] = emptyServeGraphShard(metadataKey, nil)
+  for id := range references {
+    if _, exists := prior.externalNodes[id]; exists && prior.references[id]+references[id] == 0 {
+      moved[id] = nil
+    }
+  }
+  return moved
+}
 
-  dumpNodeFiles := map[string]string{}
-  externalNodes := map[string]graph.DumpNode{}
+// openServeGraphShards makes the empty shards of a complete generation: one per
+// source, one per config and the metadata shard. files leads from each raw input
+// path to its wire path, and references names what a source resolved to.
+func openServeGraphShards(
+  provenance graph.Provenance,
+  files map[string]string,
+  references func(string) ([]string, error),
+) (shards map[string]serveGraphShard, sourceKeys, sourceFiles map[string]string, err error) {
+  shards = map[string]serveGraphShard{metadataServeGraphShardKey: emptyServeGraphShard(metadataServeGraphShardKey, nil)}
+  sourceKeys = make(map[string]string, len(provenance.Sources))
+  sourceFiles = make(map[string]string, len(provenance.Sources))
+  for _, source := range provenance.Sources {
+    file := files[source.File]
+    key := sourceServeGraphShardKey(file)
+    sourceKeys[source.File] = key
+    if prior, exists := sourceFiles[key]; exists {
+      // The provenance authenticated the bytes of both aliases. Retain both raw
+      // input owners, but never combine distinct semantic resolution scopes.
+      first, err := references(prior)
+      if err != nil {
+        return nil, nil, nil, err
+      }
+      second, err := references(source.File)
+      if err != nil {
+        return nil, nil, nil, err
+      }
+      if !slices.Equal(first, second) {
+        return nil, nil, nil, fmt.Errorf("ttscgraph: source aliases %q and %q resolve their imports apart at %q", prior, source.File, file)
+      }
+      continue
+    }
+    sourceFiles[key] = source.File
+    shards[key] = emptyServeGraphShard(key, &graph.SourceDigest{File: file, Checker: source.Checker, Disk: source.Disk})
+  }
+  for _, config := range provenance.Universe.Configs {
+    file := files[config.File]
+    key := configServeGraphShardKey(file)
+    shard := emptyServeGraphShard(key, nil)
+    shard.Config = &graph.FileDigest{File: file, Digest: config.Digest}
+    shards[key] = shard
+    // A config can be imported too. Its findings then belong to the source.
+    if _, exists := sourceKeys[config.File]; !exists {
+      sourceKeys[config.File] = key
+    }
+  }
+  return shards, sourceKeys, sourceFiles, nil
+}
+
+// reopenServeGraphShards makes the empty shards of the selected files, and of
+// the metadata every build describes anew.
+func reopenServeGraphShards(prior *serveGraphStore, selected map[string]bool) map[string]serveGraphShard {
+  shards := map[string]serveGraphShard{metadataServeGraphShardKey: emptyServeGraphShard(metadataServeGraphShardKey, nil)}
+  for file := range selected {
+    key := prior.sourceKeys[file]
+    source := *prior.shards[key].shard.Source
+    shards[key] = emptyServeGraphShard(key, &source)
+  }
+  return shards
+}
+
+// fillServeGraphShards gives each fact to the shard that owns it, and returns
+// the external endpoints, which no source owns.
+func fillServeGraphShards(shards map[string]serveGraphShard, facts graph.DumpFacts) (map[string]graph.DumpNode, error) {
+  external := map[string]graph.DumpNode{}
+  owners := map[string]string{}
   for _, node := range facts.Nodes {
     if node.External {
-      externalNodes[node.ID] = node
+      external[node.ID] = node
       continue
     }
     // A published artifact is not owned by a program source: its file is a
@@ -922,108 +875,86 @@ func partitionServeGraphFacts(
     // ownership check for exactly that reason. Treating the node as
     // source-owned would fail the projection for any project that publishes
     // one.
-    if graph.IsArtifactKind(graph.NodeKind(node.Kind)) {
-      metadata := shards[metadataKey]
-      metadata.Nodes = append(metadata.Nodes, node)
-      shards[metadataKey] = metadata
-      continue
+    key := metadataServeGraphShardKey
+    if !graph.IsArtifactKind(graph.NodeKind(node.Kind)) {
+      key = sourceServeGraphShardKey(node.File)
+      owners[node.ID] = key
     }
-    physical, ok := relativeToPhysical[node.File]
-    if !ok {
-      return nil, nil, nil, nil, nil, fmt.Errorf("ttscgraph: node source is absent from shard manifest: %s", node.File)
+    shard, exists := shards[key]
+    if !exists {
+      return nil, fmt.Errorf("ttscgraph: node source is absent from shard manifest: %s", node.File)
     }
-    dumpNodeFiles[node.ID] = physical
-    key := sourceKeys[physical]
-    shard := shards[key]
     shard.Nodes = append(shard.Nodes, node)
     shards[key] = shard
   }
-  sourceExternal := map[string]map[string]bool{}
   for _, edge := range facts.Edges {
-    physical, ok := dumpNodeFiles[edge.From]
-    if !ok {
-      return nil, nil, nil, nil, nil, fmt.Errorf("ttscgraph: edge source node is absent from shard facts: %s", edge.From)
+    key, exists := owners[edge.From]
+    if !exists {
+      return nil, fmt.Errorf("ttscgraph: edge source node is absent from shard facts: %s", edge.From)
     }
-    key := sourceKeys[physical]
     shard := shards[key]
     shard.Edges = append(shard.Edges, edge)
     shards[key] = shard
-    _, discovered := externalNodes[edge.To]
-    _, committed := knownExternal[edge.To]
-    if discovered || committed {
-      targets := sourceExternal[key]
-      if targets == nil {
-        targets = map[string]bool{}
-        sourceExternal[key] = targets
-      }
-      targets[edge.To] = true
-    }
   }
-  return shards, sourceKeys, dumpNodeFiles, externalNodes, sourceExternal, nil
+  return external, nil
 }
 
 // assignServeGraphDiagnostics gives every shard the findings of its own file,
 // and the metadata shard those without a file. diagnostics is the answer for
-// the whole Program, so a shard it does not mention has none. It returns the
-// shards whose findings differ from those they carried.
+// the whole Program, so a shard it does not mention has none. base are the
+// shards of the prior generation that shards replaces; one whose findings
+// differ from those it carries joins shards.
 func assignServeGraphDiagnostics(
+  base map[string]committedServeGraphShard,
   shards map[string]serveGraphShard,
-  identity serveGraphIdentity,
   diagnostics []graph.Diagnostic,
   sourceKeys map[string]string,
-) (map[string]bool, error) {
+) error {
   owned := map[string][]graph.Diagnostic{}
-  metadataKey := metadataServeGraphShardKey(identity)
   for _, diagnostic := range diagnostics {
-    key := metadataKey
+    key := metadataServeGraphShardKey
     if diagnostic.File != "" {
       // The owner carries the wire path of its file. Projecting the finding's
       // own path would resolve links on disk for every finding of every edit.
       key = sourceKeys[diagnostic.File]
-      switch owner := shards[key]; {
+      owner, replaced := shards[key]
+      if !replaced {
+        owner = base[key].shard
+      }
+      switch {
       case owner.Source != nil:
         diagnostic.File = owner.Source.File
       case owner.Config != nil:
         diagnostic.File = owner.Config.File
       default:
-        return nil, fmt.Errorf("ttscgraph: diagnostic source is absent from shard manifest: %s", diagnostic.File)
+        return fmt.Errorf("ttscgraph: diagnostic source is absent from shard manifest: %s", diagnostic.File)
       }
     }
     owned[key] = append(owned[key], diagnostic)
   }
-  moved := map[string]bool{}
-  for key, shard := range shards {
+  assign := func(key string, shard serveGraphShard) {
     rows := owned[key]
     slices.SortFunc(rows, graph.CompareDiagnostics)
-    if slices.Equal(shard.Diagnostics, rows) {
-      continue
+    if !slices.Equal(shard.Diagnostics, rows) {
+      shard.Diagnostics = rows
+      shards[key] = shard
     }
-    shard.Diagnostics = rows
-    shards[key] = shard
-    moved[key] = true
   }
-  return moved, nil
+  for key, shard := range shards {
+    assign(key, shard)
+  }
+  for key, committed := range base {
+    if _, replaced := shards[key]; !replaced {
+      assign(key, committed.shard)
+    }
+  }
+  return nil
 }
 
-func installExternalShard(
-  shards map[string]serveGraphShard,
-  identity serveGraphIdentity,
-  externalNodes map[string]graph.DumpNode,
-  references map[string]int,
-) error {
-  key := externalServeGraphShardKey(identity)
-  shard := emptyServeGraphShard(key, nil)
-  for id, count := range references {
-    if count > 0 {
-      node, ok := externalNodes[id]
-      if !ok {
-        return fmt.Errorf("ttscgraph: external edge target is absent from committed endpoints: %s", id)
-      }
-      shard.Nodes = append(shard.Nodes, node)
-    }
-  }
-  shards[key] = shard
-  return nil
+func externalServeGraphShard(nodes func(func(graph.DumpNode) bool)) serveGraphShard {
+  shard := emptyServeGraphShard(externalServeGraphShardKey, nil)
+  shard.Nodes = slices.AppendSeq(shard.Nodes, nodes)
+  return shard
 }
 
 func normalizeServeGraphShard(shard *serveGraphShard) {
@@ -1059,8 +990,15 @@ func emptyServeGraphShard(key string, source *graph.SourceDigest) serveGraphShar
   }
 }
 
-func serveGraphShardDigest(shard serveGraphShard) (string, error) {
-  return digestJSON(shard)
+// encodeServeGraphShard normalizes shard and returns its JSON with the digest.
+func encodeServeGraphShard(shard *serveGraphShard) (string, []byte, error) {
+  normalizeServeGraphShard(shard)
+  encoded, err := json.Marshal(shard)
+  if err != nil {
+    return "", nil, fmt.Errorf("ttscgraph: encode shard: %w", err)
+  }
+  sum := sha256.Sum256(encoded)
+  return hex.EncodeToString(sum[:]), encoded, nil
 }
 
 func digestJSON(value any) (string, error) {
@@ -1072,11 +1010,14 @@ func digestJSON(value any) (string, error) {
   return hex.EncodeToString(sum[:]), nil
 }
 
-func newServeGraphIdentity(project, tsconfig string, provenance graph.Provenance, caseSensitive ...bool) (serveGraphIdentity, graph.Provenance, map[string]string, error) {
+// newServeGraphIdentity projects what a generation shares with its successors.
+// It returns the wire provenance without sources, and the wire path of every
+// source and config by its raw path.
+func newServeGraphIdentity(paths *graph.WirePaths, project, tsconfig string, provenance graph.Provenance) (serveGraphIdentity, graph.Provenance, map[string]string, error) {
   if !filepath.IsAbs(project) {
     return serveGraphIdentity{}, graph.Provenance{}, nil, fmt.Errorf("ttscgraph: project root must be absolute: %s", project)
   }
-  wireProject, err := graph.WireProject(project, caseSensitive...)
+  wireProject, err := paths.Project()
   if err != nil {
     return serveGraphIdentity{}, graph.Provenance{}, nil, err
   }
@@ -1084,42 +1025,33 @@ func newServeGraphIdentity(project, tsconfig string, provenance graph.Provenance
   if !filepath.IsAbs(target) {
     target = filepath.Join(project, target)
   }
-  target, err = serveGraphFile(project, filepath.Clean(target), caseSensitive...)
+  target, err = serveGraphFile(paths, filepath.Clean(target))
   if err != nil {
     return serveGraphIdentity{}, graph.Provenance{}, nil, err
   }
-  normalized, wireSources, err := normalizeServeGraphProvenance(project, provenance, caseSensitive...)
+  origin, files, err := normalizeServeGraphProvenance(paths, provenance)
   if err != nil {
     return serveGraphIdentity{}, graph.Provenance{}, nil, err
   }
-  universe, err := digestJSON(normalized.Universe)
+  universe, err := digestJSON(origin.Universe)
   if err != nil {
     return serveGraphIdentity{}, graph.Provenance{}, nil, err
   }
-  sensitive := true
-  if len(caseSensitive) != 0 {
-    sensitive = caseSensitive[0]
-  }
-  return serveGraphIdentity{
-    project:       wireProject,
-    target:        target,
-    universe:      universe,
-    producer:      provenance.Producer,
-    caseSensitive: sensitive,
-  }, normalized, wireSources, nil
+  return serveGraphIdentity{project: wireProject, target: target, universe: universe}, origin, files, nil
 }
 
-func normalizeServeGraphProvenance(project string, provenance graph.Provenance, caseSensitive ...bool) (graph.Provenance, map[string]string, error) {
+func normalizeServeGraphProvenance(paths *graph.WirePaths, provenance graph.Provenance) (graph.Provenance, map[string]string, error) {
   normalized := provenance
   normalized.Capabilities = append([]string{}, provenance.Capabilities...)
-  normalized.Sources = make([]graph.SourceDigest, 0, len(provenance.Sources))
-  wireSources := make(map[string]string, len(provenance.Sources))
+  normalized.Sources = nil
+  files := make(map[string]string, len(provenance.Sources))
   sourceOwners := map[string]graph.SourceDigest{}
   for _, source := range provenance.Sources {
-    file, err := serveGraphFile(project, source.File, caseSensitive...)
+    file, err := serveGraphFile(paths, source.File)
     if err != nil {
       return graph.Provenance{}, nil, err
     }
+    files[source.File] = file
     if previous, exists := sourceOwners[file]; exists {
       // The same resident Program can retain a reference spelling alongside
       // the resolver's physical spelling. The wire path resolves links, so the
@@ -1129,24 +1061,18 @@ func normalizeServeGraphProvenance(project string, provenance graph.Provenance, 
         source.Checker != previous.Checker || source.Disk != previous.Disk {
         return graph.Provenance{}, nil, fmt.Errorf("ttscgraph: source paths %q and %q collide at wire identity %q", previous.File, source.File, file)
       }
-      wireSources[source.File] = file
       continue
     }
     sourceOwners[file] = source
-    wireSources[source.File] = file
-    normalized.Sources = append(normalized.Sources, graph.SourceDigest{
-      File:    file,
-      Checker: source.Checker,
-      Disk:    source.Disk,
-    })
   }
   normalized.Universe.Configs = make([]graph.FileDigest, 0, len(provenance.Universe.Configs))
   configOwners := map[string]string{}
   for _, config := range provenance.Universe.Configs {
-    file, err := serveGraphFile(project, config.File, caseSensitive...)
+    file, err := serveGraphFile(paths, config.File)
     if err != nil {
       return graph.Provenance{}, nil, err
     }
+    files[config.File] = file
     if previous, exists := configOwners[file]; exists {
       return graph.Provenance{}, nil, fmt.Errorf("ttscgraph: config paths %q and %q collide at wire identity %q", previous, config.File, file)
     }
@@ -1155,17 +1081,16 @@ func normalizeServeGraphProvenance(project string, provenance graph.Provenance, 
   }
   normalized.Universe.Roots = make([]graph.RootFile, 0, len(provenance.Universe.Roots))
   for _, root := range provenance.Universe.Roots {
-    config, err := serveGraphFile(project, root.Config, caseSensitive...)
+    config, err := serveGraphFile(paths, root.Config)
     if err != nil {
       return graph.Provenance{}, nil, err
     }
-    file, err := serveGraphFile(project, root.File, caseSensitive...)
+    file, err := serveGraphFile(paths, root.File)
     if err != nil {
       return graph.Provenance{}, nil, err
     }
     normalized.Universe.Roots = append(normalized.Universe.Roots, graph.RootFile{Config: config, File: file})
   }
-  sort.Slice(normalized.Sources, func(i, j int) bool { return normalized.Sources[i].File < normalized.Sources[j].File })
   sort.Slice(normalized.Universe.Configs, func(i, j int) bool {
     return normalized.Universe.Configs[i].File < normalized.Universe.Configs[j].File
   })
@@ -1175,119 +1100,35 @@ func normalizeServeGraphProvenance(project string, provenance graph.Provenance, 
     }
     return normalized.Universe.Roots[i].File < normalized.Universe.Roots[j].File
   })
-  return normalized, wireSources, nil
+  return normalized, files, nil
 }
 
-func advanceServeGraphProvenance(
-  previous graph.Provenance,
-  previousWire graph.Provenance,
-  wireSources map[string]string,
-  program *driver.Program,
-  changed []string,
-  diskDigests map[string]string,
-) (graph.Provenance, graph.Provenance, bool) {
-  next := previous
-  next.Capabilities = append([]string{}, previous.Capabilities...)
-  next.Sources = append([]graph.SourceDigest{}, previous.Sources...)
-  next.Universe.Configs = append([]graph.FileDigest{}, previous.Universe.Configs...)
-  next.Universe.Roots = append([]graph.RootFile{}, previous.Universe.Roots...)
-  nextWire := previousWire
-  nextWire.Capabilities = append([]string{}, previousWire.Capabilities...)
-  nextWire.Sources = append([]graph.SourceDigest{}, previousWire.Sources...)
-  nextWire.Universe.Configs = append([]graph.FileDigest{}, previousWire.Universe.Configs...)
-  nextWire.Universe.Roots = append([]graph.RootFile{}, previousWire.Universe.Roots...)
-  if len(nextWire.Sources) != len(next.Sources) {
-    return graph.Provenance{}, graph.Provenance{}, false
-  }
-  positions := make(map[string]int, len(next.Sources))
-  for index, source := range next.Sources {
-    positions[source.File] = index
-  }
-  wirePositions := make(map[string]int, len(nextWire.Sources))
-  for index, source := range nextWire.Sources {
-    wirePositions[source.File] = index
-  }
-  for _, file := range changed {
-    source := program.SourceFile(file)
-    if source == nil {
-      return graph.Provenance{}, graph.Provenance{}, false
-    }
-    physical := source.FileName()
-    index, ok := positions[string(physical)]
-    if !ok {
-      return graph.Provenance{}, graph.Provenance{}, false
-    }
-    updated := graph.SourceDigest{
-      File:    string(physical),
-      Checker: graph.Digest(sha256.Sum256([]byte(source.Text()))),
-      Disk:    diskDigests[string(physical)],
-    }
-    wireFile, ok := wireSources[string(physical)]
-    if !ok {
-      return graph.Provenance{}, graph.Provenance{}, false
-    }
-    wireIndex, ok := wirePositions[wireFile]
-    if !ok {
-      return graph.Provenance{}, graph.Provenance{}, false
-    }
-    next.Sources[index] = updated
-    nextWire.Sources[wireIndex].Checker = updated.Checker
-    nextWire.Sources[wireIndex].Disk = updated.Disk
-  }
-  return next, nextWire, true
-}
+// A shard's key is its kind and its file. Its digest tells what it holds and
+// the generation where it belongs, so a key that named either again would only
+// make every edit a delete and an insert, and every manifest longer
+// (samchon/ttsc#2667).
+const (
+  externalServeGraphShardKey = "0:external"
+  metadataServeGraphShardKey = "0:metadata"
+)
 
-func sourceServeGraphShardKey(identity serveGraphIdentity, file string, source graph.SourceDigest, resolutionDigest string) string {
-  prefix := "1"
+func sourceServeGraphShardKey(file string) string {
   if strings.HasPrefix(file, "bundled:///") {
-    prefix = "2"
+    return "2:source:" + file
   }
-  return prefix + ":source:" + serveGraphShardKey(identity, file, source.Checker, source.Disk, resolutionDigest)
+  return "1:source:" + file
 }
 
-func configServeGraphShardKey(identity serveGraphIdentity, file, digest string) string {
-  return "3:config:" + serveGraphShardKey(identity, file, digest)
+func configServeGraphShardKey(file string) string {
+  return "3:config:" + file
 }
 
-func externalServeGraphShardKey(identity serveGraphIdentity) string {
-  return "0:external:" + serveGraphShardKey(identity, "external")
-}
-
-func metadataServeGraphShardKey(identity serveGraphIdentity) string {
-  return "0:metadata:" + serveGraphShardKey(identity, "metadata")
-}
-
-func serveGraphShardKey(identity serveGraphIdentity, values ...string) string {
-  coordinates := []any{
-    graphSnapshotProtocolVersion,
-    identity.producer.Tool,
-    identity.producer.Version,
-    identity.producer.Typescript,
-    identity.target,
-    identity.universe,
-    identity.caseSensitive,
-  }
-  for _, value := range values {
-    coordinates = append(coordinates, value)
-  }
-  encoded, _ := json.Marshal(coordinates)
-  return string(encoded)
-}
-
-func serveGraphFile(project, file string, caseSensitive ...bool) (string, error) {
-  relative, err := graph.WirePath(project, file, caseSensitive...)
+func serveGraphFile(paths *graph.WirePaths, file string) (string, error) {
+  relative, err := paths.File(file)
   if err != nil {
     return "", fmt.Errorf("ttscgraph: relativize shard source %s: %w", file, err)
   }
   return relative, nil
-}
-
-func rawServeShards(shards map[string]committedServeGraphShard) map[string]serveGraphShard {
-  out := make(map[string]serveGraphShard, len(shards))
-  for key, shard := range shards {
-    out[key] = shard.shard
-  }
-  return out
 }
 
 // invalidatedGraphFiles selects the files an edit can move: the changed ones,
@@ -1392,38 +1233,22 @@ func reverseGraphDependencies(program *driver.Program) map[string][]string {
   return reverse
 }
 
-// serveGraphResolutionDigests digests each source's resolved references.
-// Projecting a target resolves its symlinks on disk, and a widely imported
-// file is the target of many references, so each target is projected once per
-// call rather than once per import.
-func serveGraphResolutionDigests(program *driver.Program, project string) (map[string]string, error) {
-  digests := map[string]string{}
-  projected := map[string]string{}
-  for _, source := range program.TSProgram.SourceFiles() {
-    raw := shimcompiler.GetReferencedFilePaths(program.TSProgram, source)
-    references := make([]string, 0, len(raw))
-    for _, reference := range raw {
-      target := program.TSProgram.GetSourceFileByPath(shimtspath.PathKey(reference))
-      if target == nil {
-        continue
-      }
-      name := string(target.FileName())
-      file, ok := projected[name]
-      if !ok {
-        var err error
-        file, err = serveGraphFile(project, name, program.TSProgram.UseCaseSensitiveFileNames())
-        if err != nil {
-          return nil, err
-        }
-        projected[name] = file
-      }
-      references = append(references, file)
+// serveGraphReferences names the files the references of file resolved to.
+func serveGraphReferences(program *driver.Program, paths *graph.WirePaths, file string) ([]string, error) {
+  references := []string{}
+  for _, reference := range shimcompiler.GetReferencedFilePaths(program.TSProgram, program.SourceFile(file)) {
+    target := program.TSProgram.GetSourceFileByPath(shimtspath.PathKey(reference))
+    if target == nil {
+      continue
     }
-    sort.Strings(references)
-    digest, _ := digestJSON(references)
-    digests[string(source.FileName())] = digest
+    wire, err := serveGraphFile(paths, string(target.FileName()))
+    if err != nil {
+      return nil, err
+    }
+    references = append(references, wire)
   }
-  return digests, nil
+  sort.Strings(references)
+  return references, nil
 }
 
 // graphSourceFile borrows the compiler's resident index instead of enumerating
@@ -1448,16 +1273,12 @@ func sortedSelectedFiles(selected map[string]bool) []string {
 
 func addPriorExportTargets(selected map[string]bool, prior *serveGraphStore) {
   for file := range maps.Clone(selected) {
-    shard, ok := prior.shards[prior.sourceKeys[file]]
-    if !ok {
-      continue
-    }
-    for _, edge := range shard.shard.Edges {
+    for _, edge := range prior.shards[prior.sourceKeys[file]].shard.Edges {
       if edge.Kind != "exports" {
         continue
       }
-      target, ok := prior.dumpNodeFiles[edge.To]
-      if ok {
+      // Only a source shard leads to a file; an external target has none.
+      if target, ok := prior.sourceFiles[prior.nodeOwners[edge.To]]; ok {
         selected[target] = true
       }
     }

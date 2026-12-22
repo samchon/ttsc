@@ -84,8 +84,8 @@ func TestServeShardsAbandonedGenerationConvergesOnRetry(t *testing.T) {
     t.Fatalf("converged sequence = %d, want %d", converged.Sequence, abandoned.Sequence+1)
   }
   convergedKey := session.graphStore.sourceKeys[string(indexKeyFile)]
-  if convergedKey == "" || convergedKey == abandonedKey {
-    t.Fatalf("edited source kept the abandoned shard identity %q", convergedKey)
+  if convergedKey != abandonedKey || len(converged.Deletes) != 0 {
+    t.Fatalf("edited source moved from shard %q to %q and deleted %v", abandonedKey, convergedKey, converged.Deletes)
   }
   if !containsUpsertedShardKey(converged, convergedKey) {
     t.Fatalf("converged generation did not publish the latest shard %q", convergedKey)
@@ -106,12 +106,5 @@ func TestServeShardsAbandonedGenerationConvergesOnRetry(t *testing.T) {
   }
   if !foundConverged {
     t.Error("latest source shard omitted the literal Converged declaration")
-  }
-  if !containsString(converged.Deletes, abandonedKey) {
-    t.Fatalf(
-      "converged generation did not supersede the abandoned shard %q: %v",
-      abandonedKey,
-      converged.Deletes,
-    )
   }
 }

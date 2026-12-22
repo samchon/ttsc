@@ -2,6 +2,7 @@ package main
 
 import (
   "path/filepath"
+  "slices"
   "strings"
   "testing"
 )
@@ -12,12 +13,12 @@ import (
 //
 // 1. Snapshot one workspace source that imports a raw TypeScript package.
 // 2. Assert the dependency owns provenance but no authored graph facts.
-// 3. Edit the dependency and assert the store publishes a complete replacement.
+// 3. Edit the dependency and assert the rebuild sends that source's shard alone.
 // 4. Compare the replacement store with the full-dump oracle.
 //
-// @evidence contracts/testing.md#behavioral-verification The authored dep-src dependency has provenance, is absent from extracted files, and owns no shard nodes or edges; its cached boundary nodes are external and named dependencyValue. Its edit reports rebuild, publishes each manifest key with its matching digest, and changes its checker digest. Other loaded sources and dependency packages are not certified.
-// @evidence contracts/testing.md#independent-expectations The expectations are literal over a fixture where src/main.ts imports the raw-TypeScript package dep-src: the dependency must appear in provenance sources, must not be in the store's extracted files, its shard must hold no nodes or edges, and all dependency nodes found in the store must be external and named dependencyValue, with at least one found; after editing the dependency the snapshot must be mode rebuild, changed, with one upsert per manifest entry and a changed checker digest for the dependency. The full-projection comparison runs another lane over the same compiler and extraction helpers, so it cannot independently detect a shared checker or extraction defect.
-// @evidence contracts/testing.md#distinguishing-cases Snapshot one workspace source that imports a raw TypeScript package; Assert the dependency owns provenance but no authored graph facts; Edit the dependency and assert the store publishes a complete replacement. 4. Compare the replacement store with the full-dump oracle.
+// @evidence contracts/testing.md#behavioral-verification The authored dep-src dependency has provenance, is absent from extracted files, and owns no shard nodes or edges; its cached boundary nodes are external and named dependencyValue. Its edit reports rebuild, publishes its shard alone with the manifest's digest, and changes its checker digest. Other loaded sources and dependency packages are not certified.
+// @evidence contracts/testing.md#independent-expectations The expectations are literal over a fixture where src/main.ts imports the raw-TypeScript package dep-src: the dependency must appear in provenance sources, must not be in the store's extracted files, its shard must hold no nodes or edges, and all dependency nodes found in the store must be external and named dependencyValue, with at least one found; after editing a body of the dependency the snapshot must be mode rebuild, changed, with one upsert, whose checker digest changed, because no other fact depends on that body. The full-projection comparison runs another lane over the same compiler and extraction helpers, so it cannot independently detect a shared checker or extraction defect.
+// @evidence contracts/testing.md#distinguishing-cases Snapshot one workspace source that imports a raw TypeScript package; Assert the dependency owns provenance but no authored graph facts; Edit the dependency and assert the rebuild sends that source's shard alone. 4. Compare the replacement store with the full-dump oracle.
 // @evidence contracts/testing.md#execution-ownership TestServeShardsKeepSourceDistributedDependenciesAtTheBoundary is a Go source-unit entry. snapshotGraphShardState calls the actual prepareShardSnapshot transaction and completes each prepared projection, including fallback, with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeShardsKeepSourceDistributedDependenciesAtTheBoundary(t *testing.T) {
   root := t.TempDir()
@@ -45,9 +46,10 @@ func TestServeShardsKeepSourceDistributedDependenciesAtTheBoundary(t *testing.T)
 
   dependencyFile := ""
   dependencyDigest := ""
-  for _, source := range session.graphStore.provenance.Sources {
-    if strings.Contains(filepath.ToSlash(source.File), "/node_modules/dep-src/") {
-      dependencyFile = source.File
+  for file, key := range session.graphStore.sourceKeys {
+    source := session.graphStore.shards[key].shard.Source
+    if source != nil && strings.Contains(filepath.ToSlash(file), "/node_modules/dep-src/") {
+      dependencyFile = file
       dependencyDigest = source.Checker
       break
     }
@@ -90,49 +92,16 @@ func TestServeShardsKeepSourceDistributedDependenciesAtTheBoundary(t *testing.T)
   if replacement == nil {
     t.Fatal("dependency edit did not publish a shard snapshot")
   }
-  if mode != serveModeRebuild || !changed || len(replacement.Upserts) != len(replacement.Manifest) {
-    t.Fatalf(
-      "dependency edit should report and publish a complete rebuild: mode=%q changed=%v manifest=%d upserts=%d",
-      mode,
-      changed,
-      len(replacement.Manifest),
-      len(replacement.Upserts),
-    )
+  // The complete graph is built again, and only the edited source moved in it.
+  key := session.graphStore.sourceKeys[dependencyFile]
+  if keys := upsertedShardKeys(replacement); mode != serveModeRebuild || !changed || !slices.Equal(keys, []string{key}) || len(replacement.Deletes) != 0 {
+    t.Fatalf("dependency edit: mode=%q changed=%v upserts=%v deletes=%v", mode, changed, keys, replacement.Deletes)
   }
-  dependencyDigestChanged := false
-  manifestDigests := make(map[string]string, len(replacement.Manifest))
-  if len(replacement.Manifest) == 0 {
-    t.Fatal("replacement manifest is empty")
+  digests := manifestDigests(replacement)
+  if len(digests) != len(replacement.Manifest) || digests[key] != replacement.Upserts[0].Digest {
+    t.Fatalf("the manifest repeats a key or disagrees with the upsert: %v", replacement.Manifest)
   }
-  for _, reference := range replacement.Manifest {
-    if reference.Key == "" || reference.Digest == "" {
-      t.Fatalf("replacement manifest has an empty identity: %#v", reference)
-    }
-    if _, exists := manifestDigests[reference.Key]; exists {
-      t.Fatalf("replacement manifest repeats key %q", reference.Key)
-    }
-    manifestDigests[reference.Key] = reference.Digest
-  }
-  seenUpserts := make(map[string]bool, len(replacement.Upserts))
-  for _, upsert := range replacement.Upserts {
-    digest, exists := manifestDigests[upsert.Shard.Key]
-    if !exists || digest != upsert.Digest || seenUpserts[upsert.Shard.Key] {
-      t.Fatalf("replacement upsert does not match a unique manifest entry: %#v", upsert)
-    }
-    seenUpserts[upsert.Shard.Key] = true
-  }
-  for key := range manifestDigests {
-    if !seenUpserts[key] {
-      t.Fatalf("replacement omitted manifest key %q", key)
-    }
-  }
-  for _, source := range session.graphStore.provenance.Sources {
-    if source.File == dependencyFile && source.Checker != dependencyDigest {
-      dependencyDigestChanged = true
-      break
-    }
-  }
-  if !dependencyDigestChanged {
+  if source := replacement.Upserts[0].Shard.Source; source == nil || source.Checker == dependencyDigest {
     t.Fatal("raw dependency edit did not refresh checker provenance")
   }
   assertServeShardFactsMatchFullDump(t, session)

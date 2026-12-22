@@ -2,6 +2,7 @@ package main
 
 import (
   "encoding/json"
+  "maps"
   "os"
   "path/filepath"
   "reflect"
@@ -33,7 +34,7 @@ import (
 //  4. After every step, and in a one-shot dump, look for the two findings of files
 //     no step edits: a missing global type and a wrong assignment.
 //
-// @evidence contracts/testing.md#behavioral-verification The committed shards' node, edge and diagnostic rows must equal a full projection of the same session, and after each structural change the full projection of a session that never saw the earlier states.
+// @evidence contracts/testing.md#behavioral-verification The committed shards' node, edge and diagnostic rows must equal a full projection of the same session, and after each structural change the full projection of a session that never saw the earlier states. A complete shard projection over the store must also find nothing to send and build equal indexes.
 // @evidence contracts/testing.md#independent-expectations The oracle is differential. The projection of the same session shares its compiler; the later session shares only the disk, so it exposes a stale Program too. Neither can detect a defect of the shared checker or extraction. The linked declaration's node count is a literal: one, and none while its folder is gone. TS2318 follows from the selected lib, TS2322 from the authored assignment, and tsc reports neither beside a syntax error.
 // @evidence contracts/testing.md#distinguishing-cases An initial generation, a body edit, edits that reach files without an import, private declarations that move while the declaration output stays equal, a syntax error and its repair, an added and a deleted root, a package folder that goes and returns behind an unmoved link, and a reloaded configuration are separate stages of one session.
 // @evidence contracts/testing.md#execution-ownership TestServeShardsMatchFullDumpOracle is a Go source-unit entry. snapshotGraphShardState calls the actual prepareShardSnapshot transaction and completes each prepared projection, including fallback, with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
@@ -291,6 +292,34 @@ func assertServeShardFactsMatchDump(t *testing.T, session *graphSession, complet
   }
   if !reflect.DeepEqual(canonicalJSONRows(diagnostics), canonicalJSONRows(complete.Diagnostics)) {
     t.Fatal("committed shard diagnostics differ from complete-build oracle")
+  }
+
+  // A complete projection over the committed store sends what differs from it,
+  // and builds the indexes the next edit reads without the incremental code.
+  snapshot, whole, err := projectFullGraphShards(session)
+  if err != nil {
+    t.Fatal(err)
+  }
+  if len(snapshot.Upserts) != 0 || len(snapshot.Deletes) != 0 || snapshot.Generation != session.graphStore.generation {
+    t.Fatalf("a complete projection replaces %v and deletes %v", upsertedShardKeys(snapshot), snapshot.Deletes)
+  }
+  indexes := func(store *serveGraphStore) map[string]any {
+    owned := map[string][]string{}
+    for file, ids := range store.fileNodes {
+      owned[file] = slices.Sorted(slices.Values(ids))
+    }
+    return map[string]any{
+      "manifest": store.manifest, "source keys": store.sourceKeys, "source files": store.sourceFiles,
+      "node owners": store.nodeOwners, "references": store.references, "external nodes": store.externalNodes,
+      "nodes": slices.Sorted(maps.Keys(store.nodes)), "file nodes": owned, "external wire ids": store.externalWireIDs,
+      "implementation sources": store.implementationSources, "reverse dependencies": store.reverseDependencies,
+    }
+  }
+  expected := indexes(whole)
+  for name, index := range indexes(session.graphStore) {
+    if !reflect.DeepEqual(index, expected[name]) {
+      t.Errorf("the %s of the store are %v, want %v", name, index, expected[name])
+    }
   }
 }
 

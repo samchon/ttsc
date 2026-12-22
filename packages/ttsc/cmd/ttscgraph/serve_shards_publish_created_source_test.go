@@ -2,24 +2,26 @@ package main
 
 import (
   "path/filepath"
+  "slices"
   "testing"
 )
 
 // TestServeShardsPublishCreatedSource verifies a source that appears while the
-// session is resident enters the generation as its own shard and the authored
-// consumer acquires a changed shard key that is also upserted.
+// session is resident enters the generation as its own shard, and the authored
+// consumer's shard is replaced under the key it had.
 //
 // This is the source-creation counterpart to deletion: freshness must publish
 // the new source and refresh its consumer. This unit observes resident source
-// membership and shard identities, not resolution diagnostics, cross-file call
-// edges, or downstream consumer queries.
+// membership and what the transaction carries, not resolution diagnostics,
+// cross-file call edges, or downstream consumer queries.
 //
 //  1. Commit a project whose consumer imports a module that does not exist yet.
 //  2. Create that module and request another shard snapshot.
-//  3. Require a shard for the new source and a replaced shard for its dependent.
+//  3. Require a shard for the new source, a replaced shard for its dependent and
+//     nothing else, with the universe the new root moved.
 //
-// @evidence contracts/testing.md#behavioral-verification Verifies the authored new source enters the resident program and acquires an upserted shard key, while the consumer's nonempty key changes and is upserted. Actual call edges, diagnostic disappearance, and downstream consumer queries are not asserted.
-// @evidence contracts/testing.md#independent-expectations The expectations are literal over a consumer that imports a not-yet-existing ./later: after src/later.ts is created, the snapshot must be changed with BaseGeneration equal to the initial generation, the new source must hold a committed shard key that is upserted, and the consumer's shard key must differ from its initial key and be upserted, because its import newly resolved. The snapshot mode is not asserted.
+// @evidence contracts/testing.md#behavioral-verification Verifies the authored new source enters the resident program and acquires an upserted shard, and that the consumer's shard is the only other upsert. Actual call edges, diagnostic disappearance, and downstream consumer queries are not asserted.
+// @evidence contracts/testing.md#independent-expectations The expectations are literal over a consumer that imports a not-yet-existing ./later: after src/later.ts is created, the snapshot must be changed with BaseGeneration equal to the initial generation and carry exactly those two shards, because the import newly resolved and no other file changed. The snapshot mode is not asserted.
 // @evidence contracts/testing.md#distinguishing-cases Commit a project whose consumer imports a module that does not exist yet; Create that module and request another shard snapshot; Require a shard for the new source and a replaced shard for its dependent.
 // @evidence contracts/testing.md#execution-ownership TestServeShardsPublishCreatedSource is a Go source-unit entry. snapshotGraphShardState calls the actual prepareShardSnapshot transaction and completes each prepared projection, including fallback, with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeShardsPublishCreatedSource(t *testing.T) {
@@ -74,14 +76,16 @@ func TestServeShardsPublishCreatedSource(t *testing.T) {
   if !containsUpsertedShardKey(next, createdKey) {
     t.Fatalf("generation did not publish the created source shard %q", createdKey)
   }
-  // The unchanged consumer text must acquire a different published shard key;
-  // the call-edge contents are not independently checked here.
-  nextConsumerKey := session.graphStore.sourceKeys[string(consumerKeyFile)]
-  if nextConsumerKey == "" || nextConsumerKey == initialConsumerKey {
-    t.Fatalf("dependent shard identity %q survived a newly resolved import", nextConsumerKey)
+  // The unchanged consumer text now calls something, so its shard is sent again
+  // and the default libraries are not. The new root moves the universe.
+  if keys := upsertedShardKeys(next); !slices.Equal(keys, []string{initialConsumerKey, createdKey}) || len(next.Deletes) != 0 {
+    t.Fatalf("a created source sent %v and deleted %v", keys, next.Deletes)
   }
-  if !containsUpsertedShardKey(next, nextConsumerKey) {
-    t.Fatalf("generation did not republish the dependent shard %q", nextConsumerKey)
+  if session.graphStore.sourceKeys[string(consumerKeyFile)] != initialConsumerKey || next.universeHeld {
+    t.Fatal("a created source renamed its consumer's shard or kept the universe")
+  }
+  if next.compact(); next.Universe == nil {
+    t.Fatal("a compact transaction hides a universe its receiver does not have")
   }
 }
 

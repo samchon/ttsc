@@ -2,6 +2,7 @@ package main
 
 import (
   "bufio"
+  "bytes"
   "crypto/sha256"
   "encoding/json"
   "errors"
@@ -125,6 +126,12 @@ type serveRequest struct {
   // GraphSnapshotVersion opts into the incremental shard protocol. Omitted
   // requests retain the full-dump response for existing @ttsc/graph clients.
   GraphSnapshotVersion int `json:"graphSnapshotVersion,omitempty"`
+
+  // Compact asks for a shard transaction without what its receiver derives from
+  // the generation it holds: the manifest, and a universe equal to the base's.
+  // Both grow with the project and neither with the edit. A client that does
+  // not name the field receives them.
+  Compact bool `json:"compact,omitempty"`
 
   // Artifacts is the path to the set a plugin published for this request, which
   // the client re-derives when the documents or lint configuration behind it
@@ -1388,7 +1395,6 @@ func runServe(args []string, input io.Reader, host serveHost) int {
 func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig string, artifacts []graph.Artifact, host serveHost, options driver.LoadProgramOptions, memory *residentmemory.Releaser) int {
   scanner := bufio.NewScanner(input)
   scanner.Buffer(make([]byte, 64*1024), 1024*1024)
-  encoder := json.NewEncoder(output)
   var session *graphSession
   defer func() {
     if session != nil {
@@ -1424,7 +1430,7 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
     }
     requestStarted := time.Now()
     if request.GraphSnapshotVersion != 0 && request.GraphSnapshotVersion != graphSnapshotProtocolVersion {
-      if err := encodeServeResponseWithTrace(encoder, errorResponse(
+      if err := encodeServeResponseWithTrace(output, errorResponse(
         request.ID,
         fmt.Sprintf(
           "ttscgraph: unsupported graph snapshot protocol v%d (supported: v%d)",
@@ -1444,7 +1450,7 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
       loadDuration = time.Since(loadStarted)
       if err != nil {
         if err := encodeServeResponseWithTrace(
-          encoder,
+          output,
           errorResponse(request.ID, err.Error()),
           requestStarted,
           loadDuration,
@@ -1462,7 +1468,7 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
       session = created
     }
     if session.requestProtocolSelected && session.requestProtocol != request.GraphSnapshotVersion {
-      if err := encodeServeResponseWithTrace(encoder, errorResponse(
+      if err := encodeServeResponseWithTrace(output, errorResponse(
         request.ID,
         "ttscgraph: graphSnapshotVersion cannot change within one resident session",
       ), requestStarted, loadDuration, 0, 0); err != nil {
@@ -1474,7 +1480,7 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
     session.requestProtocol = request.GraphSnapshotVersion
     session.requestProtocolSelected = true
     if replaced, err := session.adoptArtifacts(request.Artifacts); err != nil {
-      if err := encodeServeResponseWithTrace(encoder, errorResponse(
+      if err := encodeServeResponseWithTrace(output, errorResponse(
         request.ID,
         fmt.Sprintf("ttscgraph: could not read the published artifacts: %v", err),
       ), requestStarted, loadDuration, 0, 0); err != nil {
@@ -1494,6 +1500,9 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
     var err error
     if request.GraphSnapshotVersion == graphSnapshotProtocolVersion {
       snapshot, mode, changed, semanticDuration, exportDuration, err = session.snapshotShardsWithTiming()
+      if snapshot != nil && request.Compact {
+        snapshot.compact()
+      }
     } else {
       dump, mode, changed, err = session.Snapshot()
     }
@@ -1516,7 +1525,7 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
       response.Changed = false
     }
     if err := encodeServeResponseWithTrace(
-      encoder,
+      output,
       response,
       requestStarted,
       loadDuration,
@@ -1537,7 +1546,7 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
 // encodeServeResponseWithTrace accounts for every addressed response, including
 // failures that occur before a graph session exists.
 func encodeServeResponseWithTrace(
-  encoder *json.Encoder,
+  output io.Writer,
   response serveResponse,
   requestStarted time.Time,
   loadDuration time.Duration,
@@ -1545,7 +1554,7 @@ func encodeServeResponseWithTrace(
   exportDuration time.Duration,
 ) error {
   encodeStarted := time.Now()
-  if err := encoder.Encode(response); err != nil {
+  if err := writeServeResponse(output, response); err != nil {
     return err
   }
   writeServePhaseTrace(
@@ -1558,6 +1567,42 @@ func encodeServeResponseWithTrace(
     time.Since(requestStarted),
   )
   return nil
+}
+
+// writeServeResponse writes one response line. The shards were encoded for their
+// digests, and those bytes are written as they are: encoding them again would
+// double the cost of every answer (samchon/ttsc#2668).
+func writeServeResponse(output io.Writer, response serveResponse) error {
+  var upserts []serveGraphShardUpsert
+  if response.Snapshot != nil {
+    envelope := *response.Snapshot
+    upserts, envelope.Upserts = envelope.Upserts, []serveGraphShardUpsert{}
+    response.Snapshot = &envelope
+  }
+  encoded, err := json.Marshal(response)
+  if err != nil {
+    return err
+  }
+  // No string of the envelope can hold this: JSON escapes a quote inside one.
+  head, tail, found := bytes.Cut(encoded, []byte(`"upserts":[]`))
+  writer := bufio.NewWriterSize(output, 64*1024)
+  _, _ = writer.Write(head)
+  if found {
+    _, _ = writer.WriteString(`"upserts":[`)
+    for index, upsert := range upserts {
+      if index != 0 {
+        _ = writer.WriteByte(',')
+      }
+      _, _ = writer.WriteString(`{"digest":"` + upsert.Digest + `","shard":`)
+      _, _ = writer.Write(upsert.encoded)
+      _ = writer.WriteByte('}')
+    }
+    _ = writer.WriteByte(']')
+    _, _ = writer.Write(tail)
+  }
+  _ = writer.WriteByte('\n')
+  // The writer keeps its first error, so the flush reports every one above.
+  return writer.Flush()
 }
 
 // writeServePhaseTrace emits opt-in timings without source paths or payloads.

@@ -49,22 +49,12 @@ func projectGraphDump(session *graphSession) (graph.Dump, error) {
   return *dump, nil
 }
 
-func projectGraphShards(prepared *preparedShardProjection) (*serveGraphSnapshot, *serveGraphStore, error) {
-  for {
-    snapshot, store, fallback, err := completeShardProjection(prepared, nil)
-    if err != nil || fallback == nil {
-      return snapshot, store, err
-    }
-    prepared = fallback
-  }
-}
-
 func projectFullGraphShards(session *graphSession) (*serveGraphSnapshot, *serveGraphStore, error) {
   prepared, err := session.prepareFullShardProjection()
   if err != nil {
     return nil, nil, err
   }
-  return projectGraphShards(prepared)
+  return prepared.publish(nil)
 }
 
 func snapshotGraphShardState(session *graphSession) (*serveGraphSnapshot, string, bool, error) {

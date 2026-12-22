@@ -34,7 +34,7 @@ func TestNodeIDsPreserveHashBearingComponents(t *testing.T) {
   root := filepath.Join(t.TempDir(), "a#b")
   file := filepath.Join(root, "src#generated", "main#file.ts")
   id := nodeID(file, "Counter.#count", NodeVariable)
-  context := newDumpContext(root, nil)
+  context := newDumpContext(newDumpPathMapper(root), nil)
   got := context.relID(id)
   want := "src\\#generated/main\\#file.ts#Counter.\\#count:variable"
   if got != want {

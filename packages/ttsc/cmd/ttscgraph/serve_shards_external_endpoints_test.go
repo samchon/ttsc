@@ -61,7 +61,7 @@ func TestServeShardsKeepReferencedExternalEndpointsOnIncrementalLane(t *testing.
     t.Fatalf(
       "referenced external endpoint left the internal base-node cache: nodes=%#v references=%#v external=%#v",
       session.graphStore.nodes,
-      session.graphStore.externalReferences,
+      session.graphStore.references,
       session.graphStore.externalNodes,
     )
   }

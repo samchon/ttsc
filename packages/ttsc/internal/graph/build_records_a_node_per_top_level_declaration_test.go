@@ -5,6 +5,9 @@ import (
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+
+  // Every Program of these tests takes the default libraries from one parse.
+  _ "github.com/samchon/ttsc/packages/ttsc/internal/libraryfixture"
 )
 
 // fixtureTSConfig is the minimal tsconfig the graph probes compile their
