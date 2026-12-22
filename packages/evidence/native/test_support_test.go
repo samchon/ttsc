@@ -243,13 +243,21 @@ func (reporter *capturedFileReporter) ReportRangeFix(
 var _ rule.Reporter = &capturedFileReporter{}
 var _ rule.FixReporter = &capturedFileReporter{}
 
+// testSourcePath names a source that exists in memory only. No folder is made
+// for it: every cache tells such sources apart by their parsed tree.
+func testSourcePath(path string) shimtspath.RootedFilePath {
+  return shimtspath.RootedFilePathFromAbsolute(
+    filepath.Join(os.TempDir(), "ttsc-evidence-memory", filepath.FromSlash(path)),
+  )
+}
+
 func parseTestSourceFile(
   t *testing.T,
   path string,
   content string,
 ) *shimast.SourceFile {
   t.Helper()
-  absolute := shimtspath.RootedFilePathFromAbsolute(filepath.Join(t.TempDir(), filepath.FromSlash(path)))
+  absolute := testSourcePath(path)
   kind := shimcore.ScriptKindTS
   if strings.HasSuffix(strings.ToLower(path), ".tsx") {
     kind = shimcore.ScriptKindTSX
@@ -391,7 +399,7 @@ func parseTypeScriptInventory(
   content string,
 ) *artifactInventory {
   t.Helper()
-  absolute := shimtspath.RootedFilePathFromAbsolute(filepath.Join(t.TempDir(), filepath.FromSlash(path)))
+  absolute := testSourcePath(path)
   file := shimparser.ParseSourceFile(
     shimast.SourceFileParseOptions{FileName: absolute},
     content,
