@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { E2ETrace } from "../../../../../packages/ttsc/src/internal/E2ETrace";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /** One line of a trace. */
@@ -149,46 +150,53 @@ export function test_e2etrace_preserves_failed_spawn_and_later_observations(): v
       },
     ],
   ];
-  let sequence = 0;
-  for (const [name, result, record, streams] of rows) {
-    const before = rowsOf(trace).length;
-    const actual = E2ETrace.synchronous(
-      "program",
-      ["argument"],
-      { cwd: root },
-      name,
-      () => result,
-      trace,
-    );
-    assert.equal(actual, result, `${name}: the caller's own result`);
-    const [attempt, end, ...rest] = rowsOf(trace).slice(before) as [IRow, IRow];
-    assert.deepEqual(rest, [], name);
-    assert.deepEqual(
-      [attempt.event, end.event],
-      ["process-attempt", "process-result"],
-      name,
-    );
-    assert.equal(attempt.invocation, end.invocation, name);
-    for (const row of [attempt, end]) {
-      assert.deepEqual(row.argv, ["program", "argument"]);
-      assert.equal(row.cwd, root);
-      assert.equal(row.writerPid, process.pid);
-      assert.equal(row.sequence, ++sequence, name);
-    }
-    assert.deepEqual([attempt.pid, end.pid], [null, result.pid || null], name);
-    const { stderr, stdout, writerRuntime, ...data } = end.data;
-    const { stderr: err, stdout: out, ...expected } = record;
-    assert.equal(writerRuntime, process.version);
-    assert.deepEqual(data, { ...expected, origin: name }, name);
-    if (streams === undefined) assert.deepEqual([stdout, stderr], [out, err]);
-    else
-      for (const [index, stream] of [stdout, stderr].entries()) {
-        const { bytes, path: file } = stream as { bytes: number; path: string };
-        const content = fs.readFileSync(path.join(trace, file));
-        assert.deepEqual(content, streams[index], name);
-        assert.equal(bytes, content.length, name);
+  const ledger = new TestFailureLedger();
+  for (const [index, [name, result, record, streams]] of rows.entries())
+    ledger.row(name, () => {
+      const before = rowsOf(trace).length;
+      const actual = E2ETrace.synchronous(
+        "program",
+        ["argument"],
+        { cwd: root },
+        name,
+        () => result,
+        trace,
+      );
+      assert.equal(actual, result, "the caller's own result");
+      const written = rowsOf(trace).slice(before);
+      assert.deepEqual(
+        written.map(({ event }) => event),
+        ["process-attempt", "process-result"],
+      );
+      const [attempt, end] = written as [IRow, IRow];
+      assert.equal(attempt.invocation, end.invocation);
+      for (const row of [attempt, end]) {
+        assert.deepEqual(row.argv, ["program", "argument"]);
+        assert.equal(row.cwd, root);
+        assert.equal(row.writerPid, process.pid);
       }
-  }
+      assert.deepEqual(
+        [attempt.sequence, end.sequence],
+        [2 * index + 1, 2 * index + 2],
+      );
+      assert.deepEqual([attempt.pid, end.pid], [null, result.pid || null]);
+      const { stderr, stdout, writerRuntime, ...data } = end.data;
+      const { stderr: err, stdout: out, ...expected } = record;
+      assert.equal(writerRuntime, process.version);
+      assert.deepEqual(data, { ...expected, origin: name });
+      if (streams === undefined) assert.deepEqual([stdout, stderr], [out, err]);
+      else
+        for (const [at, stream] of [stdout, stderr].entries()) {
+          const { bytes, path: file } = stream as {
+            bytes: number;
+            path: string;
+          };
+          const content = fs.readFileSync(path.join(trace, file));
+          assert.deepEqual(content, streams[at]);
+          assert.equal(bytes, content.length);
+        }
+    });
+  ledger.throwIfFailed("a kind of result was recorded wrong");
 
   // 2. The trace's own failure is final for its root.
   const token = E2ETrace.begin("program", [], {}, "payload", trace);
@@ -227,16 +235,14 @@ export function test_e2etrace_preserves_failed_spawn_and_later_observations(): v
     rowsOf(third).map(({ data }) => data.origin),
     ["other", "other"],
   );
-  assert.equal(
-    new Set([...closed, ...rowsOf(second), ...rowsOf(third)].map((row) => row.instance))
-      .size,
-    3,
-  );
-  for (const unselected of ["", "relative"])
-    assert.equal(
+  const every = [...closed, ...rowsOf(second), ...rowsOf(third)];
+  assert.equal(new Set(every.map((row) => row.instance)).size, 3);
+  assert.deepEqual(
+    ["", "relative"].map((unselected) =>
       E2ETrace.begin("program", [], {}, "off", unselected),
-      undefined,
-    );
+    ),
+    [undefined, undefined],
+  );
   const thrown = new Error("operation");
   assert.throws(
     () =>

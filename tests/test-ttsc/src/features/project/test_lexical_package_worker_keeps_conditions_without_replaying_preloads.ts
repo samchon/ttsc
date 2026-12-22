@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { LexicalResolverThread } from "../../../../../packages/ttsc/src/compiler/internal/project/LexicalResolverThread";
 import { observeLexicalPackagePath } from "../../../../../packages/ttsc/src/compiler/internal/project/observeLexicalPackagePath";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -41,6 +42,7 @@ export function test_lexical_package_worker_keeps_conditions_without_replaying_p
       execArgv,
       nodeOptions,
     });
+  const ledger = new TestFailureLedger();
   for (const [nodeOptions, execArgv, expected] of [
     [undefined, [], []],
     [
@@ -60,10 +62,8 @@ export function test_lexical_package_worker_keeps_conditions_without_replaying_p
     ],
     ['--conditions="open', ["--conditions"], []],
   ] as const)
-    assert.deepEqual(
-      project(nodeOptions, [...execArgv]),
-      expected,
-      `${nodeOptions} ${execArgv.join(" ")}`,
+    ledger.row(`${nodeOptions} ${execArgv.join(" ")}`, () =>
+      assert.deepEqual(project(nodeOptions, [...execArgv]), expected),
     );
   for (const [conditions, allowed, expected] of [
     [["node", "require", "module-sync", "node-addons"], modern, []],
@@ -79,10 +79,18 @@ export function test_lexical_package_worker_keeps_conditions_without_replaying_p
       ["--no-experimental-require-module"],
     ],
   ] as const)
-    assert.deepEqual(
-      project("--conditions=ignored", ["-C", "ignored"], [...conditions], allowed),
-      expected,
+    ledger.row(`${conditions.join(" ")} of ${allowed.size} switches`, () =>
+      assert.deepEqual(
+        project(
+          "--conditions=ignored",
+          ["-C", "ignored"],
+          [...conditions],
+          allowed,
+        ),
+        expected,
+      ),
     );
+  ledger.throwIfFailed("a startup option was projected wrong");
 
   // 2. The thread's options.
   const environment = { KEPT: "1", NODE_OPTIONS: "--require=/preload.cjs" };
@@ -141,15 +149,17 @@ export function test_lexical_package_worker_keeps_conditions_without_replaying_p
     [[], "preset/default.json"],
     // A link keeps its own spelling.
     [[], "linked/index.json"],
-  ] as const) {
-    const observed = observeLexicalPackagePath(
-      from,
-      file.startsWith("linked") ? "linked" : "preset/context",
-      [...base, ...conditions],
-    );
-    // Without the hook, only the conditions the thread started with answer.
-    if (hooked || observed !== undefined)
-      assert.equal(observed, path.join(root, "node_modules", file));
-  }
+  ] as const)
+    ledger.row(file, () => {
+      const observed = observeLexicalPackagePath(
+        from,
+        file.startsWith("linked") ? "linked" : "preset/context",
+        [...base, ...conditions],
+      );
+      // Without the hook, only the conditions the thread started with answer.
+      if (hooked || observed !== undefined)
+        assert.equal(observed, path.join(root, "node_modules", file));
+    });
+  ledger.throwIfFailed("the thread named another file");
   assert.equal(observeLexicalPackagePath(from, "absent", base), undefined);
 }

@@ -5,6 +5,7 @@ import path from "node:path";
 import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
 import { BuildTiming } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildTiming";
 import { normalizeBuildOutput } from "../../../../../packages/ttsc/src/compiler/internal/build/normalizeBuildOutput";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { answerCommands } from "../../internal/answerCommands";
 
@@ -103,12 +104,15 @@ export function test_analysis_transform_keeps_one_copy_of_a_shared_diagnostic():
 
   // A failure without the host's receipt is checked by the compiler, whose
   // clean answer does not turn it into a success.
-  for (const reply of [{ status: 1 }, { signal: "SIGKILL" }] as const) {
-    const failed = analyze(reply);
-    assert.deepEqual(failed.binaries, [host, compiler]);
-    assert.equal(failed.result!.status, 1);
-    assert.match(failed.result!.stderr, /TS6196/);
-  }
+  const ledger = new TestFailureLedger();
+  for (const reply of [{ status: 1 }, { signal: "SIGKILL" }] as const)
+    ledger.row(`a host that ends with ${JSON.stringify(reply)}`, () => {
+      const failed = analyze(reply);
+      assert.deepEqual(failed.binaries, [host, compiler]);
+      assert.equal(failed.result!.status, 1);
+      assert.match(failed.result!.stderr, /TS6196/);
+    });
+  ledger.throwIfFailed("a failed host counted as success");
 
   const none = analyze(undefined);
   assert.equal(none.result, undefined);

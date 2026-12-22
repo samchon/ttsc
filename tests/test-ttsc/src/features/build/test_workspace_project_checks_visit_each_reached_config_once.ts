@@ -5,6 +5,7 @@ import path from "node:path";
 import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
 import { createWorkspaceProjectChecks } from "../../../../../packages/ttsc/src/launcher/internal/createWorkspaceProjectChecks";
 import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -98,22 +99,25 @@ export async function test_workspace_project_checks_visit_each_reached_config_on
   );
   assert.equal(thrown.stderr, `ttsc: ${c}: plain\n`);
 
-  for (const reject of [false, true]) {
-    let closing = false;
-    const started: string[] = [];
-    const watch = createWorkspaceProjectChecks.async(
-      async (target) => {
-        started.push(target);
-        if (reject) throw new Error("watch closed");
-        return outputs[target]!;
-      },
-      () => closing,
-    );
-    const pending = watch(consumer, [b, a]);
-    closing = true;
-    assert.deepEqual(await pending, empty);
-    assert.deepEqual(started, [b]);
-  }
+  const ledger = new TestFailureLedger();
+  for (const reject of [false, true])
+    await ledger.rowAsync(`late ${reject ? "error" : "output"}`, async () => {
+      let closing = false;
+      const started: string[] = [];
+      const watch = createWorkspaceProjectChecks.async(
+        async (target) => {
+          started.push(target);
+          if (reject) throw new Error("watch closed");
+          return outputs[target]!;
+        },
+        () => closing,
+      );
+      const pending = watch(consumer, [b, a]);
+      closing = true;
+      assert.deepEqual(await pending, empty);
+      assert.deepEqual(started, [b]);
+    });
+  ledger.throwIfFailed("a closed watch still reported a check");
 
   // An external member is checked through the workspace's own link to it, and
   // its physical name never starts a second check.

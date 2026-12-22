@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { compilerUsesCaseSensitiveFileNames } from "../../../../../packages/ttsc/src/compiler/internal/project/compilerUsesCaseSensitiveFileNames";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -48,12 +49,18 @@ export function test_compiler_case_policy_follows_the_swapped_spelling_of_its_ca
   };
 
   // 1. The platform's name decides nothing except on Windows.
-  for (const platform of ["linux", "darwin", "freebsd"] as const) {
-    assert.equal(predict(platform, () => ({})).sensitive, false, platform);
-    assert.equal(predict(platform, failing("ENOENT")).sensitive, true);
-    // The compiler stops here. The wider answer loses no file until it reports.
-    assert.equal(predict(platform, failing("EACCES")).sensitive, false);
-  }
+  const ledger = new TestFailureLedger();
+  for (const platform of ["linux", "darwin", "freebsd"] as const)
+    for (const [found, lookup, sensitive] of [
+      ["found", () => ({}), false],
+      ["absent", failing("ENOENT"), true],
+      // The compiler stops here. The wider answer loses no file until it reports.
+      ["unreadable", failing("EACCES"), false],
+    ] as const)
+      ledger.row(`${found} on ${platform}`, () =>
+        assert.equal(predict(platform, lookup).sensitive, sensitive),
+      );
+  ledger.throwIfFailed("a file system's answer was read wrong");
   const windows = predict("win32", failing("ENOENT"));
   assert.equal(windows.sensitive, false);
   assert.deepEqual(windows.asked, []);
@@ -79,22 +86,24 @@ export function test_compiler_case_policy_follows_the_swapped_spelling_of_its_ca
   for (const [env, length, expected] of [
     [{ TTSC_CACHE_DIR: "Own" }, 3, "PROJECT/oWN/PLUGINS"],
     [{}, 5, "PROJECT/NODE_MODULES/.CACHE/TTSC/PLUGINS"],
-  ] as const) {
-    const asked: string[] = [];
-    assert.equal(
-      compilerUsesCaseSensitiveFileNames(
-        { env, projectRoot: project },
-        "linux",
-        (file) => {
-          asked.push(file);
-          throw Object.assign(new Error("absent"), { code: "ENOENT" });
-        },
-      ),
-      true,
-    );
-    assert.equal(asked.length, 1);
-    assert.equal(tail(asked[0], length), expected);
-  }
+  ] as const)
+    ledger.row(expected, () => {
+      const asked: string[] = [];
+      assert.equal(
+        compilerUsesCaseSensitiveFileNames(
+          { env, projectRoot: project },
+          "linux",
+          (file) => {
+            asked.push(file);
+            throw Object.assign(new Error("absent"), { code: "ENOENT" });
+          },
+        ),
+        true,
+      );
+      assert.equal(asked.length, 1);
+      assert.equal(tail(asked[0], length), expected);
+    });
+  ledger.throwIfFailed("another path was asked about");
 
   // 3. One root is asked about once, and an unusable one never.
   const again = predict("linux", () => ({}), lettered.cacheDir);

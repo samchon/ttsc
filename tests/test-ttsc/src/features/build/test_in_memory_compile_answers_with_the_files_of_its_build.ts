@@ -6,6 +6,7 @@ import type { BuildEdges } from "../../../../../packages/ttsc/src/compiler/inter
 import { compileProjectInMemory } from "../../../../../packages/ttsc/src/compiler/internal/compileProjectInMemory";
 import type { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -139,12 +140,12 @@ export function test_in_memory_compile_answers_with_the_files_of_its_build(): vo
     });
   };
   /** The user's project is as it was, and the private directory is gone. */
-  const untouched = (name: string): void => {
+  const untouched = (): void => {
     for (const file of ["dist", "src/a.js", "tsconfig.tsbuildinfo"])
-      assert.equal(fs.existsSync(at(file)), false, `${name}: ${file}`);
+      assert.equal(fs.existsSync(at(file)), false, file);
     for (const directory of privates) {
-      assert.equal(directory, privates[0], name);
-      assert.equal(fs.existsSync(directory), false, name);
+      assert.equal(directory, privates[0]);
+      assert.equal(fs.existsSync(directory), false, directory);
     }
   };
   const unreadable = (): never => {
@@ -154,6 +155,7 @@ export function test_in_memory_compile_answers_with_the_files_of_its_build(): vo
     "dist/a.js": "built by the plugin",
     "tsconfig.tsbuildinfo": '{"version":"7"}',
   };
+  const ledger = new TestFailureLedger();
   for (const [name, run, ran, status, output, message] of [
     [
       "an output directory",
@@ -210,26 +212,29 @@ export function test_in_memory_compile_answers_with_the_files_of_its_build(): vo
     number,
     Record<string, string>,
     RegExp,
-  ][]) {
-    const { output: files, result } = run();
-    assert.deepEqual(programs, ran, name);
-    assert.equal(result.status, status, name);
-    assert.deepEqual(files, output, name);
-    assert.match(result.stderr, message, name);
-    // The project's own error stands beside the plugin's.
-    assert.equal(
-      result.diagnostics.some(({ code }) => code === 2322),
-      ran.includes("tsc"),
-      name,
+  ][])
+    ledger.row(name, () => {
+      const { output: files, result } = run();
+      assert.deepEqual(programs, ran);
+      assert.equal(result.status, status);
+      assert.deepEqual(files, output);
+      assert.match(result.stderr, message);
+      // The project's own error stands beside the plugin's.
+      assert.equal(
+        result.diagnostics.some(({ code }) => code === 2322),
+        ran.includes("tsc"),
+      );
+      untouched();
+    });
+  ledger.row("a host that does not start", () => {
+    assert.throws(
+      () => build("tsconfig.json", { error: new Error("ENOENT") }),
+      /failed to spawn .*compile: ENOENT/,
     );
-    untouched(name);
-  }
-  assert.throws(
-    () => build("tsconfig.json", { error: new Error("ENOENT") }),
-    /failed to spawn .*compile: ENOENT/,
-  );
-  assert.equal(privates.length, 1);
-  untouched("a host that does not start");
+    assert.equal(privates.length, 1);
+    untouched();
+  });
+  ledger.throwIfFailed("a compile through a plugin ended wrong");
 
   // 2. The private directory cannot be removed.
   const refused = new Error("the directory is in use");
@@ -266,15 +271,18 @@ export function test_in_memory_compile_answers_with_the_files_of_its_build(): vo
       (cause: any) => assert.match(cause.message, /ENOENT/),
     ],
   ] as [string, IAnswer, (cause: unknown) => void][])
-    assert.throws(
-      () => build("tsconfig.json", answer, refusing),
-      (error) => {
-        assert.ok(error instanceof AggregateError, name);
-        assert.deepEqual(error.errors, [error.cause, refused], name);
-        held(error.cause);
-        return true;
-      },
+    ledger.row(`${name}, then a refused removal`, () =>
+      assert.throws(
+        () => build("tsconfig.json", answer, refusing),
+        (error) => {
+          assert.ok(error instanceof AggregateError);
+          assert.deepEqual(error.errors, [error.cause, refused]);
+          held(error.cause);
+          return true;
+        },
+      ),
     );
+  ledger.throwIfFailed("a refused removal hid how the build ended");
 
   // 3. Without plugins ttsc's own host answers with the outputs.
   const envelope = {
@@ -348,13 +356,15 @@ export function test_in_memory_compile_answers_with_the_files_of_its_build(): vo
   for (const [answer, status, completed] of [
     [{ status: 2, stderr: "why" }, 2, true],
     [{ signal: "SIGKILL" }, 1, false],
-  ] as [IAnswer, number, boolean][]) {
-    const { output, result } = compile(answer);
-    assert.deepEqual(output, envelope.output);
-    assert.equal(result.status, status);
-    assert.equal(result.processCompletedNormally, completed);
-    assert.equal(result.stderr, answer.stderr ?? "");
-  }
+  ] as [IAnswer, number, boolean][])
+    ledger.row(`a host that ends with ${JSON.stringify(answer)}`, () => {
+      const { output, result } = compile(answer);
+      assert.deepEqual(output, envelope.output);
+      assert.equal(result.status, status);
+      assert.equal(result.processCompletedNormally, completed);
+      assert.equal(result.stderr, answer.stderr ?? "");
+    });
+  ledger.throwIfFailed("an end of ttsc's own host was read wrong");
   assert.throws(
     () => compile({ error: new Error("ENOENT") }),
     /failed to spawn native compiler host .*ttsc: ENOENT/,

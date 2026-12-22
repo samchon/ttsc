@@ -6,6 +6,7 @@ import { CompilerArgumentsInspection } from "../../../../../packages/ttsc/src/co
 import { CompilerProjectSelection } from "../../../../../packages/ttsc/src/compiler/internal/project/CompilerProjectSelection";
 import { readProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/readProjectConfig";
 import { parseTtscBuildArgs } from "../../../../../packages/ttsc/src/launcher/internal/parseTtscBuildArgs";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -41,17 +42,20 @@ export function test_compiler_project_selection_preserves_argument_order_and_cwd
   fs.writeFileSync(nested, "@selector.rsp");
   const select = (argv: readonly string[]) =>
     CompilerProjectSelection.read({ ...parseTtscBuildArgs(argv), cwd: root });
-  for (const alias of ["-p", "--project", "--tsconfig", "--PROJECT"]) {
-    const selected = select([alias, configA, "@selector.rsp"]);
-    assert.equal(selected.project.path, configB);
-    assert.equal(selected.project.root, b);
-    assert.equal(selected.compilerArgsCwd, a);
-    assert.ok(selected.args.includes("@selector.rsp"));
-    assert.ok(selected.observations.has(response));
-    const later = select(["@selector.rsp", alias, configA]);
-    assert.equal(later.project.path, configA);
-    assert.equal(later.compilerArgsCwd, a);
-  }
+  const ledger = new TestFailureLedger();
+  for (const alias of ["-p", "--project", "--tsconfig", "--PROJECT"])
+    ledger.row(`${alias} beside a response`, () => {
+      const selected = select([alias, configA, "@selector.rsp"]);
+      assert.equal(selected.project.path, configB);
+      assert.equal(selected.project.root, b);
+      assert.equal(selected.compilerArgsCwd, a);
+      assert.ok(selected.args.includes("@selector.rsp"));
+      assert.ok(selected.observations.has(response));
+      const later = select(["@selector.rsp", alias, configA]);
+      assert.equal(later.project.path, configA);
+      assert.equal(later.compilerArgsCwd, a);
+    });
+  ledger.throwIfFailed("the last project option did not win");
   const positionalFile = path.join(a, "entry.ts");
   fs.writeFileSync(positionalFile, "export const value = 1;\n");
   const discovered = CompilerProjectSelection.read({
@@ -103,25 +107,28 @@ export function test_compiler_project_selection_preserves_argument_order_and_cwd
   assert.deepEqual(missing.projectGuard, []);
   fs.writeFileSync(response, "--project ../B/tsconfig.json");
   assert.equal(select(["-p", configA, "@selector.rsp"]).project.path, configB);
-  for (const reset of ["null", '""']) {
-    fs.writeFileSync(response, "--project " + reset);
-    const resetSelection = CompilerProjectSelection.read({
-      cwd: root,
-      tsconfig: configB,
-      compilerArgsCwd: a,
-      passthrough: ["@selector.rsp"],
+  for (const reset of ["null", '""'])
+    ledger.row(`a response with --project ${reset}`, () => {
+      fs.writeFileSync(response, "--project " + reset);
+      const resetSelection = CompilerProjectSelection.read({
+        cwd: root,
+        tsconfig: configB,
+        compilerArgsCwd: a,
+        passthrough: ["@selector.rsp"],
+      });
+      assert.equal(resetSelection.project.path, configA);
+      assert.equal(resetSelection.compilerArgsCwd, a);
     });
-    assert.equal(resetSelection.project.path, configA);
-    assert.equal(resetSelection.compilerArgsCwd, a);
-  }
-  for (const text of ["--project", "--outDir", "--not-a-native-option"]) {
-    fs.writeFileSync(response, text);
-    const unavailable = select(["-p", configA, "@selector.rsp"]);
-    assert.notEqual(unavailable.inspectionError, undefined);
-    assert.deepEqual(unavailable.projectGuard, []);
-    assert.equal(unavailable.project.path, configA);
-    assert.deepEqual(unavailable.passthrough, ["@selector.rsp"]);
-  }
+  for (const text of ["--project", "--outDir", "--not-a-native-option"])
+    ledger.row(`a response with ${text} alone`, () => {
+      fs.writeFileSync(response, text);
+      const unavailable = select(["-p", configA, "@selector.rsp"]);
+      assert.notEqual(unavailable.inspectionError, undefined);
+      assert.deepEqual(unavailable.projectGuard, []);
+      assert.equal(unavailable.project.path, configA);
+      assert.deepEqual(unavailable.passthrough, ["@selector.rsp"]);
+    });
+  ledger.throwIfFailed("a response selected the wrong project");
   fs.writeFileSync(path.join(a, "broken.json"), "{ invalid JSON");
   fs.writeFileSync(response, "--project ../B/tsconfig.json");
   assert.equal(
@@ -134,13 +141,15 @@ export function test_compiler_project_selection_preserves_argument_order_and_cwd
     passthrough: ["@selector.rsp"],
   });
   assert.equal(supersededMissing.project.path, configB);
-  for (const locator of [configA, path.join(a, "missing.json")]) {
-    const watch = CompilerProjectSelection.read({
-      ...parseTtscBuildArgs(["--watch", "-p", locator, "@selector.rsp"]),
-      cwd: a,
+  for (const locator of [configA, path.join(a, "missing.json")])
+    ledger.row(`a watch of ${locator}`, () => {
+      const watch = CompilerProjectSelection.read({
+        ...parseTtscBuildArgs(["--watch", "-p", locator, "@selector.rsp"]),
+        cwd: a,
+      });
+      assert.equal(watch.project.root, b);
     });
-    assert.equal(watch.project.root, b);
-  }
+  ledger.throwIfFailed("a watch selected the wrong project");
   assert.throws(
     () => CompilerProjectSelection.read({ cwd: a, tsconfig: "missing.json" }),
     /tsconfig not found/,

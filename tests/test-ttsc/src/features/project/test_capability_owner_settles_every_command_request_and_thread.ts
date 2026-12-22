@@ -3,6 +3,7 @@ import { getEventListeners } from "node:events";
 import { Worker } from "node:worker_threads";
 
 import { CapabilityPluginResolver } from "../../../../../packages/ttsc/src/plugin/CapabilityPluginResolver";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 type Edge = NonNullable<
   ConstructorParameters<typeof CapabilityPluginResolver>[0]
@@ -210,6 +211,7 @@ export async function test_capability_owner_settles_every_command_request_and_th
   await left;
 
   // 4. A thread that is lost.
+  const ledger = new TestFailureLedger();
   for (const [statement, rejected, retained] of [
     [`throw new Error("lost");`, /lost/, /lost/],
     [
@@ -217,21 +219,23 @@ export async function test_capability_owner_settles_every_command_request_and_th
       /worker exited 3 before replying/,
       /worker exited 3 unexpectedly/,
     ],
-  ] as const) {
-    const lost = create({
-      start: () => new Worker(failing(statement), { eval: true }),
+  ] as const)
+    await ledger.rowAsync(statement, async () => {
+      const lost = create({
+        start: () => new Worker(failing(statement), { eval: true }),
+      });
+      const [active, queued] = await Promise.allSettled([
+        lost.resolve(options),
+        lost.resolve(options),
+      ]);
+      assert.equal(active.status, "rejected");
+      assert.equal(queued.status, "rejected", "no other thread is started");
+      assert.match(String((active as PromiseRejectedResult).reason), rejected);
+      await assert.rejects(lost.resolve(options), closed);
+      await assert.rejects(lost.close(), (error: AggregateError) => {
+        assert.match(String(error.errors[0]), retained);
+        return true;
+      });
     });
-    const [active, queued] = await Promise.allSettled([
-      lost.resolve(options),
-      lost.resolve(options),
-    ]);
-    assert.equal(active.status, "rejected");
-    assert.equal(queued.status, "rejected", "no other thread is started");
-    assert.match(String((active as PromiseRejectedResult).reason), rejected);
-    await assert.rejects(lost.resolve(options), closed);
-    await assert.rejects(lost.close(), (error: AggregateError) => {
-      assert.match(String(error.errors[0]), retained);
-      return true;
-    });
-  }
+  ledger.throwIfFailed("a lost thread left a request or its cause behind");
 }

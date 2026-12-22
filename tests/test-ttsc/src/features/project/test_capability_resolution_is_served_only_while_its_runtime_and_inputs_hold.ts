@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { resolveCapabilityPluginResolution } from "../../../../../packages/ttsc/src/plugin/resolveCapabilityPlugins";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
@@ -119,21 +120,24 @@ export function test_capability_resolution_is_served_only_while_its_runtime_and_
     ],
     ["a missing runtime", { TTSC_NODE_BINARY: path.join(root, "absent") }],
   ];
-  for (const [index, [name, env, probe]] of unnamed.entries()) {
-    // Each row is another executable, which no earlier probe has answered.
-    fs.writeFileSync(other, `authored other ${index}`);
-    evaluator.probe = ({ binary }) =>
-      probe !== undefined && binary === other
-        ? AuthoredDescriptorEvaluator.runtime(...probe)
-        : undefined;
-    for (const pass of [1, 2]) {
-      const uncached = resolve(env);
-      assert.equal(uncached.loads, 1, `${name} (${pass})`);
-      assert.equal(uncached.result.status, "resolved", name);
-      assert.equal(uncached.current(), false, name);
-    }
-  }
+  const ledger = new TestFailureLedger();
+  for (const [index, [name, env, probe]] of unnamed.entries())
+    ledger.row(name, () => {
+      // Each row is another executable, which no earlier probe has answered.
+      fs.writeFileSync(other, `authored other ${index}`);
+      evaluator.probe = ({ binary }) =>
+        probe !== undefined && binary === other
+          ? AuthoredDescriptorEvaluator.runtime(...probe)
+          : undefined;
+      for (const pass of [1, 2]) {
+        const uncached = resolve(env);
+        assert.equal(uncached.loads, 1, `pass ${pass}`);
+        assert.equal(uncached.result.status, "resolved");
+        assert.equal(uncached.current(), false);
+      }
+    });
   evaluator.probe = () => undefined;
+  ledger.throwIfFailed("a runtime no record can name was served one");
 
   const bare = resolve({ TTSC_UNIT_VALUE: "2" }, null);
   assert.equal(bare.result.status, "unavailable");

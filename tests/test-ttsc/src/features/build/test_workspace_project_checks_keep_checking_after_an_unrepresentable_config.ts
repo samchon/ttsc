@@ -4,6 +4,7 @@ import path from "node:path";
 import { resolvePhysicalProjectPath } from "../../../../../packages/ttsc/src/compiler/internal/project/resolvePhysicalProjectPath";
 import { createWorkspaceProjectChecks } from "../../../../../packages/ttsc/src/launcher/internal/createWorkspaceProjectChecks";
 import { RuntimeFilesystem } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeFilesystem";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies a config whose physical path no string can hold is refused, and that
@@ -35,21 +36,26 @@ export async function test_workspace_project_checks_keep_checking_after_an_unrep
     resolvePhysicalProjectPath(location, "extended config", () =>
       RuntimeFilesystem.nativePathWitness(physical),
     );
+  const ledger = new TestFailureLedger();
   for (const spelling of ["/a/tsconfig.json", "/a/é-\ufffd-😀.json"])
-    assert.equal(resolve(bytes(spelling)), spelling);
+    ledger.row(spelling, () =>
+      assert.equal(resolve(bytes(spelling)), spelling),
+    );
   const witnesses = new Set<string>();
   for (const physical of [
     bytes("/a/", 0xff, ".json"),
     bytes("/a/", 0xfe, ".json"),
     bytes("/a/", 0xc3),
     bytes("/a/", 0xc0, 0xaf),
-  ]) {
-    witnesses.add(RuntimeFilesystem.nativePathWitness(physical));
-    assert.throws(() => resolve(physical), {
-      code: "TTSC_UNREPRESENTABLE_PROJECT_PATH",
-      message: `ttsc: extended config has no UTF-8 physical path: ${location}`,
+  ])
+    ledger.row(`bytes ${physical.toString("hex")}`, () => {
+      witnesses.add(RuntimeFilesystem.nativePathWitness(physical));
+      assert.throws(() => resolve(physical), {
+        code: "TTSC_UNREPRESENTABLE_PROJECT_PATH",
+        message: `ttsc: extended config has no UTF-8 physical path: ${location}`,
+      });
     });
-  }
+  ledger.throwIfFailed("a physical path was taken for another");
   assert.equal(witnesses.size, 4, "two byte paths never look the same");
   assert.equal(
     resolvePhysicalProjectPath(location, "extended config", () => {
@@ -72,32 +78,37 @@ export async function test_workspace_project_checks_keep_checking_after_an_unrep
     assert.equal(config, ordinary);
     return { diagnostics: [], status: 0, stderr: "", stdout: "ordinary ok\n" };
   };
-  for (const startCycle of [
-    () => createWorkspaceProjectChecks({}, check, physicalPath),
-    () =>
-      createWorkspaceProjectChecks.async(
-        async (config) => check(config),
-        undefined,
-        physicalPath,
-      ),
-  ]) {
-    const result = await startCycle()(consumer, [refused, refused, ordinary]);
-    assert.equal(result.status, 2);
-    assert.equal(result.stdout, `ttsc: ${ordinary}\nordinary ok\n`);
-    assert.equal(
-      result.stderr,
-      `ttsc: ${refused}: ttsc: selected config has no UTF-8 physical path: ${refused}\n`,
-    );
-    assert.equal(result.diagnostics.length, 0);
+  for (const [lane, startCycle] of [
+    ["one-shot", () => createWorkspaceProjectChecks({}, check, physicalPath)],
+    [
+      "resident",
+      () =>
+        createWorkspaceProjectChecks.async(
+          async (config) => check(config),
+          undefined,
+          physicalPath,
+        ),
+    ],
+  ] as const)
+    await ledger.rowAsync(`the ${lane} queue`, async () => {
+      const result = await startCycle()(consumer, [refused, refused, ordinary]);
+      assert.equal(result.status, 2);
+      assert.equal(result.stdout, `ttsc: ${ordinary}\nordinary ok\n`);
+      assert.equal(
+        result.stderr,
+        `ttsc: ${refused}: ttsc: selected config has no UTF-8 physical path: ${refused}\n`,
+      );
+      assert.equal(result.diagnostics.length, 0);
 
-    const owner = await startCycle()(consumer, [refused, ordinary], refused);
-    assert.equal(owner.status, 0);
-    assert.equal(owner.stdout, result.stdout);
-    assert.equal(owner.stderr, "");
+      const owner = await startCycle()(consumer, [refused, ordinary], refused);
+      assert.equal(owner.status, 0);
+      assert.equal(owner.stdout, result.stdout);
+      assert.equal(owner.stderr, "");
 
-    await assert.rejects(
-      async () => startCycle()(refused, [ordinary]),
-      /selected config has no UTF-8 physical path/,
-    );
-  }
+      await assert.rejects(
+        async () => startCycle()(refused, [ordinary]),
+        /selected config has no UTF-8 physical path/,
+      );
+    });
+  ledger.throwIfFailed("a refused config ended more than its own check");
 }
