@@ -102,13 +102,14 @@ export function test_runtimeemitbundle_rolls_back_only_owned_files(): void {
   fs.mkdirSync(emit);
   fs.unlinkSync(path.join(parked, info));
   assert.equal(adopt(), undefined);
-  RuntimeEmitBundle.archive(document, [["out.js", Buffer.from("1")]], "record");
+  const bare = path.join(root, "bare");
+  RuntimeEmitBundle.archive(bare, [["out.js", Buffer.from("1")]], "record");
   assert.equal(
     RuntimeIncrementalState.seedEmitDir({
       targetEmitDir: emit,
       sourceEmitDir: emit,
       relocatedEmittedSources: {},
-      fromBundle: { file: document, annex: "record" },
+      fromBundle: { file: bare, annex: "record" },
     }),
     undefined,
   );

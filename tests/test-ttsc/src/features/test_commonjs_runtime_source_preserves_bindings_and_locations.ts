@@ -109,8 +109,9 @@ export function test_commonjs_runtime_source_preserves_bindings_and_locations():
     "function// own\nrequire(){return 73;}",
   ])
     assert.equal(evaluate(`${declaration}module.exports=require();`), 73);
-  // Text the parser refuses is Node's to run or to report.
-  const unknown = "module.exports = require.resolve(;";
+  // The operator behind the string asks for a parse. Text the parser refuses is
+  // Node's to run or to report.
+  const unknown = '"text" + require.resolve(;';
   assert.equal(CommonJsRuntimeSource.prepare(unknown, filename), unknown);
   assert.equal(
     evaluate("module.exports=(function(require){return require;})(19);"),
