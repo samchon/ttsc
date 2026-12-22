@@ -447,10 +447,7 @@ export function runWatch(
     }
   };
   const signalReleases: (() => void)[] = [];
-  const onInterrupt = () => {
-    void finish();
-  };
-  const onTerminate = () => {
+  const onSignal = () => {
     void finish();
   };
   const onDisconnect = () => {
@@ -587,10 +584,10 @@ export function runWatch(
   try {
     // Held, so a synchronous wait for another process, such as a plugin
     // build lock, sets them aside and a signal then ends the watch at once.
-    signalReleases.push(
-      edges.hold("SIGINT", onInterrupt),
-      edges.hold("SIGTERM", onTerminate),
-    );
+    // Closing its terminal or console window sends SIGHUP on every platform,
+    // and Ctrl+Break sends SIGBREAK on Windows; elsewhere nothing sends that.
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const)
+      signalReleases.push(edges.hold(signal, onSignal));
     if (host.connected) {
       host.on("message", onMessage);
       host.on("disconnect", onDisconnect);

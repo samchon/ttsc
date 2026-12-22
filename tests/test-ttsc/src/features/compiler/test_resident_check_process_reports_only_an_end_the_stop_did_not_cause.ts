@@ -189,6 +189,9 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
     stop({ when: "before", end: "SIGINT" }),
     stop({ when: "before", end: "SIGINT", busy: true }),
     stop({ when: "asked", end: "SIGINT", busy: true }),
+    // A closed terminal ends the host together with its owner.
+    stop({ when: "before", end: "SIGHUP" }),
+    stop({ when: "before", end: "SIGHUP", busy: true }),
     stop({ when: "before", end: 0xc000013a, platform: "win32" }),
     assert.rejects(
       stop({ when: "before", end: 0xc000013a }),

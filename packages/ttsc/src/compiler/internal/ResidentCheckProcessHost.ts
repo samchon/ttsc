@@ -220,9 +220,10 @@ export class ResidentCheckProcessHost {
    * Two ends belong to an ordinary stop and succeed (samchon/ttsc#2311). A host
    * in the middle of a check cannot read the end of its input, so the forced
    * termination of a host that still owed a reply is the designed stop. A
-   * terminal sends its interrupt to the whole process group, so a host can end
-   * by `SIGINT` before it is asked. Windows reports that end as an exit code,
-   * without a signal. Both still require the actual close event.
+   * terminal sends its interrupt, and the hangup of its own end, to the whole
+   * process group, so a host can end by `SIGINT` or `SIGHUP` before it is asked.
+   * Windows reports that end as an exit code, without a signal. Both still
+   * require the actual close event.
    *
    * @evidence contracts/common.md#principled-implementation EOF is sent on the owned input and success requires the child's actual close, with status zero unless the stop itself ended a busy or interrupted child; a successful kill request alone never suffices.
    * @evidence contracts/common.md#clear-and-simple-design Retirement and join are shared with dispose; this awaitable boundary adds exit validation for callers that must release process ownership.
@@ -244,6 +245,7 @@ export class ResidentCheckProcessHost {
     }
     if (
       this.child.signalCode === "SIGINT" ||
+      this.child.signalCode === "SIGHUP" ||
       (this.platform === "win32" &&
         this.child.exitCode === STATUS_CONTROL_C_EXIT)
     )
@@ -537,7 +539,7 @@ function parseHostInputs(
   };
 }
 
-/** The exit code of a Windows process its console's Ctrl+C ended. */
+/** The exit code of a Windows process a control event of its console ended. */
 const STATUS_CONTROL_C_EXIT = 0xc000013a;
 
 /** How a Go host names a default library it read from the compiler bundle. */
