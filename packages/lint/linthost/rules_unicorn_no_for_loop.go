@@ -23,33 +23,34 @@ func (unicornNoForLoop) Check(ctx *Context, node *shimast.Node) {
     return
   }
   index := indexInitializerName(stmt.Initializer)
-  if index == "" || !isIncrementOf(stmt.Incrementor, index) {
+  name := identifierText(index)
+  if name == "" || !isIncrementOf(stmt.Incrementor, name) {
     return
   }
-  array := indexedArrayOf(stmt.Condition, index)
+  array := indexedArrayOf(stmt.Condition, name)
   if array != nil && unicornOnlyReadsElements(ctx, stmt.Statement, array, index) {
     ctx.Report(node, "Use `for…of` over an index-based `for` loop over an array.")
   }
 }
 
 // indexInitializerName returns the variable name of a `let i = 0`
-// initializer, or "" when the initializer is anything else.
-func indexInitializerName(init *shimast.Node) string {
+// initializer, or nil when the initializer is anything else.
+func indexInitializerName(init *shimast.Node) *shimast.Node {
   if init == nil || init.Kind != shimast.KindVariableDeclarationList {
-    return ""
+    return nil
   }
   list := init.AsVariableDeclarationList()
   if list == nil || list.Declarations == nil || len(list.Declarations.Nodes) != 1 {
-    return ""
+    return nil
   }
   decl := list.Declarations.Nodes[0].AsVariableDeclaration()
   if decl == nil || decl.Initializer == nil {
-    return ""
+    return nil
   }
   if numericLiteralText(stripParens(decl.Initializer)) != "0" {
-    return ""
+    return nil
   }
-  return identifierText(decl.Name())
+  return decl.Name()
 }
 
 // indexedArrayOf returns the array of an `i < array.length` or
@@ -98,29 +99,32 @@ func isIncrementOf(node *shimast.Node, name string) bool {
 
 // unicornOnlyReadsElements reports whether body reads `array[index]`, touches
 // the array in no other way and leaves the index alone.
-func unicornOnlyReadsElements(ctx *Context, body, array *shimast.Node, index string) bool {
+// A declaration in the body that takes either name is another variable.
+func unicornOnlyReadsElements(ctx *Context, body, array, index *shimast.Node) bool {
   scopes := lexicalScopesOf(ctx, array)
-  binding := scopes.bindingOf(array)
+  arrayBinding, indexBinding := scopes.bindingOf(array), scopes.bindingOf(index)
+  readsIndex := func(node *shimast.Node) bool {
+    return identifierText(node) == identifierText(index) && scopes.bindingOf(node) == indexBinding
+  }
   reads, only := false, true
   walkDescendants(body, func(node *shimast.Node) {
     if !only || !isValueReference(node) {
       return
     }
-    switch identifierText(node) {
-    case index:
+    if readsIndex(node) {
       only = !isWrittenReference(node)
-    case identifierText(array):
-      if scopes.bindingOf(node) != binding {
-        return
-      }
-      element := node.Parent
-      if element.Kind != shimast.KindElementAccessExpression || element.Expression() != node ||
-        identifierText(stripParens(element.AsElementAccessExpression().ArgumentExpression)) != index || isWrittenReference(element) {
-        only = false
-        return
-      }
-      reads = true
+      return
     }
+    if identifierText(node) != identifierText(array) || scopes.bindingOf(node) != arrayBinding {
+      return
+    }
+    element := node.Parent
+    if element.Kind != shimast.KindElementAccessExpression || element.Expression() != node ||
+      !readsIndex(stripParens(element.AsElementAccessExpression().ArgumentExpression)) || isWrittenReference(element) {
+      only = false
+      return
+    }
+    reads = true
   })
   return reads && only
 }
