@@ -42,10 +42,10 @@ import { releaseDependencyBuildLock } from "./releaseDependencyBuildLock";
  * @param work A synchronous claim or clean operation under the lock.
  * @param systemProjectRoots Consumer boundaries when the root is managed system
  *   storage. The actual sibling lock and its mutation paths are requalified
- *   before acquisition, reclamation and release.
+ *   before each attempt, which acquires or reclaims, and before the release.
  * @param sleep Passes the time between two attempts (`createLockPause`).
  * @returns What `work` returned.
- * @evidence contracts/common.md#principled-implementation Resolving the observed physical root selects the cooperative sibling lock; managed callers qualify that root and the exact lock, current and retired paths before each lock mutation. Work executes only after a returned lease. Inspector-authorized recovery retires its observed generation without claiming every abandonment decision proves native process death.
+ * @evidence contracts/common.md#principled-implementation Resolving the observed physical root selects the cooperative sibling lock; managed callers qualify that root and the exact lock, current and retired paths before each attempt and the release. Work executes only after a returned lease. Inspector-authorized recovery retires its observed generation without claiming every abandonment decision proves native process death.
  * @evidence contracts/common.md#clear-and-simple-design One synchronous wrapper coordinates root identity, bounded acquisition polling and finally release while delegating the fenced protocol and work/error precedence to shared owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The wrapper follows the actual inspector state and generation fence rather than bypassing a recognized active owner. Missing valid ownership follows the shared stale-age policy; work errors retain precedence through runHoldingLock.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain the sibling coordination point, acquisition timeout, unbounded peer-handle retirement and what lasting work must do; parameters identify native root spelling and synchronous work ownership.
@@ -122,10 +122,8 @@ export function withRuntimeDirectoryLock<T>(
     }
     const now = Date.now();
     const observed = inspectDependencyBuildLock(lockDir, now);
-    if (observed.state === "abandoned") {
-      requireSystemLock();
+    if (observed.state === "abandoned")
       reclaimDependencyBuildLock(lockDir, observed.fence);
-    }
     if (
       Date.now() - startedAt >=
       DependencyBuildLockProtocol.DEP_BUILD_LOCK_WAIT_MS

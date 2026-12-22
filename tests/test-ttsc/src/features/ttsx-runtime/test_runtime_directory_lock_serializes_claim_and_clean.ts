@@ -4,6 +4,9 @@ import path from "node:path";
 
 import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/internal/HeldTerminationSignals";
 import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
+import { inspectDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/inspectDependencyBuildLock";
+import { reclaimDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/reclaimDependencyBuildLock";
+import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
 import { withRuntimeDirectoryLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/withRuntimeDirectoryLock";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -20,6 +23,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Leave the lock with an owner that ended, and hold a termination listener: the
  *    next work enters after one wait, with the listener set aside until the
  *    event loop turns.
+ * 3. Free the lock during its work, and replace a directory of a managed lock by a
+ *    link: each release fails with a warning, and the work's answer stays.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the production wrapper over real lock files, with the production acquisition as the contender, and reads Node's listener list.
  * @evidence contracts/testing.md#independent-expectations Exclusion is asked of another acquisition at the authored moments, and Node's own list says what a signal would reach; ESRCH establishes the ended owner.
@@ -68,5 +73,54 @@ export async function test_runtime_directory_lock_serializes_claim_and_clean(): 
     assert.equal(listening(), true);
   } finally {
     release();
+  }
+
+  // 3. A lock that was not released is reported, and the work's answer stays.
+  const warnings: string[] = [];
+  const warned = (warning: Error & { code?: string }): void => {
+    if (warning.code === "TTSC_RUNTIME_DIRECTORY_LOCK_RELEASE")
+      warnings.push(warning.message);
+  };
+  const held = (): { generation: string } => {
+    const observed = inspectDependencyBuildLock(lock, Date.now());
+    assert.ok(observed.state === "active", observed.state);
+    return observed.fence;
+  };
+  process.on("warning", warned);
+  try {
+    assert.equal(
+      withRuntimeDirectoryLock(runtime, () =>
+        reclaimDependencyBuildLock(lock, held()),
+      ),
+      true,
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0]!, /was not released/);
+
+    // In managed storage the release must not follow a link that appeared.
+    const project = path.join(root, "project");
+    const outside = path.join(root, "outside");
+    const retired = path.join(lock, "retired");
+    fs.mkdirSync(project);
+    fs.mkdirSync(outside);
+    const kept = withRuntimeDirectoryLock(
+      runtime,
+      () => {
+        fs.rmSync(retired, { force: true, recursive: true });
+        fs.symlinkSync(outside, retired, "junction");
+        return held();
+      },
+      [project],
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(warnings.length, 2);
+    assert.match(warnings[1]!, /unsafe system runtime lock/);
+    assert.deepEqual(held(), kept);
+    if (process.platform === "win32") fs.rmdirSync(retired);
+    else fs.unlinkSync(retired);
+    assert.equal(releaseDependencyBuildLock(lock, kept), true);
+  } finally {
+    process.off("warning", warned);
   }
 }

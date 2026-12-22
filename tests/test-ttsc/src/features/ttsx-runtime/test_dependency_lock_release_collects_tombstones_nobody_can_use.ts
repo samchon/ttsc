@@ -107,6 +107,10 @@ export function test_dependency_lock_release_collects_tombstones_nobody_can_use(
     ],
   ];
 
+  // A process killed during its release leaves its signs of life, too.
+  const signs = path.join(lock, `holder-${cases[0]![1]}`);
+  fs.writeFileSync(signs, "signs\n");
+
   // A released lease spends its own fence, unless an observer recorded itself.
   const spent = acquireDependencyBuildLock(lock);
   assert.ok(spent);
@@ -174,6 +178,9 @@ export function test_dependency_lock_release_collects_tombstones_nobody_can_use(
     check(name, () =>
       assert.equal(fs.existsSync(path.join(retired, generation)), kept),
     );
+  check("signs of a collected holder removed", () =>
+    assert.equal(fs.existsSync(signs), false),
+  );
   check("alias kept and its target untouched", () => {
     assert.equal(
       fs.lstatSync(path.join(retired, alias)).isSymbolicLink(),

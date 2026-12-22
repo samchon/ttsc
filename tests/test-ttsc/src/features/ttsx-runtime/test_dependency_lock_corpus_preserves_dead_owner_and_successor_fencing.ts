@@ -24,6 +24,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    release succeeds.
  * 4. Require every spent step to fail on the free lock, with the first
  *    generation's tombstone kept for its live observer and B's collected.
+ * 5. Remove the owner record of a held generation: it is held for 30 seconds and
+ *    recoverable then. Keep a lock whose directory cannot be read.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the production acquire, inspect, reclaim and release over one real lock directory and reads their answers and the tombstones.
  * @evidence contracts/testing.md#independent-expectations The authored order fixes the only holder at each moment, and ESRCH establishes that the first owner ended.
@@ -89,4 +91,26 @@ export function test_dependency_lock_corpus_preserves_dead_owner_and_successor_f
   assert.equal(releaseDependencyBuildLock(lock, first), false);
   assert.equal(retired(seed.generation), true);
   assert.equal(retired(successor.generation), false);
+
+  // 5. A generation without its owner record is given up once it is old.
+  const unnamed = acquireDependencyBuildLock(lock);
+  assert.ok(unnamed !== null);
+  fs.rmSync(file);
+  assert.equal(holder(), unnamed.generation);
+  const late = inspectDependencyBuildLock(lock, Date.now() + 31_000);
+  assert.ok(late.state === "abandoned", late.state);
+  assert.equal(reclaimDependencyBuildLock(lock, late.fence), true);
+  // Root reads every directory, and Windows has no such permission.
+  if (process.getuid !== undefined && process.getuid() !== 0) {
+    fs.chmodSync(lock, 0o000);
+    try {
+      assert.equal(
+        inspectDependencyBuildLock(lock, Date.now()).state,
+        "active",
+        "an unreadable lock may be held",
+      );
+    } finally {
+      fs.chmodSync(lock, 0o700);
+    }
+  }
 }

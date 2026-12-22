@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { RenewedClaim } from "../../../../../packages/ttsc/src/internal/RenewedClaim";
 import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessOwnedDirectory";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -26,8 +27,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Publish a live owner while the scan probes an exited one, and require the
  *    scan to find it.
  * 4. Join a run beside a running process, and require it live once that process
- *    ended; then beside an ended, a remote and an unrecorded owner, and in an
- *    absent directory. A refused join writes nothing.
+ *    ended; then beside an ended, a remote and an unrecorded owner, and in a
+ *    directory that is absent or removed meanwhile. A refused join writes
+ *    nothing.
+ * 5. Renew the own record, plainly and guardedly written, until it is
+ *    relinquished, and never that of another process.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual ProcessOwnedDirectory.ownership and join with real records and native process probes, asserting classification, diagnostic provenance, unchanged bytes, the join answers and what a later cleanup scan sees.
  * @evidence contracts/testing.md#independent-expectations The current process is alive, another hostname cannot establish local absence, and malformed JSON establishes no owner; signal zero separately reports the chosen pid absent, and the process that started this one is running.
@@ -234,15 +238,54 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
     );
   });
   // The own record proves no other owner, and neither does a missing one.
-  check("join beside nobody", () =>
+  check("join beside nobody", () => {
+    const directory = joinable("beside-nobody");
+    ProcessOwnedDirectory.admit(directory, process.pid);
     assert.equal(
-      ProcessOwnedDirectory.join(joinable("beside-nobody"), [
-        process.pid,
-        process.ppid,
-      ]),
+      ProcessOwnedDirectory.join(directory, [process.pid, process.ppid]),
       false,
-    ),
-  );
+    );
+  });
+  check("join a run that is removed meanwhile", () => {
+    const directory = joinable("removed-meanwhile");
+    recordOwner(directory, process.ppid);
+    assert.equal(
+      ProcessOwnedDirectory.join(directory, [process.ppid], () => {
+        fs.rmSync(directory, { recursive: true });
+        return true;
+      }),
+      false,
+    );
+  });
+  check("only the own record is renewed, until it is relinquished", () => {
+    const directory = joinable("renewed");
+    let now = Date.now();
+    const renewed = (): string[] => {
+      const files: string[] = [];
+      now += 2 * 24 * 60 * 60 * 1000;
+      RenewedClaim.renew(now, (file) => files.push(file));
+      return files.filter((file) => path.dirname(file) === directory);
+    };
+    for (const canChange of [undefined, () => true]) {
+      ProcessOwnedDirectory.admit(directory, process.ppid, canChange);
+      assert.deepEqual(renewed(), []);
+      ProcessOwnedDirectory.admit(directory, process.pid, canChange);
+      assert.deepEqual(renewed(), [path.join(directory, record)]);
+      ProcessOwnedDirectory.relinquish(directory);
+      assert.deepEqual(renewed(), []);
+    }
+  });
+  // Root reads every directory, and Windows has no such permission.
+  if (process.getuid !== undefined && process.getuid() !== 0)
+    check("an unreadable directory", () => {
+      const directory = joinable("unreadable");
+      fs.chmodSync(directory, 0o000);
+      try {
+        assert.equal(ProcessOwnedDirectory.ownership(directory), "unknown");
+      } finally {
+        fs.chmodSync(directory, 0o700);
+      }
+    });
   check("join a removed run", () => {
     const directory = path.join(root, "removed");
     assert.equal(ProcessOwnedDirectory.join(directory, [process.ppid]), false);

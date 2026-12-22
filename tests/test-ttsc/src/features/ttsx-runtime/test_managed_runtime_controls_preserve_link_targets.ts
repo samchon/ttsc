@@ -16,7 +16,8 @@ import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/
  * 1. Refuse a linked hint store, then publish a prebuild manifest on the ordinary
  *    store.
  * 2. Preserve outside bytes behind both hard-linked and symbolic manifest names.
- * 3. Refresh an owner record without changing another hard link to the old inode.
+ * 3. Refresh an owner record without changing another hard link to the old inode,
+ *    and publish none into a run that stopped qualifying meanwhile.
  * 4. Claim an inherited run beside its running owner, beside one that ended and
  *    alone: only the last two may use the lock (samchon/ttsc#2207).
  * 5. Refuse every channel that does not name one qualified run, and claim nothing
@@ -139,6 +140,16 @@ export async function test_managed_runtime_controls_preserve_link_targets(): Pro
     ProcessOwnedDirectory.admit(run, process.pid, canChange);
     assert.equal(ProcessOwnedDirectory.ownership(run), "live");
     fs.unlinkSync(ownerFile);
+    // The run stops qualifying after the record was written beside its name.
+    const answers = [true, false, true];
+    const entries = fs.readdirSync(run).sort();
+    assert.throws(
+      () =>
+        ProcessOwnedDirectory.admit(run, process.pid, () => answers.shift()!),
+      /unsafe runtime run directory/,
+    );
+    assert.deepEqual(answers, []);
+    assert.deepEqual(fs.readdirSync(run).sort(), entries);
     fs.mkdirSync(ownerFile);
     assert.equal(ProcessOwnedDirectory.ownership(run), "unknown");
     fs.rmdirSync(ownerFile);
@@ -267,6 +278,12 @@ function assertInheritedClaims(props: {
   fs.linkSync(manifest, alias);
   assert.throws(() => claim(), /unsafe system runtime manifest/);
   assert.deepEqual(locks, []);
+  fs.unlinkSync(alias);
+  // It can get that name while this process waits for the lock.
+  assert.throws(
+    () => claim({}, () => fs.linkSync(manifest, alias)),
+    /unsafe system runtime manifest/,
+  );
   fs.unlinkSync(alias);
   // Clean removed the run while this process waited for the lock.
   const parked = `${run}-removed`;

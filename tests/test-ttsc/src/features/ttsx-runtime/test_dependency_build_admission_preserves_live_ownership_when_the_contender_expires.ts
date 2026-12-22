@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
 import { ProcessIdentity } from "../../../../../packages/ttsc/src/internal/ProcessIdentity";
 import { DependencyBuildAdmission } from "../../../../../packages/ttsc/src/launcher/internal/runtime/DependencyBuildAdmission";
 import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
@@ -28,7 +29,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 5. Let a builder succeed and fail: it holds the lock only while it works.
  * 6. Leave the lock of an ended holder: a waiter names its generation, and a
  *    builder takes it over.
- * 7. Refuse and break the lock's place: the build still runs.
+ * 7. Refuse and break the lock's place, also while it is used: the build still
+ *    runs, and nothing is moved in a refused place.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual DependencyBuildAdmission.wait and run throw for a live held generation; inspection afterward retains its exact generation and no build callback executes. Normal release then produces the distinct released observation.
  * @evidence contracts/testing.md#independent-expectations Ownership is supplied by a successfully acquired lease of this live test process, independently of the contender's elapsed budget. A deadline restricts waiting rather than proving death; the acquired generation must remain unchanged until its owner releases it.
@@ -224,7 +226,11 @@ export function test_dependency_build_admission_preserves_live_ownership_when_th
   const fresh = open();
   assert.deepEqual(
     fresh.run(() => {
-      assert.equal(fresh.state(), "active");
+      const own = inspectDependencyBuildLock(fresh.lock, Date.now());
+      assert.ok(own.state === "active", own.state);
+      LockHolder.sustain(fresh.lock, own.fence.generation, () =>
+        assert.fail("a build renews its signs of life from its start"),
+      );
       return fresh.publish();
     }),
     fresh.built,
@@ -243,19 +249,23 @@ export function test_dependency_build_admission_preserves_live_ownership_when_th
   assert.equal(failing.state(), "released");
 
   // 6. The lock of an ended holder is taken over by its exact generation.
-  const orphaned = open();
   const lost = "f".repeat(32);
-  const current = path.join(orphaned.lock, "current");
-  fs.mkdirSync(current, { recursive: true });
-  fs.writeFileSync(path.join(current, "generation"), `${lost}\n`);
-  fs.writeFileSync(
-    path.join(current, "owner.json"),
-    JSON.stringify({
-      ...ProcessIdentity.of(),
-      generation: lost,
-      pid: 2_147_483_646,
-    }),
-  );
+  const abandon = (lock: string): string => {
+    const current = path.join(lock, "current");
+    fs.mkdirSync(current, { recursive: true });
+    fs.writeFileSync(path.join(current, "generation"), `${lost}\n`);
+    fs.writeFileSync(
+      path.join(current, "owner.json"),
+      JSON.stringify({
+        ...ProcessIdentity.of(),
+        generation: lost,
+        pid: 2_147_483_646,
+      }),
+    );
+    return current;
+  };
+  const orphaned = open();
+  abandon(orphaned.lock);
   const observed = DependencyBuildAdmission.wait(
     orphaned.cache,
     orphaned.marker,
@@ -280,4 +290,22 @@ export function test_dependency_build_admission_preserves_live_ownership_when_th
   fs.writeFileSync(blocked.lock, "no directory");
   assert.deepEqual(blocked.run(blocked.publish), blocked.built);
   assert.equal(fs.readFileSync(blocked.lock, "utf8"), "no directory");
+  // The place can also stop qualifying meanwhile: nothing moves in it then.
+  const allowing = (lock: string, times: number) => {
+    let left = times;
+    return (location: string): boolean =>
+      location !== path.join(lock, "current") || left-- > 0;
+  };
+  const moved = open();
+  const current = abandon(moved.lock);
+  assert.deepEqual(
+    moved.run(moved.publish, allowing(moved.lock, 2)),
+    moved.built,
+  );
+  assert.ok(fs.existsSync(current), "an ended holder's lock stays");
+  const left = open();
+  assert.deepEqual(left.run(left.publish, allowing(left.lock, 1)), left.built);
+  const own = inspectDependencyBuildLock(left.lock, Date.now());
+  assert.ok(own.state === "active", "the builder's own lock stays");
+  assert.equal(releaseDependencyBuildLock(left.lock, own.fence), true);
 }
