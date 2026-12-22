@@ -348,6 +348,7 @@ report({
   cached: typeof require.cache[__filename],
   value: require("./value").value,
   resolved: path.basename(require.resolve("./value.js")),
+  plain: require("./plain.cjs").parent,
   missing: ["absent-package", "./absent", "./absent.js"].map(attempt),
 });
 if (process.argv[2] === "remapped")
@@ -366,6 +367,12 @@ process.exitCode = 7;
     write(`${name}/src/main.ts`, main);
     write(`${name}/src/value.ts`, 'export const value = "source";\n');
     write(`${name}/src/value.js`, 'exports.value = "stale";\n');
+    // A module that asks its `require` for nothing but modules keeps Node's.
+    write(
+      `${name}/src/plain.cjs`,
+      'exports.parent = require("./leaf.cjs") === module;\n',
+    );
+    write(`${name}/src/leaf.cjs`, "module.exports = module.parent;\n");
   }
   const identity = (name: string, argv: readonly string[]) => ({
     main: true,
@@ -374,6 +381,7 @@ process.exitCode = 7;
     cached: "object",
     value: "source",
     resolved: "value.ts",
+    plain: true,
     missing: ["absent-package", "./absent", "./absent.js"].map((missing) => [
       "MODULE_NOT_FOUND",
       `Cannot find module '${missing}'`,

@@ -77,8 +77,9 @@ import { restoreStrippedNodeBuiltinScheme } from "./restoreStrippedNodeBuiltinSc
  * releases, so a nested `require("./x.js")` backed only by `x.ts` failed there.
  * Capability and entry predicates also admit direct CommonJS source lanes. One
  * reach the API lacks on some releases is `require.resolve`, which is probed
- * before installation. Served CommonJS bodies receive an owned require function
- * whose resolve member applies the same source policy on those releases. Its
+ * before installation. On those releases a CommonJS body that can reach it
+ * receives an owned require function whose resolve member applies the same
+ * source policy. Its
  * shared extension registry preserves live registrations. Installation also
  * advertises missing CommonJS source extensions in the process registry because
  * ecosystem tools inspect it before resolution; existing handlers remain intact
@@ -586,12 +587,7 @@ function load(
         shortCircuit: true,
         source:
           !nativeRequireResolveHooks || narrowRequireUrls.has(url)
-            ? CommonJsRuntimeSource.prepare(
-                served.source,
-                filename,
-                // Owned emits are compiler-printed; an orphan can be stripped text.
-                served.emittedFile !== undefined,
-              )
+            ? CommonJsRuntimeSource.prepare(served.source, filename)
             : served.source,
       };
     }
@@ -629,13 +625,10 @@ function load(
     format,
     shortCircuit: true,
     source:
-      format === "commonjs" && !nativeRequireResolveHooks
-        ? CommonJsRuntimeSource.prepare(
-            served.source,
-            filename,
-            // Owned emits are compiler-printed; an orphan can be stripped text.
-            served.emittedFile !== undefined,
-          )
+      format === "commonjs" &&
+      !nativeRequireResolveHooks &&
+      CommonJsRuntimeSource.observable(served.source)
+        ? CommonJsRuntimeSource.prepare(served.source, filename)
         : served.source,
   };
 }
@@ -673,6 +666,15 @@ function loadJavaScript(
         ? Buffer.from(loaded.source as Uint8Array).toString("utf8")
         : readFileOrNull(filename);
   if (source === null) return loaded;
+  // Node's CommonJS loader evaluates a required module with its own complete
+  // require, so only a module that can notice the owned one is adapted
+  // (samchon/ttsc#2496). An imported one may get a require without the hooks.
+  if (
+    hasCondition(context, "require") &&
+    !process.env.TTSC_E2E_TRACE &&
+    !CommonJsRuntimeSource.observable(source)
+  )
+    return loaded;
   if (keepsRequire && nativeRequireResolveHooks) {
     E2ETrace.runtimePreparation(
       source,

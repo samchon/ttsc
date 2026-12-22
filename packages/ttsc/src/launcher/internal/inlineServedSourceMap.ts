@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { isClosingLineComment } from "./isClosingLineComment";
+
 /**
  * Rewrite a recognized trailing source-map line comment to inline metadata,
  * anchoring native source paths to file URLs while preserving qualified URLs. A
@@ -116,6 +118,7 @@ const SOURCE_MAPPING_URL = /\/\/[#@] sourceMappingURL=([^\r\n]*)[ \t\r\n]*$/;
 function trailingSourceMapComment(source: string): RegExpExecArray | null {
   const candidate = SOURCE_MAPPING_URL.exec(source);
   if (candidate === null) return null;
+  if (isClosingLineComment(source, candidate.index)) return candidate;
   let recognized = false;
   try {
     const lexer = tokenizer(source, {

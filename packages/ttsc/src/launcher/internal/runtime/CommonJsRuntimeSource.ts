@@ -2,6 +2,8 @@ import { parse, tokTypes, tokenizer } from "acorn";
 import NativeModule, { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { isClosingLineComment } from "../isClosingLineComment";
+
 /**
  * Give a hook-served CommonJS module its own source-aware require function.
  *
@@ -116,6 +118,40 @@ export namespace CommonJsRuntimeSource {
   }
 
   /**
+   * Whether a module evaluated by Node's CommonJS loader can notice the owned
+   * require, so that its text has to be prepared.
+   *
+   * The owned require differs from Node's own in two answers: `resolve`, and
+   * the module API that `require("module")` gives. A call with any other
+   * literal specifier, and the `main`, `cache` and `extensions` members, are
+   * the same on both, and `typeof` and the word in prose reach neither. Every
+   * other appearance of the name can carry the function to a place that asks
+   * for one of the two, and so can a direct `eval` or the wrapper's second
+   * argument. The text is not lexed: a name inside a comment or a string only
+   * prepares a module that did not need it.
+   *
+   * WARNING (samchon/ttsc#2496): every CommonJS module of a program, installed
+   * packages included, was parsed and given a rebuilt source map on each run.
+   *
+   * @param source The module's text.
+   * @evidence contracts/common.md#principled-implementation The two answers in which the owned require differs from Node's own decide; every appearance of the name that the text does not prove harmless prepares the module.
+   * @evidence contracts/common.md#clear-and-simple-design One predicate over the text, asked by the loader lanes in which Node itself supplies a complete require.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No package name or location exempts a module.
+   * @evidence contracts/common.md#meaningful-documentation The prose names the two differences, the uses that reach neither, and the cost this removes.
+   * @evidence contracts/portability.md#os-neutral-implementation Only JavaScript text is read.
+   * @evidence contracts/performance.md#efficient-algorithms Three scans of the text stop at the first appearance that needs preparation, without tokens or a tree.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Node loads a module once in a process, so its text is asked about once.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate keeps nothing.
+   */
+  export function observable(source: string): boolean {
+    return (
+      OBSERVING_REQUIRE.test(source) ||
+      /\beval\s*\(/.test(source) ||
+      /\barguments\s*\[\s*1\s*\]/.test(source)
+    );
+  }
+
+  /**
    * Insert the local bootstrap without changing lines or directive semantics. A
    * module that declares its own top-level require function keeps that binding.
    * Flat and embedded indexed JSON maps preserve their source coordinates.
@@ -133,15 +169,9 @@ export namespace CommonJsRuntimeSource {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Node's evaluation owner calls this operation once for each loaded body; this function retains no mutable-source cache.
    * @evidence contracts/performance.md#bound-retention-and-release-resources AST, comments and map data end with this call, scaling with source and map bytes; the returned body belongs to the loader. The installation owns one process-lifetime factory slot per helper location, replaced by configure without retaining body history.
    */
-  export function prepare(
-    source: string,
-    filename: string,
-    compilerEmitted = false,
-  ): string {
-    const facts =
-      (compilerEmitted ? emittedFacts(source) : undefined) ??
-      parsedFacts(source);
-    if (facts.userRequire) return source;
+  export function prepare(source: string, filename: string): string {
+    const facts = promptFacts(source) ?? parsedFacts(source);
+    if (facts === undefined || facts.userRequire) return source;
     const { strict, comments } = facts;
     const firstBreak = /\r\n|[\r\n\u2028\u2029]/.exec(source);
     if (source.startsWith("#!") && firstBreak === null) return source;
@@ -208,15 +238,23 @@ interface IModuleFacts {
   comments: Array<{ end: number; start: number; text: string }>;
 }
 
-/** Facts from a complete CommonJS parse; exact for any JavaScript. */
-function parsedFacts(source: string): IModuleFacts {
+/**
+ * Facts from a complete CommonJS parse; exact for any JavaScript the parser
+ * knows. Text it refuses has none: Node runs it unchanged or reports its error.
+ */
+function parsedFacts(source: string): IModuleFacts | undefined {
   const comments: Array<{ end: number; start: number; text: string }> = [];
-  const program = parse(source, {
-    ecmaVersion: "latest",
-    sourceType: "commonjs",
-    onComment: (_block, text, start, end) =>
-      comments.push({ end, start, text }),
-  });
+  let program: ReturnType<typeof parse>;
+  try {
+    program = parse(source, {
+      ecmaVersion: "latest",
+      sourceType: "commonjs",
+      onComment: (_block, text, start, end) =>
+        comments.push({ end, start, text }),
+    });
+  } catch {
+    return undefined;
+  }
   let strict = false;
   for (const node of program.body) {
     if (node.type !== "ExpressionStatement" || !("directive" in node)) break;
@@ -233,19 +271,16 @@ function parsedFacts(source: string): IModuleFacts {
 }
 
 /**
- * The same facts for a runtime emit without parsing the whole module, which
- * every served module paid on every run (samchon/ttsc#1852); undefined when the
- * text is not in the compiler printer's form these facts rely on.
+ * The same facts without parsing the whole module (samchon/ttsc#1852);
+ * undefined when the text leaves one of them open, and the parse decides.
  *
- * The printer puts every top-level statement at the start of a line, so a
- * module that declares `function require` has that text at a line start; a
- * match anywhere, even inside a template literal, takes the exact parse. The
- * prologue is read token by token until its first non-directive statement, and
- * the last line of a runtime emit is the source-map directive the compiler
- * wrote, inlined by the serving lane.
+ * A module that declares its own `require` function has the two words side by
+ * side, or a comment behind the first. The prologue is read token by token
+ * until its first other statement. A source-map comment on a line of its own is
+ * the last comment by its shape.
  */
-function emittedFacts(source: string): IModuleFacts | undefined {
-  if (/^(?:async[ \t]+)?function[ \t]*\*?[ \t]*require[ \t]*\(/m.test(source))
+function promptFacts(source: string): IModuleFacts | undefined {
+  if (/\bfunction\b\s*\*?\s*(?:require\b|\/[/*])/.test(source))
     return undefined;
   let strict = false;
   try {
@@ -254,19 +289,28 @@ function emittedFacts(source: string): IModuleFacts | undefined {
       const literal = lexer.getToken();
       if (literal.type !== tokTypes.string) break;
       const end = lexer.getToken();
-      // `\"a\" + b` and an ASI-terminated literal are not plain directives
-      // the printer writes; the exact parse decides them.
-      if (end.type !== tokTypes.semi) return undefined;
-      // A directive is its raw text: an escaped `"use\x20strict`" is not one.
+      // `"a" + b` is no directive, and one without a semicolon ends where the
+      // next line starts another statement. The exact parse decides the rest.
+      const last =
+        end.type === tokTypes.eof ||
+        ((end.type === tokTypes.name ||
+          (end.type.keyword !== undefined &&
+            end.type !== tokTypes._in &&
+            end.type !== tokTypes._instanceof)) &&
+          /[\r\n\u2028\u2029]/.test(source.slice(literal.end, end.start)));
+      if (!last && end.type !== tokTypes.semi) return undefined;
+      // A directive is its raw text: an escaped `"use\x20strict"` is not one.
       const raw = source.slice(literal.start + 1, literal.end - 1);
       if (raw === "use strict") strict = true;
+      if (last) break;
     }
   } catch {
     return undefined;
   }
-  const directive = /\/\/([#@] sourceMappingURL=[^\r\n]*)[ \t\r\n]*$/.exec(
-    source,
-  );
+  const directive =
+    /\/\/([#@][ \t]*sourceMappingURL[ \t]*=[^\r\n]*)[ \t\r\n]*$/.exec(source);
+  if (directive !== null && !isClosingLineComment(source, directive.index))
+    return undefined;
   return {
     userRequire: false,
     strict,
@@ -282,6 +326,15 @@ function emittedFacts(source: string): IModuleFacts | undefined {
           ],
   };
 }
+
+/**
+ * An appearance of `require` that can ask the owned function for what Node's
+ * own does not answer alike ({@link CommonJsRuntimeSource.observable}). The
+ * last alternative of the exemptions is prose: no operator but `in`,
+ * `instanceof` and `of` puts a word behind the name on its line.
+ */
+const OBSERVING_REQUIRE =
+  /(?<!\btypeof[ \t]{1,3})\brequire\b(?!\s*\(\s*(?:"(?!(?:node:)?module")[^"\\\r\n]*"|'(?!(?:node:)?module')[^'\\\r\n]*')\s*\)|\s*\.\s*(?:main|cache|extensions)\b|[ \t]+(?!(?:in|instanceof|of)\b)[A-Za-z])/;
 
 type Resolver = (
   native: NodeJS.RequireResolve,
