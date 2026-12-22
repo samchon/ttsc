@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import childProcess from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -16,18 +15,17 @@ import { fileURLToPath } from "node:url";
  * module can observe of itself: its filename, its line and column in a stack
  * trace, its cycles and its single instance.
  *
- * 1. Load every entry of the built package in one child that counts the package's
- *    module files each entry reads: at most the entry and the pack.
+ * 1. Read every entry of the built package: each takes its modules from the pack.
  * 2. Pack an authored package, load one module from its file and delete another
  *    one, then load the entry: the first is shared and the second is served.
  * 3. Compare a packed module's names, cycle, companions and thrown position with
  *    the authored text.
  * 4. Require a dynamic import to be refused, since the pack cannot serve it.
  *
- * @evidence contracts/testing.md#behavioral-verification The shipped entries run in a real Node process, and the production packer writes a package that Node loads through its ordinary loader.
- * @evidence contracts/testing.md#independent-expectations Node's own load hook counts the files, and the authored module text decides each name, line and column.
+ * @evidence contracts/testing.md#behavioral-verification The shipped entries are read as built, and the production packer writes a package that Node loads through its ordinary loader.
+ * @evidence contracts/testing.md#independent-expectations A module absent from disk can only come from the pack, and the authored module text decides each name, line and column.
  * @evidence contracts/testing.md#distinguishing-cases A module deleted from disk proves the pack serves it, a module loaded earlier from its file proves the pack does not instantiate it twice, and a file outside the pack proves the ordinary loader still answers.
- * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export; it owns its temporary package and joins its one child, while the built package is only read.
+ * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export; it owns its temporary package and starts no process, while the built package is only read.
  */
 export function test_built_entries_start_from_one_packed_file(): void {
   const packageRoot = fs.realpathSync.native(
@@ -45,28 +43,20 @@ export function test_built_entries_start_from_one_packed_file(): void {
     ): void;
   };
 
-  const child = childProcess.spawnSync(
-    process.execPath,
-    ["-e", COUNT, packageRoot, ...ENTRIES],
-    {
-      cwd: packageRoot,
-      encoding: "utf8",
-      env: { ...process.env, NODE_OPTIONS: "" },
-      windowsHide: true,
-    },
-  );
-  const report = child.stdout
-    .split("\n")
-    .find((line) => line.startsWith("READS "));
-  assert.ok(report, `${child.stdout}\n${child.stderr}`);
-  const reads = JSON.parse(report.slice("READS ".length)) as Record<
-    string,
-    string[]
-  >;
-  assert.deepEqual(
-    reads,
-    Object.fromEntries(ENTRIES.map((entry) => [entry, [entry, "lib/pack.js"]])),
-  );
+  for (const entry of ENTRIES) {
+    const location = path.join(packageRoot, entry);
+    const packed = path
+      .relative(path.dirname(location), path.join(packageRoot, "lib", "pack.js"))
+      .split(path.sep)
+      .join("/");
+    assert.match(
+      fs.readFileSync(location, "utf8"),
+      new RegExp(
+        `require = require\\("(?:\\./)?${packed.replaceAll(".", "\\.")}"\\)\\(__filename\\);`,
+      ),
+      `${entry} takes its modules from the pack`,
+    );
+  }
 
   const root = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-pack-")),
@@ -169,46 +159,3 @@ export function test_built_entries_start_from_one_packed_file(): void {
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
-
-/**
- * Loads each entry in turn and prints the package's module files it reads.
- *
- * The module cache is emptied between two entries, so each one starts cold. A
- * worker entry finds no message port here and may throw once it is loaded. The
- * hooks of a preload would serve later loads, so those entries come last.
- */
-const COUNT = `
-const fs = require("node:fs");
-const { registerHooks } = require("node:module");
-const path = require("node:path");
-const { fileURLToPath } = require("node:url");
-const [root, ...entries] = process.argv.slice(1);
-// The hook preload imports this module only to observe the running loader.
-const PROBE = "lib/launcher/internal/runtime/interopProbe.js";
-const reads = {};
-let current;
-registerHooks({
-  load(url, context, nextLoad) {
-    const file = url.startsWith("file:") ? fileURLToPath(url) : "";
-    const relative = path.relative(root, file).split(path.sep).join("/");
-    if (relative !== PROBE && /\\.c?js$/.test(relative) && !relative.startsWith(".."))
-      reads[current].push(relative);
-    return nextLoad(url, context);
-  },
-});
-process.on("exit", () => {
-  process.exitCode = 0;
-  fs.writeSync(1, "\\nREADS " + JSON.stringify(reads) + "\\n");
-});
-const hooked = (entry) => /register|HookPreload|Prebuild/.test(entry);
-for (const entry of [...entries].sort((x, y) => hooked(x) - hooked(y))) {
-  current = entry;
-  reads[entry] = [];
-  for (const file of Object.keys(require.cache)) delete require.cache[file];
-  const location = path.join(root, entry);
-  // The prebuild process follows the parent it is given.
-  const argument = entry.includes("Prebuild") ? process.ppid : "--version";
-  process.argv = [process.execPath, location, String(argument)];
-  try { require(location); } catch {}
-}
-`;

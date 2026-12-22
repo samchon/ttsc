@@ -4,28 +4,27 @@ import path from "node:path";
 
 import { runExternalEmitProvenance } from "../../../../../packages/ttsc/src/compiler/internal/build/runExternalEmitProvenance";
 import { readProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/readProjectConfig";
-import { spawnNative } from "../../../../../packages/ttsc/src/compiler/internal/spawnNative";
 import type { ITtscParsedProjectConfig } from "../../../../../packages/ttsc/src/structures/internal/ITtscParsedProjectConfig";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
  * Verifies a command that fixes its output directory and root is proven the
- * same from ttsc's own reading of the config as from the compiler's answer.
+ * same from ttsc's own reading of the config as from a compiler's answer.
  *
  * Every runtime build fixes both, and still started `tsc --showConfig` before
  * its compile (samchon/ttsc#2203). The two readings must admit and refuse the
  * same outputs, or a cheaper build would serve another file.
  *
  * 1. Prove inherited, overridden and forwarded layouts, once with the supplied
- *    config and once with the installed compiler's `--showConfig`.
+ *    config and once with the answer a compiler gives to `--showConfig`.
  * 2. Refuse a reset root and an explained Program in both, before the emit.
  * 3. Fail the emit over a valid and over an invalid config. Only that failure
  *    asks the compiler, and only the valid config keeps its proof.
  *
- * @evidence contracts/testing.md#behavioral-verification Runs the production adapter with the actual config reader and the installed compiler's own `--showConfig`; emitted ownership, displayed output and the number of queries are the observed results.
- * @evidence contracts/testing.md#independent-expectations Each row's owners follow from its authored sources and TypeScript's naming rule: `preserve` keeps `.jsx`, every other mode writes `.js`. The compiler's answer is a second oracle for the same row.
+ * @evidence contracts/testing.md#behavioral-verification Runs the production adapter with the actual config reader over written configs and with a supplied `--showConfig` answer; emitted ownership, displayed output and the number of queries are the observed results.
+ * @evidence contracts/testing.md#independent-expectations Each row's owners follow from its authored sources and TypeScript's naming rule: `preserve` keeps `.jsx`, every other mode writes `.js`. Each supplied answer states what TypeScript shows for the row's config and arguments.
  * @evidence contracts/testing.md#distinguishing-cases An inherited upper-case mode under a `${configDir}` root, an override with a displayed listing, a response file, a null root, `explainFiles`, a type error and an unknown option each separate one rule. Paths on the command line are relative to a working directory other than the config's.
- * @evidence contracts/testing.md#execution-ownership TestProject owns the temporary projects. The emitting run is supplied, so the compiler starts only for the option queries the rows count.
+ * @evidence contracts/testing.md#execution-ownership TestProject owns the temporary projects. The emitting run and the option query are supplied, so no process starts; the runtime E2E batch owns the real compiler's answer.
  */
 export function test_external_emit_provenance_reads_a_pinned_layout_in_process(): void {
   const root = fs.realpathSync.native(
@@ -51,6 +50,8 @@ export function test_external_emit_provenance_reads_a_pinned_layout_in_process()
     }),
   );
   write("flags.rsp", "--jsx react\n");
+  write("supplied-probe.mjs", "// supplied probe identity; never executed\n");
+  const binary = path.join(root, "supplied-probe.mjs");
 
   interface Row {
     /** Names the row's own project directory. */
@@ -58,6 +59,9 @@ export function test_external_emit_provenance_reads_a_pinned_layout_in_process()
 
     /** Options the project declares over the inherited ones. */
     own?: Record<string, unknown>;
+
+    /** What the compiler shows beside the layout; null refuses the config. */
+    shown: Record<string, unknown> | null;
 
     /** Arguments after the pinned layout. */
     args?: string[];
@@ -78,10 +82,17 @@ export function test_external_emit_provenance_reads_a_pinned_layout_in_process()
     queries: 0 | 1;
   }
   const rows: Row[] = [
-    { name: "inherited", view: "view.jsx", proved: true, queries: 0 },
+    {
+      name: "inherited",
+      shown: { jsx: "preserve" },
+      view: "view.jsx",
+      proved: true,
+      queries: 0,
+    },
     {
       name: "overridden",
       own: { emitDeclarationOnly: true, jsx: "React", listFiles: true },
+      shown: { emitDeclarationOnly: false, jsx: "react" },
       args: ["--emitDeclarationOnly", "false"],
       view: "view.js",
       proved: true,
@@ -90,6 +101,7 @@ export function test_external_emit_provenance_reads_a_pinned_layout_in_process()
     },
     {
       name: "response",
+      shown: { jsx: "react" },
       args: ["@flags.rsp"],
       view: "view.js",
       proved: true,
@@ -97,6 +109,7 @@ export function test_external_emit_provenance_reads_a_pinned_layout_in_process()
     },
     {
       name: "reset",
+      shown: { jsx: "preserve", rootDir: undefined },
       args: ["--rootDir", "null"],
       view: "view.jsx",
       proved: false,
@@ -105,12 +118,14 @@ export function test_external_emit_provenance_reads_a_pinned_layout_in_process()
     {
       name: "explained",
       own: { explainFiles: true },
+      shown: { explainFiles: true, jsx: "preserve" },
       view: "view.jsx",
       proved: false,
       queries: 0,
     },
     {
       name: "failing",
+      shown: { jsx: "preserve" },
       status: 2,
       view: "view.jsx",
       proved: true,
@@ -119,6 +134,7 @@ export function test_external_emit_provenance_reads_a_pinned_layout_in_process()
     {
       name: "invalid",
       own: { unknownOption: true },
+      shown: null,
       status: 2,
       view: "view.jsx",
       proved: false,
@@ -160,14 +176,26 @@ export function test_external_emit_provenance_reads_a_pinned_layout_in_process()
               "--listEmittedFiles",
               ...(row.args ?? []),
             ],
-            binary: TestProject.TSGO_BINARY,
+            binary,
             cwd: root,
             env: process.env,
             listsFiles: row.listed,
             project,
-            runProbe: (...probe) => {
+            runProbe: (_binary, args) => {
               queries++;
-              return spawnNative(...probe);
+              assert.equal(args.at(-1), "--showConfig");
+              return {
+                signal: null,
+                status: row.shown === null ? 1 : 0,
+                stderr: "",
+                stdout: JSON.stringify({
+                  compilerOptions: {
+                    rootDir: "./src",
+                    outDir: `../out/${row.name}`,
+                    ...row.shown,
+                  },
+                }),
+              };
             },
             run: (args) => ({
               completedNormally: true,

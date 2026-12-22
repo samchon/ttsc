@@ -26,6 +26,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Change a variable the compiler reads, for the declared host.
  * 4. Take it under the environment of a ttsx program, whose options are first
  *    ttsx's and then the program's own.
+ * 5. Take it for an emit-only build, whose missing check must not pass for one.
  *
  * @evidence contracts/testing.md#behavioral-verification The production proof factory computes real build identities from an actual execution context; equality or inequality of two identities is the observable keying decision.
  * @evidence contracts/testing.md#independent-expectations The authored capability decides the expectation: a declared host must ignore a variable nobody reads and follow one the compiler reads, while an undeclared host must follow any variable.
@@ -70,6 +71,7 @@ export function test_runtimebuildinputs_keys_undeclared_plugin_hosts_by_the_comp
   const identity = (
     plugins: ITtscLoadedNativePlugin[],
     env: NodeJS.ProcessEnv,
+    unchecked = false,
   ): string => {
     const proof = RuntimeBuildInputs.create(
       {
@@ -81,6 +83,7 @@ export function test_runtimebuildinputs_keys_undeclared_plugin_hosts_by_the_comp
           ...env,
         },
         forceEmitProvenance: true,
+        skipDiagnosticsCheck: unchecked,
         isolateOutputsTo: path.join(root, "private-emit"),
         runtimeCacheDir: path.join(root, "cache/runtime-builds"),
       },
@@ -111,6 +114,12 @@ export function test_runtimebuildinputs_keys_undeclared_plugin_hosts_by_the_comp
     identity([host(true), host(false)], unread),
     identity([host(true), host(false)], {}),
     "one undeclared host decides for the project",
+  );
+
+  assert.notEqual(
+    identity([host(true)], {}, true),
+    identity([host(true)], {}),
+    "an emit-only build is not the checked one",
   );
 
   // What a ttsx program's processes inherit, on top of this process's own.

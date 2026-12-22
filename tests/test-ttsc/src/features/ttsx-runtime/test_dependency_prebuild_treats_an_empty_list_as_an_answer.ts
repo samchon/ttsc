@@ -14,7 +14,8 @@ import { RuntimeDependencyPrebuild } from "../../../../../packages/ttsc/src/laun
  * by the project alone, so two entries of one config replaced each other's
  * (samchon/ttsc#2204).
  *
- * 1. Start once with no record and find the seeded reference.
+ * 1. Start with no record: the reference is seeded only under the export condition
+ *    that loads its TypeScript.
  * 2. Remember an empty run for each way a signal ends one: the first-run state
  *    remains.
  * 3. Remember a completed empty run, then start again: no worker starts.
@@ -23,7 +24,7 @@ import { RuntimeDependencyPrebuild } from "../../../../../packages/ttsc/src/laun
  *
  * @evidence contracts/testing.md#behavioral-verification The production prebuild reads and writes its records and selects the projects. The selection is observed from the manifest a start writes only when it has projects.
  * @evidence contracts/testing.md#independent-expectations The fixture's reference and its TypeScript export are the reason a missing record seeds one project. An empty record is the reason it seeds none.
- * @evidence contracts/testing.md#distinguishing-cases A missing record, a completed empty record, an interrupted empty remember and a second entry of the same config are separate.
+ * @evidence contracts/testing.md#distinguishing-cases A run without the export condition, a missing record, a completed empty record, an interrupted empty remember and a second entry of the same config are separate.
  * @evidence contracts/testing.md#execution-ownership The unit runner uses a temporary workspace and removes it. An inspector option in the worker environment keeps every start from spawning a process.
  */
 export async function test_dependency_prebuild_treats_an_empty_list_as_an_answer(): Promise<void> {
@@ -37,7 +38,12 @@ export async function test_dependency_prebuild_treats_an_empty_list_as_an_answer
     fs.mkdirSync(path.join(root, "lib", "src"), { recursive: true });
     fs.writeFileSync(
       path.join(root, "lib", "package.json"),
-      JSON.stringify({ name: "lib", exports: { ".": "./src/index.ts" } }),
+      JSON.stringify({
+        name: "lib",
+        exports: {
+          ".": { development: "./src/index.ts", default: "./dist/index.js" },
+        },
+      }),
     );
     fs.writeFileSync(
       path.join(root, "lib", "src", "index.ts"),
@@ -57,7 +63,10 @@ export async function test_dependency_prebuild_treats_an_empty_list_as_an_answer
     const store = path.join(root, "store");
     const runDir = path.join(root, "run");
     fs.mkdirSync(runDir, { recursive: true });
-    const starts = async (entry: string): Promise<boolean> => {
+    const starts = async (
+      entry: string,
+      execArgv = ["--conditions=development"],
+    ): Promise<boolean> => {
       const manifest = path.join(runDir, "prebuild-manifest.json");
       await RuntimeDependencyPrebuild.start({
         runDir,
@@ -67,7 +76,7 @@ export async function test_dependency_prebuild_treats_an_empty_list_as_an_answer
         tsconfig,
         projectRoot: path.join(root, "app"),
         plugins: undefined,
-        execArgv: [],
+        execArgv,
         environment: () => ({ NODE_OPTIONS: "--inspect" }),
       })();
       const started = fs.existsSync(manifest);
@@ -83,6 +92,11 @@ export async function test_dependency_prebuild_treats_an_empty_list_as_an_answer
         tsconfig,
         plugins: undefined,
       });
+    assert.equal(
+      await starts(server, []),
+      false,
+      "an export the run loads as JavaScript needs no build",
+    );
     assert.equal(
       await starts(server),
       true,

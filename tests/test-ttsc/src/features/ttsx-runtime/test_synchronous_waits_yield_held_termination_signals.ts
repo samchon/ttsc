@@ -18,9 +18,8 @@ import { PluginBuildLockProtocol } from "../../../../../packages/ttsc/src/plugin
  * admission set the listeners aside; the plugin build lock, the source-plugin
  * task sleeps and the dependency build admission still blocked with them
  * installed, so a process holding them, as ttsx and `ttsc --watch` do, kept a
- * signal until the wait ended, up to ten minutes. The runtime directory lock is
- * covered end to end by
- * test_ttsx_waiting_for_another_run_ends_on_a_termination_signal.
+ * signal until the wait ended, up to ten minutes. The runtime directory lock
+ * blocks through the same wait.
  *
  * 1. Hold the dependency lock the admission waits for.
  * 2. For each wait, hold a listener and run the wait: the listener is aside after

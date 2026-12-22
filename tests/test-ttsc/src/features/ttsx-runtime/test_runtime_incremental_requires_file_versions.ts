@@ -11,10 +11,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Seed a real output and associate it with its listed source.
  * 2. Admit both upstream file version forms and reject missing versions.
  * 3. Deny pending owners, malformed lists and aliases still awaiting emit.
+ * 4. Drop the outputs of a removed source, and every output of a failed check.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production carry verifier over private source, output and build info files.
  * @evidence contracts/testing.md#independent-expectations The fixture fixes the owner and the one-based upstream file IDs.
- * @evidence contracts/testing.md#distinguishing-cases Valid versions, missing entries, pending tuples, changes, duplicate paths, moving directory links and native aliases separate proof from presence.
+ * @evidence contracts/testing.md#distinguishing-cases Valid versions, missing entries, pending tuples, changes, duplicate paths, moving directory links and native aliases separate proof from presence. A removed source, a failed check and an emit-only failure separate what stays.
  * @evidence contracts/testing.md#execution-ownership The unit owns all files through TestProject and invokes no compiler.
  */
 export function test_runtime_incremental_requires_file_versions(): void {
@@ -103,4 +104,44 @@ export function test_runtime_incremental_requires_file_versions(): void {
     },
   ])
     assert.equal(accepts(fields), false, JSON.stringify(fields));
+
+  // The next build carries only what the current Program still emits.
+  const file = (name: string): string => path.join(dir, name);
+  const carry = (status: number, skipDiagnosticsCheck: boolean) => {
+    for (const name of ["a.js", "a.js.map", "a.d.ts", "gone.js", "gone.js.map"])
+      fs.writeFileSync(file(name), name);
+    fs.writeFileSync(
+      buildInfoFile,
+      JSON.stringify({ fileNames: ["./a.ts"], fileInfos: ["v1"] }),
+    );
+    const verdict = RuntimeIncrementalState.verifyCarriedOutputs({
+      emitDir: dir,
+      seed: {
+        previousEmitDir: dir,
+        emittedSources: {
+          [output]: [source],
+          [file("gone.js")]: [file("gone.ts")],
+        },
+        seededFiles: ["a.js", "a.js.map", "a.d.ts", "gone.js", "gone.js.map"],
+        buildInfoFile,
+      },
+      listed: [source],
+      written: new Set(),
+      predictOutputs: () => [output],
+      status,
+      skipDiagnosticsCheck,
+    });
+    assert.ok(verdict.ok);
+    return [
+      Object.keys(verdict.carriedSources),
+      ["a.js", "a.js.map", "a.d.ts", "gone.js", "gone.js.map"].filter((name) =>
+        fs.existsSync(file(name)),
+      ),
+      fs.existsSync(buildInfoFile),
+    ];
+  };
+  const kept = [[output], ["a.js", "a.js.map"], true];
+  assert.deepEqual(carry(0, false), kept);
+  assert.deepEqual(carry(2, true), kept, "an emit-only build keeps outputs");
+  assert.deepEqual(carry(2, false), [[], [], true], "a failed check keeps none");
 }

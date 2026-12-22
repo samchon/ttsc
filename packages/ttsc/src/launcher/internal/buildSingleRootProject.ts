@@ -11,20 +11,18 @@ import { readEffectiveCompilerOptions } from "../../compiler/internal/readEffect
 import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { PRIVATE_CONFIG_OVERLAY_ENV } from "../../compiler/internal/sharedHost/PRIVATE_CONFIG_OVERLAY_ENV";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
-import { OwnedTempDirectory } from "../../internal/OwnedTempDirectory";
-import { createCanonicalTempDirectory } from "../../internal/createCanonicalTempDirectory";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
-import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
 import { hasProjectPluginEntries } from "../../plugin/internal/load/hasProjectPluginEntries";
 import { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
-import { isPathWithin } from "../../plugin/internal/source/isPathWithin";
 import { pruneCacheFileRoot } from "../../plugin/internal/source/pruneCacheFileRoot";
 import { recordCacheFileUse } from "../../plugin/internal/source/recordCacheFileUse";
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 import type { TtscCommonOptions } from "../../structures/internal/TtscCommonOptions";
 import { SingleRootConfigPlacement } from "./SingleRootConfigPlacement";
+import { SingleRootTypeSearch } from "./SingleRootTypeSearch";
 import { buildSingleRootInMemory } from "./buildSingleRootInMemory";
+import { keptConfigBuild } from "./keptConfigBuild";
 import { DependencyBuildGeneration } from "./runtime/DependencyBuildGeneration";
 import { RuntimeFilesystem } from "./runtime/RuntimeFilesystem";
 import { runtimeCompilerArgs } from "./runtimeCompilerArgs";
@@ -216,7 +214,7 @@ export function buildSingleRootProject(props: {
         SingleRootConfigPlacement.checkedDirectory(configDir);
     if (
       !props.checked ||
-      preservesConfigTypeSearch(attemptedDirectory, configDir)
+      SingleRootTypeSearch.preserves(attemptedDirectory, configDir)
     )
       placement = acquire(attemptedDirectory);
   } catch (error) {
@@ -239,8 +237,10 @@ export function buildSingleRootProject(props: {
           options.plugins,
           options.pluginConfigDir,
         );
-      const owners = virtualConfig ? undefined : configAncestors(configDir);
-      fallbackDirectory = allocatePrivateConfigDirectory(
+      const owners = virtualConfig
+        ? undefined
+        : SingleRootTypeSearch.ancestors(configDir);
+      fallbackDirectory = SingleRootTypeSearch.allocate(
         privateDirectory,
         readOriginal().root,
         configDir,
@@ -249,7 +249,7 @@ export function buildSingleRootProject(props: {
       placement = acquire(
         owners === undefined
           ? fallbackDirectory
-          : mirrorTypeSearchPath(owners, fallbackDirectory),
+          : SingleRootTypeSearch.mirror(owners, fallbackDirectory),
       );
     } catch (fallbackError) {
       removePrivateConfigDirectory(fallbackDirectory);
@@ -365,7 +365,7 @@ function keptConfigFile(
 ): string | undefined {
   const configDir = path.dirname(original.path);
   const directory = SingleRootConfigPlacement.keptDirectory(configDir);
-  if (!preservesConfigTypeSearch(directory, configDir)) return undefined;
+  if (!SingleRootTypeSearch.preserves(directory, configDir)) return undefined;
   return path.join(
     directory,
     `.ttsx-${props.role}.${crypto
@@ -402,12 +402,10 @@ function compile(
     options.binary,
     SidecarEnvironment.merge(process.env, options.env),
   );
-  // A kept config's use is recorded once no capture can read its stamps: at
-  // once for a restored, adopted or stored build, or when the deferred
-  // publication finishes. A fresh build left for parking is proven later
-  // against stamps taken before its compile, so its use is recorded by the run
-  // that restores or adopts it.
-  let deferred = false;
+  const kept =
+    runtime === undefined
+      ? undefined
+      : keptConfigBuild(runtime, () => recordCacheFileUse(tsconfig));
   const result = runBuild({
     binary: options.binary,
     checkers: options.checkers,
@@ -453,41 +451,9 @@ function compile(
     singleThreaded: options.singleThreaded,
     skipDiagnosticsCheck: !props.checked,
     tsconfig,
-    ...(runtime === undefined
-      ? {}
-      : {
-          runtimeCacheDir: runtime.directory,
-          canChangeRuntimeBuild: runtime.canChange,
-          runtimeBuildRunDir: runtime.runDir,
-          onRuntimeCompile: runtime.onCompile,
-          bundleRuntimeOutputs: true,
-          ...(runtime.parkIn !== undefined
-            ? {
-                runtimePublicationRunDir: runtime.parkIn,
-                onRuntimePublicationParkRequest: () => {
-                  deferred = true;
-                },
-              }
-            : {
-                deferRuntimePublication: (
-                  publication: RuntimeBuildCache.Publication,
-                ) => {
-                  deferred = true;
-                  runtime.defer!({
-                    step: () => {
-                      const progress = publication.step();
-                      if (progress === true) recordCacheFileUse(tsconfig);
-                      return progress;
-                    },
-                    park: () => publication.park(),
-                    request: () => publication.request(),
-                  });
-                },
-              }),
-        }),
+    ...kept?.options,
   });
-  if (runtime !== undefined && !deferred && result.status === 0)
-    recordCacheFileUse(tsconfig);
+  kept?.completed(result.status);
   // An emit-only build reports its diagnostics through the exit status even
   // though it wrote the JavaScript, so only an empty output fails it — the
   // same rule the dependency lane applies to the package's other files.
@@ -565,122 +531,6 @@ function overlayText(
     null,
     2,
   );
-}
-
-/** Keep the original dependency search when placing a wrapper on disk. */
-function preservesConfigTypeSearch(
-  directory: string,
-  configDir: string,
-): boolean {
-  const owner = fs.realpathSync.native(configDir);
-  if (!isPathWithin(directory, owner)) return false;
-  for (
-    let candidate = directory;
-    path.relative(owner, candidate) !== "";
-    candidate = path.dirname(candidate)
-  ) {
-    if (dependencyDirectory(candidate) !== undefined) return false;
-  }
-  return true;
-}
-
-/**
- * Give a compiler reading from disk the owning config's node_modules search
- * order. The private config inherits the original options. Native type
- * discovery follows the mirrored dependency directories for automatic discovery
- * of `@types` and explicitly named packages.
- */
-function mirrorTypeSearchPath(
-  owners: readonly string[],
-  privateRoot: string,
-): string {
-  let mirror = privateRoot;
-  for (const ancestor of owners) {
-    mirror = path.join(mirror, "p");
-    fs.mkdirSync(mirror);
-    const target = dependencyDirectory(ancestor);
-    if (target !== undefined)
-      fs.symlinkSync(
-        target,
-        path.join(mirror, "node_modules"),
-        process.platform === "win32" ? "junction" : "dir",
-      );
-  }
-  return mirror;
-}
-
-/** Choose a private parent whose ancestors introduce no new dependencies. */
-function allocatePrivateConfigDirectory(
-  runDirectory: string,
-  projectRoot: string,
-  configDir: string,
-  owners: readonly string[] | undefined,
-): string {
-  const original = new Set(owners);
-  const accepts = (directory: string): boolean =>
-    owners === undefined ||
-    configAncestors(directory).every(
-      (ancestor) =>
-        original.has(ancestor) || dependencyDirectory(ancestor) === undefined,
-    );
-  const prefix = ".ttsx-config-";
-  const run = RuntimeFilesystem.realpathWitness(runDirectory);
-  let refusal: unknown;
-  const allocate = (directory: string): string | undefined => {
-    if (!accepts(directory)) return undefined;
-    try {
-      // Whoever collects a killed run collects what lies inside it too.
-      return directory === run
-        ? createCanonicalTempDirectory(prefix, directory)
-        : OwnedTempDirectory.create(prefix, directory);
-    } catch (error) {
-      if (!SourceBuildCacheLayout.refusesDefaultPath(error)) throw error;
-      refusal ??= error;
-      return undefined;
-    }
-  };
-  const local = run.includes("\0") ? undefined : allocate(run);
-  if (local !== undefined) return local;
-  for (const { directory } of systemTempOutsideProject.candidates(projectRoot, [
-    configDir,
-    ...systemTempOutsideProject.invocationRoot(process.cwd()),
-  ])) {
-    if (directory === run) continue;
-    const fallback = allocate(directory);
-    if (fallback !== undefined) return fallback;
-  }
-  throw (
-    refusal ??
-    new Error(
-      `ttsx: no private config directory preserves the type search of ${configDir}`,
-    )
-  );
-}
-
-/** The native dependency search starts at the config and walks to its root. */
-function configAncestors(configDir: string): string[] {
-  const ancestors: string[] = [];
-  for (let directory = configDir; ; ) {
-    ancestors.push(directory);
-    const parent = path.dirname(directory);
-    if (parent === directory) break;
-    directory = parent;
-  }
-  return ancestors.reverse();
-}
-
-/** Resolve a dependency directory, retaining its alias for a byte path. */
-function dependencyDirectory(ancestor: string): string | undefined {
-  const candidate = path.join(ancestor, "node_modules");
-  try {
-    const target = RuntimeFilesystem.realpathWitness(candidate);
-    const bytes = RuntimeFilesystem.rawRealpath(target);
-    if (!fs.statSync(bytes ?? target).isDirectory()) return undefined;
-    return bytes === undefined ? target : candidate;
-  } catch (error) {
-    if (!RuntimeFilesystem.isMissingPathError(error)) throw error;
-    return undefined;
-  }
 }
 
 /** Retire the owned mirror and its directory links after compilation. */

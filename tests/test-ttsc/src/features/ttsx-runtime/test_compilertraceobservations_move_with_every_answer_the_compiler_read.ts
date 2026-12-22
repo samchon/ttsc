@@ -1,0 +1,267 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { CompilerTraceObservations } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerTraceObservations";
+import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
+import { RuntimeInputProof } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputProof";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies the answers recorded from a compiler's report move with every change
+ * its compile depends on, and hold through every change it never reads.
+ *
+ * A warm run reuses a stored build on these answers alone, without starting the
+ * compiler (samchon/ttsc#1852). A missed change runs stale output, and a change
+ * the compiler never looks at would rebuild the whole project for nothing.
+ *
+ * 1. Record a project from an authored file list and resolution trace: an import
+ *    past a missing candidate, a package, a manifest imported as JSON, `types:
+ *    ["*"]`, an excluded directory and a referenced project.
+ * 2. Make one change at a time and replay: the replay names the moved input, or
+ *    nothing.
+ * 3. Replay an unread manifest edit without the projections: it moves.
+ * 4. Record without `types`, whose type roots the compiler never lists, and with
+ *    `--types` restated, which leaves nothing recorded.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production recorder reads an authored report over real files, and the production replay judges real edits; the returned path is the verdict.
+ * @evidence contracts/testing.md#independent-expectations The report lines copy the compiler's published trace messages. Which change matters follows from TypeScript's rules for includes, excludes, automatic types and package metadata, written literally per row.
+ * @evidence contracts/testing.md#distinguishing-cases Content, a preferred candidate, membership at depth, an installed and a withdrawn type package, read and unread manifest members, a manifest imported whole, a referenced config, its redirected declaration and the config move or hold separately; excluded and package directories and an unimported referenced source (samchon/ttsc#2154) hold.
+ * @evidence contracts/testing.md#execution-ownership This source unit owns one temporary project and starts no process. The ttsx E2E scenes that reuse a build after a manifest edit own the real compiler's report.
+ */
+export function test_compilertraceobservations_move_with_every_answer_the_compiler_read(): void {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-trace-observations-"),
+  );
+  const at = (name: string): string => path.join(root, ...name.split("/"));
+  const write = (name: string, value: unknown): void => {
+    fs.mkdirSync(path.dirname(at(name)), { recursive: true });
+    fs.writeFileSync(
+      at(name),
+      typeof value === "string" ? value : JSON.stringify(value),
+    );
+  };
+  const config = (compilerOptions: Record<string, unknown>) => ({
+    compilerOptions: {
+      module: "nodenext",
+      resolveJsonModule: true,
+      ...compilerOptions,
+    },
+    include: ["src"],
+    exclude: ["src/generated"],
+    references: [{ path: "./lib" }],
+  });
+  const referenced = (extra: Record<string, unknown> = {}) => ({
+    compilerOptions: {
+      composite: true,
+      rootDir: "./src",
+      outDir: "./dist",
+      ...extra,
+    },
+    include: ["src"],
+  });
+  const app = {
+    name: "app",
+    type: "commonjs",
+    scripts: { start: "ttsx src/main.ts" },
+  };
+  const dependency = {
+    name: "dep",
+    description: "a dependency",
+    exports: { ".": { types: "./index.d.ts" } },
+  };
+  write("tsconfig.json", config({ types: ["*"] }));
+  write("package.json", app);
+  write("src/main.ts", "export const main = 1;\n");
+  write("src/helper.tsx", "export const helper = 1;\n");
+  write("src/nested/inner.ts", "export const inner = 1;\n");
+  write("src/generated/gen.ts", "export const gen = 1;\n");
+  write("src/node_modules/pkg/index.ts", "export const pkg = 1;\n");
+  write("src/data/package.json", { name: "data", description: "imported" });
+  write("lib/tsconfig.json", referenced());
+  write("lib/src/index.ts", "export const lib: number = 1;\n");
+  write("lib/dist/index.d.ts", "export declare const lib: number;\n");
+  write("node_modules/dep/package.json", dependency);
+  write("node_modules/dep/index.d.ts", "export declare const dep: number;\n");
+  write("node_modules/@types/foo/package.json", { name: "@types/foo" });
+  write("node_modules/@types/foo/index.d.ts", "declare const foo: number;\n");
+
+  const report = [
+    `======== Resolving module './helper' from '${at("src/main.ts")}'. ========`,
+    `File '${at("src/helper.ts")}' does not exist.`,
+    `File '${at("src/helper.tsx")}' exists - use it as a name resolution result.`,
+    `Found 'package.json' at '${at("node_modules/dep/package.json")}'.`,
+    `File '${at("node_modules/dep/index.d.ts")}' exists - use it as a name resolution result.`,
+    `Resolving real path for '${at("node_modules/dep/index.d.ts")}', result '${at("node_modules/dep/index.d.ts")}'.`,
+    at("lib/dist/index.d.ts"),
+    at("node_modules/dep/index.d.ts"),
+    at("node_modules/@types/foo/index.d.ts"),
+    at("src/helper.tsx"),
+    at("src/data/package.json"),
+    at("src/main.ts"),
+    at("src/nested/inner.ts"),
+    "",
+  ].join("\n");
+  const session = () =>
+    RuntimeInputContents.open(
+      at("tsconfig.json"),
+      undefined,
+      RuntimeInputProof.textCodec,
+    );
+  const record = (compilerArgs: string[] = []) => {
+    const manifests: Record<string, string> = {};
+    const contents = session();
+    try {
+      const observations = CompilerTraceObservations.observe({
+        output: report,
+        configPaths: [at("tsconfig.json")],
+        configInputs: [],
+        compilerArgs,
+        contents,
+        manifests,
+        manifestLine: "7.1",
+      });
+      return { manifests, observations };
+    } finally {
+      contents.close();
+    }
+  };
+  const replay = (
+    { manifests, observations }: ReturnType<typeof record>,
+    projected = true,
+  ): string | undefined => {
+    const contents = session();
+    try {
+      return RuntimeInputProof.replay(
+        observations!,
+        at("private-emit"),
+        contents,
+        [],
+        projected ? manifests : undefined,
+      );
+    } finally {
+      contents.close();
+    }
+  };
+
+  const recorded = record();
+  assert.ok(recorded.observations !== undefined, "the report is recorded");
+  assert.equal(replay(recorded), undefined, "an unchanged tree holds");
+
+  const source = "export const added = 1;\n";
+  interface Row {
+    /** The file the change writes over or creates. */
+    file: string;
+
+    text: unknown;
+
+    /** The input the replay names; absent when the build stays valid. */
+    moved?: string;
+
+    /** The input a replay without manifest projections names. */
+    whole?: string;
+  }
+  const rows: Row[] = [
+    { file: "src/main.ts", text: source, moved: "src/main.ts" },
+    // The missing candidate precedes the listing that also changed.
+    { file: "src/helper.ts", text: source, moved: "src/helper.ts" },
+    { file: "src/nested/added.ts", text: source, moved: "src/nested" },
+    { file: "src/generated/added.ts", text: source },
+    { file: "src/node_modules/pkg/added.ts", text: source },
+    {
+      file: "node_modules/@types/bar/index.d.ts",
+      text: "declare const bar: number;\n",
+      moved: "node_modules/@types",
+    },
+    {
+      file: "node_modules/@types/foo/package.json",
+      text: { name: "@types/foo", typings: null },
+      moved: "node_modules/@types/foo/package.json",
+    },
+    {
+      file: "package.json",
+      text: { ...app, scripts: { start: "node lib/main.js" } },
+      whole: "package.json",
+    },
+    {
+      file: "node_modules/dep/package.json",
+      text: { ...dependency, description: "edited" },
+      whole: "node_modules/dep/package.json",
+    },
+    {
+      file: "package.json",
+      text: { ...app, type: "module" },
+      moved: "package.json",
+    },
+    {
+      file: "package.json",
+      text: { ...app, typescript: { contentMapper: "./mapper.js" } },
+      moved: "package.json",
+    },
+    {
+      file: "node_modules/dep/package.json",
+      text: { ...dependency, exports: { ".": "./index.js" } },
+      moved: "node_modules/dep/package.json",
+    },
+    // A reference enters by its config and the declaration it redirects to.
+    {
+      file: "lib/tsconfig.json",
+      text: referenced({ strict: true }),
+      moved: "lib/tsconfig.json",
+    },
+    { file: "lib/src/added.ts", text: source },
+    {
+      file: "lib/dist/index.d.ts",
+      text: "export declare const lib: string;\n",
+      moved: "lib/dist/index.d.ts",
+    },
+    // The program reads the imported manifest whole.
+    {
+      file: "src/data/package.json",
+      text: { name: "data" },
+      moved: "src/data/package.json",
+    },
+    {
+      file: "tsconfig.json",
+      text: config({ types: ["*"], strict: true }),
+      moved: "tsconfig.json",
+    },
+  ];
+  /** Make the change, judge it, and put the earlier tree back. */
+  const changed = <T>(row: Row, judge: () => T): T => {
+    const file = at(row.file);
+    const directory = path.dirname(file);
+    const before = fs.existsSync(file) ? fs.readFileSync(file) : undefined;
+    const created = !fs.existsSync(directory);
+    write(row.file, row.text);
+    try {
+      return judge();
+    } finally {
+      if (before !== undefined) fs.writeFileSync(file, before);
+      else fs.rmSync(created ? directory : file, { recursive: true });
+    }
+  };
+  const named = (name: string | undefined): string | undefined =>
+    name === undefined ? undefined : at(name);
+  const failures: Error[] = [];
+  for (const [index, row] of rows.entries())
+    try {
+      changed(row, () => {
+        assert.equal(replay(recorded), named(row.moved));
+        if (row.whole !== undefined)
+          assert.equal(replay(recorded, false), named(row.whole));
+      });
+    } catch (cause) {
+      failures.push(new Error(`${index}: ${row.file}`, { cause }));
+    }
+  if (failures.length !== 0)
+    throw new AggregateError(failures, "changes judged against the record");
+
+  assert.equal(record(["--types", "*"]).observations, undefined);
+  write("tsconfig.json", config({}));
+  const unlisted = record();
+  assert.ok(unlisted.observations !== undefined);
+  changed(rows[5]!, () =>
+    assert.equal(replay(unlisted), undefined, "an unlisted type root holds"),
+  );
+}
