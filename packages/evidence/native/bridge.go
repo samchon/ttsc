@@ -107,6 +107,10 @@ func (bridge evidenceBridge) ask(
     if deadlineExceeded {
       return fmt.Errorf("%s exceeded its %g second timeout", bridge.label, bridge.timeout.Seconds())
     }
+    // A process whose output is no longer read ends with a broken pipe.
+    if stdout.Exceeded {
+      return errOutputLimit
+    }
     detail := strings.TrimSpace(stderr.String())
     if detail == "" {
       detail = runErr.Error()

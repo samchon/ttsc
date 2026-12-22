@@ -202,8 +202,9 @@ func TestEvidenceBridge(t *testing.T) {
     }
     return ""
   }
+  // A deadline in the past has passed on every clock, however coarse.
   late := small
-  late.timeout = time.Nanosecond
+  late.timeout = -time.Second / 2
   for _, scenario := range []struct {
     bridge evidenceBridge
     edge   evidenceBridgeEdge
@@ -211,8 +212,9 @@ func TestEvidenceBridge(t *testing.T) {
   }{
     {small, ending(`{} `, "", nil), ""},
     {small, ending(`{}   `, "", nil), "process output exceeded its limit"},
+    {small, ending(`{}   `, "EPIPE", errors.New("exit status 1")), "process output exceeded its limit"},
     {small, ending(``, "a long warning", nil), "a lon"},
-    {late, ending(``, "stopped", errors.New("signal: killed")), "Small loader exceeded its 1e-09 second timeout"},
+    {late, ending(``, "stopped", errors.New("signal: killed")), "Small loader exceeded its -0.5 second timeout"},
     {late, ending(`{}`, "", nil), ""},
   } {
     if got := ask(scenario.bridge, scenario.edge); got != scenario.want {
@@ -260,15 +262,15 @@ func TestEvidenceBridge(t *testing.T) {
   }
 }
 
-// ending is a bridge whose process writes to both streams and ends as told. A
-// stream that refuses a write ends the process with that failure, as os/exec
-// does.
+// ending is a bridge whose process writes to both streams and ends as told. As
+// in os/exec, io.Copy moves each stream from a plain reader, and a stream that
+// refuses a write ends the process with that failure.
 func ending(output, complaint string, ended error) evidenceBridgeEdge {
   return evidenceBridgeEdge{
     lookPath: noProcess.lookPath,
     run: func(command *exec.Cmd) error {
-      _, outputError := io.WriteString(command.Stdout, output)
-      _, errorError := io.WriteString(command.Stderr, complaint)
+      _, outputError := io.Copy(command.Stdout, struct{ io.Reader }{strings.NewReader(output)})
+      _, errorError := io.Copy(command.Stderr, struct{ io.Reader }{strings.NewReader(complaint)})
       if ended != nil {
         return ended
       }

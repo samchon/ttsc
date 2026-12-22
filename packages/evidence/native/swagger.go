@@ -416,8 +416,14 @@ func redactSwaggerError(source string, message string) string {
   return swaggerErrorURL.ReplaceAllStringFunc(message, displaySwaggerSource)
 }
 
+// errOutputLimit ends the copy of a stream that outgrew its limitedBuffer.
+var errOutputLimit = errors.New("process output exceeded its limit")
+
+// limitedBuffer keeps the first Limit bytes of a stream and refuses the rest.
 type limitedBuffer struct {
-  bytes.Buffer
+  // kept is no embedded field: its ReadFrom and WriteString, which io.Copy and
+  // io.WriteString prefer, would let every byte past the limit.
+  kept  bytes.Buffer
   Limit int
   // Exceeded observes the existing failure boundary without changing its bytes
   // or return error. A captured prefix cannot be a complete wire observation.
@@ -425,13 +431,17 @@ type limitedBuffer struct {
 }
 
 func (buffer *limitedBuffer) Write(content []byte) (int, error) {
-  if buffer.Len()+len(content) > buffer.Limit {
+  if buffer.kept.Len()+len(content) > buffer.Limit {
     buffer.Exceeded = true
-    remaining := buffer.Limit - buffer.Len()
+    remaining := buffer.Limit - buffer.kept.Len()
     if remaining > 0 {
-      _, _ = buffer.Buffer.Write(content[:remaining])
+      _, _ = buffer.kept.Write(content[:remaining])
     }
-    return len(content), errors.New("process output exceeded its limit")
+    return len(content), errOutputLimit
   }
-  return buffer.Buffer.Write(content)
+  return buffer.kept.Write(content)
 }
+
+func (buffer *limitedBuffer) Bytes() []byte { return buffer.kept.Bytes() }
+
+func (buffer *limitedBuffer) String() string { return buffer.kept.String() }

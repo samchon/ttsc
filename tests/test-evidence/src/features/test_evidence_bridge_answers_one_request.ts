@@ -60,7 +60,8 @@ export async function test_evidence_bridge_answers_one_request(): Promise<void> 
     return { code: host.exitCode, ...written };
   };
   try {
-    const installed = path.join(root, "node_modules", "@ttsc", "evidence");
+    const home = path.join(root, "home");
+    const installed = path.join(home, "node_modules", "@ttsc", "evidence");
     const internal = path.join(installed, "lib", "internal");
     fs.mkdirSync(internal, { recursive: true });
     fs.writeFileSync(
@@ -76,7 +77,7 @@ export async function test_evidence_bridge_answers_one_request(): Promise<void> 
         path.join(internal, `${name}.js`),
         `exports.${name} = ${body};`,
       );
-    const project = path.join(root, "project");
+    const project = path.join(home, "project");
     fs.mkdirSync(project);
 
     const request = { root: project, sources: ["명세/요구사항.json"] };
@@ -98,8 +99,10 @@ export async function test_evidence_bridge_answers_one_request(): Promise<void> 
       assert.equal(failed.stdout, "", loader);
       assert.match(failed.stderr, reason);
     }
-    fs.rmSync(installed, { recursive: true });
-    const absent = await ask(project, "echo", "{}");
+    // Another project, since Node.js remembers what it resolved for the first.
+    const bare = path.join(root, "bare");
+    fs.mkdirSync(bare);
+    const absent = await ask(bare, "echo", "{}");
     assert.equal(absent.code, 1);
     assert.match(
       absent.stderr,
