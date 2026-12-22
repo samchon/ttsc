@@ -24,7 +24,7 @@ import { ReloadDirectoryEntries } from "./ReloadDirectoryEntries";
  * @evidence contracts/common.md#clear-and-simple-design Four parallel identity maps represent the four snapshot categories; one spelling helper handles alias membership without changing their distinct meanings.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Alias retention follows filesystem identity and the watch contract, rather than replacing filesystem methods or recognizing particular projects.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain root rejection, physical deduplication and why declared aliases survive; parameter documentation is separated from acknowledgments.
- * @evidence contracts/portability.md#os-neutral-implementation The supplied identity context owns filesystem capabilities; node:path resolves native declarations and only glob output changes separators to protocol slashes.
+ * @evidence contracts/portability.md#os-neutral-implementation The supplied identity context owns filesystem capabilities and names the path grammar; that grammar resolves declarations and only glob output changes separators to protocol slashes.
  * @evidence contracts/performance.md#efficient-algorithms Declarations use map/Set membership and one memoized native identity context, including delegated filesystem capability/ancestor observations. Path resolution/normalization and canonical comparisons have text costs. Unique entries and all retained declared aliases are separately flattened/sorted, so counts and bytes of both populations drive time/storage, not only unique identities.
  * @evidence contracts/performance.md#reuse-equivalent-work One identity context memoizes resolution across roots and repeated declarations in this merge; its caller controls reuse beyond this transaction and must invalidate changed filesystem observations.
  *
@@ -49,6 +49,9 @@ export function mergeProjectInputSnapshots(
   const declaredGlobs = new Map<string, Set<string>>();
   const declaredReloadDirectories = new Map<string, Set<string>>();
   const declaredReloadFiles = new Map<string, Set<string>>();
+  const pathApi = identities.platform === "win32" ? path.win32 : path.posix;
+  const slashed = (location: string): string =>
+    location.split(pathApi.sep).join("/");
   const rootIdentity = identities.resolve(fallbackRoot);
   for (const snapshot of snapshots) {
     const candidateRoot = identities.resolve(snapshot.root);
@@ -60,15 +63,19 @@ export function mergeProjectInputSnapshots(
     for (const file of snapshot.files) {
       const identity = identities.resolve(file);
       files.set(identity.key, identity.path);
-      retainDeclaredSpelling(declaredFiles, identity.key, path.resolve(file));
+      retainDeclaredSpelling(
+        declaredFiles,
+        identity.key,
+        pathApi.resolve(file),
+      );
     }
     for (const glob of snapshot.globs) {
       const identity = identities.resolve(glob);
-      globs.set(identity.key, identity.path.split(path.sep).join("/"));
+      globs.set(identity.key, slashed(identity.path));
       retainDeclaredSpelling(
         declaredGlobs,
         identity.key,
-        path.resolve(glob).split(path.sep).join("/"),
+        slashed(pathApi.resolve(glob)),
       );
     }
     for (const reloadFile of snapshot.reloadFiles ?? []) {
@@ -77,7 +84,7 @@ export function mergeProjectInputSnapshots(
       retainDeclaredSpelling(
         declaredReloadFiles,
         identity.key,
-        path.resolve(reloadFile),
+        pathApi.resolve(reloadFile),
       );
     }
     for (const reloadDirectory of snapshot.reloadDirectories ?? []) {
@@ -85,12 +92,9 @@ export function mergeProjectInputSnapshots(
       const names = snapshot.reloadDirectoryEntries?.[reloadDirectory];
       reloadDirectories.set(identity.key, identity.path);
       entries.add(identity.key, names);
-      declaredEntries.add(path.resolve(reloadDirectory), names);
-      retainDeclaredSpelling(
-        declaredReloadDirectories,
-        identity.key,
-        path.resolve(reloadDirectory),
-      );
+      const spelling = pathApi.resolve(reloadDirectory);
+      declaredEntries.add(spelling, names);
+      retainDeclaredSpelling(declaredReloadDirectories, identity.key, spelling);
     }
   }
   const normalized = {
