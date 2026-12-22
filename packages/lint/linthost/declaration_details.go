@@ -14,16 +14,21 @@ import (
 //     assertion or never-returning call only if every name in it is annotated.
 //   - The types of private members, which an element access still reads.
 //   - A variable initialized with require, whose module a rule can recognize.
+//   - The implementation behind overload signatures, whose documentation comment
+//     belongs to the same symbol.
 //   - Documentation comments, when withComments says removeComments drops them.
 //
 // Function bodies are left out wherever a written type hides them.
 func declarationDetails(file *shimast.SourceFile, withComments bool) string {
-  d := declarationDetailer{file: file, text: file.Text(), withComments: withComments}
+  d := declarationDetailer{file: file, text: file.Text()}
   if file.Statements == nil {
     return ""
   }
   for _, statement := range file.Statements.Nodes {
     d.declaration(statement)
+    if withComments {
+      d.documentation(statement)
+    }
   }
   if d.private {
     // A private member's type can come from a declaration the output omits.
@@ -37,11 +42,12 @@ func declarationDetails(file *shimast.SourceFile, withComments bool) string {
 }
 
 type declarationDetailer struct {
-  file         *shimast.SourceFile
-  text         string
-  withComments bool
-  private      bool
-  out          strings.Builder
+  file    *shimast.SourceFile
+  text    string
+  private bool
+  // signature is the last function visited if it has no body.
+  signature *shimast.Node
+  out       strings.Builder
 }
 
 // declaration records one declaration and the members another file can name.
@@ -53,18 +59,13 @@ func (d *declarationDetailer) declaration(node *shimast.Node) {
   case shimast.KindVariableStatement, shimast.KindVariableDeclarationList,
     shimast.KindModuleBlock, shimast.KindClassDeclaration, shimast.KindClassExpression,
     shimast.KindInterfaceDeclaration:
-    d.comments(node)
     node.ForEachChild(func(child *shimast.Node) bool {
       d.declaration(child)
       return false
     })
   case shimast.KindModuleDeclaration:
-    d.comments(node)
     d.declaration(node.Body())
-  case shimast.KindEnumDeclaration, shimast.KindTypeAliasDeclaration:
-    d.comments(node)
   case shimast.KindExportAssignment:
-    d.comments(node)
     d.declaration(node.Expression())
   case shimast.KindVariableDeclaration:
     d.named(node)
@@ -76,6 +77,9 @@ func (d *declarationDetailer) declaration(node *shimast.Node) {
   case shimast.KindMethodDeclaration, shimast.KindMethodSignature,
     shimast.KindGetAccessor, shimast.KindSetAccessor, shimast.KindConstructor,
     shimast.KindFunctionDeclaration:
+    if d.implementsOverload(node) {
+      d.comments(node)
+    }
     d.named(node)
     for _, parameter := range node.Parameters() {
       d.named(parameter)
@@ -86,9 +90,8 @@ func (d *declarationDetailer) declaration(node *shimast.Node) {
 // named records whether node's type is written, and the source of a member
 // whose type the declaration output omits.
 func (d *declarationDetailer) named(node *shimast.Node) {
-  d.comments(node)
   if name := node.Name(); name != nil {
-    d.out.WriteString(d.span(name))
+    d.out.WriteString(d.token(name))
   }
   if node.Type() != nil {
     d.out.WriteByte(':')
@@ -100,12 +103,41 @@ func (d *declarationDetailer) named(node *shimast.Node) {
   }
 }
 
-func (d *declarationDetailer) comments(node *shimast.Node) {
-  if !d.withComments {
+// documentation records the comments of node and of everything below it that
+// another file can reach, such as an enum member or an object's property.
+func (d *declarationDetailer) documentation(node *shimast.Node) {
+  if node.Kind == shimast.KindBlock && node.Parent != nil && hidesBody(node.Parent) {
     return
   }
+  d.comments(node)
+  node.ForEachChild(func(child *shimast.Node) bool {
+    d.documentation(child)
+    return false
+  })
+}
+
+// implementsOverload reports whether node is the body behind the overload
+// signature declared right before it, and remembers node for the next one.
+func (d *declarationDetailer) implementsOverload(node *shimast.Node) bool {
+  previous := d.signature
+  d.signature = nil
+  if node.Body() == nil {
+    d.signature = node
+    return false
+  }
+  if previous == nil || previous.Kind != node.Kind || previous.Parent != node.Parent {
+    return false
+  }
+  left, right := previous.Name(), node.Name()
+  if left == nil || right == nil {
+    return left == right
+  }
+  return d.token(left) == d.token(right)
+}
+
+func (d *declarationDetailer) comments(node *shimast.Node) {
   for _, comment := range node.JSDoc(d.file) {
-    d.out.WriteString(d.span(comment))
+    d.out.WriteString(d.text[comment.Pos():comment.End()])
     d.out.WriteByte('\n')
   }
 }
@@ -128,8 +160,13 @@ func (d *declarationDetailer) source(node *shimast.Node) {
   d.out.WriteByte('\n')
 }
 
-func (d *declarationDetailer) span(node *shimast.Node) string {
-  return strings.TrimSpace(d.text[node.Pos():node.End()])
+// token returns node's own text. A comment in front of it is no part of a name.
+func (d *declarationDetailer) token(node *shimast.Node) string {
+  position, end := tokenRange(d.file, node)
+  if position < 0 {
+    return ""
+  }
+  return d.text[position:end]
 }
 
 // hidesBody reports whether a function's own signature fixes its type, so its
