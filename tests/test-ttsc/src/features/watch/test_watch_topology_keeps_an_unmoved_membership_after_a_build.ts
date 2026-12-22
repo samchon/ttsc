@@ -9,7 +9,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -100,19 +99,18 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
     listed.length = 0;
     probes = [];
     topology.refresh(true, members);
-    await settleWatchEvents();
+    await topology.whenIdle();
   };
   const heard = async (file: string, text = "export const more = 1;\n") => {
     changes.length = 0;
     fs.appendFileSync(file, text);
     deliverWatchEvent(recorder.watchers, file, "change");
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await settleWatchEvents();
+    await topology.whenIdle();
     return changes.some((change) => "path" in change && change.path === file);
   };
   try {
     topology.refresh(false, [main]);
-    await settleWatchEvents();
+    await topology.whenIdle();
     topology.setProjectInputs({
       root,
       files: [write("data.txt", "data")],

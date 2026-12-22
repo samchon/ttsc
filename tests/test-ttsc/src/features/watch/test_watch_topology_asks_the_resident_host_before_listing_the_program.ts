@@ -9,9 +9,9 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitFor } from "../../../../utils/src/internal/waitFor";
 
 /**
  * Verifies a directory event asks the resident host about the paths it named,
@@ -99,7 +99,6 @@ export async function test_watch_topology_asks_the_resident_host_before_listing_
   const rename = async (...files: string[]): Promise<void> => {
     for (const file of files)
       deliverWatchEvent(recorder.watchers, file, "rename");
-    await settleWatchEvents();
     await topology.whenIdle();
   };
   const invalidated = (): string[] =>
@@ -111,12 +110,10 @@ export async function test_watch_topology_asks_the_resident_host_before_listing_
   // The build an invalidation starts, with the membership it reports.
   const build = async (): Promise<void> => {
     topology.refresh(true, members, undefined, Date.now());
-    await settleWatchEvents();
     await topology.whenIdle();
   };
   try {
     topology.refresh(false);
-    await settleWatchEvents();
     await topology.whenIdle();
 
     // 1. Outside the Program and staying there.
@@ -143,7 +140,7 @@ export async function test_watch_topology_asks_the_resident_host_before_listing_
     reset();
     fs.writeFileSync(at("added.ts"), "export const added = 1;\n");
     deliverWatchEvent(recorder.watchers, at("added.ts"), "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(changes, [{ kind: "compiler", path: at("added.ts") }]);
 
     // 3. One burst.
@@ -175,11 +172,11 @@ export async function test_watch_topology_asks_the_resident_host_before_listing_
     answer = "unknown";
     fs.writeFileSync(at("listed.ts"), "export {};\n");
     deliverWatchEvent(recorder.watchers, at("listed.ts"), "rename");
-    await settleWatchEvents();
+    await waitFor(() => background !== 0, "the listing starts", bounded());
     assert.deepEqual([listings, background], [0, 1]);
     fs.writeFileSync(main, "export const a = 2;\n");
     deliverWatchEvent(recorder.watchers, main, "change");
-    await settleWatchEvents();
+    await waitFor(() => changes.length !== 0, "the edit", bounded());
     assert.deepEqual(
       changes,
       [{ kind: "compiler", path: main }],
@@ -198,4 +195,10 @@ export async function test_watch_topology_asks_the_resident_host_before_listing_
     topology.close();
   }
   assert.ok(recorder.watchers.every((watcher) => !watcher.active));
+}
+
+/** Fail an observation the topology never answers instead of waiting forever. */
+function bounded(): { check: () => void } {
+  const limit = Date.now() + 30_000;
+  return { check: () => assert.ok(Date.now() < limit, "never observed") };
 }

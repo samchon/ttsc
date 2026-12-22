@@ -10,7 +10,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -169,14 +168,14 @@ export async function test_watch_topology_skips_project_input_glob_walk_for_non_
       root,
     });
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
     changes.length = 0;
 
     // Unrelated nested source edit: compiler lane reports compiler edit,
     // project-input lane emits nothing.
     fs.writeFileSync(source, "export const value = 2;\n", "utf8");
     deliverWatchEvent(recorder.watchers, source, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes,
       [{ kind: "compiler", path: source }],
@@ -188,7 +187,7 @@ export async function test_watch_topology_skips_project_input_glob_walk_for_non_
     fs.writeFileSync(spec, "BEFORE\n", "utf8");
     fs.utimesSync(spec, fixed, fixed);
     deliverWatchEvent(recorder.watchers, spec, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes,
       [{ kind: "project", path: spec }],
@@ -201,7 +200,7 @@ export async function test_watch_topology_skips_project_input_glob_walk_for_non_
     fs.writeFileSync(tmp, "atomic replacement\n", "utf8");
     fs.renameSync(tmp, spec);
     deliverWatchEvent(recorder.watchers, spec, "rename");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes,
       [{ kind: "project", path: spec }],
@@ -214,7 +213,7 @@ export async function test_watch_topology_skips_project_input_glob_walk_for_non_
     fs.mkdirSync(path.dirname(added), { recursive: true });
     fs.writeFileSync(added, "added\n", "utf8");
     deliverWatchEvent(recorder.watchers, added, "rename");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes,
       [{ kind: "project", path: added }],
@@ -225,7 +224,7 @@ export async function test_watch_topology_skips_project_input_glob_walk_for_non_
     // Fallback: delete a tracked glob file.
     fs.rmSync(added);
     deliverWatchEvent(recorder.watchers, added, "rename");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes,
       [{ kind: "project", path: added }],
@@ -239,7 +238,7 @@ export async function test_watch_topology_skips_project_input_glob_walk_for_non_
     fs.mkdirSync(nestedDir, { recursive: true });
     fs.writeFileSync(guide, "guide\n", "utf8");
     deliverWatchEvent(recorder.watchers, nestedDir, "rename");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes,
       [{ kind: "project", path: nestedDir }],
@@ -252,7 +251,7 @@ export async function test_watch_topology_skips_project_input_glob_walk_for_non_
     fs.rmSync(peer);
     fs.writeFileSync(spec, "after peer deleted\n", "utf8");
     deliverWatchEvent(recorder.watchers, spec, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes,
       [{ kind: "project", path: spec }],
@@ -260,7 +259,7 @@ export async function test_watch_topology_skips_project_input_glob_walk_for_non_
     );
     changes.length = 0;
     deliverWatchEvent(recorder.watchers, peer, "rename");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes,
       [{ kind: "project", path: peer }],
@@ -276,7 +275,7 @@ export async function test_watch_topology_skips_project_input_glob_walk_for_non_
       windows ? "junction" : "file",
     );
     deliverWatchEvent(recorder.watchers, linkAnchor, "rename");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.ok(
       changes.some((change) => change.kind === "project"),
       `retargeted link must report a project change: ${JSON.stringify(changes)}`,

@@ -4,11 +4,9 @@ import path from "node:path";
 
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
-import {
-  recordWatchers,
-  settleWatchEvents,
-} from "../../../../utils/src/RecordedWatchers";
+import { recordWatchers } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
 /**
  * Verifies a registration's inspection lists again for every entry the steady
@@ -98,8 +96,7 @@ export async function test_watch_topology_inspects_the_registration_window_as_it
     );
     try {
       topology.refresh(false);
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      await settleWatchEvents();
+      await topology.whenIdle();
       return listed;
     } finally {
       topology.close();
@@ -119,7 +116,7 @@ export async function test_watch_topology_inspects_the_registration_window_as_it
   }
   // Writing moved each change time, which no call sets back: let the read
   // start past the slack it keeps for the file time's granularity.
-  await new Promise<void>((resolve) => setTimeout(resolve, 250));
+  await waitPastFileTimeSlack(installedBefore.root);
   assert.equal(
     await listings(installedBefore),
     process.platform === "win32" ? 2 : 1,

@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -120,8 +119,7 @@ export async function test_watch_topology_lets_a_following_report_answer_the_lis
     return { changes, library, listed, recorder, topology };
   };
   const settled = async () => {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await settleWatchEvents();
+    await topology.whenIdle();
   };
   const rebuilds = (changes: WatchInputChange[]) =>
     changes.some(

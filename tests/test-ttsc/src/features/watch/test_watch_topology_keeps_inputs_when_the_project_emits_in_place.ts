@@ -11,8 +11,6 @@ import {
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
-const WATCH_EVENT_DEADLINE_MS = 30_000;
-
 /**
  * Verifies in-place output containment retains declared project inputs.
  *
@@ -84,19 +82,12 @@ export const test_watch_topology_keeps_inputs_when_the_project_emits_in_place =
         "an in-place output directory must not leave the declared input unwatched",
       );
       assert.deepEqual(watchRoots, [root]);
-      await Promise.resolve();
+      await topology.whenIdle();
       assert.deepEqual(changes, []);
 
-      const deadline = Date.now() + WATCH_EVENT_DEADLINE_MS;
       fs.writeFileSync(declared, "# Revised contract\n", "utf8");
       deliverWatchEvent(observed.watchers, declared, "change");
-      while (changes.length === 0) {
-        if (Date.now() >= deadline) {
-          assert.fail("an edit to the declared input was never reported");
-        }
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      await Promise.resolve();
+      await topology.whenIdle();
       assert.deepEqual(changes, [{ kind: "project", path: declared }]);
     } finally {
       topology.close();

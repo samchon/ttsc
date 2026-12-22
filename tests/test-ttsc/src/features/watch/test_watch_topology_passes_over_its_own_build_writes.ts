@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -90,8 +89,7 @@ export async function test_watch_topology_passes_over_its_own_build_writes(): Pr
     },
   );
   const decided = async () => {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await settleWatchEvents();
+    await topology.whenIdle();
   };
   const write = (file: string, text: string) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -99,7 +97,7 @@ export async function test_watch_topology_passes_over_its_own_build_writes(): Pr
   };
   try {
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
     topology.setProjectInputs({
       files: [],
       globs: [],
@@ -107,7 +105,7 @@ export async function test_watch_topology_passes_over_its_own_build_writes(): Pr
       reloadFiles: [],
       root,
     });
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     // 2. ttsc's own writes and the compiler's output.
     fs.mkdirSync(cache, { recursive: true });

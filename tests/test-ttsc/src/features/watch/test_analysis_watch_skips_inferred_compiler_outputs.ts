@@ -100,7 +100,7 @@ export async function test_analysis_watch_skips_inferred_compiler_outputs(): Pro
   try {
     fs.writeFileSync(inferredProduct, "export const dep = 2;\n", "utf8");
     deliverWatchEvent(analysis.watchers, inferredProduct, "change");
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await analysis.topology.whenIdle();
     assert.ok(
       analysis.changes.some(
         (change) =>
@@ -137,7 +137,7 @@ export async function test_analysis_watch_skips_inferred_compiler_outputs(): Pro
     });
     if (observed)
       deliverWatchEvent(emitting.watchers, inferredProduct, "change");
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await emitting.topology.whenIdle();
     assert.equal(
       emitting.changes.length,
       0,

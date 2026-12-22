@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -95,9 +94,9 @@ async function verifySourceNotifications(): Promise<void> {
   try {
     topology.refresh(false);
     topology.setExtraInputs([plugin]);
-    await settleWatchEvents();
+    await topology.whenIdle();
     deliverWatchEvent(observed.watchers, plugin, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       [...changes],
       [],
@@ -111,7 +110,7 @@ async function verifySourceNotifications(): Promise<void> {
       fs.writeFileSync(path.join(directory, "ignored.txt"), "excluded\n");
       deliverWatchEvent(observed.watchers, directory, "rename");
     }
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       [...changes],
       [],
@@ -120,7 +119,7 @@ async function verifySourceNotifications(): Promise<void> {
     for (const edited of [goMod, nested]) {
       fs.appendFileSync(edited, "// edited\n");
       deliverWatchEvent(observed.watchers, edited, "change");
-      await settleWatchEvents();
+      await topology.whenIdle();
       assert.ok(
         changes.some(
           (change) => change.kind === "plugin" && change.path === edited,
@@ -136,7 +135,7 @@ async function verifySourceNotifications(): Promise<void> {
     fs.renameSync(`${ignored}.txt`, ignored);
     const before = changes.length;
     deliverWatchEvent(observed.watchers, created, "rename");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.ok(
       changes
         .slice(before)
@@ -158,7 +157,7 @@ async function verifySourceNotifications(): Promise<void> {
       }),
     );
     deliverWatchEvent(observed.watchers, config, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.ok(
       changes.some(
         (change) => change.kind === "config" && change.path === config,
@@ -189,7 +188,7 @@ async function verifySourceNotifications(): Promise<void> {
     fresh.setExtraInputs([plugin]);
     fresh.refresh(true);
     fresh.refresh(true);
-    await settleWatchEvents();
+    await fresh.whenIdle();
     assert.deepEqual(
       quiet,
       [],
@@ -249,7 +248,7 @@ async function verifyPublicationHandoffs(): Promise<void> {
     try {
       topology.refresh(false);
       topology.setExtraInputs([module, packageDir]);
-      await settleWatchEvents();
+      await topology.whenIdle();
       assert.deepEqual(
         [...changes],
         [],
@@ -271,7 +270,7 @@ async function verifyPublicationHandoffs(): Promise<void> {
         fs.mkdirSync(packageDir, { recursive: true });
         fs.writeFileSync(originalGo, bytes);
         deliverWatchEvent(observed.watchers, packageDir, "rename");
-        await settleWatchEvents();
+        await topology.whenIdle();
         changes.length = 0;
       } else if (scenario === "executable")
         edited = path.join(module, "go.mod");
@@ -304,7 +303,7 @@ async function verifyPublicationHandoffs(): Promise<void> {
           pluginWatchers.every((watcher) => !watcher.active),
           "empty selection did not close its plugin registrations",
         );
-        await settleWatchEvents();
+        await topology.whenIdle();
         assert.deepEqual(
           [...changes],
           [],
@@ -315,7 +314,7 @@ async function verifyPublicationHandoffs(): Promise<void> {
           "// compiler input survives plugin withdrawal\n",
         );
         deliverWatchEvent(observed.watchers, source, "change");
-        await settleWatchEvents();
+        await topology.whenIdle();
         assert.ok(
           changes.length > 0 &&
             changes.every(
@@ -325,7 +324,7 @@ async function verifyPublicationHandoffs(): Promise<void> {
         );
       } else {
         deliverWatchEvent(observed.watchers, edited, "change");
-        await settleWatchEvents();
+        await topology.whenIdle();
         assert.ok(
           changes.some(
             (change) => change.kind === "plugin" && change.path === edited,

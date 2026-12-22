@@ -8,9 +8,9 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
 /**
  * Verifies a content event of a path outside the Program lists no Program on
@@ -76,10 +76,8 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     JSON.stringify({ files: ["src/main.ts"] }),
   );
 
-  // Past the two seconds of file-time slack (#2018).
-  const pastSlack = () =>
-    new Promise<void>((resolve) => setTimeout(resolve, 2_500));
-  await pastSlack();
+  // Past the slack of the files' times (#2018).
+  await waitPastFileTimeSlack(root);
   let listings = 0;
   const changes: WatchInputChange[] = [];
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
@@ -106,8 +104,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     },
   );
   const decided = async () => {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await settleWatchEvents();
+    await topology.whenIdle();
   };
   let counted = 0;
   const listed = (expected: number, message: string) => {
@@ -121,7 +118,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
   };
   try {
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
     counted = listings;
 
     // 1. Content events outside the Program, as a read produces them.
@@ -151,7 +148,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     // reads follow: a manifest written after that listing still lists.
     fs.writeFileSync(late, "{}");
     fs.writeFileSync(lateManifest, "{}");
-    await pastSlack();
+    await waitPastFileTimeSlack(root);
     topology.refresh(true, [main]);
     await decided();
     listed(0, "a report lists nothing");

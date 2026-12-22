@@ -9,7 +9,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -87,14 +86,14 @@ export async function test_watch_project_input_batch_reuses_rejected_event_probe
       globs: [],
       root,
     });
-    await settleWatchEvents();
+    await topology.whenIdle();
     observations = 0;
     probes.length = 0;
     const published = reads;
     for (const expected of [1, 2]) {
       for (const file of unrelated)
         deliverWatchEvent(recorder.watchers, file, "change");
-      await settleWatchEvents();
+      await topology.whenIdle();
       assert.equal(observations, expected);
       assert.equal(reads, published, "reuse the published declarations");
       assert.ok(!probes.includes(other), "no unrelated missing-file probe");
@@ -103,7 +102,7 @@ export async function test_watch_project_input_batch_reuses_rejected_event_probe
     fs.writeFileSync(data, "after");
     for (const file of [...unrelated, data])
       deliverWatchEvent(recorder.watchers, file, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(changes, [{ kind: "project", path: data }]);
     for (const file of [missing, unicode]) {
       changes.length = 0;

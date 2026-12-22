@@ -5,10 +5,7 @@ import path from "node:path";
 import { type WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
-import {
-  recordWatchers,
-  settleWatchEvents,
-} from "../../../../utils/src/RecordedWatchers";
+import { recordWatchers } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -84,7 +81,7 @@ export async function test_watch_topology_reports_an_edit_only_a_directory_watch
   };
   try {
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
     changes.length = 0;
 
     fs.writeFileSync(
@@ -96,7 +93,7 @@ export async function test_watch_topology_reports_an_edit_only_a_directory_watch
       "utf8",
     );
     deliverToDirectoryWatchers();
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(
       changes.filter((change) => change.path === config).length,
       1,
@@ -107,7 +104,7 @@ export async function test_watch_topology_reports_an_edit_only_a_directory_watch
     // hearing the same bytes again reports nothing. A backend with directory
     // watches alone uses the same fingerprint decision.
     deliverToDirectoryWatchers();
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(
       changes.filter((change) => change.path === config).length,
       1,

@@ -10,9 +10,9 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
 /**
  * Verifies a build's report that adds or drops one file, and an atomic save,
@@ -114,7 +114,6 @@ async function measure(size: number): Promise<Record<string, Cost>> {
     asked.clear();
     examined.clear();
     act();
-    await settleWatchEvents();
     await topology.whenIdle();
     assert.equal(listings, 0, `${step} lists nothing`);
     costs[step] = {
@@ -126,12 +125,11 @@ async function measure(size: number): Promise<Record<string, Cost>> {
     members = files;
     topology.refresh(true, members, undefined, Date.now());
   };
-  // Past the two seconds of file-time slack (#2018), so the first registration
+  // Past the slack of the files' times (#2018), so the first registration
   // does not take the fixture for files its read never saw.
-  await new Promise<void>((resolve) => setTimeout(resolve, 2_500));
+  await waitPastFileTimeSlack(root);
   try {
     topology.refresh(false, members, undefined, Date.now());
-    await settleWatchEvents();
     await topology.whenIdle();
 
     // 1. One file each.
@@ -164,7 +162,6 @@ async function measure(size: number): Promise<Record<string, Cost>> {
       changes.length = 0;
       fs.writeFileSync(file, "export const value = 22;\n");
       deliverWatchEvent(recorder.watchers, file, "change");
-      await settleWatchEvents();
       await topology.whenIdle();
       assert.deepEqual(
         changes,

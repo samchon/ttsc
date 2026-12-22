@@ -8,9 +8,9 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
 /**
  * Verifies a watch hears every edit of every Program member, reports no read,
@@ -45,7 +45,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_tracks_every_member_across_random_edits(): Promise<void> {
-  for (const seed of [1, 2]) await run(seed);
+  for (let seed = 1; seed <= 10; ++seed) await run(seed);
 }
 
 async function run(seed: number): Promise<void> {
@@ -68,7 +68,7 @@ async function run(seed: number): Promise<void> {
     JSON.stringify({ files: ["src/main.ts"] }),
   );
   // package.json predates the first listing by more than the slack (#2018).
-  await new Promise<void>((resolve) => setTimeout(resolve, 2_500));
+  await waitPastFileTimeSlack(root);
 
   const sources = (): string[] => {
     const found: string[] = [];
@@ -121,8 +121,7 @@ async function run(seed: number): Promise<void> {
     },
   );
   const settled = async () => {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await settleWatchEvents();
+    await topology.whenIdle();
   };
   const narrowed = process.platform === "win32" || process.platform === "linux";
   let state = seed * 2654435761;

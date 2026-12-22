@@ -9,7 +9,6 @@ import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -151,13 +150,13 @@ export async function test_watch_topology_baselines_plugin_inputs_from_the_loads
     "the baseline is the load's record",
     async ({ topology, changes, watchers }) => {
       topology.setExtraInputs([plugin], open());
-      await settleWatchEvents();
+      await topology.whenIdle();
       changes.length = 0;
       // The same inputs reported by a load without a store: the next state is
       // read from the files, which the corrupted record never matched.
       topology.setExtraInputs([plugin]);
       deliverWatchEvent(watchers, plugin, "change");
-      await settleWatchEvents();
+      await topology.whenIdle();
       assert.notDeepEqual(pluginChanges(changes), []);
     },
   );
@@ -165,10 +164,10 @@ export async function test_watch_topology_baselines_plugin_inputs_from_the_loads
     "without a store unchanged sources stay quiet",
     async ({ topology, changes, watchers }) => {
       topology.setExtraInputs([plugin]);
-      await settleWatchEvents();
+      await topology.whenIdle();
       changes.length = 0;
       deliverWatchEvent(watchers, plugin, "change");
-      await settleWatchEvents();
+      await topology.whenIdle();
       assert.deepEqual(pluginChanges(changes), []);
     },
   );
@@ -178,16 +177,16 @@ export async function test_watch_topology_baselines_plugin_inputs_from_the_loads
     "an edit under a store is read and reported",
     async ({ topology, changes, watchers }) => {
       topology.setExtraInputs([plugin], open());
-      await settleWatchEvents();
+      await topology.whenIdle();
       changes.length = 0;
       deliverWatchEvent(watchers, plugin, "change");
-      await settleWatchEvents();
+      await topology.whenIdle();
       assert.deepEqual(pluginChanges(changes), [], "unchanged stays quiet");
       const source = path.join(plugin, "internal", "mark", "mark.go");
       fs.writeFileSync(source, 'package mark\n\nconst Marker = "edited"\n');
       deliverWatchEvent(watchers, source, "change");
       deliverWatchEvent(watchers, path.dirname(source), "change");
-      await settleWatchEvents();
+      await topology.whenIdle();
       assert.notDeepEqual(pluginChanges(changes), [], JSON.stringify(changes));
     },
   );

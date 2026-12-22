@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -85,8 +84,7 @@ export async function test_watch_topology_trusts_a_project_input_its_lane_read_b
     () => members,
   );
   const settled = async () => {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await settleWatchEvents();
+    await topology.whenIdle();
   };
   const compilerEdits = () =>
     changes.filter((change) => change.kind === "compiler" && "path" in change);

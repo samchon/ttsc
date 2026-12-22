@@ -7,7 +7,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -83,8 +82,7 @@ export async function test_watch_topology_lists_only_for_directories_that_can_ho
   ) => {
     const before = listings;
     deliverWatchEvent(recorder.watchers, directory, "rename");
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(listings > before, listed, label);
   };
   const create = (name: string, files: Record<string, string> = {}) => {
@@ -99,7 +97,7 @@ export async function test_watch_topology_lists_only_for_directories_that_can_ho
   };
   try {
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     // 1. Directories that can hold no input.
     const empty = create("empty");

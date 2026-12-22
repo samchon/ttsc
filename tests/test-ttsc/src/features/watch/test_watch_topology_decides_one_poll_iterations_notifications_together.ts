@@ -7,7 +7,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -83,7 +82,7 @@ export async function test_watch_topology_decides_one_poll_iterations_notificati
     new Promise<void>((resolve) => setImmediate(resolve));
   try {
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     const listed = listings.length;
     const added = path.join(source, "added.ts");
@@ -94,7 +93,7 @@ export async function test_watch_topology_decides_one_poll_iterations_notificati
     await checkPhase();
     assert.equal(listings.length, listed + 1, "the pair lists once");
     assert.ok(listings.at(-1)!.includes(added), "the listing follows both");
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     const later = listings.length;
     const another = path.join(source, "another.ts");
@@ -102,7 +101,7 @@ export async function test_watch_topology_decides_one_poll_iterations_notificati
     deliverWatchEvent(recorder.watchers, another, "rename");
     await checkPhase();
     assert.ok(listings.length > later, "a later notification lists again");
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     topology.setProjectInputs({
       files: [],
@@ -111,7 +110,7 @@ export async function test_watch_topology_decides_one_poll_iterations_notificati
       reloadFiles: [],
       root,
     });
-    await settleWatchEvents();
+    await topology.whenIdle();
     const reads = docsReads;
     fs.writeFileSync(path.join(docs, "b.md"), "# b\n");
     deliverWatchEvent(recorder.watchers, path.join(docs, "b.md"), "rename");

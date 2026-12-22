@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -77,7 +76,7 @@ export async function test_watch_topology_drops_a_late_notification_for_an_admit
   );
   try {
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
     changes.length = 0;
     topologyChanges = 0;
 
@@ -86,7 +85,7 @@ export async function test_watch_topology_drops_a_late_notification_for_an_admit
     fs.writeFileSync(value, "export const value = 1;\n", "utf8");
     compilerInputs = [...compilerInputs, value];
     deliverWatchEvent(watchers, path.dirname(value), "rename");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(topologyChanges, 0);
     assert.deepEqual(changes.splice(0), [
       { invalidate: true, kind: "compiler", path: value },
@@ -94,7 +93,7 @@ export async function test_watch_topology_drops_a_late_notification_for_an_admit
 
     fs.utimesSync(value, new Date(0), new Date(0));
     deliverWatchEvent(watchers, value, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       [...changes],
       [],
@@ -103,7 +102,7 @@ export async function test_watch_topology_drops_a_late_notification_for_an_admit
 
     fs.writeFileSync(value, "export const value = 2;\n", "utf8");
     deliverWatchEvent(watchers, value, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes.map((change) => change.path),
       [value],

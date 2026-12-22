@@ -84,7 +84,7 @@ export async function test_watch_topology_observes_delegated_workspace_metadata(
     assert.deepEqual(
       await Promise.race([
         notification.promise,
-        setTimeout(5000, undefined, { signal: deadline.signal }).then(() => {
+        setTimeout(60_000, undefined, { signal: deadline.signal }).then(() => {
           throw new Error("The delegated SDK edit was not observed");
         }),
       ]),

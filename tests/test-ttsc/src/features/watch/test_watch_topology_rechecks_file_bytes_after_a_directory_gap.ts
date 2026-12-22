@@ -5,10 +5,7 @@ import path from "node:path";
 import { type WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
-import {
-  recordWatchers,
-  settleWatchEvents,
-} from "../../../../utils/src/RecordedWatchers";
+import { recordWatchers } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -74,10 +71,9 @@ export async function test_watch_topology_rechecks_file_bytes_after_a_directory_
   };
   try {
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
     changes.length = 0;
     gap();
-    await settleWatchEvents();
     await topology.whenIdle();
     assert.equal(changes.length, 0, "an empty gap caused a rebuild");
 
@@ -87,7 +83,6 @@ export async function test_watch_topology_rechecks_file_bytes_after_a_directory_
     assert.equal(fs.statSync(source).size, before.size);
     assert.equal(fs.statSync(source).mtimeMs, stamp.getTime());
     gap();
-    await settleWatchEvents();
     await topology.whenIdle();
     assert.deepEqual(
       changes.map((change) => change.path),

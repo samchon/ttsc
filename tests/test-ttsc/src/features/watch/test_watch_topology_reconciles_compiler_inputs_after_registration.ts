@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -197,7 +196,7 @@ async function verifyBackendEventWinsReconciliation(): Promise<void> {
       "change",
       path.relative(registration.location, fixture.physicalSource),
     );
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     assert.deepEqual(changes, [
       { kind: "compiler", path: fixture.reportedSource },
@@ -262,7 +261,7 @@ async function verifyDeletedProjectMemberReconcilesBeforeFileNotification(): Pro
       globs: [path.join(root, "api", "**", "*.json")],
       root,
     });
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     const physicalJson = fs.realpathSync.native(json);
     const fileWatcher = recorded.watchers.find(
@@ -296,7 +295,7 @@ async function verifyDeletedProjectMemberReconcilesBeforeFileNotification(): Pro
       physicalJson,
       "rename",
     );
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     assert.deepEqual(changes, [
       { invalidate: true, kind: "project", path: physicalJson },
@@ -417,7 +416,7 @@ async function verifyWindowsProjectCompilerMembershipHandoff(): Promise<void> {
     compiler.listener("change", path.relative(compiler.location, first));
     compiler.listener("change", path.relative(compiler.location, firstPeer));
     compiler.listener("change", path.relative(compiler.location, other));
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(
       changes.length,
       1,
@@ -461,7 +460,7 @@ async function verifyWindowsProjectCompilerMembershipHandoff(): Promise<void> {
       path.relative(project.location, path.dirname(mixed)),
     );
     compiler.listener("change", path.relative(compiler.location, mixed));
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(
       topologyChanges,
       1,
@@ -493,7 +492,7 @@ async function verifyWindowsProjectCompilerMembershipHandoff(): Promise<void> {
       path.relative(project.location, path.dirname(second)),
     );
     compiler.listener("change", path.relative(compiler.location, second));
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(
       changes.length,
       2,
@@ -508,14 +507,14 @@ async function verifyWindowsProjectCompilerMembershipHandoff(): Promise<void> {
       "the strong-fingerprint case changed file size",
     );
     compiler.listener("change", path.relative(compiler.location, second));
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(changes.at(-1), {
       kind: "config",
       path: second,
     });
     const afterReloadEdit = changes.length;
     project.listener("change", path.relative(project.location, second));
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(
       changes.length,
       afterReloadEdit,
@@ -548,7 +547,7 @@ async function verifyWindowsProjectCompilerMembershipHandoff(): Promise<void> {
       path.relative(project.location, path.dirname(third)),
     );
     compiler.listener("change", path.relative(compiler.location, third));
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(
       changes.length,
       4,
@@ -734,7 +733,7 @@ async function verifyAtomicReplacementRebindsPosixFileWatcher(): Promise<void> {
       );
     } else
       sourceRegistrations[1]?.listener("change", path.basename(fixture.source));
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     assert.deepEqual(changes, [
       { kind: "compiler", path: fixture.reportedSource },

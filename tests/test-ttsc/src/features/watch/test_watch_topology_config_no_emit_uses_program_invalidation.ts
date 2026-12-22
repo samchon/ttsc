@@ -11,8 +11,6 @@ import {
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
-const WATCH_EVENT_DEADLINE_MS = 30_000;
-
 /**
  * Verifies configured project-lane decisions through the owning source.
  *
@@ -92,12 +90,7 @@ export const test_watch_topology_config_no_emit_uses_program_invalidation =
       fs.rmSync(json);
       compilerInputs = [source];
       deliverWatchEvent(observed.watchers, json, "rename");
-      await waitFor(() =>
-        changes.some(
-          (change) => change.kind === "project" && change.invalidate === true,
-        ),
-      );
-      await Promise.resolve();
+      await topology.whenIdle();
       assert.deepEqual(changes, [
         { kind: "project", invalidate: true, path: json },
       ]);
@@ -111,12 +104,3 @@ export const test_watch_topology_config_no_emit_uses_program_invalidation =
     }
     assert.ok(observed.watchers.every((watcher) => !watcher.active));
   };
-
-async function waitFor(predicate: () => boolean): Promise<void> {
-  const deadline = Date.now() + WATCH_EVENT_DEADLINE_MS;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  assert.fail("timed out waiting for Program invalidation");
-}

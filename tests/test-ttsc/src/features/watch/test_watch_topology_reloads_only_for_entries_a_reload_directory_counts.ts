@@ -9,7 +9,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -114,7 +113,6 @@ export async function test_watch_topology_reloads_only_for_entries_a_reload_dire
     changes.length = 0;
     listed.length = 0;
     deliverWatchEvent(recorder.watchers, location, type);
-    await settleWatchEvents();
     await topology.whenIdle();
     return changes.map((change) => [
       change.kind,
@@ -128,7 +126,7 @@ export async function test_watch_topology_reloads_only_for_entries_a_reload_dire
   try {
     topology.refresh(false);
     publish(counted, [path.join(root, "*.md").replaceAll("\\", "/")]);
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     // 1. Entries nobody probes.
     for (const unrelated of [
@@ -180,7 +178,7 @@ export async function test_watch_topology_reloads_only_for_entries_a_reload_dire
 
     // 4. A contributor that names nothing needs every entry.
     publish(undefined);
-    await settleWatchEvents();
+    await topology.whenIdle();
     fs.writeFileSync(at("debug.log"), "");
     assert.deepEqual(await event(at("debug.log")), [["config", "debug.log"]]);
   } finally {

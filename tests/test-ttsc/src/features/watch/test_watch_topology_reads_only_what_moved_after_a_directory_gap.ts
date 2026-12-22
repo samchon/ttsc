@@ -9,9 +9,9 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitFor } from "../../../../utils/src/internal/waitFor";
 
 /**
  * Verifies a directory watch that lost its names reads only the members whose
@@ -120,7 +120,6 @@ async function recover(size: number): Promise<void> {
     reads.length = changes.length = 0;
   };
   const recovered = async (edited: string[], message: string) => {
-    await settleWatchEvents();
     await topology.whenIdle();
     assert.deepEqual(reads, edited, `${size} members, ${message}: reads`);
     assert.deepEqual(
@@ -134,13 +133,11 @@ async function recover(size: number): Promise<void> {
   };
   try {
     topology.refresh(false, files, undefined, Date.now());
-    await settleWatchEvents();
     await topology.whenIdle();
     reset();
 
     // 1. Content.
     gap();
-    await settleWatchEvents();
     await topology.whenIdle();
     const scan = stats;
     gap();
@@ -161,7 +158,6 @@ async function recover(size: number): Promise<void> {
     await recovered([files[5]!], "an atomic replacement");
     fs.rmSync(files[6]!);
     gap();
-    await settleWatchEvents();
     await topology.whenIdle();
     assert.ok(
       changes.some((change) => change.path === files[6]),
@@ -170,7 +166,6 @@ async function recover(size: number): Promise<void> {
     assert.equal(listings, 0);
     fs.writeFileSync(files[6]!, "export const value6 = 1;\n");
     gap();
-    await settleWatchEvents();
     await topology.whenIdle();
     reset();
 
@@ -178,13 +173,14 @@ async function recover(size: number): Promise<void> {
     let release: () => void = () => {};
     hold = new Promise((resolve) => (release = resolve));
     gap();
-    await settleWatchEvents();
+    await waitFor(() => stats !== 0, "the scan starts", bounded());
     gap();
-    await settleWatchEvents();
+    // The check phase decides what this turn delivered, apart from the next.
+    await new Promise<void>((resolve) => setImmediate(resolve));
     gap();
     fs.writeFileSync(files[7]!, "export const value7 = 77;\n");
     deliverWatchEvent(recorder.watchers, files[7]!, "change");
-    await settleWatchEvents();
+    await waitFor(() => changes.length !== 0, "the named edit", bounded());
     assert.deepEqual(
       changes,
       [{ kind: "compiler", path: files[7] }],
@@ -199,4 +195,10 @@ async function recover(size: number): Promise<void> {
     topology.close();
   }
   assert.ok(recorder.watchers.every((watcher) => !watcher.active));
+}
+
+/** Fail an observation the topology never answers instead of waiting forever. */
+function bounded(): { check: () => void } {
+  const limit = Date.now() + 30_000;
+  return { check: () => assert.ok(Date.now() < limit, "never observed") };
 }

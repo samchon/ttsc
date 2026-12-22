@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -335,13 +334,13 @@ export async function test_watch_topology_preserves_response_file_output_options
         fs.writeFileSync(target, `initial:${index}`);
       topology.refresh(false);
       topology.setProjectInputs({ root, files: targets, globs: [] });
-      await settleWatchEvents();
+      await topology.whenIdle();
       for (const [targetIndex, target] of targets.entries()) {
         try {
           const previous = changes.length;
           fs.writeFileSync(target, `changed:${index}:${targetIndex}`);
           deliverWatchEvent(observed.watchers, target, "change");
-          await settleWatchEvents();
+          await topology.whenIdle();
           assert.equal(
             changes
               .slice(previous)
@@ -359,7 +358,7 @@ export async function test_watch_topology_preserves_response_file_output_options
         const previous = changes.length;
         fs.writeFileSync(response, "--outDir final");
         deliverWatchEvent(observed.watchers, response, "change");
-        await settleWatchEvents();
+        await topology.whenIdle();
         assert.ok(
           changes
             .slice(previous)
@@ -369,11 +368,11 @@ export async function test_watch_topology_preserves_response_file_output_options
         );
         topology.refresh(false);
         topology.setProjectInputs({ root, files: targets, globs: [] });
-        await settleWatchEvents();
+        await topology.whenIdle();
         const beforeData = changes.length;
         fs.writeFileSync(targets[1]!, "now ordinary selected data");
         deliverWatchEvent(observed.watchers, targets[1]!, "change");
-        await settleWatchEvents();
+        await topology.whenIdle();
         assert.ok(
           changes
             .slice(beforeData)
@@ -398,7 +397,7 @@ export async function test_watch_topology_preserves_response_file_output_options
       const beforeSource = changes.length;
       fs.writeFileSync(source, `export const view = ${index + 2};\n`);
       deliverWatchEvent(observed.watchers, source, "change");
-      await settleWatchEvents();
+      await topology.whenIdle();
       assert.ok(
         changes
           .slice(beforeSource)
@@ -480,13 +479,13 @@ export async function test_watch_topology_preserves_response_file_output_options
       files: controls.map(([file]) => file),
       globs: [],
     });
-    await settleWatchEvents();
+    await selectedTopology.whenIdle();
     for (const [file, expected] of controls) {
       try {
         const before = selectedChanges.length;
         fs.appendFileSync(file, "changed");
         deliverWatchEvent(selectedWatchers.watchers, file, "change");
-        await settleWatchEvents();
+        await selectedTopology.whenIdle();
         assert.equal(
           selectedChanges
             .slice(before)
@@ -507,7 +506,7 @@ export async function test_watch_topology_preserves_response_file_output_options
     const before = selectedChanges.length;
     fs.writeFileSync(response, "--project tsconfig.json");
     deliverWatchEvent(selectedWatchers.watchers, response, "change");
-    await settleWatchEvents();
+    await selectedTopology.whenIdle();
     assert.ok(
       selectedChanges
         .slice(before)
@@ -519,12 +518,12 @@ export async function test_watch_topology_preserves_response_file_output_options
       files: controls.map(([file]) => file),
       globs: [],
     });
-    await settleWatchEvents();
+    await selectedTopology.whenIdle();
     const formerProduct = path.join(other, "products/data.md");
     const prior = selectedChanges.length;
     fs.appendFileSync(formerProduct, "now declared ordinary data");
     deliverWatchEvent(selectedWatchers.watchers, formerProduct, "change");
-    await settleWatchEvents();
+    await selectedTopology.whenIdle();
     // Reload changes several product/data memberships, so the first input
     // event establishes the new baseline with one aggregate invalidation.
     assert.ok(
@@ -548,7 +547,7 @@ export async function test_watch_topology_preserves_response_file_output_options
         const beforeInput = selectedChanges.length;
         fs.appendFileSync(file, "independent content change");
         deliverWatchEvent(selectedWatchers.watchers, file, "change");
-        await settleWatchEvents();
+        await selectedTopology.whenIdle();
         assert.equal(
           selectedChanges
             .slice(beforeInput)
@@ -601,13 +600,13 @@ export async function test_watch_topology_preserves_response_file_output_options
     const data = path.join(other, "data.md");
     const inputs = [...positionalProducts, data];
     positionalTopology.setProjectInputs({ root, files: inputs, globs: [] });
-    await settleWatchEvents();
+    await positionalTopology.whenIdle();
     for (const selected of [1, 0]) {
       if (selected === 0) {
         const beforeReload = positionalChanges.length;
         fs.writeFileSync(response, "--project tsconfig.json");
         deliverWatchEvent(positionalWatchers.watchers, response, "change");
-        await settleWatchEvents();
+        await positionalTopology.whenIdle();
         assert.ok(
           positionalChanges
             .slice(beforeReload)
@@ -617,17 +616,17 @@ export async function test_watch_topology_preserves_response_file_output_options
         );
         positionalTopology.refresh(false);
         positionalTopology.setProjectInputs({ root, files: inputs, globs: [] });
-        await settleWatchEvents();
+        await positionalTopology.whenIdle();
         fs.appendFileSync(data, "new membership baseline");
         deliverWatchEvent(positionalWatchers.watchers, data, "change");
-        await settleWatchEvents();
+        await positionalTopology.whenIdle();
       }
       for (const [index, file] of positionalProducts.entries()) {
         try {
           const before = positionalChanges.length;
           fs.appendFileSync(file, "independent copied-path edit");
           deliverWatchEvent(positionalWatchers.watchers, file, "change");
-          await settleWatchEvents();
+          await positionalTopology.whenIdle();
           assert.equal(
             positionalChanges
               .slice(before)

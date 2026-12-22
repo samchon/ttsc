@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -101,7 +100,7 @@ export const test_watch_topology_registers_physical_watch_paths =
       );
       fs.writeFileSync(source, "export const value = 2;\n", "utf8");
       deliverWatchEvent(watchers, physicalSource, "change");
-      await settleWatchEvents();
+      await topology.whenIdle();
       assert.notEqual(sourceChanges().length, 0);
       const reported = sourceChanges();
       assert.equal(

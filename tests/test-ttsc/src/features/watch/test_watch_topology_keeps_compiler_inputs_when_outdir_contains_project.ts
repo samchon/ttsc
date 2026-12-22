@@ -12,7 +12,6 @@ import {
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
-const WATCH_EVENT_DEADLINE_MS = 30_000;
 const subscriptions = new WeakMap<WatchTopology, IRecordedWatcher[]>();
 
 /**
@@ -129,24 +128,25 @@ export const test_watch_topology_keeps_compiler_inputs_when_outdir_contains_proj
         subscriptions.set(topology, observed.watchers);
         try {
           topology.refresh(false);
-          await writeUntilCompilerChange(
-            topology,
-            source,
-            changes,
-            changes.length,
-            test.name,
+          fs.writeFileSync(source, "export const value = 2;\n", "utf8");
+          notify(topology, source);
+          await topology.whenIdle();
+          assert.ok(
+            changes.some(
+              (change) =>
+                change.kind === "compiler" &&
+                change.path !== undefined &&
+                physicalPath(change.path) === physicalPath(source),
+            ),
+            `${test.name}: source edit did not reach compiler watch lane`,
           );
-          const previous = await waitForStableCount(
-            () => compilerChangeCount(changes),
-            test.name,
-            "compiler watch lane",
-          );
+          const previous = compilerChangeCount(changes);
 
           const output = test.output(container, root);
           fs.mkdirSync(path.dirname(output), { recursive: true });
           fs.writeFileSync(output, "export const value = 2;\n", "utf8");
           notify(topology, output, false);
-          await delay();
+          await topology.whenIdle();
           assert.equal(
             compilerChangeCount(changes),
             previous,
@@ -159,14 +159,15 @@ export const test_watch_topology_keeps_compiler_inputs_when_outdir_contains_proj
               files: [projectInput],
               globs: [],
             });
-            const projectChanges = await waitForStableCount(
-              () => projectChangeCount(changes),
-              test.name,
-              "project watch lane",
-            );
+            await topology.whenIdle();
+            const projectChanges = projectChangeCount(changes);
             fs.writeFileSync(projectInput, '{"external":true}\n', "utf8");
             notify(topology, projectInput);
-            await waitForProjectChange(changes, projectChanges, test.name);
+            await topology.whenIdle();
+            assert.ok(
+              projectChangeCount(changes) > projectChanges,
+              `${test.name}: project input inside source output was not observed`,
+            );
           }
         } finally {
           topology.close();
@@ -183,85 +184,12 @@ export const test_watch_topology_keeps_compiler_inputs_when_outdir_contains_proj
       );
   };
 
-async function writeUntilCompilerChange(
-  topology: WatchTopology,
-  source: string,
-  changes: readonly WatchInputChange[],
-  previousLength: number,
-  label: string,
-): Promise<void> {
-  const deadline = Date.now() + WATCH_EVENT_DEADLINE_MS;
-  const physicalSource = physicalPath(source);
-  let revision = 2;
-  while (Date.now() < deadline) {
-    fs.writeFileSync(source, `export const value = ${revision++};\n`, "utf8");
-    notify(topology, source);
-    const retryAt = Math.min(deadline, Date.now() + 250);
-    while (Date.now() < retryAt) {
-      if (
-        changes
-          .slice(previousLength)
-          .some(
-            (change) =>
-              change.kind === "compiler" &&
-              change.path !== undefined &&
-              physicalPath(change.path) === physicalSource,
-          )
-      )
-        return;
-      await delay(25);
-    }
-  }
-  assert.fail(`${label}: source edit did not reach compiler watch lane`);
-}
-
 function compilerChangeCount(changes: readonly WatchInputChange[]): number {
   return changes.filter((change) => change.kind === "compiler").length;
 }
 
-async function waitForProjectChange(
-  changes: readonly WatchInputChange[],
-  previous: number,
-  label: string,
-): Promise<void> {
-  const deadline = Date.now() + WATCH_EVENT_DEADLINE_MS;
-  while (projectChangeCount(changes) <= previous) {
-    if (Date.now() >= deadline) {
-      assert.fail(
-        `${label}: project input inside source output was not observed`,
-      );
-    }
-    await delay(25);
-  }
-}
-
 function projectChangeCount(changes: readonly WatchInputChange[]): number {
   return changes.filter((change) => change.kind === "project").length;
-}
-
-async function waitForStableCount(
-  count: () => number,
-  label: string,
-  lane: string,
-): Promise<number> {
-  const deadline = Date.now() + WATCH_EVENT_DEADLINE_MS;
-  let current = count();
-  let stableSince = Date.now();
-  while (Date.now() - stableSince < 750) {
-    if (Date.now() >= deadline)
-      assert.fail(`${label}: ${lane} did not reach a quiet boundary`);
-    await delay(25);
-    const next = count();
-    if (next !== current) {
-      current = next;
-      stableSince = Date.now();
-    }
-  }
-  return current;
-}
-
-function delay(milliseconds = 500): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 function physicalPath(location: string): string {

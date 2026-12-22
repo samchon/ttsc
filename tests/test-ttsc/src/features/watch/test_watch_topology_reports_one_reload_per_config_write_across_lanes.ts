@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   type IRecordedWatcher,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -76,7 +75,7 @@ export async function test_watch_topology_reports_one_reload_per_config_write_ac
       reloadFiles: [],
     });
     const projectInputLane = watchers.slice(compilerLane.length);
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(changes, []);
     const deliver = (
       lane: readonly IRecordedWatcher[],
@@ -102,10 +101,10 @@ export async function test_watch_topology_reports_one_reload_per_config_write_ac
 
     fs.writeFileSync(tsconfig, config(true));
     deliver(compilerLane);
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(changes.splice(0), reload, "compiler lane first");
     deliver(projectInputLane);
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes.splice(0),
       [],
@@ -114,10 +113,10 @@ export async function test_watch_topology_reports_one_reload_per_config_write_ac
 
     fs.writeFileSync(tsconfig, config(false));
     deliver(projectInputLane);
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(changes.splice(0), reload, "project-input lane first");
     deliver(compilerLane);
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes.splice(0),
       [],
@@ -128,7 +127,7 @@ export async function test_watch_topology_reports_one_reload_per_config_write_ac
     fs.writeFileSync(replacement, config(false));
     fs.renameSync(replacement, tsconfig);
     deliver(compilerLane, "rename");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes.splice(0),
       reload,

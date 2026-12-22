@@ -10,7 +10,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -127,7 +126,6 @@ async function measure(size: number): Promise<Record<string, number>> {
       root: project,
     });
   const settle = async (): Promise<void> => {
-    await settleWatchEvents();
     await topology.whenIdle();
   };
   const costs: Record<string, number> = {};

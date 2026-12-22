@@ -64,14 +64,11 @@ export const test_watch_topology_reports_deleted_config_and_recreation =
       topology.refresh(false);
       fs.rmSync(config);
       deliverWatchEvent(watchers, config, "rename");
-      await waitFor(
-        () => changes.some((change) => change.kind === "config"),
+      await topology.whenIdle();
+      assert.ok(
+        changes.some((change) => change.kind === "config"),
         "config deletion",
       );
-      // A POSIX per-file watcher reports the deletion as it hears it; the
-      // refresh that fails on the missing config runs with the directory
-      // notification's decision.
-      await topology.whenIdle();
       assert.ok(errors.length > 0, "the failed refresh must remain observable");
 
       const deletionCount = changes.filter(
@@ -79,17 +76,15 @@ export const test_watch_topology_reports_deleted_config_and_recreation =
       ).length;
       fs.writeFileSync(config, configText, "utf8");
       deliverWatchEvent(watchers, config, "rename");
-      await waitFor(
-        () =>
-          changes.filter((change) => change.kind === "config").length >
+      await topology.whenIdle();
+      assert.ok(
+        changes.filter((change) => change.kind === "config").length >
           deletionCount,
         "config recreation",
       );
-      await settle();
 
       const replacement = path.join(root, "tsconfig.next.json");
       fs.writeFileSync(replacement, configText, "utf8");
-      await settle();
       const beforeReplacement = configChangeCount(changes);
       const previousOwner = fs.statSync(config, { bigint: true });
       const replacementOwner = fs.statSync(replacement, { bigint: true });
@@ -100,17 +95,18 @@ export const test_watch_topology_reports_deleted_config_and_recreation =
       );
       fs.renameSync(replacement, config);
       deliverWatchEvent(watchers, config, "rename");
-      await waitFor(
-        () => configChangeCount(changes) > beforeReplacement,
+      await topology.whenIdle();
+      assert.ok(
+        configChangeCount(changes) > beforeReplacement,
         "atomic config replacement",
       );
-      await settle();
 
       const beforeOrdinaryWrite = configChangeCount(changes);
       fs.appendFileSync(config, "\n", "utf8");
       deliverWatchEvent(watchers, config, "change");
-      await waitFor(
-        () => configChangeCount(changes) > beforeOrdinaryWrite,
+      await topology.whenIdle();
+      assert.ok(
+        configChangeCount(changes) > beforeOrdinaryWrite,
         "post-replacement config edit",
       );
       assert.ok(
@@ -406,17 +402,4 @@ async function verifyReplacementAttention(
 
 function configChangeCount(changes: readonly WatchInputChange[]): number {
   return changes.filter((change) => change.kind === "config").length;
-}
-
-function settle(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 250));
-}
-
-async function waitFor(predicate: () => boolean, label: string): Promise<void> {
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  assert.fail(`timed out waiting for ${label}`);
 }

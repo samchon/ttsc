@@ -11,8 +11,6 @@ import {
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
-const WATCH_EVENT_DEADLINE_MS = 30_000;
-
 /**
  * Verifies inherited output paths retain their declaring configuration base.
  *
@@ -97,7 +95,7 @@ export const test_watch_topology_preserves_inherited_output_option_bases =
         fs.writeFileSync(output, "{}\n", "utf8");
         deliverWatchEvent(observed.watchers, path.dirname(output), "rename");
       }
-      await expectProjectQuiet(changes);
+      await expectProjectQuiet(topology, changes);
 
       const rootRelativeTwins = [
         path.join(root, "generated", "main.js"),
@@ -113,7 +111,7 @@ export const test_watch_topology_preserves_inherited_output_option_bases =
         fs.mkdirSync(path.dirname(output), { recursive: true });
         fs.writeFileSync(output, "{}\n", "utf8");
         deliverWatchEvent(observed.watchers, path.dirname(output), "rename");
-        await waitForProjectChange(changes, previous);
+        await waitForProjectChange(topology, changes, previous);
       }
     } finally {
       topology.close();
@@ -121,31 +119,27 @@ export const test_watch_topology_preserves_inherited_output_option_bases =
   };
 
 async function expectProjectQuiet(
+  topology: WatchTopology,
   changes: readonly WatchInputChange[],
 ): Promise<void> {
   const count = projectChangeCount(changes);
-  await delay();
+  await topology.whenIdle();
   assert.equal(projectChangeCount(changes), count);
   assert.equal(projectChangeCount(changes), 0);
 }
 
 async function waitForProjectChange(
+  topology: WatchTopology,
   changes: readonly WatchInputChange[],
   previous: number,
 ): Promise<void> {
-  const deadline = Date.now() + WATCH_EVENT_DEADLINE_MS;
-  while (projectChangeCount(changes) <= previous) {
-    if (Date.now() >= deadline) {
-      assert.fail(`expected a project change after ${previous}`);
-    }
-    await delay(25);
-  }
+  await topology.whenIdle();
+  assert.ok(
+    projectChangeCount(changes) > previous,
+    `expected a project change after ${previous}`,
+  );
 }
 
 function projectChangeCount(changes: readonly WatchInputChange[]): number {
   return changes.filter((change) => change.kind === "project").length;
-}
-
-function delay(milliseconds = 350): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }

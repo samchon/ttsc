@@ -5,10 +5,7 @@ import path from "node:path";
 import { WatchPaths } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchPaths";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
-import {
-  recordWatchers,
-  settleWatchEvents,
-} from "../../../../utils/src/RecordedWatchers";
+import { recordWatchers } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -101,7 +98,7 @@ export async function test_watch_topology_collects_watch_directories_without_rep
   }) as typeof isPathWithin;
   try {
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
   } finally {
     WatchPaths.pathKey = pathKey;
     WatchPaths.isPathWithin = isPathWithin;

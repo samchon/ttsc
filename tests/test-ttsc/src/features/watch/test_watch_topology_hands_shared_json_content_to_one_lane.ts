@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -78,14 +77,14 @@ export async function test_watch_topology_hands_shared_json_content_to_one_lane(
   );
   try {
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
     const compilerWatchers = [...watchers];
     topology.setProjectInputs({
       files: [],
       globs: [path.join(root, "api", "**", "*.json")],
       root,
     });
-    await settleWatchEvents();
+    await topology.whenIdle();
     const projectWatchers = watchers.filter(
       (watcher) => !compilerWatchers.includes(watcher),
     );
@@ -95,14 +94,14 @@ export async function test_watch_topology_hands_shared_json_content_to_one_lane(
     fs.writeFileSync(json, '{"name":"edited"}\n');
     deliverWatchEvent(compilerWatchers, json, "change");
     deliverWatchEvent(projectWatchers, json, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(changes, [{ kind: "project", path: json }]);
 
     changes.length = 0;
     fs.writeFileSync(json, '{"name":"again!"}\n');
     deliverWatchEvent(projectWatchers, json, "change");
     deliverWatchEvent(compilerWatchers, json, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(changes, [{ kind: "project", path: json }]);
   } finally {
     topology.close();
