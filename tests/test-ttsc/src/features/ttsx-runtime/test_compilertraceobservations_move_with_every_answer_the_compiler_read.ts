@@ -23,6 +23,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Replay an unread manifest edit without the projections: it moves.
  * 4. Record without `types`, whose type roots the compiler never lists, and with
  *    `--types` restated, which leaves nothing recorded.
+ * 5. Add a JavaScript file without `allowJs`, with an inherited one and with a
+ *    restated one: only the first record holds (samchon/ttsc#2460).
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder reads an authored report over real files, and the production replay judges real edits; the returned path is the verdict.
  * @evidence contracts/testing.md#independent-expectations The report lines copy the compiler's published trace messages. Which change matters follows from TypeScript's rules for includes, excludes, automatic types and package metadata, written literally per row.
@@ -108,13 +110,16 @@ export function test_compilertraceobservations_move_with_every_answer_the_compil
       undefined,
       RuntimeInputProof.textCodec,
     );
-  const record = (compilerArgs: string[] = []) => {
+  const record = (
+    compilerArgs: string[] = [],
+    configPaths = [at("tsconfig.json")],
+  ) => {
     const manifests: Record<string, string> = {};
     const contents = session();
     try {
       const observations = CompilerTraceObservations.observe({
         output: report,
-        configPaths: [at("tsconfig.json")],
+        configPaths,
         configInputs: [],
         compilerArgs,
         contents,
@@ -264,4 +269,15 @@ export function test_compilertraceobservations_move_with_every_answer_the_compil
   changed(rows[5]!, () =>
     assert.equal(replay(unlisted), undefined, "an unlisted type root holds"),
   );
+
+  // A JavaScript file is a root only under the options the compile ran with.
+  write("base.json", { compilerOptions: { allowJs: true } });
+  const chain = [at("base.json"), at("tsconfig.json")];
+  const script: Row = { file: "src/added.js", text: source };
+  for (const [name, observed, moved] of [
+    ["no option", unlisted, undefined],
+    ["an inherited option", record([], chain), "src"],
+    ["a restated option", record(["--allowJs", "true"]), "src"],
+  ] as const)
+    changed(script, () => assert.equal(replay(observed), named(moved), name));
 }

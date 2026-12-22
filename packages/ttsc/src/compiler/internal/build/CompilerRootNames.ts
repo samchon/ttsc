@@ -16,7 +16,7 @@ import { readJsoncFile } from "../project/readJsoncFile";
  * A referenced project whose `rootDir` and `composite` do not fix its source
  * root records that derived root. An unmatched file does not move it.
  *
- * @evidence contracts/common.md#principled-implementation Extensions come from the config's own `allowJs` and `resolveJsonModule`. The source root is the common directory of the names those extensions select, and only when the config does not fix it.
+ * @evidence contracts/common.md#principled-implementation Extensions come from the chain's effective `allowJs`, `checkJs` and `resolveJsonModule`. The source root is the common directory of the names those extensions select, and only when the config does not fix it.
  * @evidence contracts/common.md#clear-and-simple-design One namespace owns the filter and the derived root, and both the recording and the replay call it.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable config is not filtered. A pattern the include walker cannot decide is left to that walker.
  * @evidence contracts/common.md#meaningful-documentation The prose states which names are roots and when the derived root is recorded.
@@ -29,34 +29,76 @@ export namespace CompilerRootNames {
   const TYPESCRIPT = [".ts", ".tsx", ".mts", ".cts"];
 
   /**
-   * Extensions that can be compilation roots under `config`, or undefined when
-   * the config cannot be read and the raw listing must be kept.
+   * Extensions that can be compilation roots under a config chain, or undefined
+   * when the raw listing must be kept: a config cannot be read, or the command
+   * line restates one of the options that decide.
    *
-   * @evidence contracts/common.md#principled-implementation The extensions follow the config's own `allowJs` and `resolveJsonModule`.
-   * @evidence contracts/common.md#clear-and-simple-design One config read decides the list.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable config answers undefined, which keeps the raw listing.
-   * @evidence contracts/common.md#meaningful-documentation The summary states both answers.
+   * WARNING (samchon/ttsc#2460): the options are the inherited ones. A base
+   * config that sets `allowJs`, or `checkJs` without it, makes a new JavaScript
+   * file a root, and a listing without its name let a stored build answer for a
+   * file nobody checked. A JSON file is a root when an `include` pattern ends in
+   * `.json`, which a module resolution can allow without `resolveJsonModule`.
+   *
+   * @param configPaths The project's config chain, base configs first.
+   * @param compilerArgs The compiler arguments the project is compiled with.
+   * @evidence contracts/common.md#principled-implementation The extensions follow the effective `allowJs`, `checkJs` and `resolveJsonModule` of the chain, as the compiler merges and defaults them.
+   * @evidence contracts/common.md#clear-and-simple-design One merge of the chain decides the list.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable config or a restated option answers undefined, which keeps the raw listing.
+   * @evidence contracts/common.md#meaningful-documentation The summary states both answers, and the warning why the chain is read.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Only option values are read; no path is compared.
-   * @evidence contracts/performance.md#efficient-algorithms One config read.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each recording and replay reads the current config.
+   * @evidence contracts/performance.md#efficient-algorithms One read per config of the chain.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each recording and replay reads the current configs.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The returned array is the caller's.
    */
-  export function extensions(config: string): readonly string[] | undefined {
-    let parsed: unknown;
-    try {
-      parsed = readJsoncFile(config);
-    } catch {
+  export function extensions(
+    configPaths: readonly string[],
+    compilerArgs: readonly string[] = [],
+  ): readonly string[] | undefined {
+    if (
+      compilerArgs.some((arg) =>
+        /^--?(?:allowJs|checkJs|resolveJsonModule)(?:=|$)/i.test(arg),
+      )
+    )
       return undefined;
-    }
-    const options = (
-      typeof parsed === "object" && parsed !== null
-        ? (parsed as { compilerOptions?: unknown }).compilerOptions
-        : undefined
-    ) as { allowJs?: unknown; resolveJsonModule?: unknown } | undefined;
+    const declared = declaredOptions(configPaths);
+    if (declared === undefined) return undefined;
+    const { options, include } = declared;
     const names = [...TYPESCRIPT];
-    if (options?.allowJs === true) names.push(".js", ".jsx", ".mjs", ".cjs");
-    if (options?.resolveJsonModule === true) names.push(".json");
+    if ((options.allowJs ?? options.checkJs) === true)
+      names.push(".js", ".jsx", ".mjs", ".cjs");
+    if (
+      options.resolveJsonModule === true ||
+      (options.resolveJsonModule !== false &&
+        Array.isArray(include) &&
+        include.some(
+          (spec) => typeof spec === "string" && spec.endsWith(".json"),
+        ))
+    )
+      names.push(".json");
     return names;
+  }
+
+  /**
+   * The compiler options and `include` a config chain declares, the nearest
+   * declaration winning, or undefined when a config cannot be read.
+   */
+  function declaredOptions(
+    configPaths: readonly string[],
+  ): { options: Record<string, unknown>; include: unknown } | undefined {
+    if (configPaths.length === 0) return undefined;
+    const options: Record<string, unknown> = {};
+    let include: unknown;
+    for (const file of configPaths) {
+      let config: Record<string, unknown>;
+      try {
+        config = readJsoncFile(file);
+      } catch {
+        return undefined;
+      }
+      Object.assign(options, config.compilerOptions);
+      if ("include" in config) include = config.include;
+    }
+    return { options, include };
   }
 
   /**
@@ -101,22 +143,16 @@ export namespace CompilerRootNames {
   ): string | undefined {
     const config = configPaths[configPaths.length - 1];
     if (config === undefined) return undefined;
-    let parsed: unknown;
-    try {
-      parsed = readJsoncFile(config);
-    } catch {
-      return undefined;
-    }
-    const options = (
-      typeof parsed === "object" && parsed !== null
-        ? (parsed as { compilerOptions?: unknown }).compilerOptions
-        : undefined
-    ) as { rootDir?: unknown; composite?: unknown } | undefined;
-    if (typeof options?.rootDir === "string" || options?.composite === true)
+    const declared = declaredOptions(configPaths);
+    if (
+      declared === undefined ||
+      typeof declared.options.rootDir === "string" ||
+      declared.options.composite === true
+    )
       return undefined;
     const groups = compilerIncludeDirectories(configPaths, []);
     if (groups === undefined) return undefined;
-    const allowed = extensions(config);
+    const allowed = extensions(configPaths);
     const files: string[] = [];
     const pending = groups.includes.map((include) => ({
       directory: include.base,

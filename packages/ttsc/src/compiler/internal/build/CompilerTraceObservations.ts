@@ -281,7 +281,8 @@ export namespace CompilerTraceObservations {
     // files this program resolves are already recorded, and its derived source
     // root is recorded when the config does not fix it (samchon/ttsc#2154).
     const extensions = CompilerRootNames.extensions(
-      props.configPaths[props.configPaths.length - 1] ?? "",
+      props.configPaths,
+      props.compilerArgs,
     );
     for (const { base, recursive } of project.includes)
       list(
