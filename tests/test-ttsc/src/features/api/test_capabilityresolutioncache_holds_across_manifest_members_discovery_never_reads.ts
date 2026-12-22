@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import { readCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/readCapabilityResolution";
+import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { writeCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/writeCapabilityResolution";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -51,6 +52,12 @@ export function test_capabilityresolutioncache_holds_across_manifest_members_dis
   const key = {
     cwd,
     env: { TTSC_CACHE_DIR: path.join(cwd, "cache") },
+    // Without a store every lookup streams the whole Node runtime (#1725).
+    identities: PluginContentIdentities.open({
+      projectRoot: cwd,
+      cacheDir: TestProject.sharedPluginCache(),
+      env: process.env,
+    }),
     tsconfig: "tsconfig.json",
     version: "1.2.3",
   };
