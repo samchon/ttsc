@@ -430,7 +430,9 @@ func visitModuleSpecifiers(file *shimast.SourceFile, checker *shimchecker.Checke
       return false
     }
     switch node.Kind {
-    case shimast.KindImportDeclaration:
+    case shimast.KindImportDeclaration, shimast.KindJSImportDeclaration:
+      // The parser turns an @import tag of a JavaScript file into the second
+      // kind, and the declaration file prints it as an ordinary import.
       visit(node.AsImportDeclaration().ModuleSpecifier)
     case shimast.KindExportDeclaration:
       visit(node.AsExportDeclaration().ModuleSpecifier)

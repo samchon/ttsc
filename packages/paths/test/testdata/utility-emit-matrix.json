@@ -1,6 +1,7 @@
 {
   "es-bundler": {
-    "src/js-require-consumer.cts": "declare const require: (id: string) =\u003e unknown;\nexport const loaded = require(\"@lib/legacy\");\n",
+    "src/js-doc-consumer.js": "/** @import { MessageBox } from \"@lib/message\" */\n\n/**\n * @param {MessageBox} box\n * @returns {import(\"@lib/message\").MessageBox}\n */\nexport function same(box) {\n  return box;\n}\n",
+    "src/js-require-consumer.cts":"declare const require: (id: string) =\u003e unknown;\nexport const loaded = require(\"@lib/legacy\");\n",
     "src/js-targets.mts": "import { plain } from \"@lib/plain\";\nimport { native } from \"@lib/native\";\nimport { view } from \"@lib/view\";\nexport const value = plain + native + view;\n",
     "src/main.ts": "declare const require: (id: string) =\u003e unknown;\nimport { message } from \"@lib/message\";\nimport { exact } from \"@lib/exact\";\nimport { index } from \"@pkg\";\nexport { message } from \"@lib/message\";\nexport type { MessageBox } from \"@lib/message\";\nexport type ImportedBox = import(\"@lib/message\").MessageBox;\nexport const loaded = require(\"@lib/message\");\nexport const value = message + \":\" + exact + \":\" + index;\nexport async function loadMessage(): Promise\u003cstring\u003e {\n  return (await import(\"@lib/message\")).message;\n}\ndeclare module \"@lib/message\" {\n  export const augmented: string;\n}\n",
     "src/modules/exact.ts": "export const exact = \"exact\" as const;\n",
