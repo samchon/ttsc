@@ -32,12 +32,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    again, which still read as no record.
  * 3. Remove the file and signal it, as a start that listed it before another
  *    process removed it does, and assert it stays removed.
- * 4. Signal readable records starting at zero and two finite values whose binary64
- *    successor cannot be obtained by adding one. Each of two requests must move
- *    bytes and preserve readable finite signal/project evidence; no particular
- *    counter encoding or concurrent-writer uniqueness is required.
+ * 4. Signal readable records starting at zero, nine and two finite values whose
+ *    binary64 successor cannot be obtained by adding one. Each of two requests
+ *    must move bytes and preserve readable finite signal/project evidence. Then
+ *    signal a record of thousands of inputs a full decode would refuse and
+ *    assert only the digits change (samchon/ttsc#2333).
  *
- * @evidence contracts/testing.md#behavioral-verification Calls record writing, signaling and refresh with and without openHostWatchBridge; asserts truncated records become bare signals, both refresh paths change those bytes while remaining unreadable, and signaling a removed file does not recreate it. Readable signal 0, 9007199254740992 and Number.MAX_VALUE each receive two requests; bytes must move each time while the record stays finite/readable with unchanged project proof.
+ * @evidence contracts/testing.md#behavioral-verification Calls record writing, signaling and refresh with and without openHostWatchBridge; asserts truncated records become bare signals, both refresh paths change those bytes while remaining unreadable, and signaling a removed file does not recreate it. Readable signal 0, 9, 9007199254740992 and Number.MAX_VALUE each receive two requests; bytes must move each time while the record stays finite/readable with unchanged project proof. A 4,000-input record in unsorted order with refused evidence keeps every byte but the digits and its inode, which neither a decode nor a full rewrite would leave.
  * @evidence contracts/testing.md#independent-expectations An unreadable record cannot establish cache validity, so the watched signal must move at the next build start. Distinct raw bytes and undefined decoded records express that requirement without reconstructing the signal algorithm. Every finite signal is accepted by the disk schema, so large finite values cannot silently suppress invalidation; immediate before/after raw-byte inequality is the oracle, not a computed successor.
  * @evidence contracts/testing.md#distinguishing-cases Owns half-written, bare-signal, bridge/no-bridge and removed-record states, plus ordinary zero, the first unsupported unit-increment magnitude and the maximum finite signal. Sequential byte movement does not certify cross-process receipt or atomic uniqueness. Quiet watch/poll seams retain no native handles and the bridge closes in finally; no host cache replay is exercised.
  * @evidence contracts/testing.md#execution-ownership Unit test: calls the real writeProjectRecordFile, signalProjectRecordFile, readProjectRecordFile and refreshProjectRecordFiles (without and then with an openHostWatchBridge built on quiet seams) over a record file in a real temporary directory. No host cache or build is run.
@@ -53,7 +54,8 @@ export async function test_project_record_that_cannot_be_read_moves_at_a_build_s
   });
   const tool = path.join(root, ".ttsc");
   const record = projectRecordFile(tool, tsconfig);
-  for (const signal of [0, 9007199254740992, Number.MAX_VALUE]) {
+  assertSignalTouchesOnlyTheEnd(root);
+  for (const signal of [0, 9, 9007199254740992, Number.MAX_VALUE]) {
     writeProjectRecordFile(record, {
       compilerArguments: captureCompilerArguments(resolveCompilerEnvironment()),
       inputs: {},
@@ -131,4 +133,35 @@ export async function test_project_record_that_cannot_be_read_moves_at_a_build_s
     false,
     "a record another process removed stays removed",
   );
+}
+
+/**
+ * A signal's work must not follow the record's size. The record below holds
+ * thousands of inputs in an order the full writer would sort, and one a full
+ * decode would refuse, so either route would leave other bytes.
+ */
+function assertSignalTouchesOnlyTheEnd(root: string): void {
+  const file = path.join(root, "large", "record.json");
+  const inputs = Array.from(
+    { length: 4_000 },
+    (_, index) => `"/${4_000 - index}.ts":{"signal":7}`,
+  ).join(",");
+  const head = `{"inputs":{${inputs}},"membership":null,"root":"/프로젝트"`;
+  for (const [before, after, end] of [
+    ["9", "10", `,"tsconfig":"/프로젝트/a,\\"signal\\":3.json"}`],
+    ["1.7976931348623157e+308", "0", `,"tsconfig":"/a.json"}`],
+    ["41", "42", `,"tsconfig":"/a.json","workspaceReplayRequired":true}`],
+  ] as const) {
+    TestProject.writeFiles(root, {
+      "large/record.json": `${head},"signal":${before}${end}`,
+    });
+    const inode = fs.statSync(file, { bigint: true }).ino;
+    assert.equal(signalProjectRecordFile(file), true);
+    assert.equal(
+      fs.readFileSync(file, "utf8") === `${head},"signal":${after}${end}`,
+      true,
+      `signal ${before} changes nothing but its own digits`,
+    );
+    assert.equal(fs.statSync(file, { bigint: true }).ino, inode);
+  }
 }
