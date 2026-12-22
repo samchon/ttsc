@@ -944,8 +944,7 @@ func lspWorkspaceEditForSuggestion(opts *lspCommandOptions) (*lspWorkspaceEdit, 
     fmt.Fprintln(stderr, err)
     return nil, 2
   }
-  current, err := os.ReadFile(physicalTarget)
-  if err != nil || lspSourceHash(string(current)) != selection.SourceHash {
+  if current, ok := readSourceText(physicalTarget); !ok || lspSourceHash(current) != selection.SourceHash {
     return nil, 0
   }
   findings, _, closeProgram, code := lspFindings(opts, false)
@@ -984,8 +983,7 @@ func lspWorkspaceEditForSuggestion(opts *lspCommandOptions) (*lspWorkspaceEdit, 
         NewText: edit.Text,
       })
     }
-    current, err := os.ReadFile(physicalTarget)
-    if err != nil || lspSourceHash(string(current)) != selection.SourceHash {
+    if current, ok := readSourceText(physicalTarget); !ok || lspSourceHash(current) != selection.SourceHash {
       return nil, 0
     }
     return &lspWorkspaceEdit{Changes: map[string][]lspTextEdit{opts.uri: edits}}, 0
@@ -1034,12 +1032,12 @@ func lspWorkspaceEditForCommand(opts *lspCommandOptions) (*lspWorkspaceEdit, int
     fmt.Fprintf(stderr, "@ttsc/lint: LSP command target %s is outside cwd %s\n", physicalTarget, physicalCwd)
     return nil, 2
   }
-  original, err := os.ReadFile(target)
-  if err != nil {
-    fmt.Fprintf(stderr, "@ttsc/lint: read %s: %v\n", target, err)
+  original, ok := readSourceText(target)
+  if !ok {
+    fmt.Fprintf(stderr, "@ttsc/lint: cannot read %s\n", target)
     return nil, 2
   }
-  return lspWorkspaceEditForSeededCommand(opts, target, string(original), nil)
+  return lspWorkspaceEditForSeededCommand(opts, target, original, nil)
 }
 
 // lspWorkspaceEditForSeededCommand runs a command in the ordinary temporary
@@ -1189,12 +1187,12 @@ func lspWorkspaceEditForSeededCommand(
       opts.command, maxPasses)
     return nil, 2
   }
-  next, err := os.ReadFile(tempTarget)
-  if err != nil {
-    fmt.Fprintf(stderr, "@ttsc/lint: read cascaded %s: %v\n", tempTarget, err)
+  next, ok := readSourceText(tempTarget)
+  if !ok {
+    fmt.Fprintf(stderr, "@ttsc/lint: cannot read cascaded %s\n", tempTarget)
     return nil, 2
   }
-  return workspaceEditForFullDocument(opts.uri, original, string(next)), 0
+  return workspaceEditForFullDocument(opts.uri, original, next), 0
 }
 
 // lspFormatBuffer formats an in-memory document buffer using only the

@@ -33,7 +33,7 @@ const maxFixPasses = 10
 // @evidence contracts/common.md#clear-and-simple-design Shared flag parsing and edit selection serve fix and format while this entry point selects all-rule diagnostics policy.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The pass cap detects a nonconverging fixer and reports failure instead of hiding repeated edits with retries or expected-source substitutions.
 // @evidence contracts/common.md#meaningful-documentation Native prose distinguishes applying fixes, remaining diagnostics and no JavaScript emission; cascade comments explain ownership and the convergence cap.
-// @evidence contracts/portability.md#os-neutral-implementation RunFix resolves native cwd/config/source paths through shared flag and compiler-host helpers. The cascade resolves writable finding paths with filepath, orders them deterministically and writes source bytes through os.WriteFile. Per-finding selection atomicity is not a transactional file-write guarantee; no shell text or OS-name case assumption represents these paths.
+// @evidence contracts/portability.md#os-neutral-implementation RunFix resolves native cwd/config/source paths through shared flag and compiler-host helpers. The cascade resolves writable finding paths with filepath, orders them deterministically and writes each source in the encoding and byte order mark its bytes on disk have, unless those bytes no longer hold the text the findings were made from. Per-finding selection atomicity is not a transactional file-write guarantee; no shell text or OS-name case assumption represents these paths.
 // @evidence contracts/performance.md#efficient-algorithms Flags/config are loaded once, then at most ten lint/edit passes run. A pass that writes files updates that one Program from those files and reparses only the files whose text changed. A path that is not a source file reloads the Program. Final compiler and lint diagnostics follow. Work includes each pass's source/checker/rule visits, grouped edit selection, sorted file paths, transformed and written bytes, and any reload. The pass cap bounds iterations rather than project/byte work or evaluator time; no fixed total command cost is claimed.
 // @evidence contracts/performance.md#reuse-equivalent-work The invocation reuses its resolved policy and Engine across cascade passes. Unwritten files keep their AST findings. Type findings stand for files the edit's dependency graph does not reach. Rules that declare no cache scope run again. A converged pass's findings are kept instead of repeating that walk. Config evaluation retains its own dependency-validated reuse policy. Effectful source writes and diagnostics are not shared across invocations merely because flags or edit values match.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Reload closes the old standalone checker before acquiring a new Program, and the final deferred close drops the current checker on every later return. Program, findings and per-file edit/output buffers become reclaimable when otherwise unreferenced; policy/Engine live for the command and global registries/config caches retain separate state. There is no total source/output byte bound, caller deadline or rollback of earlier successful file writes on later failure.
@@ -116,7 +116,7 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
     // source reaches the report below, never the disk.
     findings := prog.runLintCycle(engine)
     state.finishLintCycle(prog)
-    fixed, written, err := applyFindingFixesTracked(
+    fixed, moved, err := applyFindingFixesTracked(
       opts.cwd,
       prog.projectWritableFindings(findings),
     )
@@ -124,14 +124,14 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
       fmt.Fprintln(stderr, err)
       return 3
     }
-    if fixed == 0 {
+    if len(moved) == 0 {
       cascadeConverged = true
       finalFindings = findings
       break
     }
     totalFixes += fixed
-    state.followChanges(true, written)
-    if _, refreshed := refreshCascadeProgram(prog, written); !refreshed {
+    state.followChanges(true, moved)
+    if _, refreshed := refreshCascadeProgram(prog, moved); !refreshed {
       prog, code = reloadFixProgram(prog, opts, needsRuleChecker, stderr, parsedFiles)
       if code != 0 {
         return code
@@ -222,10 +222,10 @@ func reloadFixProgram(current *program, opts *subcommandOpts, needsRuleChecker b
   return loadFixProgram(opts, needsRuleChecker, stderr, parsedFiles)
 }
 
-// refreshCascadeProgram moves prog to the files this pass wrote. Every write
-// has already reached disk, so one reconstruction reads the whole batch at its
-// new text, which is the batch order Session.ApplyAll uses for an overlay.
-// False means a written path is not a source file and the caller reloads.
+// refreshCascadeProgram moves prog to the files this pass found moved. Every
+// write has already reached disk, so one reconstruction reads the whole batch
+// at its new text, which is the batch order Session.ApplyAll uses for an
+// overlay. False means a path is not a source file and the caller reloads.
 func refreshCascadeProgram(prog *program, written []string) (cascadePass, bool) {
   if prog == nil || len(written) == 0 {
     return cascadePass{}, true
@@ -257,7 +257,10 @@ func applyFindingFixes(cwd string, findings []*Finding) (int, error) {
   return fixed, err
 }
 
-// applyFindingFixesTracked applies edits and returns the paths a pass wrote.
+// applyFindingFixesTracked applies edits and returns the paths whose text no
+// longer is what the findings were made from: the files this pass wrote, and
+// the files with pending edits that something else saved first. A pass settles
+// a cascade only when it names no path.
 func applyFindingFixesTracked(cwd string, findings []*Finding) (int, []string, error) {
   return applyFindingFixesWithTrace(cwd, findings, nil)
 }
@@ -299,41 +302,46 @@ func applyFindingFixesWithTrace(cwd string, findings []*Finding, trace map[strin
   }
   sort.Strings(paths)
   total := 0
-  written := make([]string, 0, len(paths))
+  moved := make([]string, 0, len(paths))
   for _, p := range paths {
     bucket := byFile[p]
-    fixed, err := applyTextEditsToFile(bucket.path, bucket.text, bucket.groups, trace)
+    fixed, changed, err := applyTextEditsToFile(bucket.path, bucket.text, bucket.groups, trace)
     if err != nil {
-      return total, written, err
+      return total, moved, err
     }
-    if fixed > 0 {
-      written = append(written, bucket.path)
+    if changed {
+      moved = append(moved, bucket.path)
     }
     total += fixed
   }
-  return total, written, nil
+  return total, moved, nil
 }
 
 // applyTextEditsToFile selects a non-overlapping, per-finding-atomic set of
 // edits from `groups` (one group per finding), applies them to `source` in
 // source order without shifting snapshot offsets, and writes the
 // result to `path`. Returns the number of edits applied, or 0 when no edits
-// survive selection.
-func applyTextEditsToFile(path, source string, groups []*Finding, trace map[string]formatWrite) (int, error) {
+// survive selection. moved reports that the file no longer reads as `source`:
+// this call rewrote it, or an outside save did and this call left it alone.
+func applyTextEditsToFile(path, source string, groups []*Finding, trace map[string]formatWrite) (applied int, moved bool, err error) {
   var rules map[string]struct{}
   if trace != nil {
     rules = make(map[string]struct{})
   }
   selected := selectTextEditGroups(source, groups, rules)
   if len(selected) == 0 {
-    return 0, nil
+    return 0, false, nil
   }
   next := applySelectedTextEdits(source, selected)
   if next == source {
-    return 0, nil
+    return 0, false, nil
   }
-  if err := os.WriteFile(path, []byte(next), 0o644); err != nil {
-    return 0, fmt.Errorf("@ttsc/lint fix: write %s: %w", path, err)
+  wrote, err := writeEditedSource(path, source, next)
+  if err != nil {
+    return 0, false, err
+  }
+  if !wrote {
+    return 0, true, nil
   }
   if trace != nil {
     trace[path] = formatWrite{
@@ -342,7 +350,7 @@ func applyTextEditsToFile(path, source string, groups []*Finding, trace map[stri
       rules:  sortedKeys(rules),
     }
   }
-  return len(selected), nil
+  return len(selected), true, nil
 }
 
 // applySelectedTextEdits renders validated, source-ordered disjoint edits.
