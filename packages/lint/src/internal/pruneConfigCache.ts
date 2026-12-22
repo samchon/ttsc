@@ -16,12 +16,7 @@ import path from "node:path";
  * @evidence contracts/common.md#principled-implementation An entry is only an accelerator, and its reader evaluates the config when it is gone, so age may decide.
  * @evidence contracts/common.md#clear-and-simple-design One pass with one age for each kind of file; the writer keeps placement and publication.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Only the two names this cache writes are removed, and only regular files.
- * @evidence contracts/common.md#meaningful-documentation The prose states why entries pile up, when the pass runs and what a removed entry costs.
- * @evidence contracts/portability.md#os-neutral-implementation Native listing, metadata and removal; a file another process holds is left to a later pass.
- * @evidence contracts/performance.md#efficient-algorithms One listing and one metadata request for each entry, beside an evaluation that starts a process.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each pass needs the current listing and ages.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The directory holds the evaluations of at most thirty days instead of all there ever were.
- */
+ * @evidence contracts/common.md#meaningful-documentation The prose states why entries pile up, when the pass runs and what a removed entry costs. */
 export function pruneConfigCache(
   directory: string,
   now: number = Date.now(),
