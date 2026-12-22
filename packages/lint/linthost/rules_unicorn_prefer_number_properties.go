@@ -128,6 +128,11 @@ func unicornPreferNumberPropertiesReport(ctx *Context, node *shimast.Node, name 
       unary := node.Parent
       message := unicornPreferNumberPropertiesMessage("NEGATIVE_INFINITY", "-Infinity")
       if edits, ok := unicornPreferNumberPropertiesNegativeInfinityFix(ctx, unary); ok {
+        if hasCommentBetween(ctx.File.Text(), edits[0].Pos, edits[0].End) {
+          ctx.ReportSuggestion(unary, message,
+            "Replace `-Infinity` with `Number.NEGATIVE_INFINITY`, discarding the comment inside it.", edits...)
+          return
+        }
         ctx.ReportFix(unary, message, edits...)
         return
       }
@@ -182,10 +187,7 @@ func unicornPreferNumberPropertiesNegativeInfinityFix(ctx *Context, unary *shima
   if pos < 0 {
     return nil, false
   }
-  replacement := "Number.NEGATIVE_INFINITY"
-  if src := ctx.File.Text(); pos > 0 && pos <= len(src) && isIdentifierPart(src[pos-1]) {
-    replacement = " " + replacement
-  }
+  replacement := spliceText(ctx.File.Text(), pos, end, "Number.NEGATIVE_INFINITY")
   return []TextEdit{{Pos: pos, End: end, Text: replacement}}, true
 }
 

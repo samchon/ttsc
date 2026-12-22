@@ -160,9 +160,10 @@ func unicornPreferSimpleConditionFirstCheckLogical(
     reportNode,
     message,
     TextEdit{
-      Pos:  start,
-      End:  end,
-      Text: strings.Join(parts, " "+unicornPreferSimpleConditionFirstOperatorText(operator)+" "),
+      Pos: start,
+      End: end,
+      Text: spliceText(ctx.File.Text(), start, end,
+        strings.Join(parts, " "+unicornPreferSimpleConditionFirstOperatorText(operator)+" ")),
     },
   )
 }

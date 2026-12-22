@@ -188,11 +188,17 @@ func (noUnnecessaryTypeConstraint) Check(ctx *Context, node *shimast.Node) {
   if requiresGenericArrowDisambiguation(ctx, node, param) {
     replacement = ","
   }
-  ctx.ReportFix(
-    param.Constraint,
-    message,
-    TextEdit{Pos: name.End(), End: param.Constraint.End(), Text: replacement},
-  )
+  edit := TextEdit{Pos: name.End(), End: param.Constraint.End(), Text: replacement}
+  if hasCommentBetween(ctx.File.Text(), edit.Pos, edit.End) {
+    ctx.ReportSuggestion(
+      param.Constraint,
+      message,
+      "Remove the constraint, discarding the comment inside it.",
+      edit,
+    )
+    return
+  }
+  ctx.ReportFix(param.Constraint, message, edit)
 }
 
 // requiresGenericArrowDisambiguation reports whether deleting a redundant
@@ -611,7 +617,7 @@ func (dotNotation) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, message)
     return
   }
-  edit := TextEdit{Pos: replaceFrom, End: node.End(), Text: replacement}
+  edit := TextEdit{Pos: replaceFrom, End: node.End(), Text: spliceText(src, replaceFrom, node.End(), replacement)}
   switch {
   // A comment inside the replaced `[…]` tail (`p1 /* keep */ ["foo"]`) would be
   // silently deleted by the splice, so it is never imposed — matching ESLint

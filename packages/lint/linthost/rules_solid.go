@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "cmp"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -441,7 +442,8 @@ func solidImportSourceEdits(
   if clause.IsTypeOnly() {
     keyword = "import type "
   }
-  line := keyword + "{ " + text + " } from " + quote + correct + quote + ";\n"
+  line := keyword + "{ " + text + " } from " + quote + correct + quote + ";" +
+    cmp.Or(unicornTemplateIndentFirstEOL(file.Text()), "\n")
   return []TextEdit{{Pos: declaration, End: declaration, Text: line}, cut}
 }
 
@@ -466,20 +468,30 @@ func solidBindingCut(
   if pos < 0 || end < pos || end > len(file.Text()) {
     return TextEdit{}, "", false
   }
-  text := file.Text()[pos:end]
   if name := clause.Name(); name != nil {
     from := name.End()
     to := named.AsNode().End()
     if from < 0 || to > len(file.Text()) || from >= to {
       return TextEdit{}, "", false
     }
-    return TextEdit{Pos: from, End: to}, text, true
+    return solidCutAround(file, from, to, pos, end)
   }
   from, to, ok := solidDeclarationRange(file, clause)
   if !ok {
     return TextEdit{}, "", false
   }
-  return TextEdit{Pos: from, End: to}, text, true
+  return solidCutAround(file, from, to, pos, end)
+}
+
+// solidCutAround removes [from, to), of which only the specifier's own
+// [pos, end) moves elsewhere. It declines when a comment lies in the rest,
+// because nothing would keep it.
+func solidCutAround(file *shimast.SourceFile, from, to, pos, end int) (TextEdit, string, bool) {
+  src := file.Text()
+  if hasCommentBetween(src, from, pos) || hasCommentBetween(src, end, to) {
+    return TextEdit{}, "", false
+  }
+  return TextEdit{Pos: from, End: to, Text: spliceText(src, from, to, "")}, src[pos:end], true
 }
 
 // solidDeclarationRange bounds the whole import declaration owning `clause`,
@@ -533,20 +545,19 @@ func solidSpecifierCut(
   if pos < 0 || end < pos {
     return TextEdit{}, "", false
   }
-  text := file.Text()[pos:end]
   src := file.Text()
   if index > 0 {
     previousEnd := nodes[index-1].End()
     if previousEnd < 0 || previousEnd > pos {
       return TextEdit{}, "", false
     }
-    return TextEdit{Pos: previousEnd, End: end}, text, true
+    return solidCutAround(file, previousEnd, end, pos, end)
   }
   nextPos := shimscanner.SkipTrivia(src, nodes[index+1].Pos())
   if nextPos < end || nextPos > len(src) {
     return TextEdit{}, "", false
   }
-  return TextEdit{Pos: pos, End: nextPos}, text, true
+  return solidCutAround(file, pos, nextPos, pos, end)
 }
 
 // solidAppendPoint returns the offset just past a named-import list's last

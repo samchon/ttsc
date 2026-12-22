@@ -166,15 +166,16 @@ func reportRestrictedType(
     return
   }
 
+  src := ctx.File.Text()
   var fix []TextEdit
   if restriction.fixWith != "" {
-    fix = []TextEdit{{Pos: pos, End: end, Text: restriction.fixWith}}
+    fix = []TextEdit{{Pos: pos, End: end, Text: spliceText(src, pos, end, restriction.fixWith)}}
   }
   suggestions := make([]Suggestion, 0, len(restriction.suggestions))
   for _, replacement := range restriction.suggestions {
     suggestions = append(suggestions, Suggestion{
       Title: fmt.Sprintf("Replace `%s` with `%s`.", name, replacement),
-      Edits: []TextEdit{{Pos: pos, End: end, Text: replacement}},
+      Edits: []TextEdit{{Pos: pos, End: end, Text: spliceText(src, pos, end, replacement)}},
     })
   }
   ctx.ReportFixSuggestions(node, message, fix, suggestions...)

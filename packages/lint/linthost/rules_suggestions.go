@@ -957,11 +957,17 @@ func (noUnneededTernary) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, message)
     return
   }
-  ctx.ReportFix(
-    node,
-    message,
-    TextEdit{Pos: editPos, End: node.End(), Text: replacement},
-  )
+  edit := TextEdit{Pos: editPos, End: node.End(), Text: replacement}
+  if hasCommentBetween(src, cond.Condition.End(), node.End()) {
+    ctx.ReportSuggestion(
+      node,
+      message,
+      "Simplify the conditional, discarding the comment inside it.",
+      edit,
+    )
+    return
+  }
+  ctx.ReportFix(node, message, edit)
 }
 
 // needsParensForUnaryNegation reports whether `cond` must be wrapped in

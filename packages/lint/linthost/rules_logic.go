@@ -130,6 +130,10 @@ func isGlobalBooleanConverter(ctx *Context, callee *shimast.Node) bool {
 //     would be silently deleted. Imposing that loss is unacceptable, so the
 //     same edit is offered as an opt-in suggestion instead: the author sees
 //     the title, chooses it, and reviews the result.
+//
+// A cast that begins a statement holds its place there. Where the operand
+// would read as part of the line before, a block or a declaration, the rule
+// reports alone (#2372).
 func reportBooleanCastFix(ctx *Context, node, inner *shimast.Node, message string) {
   if inner == nil {
     ctx.Report(node, message)
@@ -152,7 +156,11 @@ func reportBooleanCastFix(ctx *Context, node, inner *shimast.Node, message strin
     shimast.GetExpressionPrecedence(inner) <= floor {
     text = "(" + text + ")"
   }
-  edit := TextEdit{Pos: editPos, End: node.End(), Text: text}
+  if spliceChangesStatementStart(src, node, editPos, text) {
+    ctx.Report(node, message)
+    return
+  }
+  edit := TextEdit{Pos: editPos, End: node.End(), Text: spliceText(src, editPos, node.End(), text)}
   if hasCommentBetween(src, editPos, keepStart) ||
     hasCommentBetween(src, keepEnd, node.End()) {
     ctx.ReportSuggestion(

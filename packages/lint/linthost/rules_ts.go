@@ -242,6 +242,7 @@ func preferAsConstAssertionEdits(file *shimast.SourceFile, typeNode *shimast.Nod
     return nil
   }
   edits := []TextEdit{}
+  outerPos, outerEnd := tokenRange(file, typeNode)
   for typeNode.Kind == shimast.KindParenthesizedType {
     parenthesized := typeNode.AsParenthesizedTypeNode()
     if parenthesized == nil || parenthesized.Type == nil {
@@ -262,10 +263,20 @@ func preferAsConstAssertionEdits(file *shimast.SourceFile, typeNode *shimast.Nod
     typeNode = parenthesized.Type
   }
   pos, end := tokenRange(file, typeNode)
-  if pos < 0 {
+  if pos < 0 || outerPos < 0 {
     return nil
   }
-  return append(edits, TextEdit{Pos: pos, End: end, Text: "const"})
+  // The literal may touch the words around it (`"a"as("a")`), and `const` may
+  // not. Trivia that survives between removed parentheses already parts them.
+  src := file.Text()
+  text := spliceText(src, outerPos, outerEnd, "const")
+  if strings.Trim(src[outerPos:pos], "(") != "" {
+    text = strings.TrimPrefix(text, " ")
+  }
+  if strings.Trim(src[end:outerEnd], ")") != "" {
+    text = strings.TrimSuffix(text, " ")
+  }
+  return append(edits, TextEdit{Pos: pos, End: end, Text: text})
 }
 
 // preferAsConstCheckAnnotation handles variable declarators and class
