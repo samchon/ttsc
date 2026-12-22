@@ -163,6 +163,7 @@ export function test_external_emit_provenance_reads_a_pinned_layout_in_process()
             binary: TestProject.TSGO_BINARY,
             cwd: root,
             env: process.env,
+            listsFiles: row.listed,
             project,
             runProbe: (...probe) => {
               queries++;

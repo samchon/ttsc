@@ -1871,6 +1871,7 @@ export namespace BuildExecution {
             args,
             binary: execution.tsgo.binary,
             project,
+            listsFiles: userListedFiles,
             cwd: execution.compilerSelection.compilerArgsCwd,
             additionalProjectRoots: [
               execution.projectRoot,
@@ -1901,6 +1902,7 @@ export namespace BuildExecution {
         args,
         binary: execution.tsgo.binary,
         project,
+        listsFiles: userListedFiles,
         cwd: execution.compilerSelection.compilerArgsCwd,
         additionalProjectRoots: [
           execution.projectRoot,

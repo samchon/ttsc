@@ -100,6 +100,13 @@ export function runExternalEmitProvenance(options: {
    */
   project?: ITtscParsedProjectConfig;
 
+  /**
+   * Whether the user's own options list the Program's files, so the listing stays
+   * in the displayed output. The caller says so because the answer of
+   * `--showConfig` omits `listFiles` (samchon/ttsc#2346).
+   */
+  listsFiles?: boolean;
+
   /** Consumer and configuration roots distinct from the invocation cwd. */
   additionalProjectRoots?: readonly string[];
 
@@ -200,9 +207,7 @@ export function runExternalEmitProvenance(options: {
         : compilerSourceList(lines, options.cwd);
   const sourceLines = new Set(observed ? [] : listed);
   const stdout =
-    probe === undefined ||
-    observed ||
-    probe.config.compilerOptions.listFiles === true
+    probe === undefined || observed || options.listsFiles === true
       ? result.stdout
       : result.stdout
           .split(/(?<=\n)/)
@@ -589,7 +594,6 @@ const PROVENANCE_OPTIONS = [
   "generateCpuProfile",
   "generateTrace",
   "jsx",
-  "listFiles",
   "noEmit",
   "outDir",
   "outFile",
