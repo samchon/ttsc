@@ -15,8 +15,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Seed ordered object populations and prune to literal byte budgets.
  * 2. Contrast an expired prepared lease with a real admitted and closed lease.
- * 3. Prune after a future marker and verify the external hard-link target.
- * 4. Resolve caller-owned caches and verify the entries remain untouched.
+ * 3. Prune a cache that links to objects outside it, and require those kept.
+ * 4. Prune after a future marker and verify the external hard-link target.
+ * 5. Resolve caller-owned caches and verify the entries remain untouched.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual cache collectors and the public root resolution used by preparation. It checks precise retained populations, external marker bytes, object content and maintenance-file absence.
  * @evidence contracts/testing.md#independent-expectations Authored byte counts and timestamps prescribe the budget and recency order. A 31-day-old artifact generation and a two-hour-old build lease exhaust their published lifetimes without using any output of the collectors as an oracle.
@@ -135,6 +136,34 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
     targetBytes: 8,
   });
   assert.deepEqual(uneven.map(fs.existsSync), [false, false, true]);
+
+  // A link in the cache leads to objects that are not the cache's to delete.
+  const linkedCache = path.join(root, "linked-objects");
+  const outside = path.join(root, "outside");
+  const foreign = [
+    writeObject(outside, "18", now - 30_000),
+    writeObject(outside, "19", now - 30_000),
+  ];
+  const own = writeObject(linkedCache, "17", now - 30_000);
+  fs.symlinkSync(
+    path.join(outside, "18"),
+    path.join(linkedCache, "18"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  // Windows lets only a privileged account link a file.
+  const link = path.join(linkedCache, "17", "linked");
+  if (process.platform !== "win32") fs.symlinkSync(foreign[1]!, link);
+  pruneGoBuildCacheRoot(linkedCache, {
+    force: true,
+    maxBytes: 0,
+    now,
+    protectedAgeMs: 0,
+    targetBytes: 0,
+  });
+  assert.equal(fs.existsSync(own), false);
+  assert.deepEqual(foreign.map(fs.existsSync), [true, true]);
+  if (process.platform !== "win32")
+    assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
 
   const rollback = path.join(root, "rollback");
   const old = writeObject(rollback, "20", now - 30_000);

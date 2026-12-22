@@ -4,11 +4,9 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
-import { LockHolder } from "../../../internal/LockHolder";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
-import { runHoldingLock } from "../../../internal/runHoldingLock";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { GoToolResolution } from "./GoToolResolution";
 import { GoWorkspaceEnvironment } from "./GoWorkspaceEnvironment";
@@ -18,7 +16,6 @@ import type { ITtscSourceBuildCachePaths } from "./ITtscSourceBuildCachePaths";
 import { NativeSourcePackages } from "./NativeSourcePackages";
 import { PluginBinaryUse } from "./PluginBinaryUse";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
-import type { PluginBuildLockLease } from "./PluginBuildLockLease";
 import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
 import { PluginContentIdentities } from "./PluginContentIdentities";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
@@ -26,7 +23,7 @@ import type { SourceBuildFilesystemOperations } from "./SourceBuildFilesystemOpe
 import { SourcePackageArtifacts } from "./SourcePackageArtifacts";
 import { SourcePluginAdmission } from "./SourcePluginAdmission";
 import { SourcePluginWorkspace } from "./SourcePluginWorkspace";
-import { acquirePluginBuildLock } from "./acquirePluginBuildLock";
+import { buildUnderPluginLock } from "./buildUnderPluginLock";
 import { computeCacheKey } from "./computeCacheKey";
 import { createExternalSourceSnapshotLayout } from "./createExternalSourceSnapshotLayout";
 import { ensureExecutableGoToolchain } from "./ensureExecutableGoToolchain";
@@ -37,13 +34,10 @@ import { pluginSourceDigest } from "./pluginSourceDigest";
 import { pruneGoBuildCacheRoot } from "./pruneGoBuildCacheRoot";
 import { prunePackageArtifactRoot } from "./prunePackageArtifactRoot";
 import { prunePluginCacheRoot } from "./prunePluginCacheRoot";
-import { reclaimPluginBuildLock } from "./reclaimPluginBuildLock";
-import { releasePluginBuildLock } from "./releasePluginBuildLock";
 import { resolveGoCompiler } from "./resolveGoCompiler";
 import { resolvePluginGoModule } from "./resolvePluginGoModule";
 import { resolveSourceBuildCachePaths } from "./resolveSourceBuildCachePaths";
 import { spawnGoTool } from "./spawnGoTool";
-import { waitForPluginBinary } from "./waitForPluginBinary";
 import { withGoBuildCacheLease } from "./withGoBuildCacheLease";
 
 /**
@@ -507,21 +501,26 @@ function buildSourcePluginAttempt(
     const label = opts.label ?? "source plugin";
     const quiet = opts.quiet === true;
     let compiled = false;
-    const built = buildUnderPluginLock(
+    const built = buildUnderPluginLock({
       cacheDir,
       binaryPath,
-      {
+      lockInfo: {
         label,
         pluginName: opts.pluginName,
         quiet,
       },
-      () =>
+      validateAdoption: () =>
         requireBuildEnvironment(
           environmentWitness,
           opts.pluginName,
           "lock-adoption",
         ),
-      (captureDirectory) => {
+      touch: () => touchCacheEntry(cacheDir),
+      onReleaseFailure: (failure) => {
+        if (failure instanceof PluginBuildEnvironmentChangedError)
+          failure.retryable = false;
+      },
+      build: (captureDirectory) => {
         OwnedSynchronousProcess.checkpoint();
         compiled = true;
         E2ETrace.capabilityResolution("plugin-build-cache-admission", {
@@ -570,7 +569,7 @@ function buildSourcePluginAttempt(
           ttscVersion: opts.ttscVersion,
         });
       },
-    );
+    });
     OwnedSynchronousProcess.checkpoint();
     E2ETrace.capabilityResolution("plugin-build-cache-admission", {
       pluginName: opts.pluginName,
@@ -999,187 +998,6 @@ function releaseSourceWorkspace(
       if (cacheDir !== undefined) SourceNativeRetirement.forget(cacheDir);
     },
     taskFailure,
-  );
-}
-
-/**
- * Build a source plugin while holding an exclusive cross-process lock for its
- * cache key, so concurrent fan-out (parallel suites, a benchmark, a worker
- * pool) shares a successful publication instead of building once per process. A
- * discarded transaction can rebuild under the same content key after a fresh
- * reading; the lock serializes each attempt rather than promising one build for
- * the key's entire lifetime.
- *
- * `<cacheDir>.lock.v3` is a persistent coordination directory. The adjacent
- * legacy `.lock` and older `.lock.v2` paths are separate namespaces: an old
- * holder or reclaimer cannot remove a v3 successor. A contender writes a
- * non-empty candidate and atomically renames it to `current`; only one rename
- * wins. The winner builds and publishes while every loser polls and reuses the
- * resulting binary. A loser distinguishes two ways a generation stops
- * blocking:
- *
- * - `released`: the holder retired `current` itself — it published, or its build
- *   threw and its `finally` freed the key. The loser simply retries the
- *   ordinary acquisition; nothing is stale and nothing is reported.
- * - `abandoned`: `current` still exists but its owner is provably absent or, in
- *   another process table such as another container, showed no sign of life
- *   while this loser watched (`LockHolder`). Unknown metadata is inconclusive
- *   regardless of its age. Only an actual abandonment observation permits
- *   retirement of that generation. One monotonic admission budget covers every
- *   retry; expiration throws without retiring a live or inconclusive owner.
- *
- * Retired generations remain as non-empty tombstones while their holder or
- * registered observers may still use the corresponding lease/fence. Release and
- * reclaim both rename `current` to the observed generation's deterministic
- * tombstone path. Once generation A is retired, a stale observer or old
- * finalizer for A cannot rename successor B there because replacing the
- * non-empty tombstone fails atomically. Pruning must prove the holder and every
- * recorded observer gone before removing that history. The persistent root
- * itself is retained, and `publishBuiltBinary`'s atomic rename remains defense
- * in depth.
- */
-function buildUnderPluginLock(
-  cacheDir: string,
-  binaryPath: string,
-  lockInfo: {
-    label: string;
-    pluginName: string;
-    quiet: boolean;
-  },
-  validateAdoption: () => void,
-  build: (captureDirectory: string) => string,
-): string {
-  const lockDir = `${cacheDir}.lock`;
-  const retirementRoot =
-    PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir);
-  const idle = { lastProgressAt: performance.now() };
-  for (;;) {
-    OwnedSynchronousProcess.checkpoint();
-    SourceNativeRetirement.assertAvailable(retirementRoot);
-    if (
-      !SourceNativeRetirement.isProtected(retirementRoot) &&
-      fs.existsSync(binaryPath) &&
-      PluginBinaryUse.holds(cacheDir)
-    ) {
-      validateAdoption();
-      OwnedSynchronousProcess.checkpoint();
-      touchCacheEntry(cacheDir);
-      return binaryPath;
-    }
-    const remaining =
-      PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_WAIT_MS -
-      (performance.now() - idle.lastProgressAt);
-    if (remaining <= 0) {
-      throw new Error(
-        `ttsc: timed out waiting for ${lockInfo.label} "${lockInfo.pluginName}" ` +
-          `at ${lockDir}; no active generation was retired` +
-          (SourceNativeRetirement.describeProtection(retirementRoot) ?? ""),
-      );
-    }
-    let lease: PluginBuildLockLease | null;
-    // Registration must serialize with the public collector even when its
-    // scheduling is caller-managed. A failed ownership primitive cannot
-    // safely return a pathname that another collector may remove.
-    lease = acquirePluginBuildLock(lockDir);
-    if (lease === null) {
-      const waited = waitForPluginBinary({
-        binaryPath,
-        lockDir,
-        lockInfo,
-        idle,
-        timeoutMs: PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_WAIT_MS,
-      });
-      if (waited.outcome === "published") {
-        // Publication is not reader admission: reacquire the key to register
-        // this consumer before returning the shared executable pathname.
-        OwnedSynchronousProcess.sleep(Math.min(10, remaining));
-        continue;
-      }
-      if (waited.outcome === "abandoned") {
-        // Retire only the generation that produced this observation. Losing
-        // the rename race means another waiter (or the holder's normal
-        // finalizer) already made progress, so do not report a stale result as
-        // an abandonment.
-        if (reclaimPluginBuildLock(lockDir, waited.fence)) {
-          reportPluginLockSteal(lockDir, binaryPath, lockInfo, waited.reason);
-        }
-      }
-      // "released" needs no repair: the holder freed the key normally (its
-      // build published or failed), so retry the ordinary atomic acquisition.
-      // Reporting a steal or force-removing the path here would misclassify a
-      // routine handoff as abandonment.
-      continue;
-    }
-    const held = lease;
-    let buildFailure: unknown;
-    return runHoldingLock(
-      () => {
-        try {
-          OwnedSynchronousProcess.checkpoint();
-          // Re-check under the lock: a previous holder may have just published.
-          if (fs.existsSync(binaryPath)) {
-            validateAdoption();
-            OwnedSynchronousProcess.checkpoint();
-            PluginBinaryUse.retain(cacheDir);
-            touchCacheEntry(cacheDir);
-            return binaryPath;
-          }
-          // A build blocks this thread for minutes.
-          LockHolder.sustain(retirementRoot, held.generation);
-          const binary = build(
-            path.join(
-              retirementRoot,
-              PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CURRENT_DIR,
-              PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CAPTURE_DIR,
-            ),
-          );
-          OwnedSynchronousProcess.checkpoint();
-          PluginBinaryUse.retain(cacheDir);
-          return binary;
-        } catch (error) {
-          buildFailure = error;
-          throw error;
-        }
-      },
-      () => releasePluginBuildLock(lockDir, held),
-      (error) => {
-        if (buildFailure instanceof PluginBuildEnvironmentChangedError)
-          buildFailure.retryable = false;
-        reportPluginLockRelease(lockDir, lockInfo, error);
-      },
-    );
-  }
-}
-
-function reportPluginLockRelease(
-  lockDir: string,
-  lockInfo: {
-    label: string;
-    pluginName: string;
-  },
-  error: unknown,
-): void {
-  process.stderr.write(
-    `ttsc: could not finish cleanup for the ${lockInfo.label} "${lockInfo.pluginName}" ` +
-      `cache lock at ${lockDir} (${error instanceof Error ? error.message : String(error)}); ` +
-      `unconfirmed ownership or completion may defer later cache work\n`,
-  );
-}
-
-function reportPluginLockSteal(
-  lockDir: string,
-  binaryPath: string,
-  lockInfo: {
-    label: string;
-    pluginName: string;
-    quiet: boolean;
-  },
-  reason: string,
-): void {
-  if (lockInfo.quiet) return;
-  process.stderr.write(
-    `ttsc: reclaiming abandoned ${lockInfo.label} "${lockInfo.pluginName}" ` +
-      `cache lock at ${lockDir}; binary=${binaryPath} (${reason})\n`,
   );
 }
 

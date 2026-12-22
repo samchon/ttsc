@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { resolveSafeCacheCleanupTargets } from "../../../../../packages/ttsc/src/internal/resolveSafeCacheCleanupTargets";
 import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessOwnedDirectory";
+import { claimRuntimeProjectDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/claimRuntimeProjectDirectory";
 import { resolveRuntimeCleanTargets } from "../../../../../packages/ttsc/src/launcher/internal/runtime/resolveRuntimeCleanTargets";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -20,6 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    retarget the index and assert the deletion target remains the original.
  * 2. Retarget another index just after its directory is listed for sweeping.
  * 3. Assert the original dead run is swept and the victim's data survives.
+ * 4. Claim a run through a linked index and retarget the index: the run knows its
+ *    physical path, so it ends there. An index outside the cache is refused.
  *
  * @evidence contracts/testing.md#behavioral-verification resolveRuntimeCleanTargets and resolveSafeCacheCleanupTargets must retain the original physical stale target; ProcessOwnedDirectory.sweep must delete the original stale run while preserving victim bytes after retargeting.
  * @evidence contracts/testing.md#independent-expectations The native probe must answer ESRCH for a pid the system gives to no process; the current PID is independently probed live. Literal original paths and victim bytes define expectations independently of the product's ownership classifier.
@@ -102,6 +105,42 @@ export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
         fs.readFileSync(path.join(sweepVictim, "stale", "keep.txt"), "utf8"),
         "victim",
       ),
+    );
+  });
+
+  check("claim through a linked index", () => {
+    const runtime = path.join(fs.realpathSync.native(root), "claims");
+    const index = path.join(runtime, "project");
+    const target = path.join(runtime, "claim-original");
+    const other = path.join(runtime, "claim-victim");
+    fs.mkdirSync(target, { recursive: true });
+    fs.symlinkSync(target, index, linkKind());
+    const claimed = claimRuntimeProjectDirectory(runtime, "run");
+    assert.equal(claimed, path.join(target, "run"));
+    recordOwner(path.join(other, "run"), deadPid);
+    fs.writeFileSync(path.join(other, "run", "keep.txt"), "victim");
+    replaceLink(index, other);
+
+    // What the claiming run removes is named by the path it was given.
+    ProcessOwnedDirectory.relinquish(claimed);
+    assert.deepEqual(fs.readdirSync(claimed), []);
+    fs.rmSync(claimed, { recursive: true });
+    assert.deepEqual(fs.readdirSync(target), []);
+    assert.deepEqual(fs.readdirSync(path.join(other, "run")).sort(), [
+      "keep.txt",
+      `owner-${deadPid}.json`,
+    ]);
+
+    const outside = path.join(fs.realpathSync.native(root), "claim-outside");
+    recordOwner(path.join(outside, "run"), deadPid);
+    replaceLink(index, outside);
+    assert.throws(
+      () => claimRuntimeProjectDirectory(runtime, "run"),
+      /unsafe run index outside its runtime cache/,
+    );
+    assert.equal(
+      fs.existsSync(path.join(outside, "run", `owner-${deadPid}.json`)),
+      true,
     );
   });
   if (failures.length)
