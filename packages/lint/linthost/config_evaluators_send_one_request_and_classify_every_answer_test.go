@@ -29,6 +29,8 @@ import (
 //  2. Give each evaluator every class of answer, from a complete result to a
 //     killed process that left one, and require the value or the exact failure.
 //  3. Require that the private directory is gone after each.
+//  4. Refuse the symbolic link and the junction to the modules of a project on
+//     each platform, and compare the calls and the failure.
 //
 // @evidence contracts/testing.md#behavioral-verification Runs both production evaluators to the point where the process would start, and passes what they return for each answer.
 // @evidence contracts/testing.md#independent-expectations Node's and ttsx's command lines, the literal result envelope of config_evaluation.cjs and the authored messages define the contract.
@@ -323,6 +325,38 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
         !reflect.DeepEqual(evaluated.dependencyEntries, map[string][]string{project: {"lint.config.js"}}) {
         t.Errorf("%s: watches %v, %v and %v", name, evaluated.dependencies, evaluated.dependencyDirectories, evaluated.dependencyEntries)
       }
+    }
+  }
+
+  // An account without the privilege for a symbolic link gets a junction.
+  refused, unlinked := errors.New("privilege not held"), errors.New("no junction")
+  for _, scenario := range []struct {
+    goos              string
+    symlink, junction error
+    calls             []string
+    want              string
+  }{
+    {"windows", nil, unlinked, []string{"symlink modules link"}, ""},
+    {"windows", refused, nil, []string{"symlink modules link", "junction link modules"}, ""},
+    {"windows", refused, unlinked, []string{"symlink modules link", "junction link modules"}, "@ttsc/lint: link config node_modules modules: privilege not held (junction fallback: no junction)"},
+    {"linux", refused, nil, []string{"symlink modules link"}, "@ttsc/lint: link config node_modules modules: privilege not held"},
+  } {
+    calls := []string{}
+    record := func(kind string, answer error) func(string, string) error {
+      return func(first, second string) error {
+        calls = append(calls, kind+" "+first+" "+second)
+        return answer
+      }
+    }
+    message := ""
+    if err := linkNodeModules(scenario.goos, "modules", "link", record("symlink", scenario.symlink), record("junction", scenario.junction)); err != nil {
+      message = err.Error()
+      if !errors.Is(err, refused) {
+        t.Errorf("%s lost the refusal: %v", scenario.goos, err)
+      }
+    }
+    if message != scenario.want || !slices.Equal(calls, scenario.calls) {
+      t.Errorf("%s: calls %q error %q, want %q and %q", scenario.goos, calls, message, scenario.calls, scenario.want)
     }
   }
 }
