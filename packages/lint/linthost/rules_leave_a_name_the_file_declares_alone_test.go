@@ -17,6 +17,8 @@ import (
 //  2. Declare the name in front of the same source, and require none.
 //  3. Import the name from the Node module that exports the built-in, and
 //     require the finding again.
+//  4. Import the module under another name and the name from another module, and
+//     require that the module decides.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine runs each registered rule on parsed source and returns its findings.
 // @evidence contracts/testing.md#independent-expectations The scopes of ECMAScript decide which value a name has, and the documentation of Node names the modules that export its globals.
@@ -39,6 +41,7 @@ func TestRulesLeaveANameTheFileDeclaresAlone(t *testing.T) {
     {rule: "solid/no-proxy-apis", name: "Proxy", source: "import 'solid-js'; Proxy.revocable(a, b);"},
     {rule: "unicorn/better-regex", name: "RegExp", source: "new RegExp('[0-9]');"},
     {rule: "unicorn/consistent-date-clone", name: "Date", source: "new Date(a.getTime());"},
+    {rule: "unicorn/consistent-assert", name: "assert", source: "assert.equal(a, b);"},
     {rule: "unicorn/no-new-buffer", name: "Buffer", source: "new Buffer(1);", module: "buffer"},
     {rule: "unicorn/no-unnecessary-array-splice-count", name: "Number", source: "a.splice(1, Number.POSITIVE_INFINITY);"},
     {rule: "unicorn/no-unnecessary-slice-end", name: "Infinity", source: "a.slice(1, Infinity);"},
@@ -46,7 +49,11 @@ func TestRulesLeaveANameTheFileDeclaresAlone(t *testing.T) {
     {rule: "unicorn/prefer-code-point", name: "String", source: "String.fromCharCode(1);"},
     {rule: "unicorn/prefer-date-now", name: "Date", source: "+new Date();"},
     {rule: "unicorn/prefer-date-now", name: "Date", source: "new Date().getTime();"},
+    {rule: "unicorn/prefer-event-target", name: "EventEmitter", source: "new EventEmitter();", module: "node:events"},
+    {rule: "unicorn/prefer-import-meta-properties", name: "fileURLToPath", source: "fileURLToPath(import.meta.url);", module: "node:url"},
     {rule: "unicorn/prefer-json-parse-buffer", name: "JSON", source: "JSON.parse(a.toString());"},
+    // The label "utf-8" is right for the decoder and wrong everywhere else.
+    {rule: "unicorn/text-encoding-identifier-case", name: "TextDecoder", source: "new TextDecoder('utf8');", module: "util"},
   } {
     if count(row.rule, row.source) == 0 {
       t.Errorf("%s reports nothing for %s", row.rule, row.source)
@@ -56,6 +63,21 @@ func TestRulesLeaveANameTheFileDeclaresAlone(t *testing.T) {
     }
     if row.module != "" && count(row.rule, "import { "+row.name+" } from '"+row.module+"'; "+row.source) == 0 {
       t.Errorf("%s reports nothing for the %s of %s", row.rule, row.name, row.module)
+    }
+  }
+  // A module that is the built-in itself gives it to any name, and the same
+  // name from another module is another value.
+  for source, want := range map[string]int{
+    "import check from 'node:assert'; check.equal(a, b);":                  1,
+    "import { strict as assert } from 'node:assert'; assert.equal(a, b);":  0,
+    "import { assert } from 'chai'; assert.equal(a, b);":                   0,
+    "import Emitter from 'events'; new Emitter();":                         1,
+    "import { EventEmitter } from '@angular/core'; new EventEmitter();":    0,
+    "import * as url from 'node:url'; url.fileURLToPath(import.meta.url);": 1,
+  } {
+    if got := count("unicorn/consistent-assert", source) + count("unicorn/prefer-event-target", source) +
+      count("unicorn/prefer-import-meta-properties", source); got != want {
+      t.Errorf("%s has %d findings, want %d", source, got, want)
     }
   }
 }

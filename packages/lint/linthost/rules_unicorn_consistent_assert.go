@@ -5,11 +5,10 @@
 // hold the stronger invariant. The rule pins the strict variants so
 // equality assertions don't silently accept type coercions.
 //
-// AST-only: visit each `CallExpression`. Match a callee of the shape
-// `assert.equal` or `assert.notEqual` (a `PropertyAccessExpression`
-// whose object identifier is `assert` and method name is one of the
-// loose-equality pair). The diagnostic anchors on the call so editors
-// can offer a strict-variant fix at the same position.
+// Visit each `CallExpression` and match a callee whose object is the module
+// `node:assert` and whose method is one of the loose-equality pair. The
+// `equal` of its `strict` export, and of an `assert` from another library, is
+// left alone. The diagnostic anchors on the call.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/consistent-assert.md
 package linthost
 
@@ -31,15 +30,12 @@ func (unicornConsistentAssert) Check(ctx *Context, node *shimast.Node) {
   if access == nil || access.Expression == nil {
     return
   }
-  if identifierText(access.Expression) != "assert" {
-    return
-  }
   switch identifierText(access.Name()) {
   case "equal", "notEqual":
-  default:
-    return
+    if readsNodeGlobal(ctx, access.Expression, "assert", "assert") {
+      ctx.Report(node, "Use the strict variant — `assert.strictEqual` / `assert.notStrictEqual`.")
+    }
   }
-  ctx.Report(node, "Use the strict variant — `assert.strictEqual` / `assert.notStrictEqual`.")
 }
 
 func init() {
