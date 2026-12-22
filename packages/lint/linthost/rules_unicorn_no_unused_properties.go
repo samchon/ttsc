@@ -216,7 +216,7 @@ func unusedPropertiesCollectReferences(
   if len(bySymbol) == 0 {
     return
   }
-  walkDescendants(root, func(child *shimast.Node) {
+  walkDescendantsWithJSDoc(root, func(child *shimast.Node) {
     if child.Kind != shimast.KindIdentifier {
       return
     }

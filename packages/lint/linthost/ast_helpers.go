@@ -507,7 +507,11 @@ func stringLiteralText(node *shimast.Node) string {
   return ""
 }
 
-// walkDescendants visits node and every child below it, depth-first.
+// walkDescendants visits node and every child the code below it spells,
+// depth-first. It leaves out what the parser copied from a JSDoc comment, as
+// the engine does for built-in rules: a finding there blames a comment, and a
+// fix would rewrite it. A search for the uses of a name takes
+// walkDescendantsWithJSDoc.
 //
 // The naive recursive shape `node.ForEachChild(func(child) bool {
 // walkDescendants(child, visit); return false })` allocates one
@@ -526,9 +530,21 @@ func walkDescendants(node *shimast.Node, visit func(*shimast.Node)) {
   w.walk(node)
 }
 
+// walkDescendantsWithJSDoc visits node and every child below it, also the types
+// of JSDoc comments, which use the names of the code.
+func walkDescendantsWithJSDoc(node *shimast.Node, visit func(*shimast.Node)) {
+  if node == nil {
+    return
+  }
+  w := &descendantsWalker{visit: visit, jsdoc: true}
+  w.childCB = w.visitChild
+  w.walk(node)
+}
+
 type descendantsWalker struct {
   visit   func(*shimast.Node)
   childCB func(*shimast.Node) bool
+  jsdoc   bool
 }
 
 func (w *descendantsWalker) walk(node *shimast.Node) {
@@ -540,7 +556,9 @@ func (w *descendantsWalker) walk(node *shimast.Node) {
 }
 
 func (w *descendantsWalker) visitChild(child *shimast.Node) bool {
-  w.walk(child)
+  if w.jsdoc || !isJSDocGraft(child) {
+    w.walk(child)
+  }
   return false
 }
 

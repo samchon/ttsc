@@ -596,7 +596,7 @@ func collectUnicornPreventAbbreviationsOccupiedReferences(
   root *shimast.Node,
   occupied map[string][]unicornPreventAbbreviationsOccupiedName,
 ) {
-  walkDescendants(root, func(node *shimast.Node) {
+  walkDescendantsWithJSDoc(root, func(node *shimast.Node) {
     if node.Kind != shimast.KindIdentifier || !unicornPreventAbbreviationsIsNameReference(node) {
       return
     }
@@ -911,7 +911,7 @@ func collectUnicornPreventAbbreviationsReferences(
   bySymbol map[*shimast.Symbol]*unicornPreventAbbreviationsBinding,
   byDeclaration map[*shimast.Node]*unicornPreventAbbreviationsBinding,
 ) {
-  walkDescendants(root, func(node *shimast.Node) {
+  walkDescendantsWithJSDoc(root, func(node *shimast.Node) {
     if node.Kind != shimast.KindIdentifier {
       return
     }

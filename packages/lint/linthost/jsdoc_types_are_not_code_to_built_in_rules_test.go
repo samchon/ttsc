@@ -1,11 +1,15 @@
 package linthost
 
 import (
+  "encoding/json"
   "path/filepath"
   "slices"
   "testing"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcore "github.com/microsoft/typescript-go/shim/core"
+  shimparser "github.com/microsoft/typescript-go/shim/parser"
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
@@ -22,6 +26,7 @@ import (
 //  3. In JavaScript, require only the finding of the code inside a cast and those
 //     of a contributor rule, which still receives the copied types.
 //  4. In TypeScript, require every rule to report.
+//  5. Repeat with a rule that takes options and walks the file by itself.
 //
 // @evidence contracts/testing.md#behavioral-verification The real parser copies the comment types and the real Engine dispatches the registered rules with the Program's checker over both files; complete rule and line lists are compared.
 // @evidence contracts/testing.md#independent-expectations JavaScript has no type annotation, so typescript-eslint, whose syntax tree holds none for a comment, reports none; the authored line of each annotation defines the TypeScript findings.
@@ -41,6 +46,7 @@ func TestJSDocTypesAreNotCodeToBuiltInRules(t *testing.T) {
     "typescript/no-inferrable-types":     SeverityError,
     "typescript/prefer-as-const":         SeverityError,
     "typescript/prefer-return-this-type": SeverityError,
+    "unicorn/prevent-abbreviations":      SeverityError,
   }
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
@@ -60,6 +66,8 @@ export class Chain {
   next() { return this; }
 }
 export const wrapped = /** @type {any} */ (() => { debugger; });
+/** @type {(err: Error) => void} */
+export const handle = () => {};
 `)
   writeFile(t, filepath.Join(root, "typed.ts"), `export function read(value: any) { return value; }
 export let count: number = 1;
@@ -69,6 +77,7 @@ export class Chain {
   next(): Chain { return this; }
 }
 export const wrapped = (() => { debugger; }) as any;
+export const handle: (err: Error) => void = () => {};
 `)
   found := func(line int, name string) ruleExpectation {
     return ruleExpectation{Rule: name, Severity: SeverityError, Line: line}
@@ -89,6 +98,7 @@ export const wrapped = (() => { debugger; }) as any;
       found(8, metadata.name),
       found(8, "no-debugger"),
       found(8, "typescript/no-explicit-any"),
+      found(9, "unicorn/prevent-abbreviations"),
     },
   }
 
@@ -119,6 +129,27 @@ export const wrapped = (() => { debugger; }) as any;
     name := filepath.Base(string(file.FileName()))
     if actual := normalizeRuleFindings(file, found); !slices.Equal(actual, expected[name]) {
       t.Errorf("%s findings:\nwant %+v\ngot  %+v", name, expected[name], actual)
+    }
+  }
+
+  // A rule that visits the file and walks by itself takes the same view.
+  restricted, err := newRuleSnapshotEngine("typescript/no-restricted-types", json.RawMessage(`{"types":{"Foo":true}}`))
+  if err != nil {
+    t.Fatal(err)
+  }
+  for _, row := range []struct {
+    name, source string
+    kind         shimcore.ScriptKind
+    want         int
+  }{
+    {"/virtual/script.js", "/** @type {Foo} */\nlet value;\n", shimcore.ScriptKindJS, 0},
+    {"/virtual/typed.ts", "let value: Foo;\n", shimcore.ScriptKindTS, 1},
+  } {
+    file := shimparser.ParseSourceFile(shimast.SourceFileParseOptions{
+      FileName: shimtspath.RootedFilePathFromAbsolute(row.name),
+    }, row.source, row.kind)
+    if found := restricted.Run([]*shimast.SourceFile{file}, nil); len(found) != row.want {
+      t.Errorf("%s: %d restricted types, want %d", row.name, len(found), row.want)
     }
   }
 }

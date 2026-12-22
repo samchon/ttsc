@@ -58,8 +58,8 @@ func TestSuggestionRulesAskOnlyForAnEqualForm(t *testing.T) {
     {"require-yield", "function* f() { a; } f(function* () { () => 1; }); class A { *b() { return 1; } }", "", []string{"function* f() { a; }", "function* () { () => 1; }", "*b() { return 1; }"}},
     {"require-yield", "function* f() {} function* g() { if (a) { yield; } } function h() { a; } declare function* i(): any;", "", nil},
 
-    {"no-regex-spaces", "f(/a  b/, /[a]  b/, /a   /);", "", []string{"/a  b/", "/[a]  b/", "/a   /"}},
-    {"no-regex-spaces", "f(/[[a]  b]/v, /[a  b]/, /[[a  b]/, /\\[ a /, /a \\  b/, /a {2}/);", "", nil},
+    {"no-regex-spaces", "f(/a  b/, /[a]  b/, /a   /, /[[a]  b/);", "", []string{"/a  b/", "/[a]  b/", "/a   /", "/[[a]  b/"}},
+    {"no-regex-spaces", "f(/[[a]  b]/v, /[a  b]/, /[[a  b]/, /\\[ a /, /a \\  b/, /a {2}/, /][a  b]/);", "", nil},
 
     {"no-undefined", "f(undefined, { undefined, [undefined]: 1, a: undefined });", "", []string{"undefined", "undefined", "undefined", "undefined"}},
     {"no-undefined", "a.undefined; f({ undefined: 1 }); class A { undefined = 1; } class B { undefined() {} } class C { get undefined() { return 1; } } enum E { undefined } interface I { undefined: 1; }", "", nil},

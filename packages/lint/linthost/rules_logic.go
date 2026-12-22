@@ -698,8 +698,8 @@ func isConstantExpression(file *shimast.SourceFile, node *shimast.Node, conditio
     case shimast.KindAmpersandAmpersandEqualsToken:
       return condition && decidesLogicalExpression(expr.Right, shimast.KindAmpersandAmpersandToken)
     case shimast.KindBarBarToken, shimast.KindAmpersandAmpersandToken, shimast.KindQuestionQuestionToken:
-      return left(condition) && right(condition) ||
-        decidesLogicalExpression(expr.Left, operator) ||
+      // `(x || true) || y` is always truthy, but its value is that of `x`.
+      return left(condition) && (right(condition) || decidesLogicalExpression(expr.Left, operator)) ||
         condition && decidesLogicalExpression(expr.Right, operator)
     case shimast.KindInKeyword:
       return false

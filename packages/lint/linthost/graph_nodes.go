@@ -155,9 +155,10 @@ func collectProjectGraphNodes(stderr io.Writer, cycle *projectCycle) graphPublic
     if snapshot.State == nil {
       continue
     }
-    nodes, sources := ruleGraphNodes(stderr, name, provider, result, snapshot)
+    nodes, sources, known := ruleGraphNodes(stderr, name, provider, result, snapshot)
     published.nodes = append(published.nodes, nodes...)
     pending = append(pending, sources...)
+    anySource = anySource || !known
   }
   published.nodes = dropUnusableGraphNodes(published.nodes)
   if anySource {
@@ -184,13 +185,17 @@ func anyPendingSource() *[]string { return &[]string{} }
 //
 // The barrier matches the metadata-inspection contract: a contributor panicking
 // while describing itself loses its contribution rather than the process.
+//
+// known is false when the rule has artifacts to add that pending does not name:
+// it panicked, or it named a source that is no project input. Any change can
+// then complete its set.
 func ruleGraphNodes(
   stderr io.Writer,
   name string,
   provider publicrule.GraphRule,
   result projectCycleResult,
   snapshot publicrule.ProjectRuleResult,
-) (nodes []publicrule.GraphNode, pending []string) {
+) (nodes []publicrule.GraphNode, pending []string, known bool) {
   if stderr == nil {
     stderr = os.Stderr
   }
@@ -202,7 +207,7 @@ func ruleGraphNodes(
         name,
         recovered,
       )
-      nodes, pending = nil, nil
+      nodes, pending, known = nil, nil, false
     }
   }()
   context := &publicrule.GraphContext{
@@ -214,18 +219,20 @@ func ruleGraphNodes(
   nodes = provider.GraphNodes(context)
   withheld, ok := provider.(publicrule.GraphPendingRule)
   if !ok {
-    return nodes, nil
+    return nodes, nil, true
   }
+  known = true
   root := projectInputRoot(result.identity)
   for _, input := range withheld.PendingGraphInputs(context) {
     source, err := normalizeProjectInput(root, input)
     if err != nil {
       fmt.Fprintf(stderr, "@ttsc/lint: project rule %q pending graph input: %v\n", name, err)
+      known = false
       continue
     }
     pending = append(pending, source)
   }
-  return nodes, pending
+  return nodes, pending, known
 }
 
 // dropUnusableGraphNodes removes what a consumer cannot index, and repairs the

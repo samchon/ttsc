@@ -310,7 +310,7 @@ func classExtendsAnother(class *shimast.Node) bool {
 // nested function-like scopes so a `this` inside an inner arrow does
 // not get attributed to the surrounding constructor. A field value and a
 // static block of a nested class have a `this` of their own, too, while the
-// computed name of a field runs in the constructor.
+// computed name of any member runs in the constructor.
 func walkConstructorBody(body *shimast.Node, visit func(*shimast.Node)) {
   if body == nil {
     return
@@ -320,11 +320,11 @@ func walkConstructorBody(body *shimast.Node, visit func(*shimast.Node)) {
     if n == nil {
       return
     }
-    if n != body && isFunctionLikeKind(n) || n.Kind == shimast.KindClassStaticBlockDeclaration {
+    if n != body && isFunctionLikeKind(n) || n.Kind == shimast.KindPropertyDeclaration {
+      walk(n.Name())
       return
     }
-    if n.Kind == shimast.KindPropertyDeclaration {
-      walk(n.Name())
+    if n.Kind == shimast.KindClassStaticBlockDeclaration {
       return
     }
     visit(n)

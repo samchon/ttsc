@@ -30,6 +30,7 @@ func TestCoreLogicRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"for-direction", "for (; n > i; i--) {} for (; 0 < i; i++) {} for (; (i < 9); (i -= +1)) {}", []string{"i--", "i++", "(i -= +1)"}},
     {"for-direction", "for (; i > 0; i += step) {} for (; i < 9; i -= f()) {} for (; i < 9; i -= -step) {} for (; i < 9; i -= 0) {}", nil},
     {"for-direction", "for (; i < n; n--) {} for (; n > i; i++) {} for (; i < 9; j--) {} for (; i !== 9; i--) {} for (; i < 9; i *= 2) {}", nil},
+    {"for-direction", "for (; i < 9; i -= ~1) {} for (; i < 9n; i -= 0n) {} for (; i < 9n; i -= 1n) {}", []string{"i -= 1n"}},
 
     {"no-cond-assign", "x((a = b) ? c : d);", []string{"a = b"}},
     {"no-cond-assign", "while (a = b) {} do {} while (a += b); for (; a = b; ) {}", []string{"a = b", "a += b", "a = b"}},
@@ -41,6 +42,8 @@ func TestCoreLogicRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"no-constant-condition", "if (`a${x}`) {} if (`${x}a`) {} if (`${x}a${y}`) {} if (`${1}`) {} if ([1, , ...'a'] + '') {}", []string{"`a${x}`", "`${x}a`", "`${x}a${y}`", "`${1}`", "[1, , ...'a'] + ''"}},
     {"no-constant-condition", "if (`${x}`) {} if (`${x}${y}`) {} if (typeof x === 'a') {} if (x || 1) {} if (x && true) {} if (x += 1) {} if (x ??= true) {}", nil},
     {"no-constant-condition", "if ([x] == y) {} if ([x] + '') {} if ({} === {}) {} if ('a' in {}) {} if (-x) {} if (x, y) {} if (x = y) {} if (f()) {} if (x ?? 1) {}", nil},
+    {"no-constant-condition", "if ((x || true) === 1) {} if ((x || true || y) === 1) {} if ((x && false && y) === 1) {} if ((x ||= true) === 1) {} if ((x &&= false) === 1) {} if (`a${x}` === 'b') {} if (x || void 0) {}", nil},
+    {"no-constant-condition", "if ((true || x) === 1) {} if (x || true || y) {} if (![x]) {} if (x && void 0) {} if (x || (true || y)) {}", []string{"(true || x) === 1", "x || true || y", "![x]", "x && void 0", "x || (true || y)"}},
     {"no-constant-condition", "while (true) {} for (;;) {}", nil},
     {"no-constant-condition", "while (1) {} do {} while (true); for (; true; ) {} x(1 ? a : b);", []string{"1", "true", "true", "1"}},
 
@@ -54,6 +57,7 @@ func TestCoreLogicRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"no-this-before-super", "class A extends B { constructor() { super(this.a); this.b; } }", []string{"this"}},
     {"no-this-before-super", "class A extends B { constructor() { super['a']; super(super.b); super.c; } }", []string{"super['a']", "super.b"}},
     {"no-this-before-super", "class A extends B { constructor() { x(class { [this.k] = 1; }); super(); } }", []string{"this"}},
+    {"no-this-before-super", "class A extends B { constructor() { x(class { [this.k]() {} get [this.l]() { return 1; } }, { [this.m]() {} }); super(); } }", []string{"this", "this", "this"}},
     {"no-this-before-super", "class A extends B { constructor() { x(class { y = this.z; static { this.w; } f() { this.v; } }); super(); } }", nil},
     {"no-this-before-super", "class A extends B { constructor() { this.a; } }", []string{"this"}},
     {"no-this-before-super", "class A { constructor() { this.a; } } class C implements D { constructor() { this.a; } }", nil},
@@ -76,6 +80,7 @@ func TestCoreLogicRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"no-unsafe-optional-chaining", "x in a?.b; x instanceof a?.b; for (const x of a?.b) {} class C extends (a?.b) {}", []string{"a?.b", "a?.b", "a?.b", "(a?.b)"}},
     {"no-unsafe-optional-chaining", "const { c } = a?.b; const [d] = a?.b; ({ c } = a?.b); [d] = a?.b;", []string{"a?.b", "a?.b", "a?.b", "a?.b"}},
     {"no-unsafe-optional-chaining", "(c && a?.b).d; (a?.b && c).d; (c || a?.b).d; (c ? a?.b : 1).d; (c, a?.b).d;", []string{"(c && a?.b).d", "(a?.b && c).d", "(c || a?.b).d", "(c ? a?.b : 1).d", "(c, a?.b).d"}},
+    {"no-unsafe-optional-chaining", "(c ? 1 : a?.b).d; (c ?? a?.b).d;", []string{"(c ? 1 : a?.b).d", "(c ?? a?.b).d"}},
     {"no-unsafe-optional-chaining", "async () => (await a?.b).c;", []string{"(await a?.b).c"}},
     {"no-unsafe-optional-chaining", "(a?.b || c).d; (a?.b ?? c).d; (a?.b, c).d; f({ ...a?.b }); a?.b in x; const c = a?.b; c = a?.b; a?.b === c; for (const x in a?.b) {}", nil},
 

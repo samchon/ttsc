@@ -52,6 +52,12 @@ func TestFixNoWrapperObjectTypesSkipsUserShadowedName(t *testing.T) {
     },
     "function type parameter": func(n string) string { return "type F = <" + n + ">(v: " + n + ") => void;" },
     "mapped type":             func(n string) string { return "type M<T> = { [" + n + " in keyof T]: " + n + " };" },
+    "inferred type": func(n string) string {
+      return "type A<T> = T extends { a: (infer " + n + ")[] } ? { b: " + n + " } : never;"
+    },
+    "inferred beside a nested condition": func(n string) string {
+      return "type A<T> = T extends (T extends infer U ? infer " + n + " : 1) ? " + n + " : never;"
+    },
     "function body": func(n string) string {
       return "function f() { type " + n + " = 1; return () => { let v: " + n + "; }; }"
     },
@@ -73,7 +79,13 @@ func TestFixNoWrapperObjectTypesSkipsUserShadowedName(t *testing.T) {
     "sibling block":     func(n string) string { return "{ type Function = 1; type String = 1; } let v: " + n + ";" },
     "sibling class":     func(n string) string { return "class A<Function, String> {} let v: " + n + ";" },
     "sibling namespace": func(n string) string { return "namespace A { class Function {} class String {} } let v: " + n + ";" },
-    "other names":       func(n string) string { return "type Strings = 1; function f<T>() { let v: " + n + "; }" },
+    "false branch": func(n string) string {
+      return "type A<T> = T extends [infer Function, infer String] ? 1 : " + n + ";"
+    },
+    "nested condition": func(n string) string {
+      return "type A<T> = T extends (T extends [infer Function, infer String] ? 1 : 2) ? " + n + " : 3;"
+    },
+    "other names": func(n string) string { return "type Strings = 1; function f<T>() { let v: " + n + "; }" },
   } {
     t.Run("reported beside "+name, func(t *testing.T) {
       assertFixSnapshot(t, wrapper, source("String"), source("string"))

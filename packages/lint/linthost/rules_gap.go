@@ -303,9 +303,16 @@ func (noWrapperObjectTypes) Check(ctx *Context, node *shimast.Node) {
 // It classifies syntax, not the referenced type's resolved symbol, and runs
 // only for a reference that spells one of the few global names.
 func scopeShadowsGlobalType(node *shimast.Node, name string) bool {
-  for scope := node.Parent; scope != nil; scope = scope.Parent {
+  child := node
+  for scope := node.Parent; scope != nil; child, scope = scope, scope.Parent {
     var parameters *shimast.NodeList
     switch scope.Kind {
+    case shimast.KindConditionalType:
+      // Only the true branch sees what the `extends` type infers.
+      conditional := scope.AsConditionalTypeNode()
+      if child == conditional.TrueType && typeInfersName(conditional.ExtendsType, name) {
+        return true
+      }
     case shimast.KindSourceFile,
       shimast.KindBlock,
       shimast.KindModuleBlock:
@@ -348,6 +355,21 @@ func scopeShadowsGlobalType(node *shimast.Node, name string) bool {
     }
   }
   return false
+}
+
+// typeInfersName reports whether an `extends` type holds `infer name` for its
+// own conditional type. The `extends` type of a nested one keeps its names.
+func typeInfersName(node *shimast.Node, name string) bool {
+  if node.Kind == shimast.KindInferType &&
+    identifierText(node.AsInferTypeNode().TypeParameter.Name()) == name {
+    return true
+  }
+  return node.ForEachChild(func(child *shimast.Node) bool {
+    if node.Kind == shimast.KindConditionalType && child == node.AsConditionalTypeNode().ExtendsType {
+      return false
+    }
+    return typeInfersName(child, name)
+  })
 }
 
 // statementsBindName reports whether one of the statements declares `name` in
