@@ -13,47 +13,40 @@ import (
   "golang.org/x/sys/unix"
 )
 
-// runCommand gives the command a separate process group before exec. Both
-// cancellation and ordinary target exit retire any surviving group members.
-// Exit observation leaves the direct child unreaped until group termination,
-// so its process-group identity cannot be reused before the final signal.
-// The direct child is then waited for; Linux also reaps adopted descendants, while
-// other POSIX hosts leave orphan reaping to the operating system.
-//
-// Setpgid establishes the boundary before target execution. Group signals
-// retire inherited descendants; processes that deliberately leave the group
-// are outside this boundary. Arguments and environment remain native vectors
-// without a shell, and build constraints isolate native reaping differences.
-//
-// Each call owns one target, exit-observation goroutine and optional timer.
-// Effectful commands execute independently even when their arguments match.
-// Cleanup polls the group at fixed intervals; adopted-child reaping is
-// proportional to exited descendants. Native refusal or a group that remains
-// after the cleanup budget yields an explicit unproved-cleanup error.
-func runCommand(req request, protocolDir string, cancel <-chan struct{}, out, stderr io.Writer) (completed result) {
-  if req.WindowsVerbatimArguments {
-    return failure("EINVAL", "Windows verbatim arguments are unavailable on POSIX")
+// runCommand owns the command through its process group; see ownGroup.
+func runCommand(req request, protocolDir string, cancel <-chan struct{}, out, stderr io.Writer) result {
+  return ownGroup(req, protocolDir, cancel, out, stderr, groupSystem{
+    prepare:       prepareReaper,
+    start:         startGroupProcess,
+    orphanReaping: orphanReaping,
+    now:           time.Now,
+    sleep:         time.Sleep,
+  })
+}
+
+func startGroupProcess(req request, input *os.File, out, stderr io.Writer) (*groupProcess, error) {
+  cmd := groupCommand(req, input, out, stderr)
+  if err := cmd.Start(); err != nil {
+    return nil, err
   }
-  if err := prepareReaper(); err != nil {
-    return failure("EPROCESS", err.Error())
-  }
-  select {
-  case <-cancel:
-    value := failure("ECANCELED", "source command cancelled before launch")
-    value.Cancelled = true
-    value.Cleanup = cleanupProof{DirectChildJoined: true, BoundaryEmpty: true, OrphanReaping: orphanReaping()}
-    return value
-  default:
-  }
-  input, closeInput, err := openInput(req, protocolDir)
-  if err != nil {
-    return failure("EINVAL", err.Error())
-  }
-  defer func() {
-    if err := closeInput(); err != nil {
-      completed.Error = &processError{Code: "EIO", Message: fmt.Sprintf("source process input cleanup failed: %v", err)}
-    }
-  }()
+  return &groupProcess{
+    pid:    cmd.Process.Pid,
+    exited: observeExit(cmd.Process.Pid),
+    wait: func() (*commandExit, error) {
+      err := cmd.Wait()
+      if cmd.ProcessState == nil {
+        return nil, err
+      }
+      return unixExit(cmd.ProcessState.Sys().(syscall.WaitStatus)), err
+    },
+    signal: syscall.Kill,
+    reap:   reapGroup,
+  }, nil
+}
+
+// groupCommand gives the command its own process group before exec. Arguments
+// and environment stay native vectors without a shell.
+func groupCommand(req request, input *os.File, out, stderr io.Writer) *exec.Cmd {
   cmd := exec.Command(req.Command, req.Args...)
   if req.Argv0 != nil {
     cmd.Args[0] = *req.Argv0
@@ -62,70 +55,16 @@ func runCommand(req request, protocolDir string, cancel <-chan struct{}, out, st
   cmd.Stdin = input
   cmd.Stdout, cmd.Stderr = out, stderr
   cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-  if err := cmd.Start(); err != nil {
-    value := commandResult(cmd, err)
-    value.Cleanup = cleanupProof{DirectChildJoined: true, BoundaryEmpty: true, OrphanReaping: orphanReaping()}
-    return value
-  }
-  exited := observeExit(cmd.Process.Pid)
-  var deadline <-chan time.Time
-  if req.TimeoutMs > 0 {
-    timer := time.NewTimer(time.Duration(req.TimeoutMs) * time.Millisecond)
-    defer timer.Stop()
-    deadline = timer.C
-  }
-  var observationErr error
-  cancelled, timedOut := false, false
-  observed := false
-  select {
-  case observationErr = <-exited:
-    observed = true
-  case <-cancel:
-    cancelled = true
-  case <-deadline:
-    cancelled, timedOut = true, true
-  }
-  // The direct child has not been reaped, even if it already exited. Its PID
-  // therefore still reserves this group identity during the final signal.
-  runErr, retirementErr := completeGroup(cmd.Process.Pid, groupOperations{
-    signal: syscall.Kill,
-    wait: func() error {
-      if !observed {
-        observationErr = <-exited
-      }
-      return cmd.Wait()
-    },
-    reap:  reapGroup,
-    now:   time.Now,
-    sleep: time.Sleep,
-  })
-  value := commandResult(cmd, runErr)
-  value.Cancelled = cancelled
-  value.Cleanup.OrphanReaping = orphanReaping()
-  if retirementErr != nil {
-    value.Error = &processError{Code: "EPROCESS", Message: retirementErr.Error()}
-    return value
-  }
-  value.Cleanup.BoundaryEmpty = true
-  if observationErr != nil {
-    value.Error = &processError{Code: "EPROCESS", Message: observationErr.Error()}
-  }
-  if timedOut {
-    value.Error = &processError{Code: "ETIMEDOUT", Message: "source command exceeded its requested timeout"}
-  }
-  if cancelled && !timedOut {
-    value.Error = &processError{Code: "ECANCELED", Message: "source command cancelled"}
-  }
-  return value
+  return cmd
 }
 
-func commandSignal(state *os.ProcessState) *string {
-  status, ok := state.Sys().(syscall.WaitStatus)
-  if !ok || !status.Signaled() {
-    return nil
+func unixExit(status syscall.WaitStatus) *commandExit {
+  if status.Signaled() {
+    name := unix.SignalName(unix.Signal(status.Signal()))
+    return &commandExit{signal: &name}
   }
-  name := unix.SignalName(unix.Signal(status.Signal()))
-  return &name
+  code := status.ExitStatus()
+  return &commandExit{status: &code}
 }
 
 func runInner(_ []string, _ io.Reader, _ io.Writer, stderr io.Writer) int {

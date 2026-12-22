@@ -37,7 +37,11 @@ func (ref *linuxReference) poll(milliseconds int) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	flags := rows[0].Revents
+	return exitedFlags(rows[0].Revents)
+}
+
+// exitedFlags reads the events of a polled pidfd.
+func exitedFlags(flags int16) (bool, error) {
 	if flags&(unix.POLLERR|unix.POLLNVAL) != 0 {
 		return false, fmt.Errorf("pidfd poll failed with flags %d", flags)
 	}

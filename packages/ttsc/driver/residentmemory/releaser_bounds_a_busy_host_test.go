@@ -20,7 +20,7 @@ import (
 //     answer's own release follows it.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual Releaser decides from a supplied heap size and calls a counted release.
-// @evidence contracts/testing.md#independent-expectations The counts follow from the bound on answers between two releases and the required growth.
+// @evidence contracts/testing.md#independent-expectations The counts follow from the bound of eight answers between two releases and the required growth.
 // @evidence contracts/testing.md#distinguishing-cases Repeated growth, a small heap, a steady large heap and a running release separate each condition.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit with goroutines only; no runtime release runs.
 func TestReleaserBoundsABusyHost(t *testing.T) {
@@ -56,23 +56,23 @@ func TestReleaserBoundsABusyHost(t *testing.T) {
 
   // Each cycle holds two generations, and a release leaves one.
   growing, calls := busy(2 * gigabyte)
-  for range 10 * busyAnswers {
+  for range 10 * 8 {
     cycle(growing, 5*gigabyte)
   }
   if got := calls.Load(); got != 10 {
-    t.Fatalf("releases over %d busy answers = %d, want 10", 10*busyAnswers, got)
+    t.Fatalf("releases over %d busy answers = %d, want 10", 10*8, got)
   }
 
   // A small heap, and one that holds what its last release left.
   small, calls := busy(0)
-  for range 10 * busyAnswers {
+  for range 10 * 8 {
     cycle(small, busyGrowth)
   }
   if got := calls.Load(); got != 0 {
     t.Fatalf("releases of a small heap = %d, want 0", got)
   }
   steady, calls := busy(4 * gigabyte)
-  for range 10 * busyAnswers {
+  for range 10 * 8 {
     cycle(steady, 5*gigabyte)
   }
   if got := calls.Load(); got != 1 {
@@ -88,7 +88,7 @@ func TestReleaserBoundsABusyHost(t *testing.T) {
   blocking.held = func() uint64 { return 5 * gigabyte }
   answered := make(chan struct{})
   go func() {
-    for range 5 * busyAnswers {
+    for range 5 * 8 {
       blocking.BeforeRequest()
       blocking.AfterAnswer()
     }

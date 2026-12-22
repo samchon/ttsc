@@ -20,12 +20,12 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Actual Windows CreateFile with no sharing makes the maintained receipt reader fail with ERROR_SHARING_VIOLATION; releasing that handle yields the literal decoded record. Missing input stays pending, while malformed JSON and a real directory read refuse without pending authority. Repair is observed without historical success or failure caching.
 // @evidence contracts/testing.md#independent-expectations Authored schema-one bytes declare PID 7 and creation 42 solely as decoding inputs; Windows' exclusive sharing contract supplies the expected native error. These literals do not certify a real process, which remains retainWindowsTarget's separate admission responsibility.
-// @evidence contracts/testing.md#distinguishing-cases Missing and temporarily unreadable complete publications contrast with readable valid bytes, corrupt JSON and other native I/O refusal. Real release and repair distinguish acquisition recovery from a cached verdict. TestWindowsTargetOwnsSuspendedAdmission separately rejects foreign/missing PID, creation and Job identity; ordinary owned-process E2E covers actual RPC cancellation and cleanup.
+// @evidence contracts/testing.md#distinguishing-cases Missing and temporarily unreadable complete publications contrast with readable valid bytes, corrupt JSON and other native I/O refusal. Real release and repair distinguish acquisition recovery from a cached verdict. TestOwnTargetPublishesBeforeItRuns separately rejects foreign/missing PID, creation and Job identity; ordinary owned-process E2E covers actual RPC cancellation and cleanup.
 // @evidence contracts/testing.md#execution-ownership This Windows package unit directly calls its owning reader with t.TempDir files and one real exclusive native handle, closed on every path before directory cleanup. It builds or starts no compiler, plugin, product host or consumer and does not replace filesystem/process methods.
 func TestWindowsStartedPublicationDistinguishesPendingFromRefusal(t *testing.T) {
   directory := t.TempDir()
   file := filepath.Join(directory, "started.json")
-  if target, pending, err := readWindowsStarted(file); !pending || !os.IsNotExist(err) || target != (windowsStarted{}) {
+  if target, pending, err := readWindowsStarted(file); !pending || !os.IsNotExist(err) || target != (startedTarget{}) {
     t.Fatalf("missing publication: target=%+v pending=%t error=%v", target, pending, err)
   }
   data := []byte(`{"version":1,"pid":7,"created":42}`)
@@ -47,21 +47,21 @@ func TestWindowsStartedPublicationDistinguishesPendingFromRefusal(t *testing.T) 
       }
     }
   }()
-  if target, pending, err := readWindowsStarted(file); !pending || !errors.Is(err, windows.ERROR_SHARING_VIOLATION) || target != (windowsStarted{}) {
+  if target, pending, err := readWindowsStarted(file); !pending || !errors.Is(err, windows.ERROR_SHARING_VIOLATION) || target != (startedTarget{}) {
     t.Fatalf("locked publication: target=%+v pending=%t error=%v", target, pending, err)
   }
   if err := windows.CloseHandle(handle); err != nil {
     t.Fatal(err)
   }
   handle = 0
-  expected := windowsStarted{Version: 1, Pid: 7, Created: 42}
+  expected := startedTarget{Version: 1, Pid: 7, Created: 42}
   if target, pending, err := readWindowsStarted(file); err != nil || pending || target != expected {
     t.Fatalf("released publication: target=%+v pending=%t error=%v", target, pending, err)
   }
   if err := os.WriteFile(file, []byte(`{"version":1`), 0600); err != nil {
     t.Fatal(err)
   }
-  if target, pending, err := readWindowsStarted(file); err == nil || pending || target != (windowsStarted{}) {
+  if target, pending, err := readWindowsStarted(file); err == nil || pending || target != (startedTarget{}) {
     t.Fatalf("malformed publication: target=%+v pending=%t error=%v", target, pending, err)
   }
   if _, pending, err := readWindowsStarted(directory); err == nil || pending {

@@ -28,14 +28,14 @@ import (
 // native file handle closes within os.ReadFile. Only the owning command loop
 // retries; final retirement still reports unknown if original authority could
 // not be acquired. The Windows build constraint owns the native error code.
-func readWindowsStarted(file string) (windowsStarted, bool, error) {
+func readWindowsStarted(file string) (startedTarget, bool, error) {
   data, err := os.ReadFile(file)
   if err != nil {
-    return windowsStarted{}, os.IsNotExist(err) || errors.Is(err, windows.ERROR_SHARING_VIOLATION), err
+    return startedTarget{}, os.IsNotExist(err) || errors.Is(err, windows.ERROR_SHARING_VIOLATION), err
   }
-  var started windowsStarted
+  var started startedTarget
   if err := json.Unmarshal(data, &started); err != nil {
-    return windowsStarted{}, false, err
+    return startedTarget{}, false, err
   }
   return started, false, nil
 }

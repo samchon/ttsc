@@ -77,7 +77,7 @@ func TestLinknameSignaturesMatchTheirTargets(t *testing.T) {
       if len(loaded) == 2 {
         source = declarations
       }
-      bridge, err := check("example.com/bridge", "package bridge\n\nimport (\n  \"unsafe\"\n\n  \"" + target + "\"\n)\n\nvar _ unsafe.Pointer\nvar _ target.Box\n\n"+source, authoredImporter{target: compiler.Types})
+      bridge, err := check("example.com/bridge", "package bridge\n\nimport (\n  \"unsafe\"\n\n  \""+target+"\"\n)\n\nvar _ unsafe.Pointer\nvar _ target.Box\n\n"+source, authoredImporter{target: compiler.Types})
       if err != nil {
         return nil, err
       }

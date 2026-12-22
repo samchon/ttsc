@@ -52,12 +52,19 @@ func (ref *darwinReference) poll(milliseconds int) (bool, error) {
 	if err != nil || count == 0 {
 		return false, err
 	}
-	event := events[0]
-	if event.Flags&unix.EV_ERROR != 0 || event.Ident != uint64(ref.pid) || event.Filter != unix.EVFILT_PROC || event.Fflags&unix.NOTE_EXIT == 0 {
-		return false, fmt.Errorf("unexpected original process event: %v", event)
+	if err := requireExit(events[0], ref.pid); err != nil {
+		return false, err
 	}
 	ref.retired = true
 	return true, nil
+}
+
+// requireExit accepts only the exit of the registered process.
+func requireExit(event unix.Kevent_t, pid int) error {
+	if event.Flags&unix.EV_ERROR != 0 || event.Ident != uint64(pid) || event.Filter != unix.EVFILT_PROC || event.Fflags&unix.NOTE_EXIT == 0 {
+		return fmt.Errorf("unexpected original process event: %v", event)
+	}
+	return nil
 }
 
 func (ref *darwinReference) close() error {

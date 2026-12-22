@@ -12,6 +12,8 @@ import (
   "sync"
   "sync/atomic"
   "time"
+
+  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
 )
 
 const nativePluginCommandStdoutLimit = 4 * 1024 * 1024

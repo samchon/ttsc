@@ -368,8 +368,8 @@ type Program struct {
   // check whose declared hooks leave them untouched.
   borrowedForCheck bool
   // readOnly keeps mutation off this Program for good (LoadProgramOptions).
-  readOnly         bool
-  pluginsApplyErr  error
+  readOnly        bool
+  pluginsApplyErr error
 
   // incrementalDiagnostics enables the wrapper below (LoadProgramOptions).
   incrementalDiagnostics bool
