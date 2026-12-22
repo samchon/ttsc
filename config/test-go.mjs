@@ -31,8 +31,9 @@ const firstParty = [
 // its tests only after the package alone when another listed package imports it,
 // so that one mistake is reported once. Listed above, they compiled the engine
 // twice in a row, and the playground compiled typia's forty packages after every
-// edit of the driver. The website's workflow tests them beside its own build of
-// the playground: node config/test-go.mjs programs
+// edit of the driver. A job of its own in test.yml compiles and tests them on
+// Linux: node config/test-go.mjs programs. So none of them may hold a file that
+// another system builds; refuseSystemFiles below requires it.
 const programs = [
   "./website/compiler/...",
   "./packages/lint/plugin",
@@ -51,6 +52,7 @@ const inProcess = [
 const tests = [];
 const populations = [refuseOwnPrograms(), refuseUnlistedLintTests()];
 const onlyPrograms = process.argv[2] === "programs";
+if (onlyPrograms) populations.push(refuseSystemFiles());
 populations.push(await run([
   "test",
   "-count=1",
@@ -126,6 +128,34 @@ function refuseUnlistedLintTests() {
     status === 0
       ? `config/test-go.mjs lists no folder of these tests:\n${stdout}`
       : `The search for unlisted Go tests failed: ${stderr}`,
+  );
+  return 1;
+}
+
+// The programs are compiled on one system, so every system must build the same
+// files of them. A part of one system belongs in a package of its own, which
+// the units of each system compile, such as packages/lint/internal/heapprofile.
+function refuseSystemFiles() {
+  const [linux, ...others] = ["linux", "windows", "darwin"].map((system) => {
+    const { status, stdout, stderr } = spawnSync(
+      "go",
+      [
+        "list", "-f",
+        "{{.ImportPath}} {{.GoFiles}} {{.TestGoFiles}} {{.XTestGoFiles}}",
+        ...programs,
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...process.env, ...platformPackage.COMPILE.env, GOOS: system },
+      },
+    );
+    return status === 0 ? stdout : `The files for ${system} are unknown: ${stderr}`;
+  });
+  const differing = others.filter((files) => files !== linux);
+  if (differing.length === 0 && linux.startsWith("github.com/")) return 0;
+  console.error(
+    `Each system must build the same files of these programs:\n${[linux, ...differing].join("\n")}`,
   );
   return 1;
 }

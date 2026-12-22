@@ -70,10 +70,6 @@ jobs:
       - name: Render benchmark charts from compiled output
         run: node benchmarks/evidence/lib/executable/EvidenceBenchmarkChart.js
       - run: pnpm --filter @ttsc/website build
-      # The playground links typia and the rule engine, which the unit suites do
-      # not compile for it. Its native test reuses the host's compiled packages.
-      - run: pnpm run test:go:programs
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - name: Save Built Go Modules and Objects
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.go-objects.outputs.cache-primary-key != '' && steps.go-objects.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4

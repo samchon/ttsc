@@ -157,11 +157,38 @@ jobs:
           TTSC_CI_GO_VERSION: ${{ steps.go.outputs.go-version }}
           TTSC_GO_CACHE_DIR: ${{ steps.go-objects.outputs.objects }}
 
+  # The native units of the programs that link the rule engine. In the job above
+  # they would compile the engine a second time, and typia with it, before the
+  # longest tests of the suite could start (config/test-go.mjs).
+  programs:
+    name: test (programs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - name: Restore Go modules and objects
+        uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run test:go:programs
+
   boundaries:
     name: boundaries (${{ matrix.cell }})
     # Red units leave these three runners to other work. For the cache and test
     # campaign; goes away with experiment.yml.
-    needs: test
+    needs: [test, programs]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -233,7 +260,7 @@ jobs:
 
   boundary-receipts:
     name: verify boundary receipts
-    needs: [test, boundaries]
+    needs: [test, programs, boundaries]
     if: ${{ !cancelled() && needs.test.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
