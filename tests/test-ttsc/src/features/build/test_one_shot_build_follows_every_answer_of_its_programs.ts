@@ -7,6 +7,7 @@ import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/
 import { runBuild } from "../../../../../packages/ttsc/src/compiler/internal/build/runBuild";
 import type { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { signDiagnosticsReceipt } from "../../internal/signDiagnosticsReceipt";
 
@@ -142,6 +143,7 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
   const typeError =
     "src/a.ts(1,1): error TS2322: Type 'string' is not assignable to type 'number'.\n";
   const broken: Answer = { status: 2, stdout: typeError };
+  const ledger = new TestFailureLedger();
   for (const [name, plugins, options, answers, programs, status] of [
     // 1. Every program passes.
     ["compiler alone", [], emit, {}, ["tsc emit guarded"], 0],
@@ -327,11 +329,12 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
     Record<string, Answer>,
     string[],
     number,
-  ][]) {
-    const result = build(plugins, options, answers);
-    assert.deepEqual(log, programs, name);
-    assert.equal(result.status, status, name);
-  }
+  ][])
+    ledger.row(name, () => {
+      const result = build(plugins, options, answers);
+      assert.deepEqual(log, programs);
+      assert.equal(result.status, status);
+    });
 
   // Of a failure without a receipt, both the plugin's words and the compiler's
   // own errors reach the user, and no error twice.
@@ -357,13 +360,12 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
       [compile],
       /ttsc\.build: failed to spawn .*compile: ENOENT/,
     ],
-  ] as [string, ITtscLoadedNativePlugin[], RegExp][]) {
-    assert.throws(
-      () => build(plugins, emit, { [request]: { error: new Error("ENOENT") } }),
-      message,
-    );
-    assert.deepEqual(log, [request]);
-  }
+  ] as [string, ITtscLoadedNativePlugin[], RegExp][])
+    ledger.row(`${request} does not start`, () => {
+      const refused = { [request]: { error: new Error("ENOENT") } };
+      assert.throws(() => build(plugins, emit, refused), message);
+      assert.deepEqual(log, [request]);
+    });
 
   // A watching caller first learns the files the rules read.
   const reading = { ...lint, capabilities: { projectInputs: true } };
@@ -391,13 +393,14 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
     [{ status: 1, stdout: "why" }, /ttsc\.project-inputs: lint failed: why$/],
     [{ signal: "SIGKILL" }, /ttsc\.project-inputs: lint failed$/],
     [{ stdout: "{" }, /./],
-  ] as [Answer, RegExp][]) {
-    assert.throws(
-      () => build([reading], watched, { "lint project-inputs": answer }),
-      message,
-    );
-    assert.deepEqual(log, ["lint project-inputs"], "nothing is built then");
-  }
+  ] as [Answer, RegExp][])
+    ledger.row(`project inputs refused by ${message}`, () => {
+      assert.throws(
+        () => build([reading], watched, { "lint project-inputs": answer }),
+        message,
+      );
+      assert.deepEqual(log, ["lint project-inputs"], "nothing is built then");
+    });
 
   // `--init` and its like need no project; every other request does.
   const outside = TestProject.physicalPath(
@@ -433,11 +436,12 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
       tsconfig,
     });
   };
-  for (const tsconfig of [undefined, "absent.json"]) {
-    const created = bare(["--init"], { stdout: "Created\n" }, tsconfig);
-    assert.deepEqual([created.status, created.stdout], [0, "Created\n"]);
-    assert.deepEqual(started, [[compiler, outside, "--init"]]);
-  }
+  for (const tsconfig of [undefined, "absent.json"])
+    ledger.row(`--init with the config ${tsconfig}`, () => {
+      const created = bare(["--init"], { stdout: "Created\n" }, tsconfig);
+      assert.deepEqual([created.status, created.stdout], [0, "Created\n"]);
+      assert.deepEqual(started, [[compiler, outside, "--init"]]);
+    });
   assert.equal(bare(["--all"], { status: 4 }).status, 4);
   assert.equal(bare(["--all"], { signal: "SIGKILL" }).status, 1);
   assert.throws(
@@ -475,4 +479,5 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
     ]),
     [["error", 2322, 1]],
   );
+  ledger.throwIfFailed("One-shot builds ran or answered wrongly");
 }

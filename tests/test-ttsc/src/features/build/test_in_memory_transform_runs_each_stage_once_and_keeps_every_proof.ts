@@ -7,6 +7,7 @@ import type { BuildEdges } from "../../../../../packages/ttsc/src/compiler/inter
 import { transformProjectInMemory } from "../../../../../packages/ttsc/src/compiler/internal/transformProjectInMemory";
 import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
 
@@ -155,6 +156,8 @@ export function test_in_memory_transform_runs_each_stage_once_and_keeps_every_pr
   const names = (json: string | undefined): string[] =>
     (JSON.parse(json ?? "[]") as { name: string }[]).map(({ name }) => name);
 
+  const ledger = new TestFailureLedger();
+
   // 1. The programs, and the plugins each host runs.
   for (const [name, plugins, programs, listed, linked] of [
     ["no plugin", [], ["ttsc api-transform"], [], []],
@@ -181,45 +184,43 @@ export function test_in_memory_transform_runs_each_stage_once_and_keeps_every_pr
       ["banner", "compile"],
       ["banner"],
     ],
-  ] as [string, ITtscLoadedNativePlugin[], string[], string[], string[]][]) {
-    const answer = transform(plugins);
-    assert.deepEqual(log, programs, name);
-    assert.equal(answer.result.status, 0, name);
-    assert.deepEqual(answer.typescript, texts, name);
-    const last = requests.at(-1)!;
-    assert.deepEqual(names(option(last, "--plugins-json=")), listed, name);
-    assert.deepEqual(names(last.env.TTSC_LINKED_PLUGINS_JSON), linked, name);
-    // The host returns the authored text only when nothing transforms it.
-    assert.equal(
-      last.args.includes("--source-only"),
-      plugins.length === 1 && plugins[0] === inside,
-      name,
-    );
-    assert.equal(
-      last.env.TTSC_LINKED_CHECK_DIAGNOSTICS,
-      programs.includes("lint check") || !plugins.includes(inside)
-        ? undefined
-        : "transform",
-      name,
-    );
-    for (const [index, { env: told }] of requests.entries()) {
-      assert.equal(told.TTSC_BATCH, "1", name);
-      if (log[index] !== "ttsc api-transform") {
-        assert.equal(told.TTSC_NODE_BINARY, process.execPath, name);
-        assert.equal(told.TTSC_TSGO_BINARY, compiler, name);
-        assert.equal(told.TTSC_PLUGIN_CONFIG_DIR, undefined, name);
-      }
-      // Every stage reads one view of the sources. Nobody reads after the last.
-      const view = told.TTSC_COMPILATION_SNAPSHOT!;
-      assert.equal(view, requests[0]!.env.TTSC_COMPILATION_SNAPSHOT, name);
-      assert.equal(fs.existsSync(path.dirname(view)), false, name);
+  ] as [string, ITtscLoadedNativePlugin[], string[], string[], string[]][])
+    ledger.row(name, () => {
+      const answer = transform(plugins);
+      assert.deepEqual(log, programs);
+      assert.equal(answer.result.status, 0);
+      assert.deepEqual(answer.typescript, texts);
+      const last = requests.at(-1)!;
+      assert.deepEqual(names(option(last, "--plugins-json=")), listed);
+      assert.deepEqual(names(last.env.TTSC_LINKED_PLUGINS_JSON), linked);
+      // The host returns the authored text only when nothing transforms it.
       assert.equal(
-        told.TTSC_COMPILATION_SNAPSHOT_PUBLISH,
-        index === requests.length - 1 ? "0" : undefined,
-        name,
+        last.args.includes("--source-only"),
+        plugins.length === 1 && plugins[0] === inside,
       );
-    }
-  }
+      assert.equal(
+        last.env.TTSC_LINKED_CHECK_DIAGNOSTICS,
+        programs.includes("lint check") || !plugins.includes(inside)
+          ? undefined
+          : "transform",
+      );
+      for (const [index, { env: told }] of requests.entries()) {
+        assert.equal(told.TTSC_BATCH, "1");
+        if (log[index] !== "ttsc api-transform") {
+          assert.equal(told.TTSC_NODE_BINARY, process.execPath);
+          assert.equal(told.TTSC_TSGO_BINARY, compiler);
+          assert.equal(told.TTSC_PLUGIN_CONFIG_DIR, undefined);
+        }
+        // Every stage reads one view of the sources. Nobody reads after the last.
+        const view = told.TTSC_COMPILATION_SNAPSHOT!;
+        assert.equal(view, requests[0]!.env.TTSC_COMPILATION_SNAPSHOT);
+        assert.equal(fs.existsSync(path.dirname(view)), false);
+        assert.equal(
+          told.TTSC_COMPILATION_SNAPSHOT_PUBLISH,
+          index === requests.length - 1 ? "0" : undefined,
+        );
+      }
+    });
   transform([lint, compile], {}, { pluginConfigDir: at("src") });
   for (const { env: told } of requests)
     assert.equal(told.TTSC_PLUGIN_CONFIG_DIR, at("src"));
@@ -290,17 +291,17 @@ export function test_in_memory_transform_runs_each_stage_once_and_keeps_every_pr
     string[],
     number,
     Record<string, string>,
-  ][]) {
-    const answer = transform(plugins, answers);
-    assert.deepEqual(log, programs, name);
-    assert.equal(answer.result.status, status, name);
-    assert.deepEqual(answer.typescript, output, name);
-    assert.deepEqual(
-      answer.result.diagnostics.map(({ code }) => code),
-      [2322],
-      name,
-    );
-  }
+  ][])
+    ledger.row(name, () => {
+      const answer = transform(plugins, answers);
+      assert.deepEqual(log, programs);
+      assert.equal(answer.result.status, status);
+      assert.deepEqual(answer.typescript, output);
+      assert.deepEqual(
+        answer.result.diagnostics.map(({ code }) => code),
+        [2322],
+      );
+    });
   for (const [program, plugins, answer, message] of [
     ["lint check", [lint], { error: new Error("ENOENT") }, /check: failed to spawn .*lint: ENOENT/],
     [
@@ -321,11 +322,12 @@ export function test_in_memory_transform_runs_each_stage_once_and_keeps_every_pr
       { status: 2, stderr: "panic", stdout: "" },
       /^Error: panic$/,
     ],
-  ] as [string, ITtscLoadedNativePlugin[], IAnswer, RegExp][]) {
-    assert.throws(() => transform(plugins, { [program]: answer }), message);
-    const view = requests[0]!.env.TTSC_COMPILATION_SNAPSHOT!;
-    assert.equal(fs.existsSync(path.dirname(view)), false);
-  }
+  ] as [string, ITtscLoadedNativePlugin[], IAnswer, RegExp][])
+    ledger.row(`${program} ends in ${message}`, () => {
+      assert.throws(() => transform(plugins, { [program]: answer }), message);
+      const view = requests[0]!.env.TTSC_COMPILATION_SNAPSHOT!;
+      assert.equal(fs.existsSync(path.dirname(view)), false);
+    });
 
   // 3. The inputs of both stages.
   const digest = (text: string): string =>
@@ -398,36 +400,36 @@ export function test_in_memory_transform_runs_each_stage_once_and_keeps_every_pr
   };
   for (const plugins of [[], [compile]]) {
     const program = plugins.length ? "compile transform" : "ttsc api-transform";
-    const alone = transform(plugins, {}, {}, load);
-    assert.deepEqual(
-      alone.discoveryManifestProjections,
-      load.discoveryManifestProjections,
-      program,
-    );
-    assert.deepEqual(
-      alone.pluginSources,
-      plugins.length ? load.pluginSources : undefined,
-      program,
-    );
-    const named = transform(
-      plugins,
-      {
-        [program]: {
-          envelope: {
-            hostInputHashes: load.hostInputHashes,
-            hostInputRealpaths: load.hostInputRealpaths,
-            hostInputs: load.hostInputs,
+    ledger.row(`a manifest of the load, ${program}`, () => {
+      const alone = transform(plugins, {}, {}, load);
+      assert.deepEqual(
+        alone.discoveryManifestProjections,
+        load.discoveryManifestProjections,
+      );
+      assert.deepEqual(
+        alone.pluginSources,
+        plugins.length ? load.pluginSources : undefined,
+      );
+      const named = transform(
+        plugins,
+        {
+          [program]: {
+            envelope: {
+              hostInputHashes: load.hostInputHashes,
+              hostInputRealpaths: load.hostInputRealpaths,
+              hostInputs: load.hostInputs,
+            },
           },
         },
-      },
-      {},
-      load,
-    );
-    assert.equal(named.discoveryManifestProjections, undefined, program);
-    assert.equal(
-      named.hostInputHashes![manifest],
-      load.hostInputHashes[manifest],
-      program,
-    );
+        {},
+        load,
+      );
+      assert.equal(named.discoveryManifestProjections, undefined);
+      assert.equal(
+        named.hostInputHashes![manifest],
+        load.hostInputHashes[manifest],
+      );
+    });
   }
+  ledger.throwIfFailed("In-memory transforms ran or answered wrongly");
 }

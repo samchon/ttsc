@@ -7,6 +7,7 @@ import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/
 import { runBuild } from "../../../../../packages/ttsc/src/compiler/internal/build/runBuild";
 import type { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
 import { signDiagnosticsReceipt } from "../../internal/signDiagnosticsReceipt";
@@ -181,6 +182,7 @@ export function test_snapshot_emit_never_mixes_two_generations(): void {
     ...["--outDir", emitDir],
   ];
   const overlay = { env: { TTSC_PRIVATE_CONFIG_OVERLAY: "[]" } };
+  const ledger = new TestFailureLedger();
 
   // 1. The request.
   for (const [name, options, plugins, receipt, forwarded] of [
@@ -200,34 +202,37 @@ export function test_snapshot_emit_never_mixes_two_generations(): void {
     ITtscLoadedNativePlugin[],
     boolean,
     string[],
-  ][]) {
-    const result = build(options, undefined, plugins, receipt);
-    assert.equal(result.status, 0, name);
-    assert.deepEqual(files(), { "a.js": "new a", "b.js": "new b" }, name);
-    assert.deepEqual(result.emittedFiles, [output("a.js"), output("b.js")]);
-    assert.deepEqual(result.emittedSources, {
-      [output("a.js")]: [at("src/a.ts")],
-      [output("b.js")]: [at("src/b.ts")],
+  ][])
+    ledger.row(name, () => {
+      const result = build(options, undefined, plugins, receipt);
+      assert.equal(result.status, 0);
+      assert.deepEqual(files(), { "a.js": "new a", "b.js": "new b" });
+      assert.deepEqual(result.emittedFiles, [output("a.js"), output("b.js")]);
+      assert.deepEqual(result.emittedSources, {
+        [output("a.js")]: [at("src/a.ts")],
+        [output("b.js")]: [at("src/b.ts")],
+      });
+      assert.equal(checks.length, plugins.length);
+      assert.equal(requests.length, 1);
+      const [{ args, env }] = requests as [IRequest];
+      assert.deepEqual(args, [
+        "api-compile",
+        "--cwd",
+        root,
+        "--tsconfig",
+        at("tsconfig.json"),
+      ]);
+      assert.deepEqual(JSON.parse(env.TTSC_TSGO_ARGS!), forwarded);
+      assert.equal(env.TTSC_TSGO_ARGS_CWD, root);
+      // Both stages read one view of the sources, and the last one keeps it.
+      const view = env.TTSC_COMPILATION_SNAPSHOT;
+      assert.equal(view, checks[0]?.env.TTSC_COMPILATION_SNAPSHOT);
+      assert.equal(view === undefined, plugins.length === 0);
+      if (view === undefined) return;
+      assert.equal(env.TTSC_COMPILATION_SNAPSHOT_PUBLISH, "0");
+      assert.equal(checks[0]!.env.TTSC_COMPILATION_SNAPSHOT_PUBLISH, undefined);
+      assert.equal(fs.existsSync(path.dirname(view)), false);
     });
-    assert.equal(checks.length, plugins.length, name);
-    assert.equal(requests.length, 1, name);
-    const [{ args, env }] = requests as [IRequest];
-    assert.deepEqual(
-      args,
-      ["api-compile", "--cwd", root, "--tsconfig", at("tsconfig.json")],
-      name,
-    );
-    assert.deepEqual(JSON.parse(env.TTSC_TSGO_ARGS!), forwarded, name);
-    assert.equal(env.TTSC_TSGO_ARGS_CWD, root, name);
-    // Both stages read one view of the sources, and the last one keeps it.
-    const view = env.TTSC_COMPILATION_SNAPSHOT;
-    assert.equal(view, checks[0]?.env.TTSC_COMPILATION_SNAPSHOT, name);
-    assert.equal(view === undefined, plugins.length === 0, name);
-    if (view === undefined) continue;
-    assert.equal(env.TTSC_COMPILATION_SNAPSHOT_PUBLISH, "0", name);
-    assert.equal(checks[0]!.env.TTSC_COMPILATION_SNAPSHOT_PUBLISH, undefined);
-    assert.equal(fs.existsSync(path.dirname(view)), false, name);
-  }
 
   // 2. Every way the host fails.
   const error = {
@@ -257,13 +262,14 @@ export function test_snapshot_emit_never_mixes_two_generations(): void {
     RunBuildOptions,
     ITtscLoadedNativePlugin[],
     Record<string, string>,
-  ][]) {
-    const result = build(options, broken, plugins);
-    assert.equal(result.status, 2, name);
-    assert.match(result.stderr, /TS2322/, name);
-    assert.deepEqual(files(), written, name);
-    assert.deepEqual(result.emittedFiles, Object.keys(written).map(output));
-  }
+  ][])
+    ledger.row(name, () => {
+      const result = build(options, broken, plugins);
+      assert.equal(result.status, 2);
+      assert.match(result.stderr, /TS2322/);
+      assert.deepEqual(files(), written);
+      assert.deepEqual(result.emittedFiles, Object.keys(written).map(output));
+    });
   for (const [answer, message] of [
     [
       { error: new Error("ENOENT") },
@@ -273,12 +279,13 @@ export function test_snapshot_emit_never_mixes_two_generations(): void {
     [{ raw: '{"output":', signal: "SIGKILL" }, /\{"output":/],
     [{ raw: "" }, /native compiler host returned no output/],
     [{ raw: '{"output":{"a.js":1}}' }, /returned an invalid output map/],
-  ] as [IAnswer, RegExp][]) {
-    assert.throws(() => build({}, () => answer), message);
-    assert.deepEqual(files(), {});
-    const view = checks[0]!.env.TTSC_COMPILATION_SNAPSHOT!;
-    assert.equal(fs.existsSync(path.dirname(view)), false);
-  }
+  ] as [IAnswer, RegExp][])
+    ledger.row(`a host that ends in ${message}`, () => {
+      assert.throws(() => build({}, () => answer), message);
+      assert.deepEqual(files(), {});
+      const view = checks[0]!.env.TTSC_COMPILATION_SNAPSHOT!;
+      assert.equal(fs.existsSync(path.dirname(view)), false);
+    });
 
   // 3. An earlier build lies in the emit folder.
   const state = (pending: number[] = []): string =>
@@ -360,44 +367,44 @@ export function test_snapshot_emit_never_mixes_two_generations(): void {
     IAnswer,
     number,
     Record<string, string>,
-  ][]) {
-    const result = build(
-      {
-        runtimeIncrementalEmit: true,
-        runtimeIncrementalSeedCheckOnly: () => assert.fail(name),
-        runtimeIncrementalSeedEmit: seed,
-        ...options,
-      },
-      (attempt) =>
-        attempt === 1
-          ? { outputs: { "a.js": "new a", [STATE]: state() }, ...first }
-          : { outputs: fresh },
-      options === overlay ? [] : [lint],
-    );
-    assert.equal(result.status, first.status ?? 0, name);
-    assert.deepEqual(files(), left, name);
-    assert.equal(requests.length, attempts, name);
-    // The second run starts from nothing of the first or the earlier build.
-    assert.deepEqual(
-      requests.map((request) => request.files),
-      [["a.js", "b.js", STATE].sort(), []].slice(0, attempts),
-      name,
-    );
-    for (const { args, env } of requests) {
-      assert.equal(args.at(-1), "--incremental-emit", name);
-      const forwarded = JSON.parse(env.TTSC_TSGO_ARGS!) as string[];
-      assert.equal(forwarded[forwarded.indexOf("--incremental") + 1], "true");
-    }
-    // The state is private, and an owner is named for every output that stays.
-    const emitted = result.emittedFiles ?? [];
-    assert.equal(emitted.includes(output(STATE)), false, name);
-    const outputs = Object.keys(left).filter((name) => name !== STATE);
-    assert.deepEqual(
-      Object.keys(result.emittedSources ?? {}).sort(),
-      outputs.map(output),
-      name,
-    );
-  }
+  ][])
+    ledger.row(name, () => {
+      const result = build(
+        {
+          runtimeIncrementalEmit: true,
+          runtimeIncrementalSeedCheckOnly: () =>
+            assert.fail("an earlier build was seeded"),
+          runtimeIncrementalSeedEmit: seed,
+          ...options,
+        },
+        (attempt) =>
+          attempt === 1
+            ? { outputs: { "a.js": "new a", [STATE]: state() }, ...first }
+            : { outputs: fresh },
+        options === overlay ? [] : [lint],
+      );
+      assert.equal(result.status, first.status ?? 0);
+      assert.deepEqual(files(), left);
+      assert.equal(requests.length, attempts);
+      // The second run starts from nothing of the first or the earlier build.
+      assert.deepEqual(
+        requests.map((request) => request.files),
+        [["a.js", "b.js", STATE].sort(), []].slice(0, attempts),
+      );
+      for (const { args, env } of requests) {
+        assert.equal(args.at(-1), "--incremental-emit");
+        const forwarded = JSON.parse(env.TTSC_TSGO_ARGS!) as string[];
+        assert.equal(forwarded[forwarded.indexOf("--incremental") + 1], "true");
+      }
+      // The state is private, and an owner is named for every output that stays.
+      const emitted = result.emittedFiles ?? [];
+      assert.equal(emitted.includes(output(STATE)), false);
+      const outputs = Object.keys(left).filter((entry) => entry !== STATE);
+      assert.deepEqual(
+        Object.keys(result.emittedSources ?? {}).sort(),
+        outputs.map(output),
+      );
+    });
 
   // Without outputs of an earlier build, its checks alone are offered, once.
   let offered = 0;
@@ -412,4 +419,5 @@ export function test_snapshot_emit_never_mixes_two_generations(): void {
   assert.equal(offered, 1);
   assert.equal(requests.length, 1);
   assert.deepEqual(files(), fresh);
+  ledger.throwIfFailed("Snapshot emits asked or kept the wrong outputs");
 }

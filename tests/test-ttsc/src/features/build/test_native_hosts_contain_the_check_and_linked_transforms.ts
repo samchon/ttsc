@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { selectNativeTransform } from "../../../../../packages/ttsc/src/compiler/internal/selectNativeTransform";
 import { composeNativeHosts } from "../../../../../packages/ttsc/src/plugin/internal/load/composeNativeHosts";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies which packages each native host of a project contains, and which
@@ -135,6 +136,7 @@ export function test_native_hosts_contain_the_check_and_linked_transforms(): voi
   assert.deepEqual(names(alone.sharedLinkedContributors), checkPackages);
 
   // 2. Each withheld condition keeps the check in its own binary.
+  const ledger = new TestFailureLedger();
   for (const [label, records, options] of [
     ["the caller only checks", [check], {}],
     [
@@ -149,17 +151,17 @@ export function test_native_hosts_contain_the_check_and_linked_transforms(): voi
       {},
     ],
     ["the caller owns a workspace", [check, linked], { workspaceOwner: true }],
-  ] as [string, Selected[], Omit<Options, "resolveSource">][]) {
-    const separate = compose(records, options);
-    assert.equal(separate.sharedCheck, undefined, label);
-    assert.equal(separate.adapter, undefined, label);
-    assert.equal(separate.sharedTransformHost, undefined, label);
-    assert.deepEqual(
-      separate.sharedLinkedContributors,
-      separate.linkedContributors,
-      label,
-    );
-  }
+  ] as [string, Selected[], Omit<Options, "resolveSource">][])
+    ledger.row(label, () => {
+      const separate = compose(records, options);
+      assert.equal(separate.sharedCheck, undefined);
+      assert.equal(separate.adapter, undefined);
+      assert.equal(separate.sharedTransformHost, undefined);
+      assert.deepEqual(
+        separate.sharedLinkedContributors,
+        separate.linkedContributors,
+      );
+    });
 
   // 3. The host that answers a transform.
   const loaded = (
@@ -205,4 +207,5 @@ export function test_native_hosts_contain_the_check_and_linked_transforms(): voi
   const builtin = selectNativeTransform([separate]);
   assert.equal(builtin.host, undefined);
   assert.deepEqual(builtin.args, []);
+  ledger.throwIfFailed("A withheld condition still shared the check");
 }

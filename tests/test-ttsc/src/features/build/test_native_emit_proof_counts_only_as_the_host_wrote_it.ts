@@ -6,6 +6,7 @@ import type { BuildEdges } from "../../../../../packages/ttsc/src/compiler/inter
 import { runBuild } from "../../../../../packages/ttsc/src/compiler/internal/build/runBuild";
 import type { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
 import type { answerCommands } from "../../internal/answerCommands";
@@ -97,6 +98,8 @@ export function test_native_emit_proof_counts_only_as_the_host_wrote_it(): void 
     return result;
   };
 
+  const ledger = new TestFailureLedger();
+
   // 1. Each statement against each end of the run.
   type Verdict = Record<string, string[]> | RegExp | undefined;
   const unread = /^Error: ttsc: native emit provenance could not be read$/;
@@ -137,31 +140,32 @@ export function test_native_emit_proof_counts_only_as_the_host_wrote_it(): void 
       [{}, 0, passed],
       [{ status: 2 }, 2, failed],
       [{ signal: "SIGKILL" }, 1, undefined],
-    ] as [answerCommands.IReply, number, "believed" | RegExp | undefined][]) {
-      const row = `${name}, status ${status}`;
-      const expected: Verdict =
-        verdict === "believed"
-          ? (statement as Record<string, string[]>)
-          : verdict;
-      if (expected instanceof RegExp)
-        assert.throws(() => build(act, end), expected, row);
-      else {
-        const result = build(act, end);
-        assert.equal(result.status, status, row);
-        assert.deepEqual(result.emittedSources, expected, row);
-      }
-      assert.equal(fs.existsSync(folder!), false, `${row}: the folder leaves`);
-    }
+    ] as [answerCommands.IReply, number, "believed" | RegExp | undefined][])
+      ledger.row(`${name}, status ${status}`, () => {
+        const expected: Verdict =
+          verdict === "believed"
+            ? (statement as Record<string, string[]>)
+            : verdict;
+        if (expected instanceof RegExp)
+          assert.throws(() => build(act, end), expected);
+        else {
+          const result = build(act, end);
+          assert.equal(result.status, status);
+          assert.deepEqual(result.emittedSources, expected);
+        }
+        assert.equal(fs.existsSync(folder!), false, "the folder leaves");
+      });
   }
 
   // A folder in place of the statement is no report of a failed run either.
-  for (const end of [{}, { status: 2 }]) {
-    assert.throws(
-      () => build((file) => fs.mkdirSync(file!), end),
-      /provenance (could not be read|failed)/,
-    );
-    fs.rmSync(folder!, { force: true, recursive: true });
-  }
+  for (const end of [{}, { status: 2 }])
+    ledger.row(`a folder in its place, ${JSON.stringify(end)}`, () => {
+      assert.throws(
+        () => build((file) => fs.mkdirSync(file!), end),
+        /provenance (could not be read|failed)/,
+      );
+      fs.rmSync(folder!, { force: true, recursive: true });
+    });
 
   // 2. A folder that is no longer this build's own is left as it is.
   const state = (file: string): void =>
@@ -195,16 +199,15 @@ export function test_native_emit_proof_counts_only_as_the_host_wrote_it(): void 
     (file: string | undefined) => void,
     answerCommands.IReply,
     RegExp,
-  ][]) {
-    assert.throws(() => build(act, end), message, name);
-    assert.deepEqual(
-      fs.readdirSync(folder!),
-      [act === stranger ? "stranger" : "emitted-sources.json"],
-      name,
-    );
-    fs.rmSync(folder!, { force: true, recursive: true });
-    fs.rmSync(`${folder!}-moved`, { force: true, recursive: true });
-  }
+  ][])
+    ledger.row(name, () => {
+      assert.throws(() => build(act, end), message);
+      assert.deepEqual(fs.readdirSync(folder!), [
+        act === stranger ? "stranger" : "emitted-sources.json",
+      ]);
+      fs.rmSync(folder!, { force: true, recursive: true });
+      fs.rmSync(`${folder!}-moved`, { force: true, recursive: true });
+    });
 
   // 3. An older host gets no flag it does not know.
   const older = { ...plugin, capabilities: undefined };
@@ -223,4 +226,5 @@ export function test_native_emit_proof_counts_only_as_the_host_wrote_it(): void 
     Object.entries(observed.emittedSources ?? {}),
     [[output, [source]]],
   );
+  ledger.throwIfFailed("Emit statements were believed or refused wrongly");
 }

@@ -5,7 +5,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { packageBuildLabel } from "../../../../../packages/ttsc/src/plugin/internal/source/packageBuildLabel";
-import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -64,7 +63,7 @@ export function test_a_patched_package_runs_its_separate_files(): void {
         return packageBuildLabel(root);
       };
       const after = relabel();
-      assert.deepEqual(load(entry),{ values: expected }, root);
+      assert.deepEqual(load(entry), { values: expected }, root);
       if (typeof text !== "string") assert.equal(after, before, root);
       else {
         assert.match(after, /^1\.2\.3\+patched\.[0-9a-f]{64}$/, root);
