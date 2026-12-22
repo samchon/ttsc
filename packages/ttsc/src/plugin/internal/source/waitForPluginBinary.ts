@@ -24,6 +24,9 @@ import { inspectPluginBuildLock } from "./inspectPluginBuildLock";
  * run. An opted-in synchronous owner can cancel observation or interrupt a
  * polling sleep; cancellation never retires the holder's generation.
  *
+ * @param opts The binary, its lock and the idle budget.
+ * @param time The monotonic clock and the sleep between two polls. A test
+ *   supplies its own to pass a budget without waiting for it.
  * @evidence contracts/common.md#principled-implementation Polling first refuses unknown/malformed native guards, suppresses publication while pending and rechecks after observed release; actual abandoned-owner observations retain their exact generation, while budget expiry fails without revoking a possibly active payload task.
  * @evidence contracts/common.md#clear-and-simple-design The loop separates publication, release, retirement and periodic status reporting; the inspector pairs observed diagnostics with their generation and the caller shares the idle budget across admission loops.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Budget expiry throws instead of retiring a live-looking generation and compensating for concurrent callbacks; status output never substitutes for ownership evidence.
@@ -34,18 +37,28 @@ import { inspectPluginBuildLock } from "./inspectPluginBuildLock";
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources Scoped cancellation ends this waiter without retiring the builder. Its inspector may register observer records retained until process absence is proven, with growth by distinct generations. Returned outcomes, cancellation checkpoints or observed budget expiry end the outer wait; internal inspection/native calls can delay that boundary without an overall deadline. No asynchronous timer is installed.
  */
-export function waitForPluginBinary(opts: {
-  binaryPath: string;
-  lockDir: string;
-  lockInfo: {
-    label: string;
-    pluginName: string;
-    quiet: boolean;
-  };
-  timeoutMs: number;
-  idle?: { lastProgressAt: number; generation?: string; outputBytes?: number };
-}): PluginBinaryWaitResult {
-  const startedAt = performance.now();
+export function waitForPluginBinary(
+  opts: {
+    binaryPath: string;
+    lockDir: string;
+    lockInfo: {
+      label: string;
+      pluginName: string;
+      quiet: boolean;
+    };
+    timeoutMs: number;
+    idle?: {
+      lastProgressAt: number;
+      generation?: string;
+      outputBytes?: number;
+    };
+  },
+  time: {
+    now: () => number;
+    sleep: (milliseconds: number) => void;
+  } = MONOTONIC_TIME,
+): PluginBinaryWaitResult {
+  const startedAt = time.now();
   const idle = opts.idle ?? { lastProgressAt: startedAt };
   let nextStatusAt = startedAt + PLUGIN_BUILD_LOCK_STATUS_MS;
   const protocolDir = PluginBuildLockProtocol.pluginBuildLockProtocolDir(
@@ -81,7 +94,7 @@ export function waitForPluginBinary(opts: {
         fence: lock.fence,
       };
     }
-    const clock = performance.now();
+    const clock = time.now();
     if (lock.fence.generation !== idle.generation) {
       idle.generation = lock.fence.generation;
       idle.outputBytes = lock.outputBytes;
@@ -110,14 +123,19 @@ export function waitForPluginBinary(opts: {
       });
       nextStatusAt = clock + PLUGIN_BUILD_LOCK_STATUS_MS;
     }
-    OwnedSynchronousProcess.sleep(
+    time.sleep(
       Math.min(
         PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_POLL_MS,
-        Math.max(0, opts.timeoutMs - (performance.now() - idle.lastProgressAt)),
+        Math.max(0, opts.timeoutMs - (time.now() - idle.lastProgressAt)),
       ),
     );
   }
 }
+
+const MONOTONIC_TIME = {
+  now: () => performance.now(),
+  sleep: (milliseconds: number) => OwnedSynchronousProcess.sleep(milliseconds),
+};
 
 const PLUGIN_BUILD_LOCK_STATUS_MS = 30_000;
 

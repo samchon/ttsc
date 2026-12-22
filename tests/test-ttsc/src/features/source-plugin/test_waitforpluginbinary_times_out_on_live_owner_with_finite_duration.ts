@@ -1,5 +1,3 @@
-import { Worker } from "node:worker_threads";
-
 import { PluginBuildLockProtocol } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockProtocol";
 import { TestProject } from "../../../../utils/src/TestProject";
 import {
@@ -23,18 +21,18 @@ import {
  * 1. Acquire a v3 lock owned by this process so inspection stays `active`.
  * 2. Call the wait loop with a zero timeout budget.
  * 3. Assert it throws a finite timeout without changing the held generation.
- * 4. Write successive compiler package lines over a period longer than the idle
- *    limit, then publish the binary. The second wait must adopt it.
+ * 4. Between polls, write successive compiler package lines over a period longer
+ *    than the idle limit, then publish the binary. The wait must adopt it.
  * 5. Leave the diagnostic file in place without writing. Its earlier output cannot
  *    keep an unrelated wait alive.
  *
- * @evidence contracts/testing.md#behavioral-verification A real v3 lease remains active after refusal, and a worker writes to the ordinary stderr path while the synchronous waiter polls. A later publication comes after more than one idle window. After removing the binary, unchanged output must still time out.
- * @evidence contracts/testing.md#independent-expectations The worker uses a fixed write cadence and publishes a real file on its own schedule. The test requires the original fence to survive and verifies the error names a finite duration and the requested plugin.
+ * @evidence contracts/testing.md#behavioral-verification A real v3 lease remains active after refusal, and the ordinary stderr file grows between the waiter's polls. Publication comes after more than one idle window. After removing the binary, unchanged output must still time out.
+ * @evidence contracts/testing.md#independent-expectations The case supplies the clock and the sleep, so it states the exact instant of each write, of the adoption and of the timeout. The original fence must survive, and the error names a finite duration and the requested plugin.
  * @evidence contracts/testing.md#distinguishing-cases An immediate timeout, ongoing output followed by publication, and earlier output with no further progress exercise the same generation without conflating time elapsed with lock retirement.
- * @evidence contracts/testing.md#execution-ownership The unit owns one tracked fixture and v3 lease; its worker is joined before removing publication and terminated in finally before releasing the lease. No native compiler is needed for this timing boundary.
+ * @evidence contracts/testing.md#execution-ownership An in-process unit that owns one tracked fixture and one v3 lease, which it releases in finally. It starts no compiler and waits for no real time.
  */
 export const test_waitforpluginbinary_times_out_on_live_owner_with_finite_duration =
-  async () => {
+  () => {
     const root = TestProject.tmpdir("ttsc-lock-wait-");
     const lockDir = path.join(root, "entry.lock");
     const lease = acquirePluginBuildLock(lockDir);
@@ -53,7 +51,6 @@ export const test_waitforpluginbinary_times_out_on_live_owner_with_finite_durati
     };
     const timeoutMessage =
       /timed out after (\d+ms|\d+s|\d+m \d+s) waiting for source plugin "wait-test"/;
-    let writer: Worker | undefined;
     try {
       assert.throws(
         () => waitForPluginBinary({ ...options, timeoutMs: 0 }),
@@ -75,45 +72,35 @@ export const test_waitforpluginbinary_times_out_on_live_owner_with_finite_durati
       fs.mkdirSync(outputDirectory);
       const stderr = path.join(outputDirectory, "stderr");
       fs.writeFileSync(stderr, "");
-      writer = new Worker(
-        `
-          const { appendFileSync, writeFileSync } = require("node:fs");
-          const { parentPort, workerData } = require("node:worker_threads");
-          parentPort.once("message", () => {
-            let packages = 0;
-            const poll = setInterval(() => {
-              appendFileSync(workerData.stderr, "example.com/package-" + packages + "\\n");
-              if (++packages === 5) {
-                clearInterval(poll);
-                writeFileSync(workerData.binaryPath, "binary");
-              }
-            }, 400);
-          });
-          parentPort.postMessage("ready");
-        `,
-        { eval: true, execArgv: [], workerData: { binaryPath, stderr } },
+
+      // The build writes one package every 400 ms of the supplied time.
+      let clock = 0;
+      let packages = 0;
+      const time = {
+        now: () => clock,
+        sleep: (milliseconds: number) => {
+          assert.ok(milliseconds > 0, "a poll must let time pass");
+          clock += milliseconds;
+          for (; packages < 5 && clock >= (packages + 1) * 400; ++packages) {
+            fs.appendFileSync(stderr, `example.com/package-${packages}\n`);
+            if (packages === 4) fs.writeFileSync(binaryPath, "binary");
+          }
+        },
+      };
+      assert.deepEqual(
+        waitForPluginBinary({ ...options, timeoutMs: 1_200 }, time),
+        { outcome: "published" },
       );
-      const completed = new Promise<number>((resolve, reject) => {
-        writer!.once("exit", resolve);
-        writer!.once("error", reject);
-      });
-      void completed.catch(() => undefined);
-      await new Promise<void>((resolve, reject) => {
-        writer!.once("message", resolve);
-        writer!.once("error", reject);
-      });
-      writer.postMessage(null);
-      assert.deepEqual(waitForPluginBinary({ ...options, timeoutMs: 1_200 }), {
-        outcome: "published",
-      });
-      assert.equal(await completed, 0);
+      assert.equal(packages, 5);
+      assert.equal(clock, 2_000);
+
       fs.unlinkSync(binaryPath);
       assert.throws(
-        () => waitForPluginBinary({ ...options, timeoutMs: 100 }),
-        timeoutMessage,
+        () => waitForPluginBinary({ ...options, timeoutMs: 100 }, time),
+        /timed out after 100ms waiting for source plugin "wait-test"/,
       );
+      assert.equal(clock, 2_100);
     } finally {
-      await writer?.terminate();
       releasePluginBuildLock(lockDir, lease);
     }
   };
