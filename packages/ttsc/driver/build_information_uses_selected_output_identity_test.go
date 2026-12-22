@@ -46,7 +46,7 @@ func TestBuildInformationUsesSelectedOutputIdentity(t *testing.T) {
   } {
     t.Run(c.name, func(t *testing.T) {
       root := t.TempDir()
-      options := map[string]any{"target": "es2020", "module": "commonjs", "rootDir": "src", "outDir": "dist", "sourceMap": true, "incremental": c.incremental, "noEmit": c.noEmit, "noEmitOnError": false}
+      options := map[string]any{"lib": []string{"es5"}, "skipDefaultLibCheck": true, "types": []string{}, "target": "es2020", "module": "commonjs", "rootDir": "src", "outDir": "dist", "sourceMap": true, "incremental": c.incremental, "noEmit": c.noEmit, "noEmitOnError": false}
       if c.state != "" {
         options["tsBuildInfoFile"] = c.state
       }
