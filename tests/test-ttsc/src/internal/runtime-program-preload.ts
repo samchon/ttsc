@@ -91,7 +91,8 @@ function become(root: string): void {
     // Ends the report of a descriptor evaluation and returns what it holds.
     descriptorInputs: () => {
       PluginDescriptorInputReport.finish();
-      return PluginDescriptorInputObservation.snapshot();
+      // The snapshot compiles the served sources once more to prove them.
+      return answer(() => PluginDescriptorInputObservation.snapshot());
     },
     report: (value: unknown) => parentPort!.postMessage({ report: value }),
   });

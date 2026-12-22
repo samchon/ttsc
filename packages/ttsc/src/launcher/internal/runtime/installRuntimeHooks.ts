@@ -957,6 +957,7 @@ function resolveServedSource(
 ): ServedSource {
   let served = serveInlinedEntryEmit(real, prepareAsEntry);
   if (served !== null) {
+    holdDescriptorEmit(real, served.source);
     return served;
   }
   // Only the public preload can prepare a newly discovered root; direct ttsx
@@ -970,6 +971,7 @@ function resolveServedSource(
     if (served === null) {
       throw new Error(`ttsx: prepared entry emit not found for ${filename}`);
     }
+    holdDescriptorEmit(real, served.source);
     return served;
   }
   // A barrel's export-name scan read this output moments ago; its load takes
@@ -981,6 +983,7 @@ function resolveServedSource(
   if (scanned !== undefined) scannedProjectSource = undefined;
   const built = scanned ?? serveProjectEmit(real);
   if (built !== null) {
+    holdDescriptorEmit(real, built.source);
     return withInlineSourceMap(built);
   }
   return {
@@ -988,6 +991,63 @@ function resolveServedSource(
     sourceFile: filename,
     source: transformOrphanSource(filename, url),
   };
+}
+
+/** The emit of a project each source of a descriptor evaluation ran from. */
+const descriptorEmits = new Map<string, string | null>();
+
+/**
+ * Keep a descriptor evaluation reusable only while no file outside its records
+ * decided the emit it runs (`DescriptorEmitIndependence`). An orphan needs no
+ * such proof, because its emit already reads no other file.
+ */
+function holdDescriptorEmit(real: string, source: string): void {
+  if (process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE !== "1") return;
+  if (descriptorEmits.size === 0)
+    PluginDescriptorInputObservation.hold(() =>
+      runtimeBuildPath().DescriptorEmitIndependence.holds(
+        descriptorEmits,
+        owningTsconfig,
+        emitDescriptorSourcesAlone,
+      ),
+    );
+  const earlier = descriptorEmits.get(real);
+  descriptorEmits.set(
+    real,
+    earlier === undefined || earlier === source ? source : null,
+  );
+}
+
+/** Compile a project's served sources with every other file out of reach. */
+function emitDescriptorSourcesAlone(
+  tsconfig: string,
+  sources: readonly string[],
+): ReadonlyMap<string, string> {
+  const {
+    DescriptorEmitIndependence,
+    createProjectTempDirectory,
+    resolveTsgo,
+    spawnNative,
+  } = runtimeBuildPath();
+  const projectRoot = path.dirname(tsconfig);
+  const tsgo = resolveTsgo.binary({ cwd: projectRoot });
+  const directory = createProjectTempDirectory("ttsx-alone-", projectRoot);
+  try {
+    return DescriptorEmitIndependence.emitAlone({
+      directory,
+      tsconfig,
+      sources,
+      compile: (args) => {
+        spawnNative(tsgo, args, {
+          additionalProjectRoots: [projectRoot],
+          cwd: directory,
+          encoding: "utf8",
+        });
+      },
+    });
+  } finally {
+    fs.rmSync(directory, { force: true, recursive: true });
+  }
 }
 
 /**

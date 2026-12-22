@@ -20,6 +20,8 @@ import { AuthoredProgram } from "../../internal/AuthoredProgram";
  * 2. Edit the TypeScript module, and give a directory as the report file: the
  *    modules still run, and the edited one is new.
  * 3. Name no report file, and let another hook select a file that is not there.
+ * 4. Run a source whose emit holds what the compiler read from another file, and
+ *    one whose emit does not: only the second evaluation is complete.
  *
  * @evidence contracts/testing.md#behavioral-verification The real hooks, recorder and report run under Node's module loader in a thread and write a real file.
  * @evidence contracts/testing.md#independent-expectations The module list is authored, each member names its own index, and the order is that of the requests.
@@ -55,11 +57,11 @@ import("selected")
     '{"compilerOptions":{"module":"commonjs"},"files":["settings.ts"]}',
   );
   let settings = "one";
-  const configure = (value: string): void => {
+  const configure = (value: string, imports: string = ""): void => {
     settings = value;
     fs.writeFileSync(
       at("settings.ts"),
-      `export const settings = "${value}";\n`,
+      `${imports}export const settings = "${value}";\n`,
     );
     compiler.settle();
   };
@@ -140,4 +142,19 @@ import("selected")
     [true],
     "a selected file that is not there proves nothing",
   );
+
+  // 4. The compiler's output names the content of each import it read, as an
+  // inlined `const enum` does. Only the emit of the second source rests on one.
+  for (const [dependency, complete] of [
+    ['import { sep } from "node:path";', true],
+    ['import { word } from "./word";', false],
+  ] as const) {
+    fs.writeFileSync(at("word.ts"), 'export const word = "one";\n');
+    configure("three", `${dependency}\n`);
+    assert.equal(
+      (await evaluate(at("emits.ndjson"))).complete,
+      complete,
+      dependency,
+    );
+  }
 }

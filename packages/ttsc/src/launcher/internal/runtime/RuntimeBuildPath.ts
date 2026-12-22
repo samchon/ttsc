@@ -26,6 +26,7 @@ export { runtimeCompilerArgs } from "../runtimeCompilerArgs";
 export { runtimeEmitProfile } from "../runtimeEmitProfile";
 export { DependencyBuildAdmission } from "./DependencyBuildAdmission";
 export { DependencyBuildGeneration } from "./DependencyBuildGeneration";
+export { DescriptorEmitIndependence } from "./DescriptorEmitIndependence";
 export { OwnedProjectSource } from "./OwnedProjectSource";
 export { RuntimeDependencyPrebuild } from "./RuntimeDependencyPrebuild";
 export { RuntimeEmitProvenance } from "./RuntimeEmitProvenance";

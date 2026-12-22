@@ -78,13 +78,32 @@ export namespace PluginDescriptorInputObservation {
   }
 
   /**
-   * Copy the final status and records without exposing mutable owned state.
+   * Let completeness also depend on a condition that can be judged only once
+   * the evaluation has ended. The snapshot asks it, and a condition that throws
+   * is refused.
+   *
+   * @evidence contracts/common.md#principled-implementation A premise over the whole evaluation is judged when the whole evaluation is known, and a failed judgement proves nothing.
+   * @evidence contracts/common.md#clear-and-simple-design The producer supplies the judgement, and this owner decides when it is asked.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Conditions can only withdraw completeness, never restore it.
+   * @evidence contracts/common.md#meaningful-documentation The prose states when the condition runs and what a throw means.
+   * @evidence contracts/performance.md#efficient-algorithms A proof that failed before its snapshot asks no condition, and the first refusal ends the rest.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Conditions decide proof and share no computation.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Conditions are released by the snapshot that asks them.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation This operation stores a function and performs no native work.
+   */
+  export function hold(condition: () => boolean): void {
+    conditions.push(condition);
+  }
+
+  /**
+   * Settle the pending conditions, then copy the final status and records
+   * without exposing mutable owned state.
    *
    * @evidence contracts/common.md#principled-implementation An uninstalled recorder reports incomplete; the array copy prevents envelope consumers from changing retained observations.
    * @evidence contracts/common.md#clear-and-simple-design One snapshot carries status and records together, so an empty successful channel cannot substitute for missing observation ownership.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Snapshot output reflects owned state without foreign mutation or invented dependency records.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the uninstalled meaning and copy ownership, separated from acknowledgment tags.
-   * @evidence contracts/performance.md#efficient-algorithms Snapshotting N records costs O(N) references and no repeat parsing or filesystem scan.
+   * @evidence contracts/performance.md#efficient-algorithms Snapshotting N records costs O(N) references and no repeat parsing or filesystem scan, besides the work of the pending conditions.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The snapshot supplies proof to the owning cache policy and does not share evaluator computations itself.
    *
@@ -92,9 +111,19 @@ export namespace PluginDescriptorInputObservation {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation snapshot reads module-owned installed/completeness/record state and copies the array without interpreting native paths or calling file/process APIs.
    */
   export function snapshot(): { complete: boolean; lines: string[] } {
+    const pending = conditions.splice(0);
+    if (installed && complete)
+      try {
+        complete = pending.every((condition) => condition());
+      } catch {
+        complete = false;
+      }
     return { complete: installed && complete, lines: [...lines] };
   }
 }
+
+/** Judgements left for the snapshot. */
+const conditions: (() => boolean)[] = [];
 
 let installed = false;
 let complete = false;
