@@ -162,6 +162,14 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
         ["dump", "--cwd", cwd, "--runExternalCode=false"],
         command.host,
       );
+      // Without a page to serve, the viewer ends once it has its graph.
+      const viewer = machine(run, [publisher], environment);
+      launchGraph(
+        ["view", "--cwd", cwd, "--no-open", "--runExternalCode=false"],
+        viewer.host,
+      );
+      while (viewer.statuses.length === 0) await settle(1);
+      assert.match(viewer.written.stderr, /bundled viewer is missing/u, name);
       const resident = machine(run, [publisher], environment);
       const result = await publishArtifactsResident(
         { cwd, tsconfig: "tsconfig.json", runExternalCode: false },
@@ -194,12 +202,14 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
         name,
       );
       assert.deepEqual(command.ran.slice(0, 2), asked, name);
+      assert.deepEqual(viewer.ran.slice(0, 2), asked, name);
       assert.deepEqual(resident.ran, asked, name);
 
       const file = result.file;
       assert.equal(file === null, published === null, name);
       if (file !== null) assert.equal(fs.readFileSync(file, "utf8"), published);
       const given = file === null ? [] : ["--artifacts", file];
+      assert.deepEqual(viewer.ran[2]!.args, loader.ran[2]!.args, name);
       assert.deepEqual(
         [loader.ran[2]!.args, command.ran[2]!.args],
         [
