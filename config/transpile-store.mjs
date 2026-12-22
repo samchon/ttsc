@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 const { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } = fs;
 
 /** Changes when the entry layout or a derivation below changes. */
-const REVISION = 1;
+const REVISION = 2;
 
 /** The store the loaders share, inside the checkout's ignored cache folder. */
 export function openTranspileStore() {
@@ -81,7 +81,10 @@ export function createTranspileStore({ checkout, directory, version, load }) {
   return {
     /**
      * Compile one module with TypeScript's single-file transpiler, with its
-     * source map and source inlined.
+     * source map inlined.
+     *
+     * The map leaves the source out. Node decodes every map when it loads the
+     * module, and reads the source from its file for the rare error it prints.
      *
      * @param filename Absolute path of the source.
      * @param options `module` as a `ts.ModuleKind` name, and whether CommonJS
@@ -96,7 +99,6 @@ export function createTranspileStore({ checkout, directory, version, load }) {
             compilerOptions: {
               esModuleInterop,
               inlineSourceMap: true,
-              inlineSources: true,
               module: ts.ModuleKind[module],
               target: ts.ScriptTarget.ESNext,
             },

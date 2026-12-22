@@ -18,7 +18,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Derive a fixture outside the stored tree and use a store that cannot be
  *    written, and require output but no entry.
  * 4. Load a source through the loader itself and require that a second process
- *    finds the output in the shared store without a compiler.
+ *    finds the output in the shared store without a compiler. Its map names the
+ *    source but does not repeat it.
  *
  * @evidence contracts/testing.md#behavioral-verification The real store reads and writes files in an owned root through its public constructor, and the real loader fills the store of this checkout.
  * @evidence contracts/testing.md#independent-expectations The authored compiler returns its input, module kind and version, so every expected output is spelled from the case's own inputs. A counter of compiler calls, not elapsed time, states the reuse.
@@ -153,14 +154,25 @@ export async function test_transpile_store_reuses_only_proven_output(): Promise<
     version,
     load: () => assert.fail("the loader left no entry"),
   });
-  assert.deepEqual(
-    load(pathToFileURL(loaded).href, {}, () => assert.fail("not compiled")),
-    {
-      format: "module",
-      shortCircuit: true,
-      source: second.transpile(loaded, { module: "ESNext" }),
-    },
+  const served = load(pathToFileURL(loaded).href, {}, () =>
+    assert.fail("not compiled"),
   );
+  const output = second.transpile(loaded, { module: "ESNext" });
+  assert.deepEqual(served, {
+    format: "module",
+    shortCircuit: true,
+    source: output,
+  });
+  const [, encoded] = output.split(
+    "//# sourceMappingURL=data:application/json;base64,",
+  );
+  assert.ok(encoded, "the output carries its map");
+  const map = JSON.parse(Buffer.from(encoded, "base64").toString("utf8")) as {
+    sources: string[];
+    sourcesContent?: string[];
+  };
+  assert.deepEqual(map.sources, ["index.ts"]);
+  assert.equal(map.sourcesContent, undefined, "Node decodes no source text");
 }
 
 interface IStoreProps {
