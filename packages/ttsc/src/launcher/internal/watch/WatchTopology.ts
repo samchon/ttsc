@@ -6020,12 +6020,10 @@ function resolveWatchTopology(
     CompilerProjectSelection.assertCurrent(selection);
     return compilerInputs;
   });
-  const mapped = contentMapperSuffixes(projects);
   const basis = JSON.stringify([
     options,
     projects,
     inspected,
-    mapped,
     // What the merged options leave out, such as `include`.
     projects.map(({ configFiles }) => [...(configFiles ?? [])]),
   ]);
@@ -6128,7 +6126,7 @@ function resolveWatchTopology(
     basis,
     imports: unspokenImports(inspected.options, projects[0]!),
     inputs,
-    mapped,
+    mapped: contentMapperSuffixes(projects),
     directories,
     files,
     fixedOutputFiles,
