@@ -21,13 +21,16 @@ const cleanupDirectories = new Map<
     runtimeRoot: string;
     buildStore?: string;
     systemProjectRoots?: readonly string[];
-    stopDependencies?: RuntimeDependencyPrebuild.StopHandle;
+    prebuild?: RuntimeDependencyPrebuild.Deferred;
     rememberDependencies?: (completed: boolean) => void;
   }
 >();
-// The first run owns the workers and collects all served-project notes
-// before cleanup removes any of the later runs in insertion order.
-const prebuildRuns = new Map<string, string[]>();
+// The first run of a selection owns its workers and collects all served-project
+// notes before cleanup removes any of the later runs in insertion order.
+const prebuildRuns = new Map<
+  string,
+  { directories: string[]; prebuild: RuntimeDependencyPrebuild.Deferred }
+>();
 let runtimeSequence = 0;
 
 /**
@@ -44,12 +47,14 @@ let runtimeSequence = 0;
  * when its last reader finishes. Excluded entries release the unused project
  * immediately. This lets another run needing the same build go on at once
  * instead of waiting for this host to end. Parallel dependency prebuild workers
- * start beside the entry build (seeded from prior runs or referenced workspace
- * packages exporting TypeScript under the active Node conditions) and are
- * unref'd so short-lived processes exit immediately.
+ * start beside the first compile, an entry's or a dependency's, seeded from
+ * prior runs or referenced workspace packages exporting TypeScript under the
+ * active Node conditions. They are unref'd so short-lived processes exit
+ * immediately.
  */
 function prepareEntry(filename: string): RuntimeManifest {
-  let stopDependencies: RuntimeDependencyPrebuild.StopHandle | undefined;
+  let prebuild: RuntimeDependencyPrebuild.Deferred | undefined;
+  let owned = false;
   let rememberDependencies: ((completed: boolean) => void) | undefined;
   let selection: string | undefined;
   let execution: ReturnType<typeof prepareExecution>;
@@ -57,6 +62,7 @@ function prepareEntry(filename: string): RuntimeManifest {
     execution = prepareExecution(filename, {
       runtimeCacheKey: `register-${runtimeRunKey()}-${++runtimeSequence}`,
       parkRuntimeBuilds: true,
+      onCompile: () => prebuild?.compile(),
       onRuntimeDirectory: (run) => {
         const store = run.runtimeBuildCacheDir;
         if (
@@ -73,11 +79,14 @@ function prepareEntry(filename: string): RuntimeManifest {
           run.systemProjectRoots,
           runtimeBuildEnvironment(process.env),
         ]);
-        if (prebuildRuns.has(selection)) return;
-        stopDependencies = RuntimeDependencyPrebuild.start({
+        prebuild = prebuildRuns.get(selection)?.prebuild;
+        if (prebuild !== undefined) return;
+        owned = true;
+        prebuild = RuntimeDependencyPrebuild.defer({
           runDir: run.processDir,
           store,
           orphanCacheDir: run.orphanCacheDir,
+          entry: run.entry,
           tsconfig: run.tsconfig,
           projectRoot: run.projectRoot,
           systemProjectRoots: run.systemProjectRoots,
@@ -89,9 +98,12 @@ function prepareEntry(filename: string): RuntimeManifest {
         rememberDependencies = (completed) => {
           if (run.canChangeRuntimeRun?.(store) === false) return;
           RuntimeDependencyPrebuild.remember({
-            runDirs: prebuildRuns.get(selection!) ?? [run.processDir],
+            runDirs: prebuildRuns.get(selection!)?.directories ?? [
+              run.processDir,
+            ],
             completed,
             store,
+            entry: run.entry,
             tsconfig: run.tsconfig,
             plugins: undefined,
             canChange: run.canChangeRuntimeRun,
@@ -100,13 +112,16 @@ function prepareEntry(filename: string): RuntimeManifest {
       },
     });
   } catch (error) {
-    stopDependencies?.sync();
+    if (owned) prebuild?.sync();
     throw error;
   }
-  if (selection !== undefined) {
-    const runs = prebuildRuns.get(selection);
-    if (runs === undefined) prebuildRuns.set(selection, [execution.cleanupDir]);
-    else runs.push(execution.cleanupDir);
+  if (selection !== undefined && prebuild !== undefined) {
+    if (owned)
+      prebuildRuns.set(selection, {
+        directories: [execution.cleanupDir],
+        prebuild,
+      });
+    else prebuildRuns.get(selection)?.directories.push(execution.cleanupDir);
   }
   const manifest: RuntimeManifest = {
     depCacheDir: path.join(execution.cleanupDir, "deps"),
@@ -130,7 +145,7 @@ function prepareEntry(filename: string): RuntimeManifest {
     runtimeRoot: execution.runtimeCacheDir,
     buildStore: execution.runtimeBuildCacheDir,
     systemProjectRoots: execution.systemProjectRoots,
-    stopDependencies,
+    prebuild: owned ? prebuild : undefined,
     rememberDependencies,
   });
   if (execution.canChangeRuntimeRun !== undefined)
@@ -140,6 +155,15 @@ function prepareEntry(filename: string): RuntimeManifest {
       execution.canChangeRuntimeRun,
     );
   return manifest;
+}
+
+/**
+ * Start the workers of every prepared selection whose list names a dependency
+ * this process is about to compile. The program shares this process, so no
+ * launcher can be asked to start them, and starting them does not wait.
+ */
+function prebuildDependents(tsconfig: string): void {
+  for (const { prebuild } of prebuildRuns.values()) prebuild.compile(tsconfig);
 }
 
 /**
@@ -200,12 +224,12 @@ function cleanupRuntimeOutputs(code: number): void {
       runtimeRoot,
       buildStore,
       systemProjectRoots,
-      stopDependencies,
+      prebuild,
       rememberDependencies,
     },
   ] of cleanupDirectories) {
     try {
-      stopDependencies?.sync();
+      prebuild?.sync();
       rememberDependencies?.(completed);
       const remove = () => {
         if (systemRuntimeRunTree(directory, canChange) === "protected") return;
@@ -226,4 +250,7 @@ function cleanupRuntimeOutputs(code: number): void {
 }
 
 process.once("exit", cleanupRuntimeOutputs);
-installRuntimeHooks({ prepareEntry });
+installRuntimeHooks({
+  prepareEntry,
+  onDependencyCompile: prebuildDependents,
+});

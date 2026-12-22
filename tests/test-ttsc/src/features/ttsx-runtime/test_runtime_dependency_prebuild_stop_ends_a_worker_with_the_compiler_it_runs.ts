@@ -38,6 +38,7 @@ export async function test_runtime_dependency_prebuild_stop_ends_a_worker_with_t
     );
     const project = path.join(root, "app");
     const config = path.join(project, "tsconfig.json");
+    const entry = path.join(project, "main.ts");
     const dependency = path.join(root, "dependency", "tsconfig.json");
     fs.mkdirSync(path.dirname(dependency), { recursive: true });
     fs.mkdirSync(project, { recursive: true });
@@ -53,6 +54,7 @@ export async function test_runtime_dependency_prebuild_stop_ends_a_worker_with_t
       runDirs: [served],
       completed: true,
       store,
+      entry,
       tsconfig: config,
       plugins: undefined,
     });
@@ -80,6 +82,7 @@ export async function test_runtime_dependency_prebuild_stop_ends_a_worker_with_t
         cacheRoot,
         SourceBuildCacheLayout.ORPHAN_CACHE_DIRNAME,
       ),
+      entry,
       tsconfig: config,
       projectRoot: project,
       plugins: undefined,

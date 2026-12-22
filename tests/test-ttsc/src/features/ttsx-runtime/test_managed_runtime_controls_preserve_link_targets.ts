@@ -45,6 +45,7 @@ export async function test_managed_runtime_controls_preserve_link_targets(): Pro
   const params = {
     runDir: run,
     store,
+    entry: path.join(project, "main.ts"),
     tsconfig: config,
     plugins: undefined,
     canChange,
@@ -73,12 +74,9 @@ export async function test_managed_runtime_controls_preserve_link_targets(): Pro
     fs.writeFileSync(external, "outside bytes");
     RuntimeDependencyPrebuild.note(run, config, canChange);
     RuntimeDependencyPrebuild.remember({
+      ...params,
       runDirs: [run],
       completed: true,
-      store,
-      tsconfig: config,
-      plugins: undefined,
-      canChange,
     });
 
     fs.renameSync(store, externalStore);

@@ -25,7 +25,7 @@ import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/
  * @evidence contracts/testing.md#behavioral-verification The production recorder and starter write the record and the worker manifest; the manifest is read back as a worker reads it.
  * @evidence contracts/testing.md#independent-expectations The store and orphan directories are authored under one cache root by the test, so the expected root is known without the code under test.
  * @evidence contracts/testing.md#distinguishing-cases A manifest without a cache root, or naming another, fails the store comparison.
- * @evidence contracts/testing.md#execution-ownership The test owns its temporary run and cache directories, stops every worker it started and removes them.
+ * @evidence contracts/testing.md#execution-ownership The test owns its temporary run and cache directories and removes them. An inspector option in the worker environment keeps the start from spawning a process.
  */
 export async function test_runtime_dependency_prebuild_shares_the_program_store(): Promise<void> {
   const root = fs.realpathSync.native(
@@ -43,6 +43,7 @@ export async function test_runtime_dependency_prebuild_shares_the_program_store(
     );
     const project = path.join(root, "app");
     const config = path.join(project, "tsconfig.json");
+    const entry = path.join(project, "main.ts");
     const dependency = path.join(root, "dependency", "tsconfig.json");
     fs.mkdirSync(path.dirname(dependency), { recursive: true });
     fs.mkdirSync(project, { recursive: true });
@@ -56,6 +57,7 @@ export async function test_runtime_dependency_prebuild_shares_the_program_store(
       runDirs: [served],
       completed: true,
       store,
+      entry,
       tsconfig: config,
       plugins: undefined,
     });
@@ -66,10 +68,12 @@ export async function test_runtime_dependency_prebuild_shares_the_program_store(
       runDir,
       store,
       orphanCacheDir,
+      entry,
       tsconfig: config,
       projectRoot: project,
       plugins: undefined,
-      environment: () => ({ ...process.env }),
+      // The manifest is written, and an inspector option starts no process.
+      environment: () => ({ NODE_OPTIONS: "--inspect" }),
     });
     await stop();
 

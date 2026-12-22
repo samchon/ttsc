@@ -88,10 +88,19 @@ export function prepareExecution(
     parkRuntimeBuilds?: true;
 
     /**
+     * Told just before the entry project, or the entry alone, compiles because
+     * no stored build answers it. A caller starts work that runs beside that
+     * compile here, so a run with nothing to compile starts none of it.
+     */
+    onCompile?: () => void;
+
+    /**
      * Called once the run directory exists, before the entry project builds, so
-     * the caller can start work that runs beside that build.
+     * the caller can prepare the work `onCompile` starts.
      */
     onRuntimeDirectory?: (run: {
+      /** The entry in the physical spelling the runtime loads it by. */
+      entry: string;
       /** The run's own directory. */
       processDir: string;
       /** The resolved runtime cache coordinate. */
@@ -190,6 +199,7 @@ export function prepareExecution(
   );
   try {
     options.onRuntimeDirectory?.({
+      entry,
       processDir: context.processDir,
       cacheDir: context.cacheDir,
       canChangeRuntimeRun: context.canChangeRuntimeRun,
@@ -355,6 +365,7 @@ function entryProjectRequest(
             directory: store,
             canChange: context.canChangeRuntimeRun,
             runDir: context.processDir,
+            onCompile: options.onCompile,
             ...(options.parkRuntimeBuilds === true
               ? { parkIn: context.processDir }
               : {
@@ -716,6 +727,7 @@ function buildProject(
     runtimeCacheDir: context.runtimeBuildCacheDir,
     canChangeRuntimeBuild: context.canChangeRuntimeRun,
     runtimeBuildRunDir: context.processDir,
+    onRuntimeCompile: options.onCompile,
     bundleRuntimeOutputs: true,
     outDir: context.emitDir,
     // Every output this build writes stays in ttsx's private directory: a

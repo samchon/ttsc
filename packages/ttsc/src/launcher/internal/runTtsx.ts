@@ -118,16 +118,17 @@ async function run(
     return runJavaScriptEntry(parsed, cwd, entry, signals);
   }
 
-  // Dependency projects the last run of this entry served are built beside
-  // the entry project, instead of one after another as the program first
-  // imports each (samchon/ttsc#1859), and this run's list replaces the last.
+  // Dependency projects the last run of this entry served are built beside the
+  // first compile of this run, instead of one after another as the program
+  // first imports each (samchon/ttsc#1859), and this run's list replaces the
+  // last. A run whose builds are all stored starts no worker.
   const dependencies: {
-    stop: () => Promise<void>;
+    prebuild?: RuntimeDependencyPrebuild.Deferred;
     remember?: (completed: boolean) => void;
     /** Remove the run directory once the workers are stopped. */
     release?: () => void;
-  } = { stop: async () => undefined };
-  const startDependencies = (
+  } = {};
+  const deferDependencies = (
     run: Parameters<
       NonNullable<
         NonNullable<
@@ -144,10 +145,11 @@ async function run(
     )
       return;
     const plugins = parsed.noPlugins ? false : undefined;
-    dependencies.stop = RuntimeDependencyPrebuild.start({
+    dependencies.prebuild = RuntimeDependencyPrebuild.defer({
       runDir: run.processDir,
       store,
       orphanCacheDir: run.orphanCacheDir,
+      entry: run.entry,
       tsconfig: run.tsconfig,
       projectRoot: run.projectRoot,
       systemProjectRoots: run.systemProjectRoots,
@@ -168,6 +170,7 @@ async function run(
         runDirs: [run.processDir],
         completed,
         store,
+        entry: run.entry,
         tsconfig: run.tsconfig,
         plugins,
         canChange: run.canChangeRuntimeRun,
@@ -191,7 +194,8 @@ async function run(
       checkers: parsed.checkers,
       cwd,
       env: parsed.noCache ? { TTSX_DISABLE_CACHE: "1" } : undefined,
-      onRuntimeDirectory: startDependencies,
+      onCompile: () => dependencies.prebuild?.compile(),
+      onRuntimeDirectory: deferDependencies,
       passthrough: parsed.tsgoFlags,
       // `--no-plugins` builds the entry's owning project with plugin
       // discovery and loading disabled. ttsc's own config loaders use it
@@ -210,7 +214,7 @@ async function run(
     // Preparation leaves a run its prebuild workers still own; once they are
     // stopped, it goes, and the dependency builds they took from the store go
     // back to it.
-    await dependencies.stop();
+    await dependencies.prebuild?.();
     dependencies.release?.();
     throw error;
   }
@@ -218,7 +222,7 @@ async function run(
   if (signals.received !== undefined) {
     // The signal arrived while the project was prepared. Preparation has
     // finished cleaning up its own files; the runtime output goes now.
-    await dependencies.stop();
+    await dependencies.prebuild?.();
     removeRuntimeOutput(
       prepared.cleanupDir,
       prepared.runtimeCacheDir,
@@ -432,7 +436,7 @@ async function runPreparedEntry(
   sourceEntry: string,
   signals: LauncherSignals,
   dependencies: {
-    stop: () => Promise<void>;
+    prebuild?: RuntimeDependencyPrebuild.Deferred;
     remember?: (completed: boolean) => void;
   },
 ): Promise<number> {
@@ -518,6 +522,9 @@ async function runPreparedEntry(
           if (progress !== false) await progress;
         }
     })();
+    // The entry was stored, so the first dependency the program compiles
+    // starts the workers for the others.
+    dependencies.prebuild?.listen();
     return await runProgram(args, runtimeEnv, cwd, signals, {
       afterClose: async (completed) => {
         publishing = false;
@@ -525,13 +532,13 @@ async function runPreparedEntry(
         for (const publication of publications) publication.park();
         // Workers still building serve no one any more; they are joined
         // before the run directory goes, and this run's list is kept.
-        await dependencies.stop();
+        await dependencies.prebuild?.();
         dependencies.remember?.(completed);
         cleanup();
       },
     });
   } finally {
-    await dependencies.stop();
+    await dependencies.prebuild?.();
     cleanup();
   }
 }

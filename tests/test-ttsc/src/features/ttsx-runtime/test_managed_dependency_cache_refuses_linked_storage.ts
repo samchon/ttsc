@@ -100,6 +100,7 @@ export function test_managed_dependency_cache_refuses_linked_storage(): void {
       runDirs: [run],
       completed: true,
       store,
+      entry: path.join(project, "main.ts"),
       tsconfig: config,
       plugins: undefined,
       canChange,

@@ -136,6 +136,9 @@ export function buildSingleRootProject(props: {
     /** The run directory of the asking run. */
     runDir: string;
 
+    /** Told just before a build the store does not answer compiles. */
+    onCompile?: () => void;
+
     /** Takes a fresh build's publication, which the caller steps. */
     defer?: (publication: RuntimeBuildCache.Publication) => void;
 
@@ -455,6 +458,7 @@ function compile(
           runtimeCacheDir: runtime.directory,
           canChangeRuntimeBuild: runtime.canChange,
           runtimeBuildRunDir: runtime.runDir,
+          onRuntimeCompile: runtime.onCompile,
           bundleRuntimeOutputs: true,
           ...(runtime.parkIn !== undefined
             ? {

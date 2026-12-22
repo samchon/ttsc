@@ -64,6 +64,13 @@ export type RunBuildOptions = TtscBuildOptions & {
   /** Owning run of this isolated output. */
   runtimeBuildRunDir?: string;
 
+  /**
+   * Told just before a compile whose result no stored build answers, so a ttsx
+   * run starts its background builds only when it has something to build
+   * (samchon/ttsc#2200). A restored or adopted build never calls it.
+   */
+  onRuntimeCompile?: () => void;
+
   /** Prefer a run-owned bundle for admitted runtime outputs. */
   bundleRuntimeOutputs?: boolean;
 

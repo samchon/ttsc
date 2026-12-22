@@ -98,6 +98,7 @@ export namespace runBuild {
         | undefined;
       seedCheckOnly?: () => boolean;
     }) => {
+      options.onRuntimeCompile?.();
       // A producer that reports no input observations traces its resolution,
       // in the emitting run itself or just before it, so the replay after it
       // can prove nothing moved since it read its inputs.

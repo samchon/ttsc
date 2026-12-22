@@ -18,7 +18,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * Any signal listener removes the default action that ends a process, so a
  * listener the preload installed kept every interrupted program alive
- * (samchon/ttsc#2198).
+ * (samchon/ttsc#2198). Every start also spawned prebuild workers that only
+ * restored stored builds (samchon/ttsc#2200).
  *
  * 1. Create a workspace where `apps/api` references `packages/lib` which
  *    references `packages/core`, both exporting `"development":
@@ -34,10 +35,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    and dependency hints, and the second run reuses cached builds for
  *    `apps/api`, `packages/lib`, and `packages/core` with zero `ineligible`
  *    refusals. The program counts its termination listeners in both runs.
+ * 4. Edit `packages/lib` alone and run again. The first run starts prebuild
+ *    workers, the second starts none, and the third starts them when
+ *    `packages/lib` compiles.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises production RuntimeDependencyPrebuild.start and real child Node runs preloading `packages/ttsc/src/register.ts` against a real multi-package workspace with project references.
- * @evidence contracts/testing.md#independent-expectations Prebuild manifest presence/absence, authored stdout from TypeScript sources, `.dependencies.json` persistence, and `TTSC_EXPLAIN_CACHE` `reused` events per project are verified directly. Zero listeners is Node's own precondition for a signal's default action.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts absent vs active `--conditions=development` for cold prebuild seeding, and cold first start vs warm second start under `ttsc/register`.
+ * @evidence contracts/testing.md#independent-expectations Prebuild manifest presence/absence, authored stdout from TypeScript sources, `.dependencies.json` persistence, and `TTSC_EXPLAIN_CACHE` `reused` events per project are verified directly. Zero listeners is Node's own precondition for a signal's default action. The third run's total follows from the authored edit.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts absent vs active `--conditions=development` for cold prebuild seeding, and a cold first start, a warm second start and a start after a dependency's own edit under `ttsc/register`.
  * @evidence contracts/testing.md#execution-ownership Every temporary workspace and cache directory lives under os.tmpdir(); junctions/symlinks are unlinked and workers stopped before cleanup.
  */
 export async function test_register_prebuilds_and_caches_referenced_workspace_packages(): Promise<void> {
@@ -233,6 +237,7 @@ export async function test_register_prebuilds_and_caches_referenced_workspace_pa
       runDir: noCondRun,
       store: storeDir,
       orphanCacheDir: orphanDir,
+      entry: apiEntry,
       tsconfig: apiConfig,
       projectRoot: path.join(root, "apps", "api"),
       plugins: undefined,
@@ -252,6 +257,7 @@ export async function test_register_prebuilds_and_caches_referenced_workspace_pa
       runDir: devCondRun,
       store: storeDir,
       orphanCacheDir: orphanDir,
+      entry: apiEntry,
       tsconfig: apiConfig,
       projectRoot: path.join(root, "apps", "api"),
       plugins: undefined,
@@ -288,19 +294,24 @@ export async function test_register_prebuilds_and_caches_referenced_workspace_pa
       "../../../../../packages/ttsc/src/launcher/internal/runtime/interopProbe.ts",
       import.meta.url,
     ).href;
+    // Its exit listener precedes the one of register, which removes the runs.
     const bootstrap =
       "data:text/javascript," +
       encodeURIComponent(
-        `import { registerHooks } from "node:module";
+        `import fs from "node:fs";
+        import { registerHooks } from "node:module";
         registerHooks({
           resolve(specifier, context, nextResolve) {
             return nextResolve(specifier === ${JSON.stringify(probeSource.replace(/\.ts$/, ".js"))}
               ? ${JSON.stringify(probeSource)} : specifier, context);
           }
-        });`,
+        });
+        process.once("exit", () => fs.writeSync(2, "prebuilds=" +
+          fs.readdirSync(process.env.TTSC_CACHE_DIR, { recursive: true })
+            .filter((name) => name.endsWith("prebuild-manifest.json")).length + "\\n"));`,
       );
 
-    const runRegister = () => {
+    const runRegister = (total: number, prebuilds: number) => {
       const result = spawnSync(
         process.execPath,
         [
@@ -343,7 +354,12 @@ export async function test_register_prebuilds_and_caches_referenced_workspace_pa
         0,
         `stdout=${result.stdout}\nstderr=${result.stderr}`,
       );
-      assert.equal(result.stdout.trim(), "total=42 listeners=0");
+      assert.equal(result.stdout.trim(), `total=${total} listeners=0`);
+      assert.match(
+        result.stderr,
+        new RegExp(`^prebuilds=${prebuilds}$`, "m"),
+        "a run starts its workers at its first compile, if it has one",
+      );
       return result.stderr
         .split(/\r?\n/)
         .filter((line) => line.startsWith("ttsx cache: "))
@@ -356,7 +372,7 @@ export async function test_register_prebuilds_and_caches_referenced_workspace_pa
         );
     };
 
-    const firstEvents = runRegister();
+    const firstEvents = runRegister(42, 1);
     assert.equal(
       firstEvents.some((event) => event.outcome === "ineligible"),
       false,
@@ -370,7 +386,7 @@ export async function test_register_prebuilds_and_caches_referenced_workspace_pa
       "expected register run to remember its used dependency projects in the build store",
     );
 
-    const secondEvents = runRegister();
+    const secondEvents = runRegister(42, 0);
     assert.equal(
       secondEvents.some((event) => event.outcome === "ineligible"),
       false,
@@ -386,6 +402,21 @@ export async function test_register_prebuilds_and_caches_referenced_workspace_pa
         `expected second register run to reuse cached build for ${expectedProject}, got: ${JSON.stringify(secondEvents)}`,
       );
     }
+
+    // The entry compiles against the package's declarations, so an edit of the
+    // package's source alone leaves the entry's build stored.
+    fs.writeFileSync(
+      path.join(root, "packages", "lib", "src", "index.ts"),
+      'import { base } from "@org/core";\nexport const total: number = base + 3;\n',
+    );
+    const editedEvents = runRegister(43, 1);
+    assert.equal(
+      editedEvents.some(
+        (event) => event.outcome === "reused" && event.project === apiConfig,
+      ),
+      true,
+      `expected the edited package to leave the entry stored, got: ${JSON.stringify(editedEvents)}`,
+    );
   } finally {
     for (const dest of links.reverse()) {
       try {
