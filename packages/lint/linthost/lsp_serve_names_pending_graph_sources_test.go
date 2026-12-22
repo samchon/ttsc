@@ -41,8 +41,9 @@ func (r pendingGraphRule) PendingGraphInputs(*publicrule.GraphContext) []publicr
 //
 // The reply once carried the array alone. A resident consumer kept it until a
 // document moved, so what a rule withheld for want of a source stayed missing.
+// A sidecar that predates the field is told apart by its absence (#2465).
 //
-//  1. Ask for a complete set, and require a reply without the field.
+//  1. Ask for a complete set, and require null. Another verb's reply has no field.
 //  2. Let the rule name a relative glob, and require its absolute spelling once.
 //  3. Name an input that is no project source, then panic while publishing, and
 //     require an empty list, since neither names what is missing.
@@ -63,36 +64,40 @@ func TestLSPServeNamesPendingGraphSources(t *testing.T) {
   root := seedLintProject(t, "export const value = 1;\n")
   seedLintRules(t, root, map[string]string{adapter.name: "error"})
 
-  ask := func(step string, want []string, artifacts int) {
+  send := func(verb string) map[string]json.RawMessage {
     t.Helper()
     var out bytes.Buffer
     if code := RunLSPServe(
-      strings.NewReader("{\"verb\":\"graph-nodes\"}\n"),
+      strings.NewReader("{\"verb\":\""+verb+"\"}\n"),
       &out,
       []string{"--cwd", root, "--plugins-json", lintManifest(t)},
     ); code != 0 {
-      t.Fatalf("%s: exit %d", step, code)
+      t.Fatalf("%s: exit %d", verb, code)
     }
-    var reply struct {
-      Result         []publicrule.GraphNode
-      Code           int
-      PendingSources json.RawMessage
+    var reply map[string]json.RawMessage
+    if err := json.Unmarshal(out.Bytes(), &reply); err != nil || string(reply["code"]) != "0" {
+      t.Fatalf("%s: reply %s: %v", verb, out.String(), err)
     }
-    if err := json.Unmarshal(out.Bytes(), &reply); err != nil || reply.Code != 0 {
-      t.Fatalf("%s: reply %s: %v", step, out.String(), err)
+    return reply
+  }
+  ask := func(step string, want []string, artifacts int) {
+    t.Helper()
+    reply := send("graph-nodes")
+    var nodes []publicrule.GraphNode
+    if err := json.Unmarshal(reply["result"], &nodes); err != nil || len(nodes) != artifacts {
+      t.Errorf("%s: artifacts %s, want %d: %v", step, reply["result"], artifacts, err)
     }
-    if len(reply.Result) != artifacts {
-      t.Errorf("%s: %d artifacts, want %d", step, len(reply.Result), artifacts)
-    }
+    stated, present := reply["pendingSources"]
     var got []string
-    if reply.PendingSources != nil {
-      if err := json.Unmarshal(reply.PendingSources, &got); err != nil {
-        t.Fatal(err)
-      }
+    if err := json.Unmarshal(stated, &got); !present || err != nil {
+      t.Fatalf("%s: pending sources = %s, present %t: %v", step, stated, present, err)
     }
     if (got == nil) != (want == nil) || !slices.Equal(got, want) {
-      t.Errorf("%s: pending sources = %v (%s), want %v", step, got, reply.PendingSources, want)
+      t.Errorf("%s: pending sources = %s, want %v", step, stated, want)
     }
+  }
+  if stated, present := send("project-inputs")["pendingSources"]; present {
+    t.Errorf("project-inputs states pending sources: %s", stated)
   }
   ask("complete", nil, 1)
   glob := publicrule.ProjectInput{Kind: publicrule.ProjectInputGlob, Pattern: "src/events/**/*.ts"}

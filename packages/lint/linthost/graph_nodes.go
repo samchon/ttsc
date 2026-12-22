@@ -50,17 +50,16 @@ func runGraphNodesWithIO(args []string, stdout, stderr io.Writer) int {
 // split computeLSPHints takes.
 func computeGraphNodes(opts *lspCommandOptions) (graphPublication, int) {
   stderr := opts.stderrWriter()
-  rules, err := acquireRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
+  rules, generation, err := loadEditorRules(opts, false)
   if err != nil {
     fmt.Fprintln(stderr, err)
     return graphPublication{}, 2
   }
-  engine := NewEngineWithResolver(rules)
+  engine := lintEngineFor(rules, generation, opts.cwd)
   if err := engine.ConfigError(); err != nil {
     fmt.Fprintln(stderr, err)
     return graphPublication{}, 2
   }
-  engine.SetCurrentDirectory(opts.cwd)
   publishes, needsChecker := engine.hasGraphPublisher()
   if !publishes {
     // Nothing the config declared can publish artifacts, so there is no
@@ -82,6 +81,8 @@ func computeGraphNodes(opts *lspCommandOptions) (graphPublication, int) {
     // would make a consumer treat a broken tsconfig as a broken plugin.
     return graphPublication{nodes: []publicrule.GraphNode{}, pending: anyPendingSource()}, 0
   }
+  detach := bindEditorCycle(prog, engine, false)
+  defer detach()
   return collectProjectGraphNodes(stderr, prog.runProjectCycle(engine)), 0
 }
 

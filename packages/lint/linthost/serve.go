@@ -248,10 +248,10 @@ type serveLSPResponse struct {
   Result json.RawMessage `json:"result"`
   Code   int             `json:"code"`
   Error  string          `json:"error,omitempty"`
-  // PendingSources comes with a graph-nodes result that a change of the
-  // Program's sources can add to: the absolute globs of those sources, or an
-  // empty list for any source. A complete result has none.
-  PendingSources *[]string `json:"pendingSources,omitempty"`
+  // PendingSources comes with every graph-nodes result: the absolute globs of
+  // the sources whose change can add to it, an empty list for any source, or
+  // null for a complete result. Other replies leave the member out.
+  PendingSources json.RawMessage `json:"pendingSources,omitempty"`
 }
 
 // serveErrorLimit bounds the stderr text one reply carries; the daemon's own
@@ -452,7 +452,11 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
     // watches moves would otherwise pay a process, a plugin load, and a Program
     // for every edit.
     published, code := computeGraphNodes(&opts)
-    return encodeServeReply(encoder, report, published.nodes, code, published.pending)
+    pending, err := json.Marshal(published.pending)
+    if err != nil {
+      return err
+    }
+    return encodeServeReply(encoder, report, published.nodes, code, pending)
   case "project-inputs":
     result, code := computeProjectInputs(&opts)
     return encodeServeResult(encoder, report, result, code)
@@ -486,7 +490,7 @@ func encodeServeResult(encoder *json.Encoder, report *serveRequestStderr, result
   return encodeServeReply(encoder, report, result, code, nil)
 }
 
-func encodeServeReply(encoder *json.Encoder, report *serveRequestStderr, result any, code int, pendingSources *[]string) error {
+func encodeServeReply(encoder *json.Encoder, report *serveRequestStderr, result any, code int, pendingSources json.RawMessage) error {
   if code != 0 {
     return encoder.Encode(serveLSPResponse{Code: code, Error: report.message()})
   }

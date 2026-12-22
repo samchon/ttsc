@@ -21,6 +21,12 @@ func (r editorReuseProjectRule) Name() string { return r.name }
 
 func (r editorReuseProjectRule) UsesProjectInputReader() bool { return true }
 
+func (r editorReuseProjectRule) Hints(*publicrule.HintContext) []publicrule.Hint { return nil }
+
+func (r editorReuseProjectRule) GraphNodes(*publicrule.GraphContext) []publicrule.GraphNode {
+  return nil
+}
+
 func (r editorReuseProjectRule) Check(ctx *publicrule.ProjectContext) {
   r.checks.Add(1)
   if notes, err := ctx.Inputs.ReadFile(filepath.Join(ctx.Identity.LogicalProjectRoot, "notes.txt")); err == nil {
@@ -47,7 +53,8 @@ func (r editorReuseProjectRule) ReuseProjectState(state any, changes publicrule.
 //     stays main.ts's no-var diagnostic.
 //  3. Create and rewrite the external file the project rule reads, reported as
 //     an invalidation and as a changed external input. Each report runs the
-//     rule again; the project-only verb repeats that result without a run.
+//     rule again; the project-only verb, the hints of a save and the graph's
+//     artifacts repeat that result without a run.
 //  4. Send main.ts's unsaved text with the var removed. The diagnostic follows
 //     the overlay, the file on disk still has var, and a repeat of that
 //     overlay does not run the cache-scoped rule again.
@@ -188,6 +195,12 @@ func TestLSPEditorDocumentReusesOneFileAndProjectResults(t *testing.T) {
   }
   if len(alone.Diagnostics) != 1 || alone.Diagnostics[0].Message != "second note" || projectChecks.Load() != 4 {
     t.Fatalf("project verb = %#v after %d checks, want the second note after 4", alone.Diagnostics, projectChecks.Load())
+  }
+
+  for _, verb := range []string{"lsp-hints", "graph-nodes", "lsp-project-diagnostics"} {
+    if resp := sendEditorRequest(t, base, serveLSPRequest{Verb: verb}); resp.Code != 0 || projectChecks.Load() != 4 {
+      t.Errorf("%s: code %d after %d checks, want 0 after 4", verb, resp.Code, projectChecks.Load())
+    }
   }
 
   seedLintRules(t, root, map[string]string{
