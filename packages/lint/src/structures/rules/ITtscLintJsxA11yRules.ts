@@ -54,7 +54,7 @@ export interface ITtscLintJsxA11yRules {
 
   /**
    * Require an explicit tabIndex on elements carrying aria-activedescendant,
-   * including natively focusable tags. Elements with a spread are skipped
+   * except on natively focusable tags. Elements with a spread are skipped
    * because the attribute may arrive through it.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/aria-activedescendant-has-tabindex.md
@@ -71,7 +71,7 @@ export interface ITtscLintJsxA11yRules {
   "jsx-a11y/aria-props"?: TtscLintRuleSetting;
 
   /**
-   * Validate the native subset of boolean, tristate, and integer ARIA values —
+   * Validate the native subset of boolean, tristate, and numeric ARIA values —
    * e.g. `aria-checked` must be one of `true`, `false`, `"mixed"`, and
    * `aria-hidden="yes"` is rejected because the type is boolean.
    *
@@ -116,7 +116,8 @@ export interface ITtscLintJsxA11yRules {
 
   /**
    * Require interactive controls to have an accessible label (visible text,
-   * `aria-label`, or `aria-labelledby`).
+   * `aria-label`, or `aria-labelledby`). A field inside a label or a component
+   * passes, and so does a field with an `id`.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/control-has-associated-label.md
    */
@@ -140,9 +141,8 @@ export interface ITtscLintJsxA11yRules {
   "jsx-a11y/html-has-lang"?: TtscLintRuleSetting;
 
   /**
-   * Require a known, nonempty title value on iframe JSX elements without a
-   * spread. The native check does not compare title uniqueness and skips
-   * elements carrying a spread.
+   * Require a nonempty title on iframe JSX elements without a spread. A
+   * computed title passes, and titles are not compared with each other.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/iframe-has-title.md
    */
@@ -193,8 +193,8 @@ export interface ITtscLintJsxA11yRules {
   "jsx-a11y/lang"?: TtscLintRuleSetting;
 
   /**
-   * Require `<audio>` and `<video>` elements to provide a `<track
-   * kind="captions">` child.
+   * Require `<audio>` and `<video>` elements that are not `muted` to provide a
+   * `<track>` child of kind `captions` or `subtitles`.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/media-has-caption.md
    */
@@ -251,7 +251,8 @@ export interface ITtscLintJsxA11yRules {
 
   /**
    * Reject interaction event handlers (`onClick`, `onKeyDown`) placed on known
-   * non-interactive elements, even when a role attribute is present.
+   * non-interactive elements, unless their role is interactive, presentational
+   * or computed.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/no-noninteractive-element-interactions.md
    */
@@ -259,15 +260,16 @@ export interface ITtscLintJsxA11yRules {
 
   /**
    * Reject interactive ARIA roles applied to non-interactive elements (e.g.
-   * `<li role="button">`); use the matching interactive tag.
+   * `<li role="button">`); use the matching interactive tag. A list may be a
+   * `listbox` and its items may take the item roles of WAI-ARIA.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/no-noninteractive-element-to-interactive-role.md
    */
   "jsx-a11y/no-noninteractive-element-to-interactive-role"?: TtscLintRuleSetting;
 
   /**
-   * Reject `tabIndex` on non-interactive JSX elements that have no interactive
-   * role.
+   * Reject a `tabIndex` of zero or more on non-interactive JSX elements that have
+   * no interactive role.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/no-noninteractive-tabindex.md
    */
