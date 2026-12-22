@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isZombieProcess } from "../../utils/isZombieProcess";
+import { isProcessGone } from "../../utils/isProcessGone";
 import { WATCH_PROBE_DIRECTORY_PREFIX } from "./WATCH_PROBE_DIRECTORY_PREFIX";
 
 /**
@@ -63,15 +63,7 @@ export function sweepAbandonedWatchProbes(
     const suffix = entry.slice(prefix.length);
     if (!/^[1-9]\d*$/.test(suffix)) continue;
     const owner = Number(suffix);
-    if (!Number.isSafeInteger(owner) || owner === process.pid) {
-      continue;
-    }
-    try {
-      process.kill(owner, 0);
-      if (!isZombieProcess(owner)) continue;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ESRCH") continue;
-    }
+    if (owner === process.pid || !isProcessGone(owner)) continue;
     try {
       fs.rmSync(path.join(parent, entry), { force: true, recursive: true });
     } catch {

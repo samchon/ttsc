@@ -61,6 +61,7 @@ export function createTtscTransformCache(
     statBigInt:
       operations.statBigInt ?? DEFAULT_FILESYSTEM_OPERATIONS.statBigInt,
     buildEnvironments: operations.buildEnvironments,
+    compile: operations.compile,
     platform: operations.platform,
     watch: operations.watch,
   });

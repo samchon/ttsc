@@ -54,17 +54,23 @@ import { routeLinuxWatchHelperLine } from "./routeLinuxWatchHelperLine";
  *   Stdio and line assembly belong to that process lifetime; a partial output
  *   line retains its received text until framing completes or the stream ends.
  */
-export function getLinuxWatchHelper(): LinuxWatchHelper | undefined {
+export function getLinuxWatchHelper(
+  /** How the host finds and starts the binary; its own ways when omitted. */
+  host: {
+    resolveBinary: () => string | null;
+    spawn: typeof traceProcessSpawn;
+  } = { resolveBinary, spawn: traceProcessSpawn },
+): LinuxWatchHelper | undefined {
   if (LINUX_WATCH_HELPER.current !== undefined) {
     return LINUX_WATCH_HELPER.current;
   }
-  const binary = resolveBinary();
+  const binary = host.resolveBinary();
   if (binary === null || LINUX_WATCH_HELPER.refused.has(binary)) {
     return undefined;
   }
   let child;
   try {
-    child = traceProcessSpawn(binary, ["__watch"], {
+    child = host.spawn(binary, ["__watch"], {
       stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true,
     });
@@ -98,6 +104,12 @@ export function getLinuxWatchHelper(): LinuxWatchHelper | undefined {
   if (child.stdout !== null) {
     readline
       .createInterface({ input: child.stdout, crlfDelay: Infinity })
+      // Readline repeats an error of its input. A helper nobody can hear is
+      // lost, so its watches end and it is stopped.
+      .on("error", () => {
+        fail();
+        child.kill();
+      })
       .on("line", (line) => routeLinuxWatchHelperLine(helper, line));
   }
   child.unref();

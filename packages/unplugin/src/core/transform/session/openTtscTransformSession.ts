@@ -3,7 +3,7 @@ import path from "node:path";
 import { TtscCompiler } from "ttsc";
 
 import { userStateDirectory } from "../filesystem/userStateDirectory";
-import { isZombieProcess } from "../utils/isZombieProcess";
+import { isProcessGone } from "../utils/isProcessGone";
 import { TTSC_TRANSFORM_SESSION_ENV } from "./TTSC_TRANSFORM_SESSION_ENV";
 import { readTtscTransformSession } from "./readTtscTransformSession";
 
@@ -66,11 +66,7 @@ export function openTtscTransformSession(): string | undefined {
     for (const entry of fs.readdirSync(root)) {
       const match = /^([1-9][0-9]*)-(?:clock|[A-Za-z0-9]{6})$/.exec(entry);
       const owner = match === null ? undefined : Number(match[1]);
-      if (
-        owner !== undefined &&
-        Number.isSafeInteger(owner) &&
-        !processAlive(owner)
-      ) {
+      if (owner !== undefined && isProcessGone(owner)) {
         fs.rmSync(path.join(root, entry), { force: true, recursive: true });
       }
     }
@@ -86,17 +82,3 @@ export function openTtscTransformSession(): string | undefined {
 
 /** The store's name below the per-user root, which names no process. */
 const SHARED_STORE = "shared";
-
-/**
- * Whether a process with this id runs, as far as this process can tell. An
- * exited process its parent never collected does not.
- */
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return !isZombieProcess(pid);
-  } catch (error) {
-    // EPERM: it exists and belongs to another user.
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}

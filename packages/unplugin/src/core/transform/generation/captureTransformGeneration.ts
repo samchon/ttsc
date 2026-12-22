@@ -1,5 +1,9 @@
 import path from "node:path";
-import { type ITtscCompilerTransformation, TtscCompiler } from "ttsc";
+import {
+  type ITtscCompilerContext,
+  type ITtscCompilerTransformation,
+  TtscCompiler,
+} from "ttsc";
 import { compilerUsesCaseSensitiveFileNames } from "ttsc/tsconfig";
 
 import type { ResolvedTtscUnpluginOptions } from "../../options/ResolvedTtscUnpluginOptions";
@@ -463,7 +467,7 @@ export async function captureTransformGeneration(props: {
         };
       }
       try {
-        result = await new TtscCompiler({
+        const context: ITtscCompilerContext = {
           cwd: projectRoot,
           // The generated tsconfig (if any) lives outside the project directory,
           // so declare the real project as the plugin config anchor: utility
@@ -477,7 +481,8 @@ export async function captureTransformGeneration(props: {
           projectRoot,
           tsconfig: configured.path,
           env: compilerEnvironment,
-        }).transformAsync(
+        };
+        const reuse =
           props.predecessor === undefined
             ? undefined
             : props.predecessor.certify
@@ -493,8 +498,10 @@ export async function captureTransformGeneration(props: {
                   ...(props.predecessor.lease === undefined
                     ? {}
                     : { lease: props.predecessor.lease }),
-                },
-        );
+                };
+        result = await (props.filesystem.compile === undefined
+          ? new TtscCompiler(context).transformAsync(reuse)
+          : props.filesystem.compile(context, reuse));
         // Modules joined from the predecessor read from its spill file, which
         // must stay open while this result can be delivered.
         TransformOutputSpill.adopt(result);

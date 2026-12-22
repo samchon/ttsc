@@ -1,4 +1,9 @@
 import type fs from "node:fs";
+import type {
+  ITtscCompilerContext,
+  ITtscCompilerTransformReuse,
+  ITtscCompilerTransformation,
+} from "ttsc";
 import type { FilesystemPathIdentityOperations } from "ttsc/path-identity";
 import type { PluginBuildEnvironmentReadings } from "ttsc/plugin-source";
 
@@ -203,6 +208,15 @@ export interface TtscTransformFilesystemOperations {
     typeof PluginBuildEnvironmentReadings,
     "cachedAll" | "prepare" | "read"
   >;
+
+  /**
+   * Transform the project in the observed filesystem. Omitted, the host's own
+   * `TtscCompiler` does.
+   */
+  compile?: (
+    context: ITtscCompilerContext,
+    reuse: ITtscCompilerTransformReuse | undefined,
+  ) => Promise<ITtscCompilerTransformation>;
 
   /**
    * Open one directory's change notification, or throw when the observed

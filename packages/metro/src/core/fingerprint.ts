@@ -87,6 +87,7 @@ import {
   discoverNearestProjectTsconfig,
   findNearestProjectTsconfig,
   findProjectTsconfigs,
+  isProcessGone,
   isWatchInputKeyBaseline,
   mergeMembershipPolicyOverlay,
   readProjectMembershipPolicy,
@@ -1723,7 +1724,7 @@ function readSnapshotCompactionOwner(
  */
 function reapDeadSnapshotCompactionLock(lock: string): void {
   const owner = readSnapshotCompactionOwner(lock);
-  if (owner === undefined || processIsAlive(owner.pid)) return;
+  if (owner === undefined || !isProcessGone(owner.pid)) return;
   const quarantine = path.join(
     path.dirname(lock),
     `.snapshot-compaction-stale-${owner.token}`,
@@ -1733,34 +1734,6 @@ function reapDeadSnapshotCompactionLock(lock: string): void {
   } catch {
     // Another contender recovered this owner, or the lock changed after read.
   }
-}
-
-/**
- * Treat every process-query failure except a definite missing PID as live.
- *
- * Signal zero still reaches a Linux zombie, a process that exited and only
- * waits for its parent to collect it; a parent that never collects, such as a
- * container's PID 1 that is not an init, keeps it indefinitely. Its `/proc`
- * status marks it dead once it is the process's last thread (a leader whose own
- * thread exited reads as a zombie while its other threads run), and it keeps
- * its id until collected, so a live process is never mistaken for it.
- */
-function processIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
-  }
-  if (process.platform !== "linux") return true;
-  let status: string;
-  try {
-    status = fs.readFileSync(`/proc/${pid}/status`, "utf8");
-  } catch {
-    return true;
-  }
-  const state = /^State:\s*(\S)/m.exec(status)?.[1];
-  const threads = /^Threads:\s*(\d+)/m.exec(status)?.[1];
-  return !((state === "Z" || state === "X") && threads === "1");
 }
 
 /**

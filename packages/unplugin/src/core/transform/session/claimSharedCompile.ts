@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { isZombieProcess } from "../utils/isZombieProcess";
+import { isProcessGone } from "../utils/isProcessGone";
 import { environmentInputMismatch } from "../validation/environmentInputMismatch";
 import { isEnvironmentInputs } from "../validation/isEnvironmentInputs";
 import { SharedCompilePayloads } from "./SharedCompilePayloads";
@@ -376,7 +376,7 @@ async function abandoned(lock: string): Promise<string | undefined> {
     return Date.now() - modified > ABANDONED_MS ? "" : undefined;
   }
   if (Date.now() - modified > ABANDONED_MS) return token;
-  return processGone(Number.parseInt(token, 10)) ? token : undefined;
+  return isProcessGone(Number.parseInt(token, 10)) ? token : undefined;
 }
 
 /**
@@ -424,22 +424,6 @@ function owns(lock: string, token: string): boolean {
     return fs.readFileSync(path.join(lock, "owner"), "utf8") === token;
   } catch {
     return false;
-  }
-}
-
-/**
- * Whether no process with this id runs on this machine, which the store's locks
- * and partial writes name their writer by. An id that is not a positive integer
- * names nothing this can tell, and counts as alive. An exited process its
- * parent never collected is gone too.
- */
-function processGone(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return isZombieProcess(pid);
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ESRCH";
   }
 }
 
@@ -545,7 +529,7 @@ async function prunePublications(
     const dot = marker.lastIndexOf(".");
     const name = marker.slice(0, dot);
     if (
-      processGone(Number(marker.slice(dot + 1))) ||
+      isProcessGone(Number(marker.slice(dot + 1))) ||
       !(await fs.promises
         .access(path.join(store, `${name}.json`))
         .then(() => true)
@@ -655,14 +639,14 @@ async function prunePublications(
       // and its name carries the writer's process id, before the random part
       // (`<publication>.<pid>.<uuid>.tmp`). A live writer's is left to it,
       // however long it takes to write.
-      processGone(Number(entry.split(".").at(-3)))
+      isProcessGone(Number(entry.split(".").at(-3)))
     ) {
       await fs.promises.rm(file, { force: true }).catch(() => undefined);
     } else if (
       entry.endsWith(".retired") &&
       // A lock moved aside by a reclaimer that died before removing it; the
       // name carries that reclaimer's process id the same way.
-      processGone(Number(entry.split(".").at(-3)))
+      isProcessGone(Number(entry.split(".").at(-3)))
     ) {
       await fs.promises
         .rm(file, { force: true, recursive: true })
@@ -687,7 +671,7 @@ async function prunePublications(
     }
     return keys;
   };
-  await SharedCompilePayloads.retire(store, kept, named, processGone, io);
+  await SharedCompilePayloads.retire(store, kept, named, isProcessGone, io);
 }
 
 /**
