@@ -22,9 +22,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Record an input outside the project, compute the static key and require no
  *    read. Require the same key after both files change.
  * 2. Require one project map per observation, and one read of each config,
- *    including the one both projects extend. Add a member, a nested project and
- *    an edit of its config between the two observations and require a nonce,
- *    then compare each settled state and its restoration.
+ *    including the one both projects extend. Require the same key while the disk
+ *    holds other configs than that read. Add a member, a nested project and an
+ *    edit of its config between the two observations and require a nonce, then
+ *    compare each settled state and its restoration.
  * 3. In the full key, count two reads of a source reached through two roots and of
  *    the recorded input. Change the source between observations and require a
  *    nonce, then compare its settled content and a new member.
@@ -61,6 +62,7 @@ export function test_cache_key_reads_each_source_once_per_observation(): void {
 
   const reads = new Map<string, number>();
   const configs = new Map<string, number>();
+  const served = new Map<string, string>();
   let listings = 0;
   let maps = 0;
   const key = (
@@ -80,7 +82,7 @@ export function test_cache_key_reads_each_source_once_per_observation(): void {
       readConfigText(file) {
         const name = path.relative(workspace, file).replaceAll("\\", "/");
         configs.set(name, (configs.get(name) ?? 0) + 1);
-        return fs.readFileSync(file, "utf8");
+        return served.get(name) ?? fs.readFileSync(file, "utf8");
       },
       staticKey,
       projectDiscoveryFilesystem: {
@@ -135,6 +137,18 @@ export function test_cache_key_reads_each_source_once_per_observation(): void {
     ],
     "each observation reads a config once",
   );
+
+  // A reader that went past the observation's reading would meet these texts.
+  for (const name of configs.keys()) {
+    const file = path.join(workspace, name);
+    served.set(name, fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(file, '{"include":["none"]}');
+  }
+  assert.equal(key(true), initial, "every config fact comes from that read");
+  for (const [name, text] of served) {
+    fs.writeFileSync(path.join(workspace, name), text);
+  }
+  served.clear();
   fs.writeFileSync(source, "export const a=2;");
   fs.writeFileSync(recorded, "declare const recorded: 2;");
   assert.equal(key(true), initial, "no content enters it");
