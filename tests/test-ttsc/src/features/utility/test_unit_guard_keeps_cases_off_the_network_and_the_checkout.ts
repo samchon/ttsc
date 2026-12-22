@@ -11,8 +11,8 @@ import { guardUnitConnections } from "../../../../utils/src/internal/guardUnitCo
 import { guardUnitWrites } from "../../../../utils/src/internal/guardUnitWrites";
 
 /**
- * Verifies no unit case can write into the checkout or the user's home, or
- * connect to another machine.
+ * Verifies no unit case can write into the checkout, the user's home or the
+ * shared temporary folder, or connect to another machine.
  *
  * A file left there changes later cases and the user's work, and a registry
  * that is down fails a correct product.
@@ -22,8 +22,8 @@ import { guardUnitWrites } from "../../../../utils/src/internal/guardUnitWrites"
  * 2. Name the protected folder by a relative path, a URL, bytes and another case,
  *    and stay beside it, in the open folder and at reads.
  * 3. Guard a socket class and give it each form of address.
- * 4. Write into the checkout from a thread whose environment names no temporary
- *    folder, and write into the temporary folder there.
+ * 4. Write into the checkout and beside the run root from a thread whose
+ *    environment names no temporary folder, and write into the case's own there.
  *
  * @evidence contracts/testing.md#behavioral-verification The guards wrap an object and a class the case supplies, whose originals record the calls that reach them. The installed guard is asked in a thread, where a refusal belongs to no case.
  * @evidence contracts/testing.md#independent-expectations Node's documentation gives the functions, their forms, the argument that names the target and the flags that open for writing; literal calls list them.
@@ -155,6 +155,7 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
       const errors = [fetchError];
       try { writeFileSync(workerData.missing, ""); } catch ({ message }) { errors.push(message); }
       await rm(workerData.missing).catch(({ message }) => errors.push(message));
+      await rm(workerData.shared).catch(({ message }) => errors.push(message));
       parentPort.postMessage(errors);
     })()`,
     {
@@ -167,6 +168,12 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
           "ttsc-unit-guard",
           "missing",
         ),
+        // Beside the run root, where every process of the user writes.
+        shared: path.join(
+          path.dirname(process.env.TTSC_TEST_RUN_ROOT!),
+          "ttsc-unit-guard",
+          "missing",
+        ),
       },
     },
   );
@@ -175,9 +182,8 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
     thread.once("error", reject);
   });
   await thread.terminate();
-  assert.equal(errors.length, 3);
+  assert.equal(errors.length, 4);
   assert.match(errors[0]!, /must not connect to registry\.invalid:80/);
-  assert.match(errors[1]!, /must not write/);
-  assert.match(errors[2]!, /must not write/);
+  for (const error of errors.slice(1)) assert.match(error, /must not write/);
   assert.equal(fs.existsSync(written), true);
 }

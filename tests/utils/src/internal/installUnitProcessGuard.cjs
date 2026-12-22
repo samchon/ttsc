@@ -1,19 +1,19 @@
 "use strict";
 /**
  * Refuses every process start, every connection off this machine and every
- * write into the checkout or the user's home in this thread. `UnitWorkerPool`
- * preloads it with `--require`, which also runs in every worker thread;
- * `--import` does not reach a thread that evaluates its source. A thread with
- * flags of its own inherits none, so it gets the preload added. A thread gets
- * the folders its process computed, because a case may have changed the
- * environment by then. Node itself strips the types below, because the loaders
- * are not registered yet.
+ * write into the checkout, the user's home or the shared temporary folder in
+ * this thread. `UnitWorkerPool` preloads it with `--require`, which also runs
+ * in every worker thread; `--import` does not reach a thread that evaluates its
+ * source. A thread with flags of its own inherits none, so it gets the preload
+ * added. A thread gets the folders its process computed, because a case may
+ * have changed the environment by then. Node itself strips the types below,
+ * because the loaders are not registered yet.
  *
  * @evidence contracts/common.md#principled-implementation One guard covers the thread's only node:child_process, node:net and node:fs, for ESM and CommonJS importers alike.
  * @evidence contracts/common.md#clear-and-simple-design The module installs the guards as it loads. Its worker opens cases with enterCase, and the unit loader's own guard refuses with refuse.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Each installation is proven by an attempt through the module object, so an unguarded worker runs no case.
  * @evidence contracts/common.md#meaningful-documentation The comment states who loads it, why as a CommonJS preload and what a thread gets.
- * @evidence contracts/portability.md#os-neutral-implementation It depends on Node's module system alone; the temporary folder is open under both its given and its physical spelling, which differ on Windows and macOS.
+ * @evidence contracts/portability.md#os-neutral-implementation It depends on Node's module system alone; the temporary folders are named by both their given and their physical spelling, which differ on Windows and macOS.
  * @evidenceExclude contracts/performance.md#efficient-algorithms The module chooses no algorithm.
  * @evidence contracts/performance.md#reuse-equivalent-work The guard is installed once per thread, and threads reuse the folders of their process.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The guard lasts as long as its thread and holds the refusals of one case.
@@ -38,11 +38,17 @@ const checkout = path.resolve(__dirname, "../../../..");
 function places() {
   const { TTSC_TEST_RUN_ROOT, TTSC_UNIT_TRACE } = process.env;
   const temporary = [os.tmpdir(), TTSC_TEST_RUN_ROOT].filter(Boolean);
+  // The run root lies in the temporary folder all processes of the user share.
+  // A file left there outlives the run, and on POSIX no other folder covers it.
+  const shared = TTSC_TEST_RUN_ROOT ? [path.dirname(TTSC_TEST_RUN_ROOT)] : [];
+  const spell = (folders) => [
+    ...folders,
+    ...folders.map((folder) => fs.realpathSync.native(folder)),
+  ];
   const found = {
-    guarded: [checkout, os.homedir()],
+    guarded: [checkout, os.homedir(), ...spell(shared)],
     open: [
-      ...temporary,
-      ...temporary.map((folder) => fs.realpathSync.native(folder)),
+      ...spell(temporary),
       // The loaders' store of compiled sources, and the runner's own receipts.
       path.join(checkout, "node_modules", ".cache", "ttsc-test-modules"),
       ...(TTSC_UNIT_TRACE ? [TTSC_UNIT_TRACE] : []),
