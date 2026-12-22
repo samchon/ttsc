@@ -27,6 +27,7 @@ type formatRuleCase struct {
 // assertFormatCases when the layout takes several rules or passes.
 func assertFormatRuleCases(t *testing.T, rule string, cases []formatRuleCase) {
   t.Helper()
+  runBesideOthers(t)
   for _, c := range cases {
     t.Run(c.name, func(t *testing.T) {
       var options json.RawMessage

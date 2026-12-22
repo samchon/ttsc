@@ -23,6 +23,7 @@ type formatCase struct {
 // the settled text again must change nothing.
 func assertFormatCases(t *testing.T, format map[string]any, cases []formatCase) {
   t.Helper()
+  runBesideOthers(t)
   rules, err := parseExternalConfigStore(map[string]any{"format": format}, "/project")
   if err != nil {
     t.Fatal(err)

@@ -26,6 +26,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A node kind without a source fails the test, so new syntax cannot arrive unseen. The layout tables own what the text should look like; this one owns that nothing is lost.
 // @evidence contracts/testing.md#execution-ownership Every source is parsed and formatted in memory.
 func TestFormatPreservesEverySyntax(t *testing.T) {
+  runBesideOthers(t)
   options := []struct {
     name   string
     format map[string]any

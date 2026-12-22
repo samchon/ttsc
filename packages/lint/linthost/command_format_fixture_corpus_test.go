@@ -24,6 +24,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Exactly fifteen named cases retain block, comments, JSDoc, mixed syntax, namespaces, nested blocks, width, quotes, semicolons, import order, statements, templates, commas and whitespace controls alongside ten historical positive controls, including original CRLF and trailing template bytes; empty or reduced populations fail.
 // @evidence contracts/testing.md#execution-ownership The test reads one checked-in JSON file and formats its texts in memory, without a project, Program or child process.
 func TestFormatFixtureCorpus(t *testing.T) {
+  runBesideOthers(t)
   original, err := os.ReadFile(filepath.Join("..", "test", "testdata", "format-corpus.json"))
   if err != nil {
     t.Fatal(err)
