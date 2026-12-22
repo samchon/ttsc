@@ -31,28 +31,23 @@ func (unicornNoUnnecessaryArraySpliceCount) Check(ctx *Context, node *shimast.No
   if method != "splice" && method != "toSpliced" {
     return
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) != 2 {
-    return
-  }
-  second := stripParens(call.Arguments.Nodes[1])
-  if !unicornUnnecessaryCountArgument(second, access.Expression) {
+  if !unicornUnnecessaryCountArgument(node.Arguments(), access.Expression) {
     return
   }
   ctx.Report(call.Arguments.Nodes[1], "Use `splice(start)` without the count — `.length` / `Infinity` is the default.")
 }
 
-// unicornUnnecessaryCountArgument matches Infinity or the same receiver's length.
-// Structural reference comparison excludes effectful repeated calls.
-func unicornUnnecessaryCountArgument(node, receiver *shimast.Node) bool {
-  if node == nil {
+// unicornUnnecessaryCountArgument reports whether the second of exactly two
+// arguments is Infinity or the length of the receiver. A spread before it moves
+// its place. Structural reference comparison excludes effectful repeated calls.
+func unicornUnnecessaryCountArgument(arguments []*shimast.Node, receiver *shimast.Node) bool {
+  if len(arguments) != 2 || arguments[0].Kind == shimast.KindSpreadElement {
     return false
   }
-  if node.Kind == shimast.KindPropertyAccessExpression {
-    access := node.AsPropertyAccessExpression()
-    if access == nil {
-      return false
-    }
-    return identifierText(access.Name()) == "length" && sameReferenceExpression(access.Expression, receiver)
+  node := stripParens(arguments[1])
+  if object, name, ok := propertyAccessParts(node); ok {
+    return name == "length" && sameReferenceExpression(object, receiver) ||
+      name == "POSITIVE_INFINITY" && identifierText(stripParens(object)) == "Number"
   }
   if node.Kind == shimast.KindIdentifier {
     return identifierText(node) == "Infinity"

@@ -4,15 +4,17 @@
 // semantics, and async/await inside the callback silently no-ops because
 // the iteration callback is not awaited.
 //
-// AST-only: dispatch on each `CallExpression`, look for a property-access
-// callee whose method identifier is `forEach`, and fire on the call. The
-// receiver expression is not type-checked — the syntactic shape is the
-// signal the rule wants to discourage, regardless of whether the value is
-// known to be an array at the type level.
+// The receiver is not type-checked: the syntactic shape is the signal the rule
+// wants to discourage. Libraries whose `forEach` takes the collection as an
+// argument, such as `React.Children.forEach(children, …)`, are no array.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-array-for-each.md
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "strings"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 type unicornNoArrayForEach struct{}
 
@@ -21,16 +23,16 @@ func (unicornNoArrayForEach) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (unicornNoArrayForEach) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  receiver, method, ok := propertyAccessParts(node.Expression())
+  if !ok || method != "forEach" {
     return
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
-    return
-  }
-  if identifierText(access.Name()) != "forEach" {
-    return
+  receiver = stripParens(receiver)
+  if receiver.Kind == shimast.KindIdentifier || receiver.Kind == shimast.KindPropertyAccessExpression {
+    switch strings.Join(callChain(receiver), ".") {
+    case "Children", "Effect", "R", "React.Children", "pIteration":
+      return
+    }
   }
   ctx.Report(node, "Use `for…of` instead of `.forEach(…)`.")
 }

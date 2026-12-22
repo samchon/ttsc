@@ -1,16 +1,11 @@
 // unicorn/no-useless-collection-argument: `new Set()`, `new Map()`,
 // `new WeakSet()`, and `new WeakMap()` already start empty. Passing an
-// explicit `null`, `undefined`, or `[]` reads as if the author meant to
+// explicit `null`, `undefined`, `[]` or `""` reads as if the author meant to
 // seed the collection with entries but came up empty — it adds noise
-// without changing behavior. Zero-argument calls are the canonical
-// correct form and are NOT flagged.
+// without changing behavior. The same values are useless behind `??`, because
+// the constructors take a nullish argument: `new Set(a ?? [])`.
 //
-// AST-only and identifier-text-driven: visit every `NewExpression`
-// whose callee identifier is one of the four collection constructors,
-// then match a single argument that is a `null`/`undefined` literal,
-// an `undefined` identifier, or an empty array literal. The receiver
-// chain is not inspected; shadowed `Set`/`Map` bindings are out of
-// scope, mirroring the other constructor-name-only unicorn rules.
+// The constructors have to be the global ones.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-collection-argument.md
 package linthost
 
@@ -25,37 +20,37 @@ func (unicornNoUselessCollectionArgument) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNewExpression}
 }
 func (unicornNoUselessCollectionArgument) Check(ctx *Context, node *shimast.Node) {
-  ne := node.AsNewExpression()
-  if ne == nil {
+  arguments := node.Arguments()
+  if len(arguments) != 1 || readsGlobal(ctx, node.Expression(), "Set", "Map", "WeakSet", "WeakMap") == "" {
     return
   }
-  switch identifierText(ne.Expression) {
-  case "Set", "Map", "WeakSet", "WeakMap":
-  default:
-    return
+  argument := stripParens(arguments[0])
+  if argument.Kind == shimast.KindBinaryExpression {
+    fallback := argument.AsBinaryExpression()
+    if fallback.OperatorToken.Kind != shimast.KindQuestionQuestionToken {
+      return
+    }
+    argument = stripParens(fallback.Right)
   }
-  if ne.Arguments == nil || len(ne.Arguments.Nodes) != 1 {
-    return
-  }
-  arg := stripParens(ne.Arguments.Nodes[0])
-  if arg == nil {
-    return
-  }
-  switch arg.Kind {
-  case shimast.KindNullKeyword, shimast.KindUndefinedKeyword:
+  if unicornIsEmptyCollectionSource(argument) {
     ctx.Report(node, "Don't pass a useless initializer to `new <Collection>()`.")
-    return
-  case shimast.KindIdentifier:
-    if identifierText(arg) == "undefined" {
-      ctx.Report(node, "Don't pass a useless initializer to `new <Collection>()`.")
-    }
-    return
-  case shimast.KindArrayLiteralExpression:
-    if arr := arg.AsArrayLiteralExpression(); arr != nil &&
-      (arr.Elements == nil || len(arr.Elements.Nodes) == 0) {
-      ctx.Report(node, "Don't pass a useless initializer to `new <Collection>()`.")
-    }
   }
+}
+
+// unicornIsEmptyCollectionSource reports whether a collection made from node
+// starts empty.
+func unicornIsEmptyCollectionSource(node *shimast.Node) bool {
+  switch node.Kind {
+  case shimast.KindNullKeyword:
+    return true
+  case shimast.KindIdentifier:
+    return identifierText(node) == "undefined"
+  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
+    return stringLiteralText(node) == ""
+  case shimast.KindArrayLiteralExpression:
+    return len(node.Elements()) == 0
+  }
+  return false
 }
 
 func init() {

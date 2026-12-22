@@ -8,6 +8,8 @@ import type {
   ITtscLintUnicornFilenameCaseRuleOptions,
   ITtscLintUnicornImportStyleRuleOptions,
   ITtscLintUnicornIsolatedFunctionsRuleOptions,
+  ITtscLintUnicornNoArrayReduceRuleOptions,
+  ITtscLintUnicornNoNullRuleOptions,
   ITtscLintUnicornNoTypeofUndefinedRuleOptions,
   ITtscLintUnicornNoUnnecessaryPolyfillsRuleOptions,
   ITtscLintUnicornPreferNumberPropertiesRuleOptions,
@@ -33,7 +35,7 @@ import type {
  *
  * @reference https://github.com/sindresorhus/eslint-plugin-unicorn
  *
- * @evidence contracts/common.md#principled-implementation Explicit optional unicorn identifiers preserve severity-only settings and the twelve dedicated options interfaces, keeping distinct policy values tied to their rule names.
+ * @evidence contracts/common.md#principled-implementation Explicit optional unicorn identifiers preserve severity-only settings and the fourteen dedicated options interfaces, keeping distinct policy values tied to their rule names.
  * @evidence contracts/common.md#clear-and-simple-design The modernization family shares severity tuple construction while separate option schemas own filename, import, source-pattern and target-environment policies.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Public and retained legacy identifiers are documented configuration keys; the map contains no generic built-in options fallback or fixture-specific setting.
  * @evidence contracts/common.md#meaningful-documentation Native comments identify modernization intent, default-free string patterns and retained legacy naming; family context, paragraphs and member spacing follow documentation guidance.
@@ -209,7 +211,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-accessor-recursion"?: TtscLintRuleSetting;
 
   /**
-   * Require a name on every default-exported function, class, or object.
+   * Require a name on every default-exported function or class, also when it is
+   * assigned to `module.exports` or `exports`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-anonymous-default-export.md
    */
@@ -241,11 +244,12 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Reject `Array#reduce` / `Array#reduceRight` in favor of explicit loops or
-   * other helpers.
+   * other helpers. A callback that only returns one operation, such as `(a, b)
+   * => a + b`, is accepted by default.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-array-reduce.md
    */
-  "unicorn/no-array-reduce"?: TtscLintRuleSetting;
+  "unicorn/no-array-reduce"?: TtscLintRuleOptionsSetting<ITtscLintUnicornNoArrayReduceRuleOptions>;
 
   /**
    * Prefer `Array#toReversed` over the mutating `Array#reverse` where the result
@@ -264,8 +268,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-array-sort"?: TtscLintRuleSetting;
 
   /**
-   * Reject property access on an awaited expression, including `(await x).y`;
-   * assign the awaited value to a variable first.
+   * Reject member access on an awaited expression, `(await x).y` and `(await
+   * x)[0]`; assign the awaited value to a variable first.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-await-expression-member.md
    */
@@ -288,22 +292,25 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-console-spaces"?: TtscLintRuleSetting;
 
   /**
-   * Reject direct reads or assignments to `document.cookie`; use the Cookie
-   * Store API or a wrapper.
+   * Reject assignments to `document.cookie`; use the Cookie Store API or a
+   * wrapper. Reading it is accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-document-cookie.md
    */
   "unicorn/no-document-cookie"?: TtscLintRuleSetting;
 
   /**
-   * Reject source files whose only content is whitespace and/or comments.
+   * Reject source files with nothing but comments, directives such as `"use
+   * strict"`, empty statements and empty blocks. A triple-slash directive is
+   * content.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-empty-file.md
    */
   "unicorn/no-empty-file"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `for...of` over index-based `for` loops over arrays.
+   * Prefer `for...of` over index-based `for` loops over arrays. A loop that uses
+   * the array for more than reading the current element is accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-for-loop.md
    */
@@ -346,7 +353,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Reject `removeEventListener` calls whose handler argument is a fresh
-   * function reference and therefore matches no registered listener.
+   * function, a literal or `f.bind(...)`, and therefore matches no registered
+   * listener.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-invalid-remove-event-listener.md
    */
@@ -368,17 +376,17 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-lonely-if"?: TtscLintRuleSetting;
 
   /**
-   * Reject magic-number depth arguments to `Array#flat`; require `Infinity` or
-   * a named constant.
+   * Reject magic-number depth arguments to `Array#flat`; require `Infinity`, a
+   * named constant or a comment inside the parentheses.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-magic-array-flat-depth.md
    */
   "unicorn/no-magic-array-flat-depth"?: TtscLintRuleSetting;
 
   /**
-   * Reject named import specifiers written `default as Name`; prefer a default
-   * import. Re-export declarations and upstream binding names are not
-   * resolved.
+   * Reject the import specifier `default as name` and the export specifier `name
+   * as default`; prefer a default import and `export default`. Re-exports from
+   * another module and type-only exports are accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-named-default.md
    */
@@ -400,7 +408,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-negation-in-equality-check"?: TtscLintRuleSetting;
 
   /**
-   * Reject ternaries nested inside other ternaries.
+   * Reject ternaries nested inside other ternaries. One nested level in
+   * parentheses is accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-nested-ternary.md
    */
@@ -423,11 +432,13 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-new-buffer"?: TtscLintRuleSetting;
 
   /**
-   * Reject the `null` literal in favor of `undefined`.
+   * Reject the `null` literal in favor of `undefined`. Strict comparisons,
+   * `Object.create(null)`, `useRef(null)` and `insertBefore(node, null)` are
+   * accepted by default.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-null.md
    */
-  "unicorn/no-null"?: TtscLintRuleSetting;
+  "unicorn/no-null"?: TtscLintRuleOptionsSetting<ITtscLintUnicornNoNullRuleOptions>;
 
   /**
    * Reject inline object literals as default values for function parameters.
@@ -437,7 +448,9 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-object-as-default-parameter"?: TtscLintRuleSetting;
 
   /**
-   * Reject `process.exit()`; throw or return a non-zero status instead.
+   * Reject `process.exit()`; throw or return a non-zero status instead. Files
+   * with a hashbang, files that load `worker_threads` and handlers of
+   * `process.on` / `process.once` are accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-process-exit.md
    */
@@ -558,9 +571,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-unused-properties"?: TtscLintRuleSetting;
 
   /**
-   * Reject a single null, undefined or empty array initializer argument on
-   * source-named Set/Map/WeakSet/WeakMap constructors. Zero-argument
-   * construction is already accepted.
+   * Reject `null`, `undefined`, `[]` and `""` as the argument of the global
+   * Set/Map/WeakSet/WeakMap constructors, also as the fallback in `x ?? []`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-collection-argument.md
    */
@@ -585,8 +597,9 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-useless-fallback-in-spread"?: TtscLintRuleSetting;
 
   /**
-   * Reject `[...iterator]` / `Array.from(iterator)` when the iterator can be
-   * consumed directly (e.g., inside `for...of`).
+   * Reject `iterator.toArray()` where the iterator works directly: in `for...of`,
+   * a spread, `yield*`, a call that takes an iterable, and before a method that
+   * iterators have as well.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-iterator-to-array.md
    */
@@ -613,10 +626,10 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-useless-promise-resolve-reject"?: TtscLintRuleSetting;
 
   /**
-   * Reject a single spread of a literal inside another literal of the same kind
-   * (`[...[1, 2]]`, `{...{ a: 1 }}`). Spreads of variables such as `[...arr]`
-   * or `{...obj}` are not inspected; this AST-only rule offers no automatic
-   * edit.
+   * Reject spreading a literal into a literal or into arguments (`[a, ...[b]]`,
+   * `{...{ a: 1 }}`), an iterable into an array that is only iterated (`new
+   * Set([...a])`), and an array that a call just created (`[...a.toSorted()]`).
+   * A plain copy such as `[...a]` is accepted, and no edit is offered.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-spread.md
    */

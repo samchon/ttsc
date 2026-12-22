@@ -30,11 +30,7 @@ func (unicornNoUnnecessarySliceEnd) Check(ctx *Context, node *shimast.Node) {
   if identifierText(access.Name()) != "slice" {
     return
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) != 2 {
-    return
-  }
-  second := stripParens(call.Arguments.Nodes[1])
-  if !unicornUnnecessaryCountArgument(second, access.Expression) {
+  if !unicornUnnecessaryCountArgument(node.Arguments(), access.Expression) {
     return
   }
   ctx.Report(call.Arguments.Nodes[1], "Use `slice(start)` without the end — `.length` / `Infinity` is the default.")

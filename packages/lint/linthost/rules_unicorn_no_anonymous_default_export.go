@@ -6,15 +6,11 @@
 // readability. Giving the function/class a name keeps the original
 // identifier visible everywhere.
 //
-// AST-only: TypeScript-Go's parser splits the two surface forms of
-// `export default`. `export default <expression>` parses as
-// `KindExportAssignment`; `export default function …` / `export default
-// class …` parse as `KindFunctionDeclaration` / `KindClassDeclaration`
-// with `export` + `default` modifiers and an optional `Name()`. The
-// rule covers both paths: it reports an `ExportAssignment` whose
-// expression is a `KindFunctionExpression`/`KindArrowFunction`/
-// `KindClassExpression` with no name, and reports an export-default
-// `Function`/`ClassDeclaration` whose `Name()` is nil.
+// TypeScript-Go's parser splits the forms. `export default <expression>` is an
+// ExportAssignment, and `export default function …` / `class …` is a
+// declaration with `export` and `default` modifiers. The overload signatures of
+// such a function share one name with its implementation, which is reported
+// alone. CommonJS has `module.exports = …` and `exports = …` at the top level.
 //
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-anonymous-default-export.md
 package linthost
@@ -28,45 +24,47 @@ func (unicornNoAnonymousDefaultExport) Name() string {
 }
 func (unicornNoAnonymousDefaultExport) Visits() []shimast.Kind {
   return []shimast.Kind{
+    shimast.KindBinaryExpression,
     shimast.KindExportAssignment,
     shimast.KindFunctionDeclaration,
     shimast.KindClassDeclaration,
   }
 }
 func (unicornNoAnonymousDefaultExport) Check(ctx *Context, node *shimast.Node) {
+  anonymous := false
   switch node.Kind {
+  case shimast.KindBinaryExpression:
+    assignment := node.AsBinaryExpression()
+    anonymous = assignment.OperatorToken.Kind == shimast.KindEqualsToken &&
+      node.Parent.Kind == shimast.KindExpressionStatement && node.Parent.Parent.Kind == shimast.KindSourceFile &&
+      (readsGlobalMember(ctx, assignment.Left, "module", "exports") || readsGlobal(ctx, assignment.Left, "exports") != "") &&
+      unicornIsAnonymousDefinition(assignment.Right)
   case shimast.KindExportAssignment:
-    assign := node.AsExportAssignment()
-    if assign == nil || assign.IsExportEquals || assign.Expression == nil {
-      return
-    }
-    expr := stripParens(assign.Expression)
-    if expr == nil {
-      return
-    }
-    switch expr.Kind {
-    case shimast.KindFunctionExpression:
-      if fn := expr.AsFunctionExpression(); fn != nil && fn.Name() == nil {
-        ctx.Report(node, "Give a name to the default export.")
-      }
-    case shimast.KindArrowFunction:
-      // Arrow functions never bind a name; an `export default` of
-      // one is always anonymous.
-      ctx.Report(node, "Give a name to the default export.")
-    case shimast.KindClassExpression:
-      if cls := expr.AsClassExpression(); cls != nil && cls.Name() == nil {
-        ctx.Report(node, "Give a name to the default export.")
-      }
-    }
+    assignment := node.AsExportAssignment()
+    anonymous = !assignment.IsExportEquals && unicornIsAnonymousDefinition(assignment.Expression)
   case shimast.KindFunctionDeclaration, shimast.KindClassDeclaration:
-    if !hasModifier(node, shimast.KindExportKeyword) ||
-      !hasModifier(node, shimast.KindDefaultKeyword) {
-      return
-    }
-    if node.Name() == nil {
-      ctx.Report(node, "Give a name to the default export.")
-    }
+    anonymous = node.Name() == nil && hasModifier(node, shimast.KindExportKeyword) && hasModifier(node, shimast.KindDefaultKeyword) &&
+      (node.Kind == shimast.KindClassDeclaration || node.Body() != nil)
   }
+  if anonymous {
+    ctx.Report(node, "Give a name to the default export.")
+  }
+}
+
+// unicornIsAnonymousDefinition reports whether node is a function or class
+// expression without a name of its own.
+func unicornIsAnonymousDefinition(node *shimast.Node) bool {
+  node = stripParens(node)
+  if node == nil {
+    return false
+  }
+  switch node.Kind {
+  case shimast.KindArrowFunction:
+    return true
+  case shimast.KindFunctionExpression, shimast.KindClassExpression:
+    return node.Name() == nil
+  }
+  return false
 }
 
 func init() {

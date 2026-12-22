@@ -22,7 +22,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 
 - [`unicorn/no-abusive-eslint-disable`](#rule-unicorn-no-abusive-eslint-disable): Require every `eslint-disable*` directive to name the rules it disables.
 - [`unicorn/no-accessor-recursion`](#rule-unicorn-no-accessor-recursion): Reject recursive reads on `this.<prop>` inside the getter / setter for `<prop>`.
-- [`unicorn/no-anonymous-default-export`](#rule-unicorn-no-anonymous-default-export): Require a name on every default-exported function, class, or object.
+- [`unicorn/no-anonymous-default-export`](#rule-unicorn-no-anonymous-default-export): Require a name on every default-exported function or class.
 - [`unicorn/no-array-callback-reference`](#rule-unicorn-no-array-callback-reference): Reject passing a function reference directly as the callback to `map` / `filter` / `forEach` / etc.
 - [`unicorn/no-array-for-each`](#rule-unicorn-no-array-for-each): Prefer `for...of` over `Array.prototype.forEach`.
 - [`unicorn/no-array-method-this-argument`](#rule-unicorn-no-array-method-this-argument): Reject the second `thisArg` argument to array methods.
@@ -32,8 +32,8 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/no-await-expression-member`](#rule-unicorn-no-await-expression-member): Reject member access on an `await` expression.
 - [`unicorn/no-await-in-promise-methods`](#rule-unicorn-no-await-in-promise-methods): Reject `await` inside arrays passed to `Promise.all` / `Promise.allSettled` / `Promise.race` / `Promise.any`.
 - [`unicorn/no-console-spaces`](#rule-unicorn-no-console-spaces): Reject leading or trailing spaces in arguments to `console.log` and friends.
-- [`unicorn/no-document-cookie`](#rule-unicorn-no-document-cookie): Reject direct reads or assignments to `document.cookie`.
-- [`unicorn/no-empty-file`](#rule-unicorn-no-empty-file): Reject source files whose only content is whitespace and/or comments.
+- [`unicorn/no-document-cookie`](#rule-unicorn-no-document-cookie): Reject assignments to `document.cookie`.
+- [`unicorn/no-empty-file`](#rule-unicorn-no-empty-file): Reject source files without content.
 - [`unicorn/no-for-loop`](#rule-unicorn-no-for-loop): Prefer `for...of` over index-based `for` loops over arrays.
 - [`unicorn/no-hex-escape`](#rule-unicorn-no-hex-escape): Prefer Unicode escape over hexadecimal escape.
 - [`unicorn/no-immediate-mutation`](#rule-unicorn-no-immediate-mutation): Reject changing a variable directly after its assignment.
@@ -43,7 +43,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/no-keyword-prefix`](#rule-unicorn-no-keyword-prefix): Reject identifiers that start with a reserved word.
 - [`unicorn/no-lonely-if`](#rule-unicorn-no-lonely-if): Reject `if` as the only statement inside an `if` without `else`.
 - [`unicorn/no-magic-array-flat-depth`](#rule-unicorn-no-magic-array-flat-depth): Reject magic-number depth arguments to `Array#flat`.
-- [`unicorn/no-named-default`](#rule-unicorn-no-named-default): Reject re-importing or re-exporting a default binding under a name.
+- [`unicorn/no-named-default`](#rule-unicorn-no-named-default): Reject importing or exporting a default binding as a named one.
 - [`unicorn/no-negated-condition`](#rule-unicorn-no-negated-condition): Reject negated conditions in `if`/`else` and ternaries.
 - [`unicorn/no-negation-in-equality-check`](#rule-unicorn-no-negation-in-equality-check): Reject `!a === b`; require `a !== b` or `!(a === b)`.
 - [`unicorn/no-nested-ternary`](#rule-unicorn-no-nested-ternary): Reject ternaries nested inside other ternaries.
@@ -68,10 +68,10 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/no-useless-collection-argument`](#rule-unicorn-no-useless-collection-argument): Reject useless initializer arguments on collection constructors.
 - [`unicorn/no-useless-error-capture-stack-trace`](#rule-unicorn-no-useless-error-capture-stack-trace): Reject `Error.captureStackTrace(this, constructor)`.
 - [`unicorn/no-useless-fallback-in-spread`](#rule-unicorn-no-useless-fallback-in-spread): Reject `...(x ?? {})` and similar fallbacks.
-- [`unicorn/no-useless-iterator-to-array`](#rule-unicorn-no-useless-iterator-to-array): Reject `[...iterator]` / `Array.from(iterator)`.
+- [`unicorn/no-useless-iterator-to-array`](#rule-unicorn-no-useless-iterator-to-array): Reject `iterator.toArray()` where the iterator works directly.
 - [`unicorn/no-useless-length-check`](#rule-unicorn-no-useless-length-check): Reject `arr.length` checks that the iteration method itself already handles.
 - [`unicorn/no-useless-promise-resolve-reject`](#rule-unicorn-no-useless-promise-resolve-reject): Reject `return Promise.resolve(x)` / `return Promise.reject(e)` inside `async` functions.
-- [`unicorn/no-useless-spread`](#rule-unicorn-no-useless-spread): Reject spreading a single iterable into a new collection of the same kind.
+- [`unicorn/no-useless-spread`](#rule-unicorn-no-useless-spread): Reject spreads that build a collection only to take it apart.
 - [`unicorn/no-useless-switch-case`](#rule-unicorn-no-useless-switch-case): Reject `case` clauses with an empty body that immediately precede a `default`.
 - [`unicorn/no-useless-undefined`](#rule-unicorn-no-useless-undefined): Reject explicit `undefined` returns in functions without a return type.
 - [`unicorn/no-zero-fractions`](#rule-unicorn-no-zero-fractions): Reject `1.0` / `1.` / `1.50` in favor of `1`, `1`, and `1.5`.
@@ -555,7 +555,7 @@ class C {
 
 ### `unicorn/no-anonymous-default-export`
 
-Require a name on every default-exported function, class, or object.
+Require a name on every default-exported function or class, also when it is assigned to `module.exports` or `exports`.
 
 Example:
 
@@ -619,13 +619,13 @@ Example:
 
 ### `unicorn/no-array-reduce`
 
-Reject `Array#reduce` / `Array#reduceRight` in favor of explicit loops or other helpers.
+Reject `Array#reduce` / `Array#reduceRight` in favor of explicit loops or other helpers. A callback that only returns one operation, such as `(a, b) => a + b`, is accepted. Set `allowSimpleOperations` to `false` to report it as well.
 
 Example:
 
 ```ts
 // reports: unicorn/no-array-reduce (error)
-const total = [1, 2, 3].reduce((a, b) => a + b, 0);
+const total = [1, 2, 3].reduce((a, b) => Math.max(a, b), 0);
 ```
 
 <a id="rule-unicorn-no-array-reverse"></a>
@@ -658,7 +658,7 @@ const s = [3, 1, 2].sort();
 
 ### `unicorn/no-await-expression-member`
 
-Reject member access on an `await` expression without parens; require `(await x).y`.
+Reject member access on an awaited expression, `(await x).y` and `(await x)[0]`; assign the awaited value to a variable first.
 
 Example:
 
@@ -701,7 +701,7 @@ console.log("hello ", "world");
 
 ### `unicorn/no-document-cookie`
 
-Reject direct reads or assignments to `document.cookie`; use the Cookie Store API or a wrapper.
+Reject assignments to `document.cookie`; use the Cookie Store API or a wrapper. Reading it is accepted.
 
 Example:
 
@@ -714,7 +714,7 @@ document.cookie = "name=value";
 
 ### `unicorn/no-empty-file`
 
-Reject source files whose only content is whitespace and/or comments.
+Reject source files with nothing but comments, directives such as `"use strict"`, empty statements and empty blocks. A triple-slash directive is content.
 
 Example:
 
@@ -727,7 +727,7 @@ Example:
 
 ### `unicorn/no-for-loop`
 
-Prefer `for...of` over index-based `for` loops over arrays.
+Prefer `for...of` over index-based `for` loops over arrays. A loop that uses the array for more than reading the current element, or that assigns the index, is accepted.
 
 Example:
 
@@ -803,7 +803,7 @@ fetch("https://example.com", { method: "GET", body: "x" });
 
 ### `unicorn/no-invalid-remove-event-listener`
 
-Reject `removeEventListener` calls whose handler argument is a fresh function reference and therefore matches no registered listener.
+Reject `removeEventListener` calls whose handler argument is a fresh function, a literal or `f.bind(...)`, and therefore matches no registered listener.
 
 Example:
 
@@ -847,7 +847,7 @@ if (1 === 1) {
 
 ### `unicorn/no-magic-array-flat-depth`
 
-Reject magic-number depth arguments to `Array#flat`; require `Infinity` or a named constant.
+Reject magic-number depth arguments to `Array#flat`; require `Infinity`, a named constant or a comment inside the parentheses.
 
 Example:
 
@@ -860,7 +860,7 @@ const flat = [1, [2, [3]]].flat(2);
 
 ### `unicorn/no-named-default`
 
-Reject re-importing or re-exporting a default binding under a name that differs from the upstream binding.
+Reject the import specifier `default as name` and the export specifier `name as default`; use a default import and `export default`. Re-exports from another module and type-only exports are accepted.
 
 Example:
 
@@ -906,7 +906,7 @@ const eq = !a === b;
 
 ### `unicorn/no-nested-ternary`
 
-Reject ternaries nested inside other ternaries.
+Reject ternaries nested inside other ternaries. One nested level in parentheses, `a ? b : (c ? d : e)`, is accepted.
 
 Example:
 
@@ -946,7 +946,7 @@ const b = new Buffer(10);
 
 ### `unicorn/no-null`
 
-Reject the `null` literal in favor of `undefined`.
+Reject the `null` literal in favor of `undefined`. `Object.create(null)`, `useRef(null)` and `insertBefore(node, null)` are accepted, and so are `===` and `!==` comparisons. Set `checkStrictEquality` to `true` to report those comparisons as well.
 
 Example:
 
@@ -974,7 +974,7 @@ function f(opts = { tag: "default" }) {
 
 ### `unicorn/no-process-exit`
 
-Reject `process.exit()`; throw or return a non-zero status instead.
+Reject `process.exit()`; throw or return a non-zero status instead. Files with a hashbang, files that load `worker_threads` and handlers of `process.on` / `process.once` are accepted.
 
 Example:
 
@@ -1207,7 +1207,7 @@ console.log(user.id);
 
 ### `unicorn/no-useless-collection-argument`
 
-Reject useless initializer arguments (`new Set()`, `new Map([])`, `new Set(undefined)`) on collection constructors.
+Reject `null`, `undefined`, `[]` and `""` as the argument of a collection constructor, also as a fallback (`new Set(a ?? [])`).
 
 Example:
 
@@ -1253,14 +1253,14 @@ const o = { ...(x ?? {}) };
 
 ### `unicorn/no-useless-iterator-to-array`
 
-Reject `[...iterator]` / `Array.from(iterator)` when the iterator can be consumed directly (e.g., inside `for...of`).
+Reject `iterator.toArray()` where the iterator works directly: in `for...of`, a spread, `yield*`, a call that takes an iterable, and before a method that iterators have as well.
 
 Example:
 
 ```ts
 const arr = [1, 2];
 // reports: unicorn/no-useless-iterator-to-array (error)
-for (const e of [...arr.entries()]) {
+for (const e of arr.values().toArray()) {
   void e;
 }
 ```
@@ -1298,7 +1298,7 @@ async function f() {
 
 ### `unicorn/no-useless-spread`
 
-Reject spreading a single iterable into a new collection of the same kind (`[...arr]`, `{...obj}`) when the original would suffice.
+Reject spreading a literal into a literal or into arguments (`[a, ...[b]]`), an iterable into an array that is only iterated (`new Set([...a])`), and an array that a call just created (`[...a.toSorted()]`). A plain copy such as `[...a]` is accepted.
 
 Example:
 

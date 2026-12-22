@@ -11,7 +11,8 @@
 // callee whose method identifier is `flat`, exactly one argument, and
 // that argument to be `KindNumericLiteral` with text other than "1".
 // `Infinity` is parsed as an Identifier, not a NumericLiteral, so the
-// kind check alone exempts it without a separate value branch.
+// kind check alone exempts it without a separate value branch. A comment
+// between the parentheses explains the number, so such a call is allowed.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-magic-array-flat-depth.md
 package linthost
 
@@ -40,7 +41,7 @@ func (unicornNoMagicArrayFlatDepth) Check(ctx *Context, node *shimast.Node) {
   if arg == nil || arg.Kind != shimast.KindNumericLiteral {
     return
   }
-  if numericLiteralText(arg) == "1" {
+  if numericLiteralText(arg) == "1" || hasCommentBetween(ctx.File.Text(), access.Name().End(), node.End()) {
     return
   }
   ctx.Report(node, "Don't use a magic-number depth in `Array#flat()` — use `Infinity` or a named constant.")

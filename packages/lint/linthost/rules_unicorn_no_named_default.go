@@ -3,15 +3,12 @@
 // the same job as the dedicated default-import form `import Foo from "mod"`
 // but obscures the intent — reviewers reading the named-import list have
 // to notice the `default as` prefix to realize the binding is the
-// module's default, not a named export named "default". The rule flags
-// every such specifier so authors use the default-import syntax instead.
+// module's default, not a named export named "default". `export { foo as
+// default }` hides `export default foo` in the same way.
 //
-// AST-only: dispatch on `KindImportDeclaration`, descend through the
-// import clause's NamedImports list, and fire on each specifier whose
-// `PropertyName` is an identifier named "default". The default-import
-// case (`clause.Name()`) and namespace imports (`* as`) are not
-// affected; the property-name check matches both `import { default as X }`
-// and the deprecated string form `import { "default" as X }`.
+// `export { foo as default } from "mod"` has no shorter form, and neither has a
+// type-only export, so both are left alone. The names match in their string
+// form as well.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-named-default.md
 package linthost
 
@@ -21,31 +18,20 @@ type unicornNoNamedDefault struct{}
 
 func (unicornNoNamedDefault) Name() string { return "unicorn/no-named-default" }
 func (unicornNoNamedDefault) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindImportDeclaration}
+  return []shimast.Kind{shimast.KindImportSpecifier, shimast.KindExportSpecifier}
 }
 func (unicornNoNamedDefault) Check(ctx *Context, node *shimast.Node) {
-  decl := node.AsImportDeclaration()
-  if decl == nil || decl.ImportClause == nil {
-    return
-  }
-  clause := decl.ImportClause.AsImportClause()
-  if clause == nil || clause.NamedBindings == nil ||
-    clause.NamedBindings.Kind != shimast.KindNamedImports {
-    return
-  }
-  named := clause.NamedBindings.AsNamedImports()
-  if named == nil || named.Elements == nil {
-    return
-  }
-  for _, spec := range named.Elements.Nodes {
-    s := spec.AsImportSpecifier()
-    if s == nil || s.PropertyName == nil {
-      continue
+  if node.Kind == shimast.KindImportSpecifier {
+    if imported := node.AsImportSpecifier().PropertyName; imported != nil && moduleExportNameText(imported) == "default" {
+      ctx.Report(node, "Don't import a default export under a named alias — use `import X from \"...\"` instead.")
     }
-    if moduleExportNameText(s.PropertyName) != "default" {
-      continue
-    }
-    ctx.Report(spec, "Don't import a default export under a named alias — use `import X from \"...\"` instead.")
+    return
+  }
+  specifier := node.AsExportSpecifier()
+  declaration := node.Parent.Parent.AsExportDeclaration()
+  if specifier.PropertyName != nil && moduleExportNameText(specifier.Name()) == "default" &&
+    declaration.ModuleSpecifier == nil && !declaration.IsTypeOnly && !specifier.IsTypeOnly {
+    ctx.Report(node, "Don't export a default under a named alias — use `export default X` instead.")
   }
 }
 
