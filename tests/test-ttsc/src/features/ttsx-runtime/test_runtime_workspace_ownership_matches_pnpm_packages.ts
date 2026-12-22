@@ -10,7 +10,8 @@ import { RuntimeProjectOwnership } from "../../../../../packages/ttsc/src/launch
  * Verifies which pnpm workspace dependencies can select their own config.
  *
  * 1. Create workspaces using an omitted list, wildcards and negated patterns.
- * 2. Query physical sources with different manifests and config boundaries.
+ * 2. Query physical sources with different manifests and config boundaries, for a
+ *    run and for an emit, and the root from one of its packages.
  * 3. Compare the selected packages with the corresponding pnpm list results.
  * 4. Read the whole answer the lint host receives for a member list, a list that
  *    leaves the root, an empty one and three it cannot use.
@@ -117,6 +118,16 @@ export function test_runtime_workspace_ownership_matches_pnpm_packages(): void {
           write(`${directory}/src/index.ts`, "export {};"),
         ] as const;
       });
+      // The root is a package of its workspace, whatever the list names.
+      assert.equal(
+        RuntimeProjectOwnership.hasWorkspaceDependencyConfig(
+          source,
+          path.join(path.dirname(selected), "packages/ordinary/tsconfig.json"),
+        ),
+        scenario.name !== "absolute-exclusion",
+        scenario.name,
+      );
+      const emitted = RuntimeProjectOwnership.workspaceBuild(selected);
       for (const [packageName, dependency] of sources) {
         const expected =
           scenario.members.includes(packageName) ||
@@ -129,10 +140,16 @@ export function test_runtime_workspace_ownership_matches_pnpm_packages(): void {
           dependency,
           selected,
         );
-        if (actual !== expected)
+        // An emit names the config itself, never one above the package.
+        const owner = emitted?.owner(dependency) ?? null;
+        const own = path.join(
+          path.dirname(path.dirname(dependency)),
+          "tsconfig.json",
+        );
+        if (actual !== expected || owner !== (expected ? own : null))
           failures.push(
             new Error(
-              `${scenario.name}/${packageName}: expected ${expected}, got ${actual}`,
+              `${scenario.name}/${packageName}: expected ${expected}, got ${actual} and ${owner}`,
             ),
           );
       }
