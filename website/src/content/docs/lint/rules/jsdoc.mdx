@@ -38,7 +38,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 ### `jsdoc/check-tag-names`
 
-Reject unknown JSDoc block-tag names. Catches typos like `@returs` or `@parm`.
+Reject block-tag names that JSDoc, TSDoc, TypeDoc and TypeScript do not define. Catches typos like `@returs` or `@parm`.
 
 When this rule is enabled in the global rules map, the VS Code extension completes the same known tag names inside `/** ... */` blocks. A `files`-scoped setting still validates matching files, but it does not publish a project-wide completion corpus. See [Lint in VS Code](/docs/lint/editor) for a runnable example.
 
@@ -110,7 +110,7 @@ export async function load(): Promise<void> {}
 
 ### `jsdoc/no-types`
 
-Reject JSDoc type braces in TypeScript sources, since the surrounding TypeScript already carries the type.
+Reject JSDoc type braces in TypeScript sources, since the surrounding TypeScript already carries the type. `@throws` may keep its type, which no signature carries.
 
 Example:
 
@@ -170,12 +170,15 @@ export function register(handler: () => void): void {
 
 ### `jsdoc/require-description`
 
-Require JSDoc blocks to include a leading block-level description, every documented identifier should explain itself.
+Require JSDoc blocks to include a leading block-level description, every documented identifier should explain itself. `@description` counts as one, and a block with `@inheritDoc` needs none.
 
 Example:
 
 ```ts
 // reports: jsdoc/require-description (error)
+/**
+ * @param name - Display name.
+ */
 export function handle(name: string): string {
   return name;
 }
@@ -284,7 +287,7 @@ export interface Options {
 
 Require every `@returns` tag to carry a description of the returned value.
 
-The TypeScript signature already states the return type, so the tag earns its keep only when it explains what the value means, not its shape.
+The TypeScript signature already states the return type, so the tag earns its keep only when it explains what the value means, not its shape. A `{void}` or `{undefined}` type, or a promise of one, needs no description.
 
 Example:
 
@@ -303,9 +306,9 @@ export function compute(): number {
 
 ### `jsdoc/tsdoc-syntax`
 
-Detect structural TSDoc problems in documentation comments: malformed top-level block tags (`@` followed by non-letter) and malformed or unclosed inline tags (`...`).
+Detect structural TSDoc problems in documentation comments: malformed top-level block tags (`@` followed by non-letter) and malformed or unclosed inline tags (`{@link ...}`). Code and escaped braces are skipped.
 
-The broader TSDoc grammar, closed-set tag names, escape sequences, `{Type}`-annotation rejection, fenced-code rules, is not yet implemented.
+The broader TSDoc grammar (closed-set tag names, checks of escape sequences and code fences, `{Type}`-annotation rejection) is not yet implemented.
 
 TSDoc is Microsoft's curated dialect that powers API Extractor and the rest of the Microsoft TypeScript documentation pipeline.
 

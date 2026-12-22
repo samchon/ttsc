@@ -86,111 +86,156 @@ type parsedJSDocBlock struct {
 }
 
 type parsedJSDocTag struct {
-  name         string
-  lowerName    string
-  tagStart     int
-  tagEnd       int
-  contentStart int
-  contentEnd   int
-  content      string
+  lowerName string
+  tagStart  int
+  tagEnd    int
+  content   string
 }
 
+// knownJSDocTags holds the tags of JSDoc, TSDoc, TypeDoc and TypeScript as each
+// spells them.
 var knownJSDocTags = map[string]struct{}{
-  "abstract":        {},
-  "access":          {},
-  "alias":           {},
-  "alpha":           {},
-  "arg":             {},
-  "argument":        {},
-  "async":           {},
-  "augments":        {},
-  "author":          {},
-  "beta":            {},
-  "borrows":         {},
-  "callback":        {},
-  "category":        {},
-  "class":           {},
-  "classdesc":       {},
-  "constant":        {},
-  "constructor":     {},
-  "constructs":      {},
-  "copyright":       {},
-  "default":         {},
-  "defaultvalue":    {},
-  "deprecated":      {},
-  "description":     {},
-  "enum":            {},
-  "event":           {},
-  "eventproperty":   {},
-  "example":         {},
-  "exception":       {},
-  "exports":         {},
-  "extends":         {},
-  "external":        {},
-  "file":            {},
-  "fileoverview":    {},
-  "fires":           {},
-  "function":        {},
-  "generator":       {},
-  "global":          {},
-  "hideconstructor": {},
-  "host":            {},
-  "ignore":          {},
-  "implements":      {},
-  "inheritdoc":      {},
-  "inheritDoc":      {},
-  "inner":           {},
-  "instance":        {},
-  "interface":       {},
-  "internal":        {},
-  "kind":            {},
-  "label":           {},
-  "lends":           {},
-  "license":         {},
-  "link":            {},
-  "listens":         {},
-  "member":          {},
-  "memberof":        {},
-  "method":          {},
-  "mixes":           {},
-  "mixin":           {},
-  "module":          {},
-  "name":            {},
-  "namespace":       {},
-  "override":        {},
-  "package":         {},
-  "param":           {},
-  "private":         {},
-  "privateRemarks":  {},
-  "privateremarks":  {},
-  "prop":            {},
-  "property":        {},
-  "protected":       {},
-  "public":          {},
-  "readonly":        {},
-  "remarks":         {},
-  "requires":        {},
-  "return":          {},
-  "returns":         {},
-  "satisfies":       {},
-  "sealed":          {},
-  "see":             {},
-  "since":           {},
-  "static":          {},
-  "summary":         {},
-  "template":        {},
-  "this":            {},
-  "throws":          {},
-  "todo":            {},
-  "tutorial":        {},
-  "type":            {},
-  "typedef":         {},
-  "variation":       {},
-  "version":         {},
-  "virtual":         {},
-  "yield":           {},
-  "yields":          {},
+  "abstract":             {},
+  "access":               {},
+  "alias":                {},
+  "alpha":                {},
+  "arg":                  {},
+  "argument":             {},
+  "async":                {},
+  "augments":             {},
+  "author":               {},
+  "beta":                 {},
+  "borrows":              {},
+  "callback":             {},
+  "category":             {},
+  "categoryDescription":  {},
+  "class":                {},
+  "classdesc":            {},
+  "const":                {},
+  "constant":             {},
+  "constructor":          {},
+  "constructs":           {},
+  "copyright":            {},
+  "decorator":            {},
+  "default":              {},
+  "defaultValue":         {},
+  "deprecated":           {},
+  "desc":                 {},
+  "description":          {},
+  "disableGroups":        {},
+  "document":             {},
+  "emits":                {},
+  "enum":                 {},
+  "event":                {},
+  "eventProperty":        {},
+  "example":              {},
+  "exception":            {},
+  "expand":               {},
+  "expandType":           {},
+  "experimental":         {},
+  "exports":              {},
+  "extends":              {},
+  "external":             {},
+  "file":                 {},
+  "fileoverview":         {},
+  "fires":                {},
+  "func":                 {},
+  "function":             {},
+  "generator":            {},
+  "global":               {},
+  "group":                {},
+  "groupDescription":     {},
+  "hidden":               {},
+  "hideCategories":       {},
+  "hideGroups":           {},
+  "hideconstructor":      {},
+  "host":                 {},
+  "ignore":               {},
+  "implements":           {},
+  "import":               {},
+  "inheritDoc":           {},
+  "inheritdoc":           {},
+  "inline":               {},
+  "inlineType":           {},
+  "inner":                {},
+  "instance":             {},
+  "interface":            {},
+  "internal":             {},
+  "jsx":                  {},
+  "jsxFrag":              {},
+  "jsxImportSource":      {},
+  "jsxRuntime":           {},
+  "kind":                 {},
+  "label":                {},
+  "lends":                {},
+  "license":              {},
+  "link":                 {},
+  "listens":              {},
+  "member":               {},
+  "memberof":             {},
+  "mergeModuleWith":      {},
+  "method":               {},
+  "mixes":                {},
+  "mixin":                {},
+  "modifies":             {},
+  "module":               {},
+  "name":                 {},
+  "namespace":            {},
+  "overload":             {},
+  "override":             {},
+  "overview":             {},
+  "package":              {},
+  "packageDocumentation": {},
+  "param":                {},
+  "preventExpand":        {},
+  "preventInline":        {},
+  "primaryExport":        {},
+  "private":              {},
+  "privateRemarks":       {},
+  "prop":                 {},
+  "property":             {},
+  "protected":            {},
+  "public":               {},
+  "readonly":             {},
+  "remarks":              {},
+  "requires":             {},
+  "return":               {},
+  "returns":              {},
+  "satisfies":            {},
+  "sealed":               {},
+  "see":                  {},
+  "showCategories":       {},
+  "showGroups":           {},
+  "since":                {},
+  "sortStrategy":         {},
+  "static":               {},
+  "summary":              {},
+  "template":             {},
+  "this":                 {},
+  "throws":               {},
+  "todo":                 {},
+  "tutorial":             {},
+  "type":                 {},
+  "typeParam":            {},
+  "typedef":              {},
+  "useDeclaredType":      {},
+  "var":                  {},
+  "variation":            {},
+  "version":              {},
+  "virtual":              {},
+  "yield":                {},
+  "yields":               {},
 }
+
+// knownJSDocTagNames holds the same tags in lower case, as a tag may be written
+// in any letter case.
+var knownJSDocTagNames = func() map[string]struct{} {
+  names := make(map[string]struct{}, len(knownJSDocTags))
+  for tag := range knownJSDocTags {
+    names[strings.ToLower(tag)] = struct{}{}
+  }
+  return names
+}()
 
 var jsdocTagsWithType = map[string]struct{}{
   "arg":       {},
@@ -210,6 +255,26 @@ var jsdocTagsWithType = map[string]struct{}{
   "yields":    {},
 }
 
+// jsdocTagsWithOptionalType are the other tags after which braces hold a type.
+var jsdocTagsWithOptionalType = map[string]struct{}{
+  "augments":   {},
+  "class":      {},
+  "const":      {},
+  "constant":   {},
+  "extends":    {},
+  "implements": {},
+  "member":     {},
+  "module":     {},
+  "namespace":  {},
+  "private":    {},
+  "protected":  {},
+  "public":     {},
+  "satisfies":  {},
+  "template":   {},
+  "this":       {},
+  "var":        {},
+}
+
 var emptyJSDocTags = map[string]struct{}{
   "abstract":        {},
   "async":           {},
@@ -220,7 +285,13 @@ var emptyJSDocTags = map[string]struct{}{
   "inheritdoc":      {},
   "inner":           {},
   "instance":        {},
+  "internal":        {},
+  "overload":        {},
   "override":        {},
+  "package":         {},
+  "private":         {},
+  "protected":       {},
+  "public":          {},
   "readonly":        {},
   "static":          {},
   "virtual":         {},
@@ -236,81 +307,83 @@ func isTypeScriptSourceName(name string) bool {
 
 func parseJSDocBlock(src string, block jsdocBlock) parsedJSDocBlock {
   parsed := parsedJSDocBlock{block: block}
-  previousTag := -1
-  for lineStart := block.bodyStart; lineStart < block.bodyEnd; {
-    lineEnd := lineStart
-    for lineEnd < block.bodyEnd && src[lineEnd] != '\n' {
-      lineEnd++
-    }
-    contentStart := jsdocLineContentStart(src, lineStart, lineEnd)
-    trimmed := strings.TrimSpace(src[contentStart:lineEnd])
-    if trimmed != "" {
-      if src[contentStart] == '@' {
-        tagStart := contentStart
-        tagEnd := tagStart + 1
-        for tagEnd < lineEnd && isJSDocTagNamePart(src[tagEnd]) {
-          tagEnd++
-        }
-        if tagEnd > tagStart+1 {
-          bodyStart := tagEnd
-          for bodyStart < lineEnd && (src[bodyStart] == ' ' || src[bodyStart] == '\t') {
-            bodyStart++
-          }
-          name := src[tagStart+1 : tagEnd]
-          lowerName := strings.ToLower(name)
-          if name == "inheritDoc" {
-            lowerName = "inheritdoc"
-          }
-          if name == "privateRemarks" {
-            lowerName = "privateremarks"
-          }
-          parsed.tags = append(parsed.tags, parsedJSDocTag{
-            name:         name,
-            lowerName:    lowerName,
-            tagStart:     tagStart,
-            tagEnd:       tagEnd,
-            contentStart: bodyStart,
-            contentEnd:   lineEnd,
-            content:      strings.TrimSpace(src[bodyStart:lineEnd]),
-          })
-          previousTag = len(parsed.tags) - 1
-        }
-      } else if previousTag == -1 || parsed.tags[previousTag].lowerName == "description" {
-        parsed.hasDescription = true
-        if previousTag != -1 {
-          parsed.tags[previousTag].contentEnd = lineEnd
-          parsed.tags[previousTag].content = strings.TrimSpace(parsed.tags[previousTag].content + "\n" + src[contentStart:lineEnd])
-        }
-      } else {
-        parsed.tags[previousTag].contentEnd = lineEnd
-        parsed.tags[previousTag].content = strings.TrimSpace(parsed.tags[previousTag].content + "\n" + src[contentStart:lineEnd])
+  walkJSDocLines(src, block, func(start, end int, inCode bool) {
+    if !inCode && src[start] == '@' {
+      tagEnd := start + 1
+      for tagEnd < end && isJSDocTagNamePart(src[tagEnd]) {
+        tagEnd++
       }
+      if tagEnd > start+1 {
+        parsed.tags = append(parsed.tags, parsedJSDocTag{
+          lowerName: strings.ToLower(src[start+1 : tagEnd]),
+          tagStart:  start,
+          tagEnd:    tagEnd,
+          content:   strings.TrimSpace(src[tagEnd:end]),
+        })
+      }
+      return
     }
-    if lineEnd >= block.bodyEnd {
-      break
+    if len(parsed.tags) == 0 {
+      parsed.hasDescription = true
+      return
     }
-    lineStart = lineEnd + 1
-  }
+    tag := &parsed.tags[len(parsed.tags)-1]
+    tag.content = strings.TrimSpace(tag.content + "\n" + src[start:end])
+  })
   for _, tag := range parsed.tags {
-    if tag.lowerName == "description" && strings.TrimSpace(tag.content) != "" {
+    if (tag.lowerName == "description" || tag.lowerName == "desc") && tag.content != "" {
       parsed.hasDescription = true
     }
   }
   return parsed
 }
 
-func jsdocLineContentStart(src string, start, end int) int {
-  i := start
-  for i < end && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r') {
-    i++
+// walkJSDocLines calls visit with the text of every line of a block that has
+// any: from the first character after the indentation and its `*` to the last
+// one. inCode tells the lines of a Markdown fence, whose text means nothing to
+// JSDoc.
+func walkJSDocLines(src string, block jsdocBlock, visit func(start, end int, inCode bool)) {
+  codeEnd := block.bodyStart
+  for lineStart := block.bodyStart; lineStart < block.bodyEnd; {
+    lineEnd := block.bodyEnd
+    if length := strings.IndexByte(src[lineStart:lineEnd], '\n'); length >= 0 {
+      lineEnd = lineStart + length
+    }
+    start, end := jsdocLineText(src, lineStart, lineEnd, lineEnd == block.bodyEnd)
+    inCode := lineStart < codeEnd
+    if text := src[start:end]; !inCode && (strings.HasPrefix(text, "```") || strings.HasPrefix(text, "~~~")) {
+      codeEnd = endOfMarkdownCode(src, block.bodyStart, start, block.bodyEnd)
+      inCode = true
+    }
+    if start < end {
+      visit(start, end, inCode)
+    }
+    lineStart = lineEnd + 1
   }
-  if i < end && src[i] == '*' {
-    i++
-    if i < end && (src[i] == ' ' || src[i] == '\t') {
-      i++
+}
+
+// jsdocLineText returns the span of a line's text. The asterisks before the
+// slash that ends the comment are not part of its last line.
+func jsdocLineText(src string, start, end int, last bool) (int, int) {
+  const space = " \t\r"
+  skip := func() {
+    for start < end && strings.IndexByte(space, src[start]) >= 0 {
+      start++
     }
   }
-  return i
+  skip()
+  if start < end && src[start] == '*' {
+    start++
+    skip()
+  }
+  text := strings.TrimRight(src[start:end], space)
+  if last {
+    open := strings.TrimRight(text, "*")
+    if trimmed := strings.TrimRight(open, space); open == "" || trimmed != open {
+      text = trimmed
+    }
+  }
+  return start, start + len(text)
 }
 
 func isJSDocTagNamePart(b byte) bool {
@@ -346,14 +419,38 @@ func jsdocNameAndDescription(text string) (string, string) {
   if rest == "" || strings.HasPrefix(rest, "-") {
     return "", strings.TrimSpace(strings.TrimPrefix(rest, "-"))
   }
-  fields := strings.Fields(rest)
-  if len(fields) == 0 {
-    return "", ""
-  }
-  name := fields[0]
+  name := rest[:jsdocNameLength(rest)]
   desc := strings.TrimSpace(rest[len(name):])
   desc = strings.TrimSpace(strings.TrimPrefix(desc, "-"))
   return name, desc
+}
+
+// jsdocNameLength returns the length of the name that text starts with. An
+// optional name such as `[separator = ", "]` ends at its closing bracket, any
+// other one at the first white space.
+func jsdocNameLength(text string) int {
+  if text[0] == '[' {
+    depth := 0
+    for i := 0; i < len(text); i++ {
+      switch text[i] {
+      case '[':
+        depth++
+      case ']':
+        depth--
+        if depth == 0 {
+          return i + 1
+        }
+      case '"', '\'', '`':
+        if length := strings.IndexByte(text[i+1:], text[i]); length >= 0 {
+          i += length + 1
+        }
+      }
+    }
+  }
+  if length := strings.IndexAny(text, " \t\r\n"); length >= 0 {
+    return length
+  }
+  return len(text)
 }
 
 func jsdocDescriptionAfterType(text string) string {
@@ -363,53 +460,101 @@ func jsdocDescriptionAfterType(text string) string {
   return rest
 }
 
-func jsdocFirstWordAfterType(text string) string {
-  _, rest := jsdocLeadingType(text)
-  fields := strings.Fields(rest)
-  if len(fields) == 0 {
+// jsdocTagType returns the type between the braces after a tag that takes one,
+// or "". A brace that starts with `@` is an inline tag.
+func jsdocTagType(tag parsedJSDocTag) string {
+  if _, ok := jsdocTagsWithType[tag.lowerName]; !ok {
+    if _, ok := jsdocTagsWithOptionalType[tag.lowerName]; !ok {
+      return ""
+    }
+  }
+  typ, _ := jsdocLeadingType(tag.content)
+  if strings.HasPrefix(typ, "@") {
     return ""
   }
-  return fields[0]
+  return typ
 }
 
-func jsdocTagHasLeadingType(tag parsedJSDocTag) (string, bool) {
-  typ, _ := jsdocLeadingType(tag.content)
-  return typ, typ != ""
-}
-
-func jsdocTypeContainsIdentifier(typ, name string) bool {
+// jsdocTypeNames reports whether typ names the type name. Strings, the names of
+// properties and parameters, and the members of a namespace are not types.
+func jsdocTypeNames(typ, name string) bool {
+  previous := byte('{')
   for i := 0; i < len(typ); {
-    if !isIdentifierPart(typ[i]) {
+    ch := typ[i]
+    switch {
+    case ch == '"' || ch == '\'' || ch == '`':
+      if length := strings.IndexByte(typ[i+1:], ch); length >= 0 {
+        i += length + 1
+      }
       i++
-      continue
-    }
-    start := i
-    for i < len(typ) && isIdentifierPart(typ[i]) {
+    case isJSDocTypeNamePart(ch):
+      start := i
+      for i < len(typ) && isJSDocTypeNamePart(typ[i]) {
+        i++
+      }
+      if typ[start:i] == name && !isJSDocMemberName(typ[:start], typ[i:], previous) {
+        return true
+      }
+    default:
       i++
     }
-    if typ[start:i] == name {
-      return true
+    if strings.IndexByte(" \t\r\n", ch) < 0 {
+      previous = ch
     }
   }
   return false
 }
 
+func isJSDocTypeNamePart(ch byte) bool {
+  return isIdentifierPart(ch) || ch >= 0x80
+}
+
+// isJSDocMemberName reports whether the word between before and after names a
+// member. previous is the last character of before that is no white space.
+func isJSDocMemberName(before, after string, previous byte) bool {
+  if previous == '.' && !strings.HasSuffix(strings.TrimRight(before, " \t\r\n"), "...") {
+    return true
+  }
+  after = strings.TrimLeft(after, " \t\r\n")
+  after = strings.TrimLeft(strings.TrimPrefix(after, "?"), " \t\r\n")
+  return strings.HasPrefix(after, ":") && strings.IndexByte("{([,;", previous) >= 0
+}
+
+// jsdocTypeHasWildcard reports whether typ holds `*`, the JSDoc spelling of
+// `any`, outside of a string.
+func jsdocTypeHasWildcard(typ string) bool {
+  for i := 0; i < len(typ); i++ {
+    switch typ[i] {
+    case '*':
+      return true
+    case '"', '\'', '`':
+      if length := strings.IndexByte(typ[i+1:], typ[i]); length >= 0 {
+        i += length + 1
+      }
+    }
+  }
+  return false
+}
+
+// jsdocTypeIsVoid reports whether typ stands for no value: `void`, `undefined`,
+// a promise of one, or a union of them.
+func jsdocTypeIsVoid(typ string) bool {
+  for _, part := range strings.Split(strings.Join(strings.Fields(typ), ""), "|") {
+    if inner, ok := strings.CutPrefix(part, "Promise<"); ok {
+      part = strings.TrimSuffix(inner, ">")
+    }
+    if part != "void" && part != "undefined" {
+      return false
+    }
+  }
+  return true
+}
+
 func checkJSDocTagNames(ctx *Context, _ string, block parsedJSDocBlock) {
   for _, tag := range block.tags {
-    key := tag.name
-    if key == "inheritDoc" {
-      key = "inheritdoc"
+    if _, ok := knownJSDocTagNames[tag.lowerName]; !ok {
+      ctx.ReportRange(tag.tagStart, tag.tagEnd, "Unknown JSDoc tag.")
     }
-    if key == "privateRemarks" {
-      key = "privateremarks"
-    }
-    if _, ok := knownJSDocTags[key]; ok {
-      continue
-    }
-    if _, ok := knownJSDocTags[strings.ToLower(key)]; ok {
-      continue
-    }
-    ctx.ReportRange(tag.tagStart, tag.tagEnd, "Unknown JSDoc tag.")
   }
 }
 
@@ -466,16 +611,23 @@ func checkJSDocRequireReturnsDescription(ctx *Context, _ string, block parsedJSD
     if tag.lowerName != "returns" && tag.lowerName != "return" {
       continue
     }
-    if jsdocDescriptionAfterType(tag.content) == "" {
+    if jsdocDescriptionAfterType(tag.content) == "" && !jsdocTypeIsVoid(jsdocTagType(tag)) {
       ctx.ReportRange(tag.tagStart, tag.tagEnd, "JSDoc @returns tags must include a description.")
     }
   }
 }
 
 func checkJSDocRequireDescription(ctx *Context, _ string, block parsedJSDocBlock) {
-  if !block.hasDescription {
-    ctx.ReportRange(block.block.start, block.block.start+3, "JSDoc blocks must include a description.")
+  if block.hasDescription {
+    return
   }
+  for _, tag := range block.tags {
+    // The description is the one of the declaration it inherits from.
+    if tag.lowerName == "inheritdoc" {
+      return
+    }
+  }
+  ctx.ReportRange(block.block.start, block.block.start+3, "JSDoc blocks must include a description.")
 }
 
 func checkJSDocNoTypes(ctx *Context, _ string, block parsedJSDocBlock) {
@@ -483,7 +635,11 @@ func checkJSDocNoTypes(ctx *Context, _ string, block parsedJSDocBlock) {
     if _, ok := jsdocTagsWithType[tag.lowerName]; !ok {
       continue
     }
-    if _, ok := jsdocTagHasLeadingType(tag); ok {
+    // No signature tells what a function throws.
+    if tag.lowerName == "throws" || tag.lowerName == "exception" {
+      continue
+    }
+    if jsdocTagType(tag) != "" {
       ctx.ReportRange(tag.tagStart, tag.tagEnd, "Do not duplicate TypeScript types inside JSDoc tags.")
     }
   }
@@ -491,12 +647,7 @@ func checkJSDocNoTypes(ctx *Context, _ string, block parsedJSDocBlock) {
 
 func checkJSDocRejectAnyType(ctx *Context, _ string, block parsedJSDocBlock) {
   for _, tag := range block.tags {
-    typ, ok := jsdocTagHasLeadingType(tag)
-    if !ok {
-      continue
-    }
-    normalized := strings.TrimSpace(strings.ToLower(typ))
-    if normalized == "*" || jsdocTypeContainsIdentifier(typ, "any") {
+    if typ := jsdocTagType(tag); jsdocTypeHasWildcard(typ) || jsdocTypeNames(typ, "any") {
       ctx.ReportRange(tag.tagStart, tag.tagEnd, "Do not use any in JSDoc types.")
     }
   }
@@ -504,11 +655,7 @@ func checkJSDocRejectAnyType(ctx *Context, _ string, block parsedJSDocBlock) {
 
 func checkJSDocRejectFunctionType(ctx *Context, _ string, block parsedJSDocBlock) {
   for _, tag := range block.tags {
-    typ, ok := jsdocTagHasLeadingType(tag)
-    if !ok {
-      continue
-    }
-    if jsdocTypeContainsIdentifier(typ, "Function") {
+    if jsdocTypeNames(jsdocTagType(tag), "Function") {
       ctx.ReportRange(tag.tagStart, tag.tagEnd, "Do not use the unsafe Function type in JSDoc.")
     }
   }
@@ -519,7 +666,7 @@ func checkJSDocCheckValues(ctx *Context, _ string, block parsedJSDocBlock) {
     if tag.lowerName != "access" {
       continue
     }
-    switch jsdocFirstWordAfterType(tag.content) {
+    switch tag.content {
     case "public", "protected", "private", "package":
     default:
       ctx.ReportRange(tag.tagStart, tag.tagEnd, "JSDoc @access must be public, protected, private, or package.")
@@ -532,7 +679,7 @@ func checkJSDocEmptyTags(ctx *Context, _ string, block parsedJSDocBlock) {
     if _, ok := emptyJSDocTags[tag.lowerName]; !ok {
       continue
     }
-    if strings.TrimSpace(tag.content) != "" {
+    if tag.content != "" {
       ctx.ReportRange(tag.tagStart, tag.tagEnd, "This JSDoc tag must not have content.")
     }
   }
