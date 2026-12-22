@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { systemTempOutsideProject } from "ttsc/internal/system-temp";
+import { unpluginState } from "ttsc/internal/unplugin-state";
 
 /**
  * A directory below this user's own root under the system temporary directory,
@@ -72,11 +72,7 @@ export function userStateDirectory(
 export namespace userStateDirectory {
   /** Return the native spelling before checking the directory itself. */
   export function location(projectRoot: string): string {
-    const user = process.getuid?.();
-    return path.join(
-      systemTempOutsideProject(projectRoot),
-      `ttsc-unplugin-sessions${user === undefined ? "" : `-${user}`}`,
-    );
+    return unpluginState.userDirectory(projectRoot);
   }
 }
 

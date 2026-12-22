@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { unpluginState } from "ttsc/internal/unplugin-state";
 import { pluginBuildVersions } from "ttsc/plugin-source";
 
 import type { ResolvedTtscUnpluginOptions } from "../../options/ResolvedTtscUnpluginOptions";
@@ -29,6 +30,11 @@ import { unpluginVersion } from "./unpluginVersion";
  * (`pluginSourceStateHolds`, samchon/ttsc#1487, samchon/ttsc#1493). Unknown
  * metadata fallback values do not independently distinguish missing versions.
  *
+ * The digest follows a prefix that names the project alone
+ * (`unpluginState.compilePrefix`), by which `ttsc clean` finds every stored
+ * compile of the project, whatever its options and versions were
+ * (samchon/ttsc#2688).
+ *
  * @param props.projectRoot The project the compile runs for, which resolves its
  *   TypeScript-Go.
  * @evidence contracts/common.md#principled-implementation The ordered JSON tuple hashes spelled config and source root, serialized options/aliases/plugins, reported versions and binary platform into the claim's configuration key. JSON-compatible value semantics and separately validated recorded input state are premises; a key match alone is not a filesystem or output proof, and unknown version metadata remains a limitation.
@@ -36,7 +42,7 @@ import { unpluginVersion } from "./unpluginVersion";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Platform identity legitimately separates compiled binaries; it is not a fixed platform assumption or an excuse to omit plugin-source validation on adoption.
  * @evidence contracts/common.md#meaningful-documentation The native comment explains retained publications, version ownership, and why plugin-source state is proven elsewhere.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Tuple, encoded JSON and hash object are call-local; the returned digest transfers to the claim owner. Cached installation/version strings and module metadata belong to their reader owners, not an independent history or native handle acquired here.
- * @evidence contracts/performance.md#efficient-algorithms JSON serialization and SHA-256 scan the full encoded tuple text, with temporary tuple/JSON storage proportional to its payload. pluginBuildVersions adds project package resolution, manifest read/parse and any cold host-version read; unpluginVersion adds its cold self-manifest resolution. Native path/ancestor/module-resolution and metadata byte populations remain costs beyond one logical helper call. Caller getters or toJSON methods can add work or throw during encoding. The output retains 32 hex characters of the digest.
+ * @evidence contracts/performance.md#efficient-algorithms JSON serialization and SHA-256 scan the full encoded tuple text, with temporary tuple/JSON storage proportional to its payload. pluginBuildVersions adds project package resolution, manifest read/parse and any cold host-version read; unpluginVersion adds its cold self-manifest resolution. Native path/ancestor/module-resolution and metadata byte populations remain costs beyond one logical helper call. Caller getters or toJSON methods can add work or throw during encoding. The output retains 32 hex characters of the digest after the project's 16.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work This operation calculates a key and coordinates no completed publication or in-flight claim itself. Store claiming and capture adoption own sharing permission and proof; version helpers share only their own process-stable metadata, while this call observes the project-resolved version anew.
  * @evidence contracts/portability.md#os-neutral-implementation Platform/architecture distinguish binary targets, and the config spelling is serialized unchanged. Project and executing package versions come through Node native package resolution/readers; no OS-name case rule substitutes for that boundary. Reported metadata and a platform tuple still do not certify current native input identity or publication validity.
  */
@@ -49,7 +55,7 @@ export function sharedCompileIdentity(props: {
   projectRoot: string;
   tsconfig: string;
 }): string {
-  return crypto
+  const configuration = crypto
     .createHash("sha256")
     .update(
       JSON.stringify([
@@ -66,4 +72,5 @@ export function sharedCompileIdentity(props: {
     )
     .digest("hex")
     .slice(0, 32);
+  return `${unpluginState.compilePrefix(props.projectRoot)}${configuration}`;
 }

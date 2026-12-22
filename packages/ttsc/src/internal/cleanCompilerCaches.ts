@@ -13,6 +13,7 @@ import { cacheEntryExists } from "./cacheEntryExists";
 import { installationAnswerTargets } from "./installationAnswerTargets";
 import { metroSnapshotTargets } from "./metroSnapshotTargets";
 import { resolveSafeCacheCleanupTargets } from "./resolveSafeCacheCleanupTargets";
+import { unpluginStateTargets } from "./unpluginStateTargets";
 
 /**
  * Remove the caches of a project, for `TtscCompiler.clean`, whose documentation
@@ -27,6 +28,8 @@ import { resolveSafeCacheCleanupTargets } from "./resolveSafeCacheCleanupTargets
  *   caches without a `cacheDir` and always names the caller's `GOCACHE`.
  * @param props.others Names directories outside the project to remove with its
  *   own. It is asked only when no `cacheDir` is named.
+ * @param props.userDirectory Names the directory in which the bundler adapters
+ *   keep compiles for all sessions of the user; the one they use by default.
  * @returns Cache directories that were removed, as they were requested, and the
  *   run directories kept because their run may still be in progress.
  * @evidence contracts/common.md#principled-implementation Explicit and default ownership select different sets, and the complete set is validated before the first removal; a caller's GOCACHE is protected in both.
@@ -43,6 +46,7 @@ export function cleanCompilerCaches(props: {
   cacheDir: string | undefined;
   env: NodeJS.ProcessEnv;
   others?: () => readonly string[];
+  userDirectory?: (projectRoot: string) => string;
 }): { kept: string[]; removed: string[] } {
   const unlocked = () => ({ kept: [], removed: remove(props, []) });
   if (props.cacheDir !== undefined) return unlocked();
@@ -86,6 +90,7 @@ function remove(
     ...SingleRootConfigPlacement.cleanTargets(projectRoot),
     ...installationAnswerTargets(projectRoot),
     ...metroSnapshotTargets(projectRoot),
+    ...unpluginStateTargets(projectRoot, props.userDirectory),
     ...runtimeTargets,
     ...(cacheDir === undefined ? (props.others?.() ?? []) : []),
   ];

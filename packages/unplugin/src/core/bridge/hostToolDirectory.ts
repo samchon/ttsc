@@ -1,4 +1,4 @@
-import path from "node:path";
+import { unpluginState } from "ttsc/internal/unplugin-state";
 
 /**
  * Name the ignored cache that owns a build host's persistent project records.
@@ -17,5 +17,5 @@ import path from "node:path";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The selector creates no directory or retained state.
  */
 export function hostToolDirectory(root: string): string {
-  return path.join(root, "node_modules", ".cache", "ttsc", "unplugin");
+  return unpluginState.hostDirectory(root);
 }

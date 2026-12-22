@@ -1,5 +1,5 @@
-import crypto from "node:crypto";
 import path from "node:path";
+import { unpluginState } from "ttsc/internal/unplugin-state";
 
 import { userStateDirectory } from "../transform/filesystem/userStateDirectory";
 
@@ -23,10 +23,9 @@ export function fallbackToolDirectoryLocation(
   if (!FALLBACKS.has(key)) {
     let directory: string | undefined;
     try {
-      directory = path.join(
+      directory = unpluginState.fallbackHostDirectory(
         userStateDirectory.location(key),
-        "hosts",
-        crypto.createHash("sha256").update(key).digest("hex").slice(0, 32),
+        key,
       );
     } catch {
       // No system temporary directory outside this host's project.

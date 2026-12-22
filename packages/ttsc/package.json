@@ -50,6 +50,10 @@
       "types": "./src/internal/HeldTerminationSignals.ts",
       "default": "./lib/internal/HeldTerminationSignals.js"
     },
+    "./internal/unplugin-state": {
+      "types": "./src/internal/unpluginState.ts",
+      "default": "./lib/internal/unpluginState.js"
+    },
     "./register": {
       "types": "./src/register.ts",
       "default": "./lib/register.js"
@@ -99,6 +103,10 @@
       "./internal/termination-signals": {
         "types": "./lib/internal/HeldTerminationSignals.d.ts",
         "default": "./lib/internal/HeldTerminationSignals.js"
+      },
+      "./internal/unplugin-state": {
+        "types": "./lib/internal/unpluginState.d.ts",
+        "default": "./lib/internal/unpluginState.js"
       },
       "./register": {
         "types": "./lib/register.d.ts",

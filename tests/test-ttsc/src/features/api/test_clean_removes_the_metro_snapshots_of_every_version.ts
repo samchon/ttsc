@@ -13,14 +13,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * A user cleans because a result looks stale, so a snapshot that stays keeps
  * the old static key alive.
  *
- * 1. Seed both places, a recovery document of each, the unplugin records and the
- *    entries of other tools beside them.
+ * 1. Seed both places, a recovery document of each and the entries of others
+ *    beside them.
  * 2. Clean by default, under a selected root and with an explicit directory.
  * 3. Clean a project without the shared cache directory.
  *
  * @evidence contracts/testing.md#behavioral-verification The operation behind the public method runs over real directories; the reported paths and every surviving file are asserted.
  * @evidence contracts/testing.md#independent-expectations The rows spell each removed path as the documents name it, and each kept one belongs to another owner.
- * @evidence contracts/testing.md#distinguishing-cases The current place, the old directory and its recovery document contrast with a name that only shares the prefix, another tool's directory and the unplugin records; three selections and a project that never ran Metro.
+ * @evidence contracts/testing.md#distinguishing-cases The current place, the old directory and its recovery document contrast with a name that only shares the prefix, another tool's directory and an unknown one of ttsc; three selections and a project that never ran Metro.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a private directory. The epoch that makes removal safe belongs to the Metro cases.
  */
 export function test_clean_removes_the_metro_snapshots_of_every_version(): void {
@@ -43,7 +43,7 @@ export function test_clean_removes_the_metro_snapshots_of_every_version(): void 
   const kept = [
     `${cache}/ttsc-metro-other/file`,
     `${cache}/metro/file`,
-    `${cache}/ttsc/unplugin/records/tsconfig.json`,
+    `${cache}/ttsc/another/file`,
   ];
   const clean = (cacheDir?: string, env: NodeJS.ProcessEnv = {}): string[] =>
     cleanCompilerCaches({
