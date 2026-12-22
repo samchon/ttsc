@@ -44,7 +44,11 @@ import {
  */
 export const test_loadprojectplugins_reports_the_directories_its_plugin_builds_key_on =
   () => {
-    const root = TestProject.tmpdir("ttsc-plugin-build-directories-");
+    // A source declared through a link is watched under that address as well,
+    // so the declared paths must be the physical ones this case expects.
+    const root = fs.realpathSync(
+      TestProject.tmpdir("ttsc-plugin-build-directories-"),
+    );
     TestProject.retainTemporaryDirectory(
       root,
       "Source directory preparation descendants are not joined",
