@@ -18,7 +18,7 @@ import path from "node:path";
  * @evidence contracts/portability.md#os-neutral-implementation Native listing, metadata and removal; a refused removal is left to a later process.
  * @evidence contracts/performance.md#efficient-algorithms One listing, and one metadata request for each leftover.
  * @evidence contracts/performance.md#reuse-equivalent-work A directory is collected once in a process's lifetime.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Leftovers last until a later run instead of for good; the process keeps the path of each collected directory, of which there are at most two for each project.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Leftovers last until a later run instead of for good; the process keeps the path of each collected directory, of which there is one for each device of the temporary directories and the project.
  */
 export function collectClockProbes(
   directory: string,

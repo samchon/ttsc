@@ -2,9 +2,9 @@ import { PluginContentIdentities } from "./PluginContentIdentities";
 
 /**
  * Mint the clock references a resident consumer judges a project's file
- * metadata against, by device: one in this user's private directory below the
- * system temporary directory and, when the project lies on another device, one
- * in the private directory of its installation (samchon/ttsc#1972).
+ * metadata against, by device: one on each device that holds a system temporary
+ * directory and, when the project lies on another device, one in the private
+ * directory of its installation (samchon/ttsc#1972).
  *
  * A stamp strictly older than its device's reference cannot be shared by a
  * later write, so unchanged metadata stands for unchanged content. A device
@@ -16,8 +16,8 @@ import { PluginContentIdentities } from "./PluginContentIdentities";
  * @evidence contracts/common.md#clear-and-simple-design The store owns minting and directory selection; this entry exposes them to consumers outside the package.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A device whose probe cannot be written gets no reference, so its files are read by content.
  * @evidence contracts/common.md#meaningful-documentation The comment states where references are minted, what they prove and why they are renewed.
- * @evidence contracts/portability.md#os-neutral-implementation Devices reported by native metadata select the second directory; no volume or OS name is inspected.
- * @evidence contracts/performance.md#efficient-algorithms One probe write per selected directory, at most two, independent of the project's size.
+ * @evidence contracts/portability.md#os-neutral-implementation Devices reported by native metadata select the directories; no volume or OS name is inspected.
+ * @evidence contracts/performance.md#efficient-algorithms One probe write for each device of the few temporary directories and the project, independent of the project's size.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A reference must be newer than the previous proof, so nothing is reused between calls.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Probes are removed by the store; the returned map is the caller's.
  */
@@ -25,5 +25,6 @@ export function projectClockReferences(
   /** Project whose device and installation select the probe directories. */
   projectRoot: string,
 ): ReadonlyMap<bigint, bigint> {
-  return PluginContentIdentities.projectReferences(projectRoot);
+  return PluginContentIdentities.temporaryReference(projectRoot, new Map())
+    .references;
 }

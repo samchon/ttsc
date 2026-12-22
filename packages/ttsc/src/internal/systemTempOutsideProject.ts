@@ -76,7 +76,8 @@ export namespace systemTempOutsideProject {
   }
 
   /**
-   * Yield each verified parent and the spelling supplied by its source.
+   * Yield each verified parent and the spelling supplied by its source, the
+   * installation's private directory last.
    *
    * @param projectRoot Project whose tree no candidate may lie in.
    * @param additionalProjectRoots Other project trees to stay outside of.
@@ -84,6 +85,20 @@ export namespace systemTempOutsideProject {
    *   those of this process and platform by default.
    */
   export function* candidates(
+    projectRoot: string,
+    additionalProjectRoots: readonly string[] = [],
+    temporaries: Iterable<string> = temporaryCandidates(),
+  ): Generator<{ spelling: string; directory: string }> {
+    yield* systemCandidates(projectRoot, additionalProjectRoots, temporaries);
+    const own = installationTemp(projectRoot);
+    if (own !== undefined) yield { spelling: own, directory: own };
+  }
+
+  /**
+   * The {@link candidates} the system supplies, without the installation's
+   * directory. Asking for that one creates it.
+   */
+  export function* systemCandidates(
     projectRoot: string,
     additionalProjectRoots: readonly string[] = [],
     temporaries: Iterable<string> = temporaryCandidates(),
@@ -131,8 +146,6 @@ export namespace systemTempOutsideProject {
       if (!markedAncestry(physical, home))
         yield { spelling: candidate, directory: physical };
     }
-    const own = installationTemp(projectRoot);
-    if (own !== undefined) yield { spelling: own, directory: own };
   }
 
   /**
