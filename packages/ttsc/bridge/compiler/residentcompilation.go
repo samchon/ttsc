@@ -113,6 +113,12 @@ type ResidentCompilationResult struct {
 // Only affected files are written then, as with `tsc --watch`: an output that
 // somebody else deleted returns with the next change of its source.
 //
+// Build information has the content tsc gives it, with one exception. After a
+// change of options or of the global scope, tsc keeps the declaration signature
+// of a file whose declaration cannot be written, although the earlier options
+// or globals made it. The state withdraws it and records none, and the next edit
+// of that file has its importers checked again.
+//
 // Commands that print something other than a build, that trace, or that run
 // code of the project's packages are declined, and so is a config that cannot
 // be read. A value is not safe for concurrent use.

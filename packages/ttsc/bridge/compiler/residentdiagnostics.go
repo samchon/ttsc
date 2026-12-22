@@ -102,8 +102,12 @@ type ResidentDiagnostics struct {
   unlocated map[string]struct{}
   // restart withdraws every stored result at the next comparison.
   restart bool
-  checked int
-  whole   bool
+  // suggestions is true after modules resolved again, until a check drops the
+  // results whose text can follow that. A generation that stops at a syntax
+  // error keeps them, so build information it emits names what tsc's does.
+  suggestions bool
+  checked     int
+  whole       bool
   // settled is the generation whose changes the latest comparison settled and
   // base the one it compared against. moved holds the files whose declarations
   // differ between the two.
@@ -164,6 +168,23 @@ func (s *ResidentDiagnostics) CheckedWholeProgram() bool { return s.whole }
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The slice is replaced on the next Diagnostics call and borrows no Program.
 func (s *ResidentDiagnostics) CheckedPaths() []tspath.PathKey { return s.checkedPaths }
 
+// Settled reports whether the latest Diagnostics call compared its generation
+// with the one before. A call that stopped at a syntax error, or that ran under
+// noCheck, did not: Checked and CheckedPaths then say nothing about which files
+// the changes reach.
+//
+// @evidence contracts/common.md#principled-implementation The answer is the generation settleChanges recorded, compared with the one the state holds.
+// @evidence contracts/common.md#clear-and-simple-design One accessor serves the writer of build information and every host that keeps results of its own beside it.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Neither an empty result nor a report's content stands in for the recorded comparison.
+// @evidence contracts/common.md#meaningful-documentation Native prose names both causes and what the other accessors do not say then.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Comparing generation identities performs no native operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Constant comparison over recorded state.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The accessor makes no reuse decision.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The accessor retains nothing.
+func (s *ResidentDiagnostics) Settled() bool {
+  return s.wrapper != nil && !s.fromBuildInfo && s.settled == weak.Make(s.wrapper.GetProgram())
+}
+
 // LoadBuildInfo initializes this state from a serialized upstream build-info
 // payload anchored at logicalBuildInfoPath so the next Diagnostics call reuses
 // unaffected files across processes. Corrupt, non-incremental, foreign-version
@@ -213,21 +234,23 @@ func (s *ResidentDiagnostics) restore(old *incremental.Program) {
 
 // WriteBuildInfo serializes the current incremental wrapper's state using
 // upstream's own build-info emitter anchored at logicalBuildInfoPath, without
-// writing to the host filesystem. Returns nil bytes when no wrapper exists or
-// upstream reports no pending build-info update. Where the filesystem ignores
+// writing to the host filesystem. Returns nil bytes when the state is not
+// Settled or upstream reports no pending build-info update. An unsettled state
+// holds changes, such as a file's new spelling, that the document cannot
+// express, so what was written before it stands. Where the filesystem ignores
 // letter case, a line after upstream's document says how the file names were
 // spelled (samchon/ttsc#2686). LoadBuildInfo reads it; tsc would not.
 //
 // @evidence contracts/common.md#principled-implementation Delegates build-info construction and JSON encoding to upstream incremental.Program.Emit under noEmit so the document matches tsc --incremental byte for byte.
 // @evidence contracts/common.md#clear-and-simple-design One scoped option override supplies the logical anchor and captures output through EmitOptions.WriteFile, restoring compiler options via defer.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No custom build-info serializer or field subset is constructed; upstream owns every field and version stamp, and the added line stands outside its document.
-// @evidence contracts/common.md#meaningful-documentation Native prose states the logical anchor, filesystem isolation and nil return when no update is pending.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the logical anchor, filesystem isolation and both causes of a nil return.
 // @evidence contracts/portability.md#os-neutral-implementation logicalBuildInfoPath converts through tspath.TryRootedFilePathFromAbsolute; no native filesystem path is written here.
 // @evidence contracts/performance.md#efficient-algorithms Traverses the current snapshot once inside upstream snapshotToBuildInfo and encodes one JSON payload in memory.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Serializes already-computed incremental state for a later process rather than caching within this call.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The serialized byte slice transfers to the caller; temporary option overrides are restored via defer before returning.
 func (s *ResidentDiagnostics) WriteBuildInfo(ctx context.Context, logicalBuildInfoPath string) ([]byte, error) {
-  if s.wrapper == nil || s.fromBuildInfo {
+  if !s.Settled() {
     return nil, nil
   }
   rooted, ok := tspath.TryRootedFilePathFromAbsolute(logicalBuildInfoPath)
@@ -349,7 +372,7 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
   }
   // A query that stopped at a syntax error settled nothing, so the record still
   // describes the generation before this one.
-  if s.settled != weak.Make(s.wrapper.GetProgram()) {
+  if !s.Settled() {
     return nil, false
   }
   return s.moved, true
@@ -560,7 +583,7 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program) {
   } else {
     prior = previous.GetProgram()
     if !ResolutionsOf(prior).Shared(ResolutionsOf(program)) {
-      next.dropExtensionSuggestions(program)
+      s.suggestions = true
       s.restart = s.restart || spellsFilesAnew(prior, program)
     }
   }
@@ -772,6 +795,10 @@ func (s *ResidentDiagnostics) compare(ctx context.Context) {
     return
   }
   snapshot := snapshotOf(s.wrapper)
+  if s.suggestions {
+    snapshot.dropExtensionSuggestions(s.wrapper.GetProgram())
+    s.suggestions = false
+  }
   for _, file := range s.wrapper.GetProgram().GetSourceFiles() {
     if _, stored := snapshot.semanticDiagnostics.Load(file.PathKey()); !stored {
       s.checked++

@@ -3,6 +3,7 @@ package compiler
 import (
   "bytes"
   "context"
+  "encoding/json"
   "fmt"
   "io/fs"
   "maps"
@@ -82,7 +83,8 @@ var residentSources = map[string][]string{
 //     syntax error, an import, a new and a deleted file, a declaration that
 //     cannot be written, an option, a wrong option, nothing.
 //  2. Before each compile copy the disk and run upstream's own command on the
-//     copy. Require one status, one output, one file list and equal files.
+//     copy. Require one status, one output, one file list and equal files, but
+//     for the signatures of refused declarations in build information.
 //  3. For the steps in place require how many files were parsed and checked.
 //  4. Take further steps at random over the same files.
 //  5. Repeat under each kind of build: emitting, checking only, incremental,
@@ -486,14 +488,62 @@ func (p *residentProject) compile(name string, change ResidentChange) ResidentCo
     p.t.Errorf("%s: Program files %v, tsc lists %v", name, result.ProgramFiles, listed)
   }
   for _, file := range slices.Sorted(maps.Keys(disk.files)) {
-    if own, ok := p.disk.files[file]; !ok || own.text != disk.files[file].text {
-      p.t.Errorf("%s: %s exists=%v\nresident=%q\ntsc=%q", name, file, ok, own.text, disk.files[file].text)
+    want := disk.files[file].text
+    own, ok := p.disk.files[file]
+    if ok && strings.HasSuffix(file, ".tsbuildinfo") && own.text != want {
+      own.text, want = withoutWithdrawnSignatures(p.t, own.text, want)
+    }
+    if !ok || own.text != want {
+      p.t.Errorf("%s: %s exists=%v\nresident=%q\ntsc=%q", name, file, ok, own.text, want)
     }
   }
   if len(p.disk.files) != len(disk.files) {
     p.t.Errorf("%s: the resident compile left other files than tsc", name)
   }
   return result
+}
+
+// withoutWithdrawnSignatures takes out of both build informations the
+// signatures the resident compile withdrew and tsc kept, which are those of
+// files whose declaration could not be written. Everything else stays compared.
+func withoutWithdrawnSignatures(t *testing.T, own, tsc string) (string, string) {
+  t.Helper()
+  decode := func(text string) (document map[string]any, infos []any) {
+    if err := json.Unmarshal([]byte(text), &document); err != nil {
+      t.Fatalf("%v in %q", err, text)
+    }
+    infos, _ = document["fileInfos"].([]any)
+    // A CommonJS module whose signature is its text hash is that hash alone.
+    for index, info := range infos {
+      if version, ok := info.(string); ok {
+        infos[index] = map[string]any{"version": version, "impliedNodeFormat": 1.0}
+      }
+    }
+    return document, infos
+  }
+  ours, ourInfos := decode(own)
+  theirs, theirInfos := decode(tsc)
+  // Files are numbered from 1 in both.
+  refused := map[int]bool{}
+  entries, _ := theirs["emitDiagnosticsPerFile"].([]any)
+  for _, entry := range entries {
+    if pair, ok := entry.([]any); ok {
+      refused[int(pair[0].(float64))] = true
+    }
+  }
+  for index := range min(len(ourInfos), len(theirInfos)) {
+    if _, signed := ourInfos[index].(map[string]any)["signature"]; !signed && refused[index+1] {
+      delete(theirInfos[index].(map[string]any), "signature")
+    }
+  }
+  encode := func(document map[string]any) string {
+    text, err := json.Marshal(document)
+    if err != nil {
+      t.Fatal(err)
+    }
+    return string(text)
+  }
+  return encode(ours), encode(theirs)
 }
 
 // residentFile is one text with the time it was written.
