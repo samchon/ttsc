@@ -11,7 +11,10 @@
 // that accept a thisArg, and fire when the call has exactly two
 // arguments. One argument is the canonical no-thisArg shape; three or
 // more means a different callsite signature and is out of scope, as is a
-// library that takes the collection first, such as `_.map(xs, fn)`.
+// library that takes the collection first, such as `_.map(xs, fn)`, and a
+// first argument that is no function, such as the query of
+// `users.find({ name }, options)`. `Array.from` and `Array.fromAsync` take
+// their `thisArg` after the source and the callback.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-array-method-this-argument.md
 package linthost
 
@@ -47,11 +50,18 @@ func (unicornNoArrayMethodThisArgument) Check(ctx *Context, node *shimast.Node) 
   if access == nil {
     return
   }
-  method := identifierText(access.Name())
+  method, arguments := identifierText(access.Name()), node.Arguments()
+  if method == "from" || method == "fromAsync" {
+    if len(arguments) == 3 && arguments[0].Kind != shimast.KindSpreadElement && !unicornIsNoFunction(arguments[1]) &&
+      readsGlobal(ctx, access.Expression, "Array") != "" {
+      ctx.Report(node, "Don't use `thisArg` on `Array."+method+"` — use an explicit closure that captures the value instead.")
+    }
+    return
+  }
   if _, ok := unicornNoArrayMethodThisArgumentMethods[method]; !ok {
     return
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) != 2 || unicornIsArrayMethodLookalike(access.Expression) {
+  if len(arguments) != 2 || unicornIsNoFunction(arguments[0]) || unicornIsArrayMethodLookalike(access.Expression) {
     return
   }
   ctx.Report(node, "Don't use `thisArg` on `Array#"+method+"` — use an explicit closure that captures the value instead.")

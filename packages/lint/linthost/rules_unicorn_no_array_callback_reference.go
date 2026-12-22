@@ -32,6 +32,8 @@ var unicornNoArrayCallbackReferenceMethods = map[string]struct{}{
   "flatMap":       {},
   "forEach":       {},
   "map":           {},
+  "reduce":        {},
+  "reduceRight":   {},
   "some":          {},
 }
 
@@ -60,11 +62,11 @@ func (unicornNoArrayCallbackReference) Check(ctx *Context, node *shimast.Node) {
     return
   }
   first := call.Arguments.Nodes[0]
-  if first == nil || first.Kind != shimast.KindIdentifier ||
+  if first == nil || first.Kind != shimast.KindIdentifier || unicornIsNoFunction(first) ||
     unicornIsArrayMethodLookalike(access.Expression) || unicornIsUnaryCallback(ctx, method, first) {
     return
   }
-  ctx.Report(first, "Don't pass a function reference directly to `Array#"+method+"` — wrap it in an arrow that takes only the value.")
+  ctx.Report(first, "Don't pass a function reference directly to `Array#"+method+"` — wrap it in an arrow that passes only the arguments it needs.")
 }
 
 // unicornArrayMethodLookalikes are libraries whose `map` or `filter` takes the

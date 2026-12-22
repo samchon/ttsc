@@ -81,9 +81,10 @@ func TestUnicornRulesReadTheMeaningOfANameAndItsPlace(t *testing.T) {
     {"unicorn/no-accessor-recursion", "class A { get a() { return this.a + this['a'] + (() => this.a)(); } set a(v) { this.a = v; this.a++; } get #b() { return this.#b; } get c() { const { c } = this; return c; } }", []string{"this.a", "this['a']", "this.a", "this.a", "this.a", "this.#b", "c"}},
     {"unicorn/no-accessor-recursion", "class A { get a() { this.a = 1; delete this.a; return this.b + other.a; } set a(v) { f(this.a); } get c() { return function () { return this.c; }; } get d() { return new (class { e = this.d; })(); } get #g() { return this.g; } }", nil},
 
-    {"unicorn/no-array-callback-reference", "a.map(f); a.filter(String); a.forEach(Boolean); b._.map(f); { const Boolean = c; a.filter(Boolean); }", []string{"f", "String", "Boolean", "f", "Boolean"}},
-    {"unicorn/no-array-callback-reference", "a.filter(Boolean); a.map(Boolean); a.map(String); a.map(Number); a.map(BigInt); a.map(Symbol); _.map(f); lodash.filter(f); React.Children.map(f); Promise.map(f); ($).map(f); a.map((b) => f(b)); a.map(b.c);", nil},
-    {"unicorn/no-array-method-this-argument", "a.map(f, b); a._.map(f, b);", []string{"a.map(f, b)", "a._.map(f, b)"}},
+    {"unicorn/no-array-callback-reference", "a.map(f); a.filter(String); a.forEach(Boolean); b._.map(f); { const Boolean = c; a.filter(Boolean); } a.reduce(f, 1); a.reduceRight(f);", []string{"f", "String", "Boolean", "f", "Boolean", "f", "f"}},
+    {"unicorn/no-array-callback-reference", "a.filter(Boolean); a.map(Boolean); a.map(String); a.map(Number); a.map(BigInt); a.map(Symbol); _.map(f); lodash.filter(f); React.Children.map(f); Promise.map(f); ($).map(f); a.map((b) => f(b)); a.map(b.c); a.map(undefined); _.reduce(f); a.reduce((b, c) => f(b, c));", nil},
+    {"unicorn/no-array-method-this-argument", "a.map(f, b); a._.map(f, b); Array.from(a, f, b); Array.fromAsync(a, f, b);", []string{"a.map(f, b)", "a._.map(f, b)", "Array.from(a, f, b)", "Array.fromAsync(a, f, b)"}},
+    {"unicorn/no-array-method-this-argument", "a.find({ b }, { c: 1 }); a.map(...b, c); Array.from(a, f); Array.from(a, undefined, b); Array.from(...a, f, b); Array.of(a, f, b); d.from(a, f, b); { class Array {} Array.from(a, f, b); }", nil},
     {"unicorn/no-array-method-this-argument", "_.map(a, f); R.filter(f, a); React.Children.forEach(a, f); a.map(f);", nil},
     {"unicorn/no-single-promise-in-promise-methods", "Promise.all([a]); Promise.race([a,]);", []string{"Promise.all([a])", "Promise.race([a,])"}},
     {"unicorn/no-single-promise-in-promise-methods", "Promise.all([...a]); Promise.all([,]); Promise.all([a, b]); Promise.all(a); Promise.allSettled([a]); { const Promise = b; Promise.all([a]); }", nil},

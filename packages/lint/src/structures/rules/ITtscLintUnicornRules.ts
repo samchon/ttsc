@@ -221,8 +221,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Reject passing a function reference directly as the callback to `map` /
-   * `filter` / `forEach` / etc., which silently leaks extra index/array
-   * arguments to the callee.
+   * `filter` / `forEach` / `reduce` / etc., which silently leaks extra
+   * index/array arguments to the callee.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-array-callback-reference.md
    */
@@ -236,8 +236,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-array-for-each"?: TtscLintRuleSetting;
 
   /**
-   * Reject the second `thisArg` argument to array methods; use an explicit
-   * closure instead.
+   * Reject the second `thisArg` argument to array methods and the third one to
+   * `Array.from` / `Array.fromAsync`; use an explicit closure instead.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-array-method-this-argument.md
    */
