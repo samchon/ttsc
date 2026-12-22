@@ -15,7 +15,7 @@ import (
 // ProgramPlugin without it. A one-entry manifest selects only the checking
 // probe; a two-entry manifest adds the mutating one. A check-stage manifest
 // also asks the checking probe for diagnostics and delegation.
-// The build-serve probes from index 2 on are selected by a registration plan.
+// The probes from index 2 on are selected by a registration plan.
 func init() {
   driver.RegisterPlugin(checkServeCheckingProbe{})
   driver.RegisterPlugin(checkServeProgramPluginProbe{})
@@ -23,6 +23,7 @@ func init() {
   driver.RegisterPlugin(buildServeMutationProbe{})
   driver.RegisterPlugin(buildServeChainProbe{})
   driver.RegisterPlugin(buildServePreambleProbe{})
+  driver.RegisterPlugin(failingPreambleProbe{})
 }
 
 // checkServeCheckingFailure makes the checking probe fail its next answers.
