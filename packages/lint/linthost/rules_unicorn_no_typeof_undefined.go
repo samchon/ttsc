@@ -99,8 +99,8 @@ func (unicornNoTypeofUndefined) Check(ctx *Context, node *shimast.Node) {
     return
   }
   // Parentheses are elided in ESTree, so `typeof (foo)` reads through to `foo`
-  // for the global-identifier test.
-  // Any other operand, such as a member or a call, stays checked.
+  // for the global-identifier test. Any other operand, such as a member or a
+  // call, stays checked.
   operand := stripParens(typeofExpr.Expression)
   isGlobal := operand.Kind == shimast.KindIdentifier && namesGlobal(ctx, operand)
   if isGlobal && !options.checkGlobalVariables {
