@@ -9,7 +9,7 @@ import { selectResolutionCandidateInputs } from "../../../../packages/unplugin/s
 /**
  * @evidence contracts/testing.md#behavioral-verification Count indexed candidate reads during delivery after constructing the real graph.
  * @evidence contracts/testing.md#independent-expectations Only main and dep are reachable, with dep listed first in the compiler record.
- * @evidence contracts/testing.md#distinguishing-cases The unreachable importer between them must stay untouched and the universal input must remain first.
+ * @evidence contracts/testing.md#distinguishing-cases The unreachable importer between them must stay untouched and the universal input must remain first. Its candidates name two realized files, which contrast with the four paths only the resolver asked for.
  * @evidence contracts/testing.md#execution-ownership The test owns the generation and observes only its candidate array.
  */
 export function test_resolution_candidates_visit_only_reachable_importers(): void {
@@ -23,7 +23,8 @@ export function test_resolution_candidates_visit_only_reachable_importers(): voi
       configs: [],
       candidates: {
         "dep.ts": ["dep.d.ts"],
-        "other.ts": ["other.d.ts"],
+        // Files the program holds stay realized as candidates of another.
+        "other.ts": ["other.d.ts", "dep.ts", "main.ts"],
         "main.ts": ["main.d.ts"],
       },
       resolutionInputs: ["shared.json"],
@@ -31,6 +32,12 @@ export function test_resolution_candidates_visit_only_reachable_importers(): voi
   };
   const state = envelopeDerivation({ projectRoot, result });
   const graph = envelopeGraphIndexes(state, { projectRoot, result });
+  assert.deepEqual(
+    [...graph.speculative],
+    ["shared.json", "dep.d.ts", "other.d.ts", "main.d.ts"].map((file) =>
+      path.resolve(file),
+    ),
+  );
   let visits = 0;
   const candidates = new Proxy(graph.candidates, {
     get(target, key, receiver) {
