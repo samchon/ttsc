@@ -140,7 +140,7 @@ export async function test_testproject_launcher_reports_every_end_of_a_command()
     assert.equal(early.result.stderr, "own words");
   }
 
-  const limit = 64 * 1024 * 1024;
+  const limit = 1024;
   const flood = Buffer.alloc(limit + 1, "a");
   const flooded = await run(
     (child) => {
@@ -148,7 +148,7 @@ export async function test_testproject_launcher_reports_every_end_of_a_command()
       child.stdout.emit("data", flood);
       close(null, "SIGKILL")(child);
     },
-    { killSignal: "SIGKILL" },
+    { killSignal: "SIGKILL", maxBuffer: limit },
   );
   assert.deepEqual(flooded.child.signals, ["SIGKILL"]);
   assert.equal(flooded.result.stdout.length, limit);
@@ -158,14 +158,17 @@ export async function test_testproject_launcher_reports_every_end_of_a_command()
   );
   assert.equal(flooded.result.signal, "SIGKILL");
   const denied = new Error("kill EPERM");
-  const stubborn = await run((child) => {
-    child.kill = (signal) => {
-      child.signals.push(signal);
-      throw denied;
-    };
-    child.stderr.emit("data", flood);
-    close(0)(child);
-  });
+  const stubborn = await run(
+    (child) => {
+      child.kill = (signal) => {
+        child.signals.push(signal);
+        throw denied;
+      };
+      child.stderr.emit("data", flood);
+      close(0)(child);
+    },
+    { maxBuffer: limit },
+  );
   assert.deepEqual(stubborn.child.signals, ["SIGTERM"]);
   assert.equal((stubborn.result.error as AggregateError).errors[1], denied);
 

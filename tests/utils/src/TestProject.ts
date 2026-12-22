@@ -669,8 +669,9 @@ export namespace TestProject {
   /**
    * Capture a real command while allowing the caller's event loop to serve
    * authenticated descendants. Launcher selection and environment precedence
-   * are shared with spawn. Each pipe is bounded to 64MiB; overflow requests the
-   * original direct child's termination and still awaits its actual close.
+   * are shared with spawn. Each pipe is bounded to `options.maxBuffer`, 64MiB by
+   * default; overflow requests the original direct child's termination and still
+   * awaits its actual close.
    * Arbitrary descendant lifetime remains the caller's responsibility.
    *
    * @evidence contracts/common.md#principled-implementation The original traced spawn runs exact argv and shared environment selection; byte-bounded pipes decode once after actual close and error/status/signal remain separate.
@@ -705,6 +706,7 @@ export namespace TestProject {
     return await new Promise<SpawnSyncReturns<string>>((resolve) => {
       const chunks: Buffer[][] = [[], []];
       const sizes = [0, 0];
+      const limit: number = options.maxBuffer ?? 64 * 1024 * 1024;
       let error: Error | undefined;
       let overflowRequested = false;
       const child = start(selected.command, selected.args, {
@@ -712,14 +714,13 @@ export namespace TestProject {
         windowsHide: true,
       });
       const capture = (index: number, value: Buffer): void => {
-        const limit = 64 * 1024 * 1024;
         const available = limit - sizes[index]!;
         if (available > 0) chunks[index]!.push(value.subarray(0, available));
         sizes[index] = sizes[index]! + Math.min(value.length, available);
         if (value.length > available && !overflowRequested) {
           overflowRequested = true;
           const overflow = Object.assign(
-            new Error("Command output exceeds 64MiB"),
+            new Error(`Command output exceeds ${limit} bytes`),
             { code: "ENOBUFS" },
           );
           error = error

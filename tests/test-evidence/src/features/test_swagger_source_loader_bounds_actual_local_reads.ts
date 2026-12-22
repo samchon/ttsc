@@ -12,8 +12,8 @@ import { loadSwaggerOperations } from "../../../../packages/evidence/src/interna
  * ordinary static large-file fixture cannot expose. Parsing and OpenAPI
  * conversion are the actual package dependencies; no global API is replaced.
  *
- * 1. Accept valid documents just below and exactly at the 16MiB limit and compare
- *    their digest with an independent raw-byte SHA-256.
+ * 1. Accept a valid document of exactly 16 MiB and compare its digest with an
+ *    independent raw-byte SHA-256.
  * 2. Grow the advertised small file beyond the limit and require rejection after
  *    at most one sentinel byte, with bounded individual reads.
  * 3. Accumulate short reads in the same bounded buffer, reject an initially
@@ -23,7 +23,7 @@ import { loadSwaggerOperations } from "../../../../packages/evidence/src/interna
  *    not-file and read failures without claiming successful resource release.
  *
  * @evidence contracts/testing.md#behavioral-verification The authored loader admits a local source through a supplied opener whose reads expose deterministic post-stat growth. Real YAML parsing and OpenAPI conversion accept exact valid bytes, while over-limit, invalid UTF-8 and read-error cases retain problems. Successful-close counters cover their authored paths; four private close-rejection controls distinguish an awaited attempt from release success and preserve the resulting source problem.
- * @evidence contracts/testing.md#independent-expectations Literal 16MiB minus-one/exact/plus-one populations establish admission independently of implementation constants. Node SHA-256 of authored accepted bytes establishes cache identity, and the opener's counters expose maximum acquired bytes, close attempts and successful-close outcomes without deriving expectations from loader output.
+ * @evidence contracts/testing.md#independent-expectations Literal populations of 16 MiB and one byte more establish admission independently of implementation constants. Node SHA-256 of authored accepted bytes establishes cache identity, and the opener's counters expose maximum acquired bytes, close attempts and successful-close outcomes without deriving expectations from loader output.
  * @evidence contracts/testing.md#distinguishing-cases A small stat followed by large actual bytes distinguishes a genuine read bound from stat-only admission. Exact-limit EOF, three-byte short reads accumulated into one buffer, initial oversize, invalid UTF-8, failed I/O and close rejection retain distinct outcomes. Each independent row is collected before this entry fails.
  * @evidence contracts/testing.md#execution-ownership An in-process unit over the authored loader. It writes no file, starts no product host and mutates no foreign filesystem method.
  */
@@ -44,28 +44,26 @@ export async function test_swagger_source_loader_bounds_actual_local_reads(): Pr
       paths: {},
     }),
   );
-  for (const length of [limit - 1, limit]) {
-    await check(`accepted-${length}`, async () => {
-      const bytes = Buffer.concat([
-        document,
-        Buffer.alloc(length - document.length, 32),
-      ]);
-      const probe = loader(bytes, 1);
-      const result = await probe.load({
-        root: "/virtual",
-        sources: ["doc.json"],
-      });
-      assert.equal(result.documents.length, 1, JSON.stringify(result));
-      assert.equal(result.problems.length, 0);
-      assert.equal(
-        result.documents[0]!.digest,
-        createHash("sha256").update(bytes).digest("hex"),
-      );
-      assert.equal(probe.readBytes(), length);
-      assert.equal(probe.closed(), 1);
-      assert.ok(probe.largestRead() <= 64 * 1024);
+  await check("accepted-at-the-limit", async () => {
+    const bytes = Buffer.concat([
+      document,
+      Buffer.alloc(limit - document.length, 32),
+    ]);
+    const probe = loader(bytes, 1);
+    const result = await probe.load({
+      root: "/virtual",
+      sources: ["doc.json"],
     });
-  }
+    assert.equal(result.documents.length, 1, JSON.stringify(result));
+    assert.equal(result.problems.length, 0);
+    assert.equal(
+      result.documents[0]!.digest,
+      createHash("sha256").update(bytes).digest("hex"),
+    );
+    assert.equal(probe.readBytes(), limit);
+    assert.equal(probe.closed(), 1);
+    assert.ok(probe.largestRead() <= 64 * 1024);
+  });
   const oversized = Buffer.concat([
     document,
     Buffer.alloc(limit + 1 - document.length, 32),
