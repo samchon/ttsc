@@ -98,21 +98,21 @@ import { positionOf } from "../internal/unplugin/internal/source-map/positionOf"
  * assertions remain, while undeclared or unproved reads require fresh factory
  * evaluation. Default maintenance borrows one upfront normal package outside
  * prior cache consumers; neither runtime versions nor operating-system names
- * select these assertions. The existing scripted Go protocol producer also
- * rewrites and restores its selected launcher during every build. Its three
- * bounded transactions must all refuse publication; restoring the stable
- * producer then permits recovery. These repeated scripted commands share the
- * original protocol project and are distinct from actual native Go builds and
- * resident Program receipts. The scripted tool reports a private local SDK so
- * the fixture can verify that its source-side key names the actually published
- * managed entry before exercising path and lock refusal. Copied overlay
- * selection follows the actual Go workspace's module identity, independently of
- * compact directory names. The same official Go parser also contrasts quoted
- * and bare original comment-prefix paths at the serializer boundary; these
- * read-only commands do not compile another native artifact. They add three
- * official Go parser processes: copied-overlay selection and the quoted/bare
- * serializer contrast. The existing captured-workspace parser supplies the
- * copied module identities without another native preparation.
+ * select these assertions. The scripted Go commands share the original protocol
+ * project and are distinct from actual native Go builds and resident Program
+ * receipts. A tool that changes under a build belongs to the unit
+ * `test_buildsourceplugin_publishes_only_what_go_built_from_the_keyed_sources`,
+ * and with a real Go to the source-publication preparation. The scripted tool
+ * reports a private local SDK so the fixture can verify that its source-side
+ * key names the actually published managed entry before exercising path and lock
+ * refusal. Copied overlay selection follows the actual Go workspace's module
+ * identity, independently of compact directory names. The same official Go
+ * parser also contrasts quoted and bare original comment-prefix paths at the
+ * serializer boundary; these read-only commands do not compile another native
+ * artifact. They add three official Go parser processes: copied-overlay
+ * selection and the quoted/bare serializer contrast. The existing
+ * captured-workspace parser supplies the copied module identities without
+ * another native preparation.
  *
  * The normal linked probe includes excluded-tag and foreign-OS main files; its
  * existing native output assertions must still execute. The existing public
@@ -2560,66 +2560,8 @@ async function runResidentLoaderPool(): Promise<void> {
       } finally {
         fs.renameSync(managedEntryBackup, managedEntry);
       }
-      // The already executing scripted compiler changes/restores its selected
-      // executable during this build. No separate editor process is required.
       const scriptFile = path.join(toolProtocol, "fake-go.cjs");
       const stableScript = fs.readFileSync(scriptFile, "utf8");
-      const raceToolBytes = fs.readFileSync(tool);
-      const raceToolTime = fs.statSync(tool).mtimeMs;
-      const raceEnv = { ...env, GOFLAGS: "-tags=ttsc_toolchain_witness_epoch" };
-      const raceEntry = path.join(toolCache, "plugins", key(tool, raceEnv));
-      const cachedRaceBinaries = () =>
-        fs.existsSync(raceEntry)
-          ? fs
-              .readdirSync(raceEntry, { recursive: true })
-              .map(String)
-              .filter((name) => /plugin(\.exe)?$/.test(name))
-          : [];
-      assert.deepEqual(cachedRaceBinaries(), []);
-      const raceBody = [
-        `const selectedTool = ${JSON.stringify(tool)};`,
-        "const selectedBytes = fs.readFileSync(selectedTool);",
-        'fs.writeFileSync(selectedTool, Buffer.concat([selectedBytes, Buffer.from("\\n")]));',
-        "fs.writeFileSync(selectedTool, selectedBytes);",
-        `fs.utimesSync(selectedTool, new Date(${raceToolTime + 1000}), new Date(${raceToolTime + 1000}));`,
-      ].join("\n");
-      try {
-        assert.equal(
-          stableScript.includes(
-            "if (process.env.FAKE_GO_BUILD_BARRIER_FILE) {",
-          ),
-          true,
-        );
-        fs.writeFileSync(
-          scriptFile,
-          stableScript.replace(
-            "if (process.env.FAKE_GO_BUILD_BARRIER_FILE) {",
-            raceBody + "\nif (process.env.FAKE_GO_BUILD_BARRIER_FILE) {",
-          ),
-        );
-        assert.throws(
-          () => request(raceEnv),
-          /Go toolchain of plugin "source-tool-protocol" changed while it was being built/,
-        );
-        assert.deepEqual(
-          fs.readFileSync(tool),
-          raceToolBytes,
-          "restoring bytes cannot retrospectively authorize the changed tool witness",
-        );
-        assert.deepEqual(
-          cachedRaceBinaries(),
-          [],
-          "the raced build must not publish a binary",
-        );
-      } finally {
-        fs.writeFileSync(scriptFile, stableScript);
-        fs.writeFileSync(tool, raceToolBytes);
-      }
-      assert.equal(
-        fs.existsSync(request(raceEnv)),
-        true,
-        "an unchanged subsequent build publishes the same epoch",
-      );
       const overlay = path.join(toolProtocol, "overlay");
       fs.cpSync(replacementFixture, overlay, { recursive: true });
       const overlayFile = path.join(overlay, "dep.go");

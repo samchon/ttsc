@@ -418,17 +418,29 @@ export namespace SourcePublication {
     const coldBuildCount = countBuilds();
     assert.equal(coldActions.length, coldBuildCount);
     assert.ok(coldBuildCount > 0 && coldBuildCount <= 3);
-    const changedToolchain = (
+    const toolchainDiffers = (
       record: (typeof coldActions)[number],
+      project: (metadata: string | undefined) => string | undefined,
     ): boolean => {
       const keys = new Set([
         ...Object.keys(record.toolchainBefore),
         ...Object.keys(record.toolchainAfter),
       ]);
       return [...keys].some(
-        (key) => record.toolchainBefore[key] !== record.toolchainAfter[key],
+        (key) =>
+          project(record.toolchainBefore[key]) !==
+          project(record.toolchainAfter[key]),
       );
     };
+    const changedToolchain = (record: (typeof coldActions)[number]): boolean =>
+      toolchainDiffers(record, (metadata) => metadata);
+    // A new link to a tool, or its first start on Windows, moves only the
+    // change time. The builder then reads the tool again and publishes when its
+    // bytes are equal. The change time is the last field, so leave it out.
+    const replacedToolchain = (record: (typeof coldActions)[number]): boolean =>
+      toolchainDiffers(record, (metadata) =>
+        metadata?.split(":").slice(0, 4).join(":"),
+      );
     for (const [index, record] of coldActions.entries()) {
       assert.equal(record.status, 0, record.stderr);
       assert.equal(record.signal, null);
@@ -443,11 +455,18 @@ export namespace SourcePublication {
         false,
         "Go work must be gone after the command",
       );
-      assert.equal(
-        changedToolchain(record),
-        index !== coldActions.length - 1,
-        "each discarded native epoch needs a changed tool witness; publication needs a stable final epoch",
-      );
+      if (index === coldActions.length - 1)
+        assert.equal(
+          replacedToolchain(record),
+          false,
+          "publication needs a final epoch that kept its tools",
+        );
+      else
+        assert.equal(
+          changedToolchain(record),
+          true,
+          "each discarded native epoch needs a changed tool witness",
+        );
       assert.equal(
         compiledDependency(record),
         index === 0,
@@ -875,7 +894,7 @@ export namespace SourcePublication {
         actions[0]!.toolchainAfter[go]!.split(":")[3],
         "the actual byte transition restores the independent exact modification time",
       );
-      assert.equal(changedToolchain(actions[1]!), false);
+      assert.equal(replacedToolchain(actions[1]!), false);
       assert.equal(PluginBuildEnvironmentWitness.holds(oldWitness), false);
       assert.deepEqual(
         published(cache),
