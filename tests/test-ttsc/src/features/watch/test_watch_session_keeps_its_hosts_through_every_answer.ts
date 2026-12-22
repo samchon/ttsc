@@ -327,7 +327,7 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     // It named no Program, so it holds none to answer from.
     log.length = 0;
     assert.equal(await watch.session.membership([c]), "unknown");
-    assert.deepEqual(log, []);
+    assert.equal(log.length, 0, log.join("\n"));
     await watch.cycle({ reload: true });
     assert.deepEqual(log.splice(0, 2).sort(), ["audit exits", "lint exits"]);
     assert.deepEqual(log, [
