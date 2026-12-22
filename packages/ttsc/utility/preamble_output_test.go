@@ -50,6 +50,9 @@ func TestPreambleOutputGeneratedCoordinates(t *testing.T) {
       if mapValue.Mappings != row.mappings || len(mapValue.SourcesContent) != 1 || mapValue.SourcesContent[0] != "throw '<&>';" {
         t.Fatalf("map mismatch: %s", output)
       }
+      if !strings.Contains(output, "throw '<&>';") {
+        t.Fatalf("the source text was spelled another way: %s", output)
+      }
     })
   }
   for _, row := range []struct {
@@ -150,6 +153,7 @@ func TestPreambleOutputGeneratedCoordinates(t *testing.T) {
 //  1. Write a script's map, and require no file and an unfinished emit.
 //  2. Write the script, and require both with the map moved by one line.
 //  3. Write a declaration and then its map, and require the same.
+//  4. Write a script that carries its map inline, and require that map moved.
 //
 // @evidence contracts/testing.md#behavioral-verification The production writer pairs the outputs the compiler names for a loaded project and writes them.
 // @evidence contracts/testing.md#independent-expectations The preamble has one line, so each authored map moves by one generated line.
@@ -201,5 +205,13 @@ func TestPreambleMapsWaitForTheirCarriers(t *testing.T) {
   written("main.d.ts")
   if err := finish(); err != nil {
     t.Errorf("a complete emit finished with %v", err)
+  }
+
+  trailer := func(mappings string) string {
+    return "body\n" + preambleInlineMarker + base64.StdEncoding.EncodeToString([]byte(`{"mappings":"`+mappings+`","version":3}`)) + "\n"
+  }
+  emit("main.js", trailer("AAAA"))
+  if text, err := os.ReadFile(output("main.js")); err != nil || string(text) != "// banner\n"+trailer(";AAAA") {
+    t.Errorf("a script with an inline map holds %q, %v", text, err)
   }
 }

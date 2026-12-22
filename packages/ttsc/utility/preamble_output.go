@@ -10,6 +10,7 @@ import (
   "unicode/utf16"
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -30,8 +31,13 @@ type preambleInsertion struct {
 // The returned finish operation rejects undelivered paired maps rather than
 // silently publishing a map with unknown generated coordinates. Write failures
 // can leave partial disk output, as with the underlying compiler writer.
+//
+// Only the comments that lead the preamble are restored. The compiler drops a
+// comment from some outputs, but it emits a statement in its own form, so the
+// source text of one must not be added again (samchon/ttsc#2718).
 func newPreambleOutputWriter(prog *driver.Program) (shimcompiler.WriteFile, func() error) {
-  if shouldRemoveComments(prog) {
+  preamble := prog.SourcePreamble[:shimscanner.SkipTrivia(prog.SourcePreamble, 0)]
+  if preamble == "" || shouldRemoveComments(prog) {
     return func(name shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
       return driver.DefaultWriteFile(string(name), text)
     }, func() error { return nil }
@@ -76,14 +82,14 @@ func newPreambleOutputWriter(prog *driver.Program) (shimcompiler.WriteFile, func
       return nil
     }
     insertion := preambleInsertion{}
-    if shouldEnsureSourcePreamble(string(name), text, prog.SourcePreamble) {
-      insertion = preambleInsertionFor(text, prog.SourcePreamble)
+    if shouldEnsureSourcePreamble(string(name), text, preamble) {
+      insertion = preambleInsertionFor(text, preamble)
       var err error
       text, err = shiftPreambleInlineMap(text, insertion)
       if err != nil {
         return fmt.Errorf("ttsc utility: generated inline source map %s: %w", name, err)
       }
-      text = driver.ApplySourcePreamble(text, prog.SourcePreamble)
+      text = driver.ApplySourcePreamble(text, preamble)
     }
     decisions[output] = insertion
     for mapKey, mapping := range pending {

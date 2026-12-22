@@ -879,6 +879,9 @@ func setLinkedPluginManifest(input string) func() {
 // A map arriving before its carrier waits for that carrier's insertion decision.
 // RemoveComments leaves text and generated coordinates unchanged.
 //
+// The compiler emits every statement of a preamble itself, so the writer
+// restores only the comments that lead it.
+//
 // The writer is nil only when there is no preamble (nil program or empty
 // preamble); the always-present finish operation then does nothing.
 func makeSourcePreambleWriteFile(prog *driver.Program) (shimcompiler.WriteFile, func() error) {
