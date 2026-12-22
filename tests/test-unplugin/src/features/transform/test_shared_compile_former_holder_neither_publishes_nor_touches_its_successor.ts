@@ -19,21 +19,21 @@ import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
  * heartbeat kept touching the successor's lock. Two reclaimers removed the lock
  * by path, so the second removed the first's fresh lock (samchon/ttsc#1515).
  *
- * 1. Claim A, age its lock past the takeover bound, and claim B, which takes it
- *    over.
+ * 1. Claim A, and claim B, which watches A's lock stay silent past the takeover
+ *    bound and takes it over.
  * 2. Publish B, then A, and release A.
  * 3. Assert B's publication and B's lock remain.
- * 4. Age a lock again and let two claims race to reclaim it: one holds the lock,
- *    the other waits for it, and takes it only once it is released.
- * 5. Claim over locks another process left: one owned by a process that is gone,
- *    one by a live process, and one without an owner, fresh and aged.
+ * 4. Let two claims race to reclaim a silent lock: one holds the lock, the other
+ *    waits for it, and takes it only once it is released.
+ * 5. Claim over locks another process left, and count the looks before each is
+ *    taken: of a gone, a live and a foreign owner and of none, silent and not.
  * 6. Leave the lock and the partial write of a killed holder to two waiters: one
  *    finishes the compile and the other adopts it.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls claimSharedCompile directly; ages real lock directories, publishes successor then former-holder payloads, and asserts only the successor publication/token survive, with one winner among two reclaimers and final removal.
+ * @evidence contracts/testing.md#behavioral-verification Calls claimSharedCompile directly over real lock directories and a supplied steady clock; publishes successor then former-holder payloads, and asserts only the successor publication/token survive, with one winner among two reclaimers and final removal.
  * @evidence contracts/testing.md#independent-expectations Exclusive ownership requires a displaced token to authorize neither publication nor release. Literal successor scratch path and unequal owner tokens establish fencing independently of takeover computation.
- * @evidence contracts/testing.md#distinguishing-cases Owns stale takeover, late publication/release, two simultaneous reclaimers and subsequent acquisition after release. Fresh locks separate a gone owner from a live one, and an unnamed lock is taken only once aged. After a killed holder one waiter compiles and one adopts, and a dead writer's partial file goes while a live writer's stays. Every acquired holder is released even if an assertion fails, including pending reclaimers. Heartbeat modification times are not measured. No native host or cross-process contention is exercised.
- * @evidence contracts/testing.md#execution-ownership Unit test: calls the real claimSharedCompile against a temporary store directory in one process, ageing the lock with utimes and awaiting the claims; publications are handwritten payloads. No compile, native host or second process runs.
+ * @evidence contracts/testing.md#distinguishing-cases Owns stale takeover, late publication/release, two simultaneous reclaimers and subsequent acquisition after release. A gone owner is told from a live one at the first look; an old date, a renewed one and a sleeping waiter are told from watched silence, for named and unnamed locks. After a killed holder one waiter compiles and one adopts, and a dead writer's partial file goes while a live writer's stays. Every acquired holder is released even if an assertion fails, including pending reclaimers. Heartbeat modification times are not measured. No native host or cross-process contention is exercised.
+ * @evidence contracts/testing.md#execution-ownership Unit test: calls the real claimSharedCompile against a temporary store directory in one process, moving the waiter's clock by hand and awaiting the claims; publications are handwritten payloads. No compile, native host or second process runs.
  */
 export async function test_shared_compile_former_holder_neither_publishes_nor_touches_its_successor(): Promise<void> {
   const store = TestProject.tmpdir("ttsc-unplugin-shared-fence-");
@@ -50,21 +50,39 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
     } as unknown as TtscSharedCompilePublication["result"],
     scratchDirectory: path.resolve(scratch),
   });
-  const age = (): void => {
-    const past = new Date(Date.now() - 60_000);
-    fs.utimesSync(lock, past, past);
+  /**
+   * A waiter's steady clock. Each pause moves it on by `step`, and `look` hears
+   * how many looks at the lock came before.
+   */
+  const watching = (
+    step: () => number,
+    look: (looks: number) => void = () => undefined,
+  ) => {
+    let time = 0;
+    let looks = 0;
+    return {
+      now: () => time,
+      pause: async () => {
+        look(++looks);
+        time += step();
+        await new Promise((resolve) => setImmediate(resolve));
+      },
+    };
   };
 
   type Claim = Awaited<ReturnType<typeof claimSharedCompile>>;
   const holders = new Set<Extract<NonNullable<Claim>, { kind: "compile" }>>();
   const pending: Promise<Claim>[] = [];
   let closing = false;
-  const acquire = (adopt = false): Promise<Claim> => {
+  const acquire = (
+    adopt = false,
+    clock: Partial<ReturnType<typeof watching>> = {},
+  ): Promise<Claim> => {
     const promise = claimSharedCompile(
       store,
       identity,
       state,
-      adopt ? { adopt, environment: {} } : { adopt },
+      adopt ? { adopt, environment: {}, ...clock } : { adopt, ...clock },
     ).then((claim) => {
       if (claim?.kind === "compile") {
         holders.add(claim);
@@ -78,9 +96,11 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
   try {
     const former = await acquire();
     assert.equal(former?.kind, "compile");
-    age();
-    const successor = await acquire();
-    assert.equal(successor?.kind, "compile", "a stale lock is taken over");
+    const successor = await acquire(
+      false,
+      watching(() => 1_000),
+    );
+    assert.equal(successor?.kind, "compile", "a silent lock is taken over");
     if (former?.kind !== "compile" || successor?.kind !== "compile") return;
     const successorToken = fs.readFileSync(path.join(lock, "owner"), "utf8");
 
@@ -101,13 +121,21 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
 
     const stale = await acquire();
     assert.equal(stale?.kind, "compile");
-    age();
     const settled: string[] = [];
-    const first = acquire().then((claim) => (settled.push("first"), claim));
-    const second = acquire().then((claim) => (settled.push("second"), claim));
+    // The clock stops with the first takeover, so the winner stays unsuspected.
+    let after = 0;
+    const racing = watching(
+      () => (settled.length === 0 ? 1_000 : 0),
+      () => void (settled.length !== 0 && (after += 1)),
+    );
+    const first = acquire(false, racing).then(
+      (claim) => (settled.push("first"), claim),
+    );
+    const second = acquire(false, racing).then(
+      (claim) => (settled.push("second"), claim),
+    );
     await waitFor(() => settled.length !== 0, "one reclaimer takes the lock");
-    // Longer than the first two waits of a claim, so the other has asked again.
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await waitFor(() => after >= 3, "the other reclaimer looks again");
     assert.equal(settled.length, 1, "the other reclaimer waits for the holder");
     const winner = await (settled[0] === "first" ? first : second);
     assert.equal(winner?.kind, "compile");
@@ -123,32 +151,46 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
     if (stale?.kind === "compile") stale.release();
     assert.equal(fs.existsSync(lock), false);
 
-    // Locks other processes left: a fresh one keeps a waiter only while its
-    // owner lives, cannot be asked (samchon/ttsc#2521) or is still to name
-    // itself, an aged one keeps none.
+    // Locks other processes left. A gone owner's is taken at the first look. Any
+    // other is taken only after 15 seconds of silence that the waiter watched:
+    // one look counts for a second at most, and a date that is old by the
+    // waiter's clock proves nothing (samchon/ttsc#2521). A lock that is never
+    // taken is released after 40 looks.
     const elsewhere = ProcessOwner.format({
       hostname: "elsewhere",
       pid: 0x7fffffff,
       scope: "another table",
     });
-    for (const [label, owner, aged, taken] of [
-      ["a process that is gone", `${0x7fffffff}:gone`, false, true],
-      ["a process that lives", `${process.pid}:here`, false, false],
-      ["another process table", `${elsewhere}:there`, false, false],
-      ["another table, for too long", `${elsewhere}:there`, true, true],
-      ["no process yet", undefined, false, false],
-      ["no process for too long", undefined, true, true],
+    const there = `${elsewhere}:there`;
+    for (const [label, owner, step, beats, expected] of [
+      ["a process that is gone", `${0x7fffffff}:gone`, 0, false, 0],
+      ["a process that lives", `${process.pid}:here`, 0, false, 40],
+      ["a silent process that lives",`${process.pid}:here`, 1e3, false, 15],
+      ["another table, with an old date", there, 0, false, 40],
+      ["another table, silent", there, 500, false, 30],
+      ["another table, after the waiter slept", there, 3.6e6, false, 15],
+      ["another table, renewed", there, 1e3, true, 40],
+      ["no process yet", undefined, 0, false, 40],
+      ["no process, silent", undefined, 1e3, false, 15],
     ] as const) {
       fs.mkdirSync(lock);
       if (owner !== undefined) fs.writeFileSync(path.join(lock, "owner"), owner);
-      if (aged) age();
-      let claimed = false;
-      const claim = acquire().then((value) => ((claimed = true), value));
-      if (taken) await waitFor(() => claimed, `a lock of ${label} is taken`);
-      else await new Promise((resolve) => setTimeout(resolve, 80));
-      assert.equal(claimed, taken, `a lock of ${label}`);
-      if (!taken) fs.rmSync(lock, { force: true, recursive: true });
-      const holder = await claim;
+      const old = Date.now() - 48 * 3_600_000;
+      fs.utimesSync(lock, new Date(old), new Date(old));
+      let looks = 0;
+      const holder = await acquire(
+        false,
+        watching(
+          () => step,
+          (count) => {
+            looks = count;
+            const beat = new Date(old + count * 2_000);
+            if (count === 40) fs.rmSync(lock, { recursive: true });
+            else if (beats) fs.utimesSync(lock, beat, beat);
+          },
+        ),
+      );
+      assert.equal(looks, expected, `looks at a lock of ${label}`);
       assert.equal(holder?.kind, "compile", label);
       if (holder?.kind === "compile") holder.release();
       assert.deepEqual(

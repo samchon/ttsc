@@ -13,12 +13,23 @@ import type { TtscSharedCompilePublication } from "./TtscSharedCompilePublicatio
 const HEARTBEAT_MS = 1_000;
 
 /**
- * How long a lock may go without a heartbeat before a waiter takes it over. A
+ * How long a waiter must itself see no heartbeat before it takes a lock over. A
  * holder whose process died is detected at once through its name. This bound
- * covers a holder of another process table, which cannot be asked, and one that
- * cannot run at all.
+ * covers a holder of another process table, which cannot be asked, one that
+ * cannot run at all, and a dead one whose pid another process has now. A wrong
+ * takeover costs one more compile and never a wrong publication.
  */
 const ABANDONED_MS = 15_000;
+
+/** The most one look adds to a silence, so a sleeping waiter adds nothing. */
+const MAX_LOOK_GAP_MS = 1_000;
+
+/**
+ * How old the last heartbeat of a lock is when a prune removes it. A prune looks
+ * once and compares its clock with the holder's, so the age is far beyond any
+ * compile and any usual difference between two clocks.
+ */
+const LEFT_LOCK_MS = 24 * 60 * 60 * 1000;
 
 /** Longest pause between two looks at the store while another worker holds it. */
 const MAX_WAIT_MS = 250;
@@ -121,9 +132,11 @@ const MARKING = new Map<string, Promise<void>>();
  * filesystem makes atomic. The others wait without blocking the event loop, and
  * adopt the publication the holder leaves behind. When the holder releases the
  * lock without publishing, the next waiter takes the lock instead. A holder
- * whose process has died, or whose heartbeat stopped, can lose the lock to a
- * waiter. Waiting has no total deadline or cancellation; progress still depends
- * on native operations and successful reclamation.
+ * whose process has died, or whose heartbeat a waiter missed for 15 seconds of
+ * its own watching, can lose the lock to that waiter. No clocks of two hosts are
+ * compared, and a waiter that slept has not watched. Waiting has no total
+ * deadline or cancellation; progress still depends on native operations and
+ * successful reclamation.
  *
  * The store outlives the processes that use it (samchon/ttsc#1483), so it
  * best-effort prunes itself: an adoption marks its publication used, and each
@@ -171,6 +184,8 @@ const MARKING = new Map<string, Promise<void>>();
  *   count and order them.
  * @param options.pause Waits between two looks at a held lock; a timer by
  *   default.
+ * @param options.now A steady clock in milliseconds, which measures how long a
+ *   held lock stayed silent.
  * @evidence contracts/common.md#principled-implementation
  *   Filesystem directory creation coordinates independent workers, and owned
  *   tokens distinguish a claim from another holder at the same pathname.
@@ -253,6 +268,7 @@ export async function claimSharedCompile(
     limits?: Partial<SharedCompileStoreLimits>;
     io?: SharedCompilePayloads.IO;
     pause?: (milliseconds: number) => Promise<unknown>;
+    now?: () => number;
   },
 ): Promise<TtscSharedCompileClaim | undefined> {
   const io = options.io ?? fs.promises;
@@ -267,6 +283,7 @@ export async function claimSharedCompile(
     publications: options.limits?.publications ?? KEPT_STORE_PUBLICATIONS,
     bytes: options.limits?.bytes ?? KEPT_STORE_BYTES,
   };
+  const silent = watchSilence(options.now ?? (() => performance.now()));
   let wait = 20;
   try {
     // A process's first claim brings the store within its budgets, so the
@@ -328,11 +345,13 @@ export async function claimSharedCompile(
         }
         return claim;
       }
-      const stale = await abandoned(lock);
-      if (stale !== undefined) {
-        await reclaim(lock, stale);
+      const holder = await readHolder(lock);
+      if (
+        holder !== undefined &&
+        (silent(`${holder.beat}:${holder.token}`) || ended(holder)) &&
+        (await reclaim(lock, holder.token))
+      )
         continue;
-      }
       await pause(wait);
       wait = Math.min(wait * 2, MAX_WAIT_MS);
     }
@@ -363,33 +382,57 @@ async function acquire(lock: string): Promise<string | undefined> {
   return token;
 }
 
-/**
- * The owner token of `lock` when its holder is gone or has stopped working, or
- * `undefined` when the lock is live or released. A stale lock whose holder
- * never named itself answers the empty token.
- */
-async function abandoned(lock: string): Promise<string | undefined> {
-  let modified: number;
+/** What a held lock shows: its last heartbeat and its owner's token. */
+interface LockSign {
+  /** Modification time, by the clock of the holder. */
+  beat: number;
+
+  /** Empty while the holder has yet to name itself, or stopped before it did. */
+  token: string;
+}
+
+/** Read the signs of `lock`, or `undefined` once it is released. */
+async function readHolder(lock: string): Promise<LockSign | undefined> {
   try {
-    modified = (await fs.promises.stat(lock)).mtimeMs;
+    const beat = (await fs.promises.stat(lock)).mtimeMs;
+    const token = await fs.promises
+      .readFile(path.join(lock, "owner"), "utf8")
+      .catch(() => "");
+    return { beat, token };
   } catch {
-    // Released meanwhile: not abandoned, and the next loop takes it.
     return undefined;
   }
-  let token: string;
-  try {
-    token = await fs.promises.readFile(path.join(lock, "owner"), "utf8");
-  } catch {
-    // The holder is between creating the lock and naming itself, unless it
-    // stopped there.
-    return Date.now() - modified > ABANDONED_MS ? "" : undefined;
-  }
-  if (Date.now() - modified > ABANDONED_MS) return token;
-  return ProcessOwner.gone(token.split(":")[0]!) ? token : undefined;
+}
+
+/** Whether the holder's process is certainly gone. */
+function ended(holder: LockSign): boolean {
+  return ProcessOwner.gone(holder.token.split(":")[0]!);
 }
 
 /**
- * Take an abandoned lock away from its holder, and only that holder's.
+ * Watch one lock for a waiter. The returned function takes the signs of each
+ * look and answers whether they stayed the same for `ABANDONED_MS` while the
+ * waiter was looking.
+ */
+function watchSilence(now: () => number): (sign: string) => boolean {
+  let seen: string | undefined;
+  let at = 0;
+  let silence = 0;
+  return (sign) => {
+    const time = now();
+    silence =
+      sign === seen
+        ? silence + Math.min(Math.max(0, time - at), MAX_LOOK_GAP_MS)
+        : 0;
+    seen = sign;
+    at = time;
+    return silence >= ABANDONED_MS;
+  };
+}
+
+/**
+ * Take an abandoned lock away from its holder, and only that holder's. Returns
+ * whether the lock's path is free for the caller to try again at once.
  *
  * Removing the path would remove whatever lock is there by then, and two
  * reclaimers that saw the same abandoned holder would each remove the other's
@@ -400,13 +443,13 @@ async function abandoned(lock: string): Promise<string | undefined> {
  * which its own ownership checks then find, so it neither publishes nor removes
  * the lock that replaced it.
  */
-async function reclaim(lock: string, stale: string): Promise<void> {
+async function reclaim(lock: string, stale: string): Promise<boolean> {
   const aside = `${lock}.${ProcessOwner.name()}.${crypto.randomUUID()}.retired`;
   try {
     await fs.promises.rename(lock, aside);
   } catch {
-    // Released, or reclaimed by another waiter meanwhile.
-    return;
+    // Released, reclaimed by another waiter meanwhile, or refused.
+    return false;
   }
   let owner: string | undefined;
   try {
@@ -417,7 +460,7 @@ async function reclaim(lock: string, stale: string): Promise<void> {
   if (owner !== stale) {
     try {
       await fs.promises.rename(aside, lock);
-      return;
+      return false;
     } catch {
       // The path was locked again meanwhile; the moved lock is lost.
     }
@@ -425,6 +468,7 @@ async function reclaim(lock: string, stale: string): Promise<void> {
   await fs.promises
     .rm(aside, { force: true, recursive: true })
     .catch(() => undefined);
+  return true;
 }
 
 /** Whether this claim's token still names the holder of `lock`. */
@@ -637,11 +681,13 @@ async function prunePublications(
   let publishing = false;
   for (const entry of entries) {
     const file = path.join(store, entry);
-    const stale = entry.endsWith(".lock") ? await abandoned(file) : undefined;
-    if (stale !== undefined) {
-      await reclaim(file, stale);
-    } else if (entry.endsWith(".lock") && file !== ownLock) {
-      publishing = true;
+    if (entry.endsWith(".lock")) {
+      if (file === ownLock) continue;
+      const holder = await readHolder(file);
+      if (holder === undefined) continue;
+      if (ended(holder) || Date.now() - holder.beat > LEFT_LOCK_MS)
+        await reclaim(file, holder.token);
+      else publishing = true;
     } else if (
       entry.endsWith(".tmp") &&
       // A partial write outlives only a writer that died before renaming it,

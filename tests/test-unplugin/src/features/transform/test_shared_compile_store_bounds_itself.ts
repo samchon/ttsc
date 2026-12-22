@@ -25,7 +25,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    and require the identity's live state plus the newest 32 others, since a
  *    process keeps only its latest state of an identity live.
  * 3. Require dead lock/write removal and preservation of live lock/old write. A
- *    write and a use of another process table stay until they are a day old.
+ *    write, a use and a lock of another process table, and a lock without an
+ *    owner, stay until they are a day old.
  * 4. Publish two distinguishable states of one identity; refuse adoption of one
  *    while adopting the other state's exact serialized consumer data; then
  *    adopt both states at once and require this process to keep exactly one use
@@ -180,6 +181,18 @@ export async function test_shared_compile_store_bounds_itself(): Promise<void> {
   );
   const foreignUse = path.join(uses, `${identity}-${states[4]}.${elsewhere}`);
   fs.writeFileSync(foreignUse, "");
+  // A prune looks at a lock once, so only a day without a heartbeat ends the one
+  // of an owner it cannot ask, or of none.
+  const left = [`${elsewhere}:there`, undefined].flatMap((owner, row) =>
+    [1, 48].map((hours) => {
+      const lock = path.join(store, `${String(row).repeat(32)}-${hours}.lock`);
+      fs.mkdirSync(lock);
+      if (owner !== undefined) fs.writeFileSync(path.join(lock, "owner"), owner);
+      const beat = new Date(Date.now() - hours * 3_600_000);
+      fs.utimesSync(lock, beat, beat);
+      return lock;
+    }),
+  );
   // However long ago it began, a live writer's write is its own to finish.
   const liveWrite = partial(process.pid);
   fs.writeFileSync(liveWrite, "{");
@@ -194,8 +207,14 @@ export async function test_shared_compile_store_bounds_itself(): Promise<void> {
   );
   assert.equal(fs.existsSync(live), true, "a live worker keeps its lock");
   assert.equal(fs.existsSync(liveWrite), true, "and its partial write");
-  // `live` still holds a lock, which keeps payloads as they are.
-  fs.rmSync(live, { recursive: true });
+  assert.deepEqual(
+    left.map((lock) => fs.existsSync(lock)),
+    [true, false, true, false],
+    "a lock nobody can be asked about stays for a day",
+  );
+  // A held lock keeps payloads as they are.
+  for (const lock of [live, left[0]!, left[2]!])
+    fs.rmSync(lock, { recursive: true });
   await publish(others[0]!, "0".repeat(32));
   assert.deepEqual(
     foreign.map((file) => fs.existsSync(file)),
