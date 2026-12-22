@@ -173,7 +173,9 @@ jobs:
 
   boundaries:
     name: boundaries (${{ matrix.cell }})
-    needs: compile
+    # Red units leave these three runners to other work. For the cache and test
+    # campaign; goes away with experiment.yml.
+    needs: [compile, test]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -246,7 +248,7 @@ jobs:
   boundary-receipts:
     name: verify boundary receipts
     needs: [compile, test, boundaries]
-    if: ${{ !cancelled() && needs.compile.result == 'success' }}
+    if: ${{ !cancelled() && needs.compile.result == 'success' && needs.test.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
