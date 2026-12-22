@@ -147,7 +147,8 @@ func isStaticPropertyKey(node *shimast.Node) bool {
   return false
 }
 
-// noNonNullAssertedNullishCoalescing: `foo! ?? bar` is contradictory.
+// noNonNullAssertedNullishCoalescing: `foo! ?? bar` is contradictory. It is not
+// for a variable without a value so far, which only the assertion lets it read.
 // typescript-eslint strict: https://typescript-eslint.io/rules/no-non-null-asserted-nullish-coalescing/
 type noNonNullAssertedNullishCoalescing struct{}
 
@@ -162,9 +163,29 @@ func (noNonNullAssertedNullishCoalescing) Check(ctx *Context, node *shimast.Node
   if expr == nil || expr.OperatorToken == nil || expr.OperatorToken.Kind != shimast.KindQuestionQuestionToken {
     return
   }
-  if left := stripParens(expr.Left); left != nil && left.Kind == shimast.KindNonNullExpression {
+  if left := stripParens(expr.Left); left != nil && left.Kind == shimast.KindNonNullExpression &&
+    !readsBeforeValue(ctx, left.Expression()) {
     ctx.Report(left, "Nullish coalescing is unnecessary after a non-null assertion.")
   }
+}
+
+// readsBeforeValue reports whether node reads a variable that neither its
+// declaration nor a write in front of node gives a value.
+func readsBeforeValue(ctx *Context, node *shimast.Node) bool {
+  if node.Kind != shimast.KindIdentifier {
+    return false
+  }
+  binding := lexicalScopesOf(ctx, node).bindingOf(node)
+  if binding == nil || !startsUndefined(binding.declaration) || isAmbientDeclaration(binding.declaration) ||
+    binding.declaration.AsVariableDeclaration().ExclamationToken != nil {
+    return false
+  }
+  for _, write := range writesTo(ctx, binding) {
+    if write.End() <= node.Pos() {
+      return false
+    }
+  }
+  return true
 }
 
 // noUnnecessaryTypeConstraint: `<T extends any>` / `<T extends unknown>`.

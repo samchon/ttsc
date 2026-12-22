@@ -72,10 +72,12 @@ func isGlobalObject(ctx *Context, node *shimast.Node, names ...string) bool {
 // nothing for it, or only says by an ambient declaration that it exists.
 func namesGlobal(ctx *Context, identifier *shimast.Node) bool {
   binding := lexicalScopesOf(ctx, identifier).bindingOf(identifier)
-  if binding == nil {
-    return true
-  }
-  for node := binding.declaration; node != nil; node = node.Parent {
+  return binding == nil || isAmbientDeclaration(binding.declaration)
+}
+
+// isAmbientDeclaration reports whether node only states that something exists.
+func isAmbientDeclaration(node *shimast.Node) bool {
+  for ; node != nil; node = node.Parent {
     if node.Flags&shimast.NodeFlagsAmbient != 0 || node.ModifierFlags()&shimast.ModifierFlagsAmbient != 0 {
       return true
     }

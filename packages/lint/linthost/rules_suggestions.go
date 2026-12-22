@@ -801,7 +801,7 @@ func standsInParentheses(expr *shimast.Node) bool {
   return false
 }
 
-var noReturnAssignAlwaysCache =newRuleOptionsCache(func(rawPayload json.RawMessage) (bool, error) {
+var noReturnAssignAlwaysCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (bool, error) {
   if len(rawPayload) == 0 {
     return false, nil
   }
@@ -923,17 +923,23 @@ func declaresNothing(declaration *shimast.Node) bool {
 // staysUndefined reports whether declaration is a variable that gets a value
 // neither here nor by a later write.
 func staysUndefined(ctx *Context, declaration *shimast.Node) bool {
-  if declaration.Kind != shimast.KindVariableDeclaration || declaration.Initializer() != nil ||
-    declaration.Parent.Kind != shimast.KindVariableDeclarationList {
-    return false
-  }
-  switch declaration.Parent.Parent.Kind {
-  case shimast.KindForInStatement, shimast.KindForOfStatement:
+  if !startsUndefined(declaration) {
     return false
   }
   // Another declaration of the same `var` can carry the value.
   binding := lexicalScopesOf(ctx, declaration).bindingOf(declaration.Name())
   return binding == nil || binding.declaration == declaration && len(writesTo(ctx, binding)) == 0
+}
+
+// startsUndefined reports whether declaration is a variable that its own
+// statement gives no value. The head of `for...in` and `for...of` gives one.
+func startsUndefined(declaration *shimast.Node) bool {
+  if declaration.Kind != shimast.KindVariableDeclaration || declaration.Initializer() != nil ||
+    declaration.Parent.Kind != shimast.KindVariableDeclarationList {
+    return false
+  }
+  kind := declaration.Parent.Parent.Kind
+  return kind != shimast.KindForInStatement && kind != shimast.KindForOfStatement
 }
 
 // noUndefined: the name `undefined` (vs `void 0`), read or declared. Easier to

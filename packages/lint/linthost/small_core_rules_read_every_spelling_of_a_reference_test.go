@@ -74,7 +74,8 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"no-eval", "export {}; this.eval(a); function g(eval, window) { f(eval); window.eval(a); }", nil},
 
     {"typescript/no-non-null-asserted-nullish-coalescing", "a! ?? b; (a.b!) ?? c; a! ?? b!;", []string{"a!", "a.b!", "a!"}},
-    {"typescript/no-non-null-asserted-nullish-coalescing", "a ?? b!; a!.b ?? c; a! || b; a! && b;", nil},
+    {"typescript/no-non-null-asserted-nullish-coalescing", "let b: string; b = 'c'; b! ?? ''; let d!: string; d! ?? ''; let e = f(); e! ?? ''; declare let g: string; g! ?? ''; for (const h of i) h! ?? ''; function j(k?: string) { k! ?? ''; }", []string{"b!", "d!", "e!", "g!", "h!", "k!"}},
+    {"typescript/no-non-null-asserted-nullish-coalescing", "a ?? b!; a!.b ?? c; a! || b; a! && b; let d: string; d! ?? ''; d = 'e'; let f: string; { let f = 1; f = 2; } f! ?? '';", nil},
 
     {"typescript/no-unsafe-declaration-merging", "interface A {} class A {} namespace N { class B {} interface B {} } function f() { class C {} interface C {} }", []string{"interface A {}", "interface B {}", "interface C {}"}},
     {"typescript/no-unsafe-declaration-merging", "class A {} namespace N { interface A {} class B {} } interface B {} function f() { interface A {} } interface C {} interface C {}", nil},
