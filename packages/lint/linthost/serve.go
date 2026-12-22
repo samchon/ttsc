@@ -100,13 +100,20 @@ func (c *residentProgramCache) acquire(
       return prog, nil, noopClose, nil
     }
   }
-  prog, diags, err := loadProgram(opts.cwd, opts.tsconfig, applyEditorLoadOptions(loadProgramOptions{
-    arguments:          arguments,
-    forceNoEmit:        true,
-    needsRuleChecker:   needsChecker,
-    projectIdentity:    opts.projectIdentity,
-    semanticConfigPath: opts.semanticConfigPath,
-  }))
+  load := func() (*program, []*shimast.Diagnostic, error) {
+    return loadProgram(opts.cwd, opts.tsconfig, applyEditorLoadOptions(loadProgramOptions{
+      arguments:          arguments,
+      forceNoEmit:        true,
+      needsRuleChecker:   needsChecker,
+      projectIdentity:    opts.projectIdentity,
+      semanticConfigPath: opts.semanticConfigPath,
+    }))
+  }
+  prog, diags, err := load()
+  if err == nil && len(diags) == 0 && prog != nil && !editorLint.alignOverlays(prog) {
+    prog.close()
+    prog, diags, err = load()
+  }
   if err != nil {
     return nil, nil, noopClose, err
   }

@@ -8,6 +8,7 @@ import (
   "fmt"
   "maps"
   "path/filepath"
+  "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
@@ -30,9 +31,10 @@ import (
 // editor has not saved (#2178).
 type editorLintState struct {
   LoadedProgramCheckState
-  overlay  *driver.OverlayFS
-  parsed   *shimcompiler.ParsedFileCache
-  overlaid map[string]string
+  overlay *driver.OverlayFS
+  parsed  *shimcompiler.ParsedFileCache
+  // overlaid holds the overlay's buffers by the path the editor names.
+  overlaid map[string]overlaidBuffer
 
   lintEngine *Engine
   lintGen    uint64
@@ -44,6 +46,14 @@ type editorLintState struct {
   // follow the document's folder, its language and the editor settings, which
   // the generation of the lint config does not cover.
   formatOptions RuleOptionsMap
+}
+
+// overlaidBuffer is one buffer with every path the overlay holds it under. A
+// linked folder or a Windows 8.3 name gives the Program another spelling than
+// the editor's, and the overlay compares spellings (#2391).
+type overlaidBuffer struct {
+  text  string
+  paths []string
 }
 
 // followChanges applies the reported changes to the states of both engines.
@@ -99,7 +109,7 @@ func beginEditorLint() {
   editorLint = &editorLintState{
     overlay:  driver.NewOverlayFS(osvfs.FS()),
     parsed:   shimcompiler.NewParsedFileCache(),
-    overlaid: map[string]string{},
+    overlaid: map[string]overlaidBuffer{},
   }
 }
 
@@ -241,20 +251,20 @@ func (s *editorLintState) syncOverlays(overlays []serveOverlay) {
   }
   var changed []string
   for path := range s.overlaid {
-    if _, keep := want[path]; keep {
-      continue
+    if _, keep := want[path]; !keep {
+      changed = append(changed, s.discard(path)...)
     }
-    s.overlay.Unset(path)
-    delete(s.overlaid, path)
-    changed = append(changed, path)
   }
   for path, text := range want {
-    if s.overlaid[path] == text {
+    held, known := s.overlaid[path]
+    if known && held.text == text {
       continue
     }
-    s.overlay.Set(path, text)
-    s.overlaid[path] = text
-    changed = append(changed, path)
+    var spellings []string
+    if !known {
+      spellings = residentPrograms.spellings(path)
+    }
+    changed = append(changed, s.hold(path, text, spellings)...)
   }
   if len(changed) == 0 || residentPrograms == nil {
     return
@@ -263,6 +273,64 @@ func (s *editorLintState) syncOverlays(overlays []serveOverlay) {
   if len(applied) > 0 {
     s.followChanges(true, applied)
   }
+}
+
+// hold puts text over path and its other spellings, and returns all of them.
+func (s *editorLintState) hold(path, text string, spellings []string) []string {
+  paths := slices.Clone(s.overlaid[path].paths)
+  for _, spelling := range append([]string{path}, spellings...) {
+    if !slices.Contains(paths, spelling) {
+      paths = append(paths, spelling)
+    }
+  }
+  for _, spelling := range paths {
+    s.overlay.Set(spelling, text)
+  }
+  s.overlaid[path] = overlaidBuffer{text: text, paths: paths}
+  return paths
+}
+
+// discard removes the buffer of path under every spelling, and returns them.
+func (s *editorLintState) discard(path string) []string {
+  held := s.overlaid[path]
+  for _, spelling := range held.paths {
+    s.overlay.Unset(spelling)
+  }
+  delete(s.overlaid, path)
+  return held.paths
+}
+
+// alignOverlays puts the held buffers over the spellings of a Program that was
+// just loaded. Before the load nothing knew them, so the Program read the disk
+// there. It reports false when the Program must load again to read a buffer.
+func (s *editorLintState) alignOverlays(prog *program) bool {
+  if s == nil {
+    return true
+  }
+  var added []string
+  for path, held := range s.overlaid {
+    before := len(held.paths)
+    added = append(added, s.hold(path, held.text, overlayPathsForProgram(prog, path))[before:]...)
+  }
+  if len(added) == 0 {
+    return true
+  }
+  _, _, ok := prog.applyChangedSources(added, nil)
+  return ok
+}
+
+// spellings returns the names the cached Programs have for the file at path.
+func (c *residentProgramCache) spellings(path string) []string {
+  if c == nil {
+    return nil
+  }
+  c.mu.Lock()
+  defer c.mu.Unlock()
+  var names []string
+  for _, prog := range c.entries {
+    names = append(names, overlayPathsForProgram(prog, path)[1:]...)
+  }
+  return names
 }
 
 // applyKnownSources updates cached programs for paths they already contain.
@@ -491,11 +559,13 @@ func setOverlayText(prog *program, path string, text string) error {
   if !ok || overlay == nil {
     return errOverlayMissing
   }
-  for _, entry := range overlayPathsForProgram(prog, path) {
-    overlay.Set(entry, text)
-  }
+  paths := overlayPathsForProgram(prog, path)
   if editorLint != nil && editorLint.overlay == overlay {
-    editorLint.overlaid[path] = text
+    editorLint.hold(path, text, paths)
+    return nil
+  }
+  for _, entry := range paths {
+    overlay.Set(entry, text)
   }
   return nil
 }
@@ -509,11 +579,12 @@ func unsetOverlayText(prog *program, path string) {
   if !ok || overlay == nil {
     return
   }
+  if editorLint != nil && editorLint.overlay == overlay {
+    editorLint.discard(path)
+    return
+  }
   for _, entry := range overlayPathsForProgram(prog, path) {
     overlay.Unset(entry)
-  }
-  if editorLint != nil && editorLint.overlay == overlay {
-    delete(editorLint.overlaid, path)
   }
 }
 

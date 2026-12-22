@@ -1757,7 +1757,7 @@ function ttsxThroughNodeIfNeeded(
     return { binary, prefix: [] };
   }
   const explicit =
-    process.platform === "win32"
+    host.platform === "win32"
       ? Object.entries(env).find(
           ([key]) => key.toUpperCase() === "TTSC_NODE_BINARY",
         )?.[1]
@@ -1767,7 +1767,7 @@ function ttsxThroughNodeIfNeeded(
     "-e",
     'process.stdout.write(JSON.stringify({bun:typeof globalThis.Bun === "object",registerHooks:typeof require("node:module").registerHooks === "function",executable:process.execPath}))',
   ];
-  for (const candidate of [explicit, process.execPath, "node"]) {
+  for (const candidate of [explicit, host.execPath, "node"]) {
     if (!candidate?.trim() || seen.has(candidate)) continue;
     seen.add(candidate);
     const observation = beginLintTrace();
