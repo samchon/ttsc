@@ -758,7 +758,6 @@ export function createExtension<C extends EditorClient>(props: {
         ),
       stopTimeout: STOP_TIMEOUT,
     });
-    warnedRelativeServerPaths.clear();
     const specs = resolveServerLaunchSpecs();
     if (specs.length === 0) {
       window.showErrorMessage(

@@ -467,9 +467,7 @@ function validateConditionKeys(mount: string, keys: string[]): void {
 }
 
 function isArrayIndexKey(key: string): boolean {
-  if (!/^(?:0|[1-9]\d*)$/.test(key)) return false;
-  const value = Number(key);
-  return value >= 0 && value < 0xffffffff && String(value) === key;
+  return /^(?:0|[1-9]\d*)$/.test(key) && Number(key) < 0xffffffff;
 }
 
 /**

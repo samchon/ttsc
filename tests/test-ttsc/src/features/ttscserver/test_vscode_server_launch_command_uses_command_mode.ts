@@ -21,6 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    match the extension contract.
  * 5. Compare the command of each other launcher kind, and quote a configured
  *    launcher that holds backslashes before a quote.
+ * 6. Build the executable of a shim whose working directory is a drive root, and
+ *    read the quoted arguments from the environment it starts with.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls createServerLaunchCommand for a JS launcher, a native launcher and a Windows .cmd launcher, plus executeCommandIDPrefix for two roots, and asserts command, args, windowsVerbatimArguments, the cmd /d /s /c payload and the full commandShimEnvironment.
  * @evidence contracts/testing.md#independent-expectations The expected argument vectors are authored literals (--stdio, --cwd=, the suppressed command IDs ttsc.lint.fixAll,ttsc.format.document, --execute-command-id-prefix=, --tsconfig=), the shim payload is the literal six-placeholder string, and the prefix is only required to match ttsc.vscode.<16 hex>. and to differ between roots.
@@ -138,5 +140,23 @@ export function test_vscode_server_launch_command_uses_command_mode() {
     commandOf('a\\"b.cmd', "win32").commandShimEnvironment!
       .TTSC_VSCODE_COMMAND_SHIM_ARG_0,
     '"a\\\\\\"b.cmd"',
+  );
+
+  // The working directory of a drive ends in a backslash, which would escape
+  // the closing quote.
+  const drive = { cwd: "C:\\", resolveFrom: "C:\\" };
+  const shim = mod.createServerExecutable("server.cmd", drive, "win32", {});
+  assert.equal(shim.options?.windowsVerbatimArguments, true);
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(shim.options!.env!).filter(([name]) =>
+        /^TTSC_VSCODE_COMMAND_SHIM_ARG_[0-2]$/.test(name),
+      ),
+    ),
+    {
+      TTSC_VSCODE_COMMAND_SHIM_ARG_0: '"server.cmd"',
+      TTSC_VSCODE_COMMAND_SHIM_ARG_1: '"--stdio"',
+      TTSC_VSCODE_COMMAND_SHIM_ARG_2: '"--cwd=C:\\\\"',
+    },
   );
 }

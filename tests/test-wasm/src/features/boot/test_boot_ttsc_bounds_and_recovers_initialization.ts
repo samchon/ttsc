@@ -1,5 +1,6 @@
 import { BootTtscWorkerTerminationError, bootTtsc } from "@ttsc/wasm";
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 
 import {
   FAKE_API,
@@ -30,16 +31,18 @@ function signal(): { promise: Promise<void>; resolve: () => void } {
  * 1. Stall fetch, abort it, observe the forwarded signal, assert phase-specific
  *    abort ownership and readiness callback cleanup, then retry the same key
  *    and resolve normally.
- * 2. Join and cancel a shared same-key fetch and retry it, and cancel a
+ * 2. Boot with a signal that is already aborted and fetch nothing, then boot with
+ *    a live one and leave no listener on it.
+ * 3. Join and cancel a shared same-key fetch and retry it, and cancel a
  *    different-URL pre-runtime boot and retry after its predecessor.
- * 3. Abort during Go readiness and prove queued and later boots are terminal.
- * 4. Fire stale Ready and Failed signals and prove no replacement bridge is
+ * 4. Abort during Go readiness and prove queued and later boots are terminal.
+ * 5. Fire stale Ready and Failed signals and prove no replacement bridge is
  *    exposed.
  *
  * @evidence contracts/testing.md#behavioral-verification bootTtsc releases canceled pre-runtime cache and queue entries, forwards fetch cancellation, and terminally rejects a started runtime rather than exposing a replacement bridge. Exact promise identity, cause, callback absence and run count detect poisoned retries or stale readiness.
  * @evidence contracts/testing.md#independent-expectations The caller cancellation contract permits retry only before go.run; after it starts the Worker must be replaced. Authored cause objects, expected error code, one runtime invocation and absent Ready/Failed slots are independent state oracles, not results copied from bootTtsc.
- * @evidence contracts/testing.md#distinguishing-cases Stalled fetch, same-key joining, different-URL queued cancellation, running-runtime abort and late Ready/Failed callbacks retain their separate failure populations. Successful same-key retries provide the pre-runtime positive controls.
- * @evidence contracts/testing.md#execution-ownership test_boot_ttsc_bounds_and_recovers_initialization uses signal latches and withBootStubs to call authored bootTtsc serially in Node. Its four named API populations own every abort/retry assertion; the controlled fetch/Go doubles require neither a Wasm artifact nor a Worker.
+ * @evidence contracts/testing.md#distinguishing-cases Stalled fetch, a signal aborted before the call, a listener left after success, same-key joining, different-URL queued cancellation, running-runtime abort and late Ready/Failed callbacks retain their separate failure populations. Successful same-key retries provide the pre-runtime positive controls.
+ * @evidence contracts/testing.md#execution-ownership test_boot_ttsc_bounds_and_recovers_initialization uses signal latches and withBootStubs to call authored bootTtsc serially in Node. Its five named API populations own every abort/retry assertion; the controlled fetch/Go doubles require neither a Wasm artifact nor a Worker.
  */
 export const test_boot_ttsc_bounds_and_recovers_initialization =
   async (): Promise<void> => {
@@ -86,6 +89,47 @@ export const test_boot_ttsc_bounds_and_recovers_initialization =
           wasmUrl: fetchUrl,
         });
         assert.equal(retried.api as unknown, FAKE_API);
+      },
+    );
+
+    const signaledApiName = "ttscBoundedSignaled";
+    const signaledUrl = "http://local/bounded-signaled.wasm";
+    let signaledFetches = 0;
+    await withBootStubs(
+      signaledApiName,
+      {
+        onFetch: async () => {
+          signaledFetches++;
+          return { ok: true, status: 200 };
+        },
+        onRun: async (runtime) => {
+          runtime.signalReady(FAKE_API);
+          return new Promise<void>(() => undefined);
+        },
+      },
+      async () => {
+        await assert.rejects(
+          bootTtsc({
+            apiName: signaledApiName,
+            wasmUrl: signaledUrl,
+            signal: AbortSignal.abort(new Error("canceled before the call")),
+          }),
+          /aborted while waiting for an earlier boot/,
+        );
+        assert.equal(signaledFetches, 0);
+
+        const controller = new AbortController();
+        const booted = bootTtsc({
+          apiName: signaledApiName,
+          wasmUrl: signaledUrl,
+          signal: controller.signal,
+        });
+        const listeners = () =>
+          getEventListeners(controller.signal, "abort").length;
+        assert.equal(listeners(), 1);
+        assert.equal((await booted).api as unknown, FAKE_API);
+        assert.equal(listeners(), 0, "a finished boot leaves the caller");
+        assert.equal(signaledFetches, 1);
       },
     );
 

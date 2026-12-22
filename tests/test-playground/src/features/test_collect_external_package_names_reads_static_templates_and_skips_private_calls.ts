@@ -19,7 +19,8 @@ import { collectExternalPackageNames } from "../../../../packages/playground/src
  *    declarations as positive controls.
  * 2. Hold substitution, escape, private-name, member and declaration-template
  *    lookalikes in the same source, each on its own statement.
- * 3. Require exactly the positive packages, in sorted order.
+ * 3. Require exactly the positive packages, in sorted order, and none of a
+ *    template that never closes.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls collectExternalPackageNames with one mixed source; the exact dependency list must name the static-template calls, the spread require and the quoted declarations, and omit every lookalike.
  * @evidence contracts/testing.md#independent-expectations ECMAScript string values, spread syntax and private names determine the positive literal names and private-call exclusion. The collector's documented discovery contract additionally omits escaped templates, even when their value is constant; this case verifies that deliberate lexical limitation rather than full ECMAScript constant evaluation.
@@ -49,4 +50,9 @@ export const test_collect_external_package_names_reads_static_templates_and_skip
       "j",
       "k",
     ]);
+    assert.deepEqual(
+      collectExternalPackageNames("require(`unfinished", []),
+      [],
+      "a template still being typed names no package",
+    );
   };

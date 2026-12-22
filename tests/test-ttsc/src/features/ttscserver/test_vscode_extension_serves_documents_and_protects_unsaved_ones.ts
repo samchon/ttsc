@@ -342,13 +342,16 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
     assert.equal(editor.clients.length, created);
     editor.serverPaths.set(at("a"), at("custom.js"));
     editor.serverPaths.set(at("b"), "relative.js");
-    await configure("ttsc.serverPath");
-    assert.deepEqual(
-      editor.take().filter((line) => line.startsWith("warning")),
-      [
-        "warning: ttsc.serverPath must be an absolute path; ignoring relative.js.",
-      ],
-    );
+    for (const change of ["the first change", "a later change"]) {
+      await configure("ttsc.serverPath");
+      assert.deepEqual(
+        editor.take().filter((line) => line.startsWith("warning")),
+        [
+          "warning: ttsc.serverPath must be an absolute path; ignoring relative.js.",
+        ],
+        `${change} tells once what is ignored`,
+      );
+    }
     assert.deepEqual(editor.running(), ["ttsc (a)", "ttsc (b)"]);
     const argumentsOf = (name: string): string =>
       (

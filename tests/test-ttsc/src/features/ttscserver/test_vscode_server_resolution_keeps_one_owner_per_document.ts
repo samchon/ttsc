@@ -19,7 +19,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification planNonOverlappingClientRoots, rootsToStopForTarget, rootsToStopForPlan and rootsInsideRemovedWorkspace return the literal root list of each row.
  * @evidence contracts/testing.md#independent-expectations Every list follows from the stated rule: one owner per path, a preferred root wins, and a running root outside the plan or below a removed folder stops.
- * @evidence contracts/testing.md#distinguishing-cases Both input orders, a target above and below a running client, a plan that is empty, one that names a running root and one that only contains it, and a removed folder beside a sibling.
+ * @evidence contracts/testing.md#distinguishing-cases Both input orders, two roots of one depth given out of order, a target above and below a running client, a plan that is empty, one that names a running root and one that only contains it, and a removed folder beside a sibling.
  * @evidence contracts/testing.md#execution-ownership This unit calls the planner over paths that do not exist below one temporary directory. That directory holds one entry, from whose name the default identity context reads the case rule without a process; no language client starts.
  */
 export function test_vscode_server_resolution_keeps_one_owner_per_document() {
@@ -53,6 +53,11 @@ export function test_vscode_server_resolution_keeps_one_owner_per_document() {
       "also in either order",
       mod.planNonOverlappingClientRoots([nested, root], root),
       [root],
+    ],
+    [
+      "roots of one depth are ordered by name",
+      mod.planNonOverlappingClientRoots([root, other]),
+      [other, root],
     ],
     [
       "a parent target stops the nested client",
