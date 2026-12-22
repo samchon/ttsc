@@ -28,7 +28,7 @@ func (r solidRule) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (r solidRule) Check(ctx *Context, node *shimast.Node) {
-  state := collectSolidState(ctx)
+  state := solidStateOf(ctx)
   if !state.hasSolid && r.name != "jsx-no-undef" {
     return
   }
@@ -95,6 +95,22 @@ type solidState struct {
   solidImport  map[string]string
   solidSymbols map[string]*shimast.Symbol
   signals      map[string]bool
+}
+
+// solidStateKey keeps the state of the typed rule apart from the one of the
+// source rules, whose Context has no checker to resolve the imports with.
+type solidStateKey struct{ typed bool }
+
+// solidStateOf returns the state every rule of the family reads. No rule changes
+// it, so the walk of a file builds it once.
+func solidStateOf(ctx *Context) *solidState {
+  key := solidStateKey{typed: ctx != nil && ctx.Checker != nil}
+  if cached, ok := ctx.fileValue(key); ok {
+    return cached.(*solidState)
+  }
+  state := collectSolidState(ctx)
+  ctx.setFileValue(key, state)
+  return state
 }
 
 func collectSolidState(ctx *Context) *solidState {

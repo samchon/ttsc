@@ -26,7 +26,7 @@ func (r testingLibraryRule) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (r testingLibraryRule) Check(ctx *Context, node *shimast.Node) {
-  state := collectTestingLibraryState(ctx)
+  state := testingLibraryStateOf(ctx)
   if !state.hasTestingLibrary && r.name != "no-dom-import" {
     return
   }
@@ -115,6 +115,19 @@ type testingLibraryState struct {
   renderQueries    map[string]bool
 }
 
+type testingLibraryStateKey struct{}
+
+// testingLibraryStateOf returns the state every rule of the family reads. No rule
+// changes it, so the walk of a file builds it once.
+func testingLibraryStateOf(ctx *Context) *testingLibraryState {
+  if cached, ok := ctx.fileValue(testingLibraryStateKey{}); ok {
+    return cached.(*testingLibraryState)
+  }
+  state := collectTestingLibraryState(ctx)
+  ctx.setFileValue(testingLibraryStateKey{}, state)
+  return state
+}
+
 func collectTestingLibraryState(ctx *Context) *testingLibraryState {
   state := &testingLibraryState{
     imported:         map[string]string{},
@@ -139,24 +152,19 @@ func collectTestingLibraryState(ctx *Context) *testingLibraryState {
     state.imports = append(state.imports, stmt)
     state.collectImport(stmt)
   }
-  walkDescendants(ctx.File.AsNode(), func(child *shimast.Node) {
-    if child == nil {
-      return
-    }
-    switch child.Kind {
-    case shimast.KindCallExpression:
-      state.calls = append(state.calls, child)
-    case shimast.KindPropertyAccessExpression:
-      state.propertyAccesses = append(state.propertyAccesses, child)
-    case shimast.KindVariableDeclaration:
-      state.variables = append(state.variables, child)
-      state.collectVariable(child)
-    case shimast.KindBindingElement:
-      state.bindingElements = append(state.bindingElements, child)
-    case shimast.KindJsxAttribute:
-      state.jsxAttributes = append(state.jsxAttributes, child)
-    }
-  })
+  if !state.hasTestingLibrary {
+    // Only no-dom-import runs here, and it reads the imports alone.
+    return state
+  }
+  nodes := fileNodesOf(ctx)
+  state.calls = nodes.byKind[shimast.KindCallExpression]
+  state.propertyAccesses = nodes.byKind[shimast.KindPropertyAccessExpression]
+  state.variables = nodes.byKind[shimast.KindVariableDeclaration]
+  state.bindingElements = nodes.byKind[shimast.KindBindingElement]
+  state.jsxAttributes = nodes.byKind[shimast.KindJsxAttribute]
+  for _, variable := range state.variables {
+    state.collectVariable(variable)
+  }
   return state
 }
 

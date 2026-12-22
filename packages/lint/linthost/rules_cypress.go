@@ -120,10 +120,7 @@ func (cypressAssertionBeforeScreenshot) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (cypressAssertionBeforeScreenshot) Check(ctx *Context, node *shimast.Node) {
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindCallExpression {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
     call := child.AsCallExpression()
     if call == nil || cypressCallMethod(call) != "screenshot" || !hasCypressRoot(call.Expression) {
       return
@@ -268,11 +265,8 @@ func (cypressRequireDataSelectors) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (cypressRequireDataSelectors) Check(ctx *Context, node *shimast.Node) {
-  constants := cypressStringConstants(node)
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindCallExpression {
-      return
-    }
+  constants := cypressStringConstants(ctx)
+  forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
     call := child.AsCallExpression()
     if cypressCallMethod(call) != "get" || !hasCypressRoot(call.Expression) {
       return
@@ -516,12 +510,9 @@ func previousChainHasAnyMethod(node *shimast.Node, methods ...string) bool {
   return false
 }
 
-func cypressStringConstants(node *shimast.Node) map[string]string {
+func cypressStringConstants(ctx *Context) map[string]string {
   constants := map[string]string{}
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindVariableDeclaration {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindVariableDeclaration, func(child *shimast.Node) {
     decl := child.AsVariableDeclaration()
     if decl == nil || decl.Initializer == nil || child.Parent == nil || child.Parent.Kind != shimast.KindVariableDeclarationList {
       return

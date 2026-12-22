@@ -127,7 +127,14 @@ type reactHooksFunction struct {
   refs        map[string]bool
 }
 
+type reactHooksFunctionsKey struct{}
+
+// newReactHooksAnalyzer reports through ctx. The function table is the same for
+// every rule of the family, so the walk of a file builds it once.
 func newReactHooksAnalyzer(ctx *Context, root *shimast.Node) *reactHooksAnalyzer {
+  if cached, ok := ctx.fileValue(reactHooksFunctionsKey{}); ok {
+    return &reactHooksAnalyzer{ctx: ctx, functions: cached.(map[*shimast.Node]*reactHooksFunction)}
+  }
   a := &reactHooksAnalyzer{
     ctx:       ctx,
     functions: map[*shimast.Node]*reactHooksFunction{},
@@ -152,6 +159,7 @@ func newReactHooksAnalyzer(ctx *Context, root *shimast.Node) *reactHooksAnalyzer
   for _, fn := range a.functions {
     a.collectFunctionBindings(fn)
   }
+  ctx.setFileValue(reactHooksFunctionsKey{}, a.functions)
   return a
 }
 
@@ -173,10 +181,7 @@ func (a *reactHooksAnalyzer) checkComponentHookFactories(root *shimast.Node) {
 }
 
 func (a *reactHooksAnalyzer) checkSetStateInRender(root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node == nil || node.Kind != shimast.KindCallExpression {
-      return
-    }
+  forEachFileNode(a.ctx, shimast.KindCallExpression, func(node *shimast.Node) {
     call := node.AsCallExpression()
     if call == nil {
       return
@@ -194,10 +199,7 @@ func (a *reactHooksAnalyzer) checkSetStateInRender(root *shimast.Node) {
 }
 
 func (a *reactHooksAnalyzer) checkSetStateInEffect(root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node == nil || node.Kind != shimast.KindCallExpression {
-      return
-    }
+  forEachFileNode(a.ctx, shimast.KindCallExpression, func(node *shimast.Node) {
     call := node.AsCallExpression()
     if call == nil {
       return
@@ -260,10 +262,7 @@ func (a *reactHooksAnalyzer) reportImmutableWrite(target *shimast.Node, reportNo
 }
 
 func (a *reactHooksAnalyzer) checkRefs(root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node == nil || node.Kind != shimast.KindPropertyAccessExpression {
-      return
-    }
+  forEachFileNode(a.ctx, shimast.KindPropertyAccessExpression, func(node *shimast.Node) {
     access := node.AsPropertyAccessExpression()
     if access == nil || identifierText(access.Name()) != "current" {
       return

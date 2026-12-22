@@ -27,16 +27,13 @@ type tanstackImports struct {
   imports    map[string]bool
 }
 
-func collectTanstackImports(root *shimast.Node) tanstackImports {
+func collectTanstackImports(ctx *Context) tanstackImports {
   imports := tanstackImports{
     values:     map[string]string{},
     namespaces: map[string]bool{},
     imports:    map[string]bool{},
   }
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindImportDeclaration {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindImportDeclaration, func(node *shimast.Node) {
     decl := node.AsImportDeclaration()
     if decl == nil || decl.ImportClause == nil {
       return
@@ -91,12 +88,9 @@ func collectTanstackImports(root *shimast.Node) tanstackImports {
   return imports
 }
 
-func collectImportNames(root *shimast.Node) map[string]bool {
+func collectImportNames(ctx *Context) map[string]bool {
   names := map[string]bool{}
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindImportDeclaration {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindImportDeclaration, func(node *shimast.Node) {
     decl := node.AsImportDeclaration()
     if decl == nil || decl.ImportClause == nil {
       return
@@ -380,13 +374,10 @@ func collectBindingIdentifierNames(node *shimast.Node, names map[string]bool, in
 }
 
 func runNoRestDestructuring(ctx *Context, root *shimast.Node) {
-  imports := collectTanstackImports(root)
+  imports := collectTanstackImports(ctx)
   tracked := map[string]bool{}
 
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindVariableDeclaration {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindVariableDeclaration, func(node *shimast.Node) {
     decl := node.AsVariableDeclaration()
     if decl == nil || decl.Initializer == nil {
       return
@@ -432,11 +423,8 @@ func runNoRestDestructuring(ctx *Context, root *shimast.Node) {
 }
 
 func runStableQueryClient(ctx *Context, root *shimast.Node) {
-  imports := collectTanstackImports(root)
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindNewExpression {
-      return
-    }
+  imports := collectTanstackImports(ctx)
+  forEachFileNode(ctx, shimast.KindNewExpression, func(node *shimast.Node) {
     expr := node.AsNewExpression()
     if expr == nil || newTanstackName(expr, imports) != "QueryClient" {
       return
@@ -503,13 +491,10 @@ func utf8FirstRune(text string) (rune, int) {
 }
 
 func runNoUnstableDeps(ctx *Context, root *shimast.Node) {
-  imports := collectTanstackImports(root)
+  imports := collectTanstackImports(ctx)
   tracked := map[string]bool{}
 
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindVariableDeclaration {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindVariableDeclaration, func(node *shimast.Node) {
     decl := node.AsVariableDeclaration()
     if decl == nil || decl.Initializer == nil {
       return
@@ -534,10 +519,7 @@ func runNoUnstableDeps(ctx *Context, root *shimast.Node) {
     collectBindingIdentifierNames(decl.Name(), tracked, false)
   })
 
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindCallExpression, func(node *shimast.Node) {
     call := node.AsCallExpression()
     if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) < 2 || !isReactDepsHook(call.Expression) {
       return
@@ -572,11 +554,8 @@ func isReactDepsHook(expr *shimast.Node) bool {
 }
 
 func runInfiniteQueryPropertyOrder(ctx *Context, root *shimast.Node) {
-  imports := collectTanstackImports(root)
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
+  imports := collectTanstackImports(ctx)
+  forEachFileNode(ctx, shimast.KindCallExpression, func(node *shimast.Node) {
     call := node.AsCallExpression()
     name := callTanstackName(call, imports)
     if name != "infiniteQueryOptions" && name != "useInfiniteQuery" && name != "useSuspenseInfiniteQuery" {
@@ -600,11 +579,8 @@ func runInfiniteQueryPropertyOrder(ctx *Context, root *shimast.Node) {
 }
 
 func runMutationPropertyOrder(ctx *Context, root *shimast.Node) {
-  imports := collectTanstackImports(root)
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
+  imports := collectTanstackImports(ctx)
+  forEachFileNode(ctx, shimast.KindCallExpression, func(node *shimast.Node) {
     call := node.AsCallExpression()
     if callTanstackName(call, imports) != "useMutation" {
       return
@@ -627,11 +603,8 @@ func runMutationPropertyOrder(ctx *Context, root *shimast.Node) {
 }
 
 func runNoVoidQueryFn(ctx *Context, root *shimast.Node) {
-  imports := collectTanstackImports(root)
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindPropertyAssignment {
-      return
-    }
+  imports := collectTanstackImports(ctx)
+  forEachFileNode(ctx, shimast.KindPropertyAssignment, func(node *shimast.Node) {
     prop := node.AsPropertyAssignment()
     if prop == nil || propertyKey(ctx.File, node) != "queryFn" {
       return
@@ -717,11 +690,8 @@ func isUndefinedLike(node *shimast.Node) bool {
 }
 
 func runPreferQueryOptions(ctx *Context, root *shimast.Node) {
-  imports := collectTanstackImports(root)
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
+  imports := collectTanstackImports(ctx)
+  forEachFileNode(ctx, shimast.KindCallExpression, func(node *shimast.Node) {
     call := node.AsCallExpression()
     name := callTanstackName(call, imports)
     if name == "" || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
@@ -737,12 +707,9 @@ func runPreferQueryOptions(ctx *Context, root *shimast.Node) {
 }
 
 func runExhaustiveDeps(ctx *Context, root *shimast.Node) {
-  imports := collectTanstackImports(root)
-  importNames := collectImportNames(root)
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindObjectLiteralExpression {
-      return
-    }
+  imports := collectTanstackImports(ctx)
+  importNames := collectImportNames(ctx)
+  forEachFileNode(ctx, shimast.KindObjectLiteralExpression, func(node *shimast.Node) {
     object := node.AsObjectLiteralExpression()
     if object == nil || !isTanstackOptionsArgument(node, imports) {
       return

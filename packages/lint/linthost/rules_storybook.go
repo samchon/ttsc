@@ -24,8 +24,8 @@ func (storybookAwaitInteractions) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (storybookAwaitInteractions) Check(ctx *Context, node *shimast.Node) {
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindCallExpression || storybookCallIsAwaited(child) || storybookCallIsReturned(child) {
+  forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
+    if storybookCallIsAwaited(child) || storybookCallIsReturned(child) {
       return
     }
     call := child.AsCallExpression()
@@ -45,10 +45,7 @@ func (storybookContextInPlayFunction) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (storybookContextInPlayFunction) Check(ctx *Context, node *shimast.Node) {
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindCallExpression {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
     call := child.AsCallExpression()
     if call == nil || !storybookIsPlayCall(call.Expression) {
       return
@@ -244,10 +241,7 @@ func (storybookNoRedundantStoryName) Check(ctx *Context, node *shimast.Node) {
       }
     }
   }
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindBinaryExpression {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindBinaryExpression, func(child *shimast.Node) {
     expr := child.AsBinaryExpression()
     if expr == nil || expr.OperatorToken == nil || expr.OperatorToken.Kind != shimast.KindEqualsToken {
       return
@@ -530,10 +524,7 @@ func (storybookUseStorybookExpect) Check(ctx *Context, node *shimast.Node) {
   if storybookHasNamedImport(ctx.File, "expect", "@storybook/test", "storybook/test", "@storybook/jest") {
     return
   }
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindCallExpression {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
     call := child.AsCallExpression()
     if call != nil && identifierText(call.Expression) == "expect" {
       ctx.Report(call.Expression, "Do not use global expect directly in the story. Import it from @storybook/test instead.")
