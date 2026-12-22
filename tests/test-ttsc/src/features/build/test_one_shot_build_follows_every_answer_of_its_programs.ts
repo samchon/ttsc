@@ -1,0 +1,356 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+import type { BuildEdges } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildEdges";
+import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
+import { runBuild } from "../../../../../packages/ttsc/src/compiler/internal/build/runBuild";
+import type { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
+import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies which programs a one-shot build runs, in which order, and what it
+ * makes of every way each can end.
+ *
+ * A build that goes on after a failed check writes outputs of a broken project,
+ * one that stops without the compiler's own errors hides them, and one that
+ * checks twice doubles the time of every build.
+ *
+ * 1. Run each population of plugins with and without emit; every program passes.
+ * 2. End each program in failure, with and without the receipt that says it
+ *    reported the whole Program, by a signal, and by a refused start.
+ * 3. Read the compiler's report: diagnostics, and the emitted files a verbose
+ *    build lists but a quiet one hides.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production build runs whole, from project selection to the merged result; the programs and the plugin load are supplied and record each request.
+ * @evidence contracts/testing.md#independent-expectations The programs of each row follow from the authored answers. Receipts are signed here as the native driver signs them.
+ * @evidence contracts/testing.md#distinguishing-cases A check that reports TypeScript errors and one that does not, transforms, both, none; analysis, emit and format; passed, failed, reported, unreported, forged, killed and unstarted.
+ * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned project; no program starts.
+ */
+export function test_one_shot_build_follows_every_answer_of_its_programs(): void {
+  const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-one-shot-"));
+  const at = (...parts: string[]): string => path.join(root, ...parts);
+  TestProject.writeFiles(root, {
+    "tsconfig.json": '{"compilerOptions":{"outDir":"dist"},"include":["src"]}',
+    "src/a.ts": "export {};\n",
+  });
+  const executable = (name: string): string => {
+    fs.writeFileSync(at(name), "");
+    return at(name);
+  };
+  const compiler = executable("tsc");
+  const plugin = (
+    name: string,
+    stage: ITtscLoadedNativePlugin["stage"],
+    reportsTypeScriptDiagnostics = false,
+  ): ITtscLoadedNativePlugin => ({
+    binary: executable(name),
+    config: { transform: name },
+    kind: "executable",
+    name,
+    reportsTypeScriptDiagnostics,
+    source: name,
+    stage,
+  });
+  const lint = plugin("lint", "check", true);
+  const audit = plugin("audit", "check");
+  const compile = plugin("compile", "transform");
+
+  type Answer = {
+    error?: Error;
+    /** The receipt of a whole report, or one signed for another process. */
+    receipt?: "own" | "foreign";
+    signal?: NodeJS.Signals;
+    status?: number;
+    stderr?: string;
+    stdout?: string;
+  };
+  let log: string[] = [];
+  const build = (
+    plugins: ITtscLoadedNativePlugin[],
+    options: RunBuildOptions,
+    answers: Record<string, Answer> = {},
+  ) => {
+    log = [];
+    const edges: BuildEdges = {
+      node: () => process.execPath,
+      plugins: function* () {
+        return { nativePlugins: plugins } as unknown as ReturnType<
+          typeof loadProjectPlugins
+        >;
+      },
+      resident: () => assert.fail("a one-shot build keeps no host"),
+      spawn: (binary, args, spawned) => {
+        const has = (flag: string) => args.includes(flag);
+        const verb =
+          binary !== compiler
+            ? args[0]!
+            : args[args.lastIndexOf("--noEmit") + 1] === "false" ||
+                !has("--noEmit")
+              ? [
+                  "emit",
+                  ...(has("--noEmitOnError") ? ["guarded"] : []),
+                  ...(has("--noCheck") ? ["unchecked"] : []),
+                ].join(" ")
+              : "check";
+        const request = `${path.basename(binary)} ${verb}`;
+        log.push(request);
+        assert.equal(spawned?.cwd, root, request);
+        if (binary === compiler)
+          assert.deepEqual(args.slice(0, 2), ["-p", at("tsconfig.json")]);
+        const answer = answers[request] ?? {};
+        const env = spawned!.env!;
+        const command = createHash("sha256");
+        for (const part of [
+          ...args,
+          ...[
+            "TTSC_TSGO_ARGS",
+            "TTSC_TSGO_ARGS_CWD",
+            "TTSC_SEMANTIC_CONFIG_PATH",
+            "TTSC_PLUGIN_CONFIG_DIR",
+            "TTSC_COMPILATION_SNAPSHOT",
+            "TTSC_LINKED_PLUGINS_JSON",
+          ].map((name) => env[name] ?? ""),
+        ])
+          command.update(part, "utf8").update("\0");
+        const receipt =
+          answer.receipt === undefined
+            ? ""
+            : `\n${env.TTSC_DIAGNOSTICS_COMPLETION_TOKEN} ${JSON.stringify({
+                command: command.digest("hex"),
+                pid: answer.receipt === "own" ? 7 : 8,
+              })}\n`;
+        const ended = answer.error === undefined && answer.signal === undefined;
+        return {
+          ...(answer.error === undefined ? {} : { error: answer.error }),
+          output: [],
+          pid: 7,
+          signal: answer.signal ?? null,
+          status: ended ? (answer.status ?? 0) : null,
+          stderr: (answer.stderr ?? "") + receipt,
+          stdout: answer.stdout ?? "",
+        };
+      },
+    };
+    return runBuild({
+      binary: compiler,
+      cwd: root,
+      edges,
+      plugins: plugins.map(({ config }) => config),
+      quiet: true,
+      tsconfig: at("tsconfig.json"),
+      ...options,
+    });
+  };
+
+  const emit: RunBuildOptions = { emit: true };
+  const analyze: RunBuildOptions = { emit: false };
+  const format: RunBuildOptions = { emit: false, format: true };
+  const whole: Answer = { receipt: "own" };
+  const typeError =
+    "src/a.ts(1,1): error TS2322: Type 'string' is not assignable to type 'number'.\n";
+  const broken: Answer = { status: 2, stdout: typeError };
+  for (const [name, plugins, options, answers, programs, status] of [
+    // 1. Every program passes.
+    ["compiler alone", [], emit, {}, ["tsc emit guarded"], 0],
+    ["analysis alone", [], analyze, {}, ["tsc check"], 0],
+    ["nothing to format", [], format, {}, [], 0],
+    [
+      "a whole check spares the emit its own",
+      [lint],
+      emit,
+      { "lint check": whole },
+      ["lint check", "tsc emit unchecked"],
+      0,
+    ],
+    [
+      "an emit after a check without a receipt checks itself",
+      [lint],
+      emit,
+      {},
+      ["lint check", "tsc emit"],
+      0,
+    ],
+    [
+      "a receipt of another process counts for nothing",
+      [lint],
+      emit,
+      { "lint check": { receipt: "foreign" } },
+      ["lint check", "tsc emit"],
+      0,
+    ],
+    ["analysis by the check", [lint], analyze, {}, ["lint check"], 0],
+    [
+      "a check without TypeScript errors",
+      [audit],
+      emit,
+      {},
+      ["audit check", "tsc check", "tsc emit unchecked"],
+      0,
+    ],
+    [
+      "analysis beside it",
+      [audit],
+      analyze,
+      {},
+      ["audit check", "tsc check"],
+      0,
+    ],
+    ["a transform emits", [compile], emit, {}, ["compile build"], 0],
+    ["a transform analyzes", [compile], analyze, {}, ["compile check"], 0],
+    [
+      "checks come before the transform",
+      [lint, audit, compile],
+      emit,
+      {},
+      ["lint check", "audit check", "compile build"],
+      0,
+    ],
+    [
+      "format writes and ends",
+      [lint, compile],
+      format,
+      {},
+      ["lint format"],
+      0,
+    ],
+    // 2. One program fails. Nothing is written after it.
+    ["the compiler's errors", [], emit, { "tsc emit guarded": broken }, ["tsc emit guarded"], 2],
+    [
+      "a whole failed check",
+      [lint, audit, compile],
+      emit,
+      { "lint check": { ...whole, status: 3 } },
+      ["lint check"],
+      3,
+    ],
+    [
+      "a failed check without a receipt",
+      [lint, audit, compile],
+      emit,
+      { "lint check": { status: 3 } },
+      ["lint check", "tsc check"],
+      3,
+    ],
+    [
+      "a killed check, whatever it reported",
+      [lint],
+      analyze,
+      { "lint check": { ...whole, signal: "SIGKILL" } },
+      ["lint check", "tsc check"],
+      1,
+    ],
+    [
+      "the second check fails",
+      [lint, audit],
+      analyze,
+      { "audit check": { ...whole, status: 4 } },
+      ["lint check", "audit check"],
+      4,
+    ],
+    [
+      "the compiler finds what the check does not report",
+      [audit],
+      emit,
+      { "tsc check": broken },
+      ["audit check", "tsc check"],
+      2,
+    ],
+    [
+      "a failed transform with a receipt",
+      [compile],
+      emit,
+      { "compile build": { ...whole, status: 5 } },
+      ["compile build"],
+      5,
+    ],
+    [
+      "a failed transform without one",
+      [compile],
+      emit,
+      { "compile build": { status: 5 } },
+      ["compile build", "tsc check"],
+      5,
+    ],
+    [
+      "a failed format",
+      [lint],
+      format,
+      { "lint format": { status: 6 } },
+      ["lint format"],
+      6,
+    ],
+  ] as [
+    string,
+    ITtscLoadedNativePlugin[],
+    RunBuildOptions,
+    Record<string, Answer>,
+    string[],
+    number,
+  ][]) {
+    const result = build(plugins, options, answers);
+    assert.deepEqual(log, programs, name);
+    assert.equal(result.status, status, name);
+  }
+
+  // Of a failure without a receipt, both the plugin's words and the compiler's
+  // own errors reach the user, and no error twice.
+  const both = build([lint], analyze, {
+    "lint check": { status: 3, stderr: `rule broken\n${typeError}` },
+    "tsc check": {
+      status: 2,
+      stdout: `${typeError}src/a.ts(1,2): error TS1005: ';' expected.\n`,
+    },
+  });
+  assert.equal(both.status, 3);
+  assert.match(both.stderr, /rule broken/);
+  assert.deepEqual(
+    both.diagnostics.map(({ code }) => code),
+    [2322, 1005],
+  );
+
+  for (const [request, plugins, message] of [
+    ["tsc emit guarded", [], /ttsc\.build: failed to spawn .*tsc: ENOENT/],
+    ["lint check", [lint], /ttsc\.check: failed to spawn .*lint: ENOENT/],
+    [
+      "compile build",
+      [compile],
+      /ttsc\.build: failed to spawn .*compile: ENOENT/,
+    ],
+  ] as [string, ITtscLoadedNativePlugin[], RegExp][]) {
+    assert.throws(
+      () => build(plugins, emit, { [request]: { error: new Error("ENOENT") } }),
+      message,
+    );
+    assert.deepEqual(log, [request]);
+  }
+
+  // 3. The compiler's report.
+  const written: Answer = { stdout: `TSFILE: ${at("dist", "a.js")}\n` };
+  const verbose = build(
+    [],
+    { ...emit, quiet: false },
+    { "tsc emit guarded": written },
+  );
+  assert.deepEqual(verbose.emittedFiles, [at("dist", "a.js")]);
+  assert.equal(
+    verbose.stdout,
+    [
+      `// ttsc: tsconfig=${at("tsconfig.json")} cwd=${root} sites=0 emit=true`,
+      "// ttsc: emitted=1 files",
+      `  + ${path.join("dist", "a.js")}`,
+      "",
+    ].join("\n"),
+  );
+  const failed = build([], emit, { "tsc emit guarded": broken });
+  assert.deepEqual(
+    failed.diagnostics.map(({ category, code, line }) => [
+      category,
+      code,
+      line,
+    ]),
+    [["error", 2322, 1]],
+  );
+}
