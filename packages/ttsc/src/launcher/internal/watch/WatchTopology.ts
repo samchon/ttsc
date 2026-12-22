@@ -704,7 +704,10 @@ export class WatchTopology {
    * is waited for.
    */
   private observeUnlistedProject(): void {
-    if (this.unlistedDirectories !== undefined) return;
+    if (this.unlistedDirectories !== undefined) {
+      if (this.pendingRoots.incomplete) this.pendingRoots.settle();
+      return;
+    }
     this.unlistedDirectories = new Set();
     this.beginLexicalTransaction();
     const since = this.compilerListings.values().next().value?.pendingSince;

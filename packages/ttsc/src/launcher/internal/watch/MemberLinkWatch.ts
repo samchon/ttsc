@@ -51,8 +51,16 @@ export class MemberLinkWatch {
   /** Whether a link moved since the members were handed over. */
   private stale = false;
 
-  /** Nothing is read or watched before the first `follow`. */
-  public constructor(private readonly topology: Owner) {
+  /**
+   * Nothing is read or watched before the first `follow`.
+   *
+   * @param readDirectory Lists a directory of packages; the filesystem's own by
+   *   default.
+   */
+  public constructor(
+    private readonly topology: Owner,
+    private readonly readDirectory: typeof fs.readdirSync = fs.readdirSync,
+  ) {
     this.places = new PlaceWatch({
       hears: topology.hears,
       moved: ({ path: link, target }) => targetOf(link) !== target,
@@ -109,16 +117,21 @@ export class MemberLinkWatch {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Only the holders visited now are kept.
    */
   public follow(files: ReadonlyMap<string, string>, since?: number): void {
-    if (files === this.files && !this.stale) return;
+    const members =
+      files === this.files
+        ? this.members
+        : new Set([...files.values()].map((file) => path.dirname(file)));
     this.files = files;
-    const members = new Set<string>();
-    for (const file of files.values()) members.add(path.dirname(file));
     if (
       !this.stale &&
-      members.size === this.members.size &&
-      [...members].every((directory) => this.members.has(directory))
-    )
+      (members === this.members ||
+        (members.size === this.members.size &&
+          [...members].every((directory) => this.members.has(directory))))
+    ) {
+      // A watch the system ended is opened again with the next build.
+      if (this.places.incomplete) this.places.settle();
       return;
+    }
     this.members = members;
     // One that moved before its event arrived is reported while the target the
     // build found is still known.
@@ -149,7 +162,11 @@ export class MemberLinkWatch {
       if (path.basename(directory) === "node_modules") continue;
       const holders = [path.join(directory, "node_modules")];
       for (const location of holders) {
-        const holder = readHolder(location, previous.get(location));
+        const holder = readHolder(
+          location,
+          previous.get(location),
+          this.readDirectory,
+        );
         if (holder === undefined) continue;
         this.holders.set(location, holder);
         holders.push(...holder.scopes);
@@ -319,6 +336,7 @@ type Owner = {
 function readHolder(
   location: string,
   last: Holder | undefined,
+  readDirectory: typeof fs.readdirSync,
 ): Holder | undefined {
   const readAt = Date.now();
   const changedAt = WatchFileSnapshot.changedAt(
@@ -330,7 +348,7 @@ function readHolder(
   const links = new Map<string, string>();
   const scopes: string[] = [];
   try {
-    for (const entry of fs.readdirSync(location, { withFileTypes: true })) {
+    for (const entry of readDirectory(location, { withFileTypes: true })) {
       const child = path.join(location, entry.name);
       entries.add(child);
       if (entry.isSymbolicLink()) links.set(child, targetOf(child));

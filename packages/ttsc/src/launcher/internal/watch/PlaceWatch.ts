@@ -12,8 +12,9 @@ import type { watchDirectory } from "./watchDirectory";
  *
  * Each place is heard through its directory, or the nearest one that exists,
  * without what lies deeper. A directory the topology hears already gets no
- * second watcher; the topology can hand its events over (`hear`). An event counts only when it names the next step to a place, and only the
- * place's own state then decides whether it moved.
+ * second watcher; the topology can hand its events over (`hear`). An event
+ * counts only when it names the next step to a place, and only the place's own
+ * state then decides whether it moved.
  *
  * @evidence contracts/common.md#principled-implementation An event only asks the question; the filesystem's present state answers it, again after a watch opened, since what happened before announced nothing.
  * @evidence contracts/common.md#clear-and-simple-design The caller says what a place is, whether it moved and what follows; this owner holds the places and their watchers.
@@ -28,11 +29,11 @@ export class PlaceWatch<Place extends { readonly path: string }> {
   private closed = false;
   /** The names that lead to a place, folded, by the directory they are due in. */
   private expected = new Map<string, Set<string>>();
+  /** Directories whose watch failed since an event last came from them. */
+  private readonly failed = new Set<string>();
   private held: readonly Place[] = [];
-  private readonly identities = new WeakMap<
-    DirectoryWatcher,
-    string | undefined
-  >();
+  /** The directory each watch was opened on. */
+  private readonly identities = new Map<string, string | undefined>();
   private opening = false;
   private scheduled: NodeJS.Immediate | undefined;
   /** The next entry due towards each place, folded, and whether it is one. */
@@ -45,6 +46,11 @@ export class PlaceWatch<Place extends { readonly path: string }> {
   /** The places waited at now. */
   public get places(): readonly Place[] {
     return this.held;
+  }
+
+  /** Whether a watch failed and is not open; `settle` opens it again. */
+  public get incomplete(): boolean {
+    return [...this.failed].some((directory) => !this.watchers.has(directory));
   }
 
   /** Whether an event still waits to be decided. */
@@ -84,6 +90,8 @@ export class PlaceWatch<Place extends { readonly path: string }> {
    */
   public settle(): void {
     let opened = true;
+    // One the system refused is not asked for again in this pass.
+    const refused = new Set<string>();
     while (opened && !this.closed) {
       opened = false;
       const moved = this.held.filter(this.owner.moved);
@@ -98,11 +106,17 @@ export class PlaceWatch<Place extends { readonly path: string }> {
         }
       }
       const directories = this.nearestDirectories();
-      for (const [directory, watcher] of this.watchers)
-        if (directoryIdentity(directory) !== this.identities.get(watcher)) {
-          watcher.close();
-          this.watchers.delete(directory);
-        }
+      for (const directory of this.failed)
+        if (!directories.has(directory)) this.failed.delete(directory);
+      for (const directory of refused) directories.delete(directory);
+      for (const [directory, identity] of this.identities) {
+        const watcher = this.watchers.get(directory);
+        if (watcher !== undefined && directoryIdentity(directory) === identity)
+          continue;
+        watcher?.close();
+        this.watchers.delete(directory);
+        this.identities.delete(directory);
+      }
       this.opening = true;
       try {
         syncWatchers(
@@ -115,6 +129,7 @@ export class PlaceWatch<Place extends { readonly path: string }> {
               physical,
               false,
               (_event, name, gap) => {
+                this.failed.delete(directory);
                 if (
                   name === null ||
                   gap === true ||
@@ -123,16 +138,13 @@ export class PlaceWatch<Place extends { readonly path: string }> {
                   this.schedule();
               },
             );
-            this.identities.set(watcher, identity);
+            this.identities.set(directory, identity);
             opened = true;
             return watcher;
           },
           (directory, error) => {
-            // A directory that went away has no watch; another one is nearer
-            // now.
-            if (this.opening && WatchPaths.isDirectory(directory))
-              this.owner.onError(error);
-            else this.schedule();
+            if (this.opening) refused.add(directory);
+            this.fail(directory, error);
           },
           () => !this.closed,
         );
@@ -140,6 +152,26 @@ export class PlaceWatch<Place extends { readonly path: string }> {
         this.opening = false;
       }
     }
+  }
+
+  /**
+   * Take the failure of a directory's watch.
+   *
+   * One whose directory went away or was replaced says no more than that, and
+   * the places are asked again. One whose directory stands is opened again once
+   * and reported when that fails too: a backend that ends every watch it opens
+   * would otherwise keep this thread busy without a word (samchon/ttsc#2495).
+   */
+  private fail(directory: string, error: unknown): void {
+    const stands =
+      WatchPaths.isDirectory(directory) &&
+      (this.opening ||
+        this.identities.get(directory) === directoryIdentity(directory));
+    if (!stands) return this.schedule();
+    const again = this.failed.has(directory);
+    this.failed.add(directory);
+    if (this.opening || again) this.owner.onError(error);
+    else this.schedule();
   }
 
   /**
@@ -181,6 +213,8 @@ export class PlaceWatch<Place extends { readonly path: string }> {
     this.scheduled = undefined;
     this.held = [];
     this.steps.clear();
+    this.failed.clear();
+    this.identities.clear();
     for (const watcher of this.watchers.values()) watcher.close();
     this.watchers.clear();
   }
