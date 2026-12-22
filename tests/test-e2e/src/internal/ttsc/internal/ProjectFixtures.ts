@@ -1,6 +1,8 @@
 import { TestProject } from "@ttsc/testing";
 import path from "node:path";
 
+import { enterScenarioTemporaryParent } from "../../enterScenarioTemporaryParent";
+
 /**
  * Copies a static authored project into a fresh temporary directory.
  *
@@ -35,5 +37,31 @@ export namespace ProjectFixtures {
     const root = TestProject.tmpdir(`ttsc-${name}-`, parent);
     TestProject.copyDirectory(source, root);
     return root;
+  }
+
+  /**
+   * Copy the named project outside the checkout, as its own workspace.
+   *
+   * The suite's temporary parent may lie inside the checkout, whose
+   * `pnpm-workspace.yaml` outranks a project's own installation. The default
+   * ttsc cache is then the repository's, which an earlier run may have filled. A
+   * case that observes its default cache takes its project from here.
+   *
+   * @evidence contracts/common.md#principled-implementation The copy lies under the scenario parent, which is verified to be outside the checkout, so no repository marker is among its ancestors.
+   * @evidence contracts/common.md#clear-and-simple-design The scenario parent owns the placement rule and `copy` owns the lookup; this only joins them.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The product resolves its default cache itself; the case selects no cache for it.
+   * @evidence contracts/common.md#meaningful-documentation Explains why the usual parent gives a project no cache of its own and which cases need this one.
+   * @evidence contracts/portability.md#os-neutral-implementation The scenario parent resolves physically on every platform.
+   * @evidence contracts/performance.md#efficient-algorithms One more directory allocation than `copy`.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each case needs a project no other case has built in.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The previous temporary variables return before the call does, and both directories are tracked and removed at process exit.
+   */
+  export function copyStandalone(name: string): string {
+    const restore = enterScenarioTemporaryParent();
+    try {
+      return copy(name);
+    } finally {
+      restore();
+    }
   }
 }

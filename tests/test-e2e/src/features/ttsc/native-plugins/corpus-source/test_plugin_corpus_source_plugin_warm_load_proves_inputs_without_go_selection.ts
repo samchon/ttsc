@@ -1,11 +1,11 @@
 import { TestProject } from "@ttsc/testing";
 import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 
+import { ProjectFixtures } from "../../../../internal/ttsc/internal/ProjectFixtures";
 import { SHARED_GO_BUILD_CACHE_DIR } from "../../../../internal/ttsc/internal/plugin-cache";
 import {
   assert,
   copyDirectory,
-  copyProject,
   fs,
   goPath,
   path,
@@ -44,11 +44,11 @@ import {
  * @evidence contracts/testing.md#execution-ownership The runtime batch invokes this named scenario after its native frontdoors; its body owns the three CLI launches and reads the trace it requested.
  * @evidence contracts/e2e.md#necessary-boundary Cross-process reuse exists only between real launches: a unit cannot show that a new process reads no bytes and starts no Go selection.
  * @evidence contracts/e2e.md#shared-execution The suite Go object cache is shared; the plugin cache, identities and answers start absent in this private project so the cold launch records exactly what the warm one reuses, and the edited launch mutates its own source, which the shared batch workspace forbids. This is one independent cold build and one rebuild.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The project, the copied transformer module and the private trace directory belong to this case; NODE_OPTIONS is emptied so runtime records are eligible; sources are settled to a past stamp so the separable-stamp rule can hold. Each launch finishes before the next starts.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The project is copied outside the checkout, so its default cache is its own and starts absent in every run; the copied transformer module and the private trace directory belong to this case too; NODE_OPTIONS is emptied so runtime records are eligible; sources are settled to a past stamp so the separable-stamp rule can hold. Each launch finishes before the next starts.
  * @evidence contracts/e2e.md#preserved-coverage New coverage; no existing assertion moved here.
  */
 export function test_plugin_corpus_source_plugin_warm_load_proves_inputs_without_go_selection(): void {
-  const root = copyProject("go-source-plugin");
+  const root = ProjectFixtures.copyStandalone("go-source-plugin");
   const transformer = path.join(root, "go-transformer");
   copyDirectory(
     path.join(workspaceRoot, "packages", "ttsc", "test", "go-transformer"),

@@ -1,8 +1,8 @@
 import { TestProject } from "@ttsc/testing";
 
+import { ProjectFixtures } from "../../../internal/ttsc/internal/ProjectFixtures";
 import {
   assert,
-  copyProject,
   fs,
   os,
   path,
@@ -35,11 +35,11 @@ import {
  * @evidence contracts/testing.md#execution-ownership The runtime batch invokes this named scenario; its body owns the three launches and reads the traces it requested.
  * @evidence contracts/e2e.md#necessary-boundary Whether a new process streams an executable exists only across real launches.
  * @evidence contracts/e2e.md#shared-execution No native plugin is built; the project and its caches are private to this case.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The copied project, its runtime cache and the private trace directories belong to this case; `NODE_OPTIONS` is emptied so runtime records are eligible. Each launch finishes before the next starts.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The project is copied outside the checkout, so its default cache is its own; its runtime cache and the private trace directories belong to this case too; `NODE_OPTIONS` is emptied so runtime records are eligible. Each launch finishes before the next starts.
  * @evidence contracts/e2e.md#preserved-coverage New coverage; no existing assertion moved here.
  */
 export function test_plain_launch_proves_its_runtime_and_compiler_without_streaming(): void {
-  const root = copyProject("plain-launch");
+  const root = ProjectFixtures.copyStandalone("plain-launch");
   const env = { NODE_OPTIONS: "", TTSC_CACHE_DIR: "" };
   const sink = process.env.TTSC_E2E_TRACE;
   const launch = (bin: string, args: string[], label: string) => {

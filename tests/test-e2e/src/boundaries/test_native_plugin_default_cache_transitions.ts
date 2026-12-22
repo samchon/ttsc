@@ -1,5 +1,4 @@
 import { TestProject } from "@ttsc/testing";
-import os from "node:os";
 
 import { test_ttsc_reclaims_dead_legacy_source_plugin_lock_e2e } from "../features/ttsc/native-plugins/source-plugin/test_ttsc_reclaims_dead_legacy_source_plugin_lock_e2e";
 import { ProjectFixtures } from "../internal/ttsc/internal/ProjectFixtures";
@@ -33,10 +32,7 @@ export async function test_native_plugin_default_cache_transitions(): Promise<vo
   // The checkout's workspace marker outranks an empty installation, so put
   // both projects outside the checkout. The nested project shares the default
   // installation without an explicit writer racing the installation marker.
-  const root = ProjectFixtures.copy(
-    "go-source-plugin",
-    process.env.E2E_INHERITED_TMPDIR ?? os.tmpdir(),
-  );
+  const root = ProjectFixtures.copyStandalone("go-source-plugin");
   const sibling = ProjectFixtures.copy("go-source-plugin", root);
   const modules = path.join(root, "node_modules");
   fs.mkdirSync(modules);
