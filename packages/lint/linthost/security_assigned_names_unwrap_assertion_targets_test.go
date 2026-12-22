@@ -32,7 +32,7 @@ let holder = { value: 0 };
 (holder.value as number) = input;
 `)
 
-  assigned := collectSecurityAssignedNames(file.AsNode())
+  assigned := collectSecurityAssignedNames(&Context{File: file})
   for _, name := range []string{
     "simple",
     "compound",

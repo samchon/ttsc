@@ -124,32 +124,32 @@ func (c *Context) reactDeclaredNames() map[string]bool {
   if cached, ok := c.fileValue(reactDeclaredNamesKey{}); ok {
     return cached.(map[string]bool)
   }
-  names := reactExtrasFileDeclaredNames(c.File.AsNode())
+  names := reactExtrasFileDeclaredNames(c)
   c.setFileValue(reactDeclaredNamesKey{}, names)
   return names
 }
 
 // reactExtrasFileDeclaredNames collects every name bound in the source file
 // by an import, function declaration, class declaration, variable
-// declaration, parameter, or enum declaration. The walk is whole-file because
+// declaration, parameter, or enum declaration. It reads the whole file because
 // JSX names resolve lexically in the surrounding closure, not against a single
-// statement list; membership in the returned set answers exactly what the old
-// per-name predicate did, so react/jsx-no-undef's findings are unchanged.
-func reactExtrasFileDeclaredNames(root *shimast.Node) map[string]bool {
+// statement list.
+func reactExtrasFileDeclaredNames(ctx *Context) map[string]bool {
   reactDeclaredNamesCollectCount.Add(1)
   names := map[string]bool{}
-  if root == nil {
-    return names
-  }
   add := func(name string) {
     if name != "" {
       names[name] = true
     }
   }
-  walkDescendants(root, func(child *shimast.Node) {
-    if child == nil {
-      return
-    }
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindFunctionDeclaration,
+    shimast.KindClassDeclaration,
+    shimast.KindVariableDeclaration,
+    shimast.KindParameter,
+    shimast.KindEnumDeclaration,
+    shimast.KindImportClause,
+  }, func(child *shimast.Node) {
     switch child.Kind {
     case shimast.KindFunctionDeclaration:
       if fn := child.AsFunctionDeclaration(); fn != nil {

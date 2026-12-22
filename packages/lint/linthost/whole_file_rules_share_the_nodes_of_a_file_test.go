@@ -19,7 +19,10 @@ import (
 //     over several kinds, and no list after the last walk.
 //  2. Give each binding rule an empty list and a checker that cannot answer.
 //     Require silence, because a rule that walks for itself asks the checker.
-//  3. Check two `var` declarations of one file. Require both fixes, then none
+//  3. Build the tables of the security, React, solid and prefer-readonly rules
+//     from the list of a file, then from an empty one, and require them empty
+//     too (#2524).
+//  4. Check two `var` declarations of one file. Require both fixes, then none
 //     once the names the first one left are emptied.
 //
 // @evidence contracts/testing.md#behavioral-verification Registered rules and the engine's own passes run over parsed files, and the lists, reports and fixes they leave are read.
@@ -98,6 +101,26 @@ func TestWholeFileRulesShareTheNodesOfAFile(t *testing.T) {
     if findings := check(name, file, memo, file.AsNode()); len(findings) != 0 {
       t.Errorf("%s walked the file for itself", name)
     }
+  }
+
+  file = parseTSXFile(t, "/virtual/tables.tsx", "import fs from 'fs';\nfs.a = 1;\nclass A {\n  private b = 1;\n  c() { this.b = 2; }\n}\nconst d = <A e=\"f\" />;\n")
+  tables := func(nodes *fileNodes) [4]int {
+    ctx := &Context{
+      File:     file,
+      Checker:  new(shimchecker.Checker),
+      fileMemo: &fileMemo{values: map[any]any{fileNodesKey{}: nodes}},
+    }
+    writes := 0
+    if len(nodes.lists) == 0 {
+      writes = len(preferReadonlyWrittenFields(ctx))
+    }
+    return [4]int{len(collectSecurityBindings(ctx).Modules), len(ctx.reactDeclaredNames()), len(collectSolidState(&Context{File: file, fileMemo: ctx.fileMemo}).jsxAttrs), writes}
+  }
+  if got, want := tables(newFileNodes(file)), [4]int{1, 3, 1, 0}; got != want {
+    t.Errorf("the tables of the file hold %v, want %v", got, want)
+  }
+  if got := tables(&fileNodes{}); got != [4]int{} {
+    t.Errorf("a table was built from another walk: %v", got)
   }
 
   file = parseTSFile(t, "/virtual/var.ts", "var a = 1;\nvar b = 2;\nuse(a, b);\nexport {};\n")

@@ -32,7 +32,7 @@ func (c *Context) securityBindings() securityBindings {
   if cached, ok := c.fileValue(securityBindingsKey{}); ok {
     return cached.(securityBindings)
   }
-  bindings := collectSecurityBindings(c.File)
+  bindings := collectSecurityBindings(c)
   c.setFileValue(securityBindingsKey{}, bindings)
   return bindings
 }
@@ -228,12 +228,9 @@ func (securityDetectNoCSRFBeforeMethodOverride) Name() string {
 func (securityDetectNoCSRFBeforeMethodOverride) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
-func (securityDetectNoCSRFBeforeMethodOverride) Check(ctx *Context, node *shimast.Node) {
+func (securityDetectNoCSRFBeforeMethodOverride) Check(ctx *Context, _ *shimast.Node) {
   seenCSRF := false
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindCallExpression {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
     call := child.AsCallExpression()
     _, method, ok := propertyAccessParts(call.Expression)
     if !ok {
@@ -453,8 +450,8 @@ func securityValueBindingModule(ctx *Context, identifier *shimast.Node) string {
 
   module := ""
   topLevelRequire := ""
-  walkDescendants(ctx.File.AsNode(), func(candidate *shimast.Node) {
-    if module != "" || candidate == nil {
+  forEachFileNodeOf(ctx, securityBindingKinds, func(candidate *shimast.Node) {
+    if module != "" {
       return
     }
     switch candidate.Kind {
@@ -589,21 +586,18 @@ type securityBindings struct {
   Static  map[string]bool
 }
 
-func collectSecurityBindings(file *shimast.SourceFile) securityBindings {
+// securityBindingKinds are the nodes that bind a name to a module.
+var securityBindingKinds = []shimast.Kind{shimast.KindImportDeclaration, shimast.KindVariableDeclaration}
+
+func collectSecurityBindings(ctx *Context) securityBindings {
   securityBindingsCollectCount.Add(1)
   bindings := securityBindings{
     Modules: map[string]string{},
     Named:   map[string]securityNamedBinding{},
     Static:  map[string]bool{},
   }
-  if file == nil {
-    return bindings
-  }
-  assigned := collectSecurityAssignedNames(file.AsNode())
-  walkDescendants(file.AsNode(), func(node *shimast.Node) {
-    if node == nil {
-      return
-    }
+  assigned := collectSecurityAssignedNames(ctx)
+  forEachFileNodeOf(ctx, securityBindingKinds, func(node *shimast.Node) {
     switch node.Kind {
     case shimast.KindImportDeclaration:
       collectSecurityImportBindings(node, bindings)
@@ -614,12 +608,9 @@ func collectSecurityBindings(file *shimast.SourceFile) securityBindings {
   return bindings
 }
 
-func collectSecurityAssignedNames(node *shimast.Node) map[string]bool {
+func collectSecurityAssignedNames(ctx *Context) map[string]bool {
   assigned := map[string]bool{}
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil {
-      return
-    }
+  forEachFileNodeOf(ctx, writeKinds, func(child *shimast.Node) {
     switch child.Kind {
     case shimast.KindBinaryExpression:
       expr := child.AsBinaryExpression()

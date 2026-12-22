@@ -43,6 +43,9 @@ func preferReadonlyIsPrivate(node *shimast.Node) bool {
 // preferReadonlyWritesKey separates this census from other file memo entries.
 type preferReadonlyWritesKey struct{}
 
+// preferReadonlyWriteKinds adds `delete`, which writes to a field but to no name.
+var preferReadonlyWriteKinds = append([]shimast.Kind{shimast.KindDeleteExpression}, writeKinds...)
+
 // preferReadonlyWrittenFields computes one census per file walk. The Engine's
 // memo ends with that walk, so changed files and later Checker instances never
 // inherit old declaration identities. Nested scopes still contribute writes.
@@ -51,7 +54,7 @@ func preferReadonlyWrittenFields(ctx *Context) map[*shimast.Node]bool {
     return cached.(map[*shimast.Node]bool)
   }
   written := map[*shimast.Node]bool{}
-  walkDescendants(ctx.File.AsNode(), func(node *shimast.Node) {
+  forEachFileNodeOf(ctx, preferReadonlyWriteKinds, func(node *shimast.Node) {
     switch node.Kind {
     case shimast.KindBinaryExpression:
       expr := node.AsBinaryExpression()

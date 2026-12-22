@@ -40,6 +40,11 @@ func TestRuleFamiliesReadOneWalkOfAFile(t *testing.T) {
       key: fileNodesKey{}, empty: noNodes,
     },
     {
+      source: "app.use(express.csrf());\napp.use(express.methodOverride());\n",
+      first:  "security/detect-no-csrf-before-method-override", next: "security/detect-no-csrf-before-method-override",
+      key: fileNodesKey{}, empty: noNodes,
+    },
+    {
       source: "import { useQuery, QueryClient } from '@tanstack/react-query';\nfunction App() {\n  const client = new QueryClient();\n  const { data, ...rest } = useQuery({});\n}\n",
       first:  "tanstack-query/stable-query-client", next: "tanstack-query/no-rest-destructuring",
       key: fileNodesKey{}, empty: noNodes,

@@ -132,34 +132,33 @@ func collectSolidState(ctx *Context) *solidState {
     state.imports = append(state.imports, stmt)
     state.collectImport(ctx, stmt)
   }
-  walkDescendants(ctx.File.AsNode(), func(child *shimast.Node) {
-    if child == nil {
+  nodes := fileNodesOf(ctx)
+  state.calls = nodes.ofKind(shimast.KindCallExpression)
+  state.newExprs = nodes.ofKind(shimast.KindNewExpression)
+  state.variables = nodes.ofKind(shimast.KindVariableDeclaration)
+  state.returns = nodes.ofKind(shimast.KindReturnStatement)
+  state.jsxAttrs = nodes.ofKind(shimast.KindJsxAttribute)
+  state.jsxElements = nodes.ofKind(shimast.KindJsxElement)
+  state.jsxExprs = nodes.ofKind(shimast.KindJsxExpression)
+  state.jsxSpreads = nodes.ofKind(shimast.KindJsxSpreadAttribute)
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindJsxOpeningElement,
+    shimast.KindJsxSelfClosingElement,
+  }, func(opening *shimast.Node) {
+    state.jsxOpenings = append(state.jsxOpenings, opening)
+  })
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindVariableDeclaration,
+    shimast.KindFunctionDeclaration,
+    shimast.KindFunctionExpression,
+    shimast.KindArrowFunction,
+  }, func(declaration *shimast.Node) {
+    if declaration.Kind == shimast.KindVariableDeclaration {
+      state.collectVariable(declaration)
       return
     }
-    switch child.Kind {
-    case shimast.KindCallExpression:
-      state.calls = append(state.calls, child)
-    case shimast.KindNewExpression:
-      state.newExprs = append(state.newExprs, child)
-    case shimast.KindVariableDeclaration:
-      state.variables = append(state.variables, child)
-      state.collectVariable(child)
-    case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression, shimast.KindArrowFunction:
-      state.functions = append(state.functions, child)
-      state.collectFunction(child)
-    case shimast.KindReturnStatement:
-      state.returns = append(state.returns, child)
-    case shimast.KindJsxAttribute:
-      state.jsxAttrs = append(state.jsxAttrs, child)
-    case shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement:
-      state.jsxOpenings = append(state.jsxOpenings, child)
-    case shimast.KindJsxElement:
-      state.jsxElements = append(state.jsxElements, child)
-    case shimast.KindJsxExpression:
-      state.jsxExprs = append(state.jsxExprs, child)
-    case shimast.KindJsxSpreadAttribute:
-      state.jsxSpreads = append(state.jsxSpreads, child)
-    }
+    state.functions = append(state.functions, declaration)
+    state.collectFunction(declaration)
   })
   return state
 }
