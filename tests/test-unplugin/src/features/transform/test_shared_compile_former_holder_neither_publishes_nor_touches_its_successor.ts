@@ -23,10 +23,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Assert B's publication and B's lock remain.
  * 4. Age a lock again and let two claims race to reclaim it: one holds the lock,
  *    the other waits for it, and takes it only once it is released.
+ * 5. Claim over locks another process left: one owned by a process that is gone,
+ *    one by a live process, and one without an owner, fresh and aged.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls claimSharedCompile directly; ages real lock directories, publishes successor then former-holder payloads, and asserts only the successor publication/token survive, with one winner among two reclaimers and final removal.
  * @evidence contracts/testing.md#independent-expectations Exclusive ownership requires a displaced token to authorize neither publication nor release. Literal successor scratch path and unequal owner tokens establish fencing independently of takeover computation.
- * @evidence contracts/testing.md#distinguishing-cases Owns stale takeover, late publication/release, two simultaneous reclaimers and subsequent acquisition after release. Every acquired holder is released even if an assertion fails, including pending reclaimers. Heartbeat modification times are not measured. No native host or cross-process contention is exercised.
+ * @evidence contracts/testing.md#distinguishing-cases Owns stale takeover, late publication/release, two simultaneous reclaimers and subsequent acquisition after release. Fresh locks separate a gone owner from a live one, and an unnamed lock is taken only once aged. Every acquired holder is released even if an assertion fails, including pending reclaimers. Heartbeat modification times are not measured. No native host or cross-process contention is exercised.
  * @evidence contracts/testing.md#execution-ownership Unit test: calls the real claimSharedCompile against a temporary store directory in one process, ageing the lock with utimes and awaiting the claims; publications are handwritten payloads. No compile, native host or second process runs.
  */
 export async function test_shared_compile_former_holder_neither_publishes_nor_touches_its_successor(): Promise<void> {
@@ -117,6 +119,34 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
     if (loser?.kind === "compile") loser.release();
     if (stale?.kind === "compile") stale.release();
     assert.equal(fs.existsSync(lock), false);
+
+    // Locks other processes left: a fresh one keeps a waiter only while its
+    // owner lives or is still to name itself, an aged one keeps none.
+    for (const [label, owner, aged, taken] of [
+      ["a process that is gone", `${0x7fffffff}:gone`, false, true],
+      ["a process that lives", `${process.pid}:here`, false, false],
+      ["no process yet", undefined, false, false],
+      ["no process for too long", undefined, true, true],
+    ] as const) {
+      fs.mkdirSync(lock);
+      if (owner !== undefined) fs.writeFileSync(path.join(lock, "owner"), owner);
+      if (aged) age();
+      let claimed = false;
+      const claim = acquire().then((value) => ((claimed = true), value));
+      const until = Date.now() + (taken ? 5_000 : 80);
+      while (!claimed && Date.now() < until)
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      assert.equal(claimed, taken, `a lock of ${label}`);
+      if (!taken) fs.rmSync(lock, { force: true, recursive: true });
+      const holder = await claim;
+      assert.equal(holder?.kind, "compile", label);
+      if (holder?.kind === "compile") holder.release();
+      assert.deepEqual(
+        fs.readdirSync(store).filter((entry) => entry.includes(".lock")),
+        [],
+        `${label}: nothing of the lock remains`,
+      );
+    }
   } finally {
     closing = true;
     for (const holder of holders) holder.release();
