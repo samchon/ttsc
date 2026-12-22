@@ -28,8 +28,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    one watcher, none is recursive, and another link in it starts nothing.
  * 2. Remove each link and create it anew with another target, as an install does:
  *    each step starts one build, though a build without the package came between
- *    them. Once the build reported the new members, moving
- *    the link back starts one again.
+ *    them. Once the build reported the new members, moving one link back in a
+ *    single step starts one again.
  * 3. Edit the file behind the moved directory link: its new target is watched.
  * 4. Remove every such member: the links are released. The directories of packages
  *    above the last source stay watched, since a declaration may still miss what
@@ -89,6 +89,15 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
     process.platform === "win32"
       ? fs.rmdirSync(location)
       : fs.unlinkSync(location);
+
+  // Any platform moves any link, so each takes another one.
+  const moving = (
+    { darwin: "extra", linux: "hop", win32: "whole" } as const
+  )[platform];
+  const move = (version: number): void => {
+    unlink(links[moving]);
+    link(target(moving, version), links[moving]);
+  };
 
   write(main, "export {};\n");
   const tsconfig = path.join(root, "tsconfig.json");
@@ -213,17 +222,16 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
       if (name !== "extra") assert.deepEqual(rest, []);
       assert.deepEqual(await report(), [], named(`${name} is built`));
       assert.deepEqual(watch.holders(), holders);
-
-      unlink(links[name]);
-      link(target(name, 1), links[name]);
-      assert.deepEqual((await watch.event(links[name]))[0], build);
-      assert.deepEqual(await report(), []);
     }
+    move(1);
+    assert.deepEqual((await watch.event(links[moving]))[0], build);
+    assert.deepEqual(await report(), []);
 
     // 3.
-    write(path.join(store("extra", 1), "index.d.ts"), "export {};\n");
+    const behind = path.join(fs.realpathSync.native(links.extra), "index.d.ts");
+    write(behind, "export {};\n");
     assert.deepEqual(
-      await watch.event(path.join(store("extra", 1), "index.d.ts"), "change"),
+      await watch.event(behind, "change"),
       [{ kind: "compiler", path: path.join(links.extra, "index.d.ts") }],
       named("the directory behind the link is watched"),
     );
@@ -248,14 +256,6 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
   present = names;
   await waitPastFileTimeSlack(base);
   const building = open();
-  // Any platform moves any link, so each takes another one.
-  const moving = (
-    { darwin: "extra", linux: "hop", win32: "whole" } as const
-  )[platform];
-  const move = (version: number): void => {
-    unlink(links[moving]);
-    link(target(moving, version), links[moving]);
-  };
   /** The builds no file explains. */
   const builds = async (): Promise<WatchInputChange[]> =>
     (await building.settled()).filter((change) => change.path === undefined);
