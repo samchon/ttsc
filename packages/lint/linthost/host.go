@@ -145,8 +145,8 @@ type loadProgramOptions struct {
   forceNoEmit        bool
   outDir             string
   semanticConfigPath string
-  // needsRuleChecker asks loadProgram to create a standalone checker for
-  // rules that need one checker spanning the project.
+  // needsRuleChecker builds the standalone checker with the Program, for a
+  // command whose rules are sure to read it. ruleChecker builds a missing one.
   needsRuleChecker bool
   // singleThreaded mirrors `tsgo --singleThreaded`: one checker, serial
   // parse/check/emit.
@@ -770,7 +770,7 @@ func (p *program) packageLint(
   fileCache *residentFileLintCache,
   affected affectedFileSet,
 ) *packageLint {
-  checkers := fileCheckers{shared: p.checker}
+  checkers := fileCheckers{standalone: p.ruleChecker}
   if p.tsProgram != nil && !p.borrowedChecker && engine.needsFileChecker && !engine.needsStandaloneFileChecker {
     ctx := context.Background()
     checkers.borrow = func(file *shimast.SourceFile) (*shimchecker.Checker, func()) {
@@ -818,6 +818,16 @@ func (p *program) affectedFiles() affectedFileSet {
     p.affectedComputed = true
   }
   return p.affected
+}
+
+// ruleChecker returns the standalone checker of the current generation, and
+// builds it for the first rule that needs one. Project rules run one after
+// another and lintPackages asks before its workers start, so no two callers meet.
+func (p *program) ruleChecker() *shimchecker.Checker {
+  if p.checker == nil && p.tsProgram != nil && !p.borrowedChecker {
+    p.checker, _ = shimchecker.NewChecker(p.tsProgram, nil)
+  }
+  return p.checker
 }
 
 // checkerForFile lends a checker that can read file, with its release. A host
@@ -985,7 +995,6 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
   if !ok {
     return 0, 0, false
   }
-  hadChecker := p.checker != nil
   var before []*shimast.SourceFile
   if p.tsProgram != nil {
     before = append([]*shimast.SourceFile(nil), p.tsProgram.SourceFiles()...)
@@ -994,14 +1003,11 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
     if p.sourceFileByPath(path) == nil {
       continue
     }
-    if p.applyChangeWithChecker(path, false) {
+    if p.applyChange(path) {
       updates++
     } else {
       loads++
     }
-  }
-  if hadChecker && p.checker == nil && p.tsProgram != nil {
-    p.checker, _ = shimchecker.NewChecker(p.tsProgram, nil)
   }
   after := []*shimast.SourceFile(nil)
   if p.tsProgram != nil {
@@ -1055,7 +1061,7 @@ func replacedSources(before, after []*shimast.SourceFile) int {
 
 // applyChange incrementally updates the resident Program for one changed file:
 // tsgo re-parses only that file and reuses every other file's AST, and the
-// optional standalone lint checker is rebuilt over the new Program. File
+// standalone lint checker is dropped, for ruleChecker to build again. File
 // checker leases always come from the current Program. The caller has already
 // confirmed absPath is a known source file; a config edit or a new/removed file
 // is handled by a full reload upstream, not here. tsgo returns a rebuilt Program
@@ -1066,10 +1072,6 @@ func replacedSources(before, after []*shimast.SourceFile) int {
 // file name. A file whose disk text, read once more, equals the parsed text
 // keeps the generation and returns true.
 func (p *program) applyChange(absPath string) bool {
-  return p.applyChangeWithChecker(absPath, true)
-}
-
-func (p *program) applyChangeWithChecker(absPath string, rebuildChecker bool) bool {
   if p == nil || p.tsProgram == nil {
     return false
   }
@@ -1122,13 +1124,7 @@ func (p *program) applyChangeWithChecker(absPath string, rebuildChecker bool) bo
       p.physicalPaths.forget(absoluteProjectPath(p.cwd, absPath))
       p.physicalPaths.forget(absoluteProjectPath(p.cwd, string(name)))
     }
-    if p.checker != nil {
-      if rebuildChecker {
-        p.checker, _ = shimchecker.NewChecker(newProg, nil)
-      } else {
-        p.checker = nil
-      }
-    }
+    p.checker = nil
   }
   // The prior cycle described the pre-edit Program; drop it so the next verb
   // re-evaluates its rules over the updated ASTs.
@@ -1609,7 +1605,7 @@ func (p *program) projectEvaluation(identity publicrule.ProjectIdentity, files [
   evaluation := &projectEvaluation{
     identity: identity,
     files:    files,
-    checker:  p.checker,
+    checker:  p.ruleChecker,
     reader:   p.inputReader,
     results:  results,
     memo:     p.cycleMemo,

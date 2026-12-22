@@ -22,13 +22,13 @@ import (
 // explicit and cheap.
 var residentPrograms *residentProgramCache
 
-// residentProgramCache holds one loaded Program per (cwd, tsconfig, checker)
-// slot, qualified by the current argument observation. A resident daemon pays
-// the cold NewProgram parse+bind and the standalone
-// checker build once, then reuses them across LSP verbs until a document change
-// invalidates the cache. The expensive work is the parse+bind+checker; the
-// per-verb rule walk is re-run each time (see acquire) because different verbs
-// resolve different rule sets.
+// residentProgramCache holds one loaded Program per (cwd, tsconfig) slot,
+// qualified by the current argument observation. A resident daemon pays the cold
+// NewProgram parse+bind once and reuses it across LSP verbs until a document
+// change invalidates the cache. The first verb whose rules read a checker builds
+// it over that Program (see program.ruleChecker). The per-verb rule walk is
+// re-run each time (see acquire) because different verbs resolve different rule
+// sets.
 type residentProgramCache struct {
   mu      sync.Mutex
   entries map[string]*program
@@ -38,14 +38,9 @@ func newResidentProgramCache() *residentProgramCache {
   return &residentProgramCache{entries: map[string]*program{}}
 }
 
-// residentProgramKey identifies one cached Program. The checker suffix keeps a
-// checker-free Program from being handed to a verb whose rules read one.
-func residentProgramKey(opts *lspCommandOptions, needsChecker bool) string {
-  key := opts.cwd + "\x00" + opts.tsconfig + "\x00"
-  if needsChecker {
-    key += "checker"
-  }
-  return key
+// residentProgramKey identifies one cached Program.
+func residentProgramKey(opts *lspCommandOptions) string {
+  return opts.cwd + "\x00" + opts.tsconfig
 }
 
 // acquire returns a warm Program for the key, building and caching it on a miss.
@@ -55,16 +50,10 @@ func residentProgramKey(opts *lspCommandOptions, needsChecker bool) string {
 // ASTs and checker. The returned close func is a no-op: a cached Program
 // outlives the verb and is released only by invalidate or daemon exit.
 //
-// One project keeps one Program. A checker-bearing Program answers a verb that
-// needs no checker, and a verb that does need one releases the checker-free
-// entry it supersedes, so the daemon's memory does not depend on which verb the
-// editor happened to ask for first.
+// One project keeps one Program, whether or not a verb's rules read a checker.
 // Argument and response-file observations are refreshed before a hit; a changed
 // or incomplete profile retires the old slot instead of accumulating versions.
-func (c *residentProgramCache) acquire(
-  opts *lspCommandOptions,
-  needsChecker bool,
-) (*program, []*shimast.Diagnostic, func(), error) {
+func (c *residentProgramCache) acquire(opts *lspCommandOptions) (*program, []*shimast.Diagnostic, func(), error) {
   arguments, err := prepareCompilerArguments(opts.cwd, cachedvfs.From(osvfs.FS()), nil, "")
   if err != nil {
     return nil, nil, noopClose, err
@@ -72,15 +61,13 @@ func (c *residentProgramCache) acquire(
   if len(arguments.diagnostics) != 0 {
     return nil, arguments.diagnostics, noopClose, nil
   }
-  key := residentProgramKey(opts, needsChecker)
+  key := residentProgramKey(opts)
   c.mu.Lock()
   defer c.mu.Unlock()
-  for _, candidate := range []string{residentProgramKey(opts, false), residentProgramKey(opts, true)} {
-    if previous := c.entries[candidate]; previous != nil &&
-      (!arguments.reusable || !previous.argumentsReusable || previous.argumentIdentity != arguments.identity) {
-      previous.close()
-      delete(c.entries, candidate)
-    }
+  if previous := c.entries[key]; previous != nil &&
+    (!arguments.reusable || !previous.argumentsReusable || previous.argumentIdentity != arguments.identity) {
+    previous.close()
+    delete(c.entries, key)
   }
   if prog, ok := c.entries[key]; ok {
     // Drop the prior verb's project-cycle memo so this verb's engine re-runs.
@@ -88,23 +75,10 @@ func (c *residentProgramCache) acquire(
     prog.identity.LifecycleID = nextLifecycleID()
     return prog, nil, noopClose, nil
   }
-  if !needsChecker {
-    // A Program that has a checker satisfies a verb that needs none. Without
-    // this the daemon would hold two Programs for one project as soon as a
-    // checker-free verb (lsp-hints, whose publishers declined a checker) joined
-    // a checker-bearing one (lsp-diagnostics with a type-aware rule enabled) —
-    // doubling the memory the resident cache exists to bound.
-    if prog, ok := c.entries[residentProgramKey(opts, true)]; ok {
-      prog.projectCycle = nil
-      prog.identity.LifecycleID = nextLifecycleID()
-      return prog, nil, noopClose, nil
-    }
-  }
   load := func() (*program, []*shimast.Diagnostic, error) {
     return loadProgram(opts.cwd, opts.tsconfig, applyEditorLoadOptions(loadProgramOptions{
       arguments:          arguments,
       forceNoEmit:        true,
-      needsRuleChecker:   needsChecker,
       projectIdentity:    opts.projectIdentity,
       semanticConfigPath: opts.semanticConfigPath,
     }))
@@ -122,18 +96,6 @@ func (c *residentProgramCache) acquire(
     // no Program to cache, so the next verb loads again. tsgo owns these
     // diagnostics.
     return prog, diags, noopClose, nil
-  }
-  if needsChecker {
-    // The checker-free entry for this project, if one exists, is now redundant:
-    // every verb that could use it can use this one. Releasing it here is what
-    // keeps the invariant at one Program per project in both arrival orders.
-    // Requests are served serially by the RunLSPServe loop, so no verb still
-    // holds the Program being closed.
-    plain := residentProgramKey(opts, false)
-    if previous, ok := c.entries[plain]; ok {
-      previous.close()
-      delete(c.entries, plain)
-    }
   }
   c.entries[key] = prog
   return prog, nil, noopClose, nil
@@ -178,13 +140,14 @@ func (c *residentProgramCache) applyChanges(
 // close func the verb must defer. Outside a resident daemon (residentPrograms
 // nil) it builds a fresh Program exactly as before and returns its real close,
 // so the spawn-per-verb path is unchanged. Inside a daemon it returns the warm
-// cached Program and a no-op close.
+// cached Program and a no-op close. With needsChecker a fresh Program brings the
+// checker the verb's rules read; the cached one builds it for the first reader.
 func acquireProgram(
   opts *lspCommandOptions,
   needsChecker bool,
 ) (*program, []*shimast.Diagnostic, func(), error) {
   if residentPrograms != nil {
-    return residentPrograms.acquire(opts, needsChecker)
+    return residentPrograms.acquire(opts)
   }
   prog, diags, err := loadProgram(opts.cwd, opts.tsconfig, loadProgramOptions{
     forceNoEmit:        true,
@@ -340,12 +303,12 @@ func (w *serveRequestStderr) message() string {
 //
 // @evidence contracts/common.md#principled-implementation Explicit read verbs preserve one-shot result semantics while fixed project options and compiler-compatible source transitions determine warm Program reuse; write commands keep their separate temporary-workspace ownership.
 // @evidence contracts/common.md#clear-and-simple-design One serial protocol loop owns caches and dispatch; per-verb computation retains its existing responsibility and project-cycle state is reset at acquisition.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler incremental updates and explicit reloads handle supported source transitions; a checker-bearing Program legitimately serves checker-free requests without disguising missing checker capability.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler incremental updates and explicit reloads handle supported source transitions; a rule that needs a checker gets one over the Program at hand, so a missing checker is never disguised.
 // @evidence contracts/common.md#meaningful-documentation Native prose distinguishes resident read verbs, one-shot writes, streams, resource release and failure channels; paragraphs and tags follow documentation guidance.
 // @evidence contracts/portability.md#os-neutral-implementation Changed file URIs pass through native URI conversion and physical project identity helpers, so source matching uses compiler paths instead of assumed drive spelling or case folding.
 // @evidence contracts/performance.md#efficient-algorithms Each line is read and parsed, and changed/external URI bytes are normalized before the chosen verb. For each retained Program, the compiler's path index resolves changed sources. Each distinct source is considered for an update once and checked in the current Program after preceding updates. Unknown paths may need a physical path lookup. Compiler and verb workloads remain input-dependent, and marshaling and encoding add payload bytes and buffers.
-// @evidence contracts/performance.md#reuse-equivalent-work Fixed session options define Program keys, and caller-reported compatible changed sources use compiler updates; unknown non-external topology changes drop entries and checker-bearing entries satisfy checker-free requests. Acquisition clears the previous project-cycle memo before each reused evaluation. Rule-config memo reuse separately validates recorded config files, dependency fingerprints and auto-discovery topology. Omitted changes or incorrect external classifications are not independently discovered by this protocol, and effectful verb results have no address-only cache.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Within the supported single fixed-project session, one current Program entry is retained; upgrades/invalidation/exit drop standalone checkers and references. The latest project-cycle memo can remain until the next acquisition/update/invalidation. The rule memo holds one resolver snapshot, while executable config caches retain separate process/disk history without eviction here. Deferred session cleanup clears the global caches, and streams remain caller-owned. Input/response, Program and dependency bytes have no fixed cap or caller deadline; blocked streams/evaluators can keep the synchronous session alive.
+// @evidence contracts/performance.md#reuse-equivalent-work Fixed session options define Program keys, and caller-reported compatible changed sources use compiler updates; unknown non-external topology changes drop entries, and the first reader of a generation builds its standalone checker. Acquisition clears the previous project-cycle memo before each reused evaluation. Rule-config memo reuse separately validates recorded config files, dependency fingerprints and auto-discovery topology. Omitted changes or incorrect external classifications are not independently discovered by this protocol, and effectful verb results have no address-only cache.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Within the supported single fixed-project session, one current Program entry is retained; updates/invalidation/exit drop standalone checkers and references. The latest project-cycle memo can remain until the next acquisition/update/invalidation. The rule memo holds one resolver snapshot, while executable config caches retain separate process/disk history without eviction here. Deferred session cleanup clears the global caches, and streams remain caller-owned. Input/response, Program and dependency bytes have no fixed cap or caller deadline; blocked streams/evaluators can keep the synchronous session alive.
 func RunLSPServe(in io.Reader, out io.Writer, args []string) int {
   return runLSPServeWithIO(in, out, os.Stderr, args)
 }

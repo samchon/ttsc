@@ -16,7 +16,9 @@ import (
 type projectEvaluation struct {
   identity publicrule.ProjectIdentity
   files    []*shimast.SourceFile
-  checker  *shimchecker.Checker
+  // checker supplies the checker of the first rule that runs and needs one; nil
+  // has none to give.
+  checker func() *shimchecker.Checker
   // reader records the reads of the cycle; nil reads without recording.
   reader *projectInputReader
   // results keeps the results between cycles; nil keeps none.

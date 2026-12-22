@@ -180,7 +180,7 @@ func (e *Engine) evaluateProject(
   files []*shimast.SourceFile,
   checker *shimchecker.Checker,
 ) *projectCycle {
-  return e.evaluateProjectCycle(&projectEvaluation{identity: identity, files: files, checker: checker})
+  return e.evaluateProjectCycle(&projectEvaluation{identity: identity, files: files, checker: func() *shimchecker.Checker { return checker }})
 }
 
 // evaluateProjectCycle runs every active project rule once, or takes over the
@@ -223,9 +223,9 @@ func (e *Engine) evaluateProjectCycle(evaluation *projectEvaluation) *projectCyc
     // anyway would let such a rule read the checker and keep working while its
     // own declaration says it does not — until the day the engine acts on that
     // declaration and the rule faults far from the marker that caused it.
-    ruleChecker := evaluation.checker
-    if adapter.declinesTypeChecker {
-      ruleChecker = nil
+    var ruleChecker *shimchecker.Checker
+    if !adapter.declinesTypeChecker && evaluation.checker != nil {
+      ruleChecker = evaluation.checker()
     }
     reporter := &projectReporter{active: true, severity: publicrule.Severity(setting.Severity)}
     context := publicrule.NewProjectContext(

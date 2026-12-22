@@ -55,7 +55,7 @@ export const all = [base, dep, manifest, data];
   opts := &lspCommandOptions{cwd: root, tsconfig: filepath.Join(root, "tsconfig.json")}
   acquire := func() *program {
     t.Helper()
-    prog, diags, _, err := residentPrograms.acquire(opts, false)
+    prog, diags, _, err := residentPrograms.acquire(opts)
     if err != nil || prog == nil || len(diags) != 0 {
       t.Fatalf("acquire: program=%v diagnostics=%v error=%v", prog != nil, diags, err)
     }

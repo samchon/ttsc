@@ -16,7 +16,6 @@ import (
   "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimchecker "github.com/microsoft/typescript-go/shim/checker"
   "github.com/microsoft/typescript-go/shim/tsoptions"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
@@ -283,15 +282,8 @@ func (l *siblingLint) prepare(prog *program, consulted *consultedWorkspaceInputs
     return true, nil
   }
 
-  // Ensure a checker is available if the sibling's Engine requires one.
-  if engine.needsStandalone && prog.checker == nil {
-    if prog.borrowedChecker {
-      return false, errors.New("@ttsc/lint: the loaded Program has no checker")
-    }
-    if prog.tsProgram != nil {
-      prog.checker, _ = shimchecker.NewChecker(prog.tsProgram, nil)
-    }
-  } else if engine.needsTypeChecker && prog.borrowedChecker && prog.checker == nil {
+  // A borrowed Program cannot build the checker its owner left out.
+  if engine.needsTypeChecker && prog.borrowedChecker && prog.checker == nil {
     return false, errors.New("@ttsc/lint: the loaded Program has no checker")
   }
 

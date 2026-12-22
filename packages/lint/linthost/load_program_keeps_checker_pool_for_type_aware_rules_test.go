@@ -149,7 +149,7 @@ func TestLoadProgramKeepsCheckerPoolForTypeAwareRules(t *testing.T) {
   }
 
   resident := newResidentProgramCache()
-  residentLSP, residentLSPDiags, _, err := resident.acquire(lspOptions, false)
+  residentLSP, residentLSPDiags, _, err := resident.acquire(lspOptions)
   if err != nil {
     t.Fatal(err)
   }

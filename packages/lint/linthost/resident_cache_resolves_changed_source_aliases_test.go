@@ -22,7 +22,7 @@ func TestResidentCacheResolvesChangedSourceAliases(t *testing.T) {
   opts := &lspCommandOptions{cwd: root, tsconfig: filepath.Join(root, "tsconfig.json")}
   cache := newResidentProgramCache()
   defer cache.invalidate()
-  warm, diags, _, err := cache.acquire(opts, true)
+  warm, diags, _, err := cache.acquire(opts)
   if err != nil || warm == nil || len(diags) != 0 {
     t.Fatalf("initial Program: program=%v, diagnostics=%v, error=%v", warm != nil, diags, err)
   }
@@ -36,7 +36,7 @@ func TestResidentCacheResolvesChangedSourceAliases(t *testing.T) {
     t.Fatal(aliasErr)
   }
   cache.applyChanges([]string{alternate}, nil)
-  current, diags, _, err := cache.acquire(opts, true)
+  current, diags, _, err := cache.acquire(opts)
   if err != nil || current == nil || len(diags) != 0 {
     t.Fatalf("current Program: program=%v, diagnostics=%v, error=%v", current != nil, diags, err)
   }

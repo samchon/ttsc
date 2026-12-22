@@ -54,7 +54,7 @@ func TestCompilerArgumentsPreserveInvocationContext(t *testing.T) {
   opts := &lspCommandOptions{cwd: b, tsconfig: "tsconfig.json", pluginsJSON: lintManifest(t)}
   acquire := func() *program {
     t.Helper()
-    prog, diagnostics, _, err := cache.acquire(opts, false)
+    prog, diagnostics, _, err := cache.acquire(opts)
     if err != nil || len(diagnostics) != 0 || prog == nil {
       t.Fatalf("resident load: %v / %v", err, diagnostics)
     }

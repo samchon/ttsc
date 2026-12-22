@@ -18,6 +18,8 @@ type borrowFileChecker func(*shimast.SourceFile) (*shimchecker.Checker, func())
 type fileCheckers struct {
   // shared is the one checker of every file when borrow is nil.
   shared *shimchecker.Checker
+  // standalone supplies shared once a file needs types; nil keeps shared.
+  standalone func() *shimchecker.Checker
   // borrow leases the Program's checker of one file.
   borrow borrowFileChecker
   // owner names that checker without a lease, to queue files that share it.
@@ -432,6 +434,12 @@ func lintPackages(packages []*packageLint, workers int) [][]*Finding {
     workers = 1
   }
   runWorkers(workers, len(all), func(i int) { all[i].prepare() })
+  // The walks read the checker at the same time, so it is there before them.
+  for _, f := range all {
+    if checkers := &f.lint.checkers; f.passes&typedPass != 0 && checkers.borrow == nil && checkers.standalone != nil {
+      checkers.shared, checkers.standalone = checkers.standalone(), nil
+    }
+  }
 
   lanes := map[*shimchecker.Checker]int{}
   var steps [][]laneStep

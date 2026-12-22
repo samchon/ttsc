@@ -492,13 +492,15 @@ func runProject(opts *subcommandOpts) (code int) {
   // shell's `PWD`.
   engine.SetCurrentDirectory(opts.cwd)
 
+  // The findings of an earlier run can leave no rule that reads a checker.
+  restoresFindings := opts.checkIncrementalDir != ""
   prog, parseDiags, err := loadProgram(opts.cwd, opts.tsconfig, loadProgramOptions{
     forceEmit:          opts.emit,
     observeInputs:      opts.checkObservationsJSON != "",
     forceNoEmit:        opts.noEmit,
     outDir:             opts.outDir,
     semanticConfigPath: opts.semanticConfigPath,
-    needsRuleChecker:   engine.needsStandalone,
+    needsRuleChecker:   engine.needsStandalone && !restoresFindings,
     singleThreaded:     opts.singleThreaded,
     checkers:           opts.checkers,
     tsgoArgs:           opts.tsgoArgs,

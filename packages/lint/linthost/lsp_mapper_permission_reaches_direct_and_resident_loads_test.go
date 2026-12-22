@@ -67,23 +67,23 @@ func TestLSPMapperPermissionReachesDirectAndResidentLoads(t *testing.T) {
   cache := newResidentProgramCache()
   defer cache.invalidate()
   opts := &lspCommandOptions{cwd: root, tsconfig: "tsconfig.json"}
-  first, diagnostics, _, err := cache.acquire(opts, false)
+  first, diagnostics, _, err := cache.acquire(opts)
   if err != nil || len(diagnostics) != 0 || first == nil {
     t.Fatalf("resident grant: %v / %v", err, diagnostics)
   }
   _ = os.Remove(marker)
-  again, _, _, err := cache.acquire(opts, false)
+  again, _, _, err := cache.acquire(opts)
   if err != nil || again != first {
     t.Fatal("unchanged permission did not reuse its Program")
   }
   writeFile(t, filepath.Join(root, "args.rsp"), "--strict false\n")
-  changed, diagnostics, _, err := cache.acquire(opts, false)
+  changed, diagnostics, _, err := cache.acquire(opts)
   if err != nil || len(diagnostics) != 0 || changed == nil || changed == first {
     t.Fatalf("changed response file reused its Program: %v / %v", err, diagnostics)
   }
   _ = os.Remove(marker)
   t.Setenv(tsgoArgsEnv, `["--runExternalCode","false","@args.rsp"]`)
-  denied, diagnostics, _, err := cache.acquire(opts, false)
+  denied, diagnostics, _, err := cache.acquire(opts)
   if denied != nil {
     diagnostics = append(diagnostics, denied.programDiagnostics()...)
   }

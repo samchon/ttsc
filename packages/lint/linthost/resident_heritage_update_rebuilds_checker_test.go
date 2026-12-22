@@ -50,7 +50,7 @@ func TestResidentHeritageUpdateRebuildsChecker(t *testing.T) {
   if !prog.applyChange(main) {
     t.Fatal("same-import edit did not reuse the Program")
   }
-  if prog.checker == nil || prog.checker == before {
+  if prog.checker != nil || prog.ruleChecker() == before {
     t.Fatal("incremental update retained the old checker")
   }
   if findings := prog.runLintCycle(engine); len(findings) != 0 {
@@ -61,7 +61,7 @@ func TestResidentHeritageUpdateRebuildsChecker(t *testing.T) {
   if prog.applyChange(main) {
     t.Fatal("changed import incorrectly reported incremental reuse")
   }
-  if prog.checker == nil || prog.checker == before {
+  if prog.checker != nil || prog.ruleChecker() == before {
     t.Fatal("full reconstruction retained the old checker")
   }
   if findings := prog.runLintCycle(engine); len(findings) != 1 {
