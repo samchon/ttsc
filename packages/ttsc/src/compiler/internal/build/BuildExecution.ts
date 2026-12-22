@@ -2645,6 +2645,8 @@ export namespace BuildExecution {
         pluginLoad = yield* (
           options.edges?.plugins ?? loadProjectPlugins.steps
         )({
+          // A format ends after the check plugins (samchon/ttsc#2493).
+          checksOnly: options.format === true,
           skipStandaloneCheck:
             dispatch === "one-shot" &&
             options.onProjectInputs === undefined &&

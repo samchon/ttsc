@@ -53,6 +53,7 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
       "plugins/linked.cjs": "// linked\n",
       "plugins/host.cjs": "// host\n",
       "plugins/legacy.cjs": "// legacy\n",
+      "plugins/absent.cjs": "// absent\n",
     }),
   );
   const file = (name: string): string => path.join(root, ...name.split("/"));
@@ -75,6 +76,7 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
     linked: { stage: "transform", source: file("linked/plugin"), capabilities },
     host: { stage: "transform", source: file("host"), capabilities },
     legacy: { stage: "transform", source: file("host") },
+    absent: { stage: "transform", source: file("absent") },
   };
   const evaluator = new AuthoredDescriptorEvaluator((request) => {
     const name = path.basename(request, ".cjs");
@@ -136,12 +138,14 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
     skipStandaloneCheck: Parameters<
       typeof loadProjectPlugins
     >[0]["skipStandaloneCheck"] = true,
+    checksOnly = false,
   ) => {
     builds = [];
     const loaded = go.run(() =>
       loadProjectPlugins({
         binary: "",
         cacheDir: file("cache"),
+        checksOnly,
         cwd: root,
         entries: entries(names),
         env: SidecarEnvironment.merge(process.env, environment),
@@ -216,6 +220,20 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
     check: beside(own),
     legacy: beside(bare),
   });
+
+  // A caller of checks alone takes nothing of a transform, not even one whose
+  // source is gone, and the check keeps the binary it has elsewhere (#2493).
+  assert.throws(() => load(["absent", "check"]), /absent/);
+  const checks = load(["absent", "linked", "check", "host"], true, true);
+  assert.deepEqual(checks.builds, []);
+  assert.deepEqual(checks.plugins, { check: beside(own) });
+  assert.deepEqual(
+    checks.sources.filter((directory) =>
+      ["linked", "host"].some((source) => directory.startsWith(file(source))),
+    ),
+    [],
+  );
+  assert.deepEqual(load(["linked", "host"], true, true).plugins, {});
 
   // 2. An emitting build needs the check alone, while the host keeps it.
   const declined = load(["check", "host"], () => false);

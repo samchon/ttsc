@@ -827,6 +827,8 @@ When multiple entries resolve to the same binary, `ttsc` sends them together. Se
 
 **Plugin order.** The array is deterministically ordered: all `check`-stage plugins first, in their tsconfig order, then all `transform`-stage plugins, in their tsconfig order. A plugin that needs to know its position in the pipeline can rely on this rule (see `packages/ttsc/src/plugin/internal/load/loadProjectPlugins.ts::orderNativePlugins`).
 
+`format` starts check-stage plugins alone, so its array lists only those, and `ttsc format` never builds a transform host.
+
 ## Environment
 
 Some payloads reach a sidecar through the environment rather than argv, because argv is not a safe place to add anything to a protocol that shipped without it: Go's `flag.FlagSet` treats an undeclared flag as fatal under `flag.ContinueOnError`, so a host built before the addition exits `2` before its build starts. An unknown environment variable is inert.

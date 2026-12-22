@@ -77,7 +77,12 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
     log = [];
     const edges: BuildEdges = {
       node: () => process.execPath,
-      plugins: function* () {
+      plugins: function* (request) {
+        assert.equal(
+          request.checksOnly,
+          options.format === true,
+          "only a format needs no transform host",
+        );
         return { nativePlugins: plugins } as unknown as ReturnType<
           typeof loadProjectPlugins
         >;
