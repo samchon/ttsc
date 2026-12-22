@@ -33,8 +33,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases An unprobed entry and one that wins share each directory. Creation, deletion and rewriting are separate, and an equal evaluation is told from a different one by its generation.
 // @evidence contracts/testing.md#execution-ownership A supplied evaluation answers in the test process. Which names a real evaluation records belongs to test_lint_config_evaluation_records_what_a_resolution_reads.
 func TestResidentRulesOutliveEntriesNoResolutionProbes(t *testing.T) {
-  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
-  t.Setenv(pluginConfigDirEnv, "")
+  runBesideOthers(t)
   root := realProjectPath(t.TempDir())
   workspace := filepath.Join(root, "workspace")
   app, shared := filepath.Join(workspace, "app"), filepath.Join(workspace, "shared")
