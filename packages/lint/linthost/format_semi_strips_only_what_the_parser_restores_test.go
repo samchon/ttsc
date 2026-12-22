@@ -46,6 +46,7 @@ func TestFormatSemiStripsOnlyWhatTheParserRestores(t *testing.T) {
       src:  "export { a };\n// c\nfrom(b);\nexport { b };\nfromage(b);\nexport { c } from \"c\";\nfrom(b);\n",
       want: "export { a };\n// c\nfrom(b)\nexport { b }\nfromage(b)\nexport { c } from \"c\"\nfrom(b)\n",
     },
+    {name: "names that open a declaration", src: "global;\n{ a; }\nlet;\nb;\ntype;\nc;\nglobal;\n", want: "global;\n{ a }\nlet;\nb\ntype\nc\nglobal\n"},
     {
       name: "missing bodies",
       src: "declare function a(): void;\ndeclare function a(b: 1): void;\n{ a(); }\ndeclare module \"c\";\ndeclare module \"d\";\n{ a(); }\n" +

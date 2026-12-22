@@ -17,10 +17,10 @@ type formatOption struct {
 //  3. Under each set, format every source of the syntax corpus, and format once
 //     more what the set before it left, as a project does that changes its options.
 //  4. Require that each format settles, that a second one changes nothing and that
-//     no token, comment or node is lost.
+//     the formatter finds no token, comment or node lost.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine and passes of the format command run every rule together, which is where one can undo another.
-// @evidence contracts/testing.md#independent-expectations A settled text is its own expectation, and the scan and tree comparison of the corpus share nothing with the formatter.
+// @evidence contracts/testing.md#independent-expectations A settled text is its own expectation, and the comparison with the source reads the parser's trees and shares nothing with the rules.
 // @evidence contracts/testing.md#distinguishing-cases The sets come from the values, so a value added here meets every other one. The syntax test owns more variants of each source under six fixed sets.
 // @evidence contracts/testing.md#execution-ownership Every source is parsed and formatted in memory.
 func TestFormatSettlesUnderEveryPairOfOptions(t *testing.T) {
@@ -51,25 +51,18 @@ func TestFormatSettlesUnderEveryPairOfOptions(t *testing.T) {
           t.Fatal(err)
         }
         formatter := newMemoryFormatter(t, rules, "/project")
-        sorts := set["sortImports"] != false || set["sortExports"] != false
         texts := []string{source.text}
         if previous != source.text {
           texts = append(texts, previous)
         }
         for _, text := range texts {
-          before := parseSourceText(t, path, text)
-          result := formatter.format(before)
+          result := formatter.format(parseSourceText(t, path, text))
           if result.unsettled != nil || result.corrupted != nil || len(result.failures) != 0 {
             t.Errorf("%v: unsettled=%+v corrupted=%+v failures=%s\nsource %q\ngot    %q",
               set, result.unsettled, result.corrupted, ruleFailureReport(result.failures), text, result.text)
             continue
           }
-          after := parseSourceText(t, path, result.text)
-          if change := syntaxChange(before, after, sorts); change != "" {
-            t.Errorf("%v: %s\nsource %q\ngot    %q", set, change, text, result.text)
-            continue
-          }
-          if again := formatter.format(after); again.text != result.text {
+          if again := formatter.format(parseSourceText(t, path, result.text)); again.text != result.text {
             t.Errorf("%v: a second format changed the text\nsource %q\nfirst  %q\nsecond %q",
               set, text, result.text, again.text)
           }

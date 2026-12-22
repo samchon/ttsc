@@ -18,11 +18,11 @@ import (
 //     comment in every gap or on every line.
 //  3. Format each one under option sets that oppose each other, at widths from
 //     one column to two hundred.
-//  4. Require the same text units and the same tree, and a second format that
-//     changes nothing.
+//  4. Require that the formatter accepts its own text, which it compares with the
+//     source, and that a second format changes nothing.
 //
-// @evidence contracts/testing.md#behavioral-verification The engine and passes of the format command give every text, whose tokens, comments and tree are compared with those of its source.
-// @evidence contracts/testing.md#independent-expectations The source itself is the expectation. The scan and the tree comparison belong to the test and share nothing with the formatter.
+// @evidence contracts/testing.md#behavioral-verification The engine and passes of the format command give every text, and the command's own comparison refuses one whose tokens, comments or tree differ from its source.
+// @evidence contracts/testing.md#independent-expectations The source itself is the expectation. The comparison reads the parser's trees and shares nothing with the rules; TestSyntaxChangeFindsWhatAFormatterMayNotDo proves it by texts authored by hand.
 // @evidence contracts/testing.md#distinguishing-cases A node kind without a source fails the test, so new syntax cannot arrive unseen. The layout tables own what the text should look like; this one owns that nothing is lost.
 // @evidence contracts/testing.md#execution-ownership Every source is parsed and formatted in memory.
 func TestFormatPreservesEverySyntax(t *testing.T) {
@@ -30,7 +30,6 @@ func TestFormatPreservesEverySyntax(t *testing.T) {
   options := []struct {
     name   string
     format map[string]any
-    sorts  bool
   }{
     {name: "defaults", format: map[string]any{}},
     {name: "least punctuation", format: map[string]any{
@@ -42,7 +41,7 @@ func TestFormatPreservesEverySyntax(t *testing.T) {
     {name: "wide", format: map[string]any{
       "printWidth": 200, "tabWidth": 4, "endOfLine": "crlf", "quoteProps": "preserve",
     }},
-    {name: "sorted", format: map[string]any{"sortImports": true, "sortExports": true}, sorts: true},
+    {name: "sorted", format: map[string]any{"sortImports": true, "sortExports": true}},
   }
   sources := formatSyntaxCorpus()
   t.Run("corpus", func(t *testing.T) { requireEveryNodeKind(t, sources) })
@@ -71,12 +70,7 @@ func TestFormatPreservesEverySyntax(t *testing.T) {
               option.name, result.unsettled, result.corrupted, ruleFailureReport(result.failures), text, result.text)
             continue
           }
-          after := parseSourceText(t, path, result.text)
-          if change := syntaxChange(before, after, option.sorts); change != "" {
-            t.Errorf("%s: %s\nsource %q\ngot    %q", option.name, change, text, result.text)
-            continue
-          }
-          if again := formatter.format(after); again.text != result.text {
+          if again := formatter.format(parseSourceText(t, path, result.text)); again.text != result.text {
             t.Errorf("%s: a second format changed the text\nsource %q\nfirst  %q\nsecond %q",
               option.name, text, result.text, again.text)
           }

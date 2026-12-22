@@ -235,12 +235,17 @@ func nextStatementHasASIHazard(src string, end int) bool {
   return false
 }
 
-// statementTakesNext reports whether statement lacks a part that the text behind
-// end would become without a semicolon, even on a later line: the module of an
-// export list, or the body of a function or module.
+// statementTakesNext reports whether the text behind end would belong to
+// statement without a semicolon, even on a later line: as the module of an
+// export list, as the body of a function or module, or as what `global` and
+// `let` declare. Every other word that opens a declaration needs its next token
+// on the same line.
 func statementTakesNext(src string, statement *shimast.Node, end int) bool {
   next := shimscanner.SkipTrivia(src, end)
   switch statement.Kind {
+  case shimast.KindExpressionStatement:
+    name := identifierText(statement.Expression())
+    return next < len(src) && (name == "global" || name == "let")
   case shimast.KindExportDeclaration:
     return statement.AsExportDeclaration().ModuleSpecifier == nil &&
       braceContinuationKeywordAt(src, next, "from")

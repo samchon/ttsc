@@ -1,15 +1,8 @@
 package linthost
 
 import (
-  "fmt"
-  "slices"
   "strings"
   "testing"
-  "unicode"
-  "unicode/utf8"
-
-  shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
 // syntaxSource is one file of the syntax corpus.
@@ -55,6 +48,8 @@ function bare() { return; }
 function sequence() { return a, b }
 function thrower() { throw new Error('x') }
 debugger
+global;
+{ a }
 using resource = a
 async function dispose() { await using resource = a }
 `},
@@ -211,6 +206,9 @@ import json from './x.json' with { type: 'json', "a-b": "c" }
 import defer * as lazy from 'lazy'
 import type def4, { q, r } from 'q'
 import defer { s, t } from 's'
+import source { u } from 'u'
+export import def5, { w } from 'w'
+export import type { x2 } from 'x2'
 import req = require('r')
 import type req2 = require('r2')
 import alias = A.B.C
@@ -294,174 +292,6 @@ export {}
     sources[i].text = strings.ReplaceAll(sources[i].text, "§", "`")
   }
   return sources
-}
-
-// syntaxUnit is a piece of source text that a formatter may move but not change.
-type syntaxUnit struct {
-  text       string
-  start, end int
-  comment    bool
-}
-
-// syntaxUnits splits a parsed file into its comments, literals, words and
-// punctuation characters. The parser gives the literals, since only it knows
-// where a template, a regular expression or JSX text ends. A string stands for
-// its value, whatever quotes and escapes spell it.
-func syntaxUnits(file *shimast.SourceFile) []syntaxUnit {
-  text := file.Text()
-  var literals []syntaxUnit
-  var collect func(*shimast.Node) bool
-  collect = func(node *shimast.Node) bool {
-    value, literal := "", true
-    start := shimscanner.GetTokenPosOfNode(node, file, false)
-    switch node.Kind {
-    case shimast.KindStringLiteral:
-      value = node.Text()
-    case shimast.KindJsxText:
-      // Its leading spaces are text, not trivia.
-      start = node.Pos()
-      value = strings.ReplaceAll(text[start:node.End()], "\r\n", "\n")
-    case shimast.KindNoSubstitutionTemplateLiteral, shimast.KindTemplateHead, shimast.KindTemplateMiddle,
-      shimast.KindTemplateTail, shimast.KindRegularExpressionLiteral:
-      value = strings.ReplaceAll(text[start:node.End()], "\r\n", "\n")
-    default:
-      literal = false
-    }
-    if literal && node.End() > start {
-      literals = append(literals, syntaxUnit{text: value, start: start, end: node.End()})
-    }
-    node.ForEachChild(collect)
-    return false
-  }
-  file.AsNode().ForEachChild(collect)
-  slices.SortStableFunc(literals, func(a, b syntaxUnit) int { return a.start - b.start })
-
-  var units []syntaxUnit
-  for i := 0; i < len(text); {
-    // A node that JSDoc declares lies inside a comment already passed.
-    for len(literals) > 0 && literals[0].start < i {
-      literals = literals[1:]
-    }
-    if len(literals) > 0 && literals[0].start == i {
-      units = append(units, literals[0])
-      i = literals[0].end
-      continue
-    }
-    rest, end := text[i:], i+1
-    comment := false
-    switch {
-    case syntaxSpace(rest) > 0:
-      i += syntaxSpace(rest)
-      continue
-    case strings.HasPrefix(rest, "//"), i == 0 && strings.HasPrefix(rest, "#!"):
-      comment, end = true, len(text)
-      if line := lineBreakIndex(rest); line >= 0 {
-        end = i + line
-      }
-    case strings.HasPrefix(rest, "/*"):
-      comment, end = true, i+strings.Index(rest, "*/")+2
-    case isSyntaxWord(text[i]):
-      for end < len(text) && isSyntaxWord(text[end]) && syntaxSpace(text[end:]) == 0 {
-        end++
-      }
-    }
-    unit := syntaxUnit{text: text[i:end], start: i, end: end, comment: comment}
-    if comment {
-      // The indentation and the line ends of a comment belong to the layout.
-      lines := strings.Split(unit.text, "\n")
-      for j := range lines {
-        lines[j] = strings.TrimSpace(lines[j])
-      }
-      unit.text = strings.Join(lines, "\n")
-    }
-    units = append(units, unit)
-    i = end
-  }
-  return units
-}
-
-// syntaxSpace returns the size of the space or line end that text starts with.
-func syntaxSpace(text string) int {
-  if r, size := utf8.DecodeRuneInString(text); unicode.IsSpace(r) || r == '\ufeff' {
-    return size
-  }
-  return 0
-}
-
-// isSyntaxWord reports whether c belongs to a name, a keyword or a number.
-func isSyntaxWord(c byte) bool {
-  return c >= 0x80 || c == '_' || c == '$' || c == '#' || c == '\\' ||
-    '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
-}
-
-// syntaxTree lists the depth and kind of every node. Grouping parentheses and
-// empty statements do not count, and a property name counts the same with and
-// without quotes. An empty statement that is a body still shows, since the next
-// statement would take its place and its depth.
-func syntaxTree(file *shimast.SourceFile) []string {
-  var tree []string
-  var walk func(node, parent *shimast.Node, depth int)
-  walk = func(node, parent *shimast.Node, depth int) {
-    switch node.Kind {
-    case shimast.KindParenthesizedExpression, shimast.KindEmptyStatement, shimast.KindSemicolonClassElement:
-    default:
-      kind := node.Kind
-      if kind == shimast.KindStringLiteral && parent != nil && parent.Name() == node {
-        kind = shimast.KindIdentifier
-      }
-      tree = append(tree, fmt.Sprintf("%d:%s", depth, kind))
-      depth++
-    }
-    node.ForEachChild(func(child *shimast.Node) bool {
-      walk(child, node, depth)
-      return false
-    })
-  }
-  for _, statement := range file.Statements.Nodes {
-    walk(statement, nil, 0)
-  }
-  return tree
-}
-
-// syntaxChange describes what a formatter lost, added or reordered between two
-// files, or returns "". Commas, semicolons and parentheses are the punctuation
-// a formatter owns, so the tree alone answers for them. An option that sorts
-// declarations may reorder whole ones.
-func syntaxChange(before, after *shimast.SourceFile, sorts bool) string {
-  units := func(file *shimast.SourceFile) []string {
-    var texts []string
-    for _, unit := range syntaxUnits(file) {
-      if !strings.Contains(",;()", unit.text) || unit.text == "" {
-        texts = append(texts, unit.text)
-      }
-    }
-    return texts
-  }
-  for _, view := range []struct {
-    name          string
-    before, after []string
-  }{
-    {"text", units(before), units(after)},
-    {"tree", syntaxTree(before), syntaxTree(after)},
-  } {
-    if sorts {
-      slices.Sort(view.before)
-      slices.Sort(view.after)
-    }
-    for i := range max(len(view.before), len(view.after)) {
-      want, got := "nothing", "nothing"
-      if i < len(view.before) {
-        want = view.before[i]
-      }
-      if i < len(view.after) {
-        got = view.after[i]
-      }
-      if want != got {
-        return fmt.Sprintf("%s %d was %q and became %q", view.name, i, want, got)
-      }
-    }
-  }
-  return ""
 }
 
 // syntaxPieces returns the source and each of its top-level statements as a file

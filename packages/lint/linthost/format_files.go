@@ -3,6 +3,7 @@ package linthost
 import (
   "fmt"
   "io"
+  "maps"
   "slices"
   "strings"
   "sync/atomic"
@@ -24,7 +25,8 @@ type formatOutcome struct {
   unsettled []unsettledFormat
   // unparsed holds the syntax errors of the files left as they were.
   unparsed []*shimast.Diagnostic
-  // corrupted lists the files whose own formatted text did not parse, by path.
+  // corrupted lists the files whose own formatted text did not parse or said
+  // something else, by path.
   corrupted []corruptedFormat
   // failures holds the reports of the format rules that panicked.
   failures []*Finding
@@ -40,10 +42,18 @@ type unsettledFormat struct {
   repeats bool
 }
 
-// corruptedFormat names the rules whose edits gave a file a syntax error.
+// corruptedFormat names the rules whose edits a file could not keep.
 type corruptedFormat struct {
-  path  string
-  rules []string
+  path string
+  // damage says what the edits did, as the end of a sentence.
+  damage string
+  rules  []string
+}
+
+// report returns the line that a command and the editor print.
+func (c corruptedFormat) report() string {
+  return fmt.Sprintf("@ttsc/lint: formatting %s with [%s] %s; the file was left as it was\n",
+    c.path, strings.Join(c.rules, ", "), c.damage)
 }
 
 // report prints the outcome and returns the command's exit code.
@@ -69,8 +79,7 @@ func (o formatOutcome) report(opts *subcommandOpts, stdout, stderr io.Writer) in
   }
   for _, file := range o.corrupted {
     code = 2
-    fmt.Fprintf(stderr, "@ttsc/lint: formatting %s with [%s] gave it a syntax error; the file was left as it was\n",
-      file.path, strings.Join(file.rules, ", "))
+    fmt.Fprint(stderr, file.report())
   }
   if len(o.failures) > 0 {
     code = 2
@@ -313,12 +322,34 @@ func (f fileFormatter) publish(sources sourceStore, results []formattedSource) (
 //
 // A file with syntax errors is returned as it is, since its tree is the
 // parser's guess and an edit computed from it can destroy what the user wrote.
-// So is a file whose formatted text no longer parses.
+// So is a file whose formatted text no longer parses or says something else.
 func (f fileFormatter) format(file *shimast.SourceFile) formattedSource {
-  result := formattedSource{file: file, text: file.Text()}
   if len(file.Diagnostics()) > 0 {
+    return formattedSource{file: file, text: file.Text()}
+  }
+  applied := map[string]struct{}{}
+  result, last := f.settle(file, applied)
+  // A contributor's format rule may change more than the layout.
+  if result.text == file.Text() || !f.engine.formatsAlone() {
     return result
   }
+  if change := syntaxChange(file, last, applied); change != "" {
+    return result.refused("changed what it says: "+change, applied)
+  }
+  return result
+}
+
+// refused puts the source back, because the edits of rules damaged it.
+func (r formattedSource) refused(damage string, rules map[string]struct{}) formattedSource {
+  r.text, r.edits, r.unsettled = r.file.Text(), 0, nil
+  r.corrupted = &corruptedFormat{path: string(r.file.FileName()), damage: damage, rules: sortedKeys(rules)}
+  return r
+}
+
+// settle runs the passes of format. It adds the rules whose edits it applied to
+// applied and returns the tree of the last text beside the result.
+func (f fileFormatter) settle(file *shimast.SourceFile, applied map[string]struct{}) (formattedSource, *shimast.SourceFile) {
+  result := formattedSource{file: file, text: file.Text()}
   var before string
   var prior []string
   for current := file; ; {
@@ -327,21 +358,20 @@ func (f fileFormatter) format(file *shimast.SourceFile) formattedSource {
     findings := filterFormatFindings(found)
     result.walks++
     if len(findings) == 0 {
-      return result
+      return result, current
     }
     rules := map[string]struct{}{}
     selected := selectTextEditGroups(result.text, findings, rules)
     next := applySelectedTextEdits(result.text, selected)
     if next == result.text {
-      return result
+      return result, current
     }
     current = shimparser.ParseSourceFile(file.ParseOptions(), next, file.ScriptKind)
     result.parsed++
     if len(current.Diagnostics()) > 0 {
-      result.text, result.edits = file.Text(), 0
-      result.corrupted = &corruptedFormat{rules: sortedKeys(rules)}
-      return result
+      return result.refused("gave it a syntax error", rules), file
     }
+    maps.Copy(applied, rules)
     last := sortedKeys(rules)
     if result.walks == maxFormatPasses {
       result.unsettled = &unsettledFormat{last: last, prior: prior, repeats: next == before}
@@ -350,7 +380,7 @@ func (f fileFormatter) format(file *shimast.SourceFile) formattedSource {
     result.text = next
     result.edits += len(selected)
     if result.unsettled != nil {
-      return result
+      return result, current
     }
   }
 }

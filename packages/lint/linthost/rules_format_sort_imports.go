@@ -391,11 +391,13 @@ func importsHaveRuntimeEvaluation(imports []*shimast.Node) bool {
 // collectLeadingImports walks the file's statement list and returns the
 // contiguous run of ImportDeclaration nodes at its head. Stops at the
 // first non-import statement because moving an import across an
-// expression statement could change runtime evaluation order.
+// expression statement could change runtime evaluation order. An import with a
+// modifier, which only the checker rejects, ends the run too: a merged
+// declaration has no place for it.
 func collectLeadingImports(stmts []*shimast.Node) []*shimast.Node {
   out := make([]*shimast.Node, 0)
   for _, stmt := range stmts {
-    if stmt == nil || stmt.Kind != shimast.KindImportDeclaration {
+    if stmt == nil || stmt.Kind != shimast.KindImportDeclaration || stmt.Modifiers() != nil {
       break
     }
     out = append(out, stmt)

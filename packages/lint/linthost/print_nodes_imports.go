@@ -118,10 +118,9 @@ func printImportDeclaration(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     // reflow surface; leave them alone.
     return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
   }
-  // AttributeClause (`with { ... }` / `assert { ... }`) lives after
-  // the module specifier. Fall back to verbatim when present so we
-  // don't drop attributes silently.
-  if imp.Attributes != nil {
+  // The minted text has no slot for attributes behind the module specifier or
+  // for a modifier, which the checker, not the parser, rejects.
+  if imp.Attributes != nil || node.Modifiers() != nil {
     return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
   }
   // A comment between specifiers would be dropped by the fresh separators.
@@ -144,11 +143,8 @@ func printImportDeclaration(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   // The checker, not the parser, rejects a keyword beside a default binding or
   // `defer` beside names, so each part is kept wherever it stands.
   prefix := "import "
-  switch clauseData.PhaseModifier {
-  case shimast.KindTypeKeyword:
-    prefix += "type "
-  case shimast.KindDeferKeyword:
-    prefix += "defer "
+  if phase := clauseData.PhaseModifier; phase != shimast.KindUnknown {
+    prefix += shimscanner.TokenToString(phase) + " "
   }
   if name := clause.Name(); name != nil {
     prefix += identifierText(name) + ", "

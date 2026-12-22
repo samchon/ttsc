@@ -12,7 +12,8 @@ import (
 )
 
 // breakingFormatRule gives a file a syntax error once another rule has
-// terminated its statement, so in the second pass. In another file it panics.
+// terminated its statement, so in the second pass. From another file it drops a
+// comment, and in a third it panics.
 type breakingFormatRule struct{}
 
 func init() { publicrule.Register(breakingFormatRule{}) }
@@ -31,6 +32,10 @@ func (breakingFormatRule) Check(ctx *publicrule.Context, node *shimast.Node) {
   if strings.HasPrefix(text, "const broken") && strings.HasSuffix(text, ";\n") {
     ctx.ReportRangeFix(0, 0, "open", publicrule.TextEdit{Pos: 0, End: 0, Text: "("})
   }
+  if at := strings.Index(text, "/* lost */"); at >= 0 {
+    end := at + len("/* lost */")
+    ctx.ReportRangeFix(at, end, "drop", publicrule.TextEdit{Pos: at, End: end})
+  }
 }
 
 // TestCommandFormatLeavesUnparsableFilesUntouched verifies a file with a syntax
@@ -41,7 +46,8 @@ func (breakingFormatRule) Check(ctx *publicrule.Context, node *shimast.Node) {
 //     statement off before that token.
 //  2. Where that leaves an error, require the same text without a walk. Where it
 //     leaves other valid syntax, require every remaining token.
-//  3. Let a rule's own edit make the error, and require the original text.
+//  3. Let a rule's own edit make the error, or drop a comment, and require the
+//     original text and a report. A contributor's rule may drop it.
 //  4. Let a rule panic, and require the edits of the other rules.
 //  5. Publish the three files. Require exit code 2 and a report that names each,
 //     in the editor too.
@@ -85,10 +91,7 @@ func TestCommandFormatLeavesUnparsableFilesUntouched(t *testing.T) {
                 result.unsettled, result.corrupted, ruleFailureReport(result.failures), text, result.text)
               continue
             }
-            after := parseSourceText(t, path, result.text)
-            if change := syntaxChange(before, after, false); change != "" {
-              t.Errorf("%s\nsource %q\ngot    %q", change, text, result.text)
-            } else if again := formatter.format(after); again.text != result.text {
+            if again := formatter.format(parseSourceText(t, path, result.text)); again.text != result.text {
               t.Errorf("a second format changed the text\nsource %q\nfirst  %q\nsecond %q", text, result.text, again.text)
             }
           }
@@ -132,6 +135,26 @@ func TestCommandFormatLeavesUnparsableFilesUntouched(t *testing.T) {
   corrupted := breaking.format(parseSourceText(t, "/project/broken.ts", source))
   if corrupted.text != source || corrupted.edits != 0 || corrupted.unsettled != nil || corrupted.corrupted == nil {
     t.Fatalf("a rule that breaks its file: %+v, want the original text", corrupted)
+  }
+
+  // The same rule may take a comment away as a contributor's, not as a built-in.
+  const commented = "const kept = 1 /* lost */\n"
+  if taken := breaking.format(parseSourceText(t, "/project/kept.ts", commented)); taken.corrupted != nil || strings.Contains(taken.text, "lost") {
+    t.Errorf("a contributor's rule that drops a comment: %+v, want its edit", taken)
+  }
+  builtIn, err := newFormatEngine(rules, "/project")
+  if err != nil {
+    t.Fatal(err)
+  }
+  builtIn.hasContributorFileRules = false
+  damaged := fileFormatter{engine: builtIn, currentDirectory: "/project", cycle: &cycleMemo{}}.format(parseSourceText(t, "/project/kept.ts", commented))
+  if damaged.text != commented || damaged.edits != 0 || damaged.corrupted == nil {
+    t.Fatalf("a rule that drops a comment: %+v, want the original text", damaged)
+  }
+  const lost = " changed what it says: text 4 was \"/* lost */\" and became nothing; the file was left as it was\n"
+  if got := damaged.corrupted.report(); !strings.HasPrefix(got, "@ttsc/lint: formatting /project/kept.ts with [") ||
+    !strings.Contains(got, name) || !strings.HasSuffix(got, lost) {
+    t.Errorf("the report is %q, want the file, the rule and %q", got, lost)
   }
 
   // A rule that panics takes no other rule's edits with it.

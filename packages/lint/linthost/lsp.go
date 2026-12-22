@@ -1319,8 +1319,11 @@ func lspFormatText(opts *lspCommandOptions, target string, content string, engin
       opts.command, maxFormatPasses)
     return nil, 2
   }
-  // A document with a syntax error, its own or one its formatted text would
-  // get, keeps its text.
+  // A document with a syntax error keeps its text, and so does one that its
+  // formatted text would damage.
+  if result.corrupted != nil {
+    fmt.Fprint(stderr, result.corrupted.report())
+  }
   return workspaceEditForFullDocument(opts.uri, content, result.text), 0
 }
 
