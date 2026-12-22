@@ -35,12 +35,13 @@ async function main() {
     assert.equal(normal.status, "resolved");
     assert.deepEqual(normal.plugins, []);
     assert.equal(await normal.isCurrent(), true, "normal initial proof");
-    process.env.node_options = "--trace-warnings";
+    // A resolution option refuses reuse, unlike one that loads no code (#2290).
+    process.env.node_options = "--conditions=ttsc-e2e";
     assert.equal(await normal.isCurrent(), false, "changed caller environment invalidates the old proof");
     clear();
     assert.equal(await normal.isCurrent(), true, "removing selectors recovers the unchanged normal proof");
-    await verify("lowercase preload", () => { process.env.node_options = "--trace-warnings"; }, process.platform !== "win32");
-    await verify("uppercase preload", () => { process.env.NODE_OPTIONS = "--trace-warnings"; }, false);
+    await verify("lowercase preload", () => { process.env.node_options = "--conditions=ttsc-e2e"; }, process.platform !== "win32");
+    await verify("uppercase preload", () => { process.env.NODE_OPTIONS = "--conditions=ttsc-e2e"; }, false);
     await verify("blank preload", () => { process.env.node_options = ""; }, true);
     await verify("lowercase relative runtime", () => { process.env.ttsc_node_binary = "relative-node"; }, process.platform !== "win32");
     await verify("uppercase relative runtime", () => { process.env.TTSC_NODE_BINARY = "relative-node"; }, false);
