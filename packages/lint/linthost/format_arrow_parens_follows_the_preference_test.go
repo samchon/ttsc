@@ -42,6 +42,8 @@ func TestFormatArrowParensFollowsThePreference(t *testing.T) {
     {name: "avoid over lines", options: avoid, src: "const a = (\n  x,\n) => x;\n", want: "const a = x => x;\n"},
     {name: "avoid comment behind the arrow", options: avoid, src: "const a = [(x) => x, /* c */ 1];\n", want: "const a = [x => x, /* c */ 1];\n"},
 
+    {name: "avoid other lists", options: avoid, src: "const a = [(...x) => x, (x?) => x, (x, y) => x, () => 1, (x = 1) => x];\n"},
+    {name: "always by default", src: "const a = x => x;\n", want: "const a = (x) => x;\n"},
     {name: "avoid type", options: avoid, src: "const c = (x: number) => x;\n"},
     {name: "avoid type with a comma", options: avoid, src: "const a = (x: number,) => x;\n"},
     {name: "avoid default with a comma", options: avoid, src: "const a = (x = 1,) => x;\n"},

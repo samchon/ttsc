@@ -27,6 +27,13 @@ func TestFormatQuotePropsFollowTheMode(t *testing.T) {
     {name: "as-needed interface", options: asNeeded, src: "interface Shape { \"width\": number }\n", want: "interface Shape { width: number }\n"},
     {name: "as-needed type literal", options: asNeeded, src: "type Shape = { \"height\": number };\n", want: "type Shape = { height: number };\n"},
     {name: "as-needed method", options: asNeeded, src: "class C { \"run\"() {} }\n", want: "class C { run() {} }\n"},
+    {name: "as-needed by default", src: "const a = { \"foo\": 1 };\n", want: "const a = { foo: 1 };\n"},
+    {
+      name:    "as-needed class expression",
+      options: asNeeded,
+      src:     "const C = class { \"run\"() {} set \"it\"(v) {} };\n",
+      want:    "const C = class { run() {} set it(v) {} };\n",
+    },
     {name: "as-needed field", options: asNeeded, src: "class C { \"field\" = 1; \"run\"() {} }\n", want: "class C { \"field\" = 1; run() {} }\n"},
     {name: "as-needed proto field", options: asNeeded, src: "class C { \"__proto__\" = 1; \"run\"() {} }\n", want: "class C { \"__proto__\" = 1; run() {} }\n"},
     {name: "as-needed name with a dash", options: asNeeded, src: "const b = { foo: 1, \"bar-baz\": 2 };\n"},

@@ -112,7 +112,7 @@ Inner spaces in single-line braces. `true` (default) keeps the space inside obje
 
 ### `quoteProps`
 
-Quoting of object keys, class method names, and interface or type-literal members. `"as-needed"` (default) unquotes keys that are valid identifiers. `"consistent"` quotes every identifier key in an object when a sibling needs quotes. `"preserve"` leaves quoting untouched. ttsc deliberately keeps `"__proto__"` and non-ASCII identifier keys quoted: unlike Prettier, unquoting them can change runtime semantics or exceed ttsc's conservative identifier policy. Driven by `format.quoteProps`.
+Quoting of object keys, class method names, and interface or type-literal members. `"as-needed"` (default) unquotes keys that are valid identifiers. `"consistent"` quotes every identifier key in an object when a sibling needs quotes. `"preserve"` leaves quoting untouched. Unlike Prettier, ttsc keeps the quotes of non-ASCII identifier keys. A quoted type member also keeps them where the bare name would read as a construct signature or a modifier. Driven by `format.quoteProps`.
 
 ### `trailingComma`
 

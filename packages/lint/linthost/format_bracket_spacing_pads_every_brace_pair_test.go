@@ -24,6 +24,9 @@ func TestFormatBracketSpacingPadsEveryBracePair(t *testing.T) {
     {name: "object with other spaces", options: on, src: "const a = {\u00a0x: \"\u00a0\"\u00a0};\n", want: "const a = { x: \"\u00a0\" };\n"},
     {name: "pattern", options: on, src: "const {x, y} = obj;\n", want: "const { x, y } = obj;\n"},
     {name: "named imports", options: on, src: "import {foo, bar} from \"m\";\n", want: "import { foo, bar } from \"m\";\n"},
+    {name: "named exports", options: on, src: "export {foo, bar};\n", want: "export { foo, bar };\n"},
+    {name: "padded by default", src: "const a = {x: 1};\n", want: "const a = { x: 1 };\n"},
+    {name: "other braces", options: on, src: "class A {b = 1}\ninterface C {d: 1}\nenum E {F}\nfunction g() {return 1}\n"},
     {
       name:    "import attributes",
       options: on,
