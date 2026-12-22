@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 
 import { TtscGraphMemory } from "../../../../packages/graph/src/model/TtscGraphMemory";
 import { TtscGraphProjection } from "../../../../packages/graph/src/model/TtscGraphProjection";
+import { TtscGraphRows } from "../../../../packages/graph/src/model/TtscGraphRows";
 import { TtscGraphShardStore } from "../../../../packages/graph/src/model/TtscGraphShardStore";
 import type { ITtscGraphDump } from "../../../../packages/graph/src/structures/ITtscGraphDump";
 import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structures/ITtscGraphSnapshot";
@@ -38,7 +39,7 @@ import type { CompleteTransaction } from "./internal/sessionTransactions";
  *
  * @evidence contracts/testing.md#behavioral-verification Actual applyProjection/fromResident retain unrelated node, structural edge and ordered symbol/name/citation/relation bucket identity while changed and shortened buckets update. Public apply returns detached mutable nested records, and a one-shard delta does the same work whatever the other shards relate and however many they are.
  * @evidence contracts/testing.md#independent-expectations Literal old/new signatures, relations and counts define changes; a cold store that sorts and synthesizes the resulting shards at once defines complete projection equivalence. Identity assertions and operation counts distinguish unnecessary work without wall-clock thresholds.
- * @evidence contracts/testing.md#distinguishing-cases Many unrelated shards, incoming cross-edge change, changed shared-name bucket, empty delta, nested freeze, caller mutation, old-snapshot retention, a file whose facts come from two shards, an emptied and refilled source, a universe-only change, generations read only after later edits, one and eight unrelated relations per declaration, 200 and 2000 unrelated shards, and a large structural/relation/name-index population with exact independent membership assertions.
+ * @evidence contracts/testing.md#distinguishing-cases Many unrelated shards, incoming cross-edge change, changed shared-name bucket, empty delta, nested freeze, caller mutation, old-snapshot retention, a file whose facts come from two shards, an emptied and refilled source, a removed source whose file an artifact still names, a file that only re-exports and sorts before a declaring one, a delta of another base, a new row equal to a kept one, a universe-only change, generations read only after later edits, one and eight unrelated relations per declaration, 200 and 2000 unrelated shards, and a large structural/relation/name-index population with exact independent membership assertions.
  * @evidence contracts/testing.md#execution-ownership The matching source-unit export calls actual shard validation and model projection with explicitly authored protocol inputs in-process; no worker, compiler, native host, install or build runs. Computed fixture hashes qualify inputs but do not independently prove digest encoding.
  */
 
@@ -135,6 +136,19 @@ export function test_ttscgraph_resident_projection_reuses_unchanged_shards(): vo
     JSON.stringify(sparse),
   );
   readsOnlyForeignUniverses();
+
+  // A new row follows the kept one it compares equal to, as in one stable sort.
+  const rows = TtscGraphRows.of(
+    [
+      { place: 1, name: "kept" },
+      { place: 2, name: "last" },
+    ],
+    (left, right) => left.place - right.place,
+  );
+  assert.deepEqual(
+    rows.advance([], [{ place: 1, name: "new" }]).all.map(({ name }) => name),
+    ["kept", "new", "last"],
+  );
 
   // This is an input population, not a performance threshold. Structural
   // edges and shared query buckets must not become a function argument list.
@@ -275,7 +289,19 @@ function advancesLikeColdConstruction(): void {
     last = shard("z/index.ts", "Main");
   calls(first, last);
   calls(last, renamed);
-  advance([last, first]);
+  // It declares nothing, so its container follows those of declaring files.
+  const barrel = shard("a/barrel.ts", "Barrel");
+  barrel.nodes = [
+    {
+      id: barrel.key + "#module:module",
+      name: "module",
+      kind: "module",
+      file: barrel.key,
+      external: false,
+    },
+  ];
+  advance([last, first, barrel]);
+  assert.equal(model!.nodes.at(-1)!.id, barrel.key);
 
   // The metadata shard names the file of a source shard it does not own.
   const shared = structuredClone(metadata);
@@ -312,6 +338,11 @@ function advancesLikeColdConstruction(): void {
   emptied.nodes = [];
   emptied.edges = [];
   advance([unexported, emptied]);
+  // Its shard can also go with its edges while the metadata names its file.
+  advance([edited]);
+  advance([], [right.key]);
+  assert.deepEqual(model!.outgoing(edited.nodes[0]!.id), []);
+  advance([emptied]);
   advance([metadata]);
   advance([right]);
   const detached = structuredClone(last);
@@ -545,6 +576,12 @@ function readsOnlyForeignUniverses(): void {
         ...dump,
         provenance: { ...dump.provenance, universe: held },
       };
+      // The delta's base is the store's own dump, which previous is not of.
+      if (previous !== undefined && delta !== undefined)
+        assert.equal(
+          TtscGraphProjection.advance(seen, previous, delta),
+          undefined,
+        );
       const state =
         previous === undefined || delta === undefined
           ? TtscGraphProjection.create(seen)

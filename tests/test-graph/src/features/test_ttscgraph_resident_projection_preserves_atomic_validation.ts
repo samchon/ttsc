@@ -28,6 +28,8 @@ import type { CompleteTransaction } from "./internal/sessionTransactions";
  *    other, and refuse the name of one form on the other (samchon/ttsc#2694).
  * 6. Refuse a first transaction that is not complete, and read the order of the
  *    rows and the bytes of a digest from written-out answers.
+ * 7. Change the caller's universe after its commit, then remove a config with its
+ *    universe entry and bring it back (samchon/ttsc#2816).
  *
  * @evidence contracts/testing.md#behavioral-verification Actual store rejects digest, manifest, base, source/edge/config/duplicate ownership failures and callback refusals, then accepts the valid successor without partial state.
  * @evidence contracts/testing.md#independent-expectations Authored malformed fields and original thrown object identities define rejection; literal old/new signatures and successful unchanged-base successor prove atomicity.
@@ -206,6 +208,14 @@ export function test_ttscgraph_resident_projection_preserves_atomic_validation()
       "native config shard disagrees with universe input tsconfig.json",
       ({ tx }) => (tx.universe.configs[0]!.digest = "2".repeat(64)),
     ],
+    // The universe moves alone, and the config shard stays where it is.
+    [
+      "native config shard disagrees with universe input tsconfig.json",
+      ({ tx }) => {
+        tx.upserts.shift();
+        tx.universe.configs[0]!.digest = "2".repeat(64);
+      },
+    ],
     [
       "native config shard disagrees with universe input other.json",
       ({ tx }) => tx.universe.configs.push({ file: "other.json", digest: "" }),
@@ -321,6 +331,20 @@ export function test_ttscgraph_resident_projection_preserves_atomic_validation()
   );
   assert.equal(project(rootless, refilled).node(leftId)!.signature, "(): void");
   ordersEveryRow();
+
+  // A dump keeps its universe whatever the caller does to it. A config that
+  // left with its universe entry can come back.
+  const departing = new TtscGraphShardStore();
+  const owned = configured(transaction([config(), metadata(), left], 1));
+  const held = departing.applyProjection(owned, (dump) => dump);
+  owned.universe.roots.push({ config: "tsconfig.json", file: "src/left.ts" });
+  assert.deepEqual(held.provenance.universe.roots, []);
+  const gone = transaction([metadata(), left], 2, owned, [], ["0:config"]);
+  assert.ok(project(departing, gone).node(leftId));
+  const returned = configured(
+    transaction([config(), metadata(), left], 3, gone, [config()]),
+  );
+  assert.ok(project(departing, returned).node(leftId));
 
   // A contradiction between a touched shard and one the delta leaves alone.
   const caller = shard("src/caller.ts", "Caller"),

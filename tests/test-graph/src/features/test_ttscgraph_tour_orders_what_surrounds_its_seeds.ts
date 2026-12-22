@@ -16,7 +16,7 @@ import { type IGraphScene, createSceneGraph } from "../internal/resolverGraph";
  *
  * @evidence contracts/testing.md#behavioral-verification The real runTour over the real memory index answers every row, and the rows compare the public result: entrypoints, flows, nearby paths, tests, answer anchors and the truncation mark.
  * @evidence contracts/testing.md#independent-expectations Each graph is written as declarations and relations, and every expected list is written by hand from the documented order: callers first, a stage at a time, the nearest test first, half the seeds for the caller's names.
- * @evidence contracts/testing.md#distinguishing-cases Every ranking row holds a rival that wins when its one fact is ignored: a second named symbol, a restated name, an ignored or external caller, an abstract and a concrete base, a wide, a popular and a mixed function, a member of a published class and an underscore name. Both list limits are met exactly and exceeded by one.
+ * @evidence contracts/testing.md#distinguishing-cases Every ranking row holds a rival that wins when its one fact is ignored: a second named symbol, a restated name, an ignored or external caller, an abstract and a concrete base, a wide, a popular and a mixed function, a member of a published class, an underscore name, a flow inside a longer one, a flow that ends in a hub, a closure and a property that runs nothing. Both list limits are met exactly and exceeded by one.
  * @evidence contracts/testing.md#execution-ownership An exported unit entry over in-process graph memory; it starts no compiler, producer, server or process. Extraction of these relations from TypeScript belongs to the native units.
  */
 export function test_ttscgraph_tour_orders_what_surrounds_its_seeds(): void {
@@ -354,6 +354,63 @@ const RANKINGS: IRanking[] = [
     ],
     entrypoints: ["told", "repeat", "other"],
     flows: ["told", "other"],
+  },
+  {
+    label: "a short flow inside a longer one is told already",
+    nodes: [
+      "src/x.ts#long:function",
+      "src/y.ts#short:function",
+      ...range(5, "work").map((name) => `src/work.ts#${name}:function`),
+    ],
+    edges: [
+      "src/x.ts exports long",
+      "src/y.ts exports short",
+      ...range(5, "work").map((name) => `long calls ${name}`),
+      "short calls work0",
+    ],
+    entrypoints: ["long", "short"],
+    flows: ["long"],
+  },
+  {
+    label: "a flow into a leaf with twelve callers yields to a moving one",
+    nodes: [
+      "src/x.ts#run:function",
+      "src/y.ts#wrap:function",
+      "src/z.ts#step:function",
+      "src/z.ts#audit:function",
+      ...range(11, "user").map((name) => `src/user.ts#${name}:function`),
+    ],
+    edges: [
+      "src/x.ts exports run",
+      "src/y.ts exports wrap",
+      "run calls step",
+      "wrap calls audit",
+      ...range(11, "user").map((name) => `${name} calls audit`),
+    ],
+    entrypoints: ["run", "wrap"],
+    flows: ["run"],
+  },
+  {
+    label: "a closure is no seed",
+    hub: true,
+    nodes: [["src/x.ts#inner:function", { closure: true }]],
+    edges: [
+      "src/x.ts exports inner",
+      "src/y.ts exports inner",
+      "main calls inner",
+    ],
+    entrypoints: ["hub"],
+  },
+  {
+    label: "a property that runs nothing is no seed",
+    hub: true,
+    nodes: ["src/x.ts#Box:class", "src/x.ts#Box.size:property"],
+    edges: [
+      "src/x.ts exports Box",
+      "src/y.ts exports Box",
+      "main calls Box.size",
+    ],
+    entrypoints: ["hub"],
   },
 ];
 

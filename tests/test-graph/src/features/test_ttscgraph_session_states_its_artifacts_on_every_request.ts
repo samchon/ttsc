@@ -32,11 +32,14 @@ import { sessionTransaction } from "./internal/sessionTransactions";
  *    those named, again after a failed completion and not once it was
  *    answered.
  * 8. Lose the peer, delete two sources, and require the next complete generation
- *    to name them apart (samchon/ttsc#2466).
+ *    to name them apart (samchon/ttsc#2466). Lose the next peer too, and refuse
+ *    a successor that starts with an unchanged answer.
+ * 9. Let the last caller leave while the host completes its artifacts, and require
+ *    the peer that answered to stay (samchon/ttsc#2816).
  *
  * @evidence contracts/testing.md#behavioral-verification TtscGraphNativeArguments.serve("/fixture", "tsconfig.json", null) must not include "--artifacts"; four graph() requests must stay on one port and forward host artifacts "", "", "artifact path.json", "" in order, after an initial response and then unchanged responses. A change the host answers with completed artifacts costs exactly one more write, which carries them.
  * @evidence contracts/testing.md#independent-expectations The expected artifact answers, the absence of the flag, the write counts and the port count of one are authored literals; the first two writes are counted before the host answer changes. The host stub supplies every answer, so the test verifies forwarding rather than real artifact discovery.
- * @evidence contracts/testing.md#distinguishing-cases Initial and unchanged requests are both checked, so a client that stated its artifacts only on the first request would fail. Subsequent unchanged requests forward a non-empty path containing a space and then an empty withdrawal on the same peer. Unchanged generations never ask the host to complete anything, while a completion that failed is owed until it is answered. An undefined answer is not covered.
+ * @evidence contracts/testing.md#distinguishing-cases Initial and unchanged requests are both checked, so a client that stated its artifacts only on the first request would fail. Subsequent unchanged requests forward a non-empty path containing a space and then an empty withdrawal on the same peer. Unchanged generations never ask the host to complete anything, while a completion that failed is owed until it is answered. A caller that leaves after the answer keeps the peer, one that leaves before it loses the peer and its generation. An undefined answer is not covered.
  * @evidence contracts/testing.md#execution-ownership Runs TtscGraphNativeArguments.serve and TtscGraphSessionState in the test process against the recorded line ports of internal/sessionState with typed responses passed to receive; no plugin discovery, native process or decoder is involved.
  */
 export async function test_ttscgraph_session_states_its_artifacts_on_every_request(): Promise<void> {
@@ -121,6 +124,24 @@ export async function test_ttscgraph_session_states_its_artifacts_on_every_reque
     assert.equal(asked, 4);
     assert.equal(port.writes.length, 8);
     assert.equal(ports.length, 1);
+
+    // The peer has answered, so the last caller may leave without costing it.
+    const leaving = new AbortController();
+    complete = async () => {
+      leaving.abort();
+      return false;
+    };
+    const left = session.graph({ signal: leaving.signal });
+    void left.catch(() => undefined);
+    await admitted(ports, 9);
+    session.receive(
+      port.peer,
+      emptyResponse(Number(port.writes[8]!.id), false),
+    );
+    await assert.rejects(left, /cancelled/);
+    assert.equal(asked, 5);
+    assert.equal(port.live, true);
+    assert.deepEqual(port.retirement, []);
   } finally {
     await session.close();
   }
@@ -212,20 +233,34 @@ async function namesChangedSources(): Promise<void> {
     ]);
 
     // A source deleted while no peer watched is named by its absence alone.
-    const abandoned = new AbortController();
-    const cancelled = session.graph({ signal: abandoned.signal });
-    void cancelled.catch(() => undefined);
-    await admitted(ports, ports[0]!.writes.length + 1);
-    abandoned.abort();
-    await assert.rejects(cancelled, /cancelled/);
+    // The second loss is measured by a complete generation, not by a delta.
+    const losePeer = async (): Promise<void> => {
+      const abandoned = new AbortController();
+      const cancelled = session.graph({ signal: abandoned.signal });
+      void cancelled.catch(() => undefined);
+      await admitted(ports, ports.at(-1)!.writes.length + 1);
+      abandoned.abort();
+      await assert.rejects(cancelled, /cancelled/);
+    };
+    await losePeer();
     await send(generationOf([source("a.ts", "1"), source("e.ts", "1")]));
-    assert.equal(ports.length, 2);
+    await losePeer();
+    await send(generationOf([source("a.ts", "1")]));
+    assert.equal(ports.length, 3);
     assert.deepEqual(told, [
       [
         { project: "/fixture", complete: true, sources: ["a.ts", "e.ts"] },
         { project: "/fixture", complete: false, sources: ["b.ts", "d.ts"] },
       ],
+      [
+        { project: "/fixture", complete: true, sources: ["a.ts"] },
+        { project: "/fixture", complete: false, sources: ["e.ts"] },
+      ],
     ]);
+
+    // A new peer has nothing that could be unchanged.
+    await losePeer();
+    await assert.rejects(send(undefined), /no initial graph snapshot/);
   } finally {
     await session.close();
   }

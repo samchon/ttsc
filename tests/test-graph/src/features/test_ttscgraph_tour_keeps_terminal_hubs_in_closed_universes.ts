@@ -21,10 +21,12 @@ import { createSyntheticGraph } from "../internal/resolverGraph";
  * 4. Fan one call out to eight and nine callees, as ordinary steps and as hubs,
  *    and require only the flow that lost its ninth step to say it is
  *    truncated.
+ * 5. Reach a twelve-caller function at the end of the traced depth, and require its
+ *    step only when it calls more than one thing (samchon/ttsc#2816).
  *
  * @evidence contracts/testing.md#behavioral-verification Actual runTour over TtscGraphMemory retains auditWrite in the terminal-only twelve-caller universe and the inbound Service.report-to-commitTx step before flushBuffer in the separate intermediate-hub universe. The named flows assert literal steps and reached handles; every returned flow additionally checks its step source against retained start/reached names.
  * @evidence contracts/testing.md#independent-expectations Authored nodes, module exports and call edges specify eleven callers plus the named Service method, exactly twelve incoming calls, and the optional downstream flushBuffer. Literal expected action IDs and call-step strings follow those topologies, not another tour's output. The source-name coherence check intentionally covers source endpoints; it does not claim a general target-endpoint check.
- * @evidence contracts/testing.md#distinguishing-cases The terminal-only graph has no non-hub-moving chain and must tell its demoted sole hop; the intermediate hub has one downstream call and must keep the entering hop. Each universe is constructed independently and both scenarios collect failures. Eight steps are the limit and nine exceed it, for a flow told directly and for one held back. Other native call extraction and the logger hub beside unrelated moving flows are not established here.
+ * @evidence contracts/testing.md#distinguishing-cases The terminal-only graph has no non-hub-moving chain and must tell its demoted sole hop; the intermediate hub has one downstream call and must keep the entering hop. Each universe is constructed independently and both scenarios collect failures. Eight steps are the limit and nine exceed it, for a flow told directly and for one held back. One and two callees part a leaf from a branch where the trace ends. Other native call extraction and the logger hub beside unrelated moving flows are not established here.
  * @evidence contracts/testing.md#execution-ownership This exported unit entry calls createSyntheticGraph, the actual memory/index operations, runTour and runTrace directly from authored source in-process. It starts no compiler Program, native producer, process, MCP host or build. Synthetic edges establish portable tour decisions, not native parser/extraction, transport or producer provenance, which remain separate E2E connections.
  */
 export function test_ttscgraph_tour_keeps_terminal_hubs_in_closed_universes(): void {
@@ -230,6 +232,46 @@ export function test_ttscgraph_tour_keeps_terminal_hubs_in_closed_universes(): v
           new Error(`${callees} steps, ${callers} callers`, { cause: error }),
         );
       }
+  // A flow is traced six hops deep. A function with twelve callers there is
+  // left out when it calls one thing, and is a step when it calls two.
+  for (const callees of [1, 2])
+    try {
+      const chain = Array.from({ length: 6 }, (_, index) => `hop${index}`);
+      const peers = Array.from({ length: 11 }, (_, index) => `peer${index}`);
+      const leaves = ["left", "right"].slice(0, callees);
+      const calls = [
+        ...chain.slice(1).map((to, index) => [chain[index]!, to]),
+        ...["hop5", ...peers].map((from) => [from, "hub"]),
+        ...leaves.map((to) => ["hub", to]),
+      ] as [string, string][];
+      const tour = runTour(
+        createSyntheticGraph(
+          [...chain, ...peers, "hub", ...leaves].map((name, index) => ({
+            id: id(name),
+            name,
+            kind: "function" as const,
+            file,
+            external: false,
+            evidence: { startLine: index + 1 },
+          })),
+          calls.map(([from, to]) => ({
+            from: id(from),
+            to: id(to),
+            kind: "calls" as const,
+          })),
+        ),
+        { type: "tour", reinterpretations: ["hop0"] },
+        "Show what hop0 does.",
+      ).result;
+      assert.deepEqual(
+        tour.primaryFlow.find(({ start }) => start.id === id("hop0"))?.steps,
+        calls
+          .slice(0, callees === 1 ? 5 : 6)
+          .map(([from, to]) => `${from} -[calls]-> ${to}`),
+      );
+    } catch (error) {
+      failures.push(new Error(`a hub of ${callees} callees`, { cause: error }));
+    }
   if (failures.length !== 0)
     throw new AggregateError(
       failures,
