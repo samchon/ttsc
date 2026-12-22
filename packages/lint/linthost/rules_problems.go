@@ -285,7 +285,7 @@ func noExAssignDeclaredNames(node *shimast.Node, names map[string]bool) {
   case shimast.KindCaseBlock:
     if clauses := node.AsCaseBlock().Clauses; clauses != nil {
       for _, clause := range clauses.Nodes {
-        addStatements(clause.AsCaseOrDefaultClause().Statements)
+        addStatements(clause.StatementList())
       }
     }
   case shimast.KindForStatement:
