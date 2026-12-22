@@ -90,7 +90,7 @@ export const case_resident_check_process_joins_actual_child_lifetimes =
     const start = async (
       name: string,
       kind: string,
-      hold: number,
+      hold: number | string,
     ): Promise<StartedRole> => {
       const ready = path.join(root, `${name}.ready`);
       const childPid = path.join(root, `${name}.child`);
@@ -340,14 +340,16 @@ export const case_resident_check_process_joins_actual_child_lifetimes =
         ),
       ]);
       await attempt("parent block", async () => {
+        const blocking = path.join(root, "blocking");
         const [direct, grace, join, pipe] = await Promise.all([
           start("blocked-event-loop", "eof", 0),
           start("armed-grace-block", "delayed-eof", 0),
-          start("armed-join-block", "forced-pipe", 1_500),
+          start("armed-join-block", "forced-pipe", blocking),
           start("armed-pipe-block", "pipe", 1_300),
         ]);
         // The forced parent has exited, so its join timer is armed while the
-        // descendant still holds the output pipe for 1.5 seconds.
+        // descendant holds the output pipe until the block has begun. A fixed
+        // hold would leave a loaded machine less of the join deadline.
         const joinClosing = closing(join);
         await wait(join.ended);
         await join.exited();
@@ -364,6 +366,7 @@ export const case_resident_check_process_joins_actual_child_lifetimes =
                 const pending = closing(direct);
                 const result = spawnSync(process.execPath, [
                   path.join(root, "blocker.cjs"),
+                  blocking,
                 ]);
                 assert.equal(
                   result.error,
