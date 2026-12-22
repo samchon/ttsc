@@ -16,9 +16,26 @@ export namespace LintConfigCase {
   /** The directory of the evaluation and of the loader programs around it. */
   export const LOADERS = path.join(TestLintPlugin.PACKAGE_ROOT, "linthost");
 
-  const { evaluateLintConfig } = createRequire(import.meta.url)(
-    path.join(LOADERS, "config_evaluation.cjs"),
-  ) as {
+  /** The record of one evaluation, and what it did to make it. */
+  export interface IGraph {
+    /** Inputs whose content was read. */
+    reads: number;
+    finalizeDependencies: () => Dependency[];
+    /** The resolve hook, which asks `next` what a request resolves to. */
+    resolve: (
+      specifier: string,
+      context: { conditions: string[]; parentURL?: string },
+      next: () => { url: string },
+    ) => { url: string };
+  }
+
+  const { createDependencyGraph, evaluateLintConfig } = createRequire(
+    import.meta.url,
+  )(path.join(LOADERS, "config_evaluation.cjs")) as {
+    createDependencyGraph: (
+      configUrl: string,
+      resolutionRoot: string,
+    ) => IGraph;
     evaluateLintConfig: (
       configUrl: string,
       resolutionRoot: string,
@@ -47,6 +64,14 @@ export namespace LintConfigCase {
       pathToFileURL(config).href,
       path.dirname(config),
       chain,
+    );
+  }
+
+  /** Starts the record of a config's evaluation without evaluating it. */
+  export function graph(config: string): IGraph {
+    return createDependencyGraph(
+      pathToFileURL(config).href,
+      path.dirname(config),
     );
   }
 

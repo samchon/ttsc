@@ -41,7 +41,11 @@ const SOURCE_MODULE_EXTENSIONS = [
   ".cjs",
 ];
 
-module.exports = { evaluateLintConfig, runLintConfigLoader };
+module.exports = {
+  createDependencyGraph,
+  evaluateLintConfig,
+  runLintConfigLoader,
+};
 
 // runLintConfigLoader is the whole program of a loader process. The result
 // travels through a private file, because user code may write to stdout.
@@ -325,15 +329,17 @@ function createDependencyGraph(configUrl, resolutionRoot) {
   for (const spelling of configUrlSpellings) {
     graphNodes.set(spelling, configLocation);
   }
+  // reads counts the inputs whose content a record read.
+  const graph = { finalizeDependencies, reads: 0, recordBase, resolve };
   recordDependency(
     "file",
     configLocation,
-    createHash("sha256").update(fs.readFileSync(configLocation)).digest("hex"),
     configUrlSpellings,
+    createHash("sha256").update(fs.readFileSync(configLocation)).digest("hex"),
   );
   recordPackageManifests(configLocation, configUrlSpellings);
 
-  return { finalizeDependencies, recordBase, resolve };
+  return graph;
 
   function resolve(specifier, context, nextResolve) {
     const resolved = nextResolve(specifier, context);
@@ -381,16 +387,7 @@ function createDependencyGraph(configUrl, resolutionRoot) {
         context.conditions,
       );
     }
-    try {
-      recordDependency(
-        "file",
-        location,
-        createHash("sha256").update(fs.readFileSync(location)).digest("hex"),
-        [url],
-      );
-    } catch {
-      recordDependency("file", location, "", [url]);
-    }
+    recordDependency("file", location, [url]);
     return resolved;
   }
 
@@ -407,40 +404,43 @@ function createDependencyGraph(configUrl, resolutionRoot) {
     recordDependency(
       "file",
       location,
-      createHash("sha256").update(fs.readFileSync(location)).digest("hex"),
       [url],
+      createHash("sha256").update(fs.readFileSync(location)).digest("hex"),
     );
     recordPackageManifests(location, [url]);
     return url;
   }
 
-  function recordDependency(kind, location, digest, owners) {
-    const key = kind + "\0" + location;
-    const previous = dependencies.get(key);
-    const mergedOwners = previous ? previous.owners : new Set();
-    for (const owner of owners) mergedOwners.add(owner);
-    const beforeSignature = dependencyMetadataSignature(location);
-    const observedDigest = currentDependencyDigest(kind, location);
-    const realpath = dependencyRealpath(location);
-    const afterSignature = dependencyMetadataSignature(location);
-    const identityStable =
-      (!previous || previous.identityStable) &&
-      beforeSignature !== undefined &&
-      afterSignature !== undefined &&
-      beforeSignature === afterSignature &&
-      digest === observedDigest &&
-      (!previous || previous.realpath === realpath) &&
-      (!previous || previous.signature === afterSignature);
-    dependencies.set(key, {
-      digest: !identityStable || (previous && previous.digest !== digest) ? "" : digest,
-      identityStable,
+  // recordDependency reads an input the first time a resolution names it. Most
+  // resolutions name the same directories and manifests again, and add owners.
+  //
+  // finalizeDependencies reads every input once more. The signature holds the
+  // time of the last change, which nothing sets back, so whatever moves in
+  // between is seen there even when its content returns.
+  function recordDependency(kind, location, owners, digest) {
+    if (recordAgain(kind, location, owners)) return;
+    const signature = dependencyMetadataSignature(location);
+    graph.reads++;
+    digest ??= currentDependencyDigest(kind, location);
+    dependencies.set(kind + "\0" + location, {
+      digest: signature === undefined ? "" : digest,
+      identityStable: signature !== undefined,
       kind,
-      names: previous?.names,
-      owners: mergedOwners,
+      names: undefined,
+      owners: new Set(owners),
       path: location,
-      realpath,
-      signature: afterSignature,
+      realpath: dependencyRealpath(location),
+      signature,
     });
+  }
+
+  // recordAgain adds the owners of an input that is recorded already, and
+  // reports whether it is.
+  function recordAgain(kind, location, owners) {
+    const dependency = dependencies.get(kind + "\0" + location);
+    if (dependency === undefined) return false;
+    for (const owner of owners) dependency.owners.add(owner);
+    return true;
   }
 
   function recordResolutionTopology(
@@ -565,11 +565,7 @@ function createDependencyGraph(configUrl, resolutionRoot) {
     const narrowed =
       names !== undefined &&
       (previous === undefined || previous.names !== undefined);
-    try {
-      recordDependency("directory", location, directoryDigest(location), owners);
-    } catch {
-      recordDependency("directory", location, "", owners);
-    }
+    recordDependency("directory", location, owners);
     dependencies.get(key).names = narrowed
       ? new Set([...(previous === undefined ? [] : previous.names), ...names])
       : undefined;
@@ -639,23 +635,25 @@ function createDependencyGraph(configUrl, resolutionRoot) {
   }
 
   function recordEntryDependency(location, owners) {
-    recordDependency("entry", location, entryDigest(location), owners);
+    recordDependency("entry", location, owners);
   }
 
+  // recordOptionalFileDependency reports whether the file was there when it was
+  // first asked for.
   function recordOptionalFileDependency(location, owners) {
+    if (recordAgain("file", location, owners)) return true;
+    if (recordAgain("optional-file", location, owners)) return false;
     try {
-      if (fs.statSync(location).isFile()) {
-        recordDependency(
-          "file",
-          location,
-          createHash("sha256").update(fs.readFileSync(location)).digest("hex"),
-          owners,
-        );
+      if (fs.statSync(location, { throwIfNoEntry: false })?.isFile()) {
+        const digest = createHash("sha256")
+          .update(fs.readFileSync(location))
+          .digest("hex");
+        recordDependency("file", location, owners, digest);
         return true;
       }
     } catch {
     }
-    recordDependency("optional-file", location, optionalFileDigest(location), owners);
+    recordDependency("optional-file", location, owners);
     return false;
   }
 
@@ -1010,13 +1008,17 @@ function createDependencyGraph(configUrl, resolutionRoot) {
             ),
       ]),
     );
-    for (const dependency of [...dependencies.values()]) {
-      recordDependency(
-        dependency.kind,
-        dependency.path,
-        currentDependencyDigest(dependency.kind, dependency.path),
-        [...dependency.owners],
-      );
+    for (const dependency of dependencies.values()) {
+      if (
+        currentDependencyDigest(dependency.kind, dependency.path) !==
+          dependency.digest ||
+        dependencyRealpath(dependency.path) !== dependency.realpath ||
+        dependencyMetadataSignature(dependency.path) !== dependency.signature
+      ) {
+        // It stays in the record to be watched, and proves nothing.
+        dependency.digest = "";
+        dependency.identityStable = false;
+      }
     }
     const watched = graphWatchReachability();
     // Opt-in diagnostics for a graph that comes back empty. The only channel a
