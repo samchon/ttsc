@@ -2,6 +2,7 @@ import type { SpawnSyncReturns } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { CommandDeadlineError } from "../CommandDeadlineError";
 import { E2ETrace } from "../E2ETrace";
 import { parseWindowsDirectoryCaseSensitivity } from "../parseWindowsDirectoryCaseSensitivity";
 import { spawnSyncPiped } from "../spawnSyncPiped";
@@ -29,7 +30,8 @@ import { resolveFilesystemPath } from "./resolveFilesystemPath";
  *
  * Unavailable evidence is `undefined`: an unreadable directory, a failed query,
  * or a platform without a read-only probe for an inconclusive directory. Only
- * observed insensitivity permits ASCII folding.
+ * observed insensitivity permits ASCII folding. A Windows query that does not
+ * answer in time is thrown (`CommandDeadlineError`).
  *
  * @param operations Replaceable filesystem primitives; omitted members use the
  *   host's own.
@@ -67,7 +69,10 @@ export function createCaseSensitivityObservations(
     let answer: boolean | undefined;
     try {
       answer = filesystemDirectoryIsCaseSensitive(key, platform, probes);
-    } catch {
+    } catch (error) {
+      // A query that was stopped is no observation. A slow machine would
+      // otherwise compare names by another policy without a word.
+      if (error instanceof CommandDeadlineError) throw error;
       // A failed capability observation is unknown. This does not suppress
       // strict physical identity errors in a context's realpath resolver.
       answer = undefined;

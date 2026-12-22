@@ -1,14 +1,15 @@
+import type { SpawnSyncReturns } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import util from "node:util";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
+import { spawnNative } from "../../../compiler/internal/spawnNative";
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
-import { spawnSyncPiped } from "../../../internal/spawnSyncPiped";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 import { goCommandFailure } from "./goCommandFailure";
@@ -31,7 +32,7 @@ import { spawnGoTool } from "./spawnGoTool";
  * @evidence contracts/portability.md#os-neutral-implementation Native path and platform package resolution choose the host helper; Go's quoted argument grammar is applied without shell expansion on Windows or POSIX.
  * @evidence contracts/performance.md#efficient-algorithms Only cold builds read at most 16 MiB of manifest bytes, hash the bounded value, probe the Go tool once, and request at most eight bounded packs; exact executable hits never call this selector.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Shared local pack admission is performed by the helper; this selector retains no memo that could outlive a changed effective environment.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The existing native task owns the bounded helper subprocess and guards its artifact root; the helper owns downloaded staging, while this call retains only bounded JSON and output buffers.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The existing native task owns the bounded helper subprocess and guards its artifact root; the helper owns downloaded staging, while this call reads each command's output once from files that its capture owner removes.
  */
 export namespace SourcePackageArtifacts {
   /**
@@ -196,11 +197,15 @@ export namespace SourcePackageArtifacts {
     outputDir: string;
   }): void {
     OwnedSynchronousProcess.checkpoint();
-    const result = launch(recording.helper, recording.sealArgs, recording.env);
+    const result = runHelper(
+      recording.helper,
+      recording.sealArgs,
+      recording.env,
+    );
     OwnedSynchronousProcess.checkpoint();
-    if (result.status !== 0)
+    if (result.error || result.status !== 0)
       throw new Error(
-        `ttsc: publisher package sealing failed: ${result.stderr}`,
+        `ttsc: publisher package sealing failed: ${result.error?.message ?? goCommandFailure(result, recording.helper)}`,
       );
     let receipt: unknown;
     try {
@@ -351,7 +356,7 @@ export namespace SourcePackageArtifacts {
       )
     )
       return ordinary("pack-selection-unsupported");
-    const tuple = launch(helper, ["-tuple", "-go", opts.goBinary], opts.env);
+    const tuple = runHelper(helper, ["-tuple", "-go", opts.goBinary], opts.env);
     if (tuple.status !== 0) return ordinary("go-tuple-unsupported");
     let reported: unknown;
     try {
@@ -370,7 +375,7 @@ export namespace SourcePackageArtifacts {
     if (typeof goVersion !== "string") return ordinary("go-tuple-invalid");
     // The graph is the build's, so it takes the build's artifact flags, which
     // also keep Go away from a repository around the scratch.
-    const listed = launch(
+    const listed = spawnGoTool(
       opts.goBinary,
       [
         "list",
@@ -380,9 +385,7 @@ export namespace SourcePackageArtifacts {
         "{{.ImportPath}}|{{if .Module}}{{.Module.Path}}|{{if .Module.Replace}}{{.Module.Replace.Version}}{{else}}{{.Module.Version}}{{end}}|{{.Module.Main}}{{else}}std||false{{end}}",
         opts.entry,
       ],
-      opts.env,
-      opts.cwd,
-      4 << 20,
+      { cwd: opts.cwd, encoding: "utf8", env: opts.env, windowsHide: true },
     );
     if (listed.status !== 0) return ordinary("package-graph-unavailable");
     const packages = new Set<string>();
@@ -451,7 +454,7 @@ export namespace SourcePackageArtifacts {
     if (matching.length > 8) return ordinary("pack-selection-unsupported");
     SourceNativeRetirement.registerSharedRoot(opts.artifactRoot);
     OwnedSynchronousProcess.checkpoint();
-    const result = launch(
+    const result = runHelper(
       helper,
       [
         "-root",
@@ -789,26 +792,17 @@ function ordinaryFile(location: string): boolean {
   }
 }
 
-function launch(
-  command: string,
+/**
+ * Run the cache helper. It can wait for another preparation and download each
+ * pack, and it bounds both itself, so its output goes to files: pipes would
+ * keep the hosts of a watch from starting meanwhile (samchon/ttsc#2880).
+ */
+function runHelper(
+  helper: string,
   args: string[],
   env: NodeJS.ProcessEnv,
-  cwd?: string,
-  maxBuffer = 64 << 10,
-): { status: number | null; stdout: string; stderr: string } {
-  const options = {
-    encoding: "utf8" as const,
-    env,
-    cwd,
-    maxBuffer,
-    windowsHide: true,
-  };
-  const result = spawnSyncPiped(command, args, options);
-  return {
-    status: result.status,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-  };
+): SpawnSyncReturns<string> {
+  return spawnNative(helper, args, { env }) as SpawnSyncReturns<string>;
 }
 
 function quoteGoArgument(value: string): string {

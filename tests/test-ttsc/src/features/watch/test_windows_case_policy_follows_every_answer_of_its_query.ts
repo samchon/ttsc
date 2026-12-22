@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { SpawnSyncReturns } from "node:child_process";
 
+import { CommandDeadlineError } from "../../../../../packages/ttsc/src/internal/CommandDeadlineError";
 import { createCaseSensitivityObservations } from "../../../../../packages/ttsc/src/internal/pathIdentity/createCaseSensitivityObservations";
 
 /**
@@ -14,7 +15,8 @@ import { createCaseSensitivityObservations } from "../../../../../packages/ttsc/
  * 1. Give each answer: both states in English and in a localized console, a
  *    message of another form, no output, a failed exit, a stop and a refused
  *    start. Compare the policy and the exact commands.
- * 2. Ask the same directory twice: the second answer is the first one's.
+ * 2. Ask the same directory twice: the second answer is the first one's. A query
+ *    stopped at its deadline is an error and leaves no answer.
  * 3. Ask directories whose names decide, and an empty one on Linux and macOS: no
  *    command runs.
  *
@@ -146,6 +148,23 @@ export function test_windows_case_policy_follows_every_answer_of_its_query(): vo
     assert.equal(run.ask(directory), policy, name);
     assert.deepEqual(run.commands, commands, `${name}, asked again`);
   }
+
+  // A query that was stopped is no answer, and the next one may be in time.
+  let late = true;
+  const slow = createCaseSensitivityObservations({
+    platform: "win32",
+    readdir: () => [],
+    run: (command) => {
+      if (late) throw new CommandDeadlineError(command, 120_000);
+      return { status: 0, ...english(directory, "enabled") } as never;
+    },
+  });
+  assert.throws(() => slow(directory), {
+    message:
+      'ttsc: "fsutil.exe" did not answer within 120 seconds and was stopped',
+  });
+  late = false;
+  assert.equal(slow(directory), true);
 
   // 3. Names decide before any command, and only Windows has one.
   const telling = observe({}, { names: ["Readme.md"] });

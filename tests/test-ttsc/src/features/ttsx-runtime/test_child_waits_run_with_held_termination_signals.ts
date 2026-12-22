@@ -4,10 +4,10 @@ import path from "node:path";
 
 import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/internal/HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
+import { spawnSyncPiped } from "../../../../../packages/ttsc/src/internal/spawnSyncPiped";
 import { spawnSyncResilient } from "../../../../../packages/ttsc/src/internal/spawnSyncResilient";
 import { spawnSyncWithLowDescriptors } from "../../../../../packages/ttsc/src/internal/spawnSyncWithLowDescriptors";
 import { PluginBuildLockProtocol } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockProtocol";
-import { SourcePackageArtifacts } from "../../../../../packages/ttsc/src/plugin/internal/source/SourcePackageArtifacts";
 import { spawnGoTool } from "../../../../../packages/ttsc/src/plugin/internal/source/spawnGoTool";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -25,7 +25,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    the one command that wait launches.
  * 3. After the event loop turned, require it still installed exactly once.
  *
- * @evidence contracts/testing.md#behavioral-verification The production spawn, low-descriptor broker, Go tool and package helper run up to the point where the child starts; the task's own command relay stands there and reads Node's listeners.
+ * @evidence contracts/testing.md#behavioral-verification The production spawn, low-descriptor broker, Go tool and piped question run up to the point where the child starts; the task's own command relay stands there and reads Node's listeners.
  * @evidence contracts/testing.md#independent-expectations process.listeners is Node's own record of what a signal reaches, and one hold means one listener.
  * @evidence contracts/testing.md#distinguishing-cases Each child wait follows its own lock wait, so one that restores the listeners cannot hide another that does not, and the Go tool is launched by the rules of either system, directly and through a command wrapper; the count shows a second installation.
  * @evidence contracts/testing.md#execution-ownership The relay answers in place of every child, so no process starts; the hold is released in finally.
@@ -38,7 +38,6 @@ export async function test_child_waits_run_with_held_termination_signals(): Prom
   const release = HeldTerminationSignals.hold("SIGINT", listener);
   const wrapper = path.join(root, "go.cmd");
   fs.writeFileSync(wrapper, "@echo off\n");
-  const digest = "0".repeat(64);
   const output = {
     stdout: path.join(root, "stdout"),
     stderr: path.join(root, "stderr"),
@@ -70,17 +69,7 @@ export async function test_child_waits_run_with_held_termination_signals(): Prom
             command,
           ] as const,
       ),
-      [
-        "package helper",
-        () =>
-          SourcePackageArtifacts.seal({
-            env: {},
-            helper: "helper",
-            outputDir: root,
-            sealArgs: ["seal"],
-          }),
-        "helper",
-      ],
+      ["piped question", () => spawnSyncPiped("question", [], {}), "question"],
     ] as const) {
       const launched: string[] = [];
       OwnedSynchronousProcess.run(
@@ -89,14 +78,13 @@ export async function test_child_waits_run_with_held_termination_signals(): Prom
           launch: (started) => {
             launched.push(started);
             assert.equal(installed(), 1, `${name}: the child wait`);
-            const stdout = JSON.stringify({ manifestSHA256: digest });
             return {
-              output: [null, stdout, ""],
+              output: [null, "", ""],
               pid: 1,
               signal: null,
               status: 0,
               stderr: "",
-              stdout,
+              stdout: "",
             };
           },
         },

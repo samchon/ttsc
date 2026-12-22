@@ -5,6 +5,7 @@ import { captureProcessOutput } from "../compiler/internal/captureProcessOutput"
 import { SidecarEnvironment } from "../compiler/internal/sharedHost/SidecarEnvironment";
 import type { PluginContentIdentities } from "../plugin/internal/source/PluginContentIdentities";
 import { PluginLoadAnswers } from "../plugin/internal/source/PluginLoadAnswers";
+import { CommandDeadlineError } from "./CommandDeadlineError";
 import { E2ETrace } from "./E2ETrace";
 import type { IJavaScriptRuntimeCapabilities } from "./IJavaScriptRuntimeCapabilities";
 import { TrustedNodeOptions } from "./TrustedNodeOptions";
@@ -39,9 +40,11 @@ import { spawnSyncWithLowDescriptors } from "./spawnSyncWithLowDescriptors";
  * @param onProof Receives whether the returned answer qualifies for reuse by
  *   the surrounding runtime resolution.
  * @param additionalProjectRoots Consumer roots excluded from probe scratch.
+ * @throws {CommandDeadlineError} The runtime did not answer within 30 seconds,
+ *   which says nothing about its features.
  * @evidence contracts/common.md#principled-implementation A child reports its own feature availability and executable; byte-aware before/after identity and same-executable proof authorize reuse only for a stable absolute runtime whose NODE_OPTIONS name no preload or only trusted `--require` preloads keyed by their observed module-graph digests, in process or through an answer recorded under that identity.
  * @evidence contracts/common.md#clear-and-simple-design One probe owner coordinates identity, spawning and parsing; the shared fingerprint helper owns file-content proof and the low-descriptor helper owns the POSIX launch distinction.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Feature availability comes from the actual interpreter rather than its name; descriptor fallback handles a supported kernel constraint and failures produce unsupported capabilities, not fabricated success.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Feature availability comes from the actual interpreter rather than its name; descriptor fallback handles a supported kernel constraint, failures produce unsupported capabilities, not fabricated success, and a runtime that did not answer in time is an error rather than one without features.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain measured capabilities, reuse restrictions and freshness, with comments separating platform launch and cache permission from tags.
  * @evidence contracts/portability.md#os-neutral-implementation Shared environment merge and lookup apply native name identity to caller precedence and NODE_OPTIONS preload authority, including Windows aliases; Node spawn receives an executable and argv without shell syntax, and only POSIX descriptor exhaustion uses the isolated broker.
  * @evidence contracts/performance.md#efficient-algorithms Environment merge/name handling first decides cache eligibility. Eligible hits prove the executable from a record (three stats and one small read) or read B executable bytes; eligible misses acquire before/after identities around the actual probe. Ineligible calls retain the fresh child without reading executable bytes solely for the forbidden cache. Probe spawning/parsing, a possible descriptor-exhaustion retry and capture-file reads add text/environment/native lookup costs and transient output storage; this adapter sets no explicit byte quota.
@@ -137,6 +140,7 @@ export function javascriptRuntimeCapabilities(
         { ...options, additionalProjectRoots },
         { stderr: capture.stderrPath, stdout: capture.stdoutPath },
       );
+      CommandDeadlineError.check(runtime, options.timeout, retried.error);
       const stdout = capture.read("stdout", "utf8") as string;
       const stderr = capture.read("stderr", "utf8") as string;
       result = {

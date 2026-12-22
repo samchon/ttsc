@@ -174,7 +174,16 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
     ],
   );
   assert.equal(accepted.commands[1]!.cwd, root);
-  for (const { env } of accepted.commands) assert.equal(env.KEPT, "yes");
+  for (const { env, options } of accepted.commands) {
+    assert.equal(env.KEPT, "yes");
+    // A download or a listing on a loaded machine takes the time it needs, and
+    // no host start of a watch waits for it, since no pipe is open.
+    assert.equal(options.timeout, undefined);
+    assert.deepEqual(
+      (options.stdio as unknown[]).map((target) => typeof target),
+      ["string", "number", "number"],
+    );
+  }
   const usage = accepted.selection.usageReceiptPath!;
   assert.equal(path.dirname(usage), path.join(cache, "receipts"));
   assert.match(path.basename(usage), /^[0-9a-f]{32}$/);
@@ -772,6 +781,8 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
   );
   for (const [reply, refusal] of [
     [{ status: 1, stderr: "no action" }, /sealing failed: no action/],
+    [{ signal: "SIGKILL" }, /sealing failed: .*helper was ended by SIGKILL/],
+    [{ error: new Error("spawn EACCES") }, /sealing failed: spawn EACCES/],
     [{ stdout: "{" }, /invalid receipt/],
     [{ stdout: "null" }, /invalid manifest digest/],
     [{ stdout: "{}" }, /invalid manifest digest/],

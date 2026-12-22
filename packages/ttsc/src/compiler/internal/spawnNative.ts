@@ -66,7 +66,7 @@ export function spawnNative(
     pipe?: boolean;
   },
   held: Int32Array = HostProcessStart.lock,
-):SpawnSyncReturns<string | Buffer> {
+): SpawnSyncReturns<string | Buffer> {
   const viaNode = /\.(?:[cm]?js|ts)$/i.test(binary);
   const spawnOptions = {
     additionalProjectRoots: options.additionalProjectRoots,

@@ -26,7 +26,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * 1. Compare the request and run its program against a supplied Node and Bun.
  * 2. Keep a proven answer in the process and, after the runtime was replaced and
  *    restored, from the record store.
- * 3. Answer with every failure and every foreign shape; none is kept.
+ * 3. Answer with every failure and every foreign shape; none is kept. A probe that
+ *    is stopped at its deadline is an error, not an answer.
  * 4. Probe runtimes no record can name, which must not even be read for one.
  * 5. Select the first candidate that is a Node with hooks.
  *
@@ -225,14 +226,6 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
       () => ({ error: Object.assign(new Error("ENOENT"), { code: "ENOENT" }) }),
       () => unsupported,
     ],
-    [
-      "a probe that hangs",
-      () => ({
-        error: Object.assign(new Error("ETIMEDOUT"), { code: "ETIMEDOUT" }),
-        signal: "SIGTERM",
-      }),
-      () => unsupported,
-    ],
     ["a killed probe", () => ({ signal: "SIGKILL" }), () => unsupported],
     [
       "a refused option",
@@ -298,6 +291,32 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
       assert.deepEqual(probe(file).value, { ...node, executable: file });
       assert.equal(probe(file).sent.length, 0, "then a good answer");
     });
+
+  // A runtime that did not answer in time is not one without features.
+  const hanging = (): answerCommands.IReply => ({
+    error: Object.assign(new Error("ETIMEDOUT"), { code: "ETIMEDOUT" }),
+    signal: "SIGKILL",
+  });
+  const stopped = {
+    name: "CommandDeadlineError",
+    message: /did not answer within 30 seconds and was stopped$/,
+  };
+  const slow = write("slow", "a slow runtime");
+  AuthoredGoTool.settle();
+  reply = hanging;
+  assert.throws(() => probe(slow), stopped);
+  if (process.platform !== "win32") {
+    // The second way to ask, when the first met a descriptor limit.
+    let asked = 0;
+    reply = () =>
+      ++asked === 1
+        ? { error: Object.assign(new Error("EBADF"), { code: "EBADF" }) }
+        : hanging();
+    assert.throws(() => probe(slow), stopped);
+    assert.equal(asked, 2);
+  }
+  reply = healthy;
+  assert.deepEqual(probe(slow).value, { ...node, executable: slow });
 
   // 4. No record can name these, so none reads the executable to make one.
   const records = (): string[] =>
@@ -438,5 +457,11 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
   assert.notEqual(select(relative, second), late, "a Node without hooks");
   reply = ({ binary }) => (binary === late ? {} : healthy({ binary }));
   assert.notEqual(select(relative, second), late, "a program that is no Node");
+  reply = ({ binary }) => (binary === late ? hanging() : healthy({ binary }));
+  assert.throws(
+    () => select(relative, second),
+    stopped,
+    "a slow Node is not exchanged for another one",
+  );
   ledger.throwIfFailed("Runtimes were probed or believed wrongly");
 }

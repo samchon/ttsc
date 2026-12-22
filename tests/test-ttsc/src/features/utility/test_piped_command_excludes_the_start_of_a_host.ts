@@ -17,15 +17,16 @@ import { answerCommands } from "../../internal/answerCommands";
  *
  * 1. Run a command: the lock of the host starts is taken during the whole command
  *    and free afterwards, and the command's own result comes back.
- * 2. Run one that hangs: it has a deadline and a signal it cannot ignore, and the
- *    lock is free when Node gives it up.
+ * 2. Run one that hangs: it has a deadline and a signal it cannot ignore. When Node
+ *    gives it up, the lock is free and the error names the command and its time;
+ *    any other failure is a result.
  * 3. Run the compiler, which has no deadline: its output goes through pipes only
  *    while no other thread can start a host, and into files otherwise.
  * 4. Run one that throws: the lock is free again.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped functions run a recorded start in place of Node's.
  * @evidence contracts/testing.md#independent-expectations The lock is read from the shared memory that host starts take, and the options are those of Node's spawnSync.
- * @evidence contracts/testing.md#distinguishing-cases A command that returns, one stopped at the common or its own deadline and one that throws stand beside each other, and the compiler runs with and without a second thread.
+ * @evidence contracts/testing.md#distinguishing-cases A command that returns, one stopped at the common or its own deadline, one that cannot start and one that throws stand beside each other, and the compiler runs with and without a second thread.
  * @evidence contracts/testing.md#execution-ownership In-process unit; the start is a function of the case and creates no process.
  */
 export function test_piped_command_excludes_the_start_of_a_host(): void {
@@ -44,17 +45,34 @@ export function test_piped_command_excludes_the_start_of_a_host(): void {
   assert.deepEqual(seen, [["probe", ["-x"], { ...bounds, ...options }, 1]]);
   assert.equal(Atomics.load(lock, 0), 0);
 
-  // What Node returns for a command it stopped at the deadline.
-  const stopped = { error: new Error("spawnSync probe ETIMEDOUT") };
-  const late = { ...options, timeout: 30_000 };
+  // What Node returns for a command it stopped at the deadline, and for one it
+  // could not start.
+  const failed = (code: string) => ({
+    error: Object.assign(new Error(`spawnSync probe ${code}`), { code }),
+  });
+  for (const [given, limit] of [
+    [options, "120 seconds"],
+    [{ ...options, timeout: 30_000 }, "30 seconds"],
+  ] as const) {
+    assert.throws(
+      () =>
+        spawnSyncPiped("probe", [], given, ((...[, , received]: unknown[]) => {
+          assert.deepEqual(received, { ...bounds, ...given });
+          return failed("ETIMEDOUT");
+        }) as unknown as typeof spawnSync),
+      {
+        name: "CommandDeadlineError",
+        message: `ttsc: "probe" did not answer within ${limit} and was stopped`,
+      },
+    );
+    assert.equal(Atomics.load(lock, 0), 0);
+  }
+  const missing = failed("ENOENT");
   assert.equal(
-    spawnSyncPiped("probe", [], late, ((...[, , given]: unknown[]) => {
-      assert.deepEqual(given, { ...bounds, ...late });
-      return stopped;
-    }) as unknown as typeof spawnSync),
-    stopped,
+    spawnSyncPiped("probe", [], options, (() =>
+      missing) as unknown as typeof spawnSync),
+    missing,
   );
-  assert.equal(Atomics.load(lock, 0), 0);
 
   // The compiler, which can run long, with and without a second thread.
   const root = TestProject.tmpdir("ttsc-piped-");
