@@ -85,11 +85,11 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
       onProjectInputWatchRoots: () => ++publications,
       onTopologyChange: () => undefined,
     },
-    (location, ...rest) => {
+    (location, recursive, listener) => {
       // Created after the plugin was listed, and before anything hears it.
       if (location === plugin && !fs.existsSync(late))
         write("plugin/late/late.go", "package late\n");
-      return recorder.openDirectoryWatch(location, ...rest);
+      return recorder.openDirectoryWatch(location, recursive, listener);
     },
     recorder.openFileWatch,
     ((directory: fs.PathLike, ...args: unknown[]) => {

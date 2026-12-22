@@ -99,16 +99,8 @@ export namespace unpluginState {
 
   /**
    * The folder below the user's state directory that keeps compiled projects for
-   * every session of the user.
-   *
-   * @evidence contracts/common.md#principled-implementation It names no process, so a later session finds what an earlier one compiled.
-   * @evidence contracts/common.md#clear-and-simple-design One constant.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The name claims no content; each reader proves what it adopts.
-   * @evidence contracts/common.md#meaningful-documentation The summary states who shares the folder.
-   * @evidence contracts/portability.md#os-neutral-implementation A plain lower-case name.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms A constant computes nothing.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A constant computes nothing.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A constant retains nothing.
+   * every session of the user. It names no process, so a later session finds
+   * what an earlier one compiled.
    */
   export const COMPILES = "shared";
 
