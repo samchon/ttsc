@@ -206,6 +206,13 @@ func (s *transformServeState) advance(generation *transformGeneration, request t
     return nil
   }
   prog := generation.session.Program()
+  // A named source can also be what the source preamble was made from, as a
+  // banner configuration inside the project is. The certificate counts it as an
+  // edit, and an advance keeps the preamble the Program was loaded with. The
+  // comparison reads only what the preamble hooks read.
+  if !prog.PreambleIsCurrent() {
+    return nil
+  }
   before := prog.ParsedFiles()
   // A file the Program moved by since the client's answer is read again: the
   // certificate, relative to that answer, omits it once it is back to the
