@@ -1,4 +1,5 @@
 import { createTtscTransformCache } from "../transform/cache/createTtscTransformCache";
+import { sharedBuildTransformCache } from "../transform/cache/sharedBuildTransformCache";
 import type { BunLikePlugin } from "./BunLikePlugin";
 import type { TtscBunOptions } from "./TtscBunOptions";
 import { createBunPlugin } from "./createBunPlugin";
@@ -33,15 +34,19 @@ import { createBunPlugin } from "./createBunPlugin";
  * TypeScript module outside `node_modules`, so that module locks the runtime
  * options whether or not the filter selects it.
  *
- * @evidence contracts/common.md#principled-implementation Every setup of the plugin gets a transform cache of its own; `createBunPlugin` owns the hooks and their host differences.
- * @evidence contracts/common.md#clear-and-simple-design The public signature takes options alone, and the cache is an internal parameter of the delegate.
+ * @evidence contracts/common.md#principled-implementation A runtime setup gets a transform cache of its own, and the builds of one process with equal options share one; `createBunPlugin` owns the hooks and their host differences.
+ * @evidence contracts/common.md#clear-and-simple-design The public signature takes options alone, and the caches are internal parameters of the delegate.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts It adds no behavior beside the delegate, so a supplied cache and the real one run the same hooks.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain bundler/runtime responses, in-memory ownership, filter selection and process-session limits for the user of the entry point.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation It forwards options and performs no path, filesystem or process operation.
  * @evidenceExclude contracts/performance.md#efficient-algorithms One delegation chooses no processing strategy.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The delegate's cache owns every reuse.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The delegate's setup opens, owns and releases the cache.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The delegate's sessions open and release the caches.
  */
 export function bun(options?: TtscBunOptions): BunLikePlugin {
-  return createBunPlugin(options, () => createTtscTransformCache());
+  return createBunPlugin(
+    options,
+    () => createTtscTransformCache(),
+    (resolved) => sharedBuildTransformCache(JSON.stringify(resolved)),
+  );
 }

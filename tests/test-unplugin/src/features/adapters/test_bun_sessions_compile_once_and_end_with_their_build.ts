@@ -10,9 +10,10 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  *
  * Bun tells the two apart only by the hooks it supplies. A runtime taken for a
  * build proves the whole project again for each imported module, and a build
- * whose end is missed serves the texts of the build before it.
+ * whose start is missed serves the texts of the build before it.
  *
- * 1. Load modules of one build, start the next one after an edit, and end both.
+ * 1. Load modules of one build, then of a second one and of another setup, which
+ *    share its compile until an edit (samchon/ttsc#2568).
  * 2. Load modules of one runtime while another module changes on disk.
  * 3. Return a text the compile left unchanged, and end a compile in diagnostics.
  *
@@ -26,7 +27,7 @@ export async function test_bun_sessions_compile_once_and_end_with_their_build():
     const project = createSuppliedCompilerProject();
     try {
       project.write("c.ts", "export const c = 1;\n");
-      const { end, load, start } = setup(project, runtime);
+      const { end, holds, load, start } = setup(project, runtime);
       await start();
       const text = (name: string) => `/* compiled */ ${project.read(name)}`;
       assert.equal(await load("a.ts"), text("a.ts"));
@@ -37,11 +38,27 @@ export async function test_bun_sessions_compile_once_and_end_with_their_build():
       assert.equal(await load("c.ts"), text("c.ts"));
       assert.equal(project.asked().length, 1, "a changed module is compiled");
 
+      assert.equal(holds(), runtime ? 0 : 1, "a build holds the lease once");
       await end();
-      assert.equal(project.cache.size, runtime ? 1 : 0, "the build's end");
+      await end();
+      assert.equal(holds(), 0, "the build's end");
       await start();
       assert.equal(await load("a.ts"), text("a.ts"));
-      assert.equal(project.asked().length, runtime ? 0 : 1, "the next build");
+      assert.equal(project.asked().length, 0, "the next build");
+      if (!runtime) {
+        // Bun.build sets the plugin up again for each build.
+        const other = setup(project, runtime);
+        await other.start();
+        assert.equal(await other.load("b.ts"), text("b.ts"));
+        assert.equal(project.asked().length, 0, "a build of another setup");
+        project.write("b.ts", "export const b = 22;\n");
+        await other.end();
+        await other.start();
+        assert.equal(await other.load("b.ts"), text("b.ts"));
+        assert.equal(project.asked().length, 1, "an edit between builds");
+        await other.end();
+        assert.equal(other.holds(), 0);
+      }
 
       // A bundler keeps the next loader for a text without a change.
       project.answer = async () => {
@@ -101,11 +118,25 @@ function setup(
     start: () => undefined,
   };
   let loader: Parameters<BunLikeBuild["onLoad"]>[1] | undefined;
-  let created = 0;
-  void createBunPlugin({ project: `${project.root}/tsconfig.json` }, () => {
-    created += 1;
-    return project.cache;
-  }).setup({
+  let holds = 0;
+  void createBunPlugin(
+    { project: `${project.root}/tsconfig.json` },
+    () => {
+      assert.ok(runtime, "a build takes the shared cache");
+      return project.cache;
+    },
+    (options) => {
+      assert.ok(!runtime, "a runtime session keeps a cache of its own");
+      assert.equal(options.project, `${project.root}/tsconfig.json`);
+      return {
+        cache: project.cache,
+        lease: {
+          acquire: () => void (holds += 1),
+          release: () => void (holds -= 1),
+        },
+      };
+    },
+  ).setup({
     onLoad: (_options, callback) => {
       loader = callback;
     },
@@ -120,9 +151,10 @@ function setup(
           },
         }),
   });
-  assert.equal(created, 1, "a setup owns one cache");
   return {
     end: async () => void (await hooks.end()),
+    /** How often the setup holds the shared lease now. */
+    holds: () => holds,
     load: async (name: string): Promise<string | undefined> => {
       const result = await loader!({ path: project.file(name) });
       if (result !== undefined) assert.equal(result.loader, "ts");

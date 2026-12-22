@@ -1,12 +1,13 @@
 import fs from "node:fs/promises";
 
 import { isTransformTarget } from "../isTransformTarget";
+import type { ResolvedTtscUnpluginOptions } from "../options/ResolvedTtscUnpluginOptions";
 import { resolveOptions } from "../options/resolveOptions";
 import { bunTypeScriptTransformSourcePattern } from "../source/bunTypeScriptTransformSourcePattern";
 import { typescriptTransformBunLoader } from "../source/typescriptTransformBunLoader";
+import type { TtscSharedBuildTransformCache } from "../transform/cache/TtscSharedBuildTransformCache";
 import type { TtscTransformCache } from "../transform/cache/TtscTransformCache";
 import { beginTtscTransformBuild } from "../transform/cache/beginTtscTransformBuild";
-import { resetTtscTransformCache } from "../transform/cache/resetTtscTransformCache";
 import { transformTtsc } from "../transform/transformTtsc";
 import { inlineSourceMap } from "../transform/utils/inlineSourceMap";
 import type { BunLikeBuild } from "./BunLikeBuild";
@@ -24,7 +25,7 @@ function resolveBunOptions(
 }
 
 /**
- * Create the plugin that `bun` exposes, over the transform cache its caller
+ * Create the plugin that `bun` exposes, over the transform caches its caller
  * supplies.
  *
  * Under `Bun.build`, excluded files and no-op transforms return `undefined` so
@@ -34,14 +35,17 @@ function resolveBunOptions(
  * source and loader.
  *
  * @param options The plugin's options, read at the first project module.
- * @param createCache Opens the cache of one setup.
+ * @param createCache Opens the cache of one runtime setup.
+ * @param openShared Opens the cache and lease every build with equal options
+ *   shares, because `Bun.build` sets the plugin up again for each build
+ *   (samchon/ttsc#2568).
  * @evidence contracts/common.md#principled-implementation
  *   Host hook presence distinguishes a runtime session from bundler builds.
  *   Disk inputs the filter selects enter the shared project transform;
  *   in-memory bundler entries and unselected modules remain Bun-owned, and
  *   runtime responses always retain the TypeScript parser.
  * @evidence contracts/common.md#clear-and-simple-design
- *   Setup owns hooks and one cache; source inclusion, option normalization,
+ *   Setup owns hooks and one session; source inclusion, option normalization,
  *   filter compilation, transformation and source-map encoding remain delegated
  *   to their shared owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
@@ -67,23 +71,28 @@ function resolveBunOptions(
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   The first project TypeScript load resolves options and compiles the filter
  *   once, and every later load reuses both. One cache shares a validated
- *   project generation across deliveries; bundler start/end boundaries reset
- *   delivery proof, while a runtime retains its immutable module-load session.
+ *   project generation across deliveries and across builds with equal options;
+ *   each build opens a delivery pass that proves it again, while a runtime
+ *   retains its immutable module-load session.
  *   Coherent local output with unavailable observation shares first deliveries
  *   only inside this nonwatching pass through the common proof owner; no
  *   persistent host cache or shared publication can retain it.
  *   Setup snapshots the in-memory key population; changing host files/options
  *   is not authorized merely by an unchanged path or previously quiet callback.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   Setup owns the F-key matcher, resolved options, compiled filter and project cache.
- *   Bundler end withdraws cached generations; it does not promise cancellation of an
- *   already running native compile, and the host still owns setup closures.
+ *   Setup owns the F-key matcher, resolved options and compiled filter, and a
+ *   runtime one its cache. A build holds the shared lease from its first project
+ *   module to its end, after which the lease reclaims the cache; it does not
+ *   cancel a running native compile, and the host still owns setup closures.
  *   Runtime retention is intended for the process session because this branch
  *   has no teardown hook. Key/option/project bytes have no fixed package-wide cap.
  */
 export function createBunPlugin(
   options: TtscBunOptions | undefined,
   createCache: () => TtscTransformCache,
+  openShared: (
+    options: ResolvedTtscUnpluginOptions,
+  ) => TtscSharedBuildTransformCache,
 ): BunLikePlugin {
   return {
     name: "ttsc-unplugin",
@@ -109,20 +118,42 @@ export function createBunPlugin(
         }
         return session;
       };
-      const cache = createCache();
       const runtime = build.onStart === undefined;
       const ownsInMemoryFile = createBunInMemoryFileMatcher(build);
-      // Bun.plugin() has no onStart callback, but one setup invocation belongs
-      // to exactly one runtime process and module-loading session. Mark that
-      // session up front so later first module deliveries can share a settled
-      // generation proof, retaining source comparison rather than repeating
-      // the complete snapshot validation. Bun.build()
-      // immediately starts the same initial scope again through onStart and
-      // repeats it for subsequent builds.
-      beginTtscTransformBuild(cache);
-      build.onStart?.(() => beginTtscTransformBuild(cache));
+      let started = false;
+      let shared: TtscSharedBuildTransformCache | undefined;
+      let runtimeCache: TtscTransformCache | undefined;
+      let held = false;
+      // The cache of the current session, opened by its first project module.
+      const openCache = (
+        resolved: ResolvedTtscUnpluginOptions,
+      ): TtscTransformCache => {
+        // Bun.plugin() has no onStart callback, but one setup invocation
+        // belongs to exactly one runtime process and module-loading session.
+        // Its first module opens that session's only pass, so later first
+        // deliveries share a settled generation proof and compare their own
+        // source instead of repeating the complete snapshot validation.
+        const cache = runtime
+          ? (runtimeCache ??= createCache())
+          : (shared ??= openShared(resolved)).cache;
+        if (started) return cache;
+        started = true;
+        if (!runtime && !held) {
+          held = true;
+          shared!.lease.acquire();
+        }
+        beginTtscTransformBuild(cache);
+        return cache;
+      };
+      build.onStart?.(() => {
+        started = false;
+      });
       if (!runtime) {
-        build.onEnd?.(() => resetTtscTransformCache(cache));
+        build.onEnd?.(() => {
+          if (!held) return;
+          held = false;
+          shared!.lease.release();
+        });
       }
       build.onLoad(
         { filter: bunTypeScriptTransformSourcePattern },
@@ -156,7 +187,7 @@ export function createBunPlugin(
             source,
             transformOptions,
             undefined,
-            cache,
+            openCache(transformOptions),
             {
               // The path this loader just read from disk is the file's own.
               exactPath: true,
