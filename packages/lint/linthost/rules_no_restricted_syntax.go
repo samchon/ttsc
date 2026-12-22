@@ -73,7 +73,7 @@ func (noRestrictedSyntax) Check(ctx *Context, node *shimast.Node) {
   }
   matches := make([]noRestrictedSyntaxMatch, 0)
   for _, option := range options {
-    for _, restricted := range matchASTSelector(node, option.selector) {
+    for _, restricted := range matchASTSelector(ctx, option.selector) {
       matches = append(matches, noRestrictedSyntaxMatch{node: restricted, message: option.message})
     }
   }

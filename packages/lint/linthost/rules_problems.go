@@ -542,12 +542,10 @@ func (noIrregularWhitespace) Check(ctx *Context, node *shimast.Node) {
   inString := func(offset int) bool {
     if !collected {
       collected = true
-      walkDescendants(node, func(child *shimast.Node) {
-        if child != nil && child.Kind == shimast.KindStringLiteral {
-          start, end := tokenRange(ctx.File, child)
-          if start >= 0 && end > start {
-            stringSpans = append(stringSpans, [2]int{start, end})
-          }
+      forEachFileNode(ctx, shimast.KindStringLiteral, func(child *shimast.Node) {
+        start, end := tokenRange(ctx.File, child)
+        if start >= 0 && end > start {
+          stringSpans = append(stringSpans, [2]int{start, end})
         }
       })
     }

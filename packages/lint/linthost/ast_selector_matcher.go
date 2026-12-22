@@ -12,17 +12,17 @@ import (
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
-// matchASTSelector returns every node selected below root. A configured
+// matchASTSelector returns every selected node of the file of ctx. A configured
 // selector reports each node once even when multiple alternatives or subject
 // paths reach it.
-func matchASTSelector(root *shimast.Node, selector *astSelector) []*shimast.Node {
-  if root == nil || selector == nil {
+func matchASTSelector(ctx *Context, selector *astSelector) []*shimast.Node {
+  if ctx == nil || ctx.File == nil || selector == nil {
     return nil
   }
   subjects := astSelectorSubjects(selector, selector)
   selected := make(map[*shimast.Node]struct{})
   ordered := make([]*shimast.Node, 0)
-  walkDescendants(root, func(node *shimast.Node) {
+  visit := func(node *shimast.Node) {
     if !astSelectorMatchesNode(node, selector, nil) {
       return
     }
@@ -45,7 +45,12 @@ func matchASTSelector(root *shimast.Node, selector *astSelector) []*shimast.Node
         break
       }
     }
-  })
+  }
+  if selector.kinds == nil {
+    walkDescendants(ctx.File.AsNode(), visit)
+  } else {
+    forEachFileNodeOf(ctx, selector.kinds, visit)
+  }
   return ordered
 }
 
@@ -77,13 +82,13 @@ func astSelectorMatchesNode(node *shimast.Node, selector *astSelector, scopeRoot
   case astSelectorWildcard:
     return true
   case astSelectorNodeType:
-    return astSelectorMatchesNodeType(node, selector.name)
+    return selector.nodeType.matches(node)
   case astSelectorExactNode:
     return scopeRoot != nil && node == scopeRoot
   case astSelectorAttribute:
     return astSelectorMatchesAttribute(node, selector)
   case astSelectorField:
-    return astSelectorMatchesField(node, selector.name)
+    return astSelectorMatchesField(node, selector.path)
   case astSelectorMatches:
     for _, alternative := range selector.selectors {
       if astSelectorMatchesNode(node, alternative, scopeRoot) {
@@ -250,148 +255,6 @@ func selectorNodeListPosition(node *shimast.Node) ([]*shimast.Node, int) {
   return nil, -1
 }
 
-func astSelectorMatchesNodeType(node *shimast.Node, requested string) bool {
-  if node == nil {
-    return false
-  }
-  native := strings.TrimPrefix(node.Kind.String(), "Kind")
-  if strings.EqualFold(native, requested) {
-    return true
-  }
-  switch strings.ToLower(requested) {
-  case "program":
-    return node.Kind == shimast.KindSourceFile
-  case "arrowfunctionexpression":
-    return node.Kind == shimast.KindArrowFunction
-  case "objectexpression":
-    return node.Kind == shimast.KindObjectLiteralExpression && !isDestructuringAssignmentTarget(node)
-  case "arrayexpression":
-    return node.Kind == shimast.KindArrayLiteralExpression && !isDestructuringAssignmentTarget(node)
-  case "objectpattern":
-    return node.Kind == shimast.KindObjectBindingPattern ||
-      node.Kind == shimast.KindObjectLiteralExpression && isDestructuringAssignmentTarget(node)
-  case "arraypattern":
-    return node.Kind == shimast.KindArrayBindingPattern ||
-      node.Kind == shimast.KindArrayLiteralExpression && isDestructuringAssignmentTarget(node)
-  case "variabledeclarator":
-    return node.Kind == shimast.KindVariableDeclaration
-  case "memberexpression":
-    return node.Kind == shimast.KindPropertyAccessExpression || node.Kind == shimast.KindElementAccessExpression
-  case "assignmentexpression":
-    if node.Kind != shimast.KindBinaryExpression {
-      return false
-    }
-    expression := node.AsBinaryExpression()
-    return expression != nil && expression.OperatorToken != nil &&
-      isAssignmentOperator(expression.OperatorToken.Kind) &&
-      !isDestructuringAssignmentTarget(node)
-  case "logicalexpression":
-    if node.Kind != shimast.KindBinaryExpression {
-      return false
-    }
-    expression := node.AsBinaryExpression()
-    if expression == nil || expression.OperatorToken == nil {
-      return false
-    }
-    switch expression.OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-      return true
-    }
-    return false
-  case "updateexpression":
-    if node.Kind == shimast.KindPrefixUnaryExpression {
-      expression := node.AsPrefixUnaryExpression()
-      return expression != nil && (expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken)
-    }
-    if node.Kind == shimast.KindPostfixUnaryExpression {
-      expression := node.AsPostfixUnaryExpression()
-      return expression != nil && (expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken)
-    }
-    return false
-  case "unaryexpression":
-    if node.Kind == shimast.KindPrefixUnaryExpression {
-      expression := node.AsPrefixUnaryExpression()
-      return expression != nil && expression.Operator != shimast.KindPlusPlusToken && expression.Operator != shimast.KindMinusMinusToken
-    }
-    return node.Kind == shimast.KindDeleteExpression ||
-      node.Kind == shimast.KindTypeOfExpression ||
-      node.Kind == shimast.KindVoidExpression
-  case "literal":
-    return astSelectorIsLiteral(node)
-  case "thisexpression":
-    return node.Kind == shimast.KindThisKeyword
-  case "super":
-    return node.Kind == shimast.KindSuperKeyword
-  case "templateliteral":
-    return node.Kind == shimast.KindTemplateExpression || node.Kind == shimast.KindNoSubstitutionTemplateLiteral
-  case "templateelement":
-    // ESTree models each quasi as a TemplateElement; TypeScript-Go spells
-    // them TemplateHead/Middle/Tail. A no-substitution template is its own
-    // single quasi (ESTree wraps it in a one-element TemplateLiteral).
-    return node.Kind == shimast.KindTemplateHead ||
-      node.Kind == shimast.KindTemplateMiddle ||
-      node.Kind == shimast.KindTemplateTail ||
-      node.Kind == shimast.KindNoSubstitutionTemplateLiteral
-  case "property":
-    switch node.Kind {
-    case shimast.KindPropertyAssignment,
-      shimast.KindShorthandPropertyAssignment:
-      return true
-    case shimast.KindBindingElement:
-      element := node.AsBindingElement()
-      return element != nil && element.DotDotDotToken == nil &&
-        node.Parent != nil && node.Parent.Kind == shimast.KindObjectBindingPattern
-    case shimast.KindMethodDeclaration,
-      shimast.KindGetAccessor,
-      shimast.KindSetAccessor:
-      return node.Parent != nil && node.Parent.Kind == shimast.KindObjectLiteralExpression
-    }
-  case "spreadelement":
-    return (node.Kind == shimast.KindSpreadElement || node.Kind == shimast.KindSpreadAssignment) &&
-      !isDestructuringAssignmentTarget(node)
-  case "restelement":
-    if (node.Kind == shimast.KindSpreadElement || node.Kind == shimast.KindSpreadAssignment) &&
-      isDestructuringAssignmentTarget(node) {
-      return true
-    }
-    if node.Kind == shimast.KindBindingElement {
-      element := node.AsBindingElement()
-      return element != nil && element.DotDotDotToken != nil
-    }
-    if node.Kind == shimast.KindParameter {
-      parameter := node.AsParameterDeclaration()
-      return parameter != nil && parameter.DotDotDotToken != nil
-    }
-    return false
-  case "tsasexpression":
-    return node.Kind == shimast.KindAsExpression
-  case "tstypeassertion":
-    return node.Kind == shimast.KindTypeAssertionExpression
-  case "tssatisfiesexpression":
-    return node.Kind == shimast.KindSatisfiesExpression
-  case "tsnonnullexpression":
-    return node.Kind == shimast.KindNonNullExpression
-  }
-  return false
-}
-
-func astSelectorIsLiteral(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindNumericLiteral,
-    shimast.KindBigIntLiteral,
-    shimast.KindStringLiteral,
-    shimast.KindRegularExpressionLiteral,
-    shimast.KindTrueKeyword,
-    shimast.KindFalseKeyword,
-    shimast.KindNullKeyword:
-    return true
-  }
-  return false
-}
-
 func astSelectorMatchesClass(node *shimast.Node, class string) bool {
   switch strings.ToLower(class) {
   case "statement":
@@ -477,7 +340,7 @@ type astSelectorRuntimeValue struct {
 }
 
 func astSelectorMatchesAttribute(node *shimast.Node, selector *astSelector) bool {
-  value := astSelectorPathValue(astSelectorRuntimeValue{kind: astSelectorRuntimeNode, node: node}, strings.Split(selector.name, "."))
+  value := astSelectorPathValue(astSelectorRuntimeValue{kind: astSelectorRuntimeNode, node: node}, selector.path)
   if selector.operator == "" {
     return value.kind != astSelectorRuntimeMissing && value.kind != astSelectorRuntimeNull
   }
@@ -863,8 +726,7 @@ func astSelectorPathValue(value astSelectorRuntimeValue, path []string) astSelec
   return current
 }
 
-func astSelectorMatchesField(node *shimast.Node, name string) bool {
-  path := strings.Split(name, ".")
+func astSelectorMatchesField(node *shimast.Node, path []string) bool {
   ancestor := node
   for range path {
     ancestor = selectorParent(ancestor)

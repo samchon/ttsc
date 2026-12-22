@@ -2,6 +2,7 @@ package linthost
 
 import (
   "fmt"
+  "slices"
   "sort"
   "strings"
   "unicode"
@@ -33,16 +34,16 @@ func (r reactHooksRule) Check(ctx *Context, node *shimast.Node) {
     checkReactUseMemoCall(ctx, node)
     return
   }
-  analyzer := newReactHooksAnalyzer(ctx, node)
+  analyzer := newReactHooksAnalyzer(ctx)
   switch r.name {
   case "react/component-hook-factories":
-    analyzer.checkComponentHookFactories(node)
+    analyzer.checkComponentHookFactories()
   case "react/set-state-in-render":
     analyzer.checkSetStateInRender(node)
   case "react/set-state-in-effect":
     analyzer.checkSetStateInEffect(node)
   case "react/immutability":
-    analyzer.checkImmutability(node)
+    analyzer.checkImmutability()
   case "react/refs":
     analyzer.checkRefs(node)
   }
@@ -129,7 +130,7 @@ type reactHooksFunctionsKey struct{}
 
 // newReactHooksAnalyzer reports through ctx. The function table is the same for
 // every rule of the family, so the walk of a file builds it once.
-func newReactHooksAnalyzer(ctx *Context, root *shimast.Node) *reactHooksAnalyzer {
+func newReactHooksAnalyzer(ctx *Context) *reactHooksAnalyzer {
   if cached, ok := ctx.fileValue(reactHooksFunctionsKey{}); ok {
     return &reactHooksAnalyzer{ctx: ctx, functions: cached.(map[*shimast.Node]*reactHooksFunction)}
   }
@@ -137,10 +138,7 @@ func newReactHooksAnalyzer(ctx *Context, root *shimast.Node) *reactHooksAnalyzer
     ctx:       ctx,
     functions: map[*shimast.Node]*reactHooksFunction{},
   }
-  walkDescendants(root, func(node *shimast.Node) {
-    if !isReactFunctionLike(node) {
-      return
-    }
+  forEachFileNodeOf(ctx, reactFunctionKinds, func(node *shimast.Node) {
     fn := &reactHooksFunction{
       node:        node,
       body:        reactFunctionBody(node),
@@ -161,11 +159,8 @@ func newReactHooksAnalyzer(ctx *Context, root *shimast.Node) *reactHooksAnalyzer
   return a
 }
 
-func (a *reactHooksAnalyzer) checkComponentHookFactories(root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if !isReactFunctionLike(node) {
-      return
-    }
+func (a *reactHooksAnalyzer) checkComponentHookFactories() {
+  forEachFileNodeOf(a.ctx, reactFunctionKinds, func(node *shimast.Node) {
     outer := a.nearestFunction(node.Parent)
     nested := a.functions[node]
     if outer == nil || nested == nil || (!outer.component && !outer.hook) || (!nested.component && !nested.hook) {
@@ -218,8 +213,8 @@ func (a *reactHooksAnalyzer) checkSetStateInEffect(root *shimast.Node) {
   })
 }
 
-func (a *reactHooksAnalyzer) checkImmutability(root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
+func (a *reactHooksAnalyzer) checkImmutability() {
+  forEachFileNodeOf(a.ctx, writeKinds, func(node *shimast.Node) {
     switch node.Kind {
     case shimast.KindBinaryExpression:
       expr := node.AsBinaryExpression()
@@ -333,15 +328,15 @@ func (a *reactHooksAnalyzer) nearestReactFunction(node *shimast.Node) *reactHook
   return nil
 }
 
+// reactFunctionKinds are the kinds isReactFunctionLike accepts.
+var reactFunctionKinds = []shimast.Kind{
+  shimast.KindFunctionDeclaration,
+  shimast.KindFunctionExpression,
+  shimast.KindArrowFunction,
+}
+
 func isReactFunctionLike(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression, shimast.KindArrowFunction:
-    return true
-  }
-  return false
+  return node != nil && slices.Contains(reactFunctionKinds, node.Kind)
 }
 
 func reactFunctionBody(node *shimast.Node) *shimast.Node {

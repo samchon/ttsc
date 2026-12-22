@@ -16,6 +16,7 @@ import (
   "bytes"
   "encoding/json"
   "fmt"
+  "slices"
   "sort"
   "strings"
   "unicode"
@@ -96,11 +97,14 @@ func (unicornTemplateIndent) Check(ctx *Context, root *shimast.Node) {
   }
 
   source := ctx.File.Text()
-  templates := collectUnicornTemplateIndentTemplates(root)
+  templates := collectUnicornTemplateIndentTemplates(ctx)
+  if len(templates) == 0 {
+    return
+  }
   commentFactory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
   selected := make(map[*shimast.Node]struct{})
   for _, selector := range options.selectors {
-    for _, match := range matchASTSelector(root, selector) {
+    for _, match := range matchASTSelector(ctx, selector) {
       if isUnicornTemplateIndentLiteral(match) {
         selected[match] = struct{}{}
       }
@@ -243,18 +247,21 @@ func decodeUnicornTemplateIndentStrings(name string, raw json.RawMessage, defaul
   return values, nil
 }
 
-func collectUnicornTemplateIndentTemplates(root *shimast.Node) []*shimast.Node {
-  templates := make([]*shimast.Node, 0)
-  walkDescendants(root, func(node *shimast.Node) {
-    if isUnicornTemplateIndentLiteral(node) {
-      templates = append(templates, node)
-    }
+var unicornTemplateIndentKinds = []shimast.Kind{
+  shimast.KindNoSubstitutionTemplateLiteral,
+  shimast.KindTemplateExpression,
+}
+
+func collectUnicornTemplateIndentTemplates(ctx *Context) []*shimast.Node {
+  var templates []*shimast.Node
+  forEachFileNodeOf(ctx, unicornTemplateIndentKinds, func(node *shimast.Node) {
+    templates = append(templates, node)
   })
   return templates
 }
 
 func isUnicornTemplateIndentLiteral(node *shimast.Node) bool {
-  return node != nil && (node.Kind == shimast.KindNoSubstitutionTemplateLiteral || node.Kind == shimast.KindTemplateExpression)
+  return node != nil && slices.Contains(unicornTemplateIndentKinds, node.Kind)
 }
 
 func unicornTemplateIndentShouldCheck(

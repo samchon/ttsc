@@ -360,7 +360,13 @@ func runNoRestDestructuring(ctx *Context, root *shimast.Node) {
     }
   })
 
-  walkDescendants(root, func(node *shimast.Node) {
+  if len(tracked) == 0 {
+    return
+  }
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindVariableDeclaration,
+    shimast.KindSpreadAssignment,
+  }, func(node *shimast.Node) {
     switch node.Kind {
     case shimast.KindVariableDeclaration:
       decl := node.AsVariableDeclaration()

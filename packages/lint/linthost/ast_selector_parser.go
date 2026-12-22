@@ -6,6 +6,8 @@ import (
   "strconv"
   "strings"
   "unicode"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
 type astSelectorKind uint8
@@ -39,6 +41,13 @@ type astSelector struct {
   right     *astSelector
   index     int
   subject   bool
+
+  // nodeType is what name stands for in a node type.
+  nodeType *astSelectorType
+  // path is the name of an attribute or a field at its dots.
+  path []string
+  // kinds lists the kinds a whole selector can match, or is nil for any.
+  kinds []shimast.Kind
 }
 
 type astSelectorValueKind uint8
@@ -79,6 +88,14 @@ func parseASTSelector(source string) (*astSelector, error) {
   parser.skipSpace()
   if !parser.eof() {
     return nil, parser.errorf("unexpected %q", parser.peek())
+  }
+  if candidates := astSelectorCandidates(selector); candidates != nil {
+    selector.kinds = make([]shimast.Kind, 0, 1)
+    for kind, candidate := range candidates {
+      if candidate {
+        selector.kinds = append(selector.kinds, shimast.Kind(kind))
+      }
+    }
   }
   return selector, nil
 }
@@ -213,7 +230,7 @@ func (p *astSelectorParser) parseAtom() (*astSelector, error) {
   if name == "" {
     return nil, p.errorf("expected node type")
   }
-  return &astSelector{kind: astSelectorNodeType, name: name}, nil
+  return &astSelector{kind: astSelectorNodeType, name: name, nodeType: newASTSelectorType(name)}, nil
 }
 
 func (p *astSelectorParser) parseAttribute() (*astSelector, error) {
@@ -229,7 +246,7 @@ func (p *astSelectorParser) parseAttribute() (*astSelector, error) {
   }
   if p.peek() == ']' {
     p.offset++
-    return &astSelector{kind: astSelectorAttribute, name: name}, nil
+    return &astSelector{kind: astSelectorAttribute, name: name, path: strings.Split(name, ".")}, nil
   }
   operator := ""
   if strings.ContainsRune("!<>", rune(p.peek())) {
@@ -258,6 +275,7 @@ func (p *astSelectorParser) parseAttribute() (*astSelector, error) {
   return &astSelector{
     kind:     astSelectorAttribute,
     name:     name,
+    path:     strings.Split(name, "."),
     operator: operator,
     value:    value,
   }, nil
@@ -447,7 +465,7 @@ func (p *astSelectorParser) parseField() (*astSelector, error) {
   if name == "" {
     return nil, p.errorf("expected field name")
   }
-  return &astSelector{kind: astSelectorField, name: name}, nil
+  return &astSelector{kind: astSelectorField, name: name, path: strings.Split(name, ".")}, nil
 }
 
 func (p *astSelectorParser) parsePseudo() (*astSelector, error) {

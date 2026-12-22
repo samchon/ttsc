@@ -54,9 +54,28 @@ func (noRestrictedTypes) Check(ctx *Context, node *shimast.Node) {
     // ValidateOptions. A directly constructed resolver still fails safely.
     return
   }
-  walkDescendants(node, func(candidate *shimast.Node) {
+  forEachFileNodeOf(ctx, noRestrictedTypeKinds, func(candidate *shimast.Node) {
     checkNoRestrictedTypeNode(ctx, candidate, configured)
   })
+}
+
+// noRestrictedTypeKinds are the kinds checkNoRestrictedTypeNode judges.
+var noRestrictedTypeKinds = []shimast.Kind{
+  shimast.KindTypeReference,
+  shimast.KindExpressionWithTypeArguments,
+  shimast.KindTupleType,
+  shimast.KindTypeLiteral,
+  shimast.KindNullKeyword,
+  shimast.KindVoidKeyword,
+  shimast.KindBigIntKeyword,
+  shimast.KindBooleanKeyword,
+  shimast.KindNeverKeyword,
+  shimast.KindNumberKeyword,
+  shimast.KindObjectKeyword,
+  shimast.KindStringKeyword,
+  shimast.KindSymbolKeyword,
+  shimast.KindUndefinedKeyword,
+  shimast.KindUnknownKeyword,
 }
 
 func checkNoRestrictedTypeNode(

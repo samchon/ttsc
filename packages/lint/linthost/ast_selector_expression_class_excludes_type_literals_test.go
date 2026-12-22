@@ -21,7 +21,7 @@ func TestASTSelectorExpressionClassExcludesTypeLiterals(t *testing.T) {
     if err != nil {
       t.Fatalf("parseASTSelector(%q): %v", source, err)
     }
-    return len(matchASTSelector(file.AsNode(), selector))
+    return len(matchASTSelector(&Context{File: file}, selector))
   }
   if got := count("TypeLiteral:expression"); got != 0 {
     t.Fatalf("TypeLiteral:expression matched %d nodes, want 0", got)

@@ -126,7 +126,7 @@ func (unicornIsolatedFunctions) Check(ctx *Context, root *shimast.Node) {
   }
   analysis.selected = make([]map[*shimast.Node]struct{}, len(options.selectors))
   for index, entry := range options.selectors {
-    matched := matchASTSelector(root, entry.selector)
+    matched := matchASTSelector(ctx, entry.selector)
     set := make(map[*shimast.Node]struct{}, len(matched))
     for _, node := range matched {
       set[node] = struct{}{}

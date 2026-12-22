@@ -95,6 +95,9 @@ func TestWholeFileRulesShareTheNodesOfAFile(t *testing.T) {
     "no-import-assign":  "import a from 'a';\na = 1;\n",
     "no-param-reassign": "function f(a) { a = 1; }\n",
     "no-loop-func":      "let i = 0;\nwhile (i < 3) {\n  i++;\n  fns.push(() => i);\n}\n",
+
+    "unicorn/consistent-destructuring": "const { a } = foo;\nuse(foo.a);\n",
+    "unicorn/no-unused-properties":     "const foo = { a: 1, b: 2 };\nuse(foo.a);\nexport {};\n",
   } {
     file := parseTSFile(t, "/virtual/binding.ts", source)
     memo := &fileMemo{values: map[any]any{fileNodesKey{}: &fileNodes{}}}
