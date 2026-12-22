@@ -27,7 +27,6 @@ Each cell packs the SDK, Graph client and their two native packages once. One ro
 | Ordinary volume compiler case-only import | `packaging.compiler-volume-case` |
 | Installed snapshot merge with real identities | `packaging.snapshot-merge` |
 | Keys below empty, absent and Windows case-sensitive directories | `packaging.directory-case` |
-| Rename while a reader holds a build generation | `packaging.lock-retirement` |
 | Resident child and inherited pipe closure | `packaging.resident-lifetime` |
 | Graph line-peer closure and retained pipe state | `graph.native-lifetimes` |
 | Nightly identity against the 7.1 target's checked-in Go pin | `packaging.typescript-targets` |

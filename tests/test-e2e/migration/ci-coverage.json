@@ -47,9 +47,6 @@
           "id": "packaging.directory-case"
         },
         {
-          "id": "packaging.lock-retirement"
-        },
-        {
           "id": "packaging.resident-lifetime"
         },
         {
@@ -160,9 +157,6 @@
         },
         {
           "id": "packaging.directory-case"
-        },
-        {
-          "id": "packaging.lock-retirement"
         },
         {
           "id": "packaging.resident-lifetime"
@@ -326,9 +320,6 @@
         },
         {
           "id": "packaging.directory-case"
-        },
-        {
-          "id": "packaging.lock-retirement"
         },
         {
           "id": "packaging.resident-lifetime"

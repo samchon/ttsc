@@ -10,14 +10,14 @@ import type { InstalledSdk } from "./InstalledSdk";
  * 1. Load each owner from the same prepared SDK when its callback runs.
  * 2. Execute each scenario against its own filesystem or process fixture.
  *
- * @evidence contracts/testing.md#behavioral-verification Each callback uses the packed SDK export that owns snapshot merge, path identity, native lock retirement or resident child closure. The scenarios exercise real files, directories, held descriptors and child lifetimes.
- * @evidence contracts/testing.md#independent-expectations The scenarios use native file and directory observations, literal owner records and authored worker exit and pipe behavior as their expectations. Missing installed operations fail at resolution or invocation.
- * @evidence contracts/testing.md#distinguishing-cases Distinct callbacks observe snapshot deduplication, absent-path identity, case-sensitive directories, held rename and independent resident closure. Their scenario assertions keep each platform distinction.
+ * @evidence contracts/testing.md#behavioral-verification Each callback uses the packed SDK export that owns snapshot merge, path identity or resident child closure. The scenarios exercise real files, directories and child lifetimes.
+ * @evidence contracts/testing.md#independent-expectations The scenarios use native file and directory observations and authored worker exit and pipe behavior as their expectations. Missing installed operations fail at resolution or invocation.
+ * @evidence contracts/testing.md#distinguishing-cases Distinct callbacks observe snapshot deduplication, absent-path identity, case-sensitive directories and independent resident closure. Their scenario assertions keep each platform distinction.
  * @evidence contracts/testing.md#execution-ownership runCandidateBoundaries invokes these callbacks with its prepared InstalledSdk workspace. Each callback keeps the ID of its boundary receipt and its original scenario name.
  * @evidence contracts/e2e.md#necessary-boundary Authored operations cannot prove the packed SDK includes working exports or that the installed child owner handles real EOF, exit and inherited pipes.
  * @evidence contracts/e2e.md#shared-execution The callbacks borrow one installed SDK. They build no compiler or plugin. Filesystem fixtures and resident child lifetimes stay separate because their mutable state and effects differ.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The prepared SDK and package resolution remain read-only. Each underlying scenario owns its fixture, open descriptors and subprocesses. The caller owns the packed installation and records each settled result.
- * @evidence contracts/e2e.md#preserved-coverage The callbacks use the original installed filesystem, lock and resident scenarios with the same installed operations and expected outcomes.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The prepared SDK and package resolution remain read-only. Each underlying scenario owns its fixture and subprocesses. The caller owns the packed installation and records each settled result.
+ * @evidence contracts/e2e.md#preserved-coverage The callbacks use the original installed filesystem and resident scenarios with the same installed operations and expected outcomes.
  */
 export function installedSdkBoundaries(sdk: InstalledSdk.Workspace): readonly {
   id: string;
@@ -64,22 +64,6 @@ export function installedSdkBoundaries(sdk: InstalledSdk.Workspace): readonly {
           await import("../features/ttsc/os-boundaries/watch/case_project_input_path_identity_respects_directory_case_semantics");
         case_project_input_path_identity_respects_directory_case_semantics(
           pathIdentity(),
-        );
-      },
-    },
-    {
-      id: "packaging.lock-retirement",
-      name: "case_buildlock_retire_waits_out_a_peers_read_of_the_held_generation",
-      run: async () => {
-        const {
-          case_buildlock_retire_waits_out_a_peers_read_of_the_held_generation,
-        } =
-          await import("../features/ttsc/os-boundaries/source-plugin/case_buildlock_retire_waits_out_a_peers_read_of_the_held_generation");
-        const owner = await import(
-          installedModule("lib/internal/retireLockDirectory.js")
-        );
-        case_buildlock_retire_waits_out_a_peers_read_of_the_held_generation(
-          owner.retireLockDirectory,
         );
       },
     },

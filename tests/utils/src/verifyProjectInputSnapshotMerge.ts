@@ -7,8 +7,8 @@ import path from "node:path";
 /**
  * One producer's project-input snapshot, as the merge operation reads it.
  *
- * @evidence contracts/common.md#principled-implementation The fields mirror the merge operation's own snapshot, so the source and installed operations accept it unchanged.
- * @evidence contracts/common.md#clear-and-simple-design One structural shape lets both owners pass their operation without importing either one's types.
+ * @evidence contracts/common.md#principled-implementation The fields mirror the merge operation's own snapshot, so the installed operation accepts it unchanged.
+ * @evidence contracts/common.md#clear-and-simple-design One structural shape lets the caller pass its operation without importing the product's types.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The shape adds no field the operation does not read.
  * @evidence contracts/common.md#meaningful-documentation The summary names the producer and consumer of the shape.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation A type declaration performs no platform operation.
@@ -27,19 +27,18 @@ export interface IProjectInputSnapshotForMerge {
 /**
  * Verify a project-input snapshot merge against native filesystem identities.
  *
- * The source unit passes the authored `mergeProjectInputSnapshots`; the
- * installation E2E passes the one its packed SDK publishes, so both run the
- * same native population. Actual directory junction or symlink aliases and the
- * available Windows case, short and namespaced aliases carry existing and
- * missing declarations; a Windows case-sensitive directory and Linux's
- * case-distinct entries supply distinct identities. The default macOS volume
- * offers no case-distinct entries, so that population ends there.
+ * The installation E2E passes the operation its packed SDK publishes. Actual
+ * directory junction or symlink aliases and the available Windows case, short
+ * and namespaced aliases carry existing and missing declarations; a Windows
+ * case-sensitive directory and Linux's case-distinct entries supply distinct
+ * identities. The default macOS volume offers no case-distinct entries, so that
+ * population ends there.
  *
  * @param mergeProjectInputSnapshots The merge operation under test.
  * @evidence contracts/common.md#principled-implementation Native junctions, realpath, fsutil and cmd short-name expansion establish every alias and premise; expectations never branch on the operation's own answer.
- * @evidence contracts/common.md#clear-and-simple-design One population serves the source and installed owners of the same operation, so neither copy drifts.
+ * @evidence contracts/common.md#clear-and-simple-design One function prepares the population, runs the operation and judges it.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unavailable Windows aliases are reported and left out rather than fabricated; failed preparation commands fail with their raw results.
- * @evidence contracts/common.md#meaningful-documentation The paragraph names the alias kinds, both callers and why the macOS population ends early.
+ * @evidence contracts/common.md#meaningful-documentation The paragraph names the alias kinds, the caller and why the macOS population ends early.
  * @evidence contracts/portability.md#os-neutral-implementation Junctions on Windows and directory symlinks elsewhere, path.toNamespacedPath and native realpath observe each platform's own aliases.
  * @evidence contracts/performance.md#efficient-algorithms A fixed population of a few snapshots and directories, plus at most two short helper commands on Windows.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes a fresh native population; nothing is cached across callers.
