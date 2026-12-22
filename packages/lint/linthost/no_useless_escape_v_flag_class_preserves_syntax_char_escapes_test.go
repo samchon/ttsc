@@ -80,6 +80,8 @@ func TestNoUselessEscapeVFlagClassPreservesSyntaxCharEscapes(t *testing.T) {
     {"dash between characters", `const re = /[a\-b]|[^\-a]/;`, ""},
     {"dash in a v class", `const re = /[\-a]|[a\-]/v;`, ""},
     {"caret at the start of a class", `const re = /a[\^b]|[[\^b]]/v;`, ""},
+    {"caret pair in a v class", `const re = /[a\^^]/v;`, ""},
+    {"lone caret in a v class", `const re = /[a\^b]/v;`, `const re = /[a^b]/v;`},
     {"caret behind the start", `const re = /[a\^]/;`, `const re = /[a^]/;`},
     {"caret in a negated class", `const re = /[^\^]/;`, `const re = /[^^]/;`},
     {"expression in a JSX attribute", `const el = <input pattern={"\-"} />;`, `const el = <input pattern={"-"} />;`},

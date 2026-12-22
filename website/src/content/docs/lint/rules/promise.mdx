@@ -268,7 +268,7 @@ function load(callback: () => void) {}
 
 ### `promise/prefer-await-to-then`
 
-Prefer `await` over explicit `.then()`/`.catch()`/`.finally()` chains. A chain inside an `await` or `yield`, inside a constructor or of Cypress commands passes.
+Prefer `await` over explicit `.then()`/`.catch()`/`.finally()` chains. A chain inside an `await` or `yield`, inside a constructor or of Cypress commands passes. A chain at the top level of a file is reported, although `await` there needs an ES module.
 
 Sequential awaits compose more naturally with try/catch and avoid the indentation creep of deeply nested handlers.
 

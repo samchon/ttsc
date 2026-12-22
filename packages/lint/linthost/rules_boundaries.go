@@ -357,7 +357,7 @@ func compileBoundaryElements(elements []boundaryElement) compiledBoundaryElement
       normPattern: normPattern,
       patternRe:   re,
       rootRe:      boundaryElementRootRegexp(normPattern),
-      staticRoot: boundaryElementStaticRoot(normPattern),
+      staticRoot:  boundaryElementStaticRoot(normPattern),
     })
   }
   if len(compiled) == 0 {

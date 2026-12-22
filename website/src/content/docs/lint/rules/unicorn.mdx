@@ -1000,7 +1000,7 @@ const p = Promise.all([Promise.resolve(1)]);
 
 ### `unicorn/no-static-only-class`
 
-Reject classes whose every member is `static`; use a plain module-level namespace instead.
+Reject classes whose every member is `static`; use a plain module-level namespace instead. A class with a base, a decorator, or a `private`, `protected`, `readonly`, `declare` or `#name` member passes, because no object literal has these.
 
 Example:
 
@@ -1680,7 +1680,7 @@ export { useState };
 
 ### `unicorn/prefer-global-this`
 
-Prefer `globalThis` over `window`, `self`, and `global`.
+Prefer `globalThis` over `window`, `self`, and `global`. A use that depends on the runtime passes: `typeof window`, a computed member, and what only a window or only a worker has, as `window.innerWidth`, `window.addEventListener("resize", f)` or `self.postMessage(a)`.
 
 Example:
 

@@ -163,7 +163,8 @@ export interface ITtscLintPromiseRules {
 
   /**
    * Prefer `await` over explicit `.then()`/`.catch()`/`.finally()` chains
-   * wherever their member-call shapes occur, including outside async functions.
+   * wherever their member-call shapes occur, including outside async functions
+   * and at the top level of a file, although `await` there needs an ES module.
    * A chain inside an `await` or `yield`, inside a constructor or of Cypress
    * commands passes.
    *

@@ -455,6 +455,9 @@ export interface ITtscLintUnicornRules {
    * Reject classes whose every member is `static`; use a plain module-level
    * namespace instead.
    *
+   * A class with a base, a decorator, or a `private`, `protected`, `readonly`,
+   * `declare` or `#name` member is accepted, because no object literal has these.
+   *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-static-only-class.md
    */
   "unicorn/no-static-only-class"?: TtscLintRuleSetting;
@@ -823,6 +826,10 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `globalThis` over `window`, `self`, and `global`.
+   *
+   * A use that depends on the runtime is accepted: `typeof window`, a computed
+   * member, and what only a window or only a worker has, as `window.innerWidth`,
+   * `window.addEventListener("resize", f)` or `self.postMessage(a)`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-global-this.md
    */
