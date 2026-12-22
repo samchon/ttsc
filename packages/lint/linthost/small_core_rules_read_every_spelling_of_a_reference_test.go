@@ -92,6 +92,7 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"prefer-rest-params", "function f() { return () => arguments[0]; } function g(a = arguments) {} function h(a = arguments) { arguments[0]; arguments[1]; }", []string{"arguments", "arguments", "arguments", "arguments", "arguments"}},
     {"prefer-rest-params", "function f() { arguments.length; a.arguments; f({ arguments: 1 }); const { arguments: b } = a; } () => arguments; arguments; function g(): void; function h(arguments) { arguments[0]; } function i() { var arguments = a; arguments[0]; }", nil},
 
+    {"prefer-rest-params", "function f() { return { [arguments[0]]() {} }; } function g() { class A { @h(arguments) b() {} } } f({ [arguments[1]]() {} });", []string{"arguments", "arguments"}},
     {"prefer-rest-params", "f(function () { arguments; }); f({ get a() { return arguments; }, set a(v) { arguments; } });", []string{"arguments", "arguments", "arguments"}},
 
     {"no-bitwise", "a & b; a | b; a ^ b; a << b; a >> b; a >>> b; a &= b; a |= b; a ^= b; a <<= b; a >>= b; a >>>= b; ~a;", []string{"a & b", "a | b", "a ^ b", "a << b", "a >> b", "a >>> b", "a &= b", "a |= b", "a ^= b", "a <<= b", "a >>= b", "a >>>= b", "~a"}},

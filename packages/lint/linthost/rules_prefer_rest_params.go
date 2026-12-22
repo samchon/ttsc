@@ -12,7 +12,8 @@
 // `Identifier(arguments)` use inside its parameters and body that no
 // declaration of the file binds, such as a parameter `arguments`. The walk
 // enters arrow functions, which share the binding, and stops at every
-// function that owns one. Names like `obj.arguments` or `{ arguments: 1 }`
+// function that owns one, after the computed name and the decorators that the
+// code around that function evaluates. Names like `obj.arguments` or `{ arguments: 1 }`
 // are skipped because they reference an unrelated member. So are named
 // members such as `arguments.length`, which a rest parameter does not
 // always replace.
@@ -42,6 +43,7 @@ func (preferRestParams) Check(ctx *Context, node *shimast.Node) {
   var find func(*shimast.Node) bool
   find = func(child *shimast.Node) bool {
     if child.Kind != shimast.KindArrowFunction && isFunctionLikeKind(child) {
+      forEachOuterPart(child, find)
       return false
     }
     if identifierText(child) == "arguments" && !preferRestParamsAllows(child) &&

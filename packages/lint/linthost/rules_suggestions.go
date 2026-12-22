@@ -758,7 +758,10 @@ func regexHasMultipleSpaces(pattern string, nested bool) bool {
     run = 0
     switch c {
     case '\\':
-      i++
+      // An escaped space is one of the spaces to count.
+      if i+1 < len(pattern) && pattern[i+1] != ' ' {
+        i++
+      }
     case '[':
       if depth == 0 || nested {
         depth++
@@ -991,7 +994,7 @@ func (noUndefined) Check(ctx *Context, node *shimast.Node) {
     return
   }
   // Don't flag a member-access / object-key position (`x.undefined`,
-  // `{ undefined: 1 }`), or the name an export has in another module.
+  // `{ undefined: 1 }`), a label, or the name an export has in another module.
   switch parent.Kind {
   case shimast.KindPropertyAccessExpression,
     shimast.KindPropertyAssignment,
@@ -1002,8 +1005,17 @@ func (noUndefined) Check(ctx *Context, node *shimast.Node) {
     shimast.KindGetAccessor,
     shimast.KindSetAccessor,
     shimast.KindEnumMember,
-    shimast.KindJsxAttribute:
+    shimast.KindJsxAttribute,
+    shimast.KindNamespaceExport:
     if parent.Name() == node {
+      return
+    }
+  case shimast.KindQualifiedName:
+    if parent.AsQualifiedName().Right == node {
+      return
+    }
+  case shimast.KindLabeledStatement, shimast.KindBreakStatement, shimast.KindContinueStatement:
+    if parent.Label() == node {
       return
     }
   case shimast.KindParameter:
