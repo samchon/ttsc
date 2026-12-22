@@ -13,6 +13,7 @@ import (
 // 1. Account a populated store without interference, as the baseline.
 // 2. Remove a staging lock and a staged directory after their directories are listed, and require success without them.
 // 3. Exceed the depth policy beside a removed entry, and require the policy failure.
+// 4. Account at the entry limit, one entry past it, and with an aliased body.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the production accountArtifactStore over real files in an owned store and compares the returned totals; removals happen through the store's accountingListed seam at the exact listing-to-stat window of the race.
 // @evidence contracts/testing.md#independent-expectations Totals are the literal byte lengths written by the test: 7 pack bytes, 5 + 9 staging bytes with the lock and the staged file present, and only the 5-byte staged body once they are removed.
@@ -87,5 +88,27 @@ func TestAccountArtifactStore(t *testing.T) {
   removeOnce(t, store, map[string]string{"base/staging": "base/staging/base-0123.lock"})
   if _, err := accountArtifactStore(store); err == nil || !strings.Contains(err.Error(), "directory depth policy") {
     t.Fatalf("depth policy not enforced beside a removed entry: %v", err)
+  }
+
+  // The four files and the directory of one of them.
+  store = populate(t)
+  if store.maxEntries != 100000 {
+    t.Fatalf("a store accepts %d entries", store.maxEntries)
+  }
+  store.maxEntries = 5
+  if _, err := accountArtifactStore(store); err != nil {
+    t.Fatalf("accounting refused its entry limit: %v", err)
+  }
+  store.maxEntries = 4
+  if _, err := accountArtifactStore(store); err == nil || !strings.Contains(err.Error(), "entry count policy") {
+    t.Fatalf("one entry over the limit: %v", err)
+  }
+
+  // Windows lets only a privileged account create a link.
+  store = populate(t)
+  if err := os.Symlink(filepath.Join(store.path, "base", "packs", "base.pack"), filepath.Join(store.path, "overlay", "bodies", "alias")); err == nil {
+    if _, err := accountArtifactStore(store); err == nil || !strings.Contains(err.Error(), "aliased or unknown entry") {
+      t.Fatalf("an aliased body was counted: %v", err)
+    }
   }
 }

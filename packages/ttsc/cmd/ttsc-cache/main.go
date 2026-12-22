@@ -37,33 +37,38 @@ type response struct {
 }
 
 func main() {
-  if err := run(); err != nil {
+  if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
     fmt.Fprintln(os.Stderr, "ttsc cache helper:", err)
     os.Exit(1)
   }
 }
 
-func run() error {
-  rootPath := flag.String("root", "", "owned artifact cache root")
-  manifestPath := flag.String("manifest", "", "authenticated publisher manifest")
-  manifestDigest := flag.String("manifest-sha256", "", "trusted release metadata digest")
-  prepare := flag.Bool("prepare", false, "download and verify selected packs before a Go build")
-  packNames := flag.String("packs", "", "comma-separated selected pack names")
-  tupleMode := flag.Bool("tuple", false, "report the effective stock-Go artifact tuple")
-  goBinary := flag.String("go", "", "regular Go executable used by the source builder")
-  seal := flag.Bool("seal", false, "seal recorded publisher actions into an immutable pack")
-  merge := flag.Bool("merge", false, "merge independently sealed publisher packs")
-  plan := flag.String("plan", "", "absolute JSON release merge plan")
-  verify := flag.Bool("verify", false, "validate a trusted release manifest without using a cache")
-  actionGraph := flag.String("actiongraph", "", "Go -debug-actiongraph JSON from the recording build")
-  packageReceipts := flag.String("packages", "", "Go list -deps -json -compiled receipts from the same workspace")
-  release := flag.String("release", "", "ttsc release version")
-  sourceCommit := flag.String("source-commit", "", "full source commit")
-  packURLBase := flag.String("pack-url-base", "", "immutable pack URL directory")
-  packName := flag.String("pack-name", "", "safe transport pack name")
-  outputDir := flag.String("out", "", "publisher output directory")
-  receiptName := flag.String("receipt-name", "", "optional local per-build usage receipt ID")
-  flag.Parse()
+// run performs the one operation the arguments select. An unknown flag prints
+// the usage and ends the process with status 2.
+func run(arguments []string, input io.Reader, output io.Writer) error {
+  flags := flag.NewFlagSet("ttsc-cache", flag.ExitOnError)
+  rootPath := flags.String("root", "", "owned artifact cache root")
+  manifestPath := flags.String("manifest", "", "authenticated publisher manifest")
+  manifestDigest := flags.String("manifest-sha256", "", "trusted release metadata digest")
+  prepare := flags.Bool("prepare", false, "download and verify selected packs before a Go build")
+  packNames := flags.String("packs", "", "comma-separated selected pack names")
+  tupleMode := flags.Bool("tuple", false, "report the effective stock-Go artifact tuple")
+  goBinary := flags.String("go", "", "regular Go executable used by the source builder")
+  seal := flags.Bool("seal", false, "seal recorded publisher actions into an immutable pack")
+  merge := flags.Bool("merge", false, "merge independently sealed publisher packs")
+  plan := flags.String("plan", "", "absolute JSON release merge plan")
+  verify := flags.Bool("verify", false, "validate a trusted release manifest without using a cache")
+  actionGraph := flags.String("actiongraph", "", "Go -debug-actiongraph JSON from the recording build")
+  packageReceipts := flags.String("packages", "", "Go list -deps -json -compiled receipts from the same workspace")
+  release := flags.String("release", "", "ttsc release version")
+  sourceCommit := flags.String("source-commit", "", "full source commit")
+  packURLBase := flags.String("pack-url-base", "", "immutable pack URL directory")
+  packName := flags.String("pack-name", "", "safe transport pack name")
+  outputDir := flags.String("out", "", "publisher output directory")
+  receiptName := flags.String("receipt-name", "", "optional local per-build usage receipt ID")
+  if err := flags.Parse(arguments); err != nil {
+    return err
+  }
   if *merge {
     if *plan == "" || *rootPath != "" || *manifestPath != "" || *manifestDigest != "" || *prepare || *packNames != "" || *tupleMode || *goBinary != "" || *seal || *verify || *actionGraph != "" || *packageReceipts != "" || *release != "" || *sourceCommit != "" || *packURLBase != "" || *packName != "" || *outputDir != "" || *receiptName != "" {
       return errors.New("supply only -merge and -plan for release union")
@@ -94,7 +99,7 @@ func run() error {
     if err != nil {
       return err
     }
-    return json.NewEncoder(os.Stdout).Encode(value)
+    return json.NewEncoder(output).Encode(value)
   }
   if *rootPath == "" || (*manifestPath == "") != (*manifestDigest == "") || (*prepare && (*manifestPath == "" || *packNames == "")) || (!*prepare && *packNames != "") || (*prepare && *receiptName != "") || (*receiptName != "" && !validReceiptName(*receiptName)) {
     return errors.New("supply -root and either both publisher manifest arguments or neither")
@@ -118,9 +123,9 @@ func run() error {
     if err != nil {
       return err
     }
-    return json.NewEncoder(os.Stdout).Encode(receipt)
+    return json.NewEncoder(output).Encode(receipt)
   }
-  return serve(os.Stdin, os.Stdout, store)
+  return serve(input, output, store)
 }
 
 func loadTrustedManifest(location, digest string) (packageartifacts.Manifest, error) {

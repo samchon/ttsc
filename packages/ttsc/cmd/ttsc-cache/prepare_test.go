@@ -420,7 +420,7 @@ func TestPrepareFailurePreservesBase(t *testing.T) {
     t.Fatal(err)
   }
   redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-    http.Redirect(w, r, "http://example.com/disallowed", http.StatusFound)
+    http.Redirect(w, r, "http://user@127.0.0.1:1/disallowed", http.StatusFound)
   }))
   defer redirect.Close()
   offline := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))

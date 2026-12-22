@@ -48,7 +48,7 @@ func accountArtifactStore(store *artifactStore) (artifactAccounting, error) {
       }
       for _, entry := range batch {
         entries++
-        if entries > 100000 {
+        if entries > store.maxEntries {
           return errors.New("artifact storage exceeds entry count policy")
         }
         child := filepath.ToSlash(filepath.Join(directory, entry.Name()))

@@ -354,7 +354,7 @@ func hashSelectedSources(receipt packageReceipt) (string, error) {
   sort.Strings(names)
   hash := sha256.New()
   for _, name := range names {
-    if filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
+    if !filepath.IsLocal(name) {
       return "", errors.New("selected source escaped package directory")
     }
     file, err := os.Open(filepath.Join(receipt.Dir, name))

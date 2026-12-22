@@ -80,7 +80,7 @@ func preparePacks(ctx context.Context, store *artifactStore, manifest packageart
     if err != nil {
       return receipt, fmt.Errorf("accounting for artifact admission: %w", err)
     }
-    if accounting.BaseBytes > maxRetainedBaseBytes-pack.DecodedBytes || accounting.StagingBytes > maxRetainedStagingBytes-pack.DecodedBytes-pack.Length {
+    if exceedsRetainedBytes(accounting, pack) {
       return receipt, errors.New("artifact storage exceeds preparation byte policy")
     }
     downloaded, err := prepareSelectedPack(ctx, store, pack, manifest.Actions, &receipt)
@@ -98,6 +98,13 @@ func preparePacks(ctx context.Context, store *artifactStore, manifest packageart
   }
   receipt.TotalMillis = time.Since(started).Milliseconds()
   return receipt, nil
+}
+
+// exceedsRetainedBytes reports whether admitting pack would take the store over
+// its limit of admitted bytes, or of bytes in preparation.
+func exceedsRetainedBytes(accounting artifactAccounting, pack packageartifacts.Pack) bool {
+  return accounting.BaseBytes > maxRetainedBaseBytes-pack.DecodedBytes ||
+    accounting.StagingBytes > maxRetainedStagingBytes-pack.DecodedBytes-pack.Length
 }
 
 func prepareSelectedPack(ctx context.Context, store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action, receipt *preparationReceipt) (bool, error) {
@@ -205,10 +212,51 @@ func downloadAndAdmitPack(ctx context.Context, store *artifactStore, pack packag
     if admittedPack(store, pack, actions) {
       return nil
     }
-    return fmt.Errorf("admitting artifact pack %s: %w", pack.Name, err)
+    if repairErr := repairPack(store, pack, actions, stage, final); repairErr != nil {
+      return fmt.Errorf("admitting artifact pack %s: %w", pack.Name, errors.Join(err, repairErr))
+    }
   }
   receipt.AdmissionMillis += time.Since(started).Milliseconds()
   return nil
+}
+
+// repairPack moves the verified files of stage into the folder of a pack that
+// was damaged after its admission. Another build may be reading the bodies that
+// are intact, so they keep their place. The marker comes last: a repair that is
+// killed leaves a pack the next preparation repairs again.
+func repairPack(store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action, stage, final string) error {
+  for _, directory := range []string{final, final + "/bodies"} {
+    if info, err := store.root.Lstat(directory); err == nil && !info.IsDir() {
+      if err := store.root.Remove(directory); err != nil {
+        return err
+      }
+    }
+    if err := store.root.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+      return err
+    }
+  }
+  place := func(name string) error {
+    target := final + "/" + name
+    if info, err := store.root.Lstat(target); err == nil && info.IsDir() {
+      if err := store.root.RemoveAll(target); err != nil {
+        return err
+      }
+    }
+    return store.root.Rename(stage+"/"+name, target)
+  }
+  for _, action := range actions {
+    if action.Pack != pack.Name {
+      continue
+    }
+    name := "bodies/" + action.OutputID
+    if info, err := store.root.Lstat(final + "/" + name); err == nil && info.Mode().IsRegular() && info.Size() == action.BodyLength {
+      continue
+    }
+    if err := place(name); err != nil {
+      return err
+    }
+  }
+  return place(".complete")
 }
 
 func downloadPack(ctx context.Context, store *artifactStore, pack packageartifacts.Pack, destination string, receipt *preparationReceipt) error {

@@ -30,6 +30,9 @@ type artifactStore struct {
   verified    map[string]bool
   receiptName string
 
+  // maxEntries is how many entries accounting accepts.
+  maxEntries int
+
   // accountingListed is told each directory batch accounting has listed,
   // before it stats the batch's entries. Nil outside tests, which use it to
   // remove an entry the way a concurrent preparation does.
@@ -57,10 +60,11 @@ func openArtifactStore(directory string, manifest *packageartifacts.Manifest) (*
   }
   store := &artifactStore{
     path: physical, root: root,
-    base:     make(map[string]packageartifacts.Action),
-    packs:    make(map[string]packageartifacts.Pack),
-    pinned:   make(map[string]bool),
-    verified: make(map[string]bool),
+    base:       make(map[string]packageartifacts.Action),
+    packs:      make(map[string]packageartifacts.Pack),
+    pinned:     make(map[string]bool),
+    verified:   make(map[string]bool),
+    maxEntries: 100000,
   }
   for _, name := range []string{"base", "base/packs", "base/staging", "overlay", "overlay/bodies", "overlay/actions", "overlay/staging", "receipts"} {
     if err := root.Mkdir(name, 0700); err != nil && !errors.Is(err, os.ErrExist) {
