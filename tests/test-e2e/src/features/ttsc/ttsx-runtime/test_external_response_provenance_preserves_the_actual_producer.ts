@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { runExternalEmitProvenance } from "../../../../../../packages/ttsc/src/compiler/internal/build/runExternalEmitProvenance";
+import { runExternalEmitProvenance } from "../../../../../../packages/ttsc/lib/compiler/internal/build/runExternalEmitProvenance.js";
 import { FixtureFiles } from "../../../internal/FixtureFiles";
 
 /**

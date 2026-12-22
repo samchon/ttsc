@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { resolveSourceBuildCachePaths } from "../../../../packages/ttsc/src/plugin/internal/source/resolveSourceBuildCachePaths";
+import { resolveSourceBuildCachePaths } from "../../../../packages/ttsc/lib/plugin/internal/source/resolveSourceBuildCachePaths.js";
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { NativeProcessObserver } from "../../../utils/src/NativeProcessObserver";
 import { BatchWorkspace } from "../batch/BatchWorkspace";
