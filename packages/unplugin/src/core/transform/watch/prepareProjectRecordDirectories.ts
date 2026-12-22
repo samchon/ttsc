@@ -14,9 +14,9 @@ import { projectRecordDirectories } from "./projectRecordDirectories";
  * Failed acquisition remains subject to the existing writer's fallback, warning
  * and watching-error policy.
  *
- * A pass prepares each storage once (samchon/ttsc#2428). A failed attempt is not
- * remembered, so storage repaired during the pass is used. The writer prepares
- * the directory again when it writes, so a removed one returns.
+ * A pass prepares each storage once (samchon/ttsc#2428). A failed attempt is
+ * not remembered, so storage repaired during the pass is used. The writer
+ * prepares the directory again when it writes, so a removed one returns.
  *
  * @param project The current host's optional record registration owner.
  * @param prepared The storage the pass prepared so far, extended here.

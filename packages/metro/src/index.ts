@@ -294,7 +294,7 @@ function chosenTransformerPath(
     if (!isOwnTransformer(resolved)) return resolved;
   }
   const kept = config.transformer?.[CHOSEN_TRANSFORMER_KEY];
-  return typeof kept === "string" && kept.length !== 0 ? kept : undefined;
+  return typeof kept === "string" ? kept : undefined;
 }
 
 /**

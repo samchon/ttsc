@@ -563,7 +563,11 @@ async function assertTrackers(): Promise<void> {
     ] as const)
       assert.equal(tracker.overlaps!(input, changed), overlaps, changed);
     broken();
-    assert.equal(tracker.failed, true, `${name}: a broken watch proves nothing`);
+    assert.equal(
+      tracker.failed,
+      true,
+      `${name}: a broken watch proves nothing`,
+    );
     tracker.close();
     tracker.close();
     assert.equal(closed, 1, `${name}: closed once`);

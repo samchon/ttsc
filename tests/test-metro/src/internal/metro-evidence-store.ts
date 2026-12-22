@@ -203,7 +203,10 @@ async function assertSharedFacts(root: string): Promise<void> {
   const restarted = wrap(raw);
   assert.deepEqual((await hits(restarted)).hits, ["m1", "m2", "m3"]);
   const known = raw.entries.size;
-  await restarted.set(Buffer.from("m1"), await restarted.get(Buffer.from("m1")));
+  await restarted.set(
+    Buffer.from("m1"),
+    await restarted.get(Buffer.from("m1")),
+  );
   assert.equal(raw.entries.size, known, "loaded facts are not stored again");
   const [permitted] = wrapCacheStores(
     [store],

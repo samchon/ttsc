@@ -25,8 +25,8 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  * Metro asks no plugin before it reuses a result. A delivery that loses one
  * input, one environment read or a volatile mark is reused while it is stale.
  *
- * 1. Deliver two modules from one generation with an input, an environment read and
- *    a source map of their own, then again in another worker.
+ * 1. Deliver two modules from one generation with an input, an environment read
+ *    and a source map of their own, then again in another worker.
  * 2. Deliver volatile modules, a module without output and a refused answer.
  * 3. Fail a compile, and deliver after its repair.
  *

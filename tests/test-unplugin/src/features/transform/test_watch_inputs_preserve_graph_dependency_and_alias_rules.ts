@@ -392,8 +392,9 @@ export function test_watch_inputs_preserve_graph_dependency_and_alias_rules(): v
       fs.rmSync(linkedRoot, { recursive: true, force: true });
     }
   });
-  check("one generation serves a joined group and either project spelling", () =>
-    assertGenerationInputsAreShared(root),
+  check(
+    "one generation serves a joined group and either project spelling",
+    () => assertGenerationInputsAreShared(root),
   );
   check("a declared dependency list is found by its key before its file", () =>
     assertDependencyListLookup(root),

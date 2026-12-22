@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { resolveOptions } from "../../../../../packages/unplugin/src/core/options/resolveOptions";
 import { createAliasPaths } from "../../../../../packages/unplugin/src/core/transform/alias/createAliasPaths";
+import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import { createTransformScratchDirectory } from "../../../../../packages/unplugin/src/core/transform/tsconfig/createTransformScratchDirectory";
 import { createTransformTsconfig } from "../../../../../packages/unplugin/src/core/transform/tsconfig/createTransformTsconfig";
 import { readTransformTsconfigState } from "../../../../../packages/unplugin/src/core/transform/tsconfig/readTransformTsconfigState";
@@ -305,19 +306,53 @@ export function test_generated_tsconfig_preserves_alias_and_plugin_option_bounda
   const last = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-scratch-policy-last-"),
   );
+  const linkedOut = path.join(physical, "linked-out");
+  fs.symlinkSync(
+    outside,
+    linkedOut,
+    process.platform === "win32" ? "junction" : "dir",
+  );
   try {
     for (const [label, candidate] of [
       ["inside", inside],
       ["inside alias", insideAlias],
+      ["linked out of the project", linkedOut],
       ["outside alias", outsideAlias],
+      ["moved into the project", outside],
       ["other project", otherTemp],
       ["other project alias", otherAlias],
     ] as const) {
-      const scratch = createTransformScratchDirectory(physical, undefined, [
-        candidate,
-        last,
-      ]);
+      const created: string[] = [];
+      const scratch = createTransformScratchDirectory(
+        physical,
+        {
+          ...DEFAULT_FILESYSTEM_OPERATIONS,
+          realpath: (location) => {
+            if (location === physical) return location;
+            created.push(location);
+            if (
+              label !== "moved into the project" ||
+              path.dirname(location) !== outside
+            )
+              return fs.realpathSync.native(location);
+            const moved = path.join(inside, "moved");
+            fs.renameSync(location, moved);
+            return moved;
+          },
+        },
+        [candidate, last],
+      );
       try {
+        assert.deepEqual(
+          created.map((location) => path.dirname(location)),
+          label === "outside alias"
+            ? [outside]
+            : label === "moved into the project"
+              ? [outside, last]
+              : [last],
+          label + ": nothing is created in a refused parent",
+        );
+        assert.deepEqual(fs.readdirSync(inside), [], label);
         assert.equal(
           fs.realpathSync.native(scratch),
           scratch,
@@ -344,6 +379,7 @@ export function test_generated_tsconfig_preserves_alias_and_plugin_option_bounda
       assert.equal(fs.existsSync(scratch), false);
     }
   } finally {
+    fs.unlinkSync(linkedOut);
     fs.unlinkSync(insideAlias);
     fs.unlinkSync(outsideAlias);
     fs.unlinkSync(otherAlias);

@@ -165,7 +165,7 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
     for (const [label, owner, step, beats, expected] of [
       ["a process that is gone", `${0x7fffffff}:gone`, 0, false, 0],
       ["a process that lives", `${process.pid}:here`, 0, false, 40],
-      ["a silent process that lives",`${process.pid}:here`, 1e3, false, 15],
+      ["a silent process that lives", `${process.pid}:here`, 1e3, false, 15],
       ["another table, with an old date", there, 0, false, 40],
       ["another table, silent", there, 500, false, 30],
       ["another table, after the waiter slept", there, 3.6e6, false, 15],
@@ -174,7 +174,8 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
       ["no process, silent", undefined, 1e3, false, 15],
     ] as const) {
       fs.mkdirSync(lock);
-      if (owner !== undefined) fs.writeFileSync(path.join(lock, "owner"), owner);
+      if (owner !== undefined)
+        fs.writeFileSync(path.join(lock, "owner"), owner);
       const old = Date.now() - 48 * 3_600_000;
       fs.utimesSync(lock, new Date(old), new Date(old));
       let looks = 0;

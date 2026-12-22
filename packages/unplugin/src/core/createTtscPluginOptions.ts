@@ -72,17 +72,16 @@ const INHERITED_SESSION = readTtscTransformSession();
  * Create the plugin that wires the ttsc transform pipeline into any supported
  * bundler (Vite, Rollup, Rolldown, webpack, Rspack, esbuild, Farm).
  *
- * The factory resolves raw options once, takes one transform cache for the whole
- * plugin instance (the one every build of the process with equal options
+ * The factory resolves raw options once, takes one transform cache for the
+ * whole plugin instance (the one every build of the process with equal options
  * shares, except for Farm, a Vite server and a watching Vite build, which own
- * theirs), and captures Vite alias configuration via
- * the `vite.configResolved` hook so that path aliases are forwarded to the
- * generated tsconfig overlay. A host with a real `buildStart` opens a delivery
- * pass there and keeps its generation across passes; a watching Vite
- * development server keeps persistent validation instead, because its one
- * `buildStart` spans later HMR edits and so cannot mark a pass, while a dev
- * server configured without a watcher takes the pass lifecycle with them,
- * having declared it will observe no edit at all.
+ * theirs), and captures Vite alias configuration via the `vite.configResolved`
+ * hook so that path aliases are forwarded to the generated tsconfig overlay. A
+ * host with a real `buildStart` opens a delivery pass there and keeps its
+ * generation across passes; a watching Vite development server keeps persistent
+ * validation instead, because its one `buildStart` spans later HMR edits and so
+ * cannot mark a pass, while a dev server configured without a watcher takes the
+ * pass lifecycle with them, having declared it will observe no edit at all.
  *
  * Build-host observation belongs to its active watch session. Watch closure
  * retires that bridge before a reused compiler can begin another session with

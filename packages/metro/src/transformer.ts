@@ -430,8 +430,8 @@ export function transformKey(
 }
 
 /**
- * The callback Metro asks for this worker's {@link transformKey}. Every
- * argument is forwarded, because the upstream transformer keys on them too.
+ * The callback Metro asks for this worker's {@link transformKey}. Every argument
+ * is forwarded, because the upstream transformer keys on them too.
  *
  * @evidence contracts/common.md#principled-implementation Metro's documented callback name and arguments reach the key's one owner unchanged.
  * @evidence contracts/common.md#clear-and-simple-design The callback only names the worker; transformKey assembles the key.

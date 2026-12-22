@@ -187,7 +187,8 @@ export async function test_shared_compile_store_bounds_itself(): Promise<void> {
     [1, 48].map((hours) => {
       const lock = path.join(store, `${String(row).repeat(32)}-${hours}.lock`);
       fs.mkdirSync(lock);
-      if (owner !== undefined) fs.writeFileSync(path.join(lock, "owner"), owner);
+      if (owner !== undefined)
+        fs.writeFileSync(path.join(lock, "owner"), owner);
       const beat = new Date(Date.now() - hours * 3_600_000);
       fs.utimesSync(lock, beat, beat);
       return lock;

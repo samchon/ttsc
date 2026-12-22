@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { createTtscPluginOptions } from "../../../../../packages/unplugin/src/core/createTtscPluginOptions";
 import { createEsbuildBuildLifecycle } from "../../../../../packages/unplugin/src/core/esbuild/createEsbuildBuildLifecycle";
 import { resolveOptions } from "../../../../../packages/unplugin/src/core/options/resolveOptions";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
@@ -12,6 +13,7 @@ import { createTransformCacheLease } from "../../../../../packages/unplugin/src/
 import { createTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/createTtscTransformCache";
 import { sharedBuildTransformCache } from "../../../../../packages/unplugin/src/core/transform/cache/sharedBuildTransformCache";
 import { unplugin } from "../../../../../packages/unplugin/src/core/unplugin";
+import type { ViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/ViteServeInputWatch";
 import { createViteBuildLifecycle } from "../../../../../packages/unplugin/src/core/vite/createViteBuildLifecycle";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
@@ -98,7 +100,7 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
     const share = (name: string) =>
       sharedBuildTransformCache(name, undefined, timers);
     const shared = share(key);
-    const plugins =(["webpack", "rspack"] as const).map((framework) => ({
+    const plugins = (["webpack", "rspack"] as const).map((framework) => ({
       framework,
       plugin: unplugin.raw(options, {
         framework,
@@ -172,6 +174,43 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
     assert.equal(shared.cache.size, 0);
     assert.notEqual(share(key), shared);
     runIdle();
+
+    // A one-shot Rollup build ends with its phase, a watching one only where its
+    // watcher closes.
+    for (const framework of ["rollup", "rolldown"] as const) {
+      const held = share(key);
+      held.cache.set("consumer", pending);
+      const raw = createTtscPluginOptions(options, { framework } as never, {
+        createCache: () => assert.fail("the pair is open already"),
+        createServeInputs: () => ({}) as ViteServeInputWatch,
+        cwd: () => process.cwd(),
+        environment: {},
+        farmFallback: () => undefined,
+        openBridge: () => ({
+          begin: () => 1,
+          close: async () => undefined,
+          compiled: () => undefined,
+          owes: () => false,
+          register: () => undefined,
+        }),
+      });
+      const block = raw[framework] as Record<string, unknown>;
+      for (const watchMode of [false, true]) {
+        const call = (hook: unknown): unknown =>
+          (hook as (this: unknown) => unknown).call({
+            meta: { rollupVersion: "4.0.0", watchMode },
+          });
+        await call(raw.buildStart);
+        assert.equal(scheduled.size, 0, `${framework}: a build holds the pair`);
+        await call(block.buildEnd);
+        assert.equal(scheduled.size, watchMode ? 0 : 1, framework);
+        if (watchMode) await call(block.closeWatcher);
+        assert.equal(scheduled.size, 1, `${framework}: the session ended`);
+        assert.equal(held.cache.get("consumer"), pending);
+      }
+      runIdle();
+      assert.equal(held.cache.size, 0);
+    }
 
     const fixture = createCachedDeliveryUnitFixture();
     const ready = Promise.resolve(fixture.good);

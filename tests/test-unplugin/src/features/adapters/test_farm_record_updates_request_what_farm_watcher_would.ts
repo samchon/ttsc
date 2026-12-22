@@ -25,9 +25,9 @@ import { unplugin } from "../../../../../packages/unplugin/src/core/unplugin";
  *    its own `farm watch` loop passes, then the resource write.
  * 3. Assert nothing is requested before Farm hands over a compiler, from a dev
  *    server without HMR, or for a record the compiler holds no module for.
- * 4. Fail an update in each way and assert Farm's logger reports it, as Farm's loop
- *    does, and that the next move is requested again. Replace the compiler while
- *    a request waits, and assert only the new one is asked.
+ * 4. Fail an update in each way and assert Farm's logger reports it, as Farm's
+ *    loop does, and that the next move is requested again. Replace the compiler
+ *    while a request waits, and assert only the new one is asked.
  * 5. Request while the compiler compiles, twice, and assert nothing reaches Farm
  *    until it is idle, and then one request, for Farm 1's recheck and Farm 2's
  *    readiness promise alike.
@@ -181,7 +181,8 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
       "compile aborted",
       {
         compiling: true,
-        waitForCompileFinish: () => Promise.reject(new Error("compile aborted")),
+        waitForCompileFinish: () =>
+          Promise.reject(new Error("compile aborted")),
       },
     ],
   ] as const) {

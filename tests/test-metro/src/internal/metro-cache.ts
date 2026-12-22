@@ -11,8 +11,8 @@ import { TestMetroRuntime } from "./metro-runtime";
  *
  * Metro evaluates `getCacheKey` once per run and folds it into every file's
  * per-content cache key, so "two runs" are simulated the way Metro produces
- * them: a transform worker of its own per run (Metro starts new processes), with
- * the on-disk project mutated between runs. A key change between runs is
+ * them: a transform worker of its own per run (Metro starts new processes),
+ * with the on-disk project mutated between runs. A key change between runs is
  * exactly Metro's re-transform trigger; a stable key is exactly its cache
  * reuse.
  */
@@ -458,7 +458,12 @@ export async function assertSnapshotFailureWithoutRecoveryStorageFailsClosed(): 
     throw Object.assign(new Error("read-only"), { code: "EROFS" });
   };
   for (const { name, prepared, run, throws } of [
-    { name: "a reusable run", prepared: true, run: "a".repeat(32), throws: true },
+    {
+      name: "a reusable run",
+      prepared: true,
+      run: "a".repeat(32),
+      throws: true,
+    },
     { name: "a readable main", prepared: true, run: undefined, throws: true },
     { name: "no main", prepared: false, run: undefined, throws: false },
     {

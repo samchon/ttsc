@@ -36,7 +36,8 @@ export interface TtscWatchSelection {
 
   /**
    * The state of the consulted configs and the selected one, taken when they
-   * routed the file; absent when the selection kept none (`routedWatchInputs`).
+   * routed the file; absent when the selection kept none
+   * (`routedWatchInputs`).
    */
   readonly inputs?: readonly TtscWatchInput[];
 

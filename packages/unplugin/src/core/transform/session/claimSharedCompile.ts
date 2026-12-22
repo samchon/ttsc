@@ -25,9 +25,9 @@ const ABANDONED_MS = 15_000;
 const MAX_LOOK_GAP_MS = 1_000;
 
 /**
- * How old the last heartbeat of a lock is when a prune removes it. A prune looks
- * once and compares its clock with the holder's, so the age is far beyond any
- * compile and any usual difference between two clocks.
+ * How old the last heartbeat of a lock is when a prune removes it. A prune
+ * looks once and compares its clock with the holder's, so the age is far beyond
+ * any compile and any usual difference between two clocks.
  */
 const LEFT_LOCK_MS = 24 * 60 * 60 * 1000;
 
@@ -133,8 +133,8 @@ const MARKING = new Map<string, Promise<void>>();
  * adopt the publication the holder leaves behind. When the holder releases the
  * lock without publishing, the next waiter takes the lock instead. A holder
  * whose process has died, or whose heartbeat a waiter missed for 15 seconds of
- * its own watching, can lose the lock to that waiter. No clocks of two hosts are
- * compared, and a waiter that slept has not watched. Waiting has no total
+ * its own watching, can lose the lock to that waiter. No clocks of two hosts
+ * are compared, and a waiter that slept has not watched. Waiting has no total
  * deadline or cancellation; progress still depends on native operations and
  * successful reclamation.
  *

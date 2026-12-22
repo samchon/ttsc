@@ -30,8 +30,8 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  * 1. Build once and again with Rollup, Rolldown and Vite, without a watcher.
  * 2. Run two passes of each watching build, and close its watcher.
  * 3. Serve with Vite, with and without a watcher, over an overlapping restart.
- * 4. Run a webpack, an Rspack and a Farm session, and count how often a Farm
- *    pass qualifies its fallback storage (samchon/ttsc#2444).
+ * 4. Run a webpack, an Rspack and a Farm session, and count how often a Farm pass
+ *    qualifies its fallback storage (samchon/ttsc#2444).
  * 5. Deliver a module whose output no cache may hold.
  * 6. Start webpack passes over records that cannot be proven, and then can.
  * 7. Build one project in two worker processes of a session, and without one.
@@ -573,7 +573,9 @@ async function assertFarm(): Promise<void> {
       );
       await session.transform(context, "a.ts");
       assert.deepEqual(session.calls(), only("bridge register 1"));
-      assert.deepEqual(handed, [[session.project.file("a.ts"), session.record]]);
+      assert.deepEqual(handed, [
+        [session.project.file("a.ts"), session.record],
+      ]);
       await session.transform(context, "b.ts");
       assert.deepEqual(session.calls(), only("bridge register 1"));
       assert.deepEqual(
@@ -592,6 +594,11 @@ async function assertFarm(): Promise<void> {
         "an update opens a pass",
       );
       assert.equal(session.asked(), 2);
+      // Another compiler of the same plugin starts with a build of its own.
+      await run(session.raw.buildStart, context);
+      await session.transform(context, "b.ts");
+      assert.deepEqual(session.qualified(), [session.project.root]);
+      assert.equal(session.asked(), 0);
     } finally {
       session.project.release();
     }

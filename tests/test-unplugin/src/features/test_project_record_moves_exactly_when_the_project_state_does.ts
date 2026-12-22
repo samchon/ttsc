@@ -49,8 +49,8 @@ import { TestProject } from "../../../utils/src/TestProject";
  *    stays removed.
  * 5. Start over three records that name one library in two states, and count its
  *    reads across an edit and its restoration (samchon/ttsc#2446). Then ask the
- *    shared proof about pairs of records, and require one proof for equal states
- *    of one file and two for every other pair.
+ *    shared proof about pairs of records, and require one proof for equal
+ *    states of one file and two for every other pair.
  *
  * @evidence contracts/testing.md#behavioral-verification refreshProjectRecordFiles advances a real fixture record for content/missing-input/membership changes, stays quiet after restoration or excluded output, and removes a vanished-config record.
  * @evidence contracts/testing.md#independent-expectations Literal signal progression and unchanged timestamp specify the proof state transitions; input bytes are deliberately changed/restored independently of record validation.
@@ -237,7 +237,10 @@ function assertOneStartReadsASharedInputOnce(): void {
       const project = path.join(root, `project-${index}`);
       const tsconfig = path.join(project, "tsconfig.json");
       const own = path.join(project, "own.d.ts");
-      TestProject.writeFiles(project, { "own.d.ts": "", "tsconfig.json": "{}" });
+      TestProject.writeFiles(project, {
+        "own.d.ts": "",
+        "tsconfig.json": "{}",
+      });
       const file = projectRecordFile(tool, tsconfig);
       const evidence = (input: string, hash = hostInputStateHash(input)!) => ({
         identity: input,
@@ -248,7 +251,10 @@ function assertOneStartReadsASharedInputOnce(): void {
         compilerArguments: captureCompilerArguments(
           resolveCompilerEnvironment(),
         ),
-        inputs: { [library]: evidence(library, expected), [own]: evidence(own) },
+        inputs: {
+          [library]: evidence(library, expected),
+          [own]: evidence(own),
+        },
         membership: null,
         root: project,
         signal: 0,

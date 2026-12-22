@@ -18,9 +18,9 @@ import { ProcessOwner } from "../utils/ProcessOwner";
  *
  * The directory is named for the process (`ProcessOwner.name`), because the
  * installation can lie on a volume that several process tables share
- * (samchon/ttsc#2521), and removed at the main thread's exit.
- * A killed process leaves its own behind, so the first use in an installation
- * removes those of dead processes.
+ * (samchon/ttsc#2521), and removed at the main thread's exit. A killed process
+ * leaves its own behind, so the first use in an installation removes those of
+ * dead processes.
  *
  * @evidence contracts/common.md#principled-implementation The private installation directory shares the project's device and is excluded from project discovery, so a probe there can stamp that device without becoming an input.
  * @evidence contracts/common.md#clear-and-simple-design Selection, naming and removal of the directory have one owner; minting stays with the reference writer.

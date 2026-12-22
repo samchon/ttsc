@@ -21,9 +21,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Record an input outside the project, compute the static key and require no
  *    read. Require the same key after both files change.
- * 2. Require one project map per observation. Add a member, a nested project and an
- *    edit of its config between the two observations and require a nonce, then
- *    compare each settled state and its restoration.
+ * 2. Require one project map per observation. Add a member, a nested project and
+ *    an edit of its config between the two observations and require a nonce,
+ *    then compare each settled state and its restoration.
  * 3. In the full key, count two reads of a source reached through two roots and of
  *    the recorded input. Change the source between observations and require a
  *    nonce, then compare its settled content and a new member.

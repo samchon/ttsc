@@ -143,7 +143,8 @@ function sharesOneReadingPerPass(): void {
     assert.deepEqual(repeated.asked, whole);
     assert.deepEqual(stateOf(repeated.inputs), edited);
     beginTtscTransformBuild(cache);
-    const next = deliver(at("src", "b.ts"));
+    // Work ahead of the next pass's requests meets no reading of the last one.
+    const next = deliver(at("src", "b.ts"), false);
     assert.deepEqual(next.asked, whole);
     assert.deepEqual(stateOf(next.inputs), edited);
 

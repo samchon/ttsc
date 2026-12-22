@@ -23,10 +23,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * metadata holding still while a plugin descriptor is evaluated. A mint that
  * created and removed a directory there per proof moved that metadata, so it
  * mints in one directory per process below this user's state root, named by its
- * owner, created once and rewritten in place
- * (`refreshProcessClockReference`). A reference kept from an earlier proof
- * while the directory cannot serve would still let a signature stand for
- * content, the very trust a rollback defeats, so the references are cleared.
+ * owner, created once and rewritten in place (`refreshProcessClockReference`).
+ * A reference kept from an earlier proof while the directory cannot serve would
+ * still let a signature stand for content, the very trust a rollback defeats,
+ * so the references are cleared.
  *
  * 1. Mint twice through a filesystem that records every non-directory it states,
  *    and assert both probes are the same file, in this process's directory

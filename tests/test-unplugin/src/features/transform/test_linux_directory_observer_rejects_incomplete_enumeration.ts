@@ -24,9 +24,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * instead of throwing into the registration (samchon/ttsc#2367).
  *
  * The helper answers are authored. Real directories supply Dirents through the
- * observer's own filesystem parameter, where one selected read throws. Healthy enumeration opens one watch per
- * directory, delivers a nested file event and releases every watch on close.
- * This does not reproduce an inotify error or measure native delivery timing.
+ * observer's own filesystem parameter, where one selected read throws. Healthy
+ * enumeration opens one watch per directory, delivers a nested file event and
+ * releases every watch on close. This does not reproduce an inotify error or
+ * measure native delivery timing.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls openLinuxDirectoryObserver and routes actual helper replies. Asserts healthy readiness, directory-only subscriptions, nested delivery, initial root/child enumeration refusal, widened subtree error, named and backend topology uncertainty versus confirmed deletion and exact removal on close.
  * @evidence contracts/testing.md#independent-expectations A watch acknowledgment cannot establish which child directories an unreadable listing contains. Literal false readiness and one coverage error follow that missing proof. EIO/EACCES cannot establish absence, while deleting the actual child establishes subtree retirement; healthy literal paths and event names come from the authored tree, not observer state.

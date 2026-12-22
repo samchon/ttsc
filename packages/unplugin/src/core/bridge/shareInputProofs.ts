@@ -4,9 +4,9 @@ import { watchInputEvidenceMatchesDisk } from "../transform/watch/watchInputEvid
  * Prove inputs for the records of one synchronous inventory, answering each
  * recorded state of an input once (samchon/ttsc#2446).
  *
- * Records of different projects name the same libraries, and equal states of one
- * file have one answer while nothing else can run. A plugin source is proven
- * through the project that built it, and a workspace fact through the
+ * Records of different projects name the same libraries, and equal states of
+ * one file have one answer while nothing else can run. A plugin source is
+ * proven through the project that built it, and a workspace fact through the
  * environment of its record, so neither is shared. The owner drops the returned
  * function with its inventory, because a later start must read the disk again.
  *

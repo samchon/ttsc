@@ -202,8 +202,10 @@ export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
     const key = Buffer.from("compiler-args");
     environment.TTSC_TSGO_ARGS = '["--strict"]';
     for (const runExternalCode of [true, false]) {
-      const args = resolveCompilerEnvironment(runExternalCode, environment)
-        .TTSC_TSGO_ARGS!;
+      const args = resolveCompilerEnvironment(
+        runExternalCode,
+        environment,
+      ).TTSC_TSGO_ARGS!;
       const result = {
         unstable_ttscMetroEvidence: buildTransformEvidence([], {
           TTSC_TSGO_ARGS: args,
@@ -275,8 +277,8 @@ export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
 
 /**
  * Asserts `withTtsc` publishes resolved options to the worker env so Metro's
- * transformer processes, which never see the `withTtsc` call, can read them, and
- * opens the compile session those processes share.
+ * transformer processes, which never see the `withTtsc` call, can read them,
+ * and opens the compile session those processes share.
  */
 export async function assertWithTtscPublishesWorkerEnv(): Promise<void> {
   await inConfigProcess(
@@ -460,12 +462,14 @@ export async function assertWithTtscChainsAnExistingTransformer(): Promise<void>
 
     // A config with nothing declared still auto-detects, which is the whole
     // point of the candidate list.
-    withTtsc({ projectRoot: tempProjectRoot() });
-    assert.equal(
-      published().upstreamTransformer,
-      undefined,
-      "a config with no transformer must still auto-detect",
-    );
+    for (const transformer of [undefined, { babelTransformerPath: "" }]) {
+      withTtsc({ projectRoot: tempProjectRoot(), transformer });
+      assert.equal(
+        published().upstreamTransformer,
+        undefined,
+        "a config with no transformer must still auto-detect",
+      );
+    }
 
     // Wrapping twice must not make this transformer its own upstream.
     const once = withTtsc({ projectRoot: tempProjectRoot() });

@@ -13,10 +13,10 @@ import { supplyBuildEnvironments } from "../../internal/supplyBuildEnvironments"
  * Verifies a kept input baseline answers only while its own proof holds.
  *
  * A process that checks many records keeps each input's last baseline. A wrong
- * reuse delivers a stale module, and a missed one reads the whole project again.
- * The count of content reads tells the three answers apart. A kept baseline
- * costs none, a proven read one, and a refused read is followed by the two reads
- * of the independent capture.
+ * reuse delivers a stale module, and a missed one reads the whole project
+ * again. The count of content reads tells the three answers apart. A kept
+ * baseline costs none, a proven read one, and a refused read is followed by the
+ * two reads of the independent capture.
  *
  * 1. Keep a file and a missing input. Then edit the file, create the input, and
  *    make its metadata unreadable.

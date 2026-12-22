@@ -17,8 +17,8 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  * verdict must be delivered as a module that throws it. Any other failure says
  * nothing about the project, and a module kept on it would never run again.
  *
- * 1. Deliver two modules, an edit, an excluded file and a file outside the
- *    program in a development worker.
+ * 1. Deliver two modules, an edit, an excluded file and a file outside the program
+ *    in a development worker.
  * 2. End compiles in diagnostics, a reported exception and a thrown error, with
  *    and without the host's error channel, and name an absent config.
  * 3. Repeat a delivery and a failure in a production worker.
@@ -37,7 +37,10 @@ export async function test_turbopack_loader_ends_each_delivery_as_its_worker_nee
 function createWorker(environment: NodeJS.ProcessEnv) {
   const project = createSuppliedCompilerProject();
   fs.mkdirSync(path.join(project.root, "outside"));
-  fs.writeFileSync(path.join(project.root, "outside/helper.ts"), "export {};\n");
+  fs.writeFileSync(
+    path.join(project.root, "outside/helper.ts"),
+    "export {};\n",
+  );
   const calls: string[] = [];
   let epoch = 0;
   const bridge = {

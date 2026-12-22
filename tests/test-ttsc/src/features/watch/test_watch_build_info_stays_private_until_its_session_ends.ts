@@ -20,7 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Remove the first directory and put someone else's in place of the second: each
  *    session goes on in a new one (samchon/ttsc#2508), and the other's keeps its
  *    files.
- * 4. Release both: their directories are gone, and the other's stays.
+ * 4. Replace the second session's directory once more and release both: the first
+ *    one is gone, and the others stay.
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner allocates, discards and releases real directories, and the filesystem is read after each step.
  * @evidence contracts/testing.md#independent-expectations Placement is judged by path.relative from the authored project, and each file's presence by the test's own writes.
@@ -81,13 +82,18 @@ export function test_watch_build_info_stays_private_until_its_session_ends(): vo
       assert.equal(session.file(project, [], "plan-next.json"), next);
     }
 
+    // The release itself meets a directory replaced since the last use.
+    fs.renameSync(renewed[1]!, `${renewed[1]!}-moved`);
+    fs.mkdirSync(renewed[1]!);
     for (const session of sessions) session.release();
-    for (const directory of [directories[0], ...renewed])
+    for (const directory of [directories[0], renewed[0]!])
       assert.equal(fs.existsSync(directory), false);
+    assert.equal(fs.existsSync(renewed[1]!), true);
     assert.equal(fs.existsSync(foreign), true);
   } finally {
     for (const session of sessions) session.release();
-    for (const directory of [...directories, `${directories[1]}-moved`])
-      fs.rmSync(directory, { force: true, recursive: true });
+    for (const directory of [...directories, ...renewed])
+      for (const left of [directory, `${directory}-moved`])
+        fs.rmSync(left, { force: true, recursive: true });
   }
 }

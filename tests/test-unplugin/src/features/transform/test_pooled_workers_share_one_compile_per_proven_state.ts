@@ -162,7 +162,8 @@ async function assertOutsideInput(): Promise<void> {
   fs.writeFileSync(outside, "one");
   project.answer = async () => {
     const result = project.compiled();
-    result.typescript["src/a.ts"] += `/* ${fs.readFileSync(outside, "utf8")} */`;
+    result.typescript["src/a.ts"] +=
+      `/* ${fs.readFileSync(outside, "utf8")} */`;
     return { ...result, dependencies: { "src/a.ts": [outside] } };
   };
   const text = (schema: string) =>

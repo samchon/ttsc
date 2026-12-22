@@ -20,8 +20,9 @@ import { readProjectSelectionEntry } from "./readProjectSelectionEntry";
  * selected. When none does, the nearest config is kept and the module is left
  * to the host as before.
  *
- * @param readers The config readers. A build pass supplies ones that answer each
- *   config once (`TtscProjectRouting`), and Metro keeps what they answered.
+ * @param readers The config readers. A build pass supplies ones that answer
+ *   each config once (`TtscProjectRouting`), and Metro keeps what they
+ *   answered.
  * @returns The selected config, and every other config the search read on the
  *   way to it: the solutions it passed through, each project searched before it
  *   that declined the file, each of their `extends` ancestors, and each
