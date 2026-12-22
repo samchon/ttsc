@@ -18,10 +18,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Name the same sources in other ways, and require the first key.
  * 4. Give a contributor another name, trade the sources of two, and ask for the
  *    ownership of packages, and require another key for each.
+ * 5. Change one Go setting, the entry or a version at a time, and require another
+ *    key. Move the scratch folders, and require the first key.
  *
  * @evidence contracts/testing.md#behavioral-verification Each edit of the Go source, of an embedded data file, of a nested package, of a package under vendor, lib, dist or build, of the overlay or of a contributor moves the key, and its restoration brings the first key back.
- * @evidence contracts/testing.md#independent-expectations Every edited file enters the build, so its binary may differ; a trailing separator, forward slashes, a dot segment or another order of the contributors names the same files. A loader that requires an executable may not take a binary built without that check. No expected digest comes from the product.
- * @evidence contracts/testing.md#distinguishing-cases One file changes per row while its length stays, and the restored bytes carry a new modification time, so a key of names, sizes or times fails. Renamed and traded contributors keep the same bytes. Each required kind changes alone, and one population comes in both orders.
+ * @evidence contracts/testing.md#independent-expectations Every edited file enters the build, so its binary may differ; a trailing separator, forward slashes, a dot segment or another order of the contributors names the same files. A loader that requires an executable may not take a binary built without that check. Go builds another artifact for another target, tag, toolchain or package, and ttsc replaces the caller's scratch folders before it runs Go. No expected digest comes from the product.
+ * @evidence contracts/testing.md#distinguishing-cases One file changes per row while its length stays, and the restored bytes carry a new modification time, so a key of names, sizes or times fails. Renamed and traded contributors keep the same bytes. Each required kind and each setting changes alone, and one population comes in both orders.
  * @evidence contracts/testing.md#execution-ownership Direct calls of the key function on one temporary tree, with no Go command and no replaced module, so no process starts.
  */
 export const test_computecachekey_follows_the_content_of_every_source = () => {
@@ -56,6 +58,13 @@ export const test_computecachekey_follows_the_content_of_every_source = () => {
 
   const left = { name: "left", source: at("left") };
   const right = { name: "right", source: at("right") };
+  const env = {
+    GOARCH: "amd64",
+    GOFLAGS: "-tags=alpha",
+    GOOS: "linux",
+    GOVERSION: "go1.26.0",
+    TEMP: at("first-temp"),
+  };
   const key = (
     change: Partial<Parameters<typeof computeCacheKey>[0]> = {},
   ): string =>
@@ -63,13 +72,14 @@ export const test_computecachekey_follows_the_content_of_every_source = () => {
       contributors: [left, right],
       dir: at("plugin"),
       entry: ".",
-      env: {},
+      env,
       overlayDirs: [at("overlay")],
       ttscVersion: "1.0.0",
       tsgoVersion: "7.0.0-dev",
       ...change,
     });
   const original = key();
+  assert.match(original, /^[0-9a-f]{32}$/);
   const failures = new TestFailureLedger();
 
   for (const [relative, text] of Object.entries(sources))
@@ -132,6 +142,28 @@ export const test_computecachekey_follows_the_content_of_every_source = () => {
       "each requirement has a key of its own",
     );
   });
+
+  for (const [name, change] of [
+    ["GOFLAGS", { env: { ...env, GOFLAGS: "-tags=beta" } }],
+    ["GOOS", { env: { ...env, GOOS: "windows" } }],
+    ["GOARCH", { env: { ...env, GOARCH: "arm64" } }],
+    ["GOVERSION", { env: { ...env, GOVERSION: "go1.26.1" } }],
+    ["entry", { entry: "./cmd/plugin" }],
+    ["ttsc version", { ttscVersion: "1.0.1" }],
+    ["compiler version", { tsgoVersion: "7.1.0-dev" }],
+  ] satisfies [string, Parameters<typeof key>[0]][])
+    failures.row(name, () => assert.notEqual(key(change), original));
+  const scratch = at("other-temp");
+  const moved = {
+    ...env,
+    GOTMPDIR: scratch,
+    TEMP: scratch,
+    TMP: scratch,
+    TMPDIR: scratch,
+  };
+  failures.row("scratch folders", () =>
+    assert.equal(key({ env: moved }), original),
+  );
 
   failures.throwIfFailed("computeCacheKey named the wrong build");
 };

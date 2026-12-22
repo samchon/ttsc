@@ -19,10 +19,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Make each level of the default location a link, a file or nothing.
  * 4. Tell a refused place from a failed write, and fail a write.
  * 5. Read the timestamps a cache entry can carry.
+ * 6. Mark a cache as chosen, twice and over a folder in the marker's place. Offer
+ *    linked folders to each owner that writes, and require the target untouched.
  *
  * @evidence contracts/testing.md#behavioral-verification The production placement, layout check and metadata writer act on real folders, links and files.
  * @evidence contracts/testing.md#independent-expectations The owner of each layout, the refusal of each location and each timestamp are literals.
- * @evidence contracts/testing.md#distinguishing-cases A filled against an empty and a disabled declaration, a nearer against a farther workspace, a dedicated against a shared Go cache, a link to another installation against one to an ordinary folder, and a number against text.
+ * @evidence contracts/testing.md#distinguishing-cases A filled against an empty and a disabled declaration, a nearer against a farther workspace, a dedicated against a shared Go cache, a link to another installation against one to an ordinary folder, a number against text, an empty, a filled and a marked cache, and a linked plugin folder against an ordinary one.
  * @evidence contracts/testing.md#execution-ownership A unit over one private folder that starts nothing. The ttsc-only and the marked layouts belong to the `test_ttsc_cache_paths_*` cases.
  */
 export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): void {
@@ -330,6 +332,60 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
         JSON.stringify(text),
       );
     }
+  });
+
+  // 6. What writes to a place checks it first.
+  check("marker", (directory) => {
+    const cache = cacheOf(directory);
+    const mark = () =>
+      SourceBuildCacheLayout.markDefaultWorkspaceCacheRoot(cache);
+    const chosen = () =>
+      SourceBuildCacheLayout.isEmptyOrMarkedDefaultWorkspaceCacheRoot(cache);
+    fs.mkdirSync(cache, { recursive: true });
+    assert.equal(chosen(), true, "empty");
+    fs.writeFileSync(path.join(cache, "payload"), "");
+    assert.equal(chosen(), false, "filled");
+    // Two first writers can race to publish the marker.
+    for (const turn of ["first", "second"]) {
+      assert.equal(mark(), cache, turn);
+      assert.equal(chosen(), true, turn);
+    }
+    const marker = path.join(cache, ".workspace-root");
+    fs.rmSync(marker);
+    fs.mkdirSync(marker);
+    assert.equal(chosen(), false, "a folder is no marker");
+    assert.throws(mark, /unsafe workspace cache marker/);
+  });
+  check("linked places", (directory) => {
+    const outside = path.join(directory, "outside");
+    const plugins = path.join(directory, "plugins");
+    TestProject.writeFiles(directory, {
+      "outside/keep.txt": "keep\n",
+      "package.json": "{}",
+    });
+    fs.mkdirSync(path.join(directory, "node_modules"));
+    link(outside, path.join(directory, "node_modules", ".cache"));
+    link(outside, plugins);
+    assert.throws(
+      () => resolveSourceBuildCachePaths(directory, undefined, {}),
+      unsafe,
+    );
+    assert.throws(
+      () =>
+        SourceBuildCacheLayout.markDefaultWorkspaceCacheRoot(
+          cacheOf(directory),
+        ),
+      unsafe,
+    );
+    const pin = () => SourceBuildCacheLayout.canonicalPluginCacheRoot(plugins);
+    assert.throws(pin, /unsafe plugin cache root/);
+    assert.deepEqual(fs.readdirSync(outside), ["keep.txt"]);
+    assert.equal(
+      fs.readFileSync(path.join(outside, "keep.txt"), "utf8"),
+      "keep\n",
+    );
+    fs.unlinkSync(plugins);
+    assert.equal(pin(), plugins, "an ordinary folder is created");
   });
   if (failures.length !== 0)
     throw new AggregateError(failures, "Cache placement");

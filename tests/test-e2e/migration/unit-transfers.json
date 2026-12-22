@@ -151,7 +151,7 @@
     "tests/test-ttsc/src/features/project/test_plugin_discovery_identifies_transforms_by_resolved_path.ts",
     "tests/test-ttsc/src/features/project/test_plugin_discovery_scans_each_direct_dependency_once.ts",
     "tests/test-ttsc/src/features/source-plugin/test_compiler_source_joins_the_overlays_only_when_declared.ts",
-    "tests/test-ttsc/src/features/source-plugin/test_computecachekey_separates_keys_by_injected_env.ts",
+    "tests/test-ttsc/src/features/source-plugin/test_computecachekey_follows_the_content_of_every_source.ts",
     "tests/test-ttsc/src/features/source-plugin/test_go_build_cache_coordination_collects_by_status_and_heartbeat_age.ts",
     "tests/test-ttsc/src/features/source-plugin/test_go_cache_pruning_respects_object_budgets_and_ownership.ts",
     "tests/test-ttsc/src/features/source-plugin/test_host_input_warm_descriptor_load_syscall_budget.ts",
