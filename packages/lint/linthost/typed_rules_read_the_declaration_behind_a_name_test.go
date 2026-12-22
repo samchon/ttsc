@@ -206,6 +206,9 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-unsafe-enum-comparison", source: "enum F { A, B } enum C { R = 'r' }\ndeclare const f: F | 0, g: F | string, c: C | 'r';\nf === 0; g === 'x'; c === 'r'; c === C.R;"},
     {rule: "prefer-promise-reject-errors", source: "new Promise((_, reject) => {\n  (() => reject('a'))();\n});", lines: []int{2}},
     {rule: "prefer-promise-reject-errors", source: "new Promise((_, reject) => { { const reject = (x: string) => x; reject('a'); } reject(new Error('a')); });"},
+    // The name of a global that the file gives to another value is that value.
+    {rule: "prefer-promise-reject-errors", source: "{ const Promise = { reject(reason: string) {} }; Promise.reject('a'); }\nclass Own { constructor(run: (a: 1, reject: (reason: string) => void) => void) {} }\n{ const Promise = Own; new Promise((_, reject) => { reject('a'); }); }"},
+    {rule: "no-unsafe-assignment", source: "interface Box<K, V> { k: K; v: V }\n{ const Map = null! as { new (): Box<any, any> }; const box: Box<string, string> = new Map(); }", lines: []int{2}, texts: []string{"box: Box<string, string> = new Map()"}},
     {rule: "related-getter-setter-pairs", source: "class C {\n  static get v(): string { return ''; }\n  set v(x: string) {}\n  static set v(x: number) {}\n}", lines: []int{2}},
     {rule: "related-getter-setter-pairs", source: "class C { static get v(): string { return ''; } set v(x: number) {} }"},
 

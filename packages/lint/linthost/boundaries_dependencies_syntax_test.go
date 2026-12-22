@@ -16,11 +16,12 @@ import (
 //     import-type forms.
 //  2. Select each form through dependency metadata under app-to-domain policy.
 //  3. Assert all seven original module literals report, including type and typeof imports.
-//  4. Keep a Bar type import and a Foo value import clean to isolate metadata gates.
+//  4. Keep a Bar type import and a Foo value import clean to isolate metadata gates,
+//     and a call of a local function named require, which loads no module.
 //
 // @evidence contracts/testing.md#behavioral-verification Dependencies report the seven original module edges and leave two added ordinary imports clean: a different type specifier and a Foo value import.
 // @evidence contracts/testing.md#independent-expectations The authored policies name distinct supported AST module forms and the Foo type specifier; seven literal module-string expectations define the denied edge population independently, while Bar differs only in specifier and FooValue differs in dependency kind from the denied Foo type import.
-// @evidence contracts/testing.md#distinguishing-cases The seven original syntax forms preserve distinct denied ranges; Bar type and Foo value imports are ordinary ImportDeclaration negatives. Ignoring specifiers, type kind or the first policy's node-kind list would add a forbidden extra finding.
+// @evidence contracts/testing.md#distinguishing-cases The seven original syntax forms preserve distinct denied ranges; Bar type and Foo value imports are ordinary ImportDeclaration negatives. Ignoring specifiers, type kind or the first policy's node-kind list would add a forbidden extra finding, and so would taking a local require for the loader.
 // @evidence contracts/testing.md#execution-ownership runBoundaryRule parses the authored module forms and executes NewEngineWithResolver.Run. This entry owns all seven denied source-range expectations and the absence of findings at either added negative import, with no generated extra Test entry.
 func TestBoundariesDependenciesCollectsModuleSyntaxAndMetadata(t *testing.T) {
   const ruleName = "boundaries/dependencies"
@@ -36,6 +37,7 @@ import { Foo as FooValue } from "../domain/types";
 void FooValue;
 void required;
 void legacy;
+{ const require = (id: string) => id; void require("../domain/required"); }
 `
   findings := runBoundaryRule(t, ruleName, "src/app/main.ts", source, `{
     "elements": [

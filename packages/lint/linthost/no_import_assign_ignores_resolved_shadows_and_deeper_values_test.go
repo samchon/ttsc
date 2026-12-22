@@ -63,6 +63,14 @@ function functionShadow(
   Reflect.set(namespaceValue, "member", 3);
 }
 
+function mutatorShadow(
+  Object: { assign(target: object, source: object): object },
+  Reflect: { set(target: object, key: string, value: unknown): boolean },
+) {
+  Object.assign(namespaceValue, {});
+  Reflect.set(namespaceValue, "member", 3);
+}
+
 function declarationShadows() {
   function value() {}
   value = function replacement() {};
@@ -106,6 +114,7 @@ class ShadowContainer {
 }
 
 consume(functionShadow);
+consume(mutatorShadow);
 consume(declarationShadows);
 consume(typeDeclarationShadow);
 consume(ShadowContainer);
