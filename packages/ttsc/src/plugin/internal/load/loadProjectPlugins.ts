@@ -152,6 +152,9 @@ export function loadProjectPlugins(options: {
    */
   onWatchInputs?: TtscPluginSourceInputsHandler;
 
+  /** Receives what a descriptor evaluation printed; standard error by default. */
+  print?: (output: Buffer) => void;
+
   /** Caller-selected anchor for plugin-owned configuration discovery. */
   pluginConfigDir?: string;
 
@@ -484,6 +487,7 @@ export namespace loadProjectPlugins {
       identities,
       projectRoot: project.root,
       version: pluginBuildVersions(project.root).ttsc,
+      print: options.print,
       additionalProjectRoots,
     };
     const loadedEntries = withPluginLoaderEnv(
@@ -1091,6 +1095,7 @@ export namespace loadProjectPlugins {
             checkObservations: true,
             workspaceProjectChecks: adapter === undefined ? undefined : true,
             residentCheck: true,
+            residentBuild: true,
             residentTransform: true,
             residentTransformProjects: true,
             fileTransformProjects: true,
@@ -1752,7 +1757,6 @@ function loadPluginDescriptor(
     );
   } catch (error) {
     if (
-      !TS_SOURCE_PATTERN.test(request) ||
       !(error instanceof CommonJsDescriptorLoadError) ||
       !error.retryWithTtsx
     ) {
@@ -1785,6 +1789,9 @@ interface DescriptorCacheOptions {
 
   /** Invocation and selected config directories excluded from scratch. */
   additionalProjectRoots: readonly string[];
+
+  /** Receives what an evaluation printed; standard error by default. */
+  print?: (output: Buffer) => void;
 
   /** This ttsc build's version. */
   version: string;
@@ -2040,15 +2047,23 @@ function loadCommonJsDescriptor(
     const failure = commonJsDescriptorProcessFailure(result, request);
     if (failure !== undefined) {
       const reason = pluginDescriptorFailureReason(out);
-      const retryWithTtsx = commonJsDescriptorRetryWithTtsx(out);
-      if (!retryWithTtsx) replayEvaluationDiagnostics(diagnostics);
+      // Output is held back only for a retry that will run: a script descriptor,
+      // or an installation without ttsx, ends with this attempt.
+      const retryWithTtsx =
+        TS_SOURCE_PATTERN.test(request) &&
+        node !== undefined &&
+        ttsx !== undefined &&
+        ttsx.length !== 0 &&
+        commonJsDescriptorRetryWithTtsx(out);
+      if (!retryWithTtsx)
+        replayEvaluationDiagnostics(diagnostics, descriptorCache.print);
       throw new CommonJsDescriptorLoadError(
         reason === "" ? failure.message : `${failure.message}\n${reason}`,
         retryWithTtsx,
         entry,
       );
     }
-    replayEvaluationDiagnostics(diagnostics);
+    replayEvaluationDiagnostics(diagnostics, descriptorCache.print);
     if (!fs.existsSync(out)) {
       throw new Error(
         `ttsc: plugin descriptor "${request}" evaluation in an isolated process produced no descriptor output.`,
@@ -2478,7 +2493,7 @@ function loadDescriptorViaTtsx(
       );
     } finally {
       fs.closeSync(diagnosticsFd);
-      replayEvaluationDiagnostics(diagnostics);
+      replayEvaluationDiagnostics(diagnostics, descriptorCache.print);
     }
     const processFailure = pluginDescriptorProcessFailure(result, request);
     if (processFailure) {
@@ -2721,14 +2736,15 @@ function withPluginLoaderEnv<T>(
 ): T {
   const previousNode = process.env.TTSC_NODE_BINARY;
   const previousTtsx = process.env.TTSC_TTSX_BINARY;
-  const node = resolveNodeBinary(
-    {},
-    process.cwd(),
-    identities,
-    additionalProjectRoots,
-  );
-  if (process.env.TTSC_NODE_BINARY === undefined && node !== undefined) {
-    process.env.TTSC_NODE_BINARY = node;
+  // A locator the host already carries needs no probe.
+  if (previousNode === undefined) {
+    const node = resolveNodeBinary(
+      {},
+      process.cwd(),
+      identities,
+      additionalProjectRoots,
+    );
+    if (node !== undefined) process.env.TTSC_NODE_BINARY = node;
   }
   process.env.TTSC_TTSX_BINARY ??= packagedLauncherPath("ttsx.js");
   try {
@@ -2763,7 +2779,10 @@ function pluginDescriptorRuntimeBinary(env: NodeJS.ProcessEnv): string {
 }
 
 /** Replay a child's human output without imposing a fixed output ceiling. */
-function replayEvaluationDiagnostics(file: string): void {
+function replayEvaluationDiagnostics(
+  file: string,
+  print: (output: Buffer) => void = (output) => void fs.writeSync(2, output),
+): void {
   let fd: number | undefined;
   try {
     fd = fs.openSync(file, "r");
@@ -2771,7 +2790,7 @@ function replayEvaluationDiagnostics(file: string): void {
     for (;;) {
       const length = fs.readSync(fd, buffer, 0, buffer.length, null);
       if (length === 0) break;
-      fs.writeSync(2, buffer, 0, length);
+      print(buffer.subarray(0, length));
     }
   } catch {
     // Diagnostic replay must never replace the descriptor result.

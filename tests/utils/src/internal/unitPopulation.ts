@@ -10,10 +10,6 @@ export const unitPopulation: {
 } = {
   skips: {
     test_goroot_key_distinguishes_raw_filename_bytes: ["win32", "darwin"],
-    test_javascriptruntimecapabilities_does_not_cache_mutable_wrappers: [
-      "win32",
-    ],
-    test_lint_config_scratch_keeps_the_drive_of_the_config: ["linux", "darwin"],
     test_materialize_makes_read_only_source_copies_writable_and_removable: [
       "win32",
     ],

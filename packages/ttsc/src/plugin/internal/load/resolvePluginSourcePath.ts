@@ -6,6 +6,10 @@ import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFil
  * A non-UTF-8 physical path cannot supply the ancestry used for module
  * selection.
  *
+ * @param source Declared source, as an absolute path.
+ * @param owner What declared it, for the refusal.
+ * @param realpath Physical path lookup; a NUL marks a path without UTF-8 text.
+ *
  * @evidence contracts/common.md#principled-implementation Lossless native realpath qualifies the physical source used by admission, module discovery or copying.
  * @evidence contracts/common.md#clear-and-simple-design The plugin loader and contributor validator share the same physical source boundary.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts An undecodable path cannot select its UTF-8 lookalike, and a failed lookup retains the declaration for the normal missing-source check.
@@ -18,10 +22,11 @@ import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFil
 export function resolvePluginSourcePath(
   source: string,
   owner: "plugin source" | "contributor source",
+  realpath: (file: string) => string = RuntimeFilesystem.realpathWitness,
 ): string {
   let physical: string;
   try {
-    physical = RuntimeFilesystem.realpathWitness(source);
+    physical = realpath(source);
   } catch {
     return source;
   }
