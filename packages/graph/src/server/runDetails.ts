@@ -409,7 +409,6 @@ function retainRanked(
     if (ranked.length < limit) ranked.push(candidate);
     return;
   }
-  if (position >= limit) return;
   ranked.splice(position, 0, candidate);
   if (ranked.length > limit) ranked.pop();
 }

@@ -58,6 +58,8 @@ export function test_ttscgraph_details_projects_every_fact_and_relation(): void 
       "b implements Shop 2",
       "c overrides Shop 3",
       "vendor overrides Shop 1",
+      "a accesses c 2",
+      "a renders b 1",
     ],
   };
   const ask = (props: Partial<ITtscGraphDetails.IRequest> = {}) =>
@@ -128,6 +130,10 @@ export function test_ttscgraph_details_projects_every_fact_and_relation(): void 
     assert.deepEqual(names(node?.types), ["b", "a", "c", "e"].slice(0, count));
     assert.deepEqual(names(node?.implementedBy), ["c", "b"].slice(0, count));
   }
+  assert.deepEqual(names(ask({ handles: ["a"] }).result.nodes[0]?.calls), [
+    "b",
+    "c",
+  ]);
   const [outside] = ask({ includeExternal: true, dependencyLimit: 1 }).result
     .nodes;
   assert.deepEqual(names(outside?.calls), ["vendor"]);
