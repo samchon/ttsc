@@ -12,7 +12,8 @@ import {
  * 1. Compute one key for the authored source and an explicit build environment.
  * 2. Change one Go setting at a time and require a different key for each.
  * 3. Vary temporary paths, repeat the original request and require reuse.
- * 4. Change the compiler target and then the source bytes in separate requests.
+ * 4. Change the entry, both versions and then the source bytes in separate
+ *    requests.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual key owner receives identical source and explicit environment except for one setting per row. Changing Go flags, target OS, architecture, SDK version, compiler version or source bytes must reject the original key, while the same inputs across private scratch paths reproduce it.
  * @evidence contracts/testing.md#independent-expectations Go chooses different artifacts for differing target, tags or toolchain inputs. The launcher replaces each caller-supplied scratch path before running Go, so those paths cannot choose another artifact. Authored source bytes determine the content-change control.
@@ -88,10 +89,16 @@ export function test_computecachekey_separates_keys_by_injected_env() {
     original,
   );
   assert.equal(computeCacheKey(inputs), original);
-  assert.notEqual(
-    computeCacheKey({ ...inputs, tsgoVersion: "7.1.0-dev" }),
-    original,
-  );
+  for (const other of [
+    { entry: "./cmd/plugin" },
+    { ttscVersion: "1.0.1" },
+    { tsgoVersion: "7.1.0-dev" },
+  ])
+    assert.notEqual(
+      computeCacheKey({ ...inputs, ...other }),
+      original,
+      Object.keys(other).join(),
+    );
   fs.appendFileSync(path.join(plugin, "main.go"), "// changed plugin source\n");
   assert.notEqual(computeCacheKey(inputs), original);
 }

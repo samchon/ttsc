@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { CachePrunePolicy } from "../../../../../packages/ttsc/src/plugin/internal/source/CachePrunePolicy";
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
+import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
 import { buildSourcePlugin } from "../../../../../packages/ttsc/src/plugin/internal/source/buildSourcePlugin";
 import { pluginModuleReplaceDirectories } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginModuleReplaceDirectories";
 import { resolveSourceBuildCachePaths } from "../../../../../packages/ttsc/src/plugin/internal/source/resolveSourceBuildCachePaths";
@@ -23,6 +25,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * 2. End the build in every way Go can end it, and build again.
  * 3. Edit a source and exchange the toolchain while the build runs.
  * 4. Refuse the layouts a contributor merge would overwrite.
+ * 5. Refuse a cache inside a source, end a load's epoch, and compare what a compile
+ *    and an adoption remove from the cache.
  *
  * @evidence contracts/testing.md#behavioral-verification buildSourcePlugin runs whole: key, scratch copies, lock, publication and reuse on real files. The authored build reads the scratch workspace as Go would and writes what it found there as the binary, so the published bytes show which sources reached Go.
  * @evidence contracts/testing.md#independent-expectations The commands, flags, variables and messages are literals. The parent module's text is written once in its source and expected in the binary.
@@ -346,4 +350,79 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
       { recursive: true },
     );
   }
+
+  // 5. The cache is no part of a source, whichever way the build reads it.
+  for (const cache of ["parent/child/cache", "parent/cache"]) {
+    assert.throws(() => build(cache), /lies inside the plugin source/, cache);
+    assert.deepEqual([builds().length, published(cache)], [0, []], cache);
+    fs.rmSync(path.join(root, cache), { force: true, recursive: true });
+  }
+
+  // An epoch that ended takes nothing over from the load it began with.
+  const load = {
+    environmentDigests: new Map(),
+    environmentWitnesses: new Map(),
+    goModReaders: new Map(),
+  };
+  build("epochs", load);
+  append(path.join(source, "main.go"));
+  once("build", () => append(go.binary));
+  build("epochs", load);
+  assert.deepEqual([builds().length, published("epochs").length], [2, 2]);
+
+  // What this process left unpublished goes, and a live builder's stays.
+  const pluginRoot = (project: string, cache?: string) =>
+    resolveSourceBuildCachePaths(project, cache, env).pluginRoot;
+  const entry = () => {
+    const cache = pluginRoot(root, path.join(root, "pending"));
+    return path.join(
+      cache,
+      fs.readdirSync(cache).find((name) => /^[0-9a-f]{32}$/.test(name))!,
+    );
+  };
+  const file = process.platform === "win32" ? "plugin.exe" : "plugin";
+  const foreign = `${file}.${process.pid + 1}.other.tmp`;
+  once("build", () => {
+    for (const name of [`${file}.${process.pid}.own.tmp`, foreign])
+      fs.writeFileSync(path.join(entry(), name), "");
+  });
+  build("pending");
+  assert.deepEqual(
+    fs.readdirSync(entry()).filter((name) => name.endsWith(".tmp")),
+    [foreign],
+  );
+  before = () => {};
+
+  // Only a compile into ttsc's own cache removes what nobody uses there.
+  const project = path.join(root, "project");
+  fs.mkdirSync(path.join(project, "node_modules"), { recursive: true });
+  const abandon = (cache: string): string => {
+    const directory = path.join(cache, "0".repeat(32));
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(
+      path.join(directory, SourceBuildCacheLayout.CACHE_LAST_USED_FILE),
+      "1\n",
+    );
+    // The daily pass before a build has been made.
+    fs.writeFileSync(
+      path.join(cache, CachePrunePolicy.GC_MARKER_FILE),
+      `${Date.now()}\n`,
+    );
+    return directory;
+  };
+  const other = build("own").binary;
+  const managed = pluginRoot(project);
+  const unused = abandon(managed);
+  const adopted = path.join(managed, path.basename(path.dirname(other)));
+  fs.mkdirSync(adopted);
+  fs.copyFileSync(other, path.join(adopted, file));
+  const standard = { baseDir: project, cacheDir: undefined };
+  assert.equal(build("", standard).binary, path.join(adopted, file));
+  assert.deepEqual([builds().length, fs.existsSync(unused)], [0, true]);
+  append(path.join(rule, "rule.go"));
+  build("", standard);
+  assert.deepEqual([builds().length, fs.existsSync(unused)], [1, false]);
+  const kept = abandon(pluginRoot(root, path.join(root, "own")));
+  build("own");
+  assert.deepEqual([builds().length, fs.existsSync(kept)], [1, true]);
 }
