@@ -14,10 +14,11 @@ import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
  * - Ttsc and its first-party plugins read their own `TTSC_` and `TTSX_` names,
  *   which select the compiler, the plugin set, their configuration directory
  *   and their helper runtimes. Two kinds of that namespace are left out: the
- *   per-run `TTSX_RUNTIME_` channels, which name this run's directories, and
- *   the reporting switches `TTSC_EXPLAIN_CACHE` and `TTSC_E2E_TRACE`, which
- *   only make a build describe itself, so asking why a run missed does not
- *   itself cause a miss.
+ *   per-run channels, `TTSX_RUNTIME_` for this run's directories and
+ *   `TTSC_TRANSFORM_POOL` for the process that keeps its hosts, and the
+ *   reporting switches `TTSC_EXPLAIN_CACHE` and `TTSC_E2E_TRACE`, which only
+ *   make a build describe itself, so asking why a run missed does not itself
+ *   cause a miss.
  * - A JavaScript helper a plugin starts loads its modules under `NODE_OPTIONS`
  *   and `NODE_PATH`.
  * - The upstream compiler reads variables only to decide how diagnostics are
@@ -100,8 +101,9 @@ export function runtimeBuildEnvironment(
  */
 export namespace runtimeBuildEnvironment {
   /**
-   * Whether `name` is one of ttsc's own variables that no build reads: a
-   * per-run `TTSX_RUNTIME_` channel, which names one run's directories, or a
+   * Whether `name` is one of ttsc's own variables that select nothing a build
+   * produces: a per-run channel, `TTSX_RUNTIME_` for one run's directories or
+   * `TTSC_TRANSFORM_POOL` for the process that keeps the hosts of a pool, or a
    * reporting switch, `TTSC_EXPLAIN_CACHE` or `TTSC_E2E_TRACE`, which only
    * makes a build describe itself.
    *
@@ -115,5 +117,6 @@ export namespace runtimeBuildEnvironment {
     return UNKEYED.test(platform === "win32" ? name.toUpperCase() : name);
   }
 
-  const UNKEYED = /^(?:TTSX_RUNTIME_.*|TTSC_EXPLAIN_CACHE|TTSC_E2E_TRACE)$/;
+  const UNKEYED =
+    /^(?:TTSX_RUNTIME_.*|TTSC_TRANSFORM_POOL|TTSC_EXPLAIN_CACHE|TTSC_E2E_TRACE)$/;
 }

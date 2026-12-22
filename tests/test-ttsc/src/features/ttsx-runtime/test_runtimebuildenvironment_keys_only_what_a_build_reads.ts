@@ -53,6 +53,7 @@ export function test_runtimebuildenvironment_keys_only_what_a_build_reads(): voi
 
   // Per-run channels and reporting switches of ttsc's own namespace.
   expect("run manifest", true, { TTSX_RUNTIME_MANIFEST: "/runs/1/manifest" });
+  expect("pool of hosts", true, { TTSC_TRANSFORM_POOL: "/pools/1" });
   expect("cache explanation", true, { TTSC_EXPLAIN_CACHE: "1" });
   expect("trace sink", true, { TTSC_E2E_TRACE: "/trace" });
 
