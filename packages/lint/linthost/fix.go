@@ -390,81 +390,18 @@ func applySelectedTextEdits(source string, selected []TextEdit) string {
   return out.String()
 }
 
-// selectTextEdits filters and sorts `edits` into a non-overlapping
-// application sequence. Out-of-bounds edits and exact duplicates are
-// removed first; the remainder is sorted by start position then end
-// position (left to right). A greedy scan then keeps the earliest-starting
-// edit and drops any that overlap with it, producing a disjoint set.
-func selectTextEdits(sourceLen int, edits []TextEdit) []TextEdit {
-  if len(edits) == 0 {
-    return nil
-  }
-  sorted := make([]TextEdit, 0, len(edits))
-  seen := map[TextEdit]struct{}{}
-  for _, edit := range edits {
-    if edit.Pos < 0 || edit.End < edit.Pos || edit.End > sourceLen {
-      continue
-    }
-    if _, exists := seen[edit]; exists {
-      continue
-    }
-    seen[edit] = struct{}{}
-    sorted = append(sorted, edit)
-  }
-  sort.SliceStable(sorted, func(i, j int) bool {
-    if sorted[i].Pos != sorted[j].Pos {
-      return sorted[i].Pos < sorted[j].Pos
-    }
-    if sorted[i].End != sorted[j].End {
-      return sorted[i].End < sorted[j].End
-    }
-    return sorted[i].Text < sorted[j].Text
-  })
-
-  selected := make([]TextEdit, 0, len(sorted))
-  lastEnd := -1
-  // lastInsertAt marks the offset of the previously-selected edit when that
-  // edit was a zero-width insert (Pos==End), else -1. A new zero-width
-  // insert at that same offset must be dropped: two coincident inserts both
-  // pass the `edit.Pos < lastEnd` gate and concatenate at one point, making
-  // competing replacement intentions into a single unintended result. This
-  // edit-level selector keeps one winner and drops the rest; selectTextEditGroups turns that drop
-  // into a whole-finding skip, which is the contract rule.TextEdit states. A
-  // zero-width insert sitting at the end of a prior NON-empty edit is left
-  // alone: it applies cleanly after the replacement and is a legitimate
-  // adjacency.
-  lastInsertAt := -1
-  for _, edit := range sorted {
-    if edit.Pos < lastEnd {
-      continue
-    }
-    if edit.Pos == edit.End && edit.Pos == lastInsertAt {
-      continue
-    }
-    selected = append(selected, edit)
-    lastEnd = edit.End
-    if edit.Pos == edit.End {
-      lastInsertAt = edit.Pos
-    } else {
-      lastInsertAt = -1
-    }
-  }
-  return selected
-}
-
 // selectTextEditGroups selects a non-overlapping application sequence from
-// per-finding edit GROUPS, applying each group all-or-nothing. Unlike
-// selectTextEdits, which resolves conflicts edit-by-edit, this keeps a
+// per-finding edit GROUPS, applying each group all-or-nothing. This keeps a
 // finding's multi-edit fix atomic: a fix such as noImportTypeSideEffects emits
 // an `import type` insert paired with an inline `type` deletion, and applying
 // only one member emits invalid code (`import type { type A }`). Groups are
 // considered earliest-edit-first, and a group is accepted only when every one
-// of its edits coexists — under the same disjointness rules as selectTextEdits
-// — with the edits already accepted from earlier groups. If any member would be
-// dropped (it overlaps an already-selected group, duplicates an already-
-// selected edit, is a coincident zero-width insert, or is out of bounds), the
-// WHOLE group is skipped so the owning finding re-fires on the next cascade
-// pass rather than half-applying (samchon/ttsc#605).
+// of its edits stands beside the edits already accepted from earlier groups. If
+// any member would not (it overlaps or repeats an accepted edit, inserts at the
+// offset of another insertion, or is out of bounds), the WHOLE group is skipped
+// so the owning finding re-fires on the next cascade pass rather than
+// half-applying (samchon/ttsc#605). An insertion at the end of a replacement
+// stands beside it.
 // When rules is nonnil, record the names of accepted groups for diagnostics.
 func selectTextEditGroups(source string, groups []*Finding, rules map[string]struct{}) []TextEdit {
   type editGroup struct {

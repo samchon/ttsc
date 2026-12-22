@@ -980,8 +980,8 @@ func lspWorkspaceEditForSuggestion(opts *lspCommandOptions) (*lspWorkspaceEdit, 
       continue
     }
     source := finding.File.Text()
-    selected := selectTextEdits(len(source), suggestion.Edits)
-    if len(selected) == 0 || len(selected) != len(suggestion.Edits) {
+    selected := selectTextEditGroups(source, []*Finding{{Fix: suggestion.Edits}}, nil)
+    if len(selected) == 0 {
       return nil, 0
     }
     edits := make([]lspTextEdit, 0, len(selected))

@@ -29,8 +29,8 @@ func TestSelectTextEditGroupsTakesEachFindingWhole(t *testing.T) {
   }{
     {
       name:   "disjoint",
-      groups: [][]TextEdit{{{2, 4, "A"}}, {{6, 8, "B"}, {12, 12, "C"}}},
-      want:   []TextEdit{{2, 4, "A"}, {6, 8, "B"}, {12, 12, "C"}},
+      groups: [][]TextEdit{{{2, 4, "A"}}, {{6, 8, "B"}, {8, 8, "C"}}},
+      want:   []TextEdit{{2, 4, "A"}, {6, 8, "B"}, {8, 8, "C"}},
     },
     {
       name:   "repeated edit",
