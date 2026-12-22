@@ -55,10 +55,17 @@ export class TtscService {
    *
    * Plugin JSON conversion, including custom `toJSON`, is captured once before
    * launching the host. Unsupported cyclic or BigInt payloads fail here.
+   *
+   * @param context The project and its plugins.
+   * @param edges Stand-ins for the plugin load and the host start, for ttsc itself.
    */
-  public constructor(context: ITtscCompilerContext = {}) {
+  public constructor(
+    context: ITtscCompilerContext = {},
+    edges?: Parameters<typeof startResidentTransform>[1],
+  ) {
     const started = startResidentTransform(
       CompilerContextSnapshot.clone(context),
+      edges,
     );
     this.resident = started.process;
     // The Program keeps this spelling, including a Windows 8.3 component.
