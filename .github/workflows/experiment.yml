@@ -22,6 +22,9 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      # One experiment holds one runner at a time, so the test suite of the pull
+      # request finds the others free.
+      max-parallel: 1
       matrix:
         runner: ${{ fromJSON('{"linux":["ubuntu-latest"],"windows":["windows-2025"],"macos":["macos-15"],"arm":["ubuntu-24.04-arm"],"all":["ubuntu-latest","windows-2025","macos-15"]}')[github.event.inputs.os] }}
     steps:
