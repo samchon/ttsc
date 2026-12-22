@@ -91,9 +91,10 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   // holding the declaration name; decorators and modifiers on that line
   // are carried verbatim in the prefix.
   headerStart := lineFirstNonSpace(ctx.File, name.Pos())
-  if shimscanner.SkipTrivia(src, headerStart) < shimscanner.SkipTrivia(src, node.Pos()) {
-    // Other code stands in front on the line. The declaration has no line of
-    // its own to lay out until `format/statement-split` gives it one.
+  if headerStart < node.Pos() {
+    // Other code stands in front on the line: a node begins where the token
+    // before it ends. The declaration has no line of its own to lay out until
+    // `format/statement-split` gives it one.
     return
   }
 

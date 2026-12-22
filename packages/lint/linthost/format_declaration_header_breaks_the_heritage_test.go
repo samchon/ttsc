@@ -197,6 +197,7 @@ func TestFormatDeclarationHeaderBreaksTheHeritage(t *testing.T) {
 
     // Left alone although too wide.
     {name: "comment in front", options: wide, src: "/* c */ interface F extends A{}\n", want: "/* c */ interface F extends A {}\n"},
+    {name: "comment ending in front", options: wide, src: "/* c\nd */ interface F extends A{}\n", want: "/* c\nd */ interface F extends A {}\n"},
     {name: "other code in front", options: narrow, src: "const a = 1; class C extends Base implements First, Second, Third{}\n"},
     {name: "name on the next line", options: narrow, src: "class\n  Foo extends Base implements First, Second, Third, Fourth {\n  a = 1;\n}\n"},
     {name: "class without a name", options: narrow, src: "export default class extends Base implements First, Second, Third {\n  a = 1;\n}\n"},
