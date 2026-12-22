@@ -13,6 +13,7 @@ import { isWatchLimit } from "./isWatchLimit";
  * pass: every later one would fail the same way and report it again
  * (samchon/ttsc#2268). The report names the limit to raise.
  *
+ * @param platform The system whose limit an exhausted creation names.
  * @returns `false` when a creation failed or `shouldContinue` stopped the pass.
  * @evidence contracts/common.md#principled-implementation New coverage is admitted before obsolete watchers are retired, so a failed creation leaves the previously live observation set intact. An exhausted limit is a property of the system and not of one path, so it ends the pass.
  * @evidence contracts/common.md#clear-and-simple-design Creation and retirement are two explicit passes; one captured watcher identity qualifies later error removal.
@@ -29,6 +30,7 @@ export function syncWatchers<T extends SynchronizedWatcher>(
   create: (location: string, key: string) => T,
   onError: (location: string, error: unknown) => void,
   shouldContinue: () => boolean = () => true,
+  platform: NodeJS.Platform = process.platform,
 ): boolean {
   let complete = true;
   for (const [key, location] of desired) {
@@ -53,7 +55,7 @@ export function syncWatchers<T extends SynchronizedWatcher>(
       watcher?.close();
       complete = false;
       if (isWatchLimit(error)) {
-        onError(location, watchLimitError(error));
+        onError(location, watchLimitError(error, platform));
         break;
       }
       onError(location, error);
@@ -74,12 +76,12 @@ type SynchronizedWatcher = {
 };
 
 /** The refusal with what to do about it, under the code it was raised with. */
-function watchLimitError(cause: unknown): Error {
+function watchLimitError(cause: unknown, platform: NodeJS.Platform): Error {
   return Object.assign(
     new Error(
       `${cause instanceof Error ? cause.message : String(cause)}. ` +
         "Changes in the directories left unwatched start no build. " +
-        (process.platform === "linux"
+        (platform === "linux"
           ? "Raise fs.inotify.max_user_watches or fs.inotify.max_user_instances with sysctl, or watch a smaller project."
           : "Raise the limit of open files, or watch a smaller project."),
       { cause },

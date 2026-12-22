@@ -17,7 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Reject descendant creation and assert the ancestor stays open.
  * 2. Retry successfully and assert creation precedes ancestor closure.
  * 3. Refuse the second of three creations for lack of watches and assert one
- *    report that names the limit, no third attempt and no lost watcher.
+ *    report that names the system's limit under the refusal's own code, no third
+ *    attempt and no lost watcher.
  * 4. Reject the descendant root and assert retry selection falls back upward.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls syncWatchers with a fake watcher map and a creator that first throws then succeeds, asserting the ancestor stays open and in the map after the failure, "create descendant" precedes "close ancestor" after success, and the result flags; then calls projectInputAvailableWatchDirectory with a rejected descendant and asserts it returns the existing parent.
@@ -73,7 +74,12 @@ export function test_watch_topology_reconciles_project_input_watchers_transactio
   assert.deepEqual([...watchers.keys()], ["descendant"]);
 
   // An exhausted system refuses every later path alike, so the pass ends.
-  for (const code of ["ENOSPC", "EMFILE"]) {
+  for (const [code, platform, limit] of [
+    ["ENOSPC", "linux", "fs.inotify.max_user_watches"],
+    ["EMFILE", "linux", "fs.inotify.max_user_instances"],
+    ["EMFILE", "darwin", "the limit of open files"],
+    ["EMFILE", "win32", "the limit of open files"],
+  ] as const) {
     const attempts: string[] = [];
     errors.length = 0;
     assert.equal(
@@ -86,13 +92,18 @@ export function test_watch_topology_reconciles_project_input_watchers_transactio
           throw Object.assign(new Error(`${code}: no watch left`), { code });
         },
         (_location, error) => errors.push(error),
+        undefined,
+        platform,
       ),
       false,
     );
     assert.deepEqual(attempts, ["first", "second"]);
     assert.deepEqual([...watchers.keys()], ["descendant", "first"]);
     assert.equal(errors.length, 1);
-    assert.match(String(errors[0]), new RegExp(`${code}.*Raise`));
+    const report = errors[0] as NodeJS.ErrnoException;
+    assert.equal(report.code, code);
+    assert.ok(report.message.startsWith(`${code}: no watch left. `));
+    assert.ok(report.message.includes(limit), report.message);
     watchers.delete("first");
   }
 

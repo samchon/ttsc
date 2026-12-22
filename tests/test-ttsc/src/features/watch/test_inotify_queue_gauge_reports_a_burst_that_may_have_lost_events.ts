@@ -6,6 +6,7 @@ import type { FilesystemWatch } from "../../../../../packages/ttsc/src/launcher/
 import { InotifyQueueGauge } from "../../../../../packages/ttsc/src/launcher/internal/watch/InotifyQueueGauge";
 import type { WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
+import { createFilesystemWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/createFilesystemWatch";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import { recordWatchers } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -27,12 +28,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    one. The handle is released, the registration succeeds and a possible loss
  *    is told. A refusal with nothing to release, or for another reason,
  *    throws.
- * 5. Edit a member of a watched project without any event of its own while other
+ * 5. Take the thread's watch of each platform: Linux counts all its watches
+ *    together, and the others use the system's own watch as it is.
+ * 6. Edit a member of a watched project without any event of its own while other
  *    entries fill the queue. The edit is reported.
  *
  * @evidence contracts/testing.md#behavioral-verification The real gauge counts authored callbacks, and the real topology recovers the edit through the gauge's notice alone.
  * @evidence contracts/testing.md#independent-expectations The queue size, the number of callbacks per read and the edited file are authored, so whether a loss is possible is known before the gauge answers.
- * @evidence contracts/testing.md#distinguishing-cases Six callbacks over two reads against six in one, an open watch against a closed one, a refusal a release cures against two it cannot. Without the gauge step 5 reports nothing.
+ * @evidence contracts/testing.md#distinguishing-cases Six callbacks over two reads against six in one, an open watch against a closed one, a refusal a release cures against two it cannot. Without the gauge step 6 reports nothing.
  * @evidence contracts/testing.md#execution-ownership The case drives the read boundary itself and uses recorded watches over a test-owned directory; no native watch opens, so it runs on every platform.
  */
 export const test_inotify_queue_gauge_reports_a_burst_that_may_have_lost_events =
@@ -102,6 +105,26 @@ export const test_inotify_queue_gauge_reports_a_burst_that_may_have_lost_events 
     refusals = ["ENOENT"];
     assert.throws(() => open("seventh"), /ENOENT/);
     endRead();
+
+    // Only Linux drops events without a notice of its own.
+    const native = recorder.openFileWatch as FilesystemWatch;
+    for (const platform of ["darwin", "win32"] as const)
+      assert.equal(createFilesystemWatch(platform, native, 8), native);
+    const linux = createFilesystemWatch("linux", native, 8);
+    const told: (string | null)[] = [];
+    for (const name of ["one", "two"])
+      linux(name, { persistent: true }, (_event, filename) =>
+        told.push(filename),
+      );
+    for (const { listener } of [0, 0, 1, 1].map(
+      (index) => recorder.watchers.slice(-2)[index]!,
+    ))
+      listener("change", "entry");
+    assert.deepEqual(
+      told.filter((name) => name === null),
+      [null, null],
+      "both share one queue",
+    );
 
     await recoversASwallowedEdit();
   };

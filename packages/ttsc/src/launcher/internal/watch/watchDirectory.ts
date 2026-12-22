@@ -1,4 +1,5 @@
 import type { DirectoryWatcher } from "./DirectoryWatcher";
+import type { FilesystemWatch } from "./FilesystemWatch";
 import { FseventsStreams } from "./FseventsStreams";
 import { watchDirectoryThroughFsWatch } from "./watchDirectoryThroughFsWatch";
 import { watchFilesystem } from "./watchFilesystem";
@@ -18,6 +19,7 @@ import { watchFilesystem } from "./watchFilesystem";
  * @param listener Receives `change` or `rename` and a relative entry name, or
  *   `null` when anything below the directory may have changed. The final flag
  *   marks an observation gap that needs a content recheck.
+ * @param backend What the platform offers; this system's by default.
  * @returns The open watch.
  * @evidence contracts/common.md#principled-implementation Backend selection preserves relative names and observation-gap notifications through one shared subscription contract.
  * @evidence contracts/common.md#clear-and-simple-design The dispatcher chooses the shared registry or the fs.watch adapter without duplicating event interpretation.
@@ -38,14 +40,28 @@ export function watchDirectory(
     filename: string | null,
     gap?: boolean,
   ) => void,
+  backend: Backend = NATIVE_BACKEND,
 ): DirectoryWatcher {
-  const streams =
-    process.platform === "darwin" ? FseventsStreams.shared() : undefined;
+  const streams = backend.platform === "darwin" ? backend.streams() : undefined;
   if (streams !== undefined) return streams.open(location, recursive, listener);
   return watchDirectoryThroughFsWatch(
     location,
     recursive,
     listener,
-    watchFilesystem,
+    backend.watch,
   );
 }
+
+/** What a directory is watched through. */
+type Backend = {
+  platform: NodeJS.Platform;
+  /** The streams of the optional binding, or undefined without it. */
+  streams: () => Pick<FseventsStreams, "open"> | undefined;
+  watch: FilesystemWatch;
+};
+
+const NATIVE_BACKEND: Backend = {
+  platform: process.platform,
+  streams: () => FseventsStreams.shared(),
+  watch: watchFilesystem,
+};
