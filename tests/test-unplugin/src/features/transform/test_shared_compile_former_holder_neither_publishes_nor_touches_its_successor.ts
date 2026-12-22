@@ -4,6 +4,7 @@ import path from "node:path";
 
 import type { TtscSharedCompilePublication } from "../../../../../packages/unplugin/src/core/transform/session/TtscSharedCompilePublication";
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
+import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -126,10 +127,18 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
     assert.equal(fs.existsSync(lock), false);
 
     // Locks other processes left: a fresh one keeps a waiter only while its
-    // owner lives or is still to name itself, an aged one keeps none.
+    // owner lives, cannot be asked (samchon/ttsc#2521) or is still to name
+    // itself, an aged one keeps none.
+    const elsewhere = ProcessOwner.format({
+      hostname: "elsewhere",
+      pid: 0x7fffffff,
+      scope: "another table",
+    });
     for (const [label, owner, aged, taken] of [
       ["a process that is gone", `${0x7fffffff}:gone`, false, true],
       ["a process that lives", `${process.pid}:here`, false, false],
+      ["another process table", `${elsewhere}:there`, false, false],
+      ["another table, for too long", `${elsewhere}:there`, true, true],
       ["no process yet", undefined, false, false],
       ["no process for too long", undefined, true, true],
     ] as const) {

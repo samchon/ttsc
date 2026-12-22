@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { TtscTransformFilesystemOperations } from "../../filesystem/TtscTransformFilesystemOperations";
+import { ProcessOwner } from "../../utils/ProcessOwner";
 import { WATCH_BROKER } from "./WATCH_BROKER";
 import { WATCH_PROBE_DIRECTORY_PREFIX } from "./WATCH_PROBE_DIRECTORY_PREFIX";
 import { WATCH_PROBE_TIMEOUT_MS } from "./WATCH_PROBE_TIMEOUT_MS";
@@ -258,7 +259,7 @@ function probeDirectory(probeRoot: string): string {
   sweepAbandonedWatchProbes(parent);
   const directory = path.join(
     parent,
-    `${WATCH_PROBE_DIRECTORY_PREFIX}${process.pid}`,
+    `${WATCH_PROBE_DIRECTORY_PREFIX}${ProcessOwner.name()}`,
   );
   if (PROBE_DIRECTORIES.size === 0) {
     process.once("exit", () => {

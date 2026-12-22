@@ -4,6 +4,7 @@ import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
 import { TtscSharedPayloadError } from "../errors/TtscSharedPayloadError";
+import { ProcessOwner } from "../utils/ProcessOwner";
 
 /**
  * The content-addressed module texts and source maps of a shared compile store
@@ -255,7 +256,7 @@ export namespace SharedCompilePayloads {
    *
    * @param kept Keys the surviving manifests name.
    * @param named Keys every manifest names at the time of the call.
-   * @param gone Whether no process with an id runs.
+   * @param gone Whether the named owner of a partial write has ended.
    * @evidence contracts/common.md#principled-implementation The second manifest listing follows every rename, so it sees each publication whose confirmation could have missed the rename.
    * @evidence contracts/common.md#clear-and-simple-design One pass moves candidates and one pass settles them.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed listing puts every candidate back.
@@ -269,7 +270,7 @@ export namespace SharedCompilePayloads {
     store: string,
     kept: ReadonlySet<string>,
     named: () => Promise<ReadonlySet<string>>,
-    gone: (pid: number) => boolean,
+    gone: (owner: string, left: string) => boolean,
     io: IO,
   ): Promise<void> {
     const directory = path.join(store, DIRECTORY);
@@ -277,10 +278,14 @@ export namespace SharedCompilePayloads {
     for (const entry of await io.readdir(directory).catch(() => [])) {
       const file = path.join(directory, entry);
       if (entry.endsWith(".tmp")) {
-        if (gone(Number(entry.split(".").at(-3))))
+        if (gone(entry.split(".").at(-3) ?? "", file))
           await io.rm(file, { force: true }).catch(() => undefined);
       } else if (!kept.has(entry)) {
         const aside = temporary(file);
+        // A process of another table judges the moved payload by its age, and a
+        // rename keeps the age the payload already had.
+        const now = new Date();
+        await io.utimes(file, now, now).catch(() => undefined);
         await io.rename(file, aside).then(
           () => moved.push({ key: entry, aside }),
           () => undefined,
@@ -300,9 +305,9 @@ export namespace SharedCompilePayloads {
     return crypto.createHash("sha256").update(content).digest("hex");
   }
 
-  /** `<file>.<pid>.<uuid>.tmp`, which names its writer for reclamation. */
+  /** `<file>.<owner>.<uuid>.tmp`, which names its writer for reclamation. */
   function temporary(file: string): string {
-    return `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    return `${file}.${ProcessOwner.name()}.${crypto.randomUUID()}.tmp`;
   }
 
   async function put(

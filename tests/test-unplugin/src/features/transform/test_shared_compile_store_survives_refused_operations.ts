@@ -124,7 +124,10 @@ export async function test_shared_compile_store_survives_refused_operations(): P
         listings += 1;
         return listing();
       },
-      (pid) => pid === dead,
+      (owner, left) => {
+        assert.ok(fs.existsSync(left), "its age can be read");
+        return owner === String(dead);
+      },
       { ...native, rename },
     );
     assert.deepEqual(files(store), [...expected, live].sort(), label);

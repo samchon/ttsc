@@ -3,7 +3,7 @@ import path from "node:path";
 import { TtscCompiler } from "ttsc";
 
 import { userStateDirectory } from "../filesystem/userStateDirectory";
-import { isProcessGone } from "../utils/isProcessGone";
+import { ProcessOwner } from "../utils/ProcessOwner";
 import { TTSC_TRANSFORM_SESSION_ENV } from "./TTSC_TRANSFORM_SESSION_ENV";
 import { readTtscTransformSession } from "./readTtscTransformSession";
 
@@ -50,7 +50,7 @@ import { readTtscTransformSession } from "./readTtscTransformSession";
  * @evidence contracts/common.md#clear-and-simple-design New directory ownership stays in userStateDirectory, claiming in claimSharedCompile and adoption proof in generation capture; this operation declares the address and reclaims recognized legacy children.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Optional store failure leaves real local compilation in place, rather than reusing unproven output or suppressing compiler failure.
  * @evidence contracts/common.md#meaningful-documentation The prose explains worker inheritance, persistent versus obsolete process storage, and why sharing failures return undefined.
- * @evidence contracts/portability.md#os-neutral-implementation Native joins and user-state capability checks provide new storage; inherited addresses receive only current directory checks. process.kill(pid, 0) treats success and EPERM as live, other failures as not live, and a success naming a Linux zombie as not live; this classification is not a general proof of death under every process-probe failure.
+ * @evidence contracts/portability.md#os-neutral-implementation Native joins and user-state capability checks provide new storage; inherited addresses receive only current directory checks. ProcessOwner decides whether a child's owner ended, also where several process tables share the root.
  * @evidence contracts/performance.md#efficient-algorithms An inherited path performs native path/stat work and avoids the root scan. Cold opening materializes N child names, matches their text and probes recognized PIDs, with provider realpath/create/stat work and recursive deletion of selected subtrees. Cost depends on name bytes, removed descendants and native operations, not just N; persistent shared-store contents are not scanned here.
  * @evidence contracts/performance.md#reuse-equivalent-work Parent and worker processes retain the inherited store capability, while compile identity, state proof and publication reuse remain with the claim/adoption owners.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Recognized clock and legacy children classified not live are recursively reclaimed. Inherited, live and unrecognized children bypass reclamation; a failed removal aborts opening, so no count or byte bound is enforced here. The environment retains the current address; claimSharedCompile owns best-effort publication pruning. Synchronous operations leave no open handle.
@@ -60,14 +60,15 @@ export function openTtscTransformSession(
   host: {
     /** Environment the pooled workers inherit. */
     environment: NodeJS.ProcessEnv;
-    isProcessGone: (pid: number) => boolean;
     openTransformPool: (directory: string) => void;
+    /** Whether the named owner of a directory has ended. */
+    ownerGone: (owner: string, directory: string) => boolean;
     /** The checked directory of the user, or a checked child of it. */
     stateDirectory: (segment?: string) => string | undefined;
   } = {
     environment: process.env,
-    isProcessGone,
     openTransformPool: (directory) => TtscCompiler.openTransformPool(directory),
+    ownerGone: ProcessOwner.gone,
     stateDirectory: userStateDirectory,
   },
 ): string | undefined {
@@ -79,10 +80,10 @@ export function openTtscTransformSession(
     const root = host.stateDirectory();
     if (root === undefined) return undefined;
     for (const entry of fs.readdirSync(root)) {
-      const match = /^([1-9][0-9]*)-(?:clock|[A-Za-z0-9]{6})$/.exec(entry);
-      const owner = match === null ? undefined : Number(match[1]);
-      if (owner !== undefined && host.isProcessGone(owner)) {
-        fs.rmSync(path.join(root, entry), { force: true, recursive: true });
+      const owner = /^(.+)-(?:clock|[A-Za-z0-9]{6})$/.exec(entry)?.[1];
+      const directory = path.join(root, entry);
+      if (owner !== undefined && host.ownerGone(owner, directory)) {
+        fs.rmSync(directory, { force: true, recursive: true });
       }
     }
     const store = host.stateDirectory(SHARED_STORE);

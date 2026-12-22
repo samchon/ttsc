@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { isProcessGone } from "../utils/isProcessGone";
+import { ProcessOwner } from "../utils/ProcessOwner";
 import { environmentInputMismatch } from "../validation/environmentInputMismatch";
 import { isEnvironmentInputs } from "../validation/isEnvironmentInputs";
 import { SharedCompilePayloads } from "./SharedCompilePayloads";
@@ -14,8 +14,9 @@ const HEARTBEAT_MS = 1_000;
 
 /**
  * How long a lock may go without a heartbeat before a waiter takes it over. A
- * holder whose process died is detected at once through its pid. This bound
- * covers a pid that was reused, and a holder that cannot run at all.
+ * holder whose process died is detected at once through its name. This bound
+ * covers a holder of another process table, which cannot be asked, and one that
+ * cannot run at all.
  */
 const ABANDONED_MS = 15_000;
 
@@ -43,8 +44,9 @@ const KEPT_STORE_BYTES = 256 * 1024 * 1024;
 const FORMAT = 2;
 
 /**
- * Directory of `<publication>.<pid>` markers: the state of each identity a live
- * process last published or adopted, which it may still request.
+ * Directory of `<publication>.<owner>` markers (`ProcessOwner`): the state of
+ * each identity a live process last published or adopted, which it may still
+ * request.
  */
 const USES = "uses";
 
@@ -351,7 +353,7 @@ async function acquire(lock: string): Promise<string | undefined> {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") return undefined;
     throw error;
   }
-  const token = `${process.pid}:${crypto.randomUUID()}`;
+  const token = `${ProcessOwner.name()}:${crypto.randomUUID()}`;
   try {
     await fs.promises.writeFile(path.join(lock, "owner"), token);
   } catch (error) {
@@ -383,7 +385,7 @@ async function abandoned(lock: string): Promise<string | undefined> {
     return Date.now() - modified > ABANDONED_MS ? "" : undefined;
   }
   if (Date.now() - modified > ABANDONED_MS) return token;
-  return isProcessGone(Number.parseInt(token, 10)) ? token : undefined;
+  return ProcessOwner.gone(token.split(":")[0]!) ? token : undefined;
 }
 
 /**
@@ -399,7 +401,7 @@ async function abandoned(lock: string): Promise<string | undefined> {
  * the lock that replaced it.
  */
 async function reclaim(lock: string, stale: string): Promise<void> {
-  const aside = `${lock}.${process.pid}.${crypto.randomUUID()}.retired`;
+  const aside = `${lock}.${ProcessOwner.name()}.${crypto.randomUUID()}.retired`;
   try {
     await fs.promises.rename(lock, aside);
   } catch {
@@ -456,7 +458,7 @@ function holdLock(
   return {
     kind: "compile",
     publish: async (value) => {
-      const temporary = `${publication}.${process.pid}.${crypto.randomUUID()}.tmp`;
+      const temporary = `${publication}.${ProcessOwner.name()}.${crypto.randomUUID()}.tmp`;
       try {
         // Each module text and map is stored once under its content key, so
         // consecutive states share what did not change and no publication is
@@ -536,7 +538,7 @@ async function prunePublications(
     const dot = marker.lastIndexOf(".");
     const name = marker.slice(0, dot);
     if (
-      isProcessGone(Number(marker.slice(dot + 1))) ||
+      ProcessOwner.gone(marker.slice(dot + 1), path.join(uses, marker)) ||
       !(await fs.promises
         .access(path.join(store, `${name}.json`))
         .then(() => true)
@@ -643,17 +645,17 @@ async function prunePublications(
     } else if (
       entry.endsWith(".tmp") &&
       // A partial write outlives only a writer that died before renaming it,
-      // and its name carries the writer's process id, before the random part
-      // (`<publication>.<pid>.<uuid>.tmp`). A live writer's is left to it,
+      // and its name carries the writer's own, before the random part
+      // (`<publication>.<owner>.<uuid>.tmp`). A live writer's is left to it,
       // however long it takes to write.
-      isProcessGone(Number(entry.split(".").at(-3)))
+      ProcessOwner.gone(entry.split(".").at(-3) ?? "", file)
     ) {
       await fs.promises.rm(file, { force: true }).catch(() => undefined);
     } else if (
       entry.endsWith(".retired") &&
       // A lock moved aside by a reclaimer that died before removing it; the
-      // name carries that reclaimer's process id the same way.
-      isProcessGone(Number(entry.split(".").at(-3)))
+      // name carries that reclaimer's own the same way.
+      ProcessOwner.gone(entry.split(".").at(-3) ?? "", file)
     ) {
       await fs.promises
         .rm(file, { force: true, recursive: true })
@@ -678,7 +680,7 @@ async function prunePublications(
     }
     return keys;
   };
-  await SharedCompilePayloads.retire(store, kept, named, isProcessGone, io);
+  await SharedCompilePayloads.retire(store, kept, named, ProcessOwner.gone, io);
 }
 
 /**
@@ -770,7 +772,7 @@ async function markUsed(store: string, file: string): Promise<void> {
   await fs.promises.utimes(file, now, now).catch(() => undefined);
   const uses = path.join(store, USES);
   const name = path.basename(file, ".json");
-  const marker = path.join(uses, `${name}.${process.pid}`);
+  const marker = path.join(uses, `${name}.${ProcessOwner.name()}`);
   // Only this process's latest state of an identity stays live.
   const owner = `${path.resolve(store)}\0${name.slice(0, name.indexOf("-"))}`;
   // Markings of one identity run in turn: one that removed a marker an earlier

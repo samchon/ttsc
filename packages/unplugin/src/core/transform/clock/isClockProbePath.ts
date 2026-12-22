@@ -25,4 +25,4 @@ export function isClockProbePath(
 }
 
 const CLOCK_PROBE_PATH =
-  /[\\/]\.cache[\\/]ttsc[\\/]temp[\\/]ttsc-clock-\d+(?:[\\/]clock-reference[^\\/]*)?$/;
+  /[\\/]\.cache[\\/]ttsc[\\/]temp[\\/]ttsc-clock-\d+(?:-[0-9a-f]+)*(?:[\\/]clock-reference[^\\/]*)?$/;

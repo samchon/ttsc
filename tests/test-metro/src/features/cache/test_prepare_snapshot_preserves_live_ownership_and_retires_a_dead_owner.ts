@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { createBareProject } from "../../internal/metro-cache";
 import { TestMetroRuntime } from "../../internal/metro-runtime";
 
@@ -16,7 +17,9 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  * 1. Prepare a bare project and write one version-five worker document.
  * 2. Hold the lock with this process's PID and assert a private token without
  *    changing the epoch or pending worker.
- * 3. Replace the owner with a process the system reports gone, verify retirement
+ * 3. Hold it with an owner of another process table, whose lock stays until it is a
+ *    day old.
+ * 4. Replace the owner with a process the system reports gone, verify retirement
  *    and retained work, then prepare again and verify the unchanged epoch and
  *    merge.
  *
@@ -81,6 +84,33 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
         );
       } finally {
         fs.rmSync(lock, { force: true, recursive: true });
+      }
+
+      // An owner of another process table has a pid that is absent here, and
+      // keeps its lock for a day (samchon/ttsc#2521).
+      const foreignToken = "3".repeat(32);
+      fs.mkdirSync(lock);
+      fs.writeFileSync(
+        path.join(lock, "owner.json"),
+        JSON.stringify({
+          owner: ProcessOwner.format({
+            hostname: "elsewhere",
+            pid: 0x7fffffff,
+            scope: "another table",
+          }),
+          token: foreignToken,
+        }),
+        "utf8",
+      );
+      for (const [hours, held] of [
+        [1, true],
+        [48, false],
+      ] as const) {
+        const locked = new Date(Date.now() - hours * 3_600_000);
+        fs.utimesSync(lock, locked, locked);
+        assert.match(fingerprint.prepareSnapshot(root), /^nonce:[a-f0-9]{32}$/);
+        assert.equal(fs.existsSync(lock), held, `${hours} hours old`);
+        assert.deepEqual(workers(), [workerName]);
       }
 
       // No system gives out an id this large, so its process is gone.

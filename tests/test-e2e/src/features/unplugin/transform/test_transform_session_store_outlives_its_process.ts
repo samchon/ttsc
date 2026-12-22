@@ -360,7 +360,7 @@ async function exerciseSharedClaims(
     "a lock whose holder died is taken over",
   );
   const successorToken = fs.readFileSync(path.join(lock, "owner"), "utf8");
-  assert.match(successorToken, new RegExp(`^${process.pid}:`));
+  assert.match(successorToken, new RegExp(`^${process.pid}-`));
   const displaced = await claimSharedCompile(store, identity, "d".repeat(64), {
     adopt: false,
   });

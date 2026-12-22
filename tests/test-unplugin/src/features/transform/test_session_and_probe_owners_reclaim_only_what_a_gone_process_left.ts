@@ -5,6 +5,7 @@ import path from "node:path";
 import { TTSC_TRANSFORM_SESSION_ENV } from "../../../../../packages/unplugin/src/core/transform/session/TTSC_TRANSFORM_SESSION_ENV";
 import { openTtscTransformSession } from "../../../../../packages/unplugin/src/core/transform/session/openTtscTransformSession";
 import { sweepAbandonedWatchProbes } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/sweepAbandonedWatchProbes";
+import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -37,19 +38,23 @@ export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_l
   };
   /** The names below `root`, after a sweep that finds only 41 gone. */
   const names = (root: string) => fs.readdirSync(root).sort();
-  const gone = (pid: number) => pid === 41;
+  const gone = (owner: string, directory: string): boolean => {
+    assert.ok(fs.statSync(directory).isDirectory(), "its age can be read");
+    return owner === "41" || owner === "41-0123abcd-8812";
+  };
 
   // 1. A new session.
   const user = path.join(parent, "user");
   make(user, ["41-clock", "41-AbC123", "42-clock", "42-AbC123"]);
+  make(user, ["41-0123abcd-8812-clock", "42-0123abcd-8812-clock"]);
   const foreign = ["41-other", "41", "041-clock", "x41-clock", "notes"];
   make(user, foreign);
   const pools: string[] = [];
   const environment: NodeJS.ProcessEnv = {};
   const host = {
     environment,
-    isProcessGone: gone,
     openTransformPool: (directory: string) => void pools.push(directory),
+    ownerGone: gone,
     stateDirectory: (segment?: string): string | undefined => {
       const directory = path.join(user, segment ?? "");
       fs.mkdirSync(directory, { recursive: true });
@@ -60,7 +65,13 @@ export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_l
   assert.equal(store, path.join(user, "shared"));
   assert.deepEqual(
     names(user),
-    ["42-AbC123", "42-clock", ...foreign, "shared"].sort(),
+    [
+      "42-0123abcd-8812-clock",
+      "42-AbC123",
+      "42-clock",
+      ...foreign,
+      "shared",
+    ].sort(),
   );
   assert.deepEqual(environment, { [TTSC_TRANSFORM_SESSION_ENV]: store });
   assert.deepEqual(pools, [user]);
@@ -111,16 +122,26 @@ export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_l
 
   // 3. Watch probes and clock probes, by their own prefixes.
   const cache = path.join(parent, "cache");
-  const own = `probe-${process.pid}`;
+  const own = `probe-${ProcessOwner.name()}`;
   make(cache, ["probe-41", "probe-42", "probe-041", "probe-41x", "clock-41"]);
-  make(cache, [own, "probe-"]);
-  sweepAbandonedWatchProbes(cache, "probe-", (pid) => {
-    assert.notEqual(pid, process.pid, "this process is never asked about");
-    return gone(pid);
+  make(cache, ["probe-41-0123abcd-8812", own, "probe-"]);
+  sweepAbandonedWatchProbes(cache, "probe-", (owner, directory) => {
+    assert.notEqual(owner, ProcessOwner.name(), "it never asks about itself");
+    return gone(owner, directory);
   });
   assert.deepEqual(
     names(cache),
     ["probe-42", "probe-041", "probe-41x", "clock-41", own, "probe-"].sort(),
   );
+
+  // A live owner of another process table keeps what it used within a day.
+  const elsewhere = ProcessOwner.format({
+    hostname: "elsewhere",
+    pid: 0x7fffffff,
+    scope: "another table",
+  });
+  make(cache, [`probe-${elsewhere}`]);
+  sweepAbandonedWatchProbes(cache, "probe-");
+  assert.ok(names(cache).includes(`probe-${elsewhere}`));
   sweepAbandonedWatchProbes(path.join(parent, "missing"), "probe-", gone);
 }

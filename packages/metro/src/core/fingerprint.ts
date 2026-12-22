@@ -80,6 +80,7 @@
  *   revalidate it against current facts on every read.
  */
 import {
+  ProcessOwner,
   captureWatchInputBaseline,
   captureWatchInputFileBaseline,
   collectProjectInputHashSnapshot,
@@ -87,7 +88,6 @@ import {
   discoverNearestProjectTsconfig,
   findNearestProjectTsconfig,
   findProjectTsconfigs,
-  isProcessGone,
   isWatchInputKeyBaseline,
   mergeMembershipPolicyOverlay,
   readProjectMembershipPolicy,
@@ -1601,11 +1601,18 @@ export function prepareSnapshot(
  * degrades immediately to a nonce. The owner retires the directory atomically
  * after every success or failure path has persisted its verdict.
  *
- * A lock is reaped only when its recorded process is proven gone. An owner that
- * died and whose process id now belongs to a live process, or a lock with an
- * unreadable owner record, is treated as held: every run that meets it takes a
- * nonce key and no reuse is lost silently, but the cache stays unusable until
- * that process exits or
+ * A lock is reaped only when its recorded owner is gone (`ProcessOwner.gone`).
+ * The project can lie on a volume that several process tables share, two
+ * containers for one, and the pid of an owner elsewhere says nothing here
+ * (samchon/ttsc#2521). Its lock is reaped once it is a day old, long after any
+ * compaction, and an owner that still wakes up then finds its lock lost and
+ * reports its run as non-reusable.
+ *
+ * Where the system does not tell when a process started, a dead owner whose
+ * process id now belongs to a live process still reads as alive, and so does a
+ * lock with an unreadable owner record: every run that meets it takes a nonce
+ * key and no reuse is lost silently, but the cache stays unusable until that
+ * process exits or
  * `node_modules/.cache/ttsc-metro/snapshot-compaction.lock` is deleted by hand.
  * Readers also treat a held lock as unsettled state.
  */
@@ -1625,7 +1632,7 @@ function acquireSnapshotCompactionLock(
     candidateCreated = true;
     operations.writeFileSync(
       path.join(candidate, SNAPSHOT_COMPACTION_OWNER),
-      JSON.stringify({ pid: process.pid, token }),
+      JSON.stringify({ owner: ProcessOwner.name(), token }),
       "utf8",
     );
     if (fs.existsSync(lock)) {
@@ -1646,8 +1653,7 @@ function acquireSnapshotCompactionLock(
     }
   }
   return () => {
-    const owner = readSnapshotCompactionOwner(lock);
-    if (owner?.pid !== process.pid || owner.token !== token) {
+    if (readSnapshotCompactionOwner(lock)?.token !== token) {
       throw new Error("Metro snapshot compaction lock ownership changed.");
     }
     const retired = path.join(
@@ -1663,10 +1669,13 @@ function acquireSnapshotCompactionLock(
   };
 }
 
-/** Read a complete lock owner; malformed state remains a conservative lock. */
+/**
+ * Read a complete lock owner; malformed state remains a conservative lock. An
+ * earlier version recorded the pid alone, which is a valid owner name too.
+ */
 function readSnapshotCompactionOwner(
   lock: string,
-): { pid: number; token: string } | undefined {
+): { owner: string; token: string } | undefined {
   try {
     const value: unknown = JSON.parse(
       fs.readFileSync(path.join(lock, SNAPSHOT_COMPACTION_OWNER), "utf8"),
@@ -1674,12 +1683,13 @@ function readSnapshotCompactionOwner(
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       return undefined;
     }
-    const owner = value as Record<string, unknown>;
-    return Number.isSafeInteger(owner.pid) &&
-      (owner.pid as number) > 0 &&
-      typeof owner.token === "string" &&
-      /^[a-f0-9]{32}$/.test(owner.token)
-      ? { pid: owner.pid as number, token: owner.token }
+    const record = value as Record<string, unknown>;
+    const owner =
+      typeof record.pid === "number" ? String(record.pid) : record.owner;
+    return typeof owner === "string" &&
+      typeof record.token === "string" &&
+      /^[a-f0-9]{32}$/.test(record.token)
+      ? { owner, token: record.token }
       : undefined;
   } catch {
     return undefined;
@@ -1687,7 +1697,7 @@ function readSnapshotCompactionOwner(
 }
 
 /**
- * Remove a lock whose recorded process is proven dead.
+ * Remove a lock whose recorded owner is gone.
  *
  * The dead owner's random token also names its quarantine. At most one
  * contender can move the fixed lock there. The quarantine remains as a tiny
@@ -1695,11 +1705,11 @@ function readSnapshotCompactionOwner(
  * after the first contender has recovered the fixed name.
  */
 function reapDeadSnapshotCompactionLock(lock: string): void {
-  const owner = readSnapshotCompactionOwner(lock);
-  if (owner === undefined || !isProcessGone(owner.pid)) return;
+  const record = readSnapshotCompactionOwner(lock);
+  if (record === undefined || !ProcessOwner.gone(record.owner, lock)) return;
   const quarantine = path.join(
     path.dirname(lock),
-    `.snapshot-compaction-stale-${owner.token}`,
+    `.snapshot-compaction-stale-${record.token}`,
   );
   try {
     fs.renameSync(lock, quarantine);

@@ -8,6 +8,7 @@ import { refreshProcessClockReference } from "../../../../../packages/unplugin/s
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
 import { userStateDirectory } from "../../../../../packages/unplugin/src/core/transform/filesystem/userStateDirectory";
+import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -21,8 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * `package.json` in the temporary directory is proven by that directory's own
  * metadata holding still while a plugin descriptor is evaluated. A mint that
  * created and removed a directory there per proof moved that metadata, so it
- * mints in one directory per process below this user's state root, named by the
- * process id, created once and rewritten in place
+ * mints in one directory per process below this user's state root, named by its
+ * owner, created once and rewritten in place
  * (`refreshProcessClockReference`). A reference kept from an earlier proof
  * while the directory cannot serve would still let a signature stand for
  * content, the very trust a rollback defeats, so the references are cleared.
@@ -56,7 +57,7 @@ export function test_process_clock_reference_mints_in_one_kept_directory(): void
       return stats;
     },
   };
-  const kept = userStateDirectory(`${process.pid}-clock`);
+  const kept = userStateDirectory(`${ProcessOwner.name()}-clock`);
   assert.ok(kept !== undefined, "this user has a state root");
 
   // 1. One directory, kept, outside the project.

@@ -14,8 +14,8 @@ import { systemTempOutsideProject } from "ttsc/internal/system-temp";
  * project records of a host whose own tool directory cannot be written
  * (`fallbackToolDirectory`). It also keeps one probe directory per process for
  * the clock references of proofs that hold no generation
- * (`refreshProcessClockReference`), named by the process id so the next session
- * removes one a crashed process left. What the store holds becomes build
+ * (`refreshProcessClockReference`), named by its owner (`ProcessOwner`) so the
+ * next session removes one a crashed process left. What the store holds becomes build
  * output, and a record tells a host whether its cache still holds, so only this
  * user may write either: the root is checked where the temporary directory is
  * shared, as `/tmp` is, and so is every directory below it. A platform without

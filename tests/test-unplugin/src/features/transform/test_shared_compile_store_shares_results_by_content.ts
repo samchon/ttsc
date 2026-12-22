@@ -6,6 +6,7 @@ import path from "node:path";
 import { TtscSharedPayloadError } from "../../../../../packages/unplugin/src/core/transform/errors/TtscSharedPayloadError";
 import type { TtscSharedCompilePublication } from "../../../../../packages/unplugin/src/core/transform/session/TtscSharedCompilePublication";
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
+import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -133,7 +134,7 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
   assert.ok(manifests().includes(`${id("f")}-${id("2")}.json`));
   assert.deepEqual(
     files(path.join(store, "uses")).filter((name) => name.startsWith(id("f"))),
-    [`${id("f")}-${id("2")}.${process.pid}`],
+    [`${id("f")}-${id("2")}.${ProcessOwner.name()}`],
     "a process keeps one live state per identity",
   );
   assert.equal(
@@ -187,7 +188,7 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
   for (const marker of files(uses))
     fs.renameSync(
       path.join(uses, marker),
-      path.join(uses, marker.replace(/\.\d+$/, `.${dead}`)),
+      path.join(uses, marker.replace(/\.[^.]+$/, `.${dead}`)),
     );
   await worker(id("9"), id("1"), publication({ "z.ts": "export {};\n" }));
   const kept = manifests().filter(

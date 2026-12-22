@@ -30,7 +30,7 @@ export { walkProjectInputs } from "./transform/project/walkProjectInputs";
 export { transformTtsc } from "./transform/transformTtsc";
 export { compilerEnvironmentIdentity } from "./transform/tsconfig/compilerEnvironmentIdentity";
 export { resolveCompilerEnvironment } from "./transform/tsconfig/resolveCompilerEnvironment";
-export { isProcessGone } from "./transform/utils/isProcessGone";
+export { ProcessOwner } from "./transform/utils/ProcessOwner";
 export { createWatchInputObservation } from "./transform/watch/captureWatchInputBaselines";
 export { captureWatchInputBaseline } from "./transform/watch/captureWatchInputBaseline";
 export { captureWatchInputFileBaseline } from "./transform/watch/captureWatchInputFileBaseline";

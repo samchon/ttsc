@@ -12,6 +12,7 @@ import type { TtscTransformFilesystemOperations } from "../../../../../packages/
 import { inputMetadataEvidence } from "../../../../../packages/unplugin/src/core/transform/inputs/inputMetadataEvidence";
 import type { TtscProjectMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/TtscProjectMutationTracker";
 import { brokeredTrackerSink } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/brokeredTrackerSink";
+import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -52,7 +53,8 @@ export async function test_clock_reference_covers_a_project_on_another_device():
   );
   const temporary = TestProject.tmpdir("ttsc-clock-temporary-");
   const clocks = path.join(modules, ".cache", "ttsc", "temp");
-  const directory = path.join(clocks, `ttsc-clock-${process.pid}`);
+  const owned = `ttsc-clock-${ProcessOwner.name()}`;
+  const directory = path.join(clocks, owned);
 
   let rootReads = 0;
 
@@ -118,14 +120,16 @@ export async function test_clock_reference_covers_a_project_on_another_device():
   );
   const occupied = path.join(blocked, "node_modules", ".cache", "ttsc", "temp");
   fs.mkdirSync(occupied, { recursive: true });
-  fs.writeFileSync(path.join(occupied, `ttsc-clock-${process.pid}`), "");
+  fs.writeFileSync(path.join(occupied, owned), "");
   for (let count = 0; count < 12; ++count)
     assert.equal(projectClockDirectory(blocked), undefined);
   assert.ok(process.listenerCount("exit") <= listeners + 1);
 
   // 5. Neither a tracker nor an observer acts on the probe.
   const probe = path.join(directory, "clock-reference-0");
-  for (const file of [directory, probe]) assert.ok(isClockProbePath(file));
+  const earlier = path.join(clocks, "ttsc-clock-41", "clock-reference-0");
+  for (const file of [directory, probe, earlier])
+    assert.ok(isClockProbePath(file), file);
   for (const file of [
     clocks,
     path.join(clocks, "ttsc-unplugin-a", "clock-reference"),

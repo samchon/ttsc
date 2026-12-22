@@ -5,6 +5,7 @@ import path from "node:path";
 
 import type { TtscSharedCompilePublication } from "../../../../../packages/unplugin/src/core/transform/session/TtscSharedCompilePublication";
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
+import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -23,7 +24,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    session by naming the gone process in their use markers, publish again,
  *    and require the identity's live state plus the newest 32 others, since a
  *    process keeps only its latest state of an identity live.
- * 3. Require dead lock/write removal and preservation of live lock/old write.
+ * 3. Require dead lock/write removal and preservation of live lock/old write. A
+ *    write and a use of another process table stay until they are a day old.
  * 4. Publish two distinguishable states of one identity; refuse adoption of one
  *    while adopting the other state's exact serialized consumer data; then
  *    adopt both states at once and require this process to keep exactly one use
@@ -126,7 +128,7 @@ export async function test_shared_compile_store_bounds_itself(): Promise<void> {
     if (!marker.startsWith(`${identity}-`))
       fs.renameSync(
         path.join(uses, marker),
-        path.join(uses, marker.replace(/\.\d+$/, `.${dead}`)),
+        path.join(uses, marker.replace(/\.[^.]+$/, `.${dead}`)),
       );
   await publish(identity, states[4]!);
   assert.deepEqual(
@@ -151,14 +153,33 @@ export async function test_shared_compile_store_bounds_itself(): Promise<void> {
   const live = path.join(store, `${"d".repeat(32)}-${"e".repeat(32)}.lock`);
   fs.mkdirSync(live);
   fs.writeFileSync(path.join(live, "owner"), `${process.pid}:here`);
-  // A partial write names its writer: `<publication>.<pid>.<uuid>.tmp`.
-  const partial = (pid: number) =>
+  // A partial write names its writer: `<publication>.<owner>.<uuid>.tmp`.
+  const partial = (owner: number | string, directory = store) =>
     path.join(
-      store,
-      `${"9".repeat(32)}-${"8".repeat(32)}.json.${pid}.${crypto.randomUUID()}.tmp`,
+      directory,
+      `${"9".repeat(32)}-${"8".repeat(32)}.json.${owner}.${crypto.randomUUID()}.tmp`,
     );
   const deadWrite = partial(dead);
   fs.writeFileSync(deadWrite, "{");
+  // A pid of another process table is absent here, whoever it names there
+  // (samchon/ttsc#2521). Its writes end by their age.
+  const elsewhere = ProcessOwner.format({
+    hostname: "elsewhere",
+    pid: dead,
+    scope: "another table",
+  });
+  const payloads = path.join(store, "payloads");
+  const foreign = [store, payloads].flatMap((directory) =>
+    [1, 48].map((hours) => {
+      const file = partial(elsewhere, directory);
+      fs.writeFileSync(file, "{");
+      const written = new Date(Date.now() - hours * 3_600_000);
+      fs.utimesSync(file, written, written);
+      return file;
+    }),
+  );
+  const foreignUse = path.join(uses, `${identity}-${states[4]}.${elsewhere}`);
+  fs.writeFileSync(foreignUse, "");
   // However long ago it began, a live writer's write is its own to finish.
   const liveWrite = partial(process.pid);
   fs.writeFileSync(liveWrite, "{");
@@ -173,6 +194,16 @@ export async function test_shared_compile_store_bounds_itself(): Promise<void> {
   );
   assert.equal(fs.existsSync(live), true, "a live worker keeps its lock");
   assert.equal(fs.existsSync(liveWrite), true, "and its partial write");
+  // `live` still holds a lock, which keeps payloads as they are.
+  fs.rmSync(live, { recursive: true });
+  await publish(others[0]!, "0".repeat(32));
+  assert.deepEqual(
+    foreign.map((file) => fs.existsSync(file)),
+    [true, false, true, false],
+    "a write of another process table stays for a day",
+  );
+  assert.equal(fs.existsSync(foreignUse), true, "and so does its use");
+  fs.rmSync(foreignUse);
 
   const firstPublication: TtscSharedCompilePublication = {
     ...publication,
@@ -249,7 +280,7 @@ export async function test_shared_compile_store_bounds_itself(): Promise<void> {
       .filter(
         (marker) =>
           marker.startsWith(`${identity}-`) &&
-          marker.endsWith(`.${process.pid}`),
+          marker.endsWith(`.${ProcessOwner.name()}`),
       ).length,
     1,
     "concurrent uses leave one live state per identity",

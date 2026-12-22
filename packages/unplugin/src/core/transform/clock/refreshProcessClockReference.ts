@@ -4,6 +4,7 @@ import { isMainThread } from "node:worker_threads";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { pathIsWithin } from "../filesystem/pathIsWithin";
 import { userStateDirectory } from "../filesystem/userStateDirectory";
+import { ProcessOwner } from "../utils/ProcessOwner";
 import { disposeFilesystemClockReference } from "./disposeFilesystemClockReference";
 import { refreshFilesystemClockReference } from "./refreshFilesystemClockReference";
 
@@ -31,7 +32,7 @@ import { refreshFilesystemClockReference } from "./refreshFilesystemClockReferen
  * call; the probe is rewritten in place. A later session attempts to reclaim
  * dead-process entries when it scans that state root. The main thread registers
  * best-effort exit removal for its first successfully obtained directory.
- * Worker threads share the process id and so the directory: a probe another
+ * Worker threads share the process's name and so the directory: a probe another
  * thread rewrites between this one's write and its read is still a stamp minted
  * before this proof reads.
  *
@@ -81,7 +82,7 @@ export function refreshProcessClockReference(
  * exit the first time it is found.
  */
 function processClockDirectory(): string | undefined {
-  const directory = userStateDirectory(`${process.pid}-clock`);
+  const directory = userStateDirectory(`${ProcessOwner.name()}-clock`);
   if (directory !== undefined && isMainThread && !exitCleanupRegistered) {
     exitCleanupRegistered = true;
     process.once("exit", () => disposeFilesystemClockReference(directory));
