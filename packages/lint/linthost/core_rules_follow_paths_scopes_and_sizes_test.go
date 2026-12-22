@@ -127,12 +127,18 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
   }
   parameters := "function f(" + repeat("a = 1, ", 20) + ") {}"
   arrow := "() => a" + repeat(" && a", 20)
+  names := "function f() { " + repeat("({ [a && b]() {} });", 20) + " }"
+  decorated := "function f() { class A { " + repeat("@(a && b) c() {} @(a && b) d; ", 10) + "} }"
   deep := repeat("if (a) { ", 4) + "if (b) {}" + repeat(" }", 4)
   lines, statements := repeat("\n", 50), repeat("a;", 11)
   rows = append(rows,
     row{"complexity", parameters, []string{parameters}},
     row{"complexity", "const f = " + arrow + ";", []string{arrow}},
-    row{"complexity", "function f() { " + repeat("() => a && b;", 20) + " class A { static { " + repeat("a && b;", 20) + " } c = a && b; } }", nil},
+    row{"complexity", "function f() { " + repeat("() => a && b;", 20) + " class A { static { " + repeat("a && b;", 19) + " } c = a && b; } }", nil},
+    row{"complexity", "function f() { class A { static { " + repeat("a && b;", 20) + " } } }", []string{"static { " + repeat("a && b;", 20) + " }"}},
+    row{"complexity", "class A { b = a" + repeat(" && a", 20) + "; c = a" + repeat(" && a", 19) + "; d; }", []string{"a" + repeat(" && a", 20)}},
+    row{"complexity", names, []string{names}},
+    row{"complexity", decorated, []string{decorated}},
     row{"max-depth", "class A { constructor() { " + deep + " } get b() { " + deep + " } set b(c) { " + deep + " } }", []string{"if (b) {}", "if (b) {}", "if (b) {}"}},
     row{"max-lines-per-function", "class A { constructor() {" + lines + "} get b() {" + lines + "} set b(c) {" + lines + "} }",
       []string{"constructor() {" + lines + "}", "get b() {" + lines + "}", "set b(c) {" + lines + "}"}},

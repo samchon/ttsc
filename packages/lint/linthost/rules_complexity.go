@@ -18,7 +18,8 @@
 // Nested function-likes start their own complexity counter and are
 // visited independently, so an inner closure's branches do not
 // inflate the outer function's score. Field initializers and static
-// blocks of a nested class run on their own as well.
+// blocks are functions of their own as well. The decorators and the
+// computed name of a nested member run in the code around it.
 // https://eslint.org/docs/latest/rules/complexity
 package linthost
 
@@ -44,33 +45,61 @@ func (complexity) Visits() []shimast.Kind {
     shimast.KindGetAccessor,
     shimast.KindSetAccessor,
     shimast.KindConstructor,
+    shimast.KindClassStaticBlockDeclaration,
+    shimast.KindPropertyDeclaration,
   }
 }
 func (complexity) Check(ctx *Context, node *shimast.Node) {
-  if node == nil || node.Body() == nil {
+  if node == nil {
     return
   }
   score := 1
   var walk func(*shimast.Node) bool
   walk = func(child *shimast.Node) bool {
-    switch {
-    case isFunctionLikeKind(child), child.Kind == shimast.KindClassStaticBlockDeclaration:
+    if isFunctionLikeKind(child) || child.Kind == shimast.KindClassStaticBlockDeclaration ||
+      child.Kind == shimast.KindPropertyDeclaration {
+      forEachOuterPart(child, walk)
       return false
-    case child.Kind == shimast.KindPropertyDeclaration:
-      walk(child.Name())
-      return false
-    case addsPath(child):
+    }
+    if addsPath(child) {
       score++
     }
     child.ForEachChild(walk)
     return false
   }
-  for _, parameter := range node.Parameters() {
-    walk(parameter)
+  subject := "Function"
+  switch node.Kind {
+  case shimast.KindClassStaticBlockDeclaration:
+    subject = "Class static block"
+    node.ForEachChild(walk)
+  case shimast.KindPropertyDeclaration:
+    if node = node.Initializer(); node == nil {
+      return
+    }
+    subject = "Class field initializer"
+    walk(node)
+  default:
+    if node.Body() == nil {
+      return
+    }
+    for _, parameter := range node.Parameters() {
+      walk(parameter)
+    }
+    walk(node.Body())
   }
-  walk(node.Body())
   if score > complexityLimit {
-    ctx.Report(node, fmt.Sprintf("Function has a complexity of %d. Maximum allowed is %d.", score, complexityLimit))
+    ctx.Report(node, fmt.Sprintf("%s has a complexity of %d. Maximum allowed is %d.", subject, score, complexityLimit))
+  }
+}
+
+// forEachOuterPart visits what the code around a function or a class member
+// evaluates of it: its decorators and its computed name.
+func forEachOuterPart(node *shimast.Node, visit func(*shimast.Node) bool) {
+  for _, decorator := range node.Decorators() {
+    visit(decorator)
+  }
+  if name := node.Name(); name != nil && name.Kind == shimast.KindComputedPropertyName {
+    visit(name)
   }
 }
 
