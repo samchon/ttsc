@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
-import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import { NativePluginArguments } from "../../../compiler/internal/build/NativePluginArguments";
 import { isReloadDirectoryEntries } from "../../../compiler/internal/build/isReloadDirectoryEntries";
+import { ensureExecutable } from "../../../compiler/internal/ensureExecutable";
 import { outputText } from "../../../compiler/internal/outputText";
 import { packagedLauncherPath } from "../../../compiler/internal/packagedLauncherPath";
 import { createNativeProjectContextArgs } from "../../../compiler/internal/project/createNativeProjectContextArgs";
@@ -25,6 +25,7 @@ import type { ITtscProjectIdentity } from "../../../structures/internal/ITtscPro
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import { resolveTtscserverBinary } from "../resolveTtscserverBinary";
 import type { ILSPPluginSelectionInputs } from "./ILSPPluginSelectionInputs";
+import type { LSPLaunchEdges } from "./LSPLaunchEdges";
 import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
 import { captureLSPPluginSelectionInputs } from "./captureLSPPluginSelectionInputs";
 import { fingerprintInitialLSPProjectInputSnapshot } from "./fingerprintInitialLSPProjectInputSnapshot";
@@ -60,10 +61,11 @@ import { witnessLSPReloadInputs } from "./witnessLSPReloadInputs";
  */
 export function runTtscserver(
   argv: readonly string[] = process.argv.slice(2),
+  edges: LSPLaunchEdges = NATIVE_EDGES,
 ): number {
-  const binary = resolveTtscserverBinary();
+  const binary = edges.binary();
   if (!binary) {
-    process.stderr.write(
+    edges.stderr.write(
       [
         `ttscserver: platform-specific binary not found (@ttsc/${process.platform}-${process.arch}).`,
         `Set TTSCSERVER_BINARY to an absolute path or reinstall ttsc with optional dependencies enabled.`,
@@ -71,38 +73,39 @@ export function runTtscserver(
     );
     return 1;
   }
-  ensureExecutable(binary);
+  edges.prepare(binary);
 
   const args = needsStdio(argv) ? ["--stdio", ...argv] : [...argv];
   let execution: TtscserverEnvironment;
   try {
     const queryArgs = ["--ttsc-resolve-launch", ...args];
     const trace = E2ETrace.begin(binary, queryArgs, {}, "ttscserver");
-    const query = spawnSync(binary, queryArgs, {
+    const query = edges.start(binary, queryArgs, {
       encoding: "utf8",
+      env: edges.env,
       maxBuffer: Infinity,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
     E2ETrace.result(trace, query);
     if (query.error || query.signal || query.status !== 0) {
-      process.stdout.write(query.stdout ?? "");
-      process.stderr.write(query.stderr ?? "");
-      return nativeExitStatus(query);
+      edges.stdout.write(query.stdout ?? "");
+      edges.stderr.write(query.stderr ?? "");
+      return nativeExitStatus(query, edges);
     }
-    const launch = parseLaunchOptions(query.stdout);
-    execution = resolveTtscserverEnv(launch);
+    const launch = parseLaunchOptions(outputText(query.stdout));
+    execution = resolveTtscserverEnv(launch, edges);
   } catch (error) {
-    process.stderr.write(
+    edges.stderr.write(
       `ttscserver: ${stripTtscPrefix(formatError(error))}\n`,
     );
     return 1;
   }
-  let result: ReturnType<typeof spawnSync>;
+  let result: ReturnType<LSPLaunchEdges["start"]>;
   try {
     const nativeArgs = [...execution.args, ...args];
     const trace = E2ETrace.begin(binary, nativeArgs, {}, "ttscserver");
-    result = spawnSync(binary, nativeArgs, {
+    result = edges.start(binary, nativeArgs, {
       stdio: "inherit",
       env: execution.env,
       windowsHide: true,
@@ -111,12 +114,15 @@ export function runTtscserver(
   } finally {
     execution.dispose();
   }
-  return nativeExitStatus(result);
+  return nativeExitStatus(result, edges);
 }
 
-function nativeExitStatus(result: ReturnType<typeof spawnSync>): number {
+function nativeExitStatus(
+  result: ReturnType<LSPLaunchEdges["start"]>,
+  edges: LSPLaunchEdges,
+): number {
   if (result.error) {
-    process.stderr.write(`ttscserver: ${result.error.message}\n`);
+    edges.stderr.write(`ttscserver: ${result.error.message}\n`);
     return 1;
   }
   if (result.signal) {
@@ -203,13 +209,16 @@ const LSP_SELECTION_STABILITY_ATTEMPTS = 3;
  * file and inject canonical helper paths so the native host and every later
  * sidecar refresh use the same launch context.
  */
-function resolveTtscserverEnv(launch: LSPLaunchOptions): TtscserverEnvironment {
+function resolveTtscserverEnv(
+  launch: LSPLaunchOptions,
+  edges: LSPLaunchEdges,
+): TtscserverEnvironment {
   if (!launch.lsp) {
     // Non-LSP invocations (--version, --help) do not shell out to tsgo.
-    return { args: [], dispose() {}, env: process.env };
+    return { args: [], dispose() {}, env: edges.env };
   }
-  const context = resolveLspExecutionContext(launch);
-  const env = lspSidecarEnvironment({
+  const context = resolveLspExecutionContext(launch, edges);
+  const env = lspSidecarEnvironment(edges, {
     cwd: context.projectContext?.logicalProjectRoot ?? path.resolve(launch.cwd),
     identities: context.identities,
     pluginConfigOrigin: context.projectContext?.pluginConfigOrigin,
@@ -263,19 +272,22 @@ function resolveTtscserverEnv(launch: LSPLaunchOptions): TtscserverEnvironment {
   };
 }
 
-function lspSidecarEnvironment(options: {
-  cwd: string;
-  identities: PluginContentIdentities.Store | undefined;
-  pluginConfigOrigin: string | undefined;
-  tsgoBinary: string;
-}): NodeJS.ProcessEnv {
-  const env = SidecarEnvironment.merge(process.env, {
+function lspSidecarEnvironment(
+  edges: LSPLaunchEdges,
+  options: {
+    cwd: string;
+    identities: PluginContentIdentities.Store | undefined;
+    pluginConfigOrigin: string | undefined;
+    tsgoBinary: string;
+  },
+): NodeJS.ProcessEnv {
+  const env = SidecarEnvironment.merge(edges.env, {
     TTSC_TSGO_BINARY: options.tsgoBinary,
     TTSC_TTSX_BINARY:
-      SidecarEnvironment.read(process.env, "TTSC_TTSX_BINARY") ??
+      SidecarEnvironment.read(edges.env, "TTSC_TTSX_BINARY") ??
       packagedLauncherPath("ttsx.js"),
   });
-  const node = resolveNodeBinary(env, options.cwd, options.identities);
+  const node = edges.node(env, options.cwd, options.identities);
   SidecarEnvironment.write(env, BATCH_ENV, undefined);
   SidecarEnvironment.write(env, "TTSC_NODE_BINARY", node);
   SidecarEnvironment.write(
@@ -293,14 +305,17 @@ function lspSidecarEnvironment(options: {
 
 function resolveLspExecutionContext(
   launch: LSPLaunchOptions,
+  edges: LSPLaunchEdges,
 ): LSPExecutionContext {
   const cwd = path.resolve(launch.cwd);
   const tsconfig = launch.tsconfigExplicit ? launch.tsconfig : undefined;
-  const pluginConfigOrigin =
-    process.env.TTSC_PLUGIN_CONFIG_DIR === undefined ||
-    process.env.TTSC_PLUGIN_CONFIG_DIR === ""
-      ? undefined
-      : path.resolve(cwd, process.env.TTSC_PLUGIN_CONFIG_DIR);
+  const configured = SidecarEnvironment.read(
+    edges.env,
+    "TTSC_PLUGIN_CONFIG_DIR",
+  );
+  const pluginConfigOrigin = configured
+    ? path.resolve(cwd, configured)
+    : undefined;
   // Taken before the first read of the project, which the selection rests on.
   const directory =
     tsconfig === undefined ? cwd : path.dirname(path.resolve(cwd, tsconfig));
@@ -312,7 +327,7 @@ function resolveLspExecutionContext(
     if (tsconfig) {
       throw error;
     }
-    const tsgo = resolveTsgo({
+    const tsgo = edges.tsgo({
       binary: launch.tsgo,
       cwd,
       resolveFrom: __filename,
@@ -344,15 +359,20 @@ function resolveLspExecutionContext(
     select: () => {
       const project = initialProject ?? readProjectConfig({ cwd, tsconfig });
       initialProject = undefined;
-      const loaded = loadLSPProjectPlugins(project, cwd, pluginConfigOrigin);
-      const tsgo = resolveTsgo({
+      const loaded = loadLSPProjectPlugins(
+        edges,
+        project,
+        cwd,
+        pluginConfigOrigin,
+      );
+      const tsgo = edges.tsgo({
         binary: launch.tsgo,
         cwd: loaded.project.root,
         resolveFrom: __filename,
       });
       return {
         loaded,
-        projectInputs: captureInitialLSPProjectInputs({
+        projectInputs: captureInitialLSPProjectInputs(edges, {
           identities: loaded.identities,
           nativePlugins: loaded.nativePlugins,
           pluginConfigOrigin,
@@ -419,6 +439,7 @@ function unprovenLSPInputs({
 }
 
 function loadLSPProjectPlugins(
+  edges: LSPLaunchEdges,
   project: ITtscParsedProjectConfig,
   cwd: string,
   pluginConfigOrigin: string | undefined,
@@ -427,21 +448,24 @@ function loadLSPProjectPlugins(
   // plugins, the config chain and the manifests plugin discovery reads, is an
   // input of the session all the same, so adding a plugin later ends it.
   // A load that finds no entry returns before any build.
-  return loadProjectPlugins({
-    binary: resolveBinary() ?? "",
+  return edges.plugins({
+    binary: edges.helper() ?? "",
     cwd,
     pluginConfigDir: pluginConfigOrigin,
     tsconfig: project.identity.logicalConfigPath,
   });
 }
 
-function captureInitialLSPProjectInputs(options: {
-  identities: PluginContentIdentities.Store | undefined;
-  nativePlugins: readonly ITtscLoadedNativePlugin[];
-  pluginConfigOrigin: string | undefined;
-  project: ITtscParsedProjectConfig;
-  tsgoBinary: string;
-}): ReadonlyMap<string, LSPProjectInputDigest.InitialLSPProjectInputSnapshot> {
+function captureInitialLSPProjectInputs(
+  edges: LSPLaunchEdges,
+  options: {
+    identities: PluginContentIdentities.Store | undefined;
+    nativePlugins: readonly ITtscLoadedNativePlugin[];
+    pluginConfigOrigin: string | undefined;
+    project: ITtscParsedProjectConfig;
+    tsgoBinary: string;
+  },
+): ReadonlyMap<string, LSPProjectInputDigest.InitialLSPProjectInputSnapshot> {
   const snapshots = new Map<
     string,
     LSPProjectInputDigest.InitialLSPProjectInputSnapshot
@@ -472,14 +496,14 @@ function captureInitialLSPProjectInputs(options: {
         ),
       );
     }
-    const env = lspSidecarEnvironment({
+    const env = lspSidecarEnvironment(edges, {
       cwd: options.project.root,
       identities: options.identities,
       pluginConfigOrigin: options.pluginConfigOrigin,
       tsgoBinary: options.tsgoBinary,
     });
     SidecarEnvironment.write(env, BATCH_ENV, "1");
-    const result = spawnNative(plugin.binary, args, {
+    const result = edges.spawn(plugin.binary, args, {
       additionalProjectRoots: projectConsumerRoots(options.project.identity),
       cwd: options.project.root,
       env,
@@ -491,7 +515,10 @@ function captureInitialLSPProjectInputs(options: {
     }
     const stdout = outputText(result.stdout).trim();
     if (result.status !== 0) {
-      const detail = outputText(result.stderr).trim() || stdout;
+      const detail =
+        outputText(result.stderr).trim() ||
+        stdout ||
+        (result.signal ? `stopped by ${result.signal}` : "");
       throw new Error(
         `ttscserver: ${plugin.name ?? plugin.binary} project-inputs failed${detail ? `: ${detail}` : ""}`,
       );
@@ -632,18 +659,17 @@ function stripTtscPrefix(message: string): string {
     : message;
 }
 
-/** Mirror the ttsc helper-binary chmod hint so first-run from npm works. */
-function ensureExecutable(binary: string): void {
-  if (process.platform === "win32") return;
-  try {
-    fs.accessSync(binary, fs.constants.X_OK);
-    return;
-  } catch {
-    try {
-      const mode = fs.statSync(binary).mode & 0o777;
-      fs.chmodSync(binary, mode | 0o755);
-    } catch {
-      /* spawn will surface the underlying error */
-    }
-  }
-}
+/** The installed programs, and the terminal and environment of this process. */
+const NATIVE_EDGES: LSPLaunchEdges = {
+  binary: resolveTtscserverBinary,
+  env: process.env,
+  helper: resolveBinary,
+  node: resolveNodeBinary,
+  plugins: loadProjectPlugins,
+  prepare: ensureExecutable,
+  spawn: spawnNative,
+  start: spawnSync,
+  stderr: process.stderr,
+  stdout: process.stdout,
+  tsgo: resolveTsgo,
+};

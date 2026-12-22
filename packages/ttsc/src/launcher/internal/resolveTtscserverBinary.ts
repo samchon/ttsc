@@ -25,7 +25,17 @@ import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEn
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Current environment/module/native lookup selects one path; this locator establishes no persistent availability proof or cross-call result coordinator.
  */
 export function resolveTtscserverBinary(
-  opts: { env?: NodeJS.ProcessEnv } = {},
+  opts: {
+    env?: NodeJS.ProcessEnv;
+
+    /** Whether the package-local build output exists. */
+    exists?: (file: string) => boolean;
+
+    /** Find the file of an installed package, throwing when it is absent. */
+    installed?: (specifier: string) => string;
+
+    platform?: NodeJS.Platform;
+  } = {},
 ): string | null {
   const env = opts.env ?? process.env;
   const explicit = SidecarEnvironment.read(env, "TTSCSERVER_BINARY");
@@ -33,31 +43,18 @@ export function resolveTtscserverBinary(
     return explicit;
   }
 
+  const platform = opts.platform ?? process.platform;
+  const name = platform === "win32" ? "ttscserver.exe" : "ttscserver";
   try {
-    return require.resolve(
-      `@ttsc/${process.platform}-${process.arch}/bin/${
-        process.platform === "win32" ? "ttscserver.exe" : "ttscserver"
-      }`,
+    return (opts.installed ?? require.resolve)(
+      `@ttsc/${platform}-${process.arch}/bin/${name}`,
     );
   } catch {
     /* fall through to local lookup */
   }
 
-  const local = defaultLocalBinaryPath();
-  if (local) return local;
-
-  return null;
-}
-
-function defaultLocalBinaryPath(): string | null {
-  const root = packageRootDir();
-  const candidate = path.resolve(
-    root,
-    "..",
-    "native",
-    process.platform === "win32" ? "ttscserver.exe" : "ttscserver",
-  );
-  return fs.existsSync(candidate) ? candidate : null;
+  const local = path.resolve(packageRootDir(), "..", "native", name);
+  return (opts.exists ?? fs.existsSync)(local) ? local : null;
 }
 
 function packageRootDir(): string {
