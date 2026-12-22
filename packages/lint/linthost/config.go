@@ -20,6 +20,7 @@ import (
   "strings"
   "sync"
   "time"
+  "unicode"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
@@ -3992,8 +3993,6 @@ func matchAnyPatternWith(baseDir string, patterns []string, fileName string, mat
   }
   // Most glob misses cannot become matches by changing only case. Rule
   // overrides test every file, so avoid a directory walk for those misses.
-  // Character classes, escapes, and Unicode use the full on-disk decision:
-  // lowercasing a class range can change which punctuation it admits.
   if !mayMatchStoredCase(patterns, rel) {
     return false
   }
@@ -4010,24 +4009,55 @@ func matchAnyGlob(patterns []string, rel string) bool {
   return false
 }
 
-// mayMatchStoredCase is only a negative filter. A simple ASCII glob that
-// cannot match rel even without case has no stored-case match to discover.
-// Anything whose case folding or glob grammar needs more than ASCII is read
-// from the tree instead of risking a false negative.
+// mayMatchStoredCase is only a negative filter. A glob that cannot match rel
+// even without case has no stored-case match to discover.
 func mayMatchStoredCase(patterns []string, rel string) bool {
-  if !isASCII(rel) {
-    return true
-  }
-  folded := strings.ToLower(rel)
+  folded := foldCase(rel)
   for _, pattern := range patterns {
-    if !isASCII(pattern) || strings.ContainsAny(pattern, "[]\\") {
-      return true
-    }
-    if matchGlob(strings.ToLower(normalizeGlobPattern(pattern)), folded) {
+    widened, ok := widenClasses(normalizeGlobPattern(pattern))
+    if !ok || matchGlob(foldCase(widened), folded) {
       return true
     }
   }
   return false
+}
+
+// widenClasses replaces each character class by the `?` that admits everything
+// the class admits, because folding a range would change what it admits. It
+// refuses an escape and a class that braces, a further bracket or a slash cut.
+func widenClasses(pattern string) (string, bool) {
+  if strings.Contains(pattern, `\`) {
+    return "", false
+  }
+  var widened strings.Builder
+  for {
+    before, class, found := strings.Cut(pattern, "[")
+    widened.WriteString(before)
+    if !found {
+      return widened.String(), true
+    }
+    members, after, closed := strings.Cut(class, "]")
+    if !closed || members == "" || strings.ContainsAny(members, "{,}[/") {
+      return "", false
+    }
+    widened.WriteByte('?')
+    pattern = after
+  }
+}
+
+// foldCase gives two strings one spelling exactly when strings.EqualFold holds
+// for them, which is how storedEntryName compares two names.
+func foldCase(value string) string {
+  if isASCII(value) {
+    return strings.ToUpper(value)
+  }
+  return strings.Map(func(r rune) rune {
+    first := r
+    for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+      first = min(first, next)
+    }
+    return first
+  }, value)
 }
 
 func isASCII(value string) bool {

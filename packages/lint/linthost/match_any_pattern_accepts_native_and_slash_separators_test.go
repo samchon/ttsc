@@ -64,15 +64,34 @@ func TestMatchAnyPatternAcceptsNativeAndSlashSeparators(t *testing.T) {
   }
 
   // Only a pattern that could match in another case asks for the stored names.
-  for pattern, want := range map[string]bool{
-    "Src/Directory/**": true,
-    "Src/Other/**":     false,
-    "INDEX.ts":         true,
-    "src/[a-z]*/**":    true,
-    "src/\u00c9/**":    true,
+  for _, row := range []struct {
+    pattern, file string
+    want          bool
+  }{
+    {"Src/Directory/**", "src/directory/index.ts", true},
+    {"Src/Other/**", "src/directory/index.ts", false},
+    {"INDEX.ts", "src/directory/index.ts", true},
+    // A class admits one character of either case.
+    {"SRC/[a-d]*/**", "src/directory/index.ts", true},
+    {"**/*.[JT]S", "src/index.ts", true},
+    {"**/*.[jt]sx", "src/index.ts", false},
+    {"**/*.test.[cm]ts", "src/index.ts", false},
+    {"SRC/{[^x]ndex,other}.ts", "src/index.ts", true},
+    {"lib/{[^x]ndex,other}.ts", "src/index.ts", false},
+    // Braces cut the first class, and the second one is no class.
+    {"lib/[{a,b}]*", "src/index.ts", true},
+    {"lib/[]a]*", "src/index.ts", true},
+    {"lib/[a", "src/index.ts", true},
+    // Two spellings of a letter outside ASCII, and one that folds to ASCII.
+    {"src/\u00c9/**", "src/\u00e9/index.ts", true},
+    {"src/\u00c9/**", "src/directory/index.ts", false},
+    {"*.tsx", "src/\ud3f4\ub354/index.ts", false},
+    {"\u212a.ts", "src/k.ts", true},
+    // A backslash escapes a character, except on Windows, where it separates.
+    {`lib/\x`, "src/index.ts", filepath.Separator != '\\'},
   } {
-    if got := mayMatchStoredCase([]string{pattern}, "src/directory/index.ts"); got != want {
-      t.Errorf("mayMatchStoredCase(%q) = %t, want %t", pattern, got, want)
+    if got := mayMatchStoredCase([]string{row.pattern}, row.file); got != row.want {
+      t.Errorf("mayMatchStoredCase(%q, %q) = %t, want %t", row.pattern, row.file, got, row.want)
     }
   }
 }
