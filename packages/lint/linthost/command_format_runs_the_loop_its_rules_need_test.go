@@ -19,7 +19,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The command's own entry reads its flags and configuration, chooses its loop and reports. The rows read what it leaves on disk.
 // @evidence contracts/testing.md#independent-expectations Every text, count and code is authored in the table. A UTF-16 file with an odd last byte is one that no write can restore, so its edit has to fail.
-// @evidence contracts/testing.md#distinguishing-cases A broken file stands beside one that needs edits in both loops, and holds a quote that an edit would change. A quiet run differs from a verbose one in its output alone. The contributor's rule needs an inferred type, which the loop without a type graph cannot give.
+// @evidence contracts/testing.md#distinguishing-cases A broken file stands beside one that needs edits in both loops, and holds a quote that an edit would change. A quiet run differs from a verbose one in its output alone. The contributor's rule needs an inferred type, which the loop without a type graph cannot give. The imported file of another project needs an edit and must not get it.
 // @evidence contracts/testing.md#execution-ownership Loading and writing a project is the command's contract, so each row owns a few small files in a folder the test removes. No build or process runs. The work counter is one variable of the process, so the test stays sequential.
 func TestCommandFormatRunsTheLoopItsRulesNeed(t *testing.T) {
   const (
@@ -53,6 +53,8 @@ func TestCommandFormatRunsTheLoopItsRulesNeed(t *testing.T) {
     stderr string
     // alone requires the loop without a type graph.
     alone bool
+    // outside is a file the project imports and does not select.
+    outside string
   }{
     {
       name: "builtin rules", config: builtin, alone: true,
@@ -89,6 +91,11 @@ func TestCommandFormatRunsTheLoopItsRulesNeed(t *testing.T) {
       files: map[string]string{"main.ts": staged, "dep.ts": dep}, want: map[string]string{"main.ts": final},
     },
     {
+      name: "contributed rules beside an imported file of another project", config: contributed, outside: "dep.ts",
+      files: map[string]string{"main.ts": staged, "dep.ts": strings.TrimSuffix(dep, ";\n") + "\n"},
+      want:  map[string]string{"main.ts": final},
+    },
+    {
       name: "contributed rules, verbose", config: contributed, args: []string{"--verbose"},
       files: map[string]string{"main.ts": staged, "dep.ts": dep}, want: map[string]string{"main.ts": final},
       stdout: "@ttsc/lint: formatted=2 edits\n",
@@ -123,8 +130,12 @@ func TestCommandFormatRunsTheLoopItsRulesNeed(t *testing.T) {
     t.Run(c.name, func(t *testing.T) {
       root := t.TempDir()
       names := sortedFileNames(c.files)
+      selected := []string{}
       for _, name := range names {
         writeFile(t, filepath.Join(root, name), c.files[name])
+        if name != c.outside {
+          selected = append(selected, name)
+        }
       }
       write := func(name string, value any) {
         text, err := json.Marshal(value)
@@ -133,7 +144,7 @@ func TestCommandFormatRunsTheLoopItsRulesNeed(t *testing.T) {
         }
         writeFile(t, filepath.Join(root, name), string(text))
       }
-      write("tsconfig.json", map[string]any{"compilerOptions": map[string]any{"noLib": true}, "files": names})
+      write("tsconfig.json", map[string]any{"compilerOptions": map[string]any{"noLib": true}, "files": selected})
       if c.config != nil {
         write("lint.config.json", c.config)
       }
