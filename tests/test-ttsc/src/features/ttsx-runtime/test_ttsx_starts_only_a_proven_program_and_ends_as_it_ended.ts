@@ -360,6 +360,8 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
         early.events.length = 0;
         compiler.interfere = (reply) => {
           early.receive(signal);
+          // A later signal does not change what ends the launcher.
+          early.receive(names.find((name) => name !== signal)!);
           return failing ? { status: 1, stderr: "broken\n" } : reply;
         };
         assert.equal((await run(early)).code, failing ? 2 : 1);
@@ -377,6 +379,24 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
       assert.deepEqual(received, signal === "SIGINT" ? [] : [signal]);
       assert.deepEqual(late.events, order);
     }
+  }
+  // Another process can have the id of a program that ended.
+  for (const end of [{ code: 3 }, { signal: "SIGHUP" }] as const) {
+    let received: NodeJS.Signals[] | undefined;
+    const over = new AuthoredLauncherSystem((_, child) => {
+      // This runs after the end and before the launcher hears of it.
+      setImmediate(() => {
+        assert.deepEqual(
+          [child.exitCode, child.signalCode],
+          "code" in end ? [3, null] : [null, "SIGHUP"],
+        );
+        over.receive("SIGTERM");
+        received = child.signals;
+      });
+      return end;
+    }, "linux");
+    await run(over);
+    assert.deepEqual(received, [], JSON.stringify(end));
   }
 
   // 5. What the last program served is built beside this entry's compile.

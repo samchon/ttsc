@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { SingleRootTypeSearch } from "../../../../../packages/ttsc/src/launcher/internal/SingleRootTypeSearch";
 import { buildSingleRootProject } from "../../../../../packages/ttsc/src/launcher/internal/buildSingleRootProject";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
@@ -19,7 +20,8 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  *    type error, and read each config while the compiler runs.
  * 2. Give the cache dependencies of its own, so the config has to go elsewhere:
  *    into memory for the installed compiler and into a mirror for another one.
- * 3. Refuse the private directory and read what the user is told.
+ * 3. Refuse one, every and no more than one parent of the private directory, and
+ *    read what the user is told.
  *
  * @evidence contracts/testing.md#behavioral-verification The production build selects the place, writes the config, calls the compiler and cleans; only the compiler's answers are authored.
  * @evidence contracts/testing.md#independent-expectations Each path, the config's members and the messages are written out.
@@ -200,7 +202,53 @@ export function test_single_root_configs_leave_nothing_where_they_compile(): voi
   assert.deepEqual(left(), []);
   assert.equal(fs.existsSync(at("node_modules/typescript")), true);
 
-  // 3. A file mode does not refuse Windows or the superuser.
+  // 3. A parent that refuses for permission passes on to the next one, and the
+  // first refusal is told. Any other failure ends the search.
+  const failure = (code: string) => Object.assign(new Error(code), { code });
+  const place = (answer: (turn: number) => string) => {
+    const asked: [string, boolean][] = [];
+    try {
+      return {
+        asked,
+        found: SingleRootTypeSearch.allocate(
+          run,
+          root,
+          root,
+          undefined,
+          (_, directory, collected) => {
+            asked.push([directory, collected]);
+            return answer(asked.length);
+          },
+        ),
+      };
+    } catch (thrown) {
+      return { asked, thrown };
+    }
+  };
+  const denied = [failure("EACCES"), failure("EPERM")];
+  const passed = place((turn) => {
+    if (turn === 1) throw denied[0]!;
+    return "elsewhere";
+  });
+  assert.equal(passed.found, "elsewhere");
+  assert.deepEqual(
+    passed.asked.map(([, collected]) => collected),
+    [true, false],
+  );
+  assert.equal(passed.asked[0]![0], run);
+  const full = failure("ENOSPC");
+  const ended = place(() => {
+    throw full;
+  });
+  assert.equal(ended.thrown, full);
+  assert.equal(ended.asked.length, 1);
+  const refused = place((turn) => {
+    throw denied[Math.min(turn, 2) - 1]!;
+  });
+  assert.equal(refused.thrown, denied[0]);
+  assert.ok(refused.asked.length > 1);
+
+  // A file mode does not refuse Windows or the superuser.
   if (process.platform === "win32" || process.getuid!() === 0) return;
   fs.mkdirSync(at("closed"), { mode: 0o500 });
   assert.throws(

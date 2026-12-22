@@ -86,8 +86,11 @@ export namespace SingleRootTypeSearch {
   /**
    * Create a private directory whose ancestors add no dependencies to the
    * search of `owners`, in the run's directory or else in a system temp
-   * directory. Without `owners` any writable place will do.
+   * directory. Without `owners` any writable place will do. When every place
+   * refuses for permission, the first refusal is thrown.
    *
+   * @param make Creates the directory below a parent; `collected` says whether
+   *   the parent is the run's own, whose collector takes the directory too.
    * @evidence contracts/common.md#principled-implementation A parent is refused when one of its ancestors has dependencies that the owning config does not search.
    * @evidence contracts/common.md#clear-and-simple-design The run's directory and the temp candidates pass one acceptance and one allocation.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A refusal for permission tries the next parent, any other failure propagates, and no unsuitable parent is used as a last resort.
@@ -102,6 +105,14 @@ export namespace SingleRootTypeSearch {
     projectRoot: string,
     configDir: string,
     owners: readonly string[] | undefined,
+    make: (prefix: string, directory: string, collected: boolean) => string = (
+      prefix,
+      directory,
+      collected,
+    ) =>
+      collected
+        ? createCanonicalTempDirectory(prefix, directory)
+        : OwnedTempDirectory.create(prefix, directory),
   ): string {
     const original = new Set(owners);
     const accepts = (directory: string): boolean =>
@@ -117,9 +128,7 @@ export namespace SingleRootTypeSearch {
       if (!accepts(directory)) return undefined;
       try {
         // Whoever collects a killed run collects what lies inside it too.
-        return directory === run
-          ? createCanonicalTempDirectory(prefix, directory)
-          : OwnedTempDirectory.create(prefix, directory);
+        return make(prefix, directory, directory === run);
       } catch (error) {
         if (!SourceBuildCacheLayout.refusesDefaultPath(error)) throw error;
         refusal ??= error;
