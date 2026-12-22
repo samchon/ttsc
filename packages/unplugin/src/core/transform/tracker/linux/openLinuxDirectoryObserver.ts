@@ -83,13 +83,22 @@ import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
  *   is supplied. Listener/admission/error callbacks must return normally for
  *   batch settlement and cleanup to finish; arbitrary callback exceptions are
  *   not isolated, and local retirement is not certified native completion.
- *   Track prefix stat failures can also propagate to the caller.
  */
 export function openLinuxDirectoryObserver(
   root: string,
   admit: (directory: string) => boolean,
   listener: (eventType: string, filename: string | null) => void,
   onError: () => void,
+  /** The reads that find the directories below `root`; the host's when omitted. */
+  filesystem: {
+    lstat(location: string): Pick<fs.Stats, "isDirectory">;
+    readdir(directory: string): Pick<fs.Dirent, "isDirectory" | "name">[];
+    stat(location: string): Pick<fs.Stats, "isDirectory"> | undefined;
+  } = {
+    lstat: (location) => fs.lstatSync(location),
+    readdir: (directory) => fs.readdirSync(directory, { withFileTypes: true }),
+    stat: (location) => fs.statSync(location, { throwIfNoEntry: false }),
+  },
 ): {
   close(): void;
   ready: Promise<boolean>;
@@ -162,7 +171,7 @@ export function openLinuxDirectoryObserver(
           // presence observation does not prove that those directories vanished.
           if (directory !== base) {
             try {
-              fs.lstatSync(directory);
+              filesystem.lstat(directory);
             } catch (error) {
               const code = (error as NodeJS.ErrnoException | undefined)?.code;
               if (code === "ENOENT" || code === "ENOTDIR") {
@@ -192,9 +201,9 @@ export function openLinuxDirectoryObserver(
       if (!live || closed || failed || watched.get(directory) !== entry) {
         return;
       }
-      let entries: fs.Dirent[];
+      let entries: ReturnType<typeof filesystem.readdir>;
       try {
-        entries = fs.readdirSync(directory, { withFileTypes: true });
+        entries = filesystem.readdir(directory);
       } catch {
         fail();
         return;
@@ -212,9 +221,9 @@ export function openLinuxDirectoryObserver(
   // Watch the admitted directories below a watched one that the observer
   // passed over when `admit` still declined them.
   const scan = (directory: string, batch: Batch): void => {
-    let entries: fs.Dirent[];
+    let entries: ReturnType<typeof filesystem.readdir>;
     try {
-      entries = fs.readdirSync(directory, { withFileTypes: true });
+      entries = filesystem.readdir(directory);
     } catch {
       fail();
       return;
@@ -251,8 +260,7 @@ export function openLinuxDirectoryObserver(
     if (eventType === "rename") {
       let directoryNow = false;
       try {
-        const stats = fs.lstatSync(changed);
-        directoryNow = stats.isDirectory();
+        directoryNow = filesystem.lstat(changed).isDirectory();
       } catch (error) {
         const code = (error as NodeJS.ErrnoException | undefined)?.code;
         if (code === "ENOENT" || code === "ENOTDIR") release(changed);
@@ -303,12 +311,17 @@ export function openLinuxDirectoryObserver(
       let directory = base;
       for (const segment of relative === "" ? [] : relative.split(path.sep)) {
         directory = path.join(directory, segment);
-        // Only a directory is ever watched, never a file on the way.
-        if (
-          fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory() !==
-          true
-        )
-          break;
+        // Only a directory is ever watched, never a file on the way. One that
+        // cannot be inspected leaves the path uncovered, which the owner hears
+        // instead of an exception in the middle of a registration.
+        let directoryNow: boolean;
+        try {
+          directoryNow = filesystem.stat(directory)?.isDirectory() === true;
+        } catch {
+          fail();
+          return;
+        }
+        if (!directoryNow) break;
         watch(directory, true, false, batch);
         if (!watched.has(directory)) break;
       }

@@ -39,10 +39,9 @@ import { createPendingInputs } from "./createPendingInputs";
 import { hasMultipleLinks } from "./hasMultipleLinks";
 import { linkedComponents } from "./linkedComponents";
 import { nearestExistingDirectory } from "./nearestExistingDirectory";
-import { openIsolatedRecursiveWatch } from "./openIsolatedRecursiveWatch";
-import { openRecursiveWatch } from "./openRecursiveWatch";
 import { openWatchPoller } from "./openWatchPoller";
 import { realpath } from "./realpath";
+import { selectRecursiveWatch } from "./selectRecursiveWatch";
 import { someSet } from "./someSet";
 import { ttscWriteDirectories } from "./ttscWriteDirectories";
 
@@ -245,17 +244,7 @@ export function createInputObserver(
   let poller: { close(): void } | undefined;
   let flushTimer: NodeJS.Timeout | undefined;
 
-  // Windows uses ttsc's native completion-port helper, excluding access-only
-  // notifications without opening Node fs-event handles (samchon/ttsc#1719).
-  // Do not restore fs.watch here: reads can invalidate an unchanged generation,
-  // and deleting a watched temporary tree can abort Node (samchon/ttsc#1411).
-  // macOS keeps each scope in its own brokered FSEventStream, whose dropped
-  // events are reported instead of lost (samchon/ttsc#1418, samchon/ttsc#1425).
-  const open =
-    operations.watch ??
-    (process.platform === "win32" || process.platform === "darwin"
-      ? openIsolatedRecursiveWatch
-      : openRecursiveWatch);
+  const open = operations.watch ?? selectRecursiveWatch();
   const openPoller = operations.poll ?? openWatchPoller;
   const platform = operations.platform ?? process.platform;
   const contentFilesystem =

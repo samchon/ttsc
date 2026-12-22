@@ -7,6 +7,7 @@ import { LINUX_WATCH_HELPER } from "../../../../../packages/unplugin/src/core/tr
 import type { LinuxWatchHelper } from "../../../../../packages/unplugin/src/core/transform/tracker/linux/LinuxWatchHelper";
 import { routeLinuxWatchHelperLine } from "../../../../../packages/unplugin/src/core/transform/tracker/linux/routeLinuxWatchHelperLine";
 import { subscribeLinuxDirectoryWatch } from "../../../../../packages/unplugin/src/core/transform/tracker/linux/subscribeLinuxDirectoryWatch";
+import { syncLinuxWatchHelper } from "../../../../../packages/unplugin/src/core/transform/tracker/linux/syncLinuxWatchHelper";
 
 /**
  * Verifies a subscriber joining a shared Linux directory watch hears only the
@@ -29,15 +30,15 @@ import { subscribeLinuxDirectoryWatch } from "../../../../../packages/unplugin/s
  * 2. Route the sync answer and the next event together and assert both subscribers
  *    hear that event and the joiner is ready, then join a watch whose opening
  *    is unanswered and assert the joiner hears only what follows its own sync.
- * 3. Join once more and never answer the sync, and assert the joiner is not live,
- *    is told of the error once and hears nothing more while the others still
- *    do.
+ * 3. Join once more and end the sync unanswered, and assert the joiner is not
+ *    live, is told of the error once and hears nothing more while the others
+ *    still do. Assert that a sync gives up after its own wait.
  * 4. Close every subscriber and assert the watches are removed.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls subscribeLinuxDirectoryWatch and routeLinuxWatchHelperLine with a scripted helper; asserts one underlying watch, sync-gated joining, exact subscribers before/after sync, unanswered-join failure and final watch removal.
  * @evidence contracts/testing.md#independent-expectations A join cannot inherit events queued before its own sync acknowledgment. Explicit line ordering and literal subscriber lists specify the temporal contract independently of subscription state computation.
  * @evidence contracts/testing.md#distinguishing-cases Owns joining a ready and not-yet-ready watch, the first event in the sync turn, never-answered sync and closure. LINUX_WATCH_HELPER.current is restored; this case does not launch the Linux native helper.
- * @evidence contracts/testing.md#execution-ownership Unit test: calls the real subscribeLinuxDirectoryWatch and routeLinuxWatchHelperLine against a scripted LinuxWatchHelper whose stdin records the JSON requests, installed as LINUX_WATCH_HELPER.current and restored in finally. The test writes every helper line itself, so no Linux helper process or inotify watch runs; the unanswered-sync case waits for the owner's own sync timeout.
+ * @evidence contracts/testing.md#execution-ownership Unit test: calls the real subscribeLinuxDirectoryWatch and routeLinuxWatchHelperLine against a scripted LinuxWatchHelper whose stdin records the JSON requests, installed as LINUX_WATCH_HELPER.current and restored in finally. The test writes every helper line itself, so no Linux helper process or inotify watch runs. The wait of a sync without an answer is one supplied millisecond.
  */
 export async function test_linux_watch_join_hears_only_what_follows_it(): Promise<void> {
   const previous = LINUX_WATCH_HELPER.current;
@@ -124,8 +125,19 @@ export async function test_linux_watch_join_hears_only_what_follows_it(): Promis
     // 5. A join the helper never answers is not live.
     const unanswered = subscribe("unanswered", source);
     assert.deepEqual(sent.splice(0), [{ id: 5, op: "sync" }]);
+    helper.syncs.get(5)!(false);
     assert.equal(await unanswered.ready, false);
     assert.deepEqual(errors, ["unanswered"], "told once, alone");
+    const answers: boolean[] = [];
+    assert.equal(
+      await syncLinuxWatchHelper(helper, (held) => answers.push(held), 1),
+      false,
+      "a helper that stopped answering proves nothing",
+    );
+    assert.deepEqual(sent.splice(0), [{ id: 6, op: "sync" }]);
+    route({ id: 6, synced: true });
+    assert.deepEqual(answers, [false], "a late answer changes no verdict");
+    assert.equal(helper.syncs.size + helper.pending, 0);
     route({ id: 1, name: "d.ts", type: "change" });
     assert.deepEqual(heard.splice(0), [
       "opener change d.ts",

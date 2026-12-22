@@ -44,6 +44,8 @@ import { sweepAbandonedWatchProbes } from "./sweepAbandonedWatchProbes";
  *   may write probes that prove a location's stream delivered
  *   (samchon/ttsc#1453). A location outside it cannot be proven that way.
  * @param options.sink Where the registration's messages go.
+ * @param options.timeout How long the watches may take to report ready, in
+ *   milliseconds; `WATCH_PROBE_TIMEOUT_MS` when omitted.
  * @returns `ready`, which ends the opening wait on acknowledgment, failed
  *   timeout or explicit closure without itself certifying success; `close`,
  *   which removes the registration and retires the broker after its last one,
@@ -97,6 +99,7 @@ export function openBrokeredWatch(
     filesystem: TtscTransformFilesystemOperations;
     probeRoot?: string;
     sink: WatchBrokerSink;
+    timeout?: number;
   },
 ): {
   close(): void;
@@ -214,7 +217,7 @@ export function openBrokeredWatch(
           }
         }
         resolve();
-      }, WATCH_PROBE_TIMEOUT_MS);
+      }, options.timeout ?? WATCH_PROBE_TIMEOUT_MS);
     }),
   ]).finally(() => {
     clearTimeout(timer);

@@ -12,6 +12,8 @@ import type { TtscTransformFilesystemOperations } from "../../filesystem/TtscTra
  * samchon/ttsc#1425). An embedder that supplies its own `watch` retains that
  * capability, including for a host-filesystem view.
  *
+ * @param filesystem The view the tracker observes.
+ * @param platform The platform the host runs on.
  * @evidence contracts/common.md#principled-implementation
  *   A supplied filesystem watcher is authoritative; only the native host
  *   implementation chooses isolated Windows or macOS notification ownership.
@@ -33,11 +35,11 @@ import type { TtscTransformFilesystemOperations } from "../../filesystem/TtscTra
  */
 export function usesWatchBroker(
   filesystem: TtscTransformFilesystemOperations,
+  platform: NodeJS.Platform = process.platform,
 ): boolean {
   return (
     filesystem.watch === undefined &&
-    (filesystem.platform === undefined ||
-      filesystem.platform === process.platform) &&
-    (process.platform === "win32" || process.platform === "darwin")
+    (filesystem.platform === undefined || filesystem.platform === platform) &&
+    (platform === "win32" || platform === "darwin")
   );
 }
