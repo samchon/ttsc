@@ -28,6 +28,7 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 3. Create each package in it: one build starts for each.
  * 4. Create a package in a nearer `node_modules` that exists already while a build
  *    runs: its report starts one more build.
+ * 5. Create the other package there afterwards: one build starts.
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology looks at real directories and hears authored events only through watchers it holds.
  * @evidence contracts/testing.md#independent-expectations Node's resolution order fixes which copy wins.
@@ -131,7 +132,8 @@ async function wait(platform: "darwin" | "linux" | "win32"): Promise<void> {
   }
 
   // 4.
-  fs.rmSync(path.join(nearer, "dep"), { recursive: true });
+  for (const name of ["dep", "@scope"])
+    fs.rmSync(path.join(nearer, name), { recursive: true });
   await waitPastFileTimeSlack(base);
   const building = open();
   try {
@@ -144,6 +146,14 @@ async function wait(platform: "darwin" | "linux" | "win32"): Promise<void> {
       await building.settled(),
       [build],
       named("a nearer package created during the first build"),
+    );
+
+    // 5.
+    create(path.join(nearer, "@scope", "scoped", "index.d.ts"));
+    assert.deepEqual(
+      await building.event(path.join(nearer, "@scope")),
+      [build],
+      named("a nearer package beside another one"),
     );
   } finally {
     building.topology.close();
