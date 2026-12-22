@@ -1895,28 +1895,34 @@ func filterDiagnostics(in []*ast.Diagnostic) []*ast.Diagnostic {
 
 // isUnusedOverloadSignatureTypeParameterDiagnostic reports true when the
 // diagnostic is TS6196 ("unused declaration") or TS6205 ("all type parameters
-// are unused") on a function declaration that has no body — i.e., an overload
-// signature. tsgo fires these on overloads whose type parameters are used only
-// in the implementation signature, which is a false positive: the overload
-// signatures are required for narrowing and their type parameters are
-// effectively forwarded to the implementation.
+// are unused") about a function's own type parameters on an overload
+// signature: a declaration without a body that another declaration of the
+// function follows. tsgo checks every declaration of a function, where tsc
+// checks only the last, so these are false positives. The last declaration, a
+// callback type and an `infer` type inside a signature stay reported.
 func isUnusedOverloadSignatureTypeParameterDiagnostic(d *ast.Diagnostic) bool {
   if d == nil || d.File() == nil {
     return false
   }
+  // TS6205 starts at the "<" of the owner's list, TS6196 inside the parameter.
+  var owner *ast.Node
   switch d.Code() {
-  case 6196, 6205: // unused declaration / all type parameters are unused
-  default:
+  case 6205:
+    owner = ast.GetNodeAtPosition(d.File(), d.Pos(), false)
+  case 6196:
+    parameter := ast.GetNodeAtPosition(d.File(), d.Pos(), false)
+    for parameter != nil && parameter.Kind != ast.KindTypeParameter {
+      parameter = parameter.Parent
+    }
+    if parameter != nil {
+      owner = parameter.Parent
+    }
+  }
+  if owner == nil || owner.Kind != ast.KindFunctionDeclaration || owner.Body() != nil {
     return false
   }
-  node := ast.GetNodeAtPosition(d.File(), d.Pos(), false)
-  for node != nil {
-    if node.Kind == ast.KindFunctionDeclaration {
-      return node.Body() == nil
-    }
-    node = node.Parent
-  }
-  return false
+  symbol := owner.Symbol()
+  return symbol != nil && len(symbol.Declarations) != 0 && symbol.Declarations[len(symbol.Declarations)-1] != owner
 }
 
 // convertDiagnostics translates shim-specific diagnostics into the plain

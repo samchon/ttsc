@@ -37,7 +37,9 @@ func (sharedFilesCheckingProbe) CheckProgram(*driver.Program, driver.PluginConte
 //  2. Register a ProgramPlugin and load the second project again with a clean
 //     donor; require it to parse its own copy.
 //  3. Borrow the clean tree for a declared read-only check and reject apply.
-//  4. Unregister the plugin and load a third project over the cache; require it
+//  4. Load the second project with ReadOnly under each plugin; require it to
+//     share the tree, run only a declared read-only check and refuse to apply.
+//  5. Unregister the plugin and load a third project over the cache; require it
 //     to take the first project's tree, not the copy the plugin's Program made.
 //
 // @evidence contracts/testing.md#behavioral-verification Real Programs load over one parse cache, and sharing is observed through their SourceFile pointers.
@@ -95,6 +97,31 @@ func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
   }
   if err := checked.ApplyLinkedPlugins(); err == nil {
     t.Fatal("the read-only borrower accepted mutating hooks")
+  }
+
+  for _, c := range []struct {
+    name   string
+    plugin any
+    checks bool
+  }{{"checking", sharedFilesCheckingProbe{}, true}, {"mutating", sharedFilesMutatingProbe{}, false}} {
+    resetLinkedPluginRegistry()
+    driver.RegisterPlugin(c.plugin)
+    kept, diags, err := driver.LoadProgram(filepath.Join(root, "beta"), "tsconfig.json", driver.LoadProgramOptions{ParsedFiles: cache, ReadOnly: true})
+    if err != nil || len(diags) != 0 {
+      t.Fatalf("%s: read-only load: %v %v", c.name, err, diags)
+    }
+    if sourceFile(t, kept, alphaSource) != sourceFile(t, alpha, alphaSource) {
+      t.Errorf("%s: a read-only Program parsed a shared source again", c.name)
+    }
+    if err := kept.CheckLinkedPlugins(); (err == nil) != c.checks {
+      t.Errorf("%s: read-only linked check: %v", c.name, err)
+    }
+    if err := kept.ApplyLinkedPlugins(); err == nil || !strings.Contains(err.Error(), "ReadOnly") {
+      t.Errorf("%s: read-only apply: %v", c.name, err)
+    }
+    if err := kept.Close(); err != nil {
+      t.Error(err)
+    }
   }
 
   resetLinkedPluginRegistry()

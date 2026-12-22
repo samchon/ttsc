@@ -15,6 +15,7 @@ import (
 // 1. Apply a preamble to plain source, BOM-prefixed source, and hashbang source.
 // 2. Assert BOM/hashbang ordering remains intact.
 // 3. Assert an empty preamble leaves text unchanged.
+// 4. Assert which file names take a preamble: sources, but no declaration, JSON or other file.
 // @evidence contracts/testing.md#behavioral-verification Calls ApplySourcePreamble for plain source, BOM, terminated and unterminated hashbang, then verifies empty preamble identity.
 // @evidence contracts/testing.md#independent-expectations The authored complete output strings pin leader ordering and required newline independently of the implementation.
 // @evidence contracts/testing.md#distinguishing-cases Plain, BOM, two hashbang terminations and empty preamble distinguish each insertion decision; combined BOM/hashbang has a separate case.
@@ -41,5 +42,22 @@ func TestDriverApplySourcePreamble(t *testing.T) {
   // without branching around the driver helper.
   if got := driver.ApplySourcePreamble("unchanged", ""); got != "unchanged" {
     t.Fatalf("empty preamble changed text: %q", got)
+  }
+
+  // Only sources that hold executable code take a preamble. The extension is
+  // compared in any letter case, as the compiler does.
+  for name, applies := range map[string]bool{
+    "a.ts": true, "a.tsx": true, "a.mts": true, "a.cts": true,
+    "a.js": true, "a.jsx": true, "a.mjs": true, "a.cjs": true, "A.TS": true,
+    "a.d.ts": false, "a.d.mts": false, "a.d.cts": false, "A.D.TS": false,
+    "a.json": false, "a.css": false, "ts": false,
+  } {
+    want := "text"
+    if applies {
+      want = preamble + want
+    }
+    if got := driver.ApplySourcePreambleToFile("/project/"+name, "text", preamble); got != want {
+      t.Errorf("%s: %q, want %q", name, got, want)
+    }
   }
 }
