@@ -27,12 +27,13 @@ import (
 //  1. Load every script and TypeScript extension, and compare the arguments, environment, input bytes and prepared files.
 //  2. Give both formats every class of answer, and compare the value, the reported inputs and the error.
 //  3. Fail each step of the preparation, and require its reason, no process and no leftover directory.
-//  4. Load through the driver's own edge up to the process, and let that edge refuse an absent program.
-//  5. Refuse the symbolic link and the junction on each platform, and compare the calls and the error.
+//  4. Load through the driver's own edge up to the process, without and with a record store, and let that edge refuse an absent program.
+//  5. Load without a pinned Node, with an empty NODE_PATH and from outside every install, and compare the program and the variable.
+//  6. Refuse the symbolic link and the junction on each platform, and compare the calls and the error.
 //
 // @evidence contracts/testing.md#behavioral-verification The production resolver sends the exact command, stdin program, NODE_PATH, loader directory files and streams, and turns each supplied end of the process into the value with its reported inputs or into the error a user reads. Failing preparations start nothing and leave no directory.
 // @evidence contracts/testing.md#independent-expectations Arguments, the loader module and the stdin program are written out here, with only the embedded sources read from their files. Answers are literal bytes of the loader's protocol, and errors are literal texts.
-// @evidence contracts/testing.md#distinguishing-cases Three script and three TypeScript extensions take different commands. A failed process with a reason, without one, with unreadable output, killed or never found differ, and so does an answer that lacks one observation from an incomplete one and a moved input without proof.
+// @evidence contracts/testing.md#distinguishing-cases Three script and three TypeScript extensions take different commands. A failed process with a reason, without one, with unreadable output, killed or never found differ, and so does an answer that lacks one observation from an incomplete one and a moved input without proof. The record store variable alone decides where the loader directory lies.
 // @evidence contracts/testing.md#execution-ownership The driver runs in the Go test process over ordinary files. The process is a supplied function, and the last step refuses an absent program before any process exists.
 func TestConfigLoaderProcess(t *testing.T) {
   shared.ShedConfigToolEnvironment(t)
@@ -263,27 +264,74 @@ func TestConfigLoaderProcess(t *testing.T) {
   }
 
   native := stripNativeConfigLoaderEdge()
-  prepared := ""
   run := native.run
-  native.run = func(command *exec.Cmd) ([]byte, error) {
-    prepared = filepath.Dir(command.Args[len(command.Args)-1])
-    for _, name := range []string{"loader.mts", "tsconfig.json", "node_modules/ttsc/package.json"} {
-      if _, err := os.Stat(filepath.Join(prepared, filepath.FromSlash(name))); err != nil {
-        t.Errorf("the prepared directory misses %s: %v", name, err)
+  // A record store the host names holds the directory in its identities.
+  for _, store := range []string{"", t.TempDir()} {
+    identities := filepath.Join(store, "identities")
+    if store != "" {
+      if err := os.Mkdir(identities, 0o755); err != nil {
+        t.Fatal(err)
       }
     }
-    return []byte(answer), nil
-  }
-  if got, err := load(native, typed); err != nil || !reflect.DeepEqual(got.value, evaluated.value) {
-    t.Errorf("the driver's own edge: %+v err=%v", got, err)
-  }
-  if _, err := os.Stat(prepared); !strings.HasPrefix(filepath.Base(prepared), "ttsc-strip-config-") || !errors.Is(err, fs.ErrNotExist) {
-    t.Errorf("the driver's own directory %q: %v", prepared, err)
+    t.Setenv("TTSC_NATIVE_PLUGIN_RECORD_ROOT", store)
+    prepared := ""
+    native.run = func(command *exec.Cmd) ([]byte, error) {
+      prepared = filepath.Dir(command.Args[len(command.Args)-1])
+      for _, name := range []string{"loader.mts", "tsconfig.json", "node_modules/ttsc/package.json"} {
+        if _, err := os.Stat(filepath.Join(prepared, filepath.FromSlash(name))); err != nil {
+          t.Errorf("the prepared directory misses %s: %v", name, err)
+        }
+      }
+      parent, parentErr := os.Stat(filepath.Dir(prepared))
+      own, ownErr := os.Stat(identities)
+      if stored := parentErr == nil && ownErr == nil && os.SameFile(parent, own); stored != (store != "") {
+        t.Errorf("record store %q: the loader was prepared at %q", store, prepared)
+      }
+      return []byte(answer), nil
+    }
+    if got, err := load(native, typed); err != nil || !reflect.DeepEqual(got.value, evaluated.value) {
+      t.Errorf("the driver's own edge: %+v err=%v", got, err)
+    }
+    if _, err := os.Stat(prepared); !strings.HasPrefix(filepath.Base(prepared), "ttsc-strip-config-") || !errors.Is(err, fs.ErrNotExist) {
+      t.Errorf("the driver's own directory %q: %v", prepared, err)
+    }
   }
   absent := exec.Command("ttsc-absent-program")
   absent.Stderr = os.Stderr
   if output, err := run(absent); !errors.Is(err, exec.ErrNotFound) || len(output) != 0 {
     t.Errorf("an absent program: output=%q err=%v", output, err)
+  }
+
+  // Without a pinned Node both formats run the one on PATH. NODE_PATH holds the
+  // modules of the config, the inherited value, or both, and no empty part.
+  t.Setenv("TTSC_NODE_BINARY", "")
+  outside := t.TempDir()
+  for _, scenario := range []struct{ directory, inherited, want string }{
+    {root, "", filepath.Join(root, "node_modules")},
+    {outside, "inherited", "inherited"},
+  } {
+    if scenario.directory == outside && stripFindNearestNodeModules(outside) != "" {
+      continue // An install above the temporary directory answers for it.
+    }
+    t.Setenv("NODE_PATH", scenario.inherited)
+    for _, name := range []string{"strip.config.cjs", "strip.config.ts"} {
+      edge := edgeOf(func(command *exec.Cmd) ([]byte, error) {
+        entries := []string{}
+        for _, entry := range command.Env {
+          if strings.HasPrefix(entry, "NODE_PATH=") {
+            entries = append(entries, entry)
+          }
+        }
+        if command.Args[0] != "node" || !reflect.DeepEqual(entries, []string{"NODE_PATH=" + scenario.want}) {
+          t.Errorf("%s with NODE_PATH %q: program %q, %q, want %q", name, scenario.inherited, command.Args[0], entries, scenario.want)
+        }
+        return []byte(answer), nil
+      })
+      edge.linkModules = func(string, string) error { return nil }
+      if _, err := load(edge, filepath.Join(scenario.directory, name)); err != nil {
+        t.Errorf("%s with NODE_PATH %q: %v", name, scenario.inherited, err)
+      }
+    }
   }
 
   // An account without the privilege for a symbolic link gets a junction.

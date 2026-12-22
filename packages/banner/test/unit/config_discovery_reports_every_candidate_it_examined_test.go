@@ -6,6 +6,7 @@ import (
   "os"
   "path/filepath"
   "reflect"
+  "strings"
   "testing"
 
   shared "github.com/samchon/ttsc/packages/banner/test/internal/shared"
@@ -28,8 +29,10 @@ import (
 //     content/physical proofs and withdrawal of ancestor observations; repeat.
 //  4. Remove that consumer config, replace the directory with NEARER BANNER and
 //     assert new text/file proofs and unchanged replacement observations.
+//  5. Place a second candidate beside the replacement and require the error
+//     together with the twelve absent names the search examined.
 //
-// @evidence contracts/testing.md#behavioral-verification Calls the actual native resolveBannerTextWithReporters through the shared test bridge. OUTER BANNER survives a nearer directory candidate with its kind/physical proofs. The same initially missing consumer path appearing as a regular JSON config selects NEARER BANNER with exact content/physical proofs and withdraws ancestor observations. After removing that consumer config, replacing the directory also selects NEARER BANNER with file proofs. Unchanged repetitions preserve each state's observations.
+// @evidence contracts/testing.md#behavioral-verification Calls the actual native resolveBannerText through the shared test bridge. OUTER BANNER survives a nearer directory candidate with its kind/physical proofs. The same initially missing consumer path appearing as a regular JSON config selects NEARER BANNER with exact content/physical proofs and withdraws ancestor observations. After removing that consumer config, replacing the directory also selects NEARER BANNER with file proofs. Unchanged repetitions preserve each state's observations. Two candidates in one directory end in the error that names both, after the absent names were reported.
 // @evidence contracts/testing.md#independent-expectations Authored OUTER BANNER and NEARER BANNER literals define selection. SHA-256 over the documented ttsc:host-input:directory NUL marker and literal replacement bytes defines hashes independently; filepath.EvalSymlinks observes physical identity. No expected observation comes from the prior product result, except the separate unchanged-state equality assertions.
 // @evidence contracts/testing.md#distinguishing-cases The same nearer missing path reports nil proofs before appearing as a selected file; this is distinct from the retained directory-to-file transition. Ancestor observations disappear once the nearer file wins. Repeated unchanged-directory and unchanged-file calls contrast with mutations. Hash/realpath callback keys identify rejected candidates; the selected-input callback only reports the loaded config, so no synthetic hostInputs envelope is asserted.
 // @evidence contracts/testing.md#execution-ownership JSON parsing, native discovery and proof callbacks run in the Go test process and need no installation, native producer, Program, watcher, IPC or child. t.TempDir owns fixture cleanup and t.Setenv restores the discovery anchor. Transform-cache generation identity and native envelope assembly retain separate owners.
@@ -149,5 +152,24 @@ func TestConfigDiscoveryReportsEveryCandidateItExamined(t *testing.T) {
   }
   if repeated := resolve(); !reflect.DeepEqual(repeated, replaced) {
     t.Fatalf("unchanged replacement observations differ: %#v != %#v", repeated, replaced)
+  }
+
+  // A search that ends ambiguous examined the nearer directory all the same.
+  shared.WriteFile(t, filepath.Join(middle, "banner.config.js"), "")
+  hashes, realpaths := map[string]*string{}, map[string]*string{}
+  _, err = shared.BannerResolveBannerTextWithReporters(
+    shared.ConfigLoaderEdge{},
+    map[string]any{}, consumer, filepath.Join(consumer, "tsconfig.json"),
+    func(file string) { t.Errorf("an ambiguous search reported the input %s", file) },
+    func(file string, value *string) { hashes[file] = value },
+    func(file string, value *string) { realpaths[file] = value },
+  )
+  if err == nil || !strings.Contains(err.Error(), "multiple banner config files found in "+middle+" (banner.config.json, banner.config.js)") {
+    t.Fatalf("two candidates: %v", err)
+  }
+  for _, values := range []map[string]*string{hashes, realpaths} {
+    if value, exists := values[missing]; !exists || value != nil || len(values) != 12 {
+      t.Fatalf("the ambiguous search reported %v, want the 7 absent names of %s and 5 of %s", values, consumer, middle)
+    }
   }
 }

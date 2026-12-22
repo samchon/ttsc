@@ -18,13 +18,13 @@ import (
 // projection must match the ordinary printer even for embedded statements and
 // for statements an earlier projection copied.
 //
-// 1. Compare text and maps with fresh in-place transforms for two policies.
+// 1. Compare text and maps with fresh in-place transforms for three policies, one of which removes only debugger statements.
 // 2. Chain both policies, so that the second reads the first one's copies.
 // 3. Change a plugin input and require fresh output from the same Program.
 // 4. Change a dependency, resolution, root membership and project reference, and require new Programs that stay lendable.
 //
 // @evidence contracts/testing.md#behavioral-verification The native Program pointer, source text, source map and plugin inputs expose compiler reuse and per-owner output independently.
-// @evidence contracts/testing.md#independent-expectations Ordinary in-place strip supplies the text and map oracle. Literal calls verify that each policy removes only its own statements.
+// @evidence contracts/testing.md#independent-expectations Ordinary in-place strip supplies the text and map oracle. For each policy one literal must stay and one must be gone, and main.ts must be declared complete in both modes.
 // @evidence contracts/testing.md#distinguishing-cases Different policies share one graph. In the chain the first policy empties a callback inside a statement the second removes; a projection that asks that copied statement for its parent leaves a semicolon the ordinary transform does not. Dependency bytes, a newly preferred module and additional roots invalidate the graph.
 // @evidence contracts/testing.md#execution-ownership The strip Go unit suite loads the registered plugin and compiler in-process over its private project, whose sources need only the ES5 library. The chain registers that same plugin value once more, behind the manifests of every other case. Each load has a new invocation snapshot.
 func TestSourceTransformReusesOnlyCompatiblePrograms(t *testing.T) {
@@ -34,9 +34,10 @@ func TestSourceTransformReusesOnlyCompatiblePrograms(t *testing.T) {
     "b.json":         config,
     "a.strip.json":   `{"calls":["console.log"]}`,
     "b.strip.json":   `{"calls":["console.warn"]}`,
+    "c.strip.json":   `{"statements":["debugger"]}`,
     "console.d.ts":   "declare const console: { log(value: unknown): void; warn(value: unknown): void };\n",
     "value/index.ts": "export const value = 1;\n",
-    "main.ts":        "import { value } from './value';\nconsole.log(value);\nif (value) console.warn(value);\nconsole.warn(() => { console.log(value); });\nexport { value };\n",
+    "main.ts":        "import { value } from './value';\nconsole.log(value);\nif (value) console.warn(value);\nconsole.warn(() => { console.log(value); });\ndebugger;\nexport { value };\n",
   })
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
   snapshot := filepath.Join(t.TempDir(), "snapshot.json")
@@ -83,6 +84,9 @@ func TestSourceTransformReusesOnlyCompatiblePrograms(t *testing.T) {
     if !slices.Equal(inputs, policies) {
       t.Fatalf("wrong owner inputs: got %v, want %v", inputs, policies)
     }
+    if complete := prog.TransformDependenciesFor(root).Complete; !slices.Contains(complete, "main.ts") {
+      t.Fatalf("strip with resident=%v declared only %v complete", resident, complete)
+    }
     if err := prog.PublishCompilationSnapshot(); err != nil {
       t.Fatal(err)
     }
@@ -96,14 +100,14 @@ func TestSourceTransformReusesOnlyCompatiblePrograms(t *testing.T) {
     return nil, "", ""
   }
   var prior *driver.Program
-  check := func(owner string, policies []string, keep string, reuse bool) {
+  check := func(owner string, policies []string, keep, gone string, reuse bool) {
     t.Helper()
     current, text, sourceMap := load(owner, policies, true, prior)
     if (prior != nil && current.TSProgram == prior.TSProgram) != reuse {
       t.Fatalf("owner %s: expected Program reuse %v", owner, reuse)
     }
     _, fresh, freshMap := load(owner, policies, false, nil)
-    if !strings.Contains(text, keep) || text != fresh || len(sourceMap) == 0 || sourceMap != freshMap {
+    if !strings.Contains(text, keep) || strings.Contains(text, gone) || text != fresh || len(sourceMap) == 0 || sourceMap != freshMap {
       t.Fatalf("owner %s: got %q %s, fresh %q %s", owner, text, sourceMap, fresh, freshMap)
     }
     if err := current.ReleaseContentMappers(); err != nil {
@@ -112,21 +116,22 @@ func TestSourceTransformReusesOnlyCompatiblePrograms(t *testing.T) {
     prior = current
   }
   a, b := []string{"a.strip.json"}, []string{"b.strip.json"}
-  check("a", a, "console.warn", false)
-  check("b", b, "console.log", true)
-  check("b", []string{"a.strip.json", "b.strip.json"}, "export { value }", true)
+  check("a", a, "console.warn", "console.log", false)
+  check("b", b, "console.log", "console.warn", true)
+  check("b", []string{"c.strip.json"}, "console.log", "debugger", true)
+  check("b", []string{"a.strip.json", "b.strip.json"}, "export { value }", "console.", true)
   shared.WriteFile(t, filepath.Join(root, "b.strip.json"), `{"calls":["console.log"]}`)
-  check("b", b, "console.warn", true)
+  check("b", b, "console.warn", "console.log", true)
   shared.WriteFile(t, filepath.Join(root, "value/index.ts"), "export const value = 2;\n")
-  check("a", a, "console.warn", false)
+  check("a", a, "console.warn", "console.log", false)
   shared.WriteFile(t, filepath.Join(root, "value.ts"), "export const value = 3;\n")
-  check("b", b, "console.warn", false)
+  check("b", b, "console.warn", "console.log", false)
   shared.WriteFile(t, filepath.Join(root, "extra.ts"), "export const extra = 0;\n")
   shared.WriteFile(t, filepath.Join(root, "extra.json"), `{"compilerOptions":{"composite":true,"lib":["ES5"]},"files":["extra.ts"]}`)
   shared.WriteFile(t, filepath.Join(root, "a.json"), strings.Replace(config, `"main.ts"`, `"main.ts","value.ts"`, 1))
-  check("a", a, "console.warn", false)
+  check("a", a, "console.warn", "console.log", false)
   shared.WriteFile(t, filepath.Join(root, "b.json"), strings.TrimSuffix(config, "}")+`,"references":[{"path":"./extra.json"}]}`)
-  check("b", b, "console.warn", false)
+  check("b", b, "console.warn", "console.log", false)
   if !prior.CanLend() {
     t.Fatal("a referenced project left the clean projection")
   }

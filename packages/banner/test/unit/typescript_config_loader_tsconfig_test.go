@@ -4,7 +4,6 @@ import (
   "encoding/json"
   "path/filepath"
   "reflect"
-  "strings"
   "testing"
 
   shared "github.com/samchon/ttsc/packages/banner/test/internal/shared"
@@ -22,10 +21,10 @@ import (
 //
 // 1. Write package scopes that agree with and override their ancestors.
 // 2. Generate the tsconfig for one config per scope and extension.
-// 3. Compare the module kind, the ambient types, the two files and the root above them.
+// 3. Compare the whole object, in which only the module kind and the config differ by row.
 //
-// @evidence contracts/testing.md#behavioral-verification For nine configs the generated JSON names CommonJS or ESNext, the types ["*"], exactly the loader and the config as files, and a slash-terminated rootDir both files start with.
-// @evidence contracts/testing.md#independent-expectations Node's rule fixes every module kind: the first manifest above the file bounds the scope, "type": "module" means ESM, and anything else means CommonJS. The two file paths are authored.
+// @evidence contracts/testing.md#behavioral-verification For nine configs the generated JSON equals one literal object: every compiler option with its value, no further option, CommonJS or ESNext as the module, and exactly the loader and the config as files.
+// @evidence contracts/testing.md#independent-expectations Node's rule fixes every module kind: the first manifest above the file bounds the scope, "type": "module" means ESM, and anything else means CommonJS. The options are written out here, the two file paths are authored, and rootDir is the volume of the loader directory with a slash.
 // @evidence contracts/testing.md#distinguishing-cases Nested manifests override in both directions, a directory without a manifest defers to its package, and a malformed manifest still ends the search. The .ts, .js, .cts and .mts rows separate extension from scope.
 // @evidence contracts/testing.md#execution-ownership The generator runs in the Go test process over ordinary manifests. The JSON is decoded, not compiled.
 func TestTypeScriptConfigLoaderTsconfig(t *testing.T) {
@@ -53,31 +52,28 @@ func TestTypeScriptConfigLoaderTsconfig(t *testing.T) {
     "cjs/banner.config.js":                 "CommonJS",
   } {
     config := filepath.Join(root, filepath.FromSlash(name))
-    var parsed struct {
-      CompilerOptions struct {
-        Module  string   `json:"module"`
-        RootDir string   `json:"rootDir"`
-        Types   []string `json:"types"`
-      } `json:"compilerOptions"`
-      Files []string `json:"files"`
-    }
+    var parsed map[string]any
     if err := json.Unmarshal([]byte(shared.BannerTypeScriptConfigLoaderTsconfig(loader, config, directory)), &parsed); err != nil {
       t.Fatalf("%s: %v", name, err)
     }
-    if parsed.CompilerOptions.Module != module {
-      t.Errorf("%s: module = %q, want %q", name, parsed.CompilerOptions.Module, module)
+    want := map[string]any{
+      "compilerOptions": map[string]any{
+        "allowImportingTsExtensions":      true,
+        "jsx":                             "preserve",
+        "module":                          module,
+        "moduleResolution":                "bundler",
+        "outDir":                          filepath.ToSlash(directory) + "/out",
+        "rewriteRelativeImportExtensions": true,
+        "rootDir":                         filepath.ToSlash(filepath.VolumeName(directory)) + "/",
+        "skipLibCheck":                    true,
+        "strict":                          true,
+        "target":                          "ES2022",
+        "types":                           []any{"*"},
+      },
+      "files": []any{filepath.ToSlash(loader), filepath.ToSlash(config)},
     }
-    if !reflect.DeepEqual(parsed.CompilerOptions.Types, []string{"*"}) {
-      t.Errorf(`%s: types = %#v, want ["*"]`, name, parsed.CompilerOptions.Types)
-    }
-    if want := []string{filepath.ToSlash(loader), filepath.ToSlash(config)}; !reflect.DeepEqual(parsed.Files, want) {
-      t.Errorf("%s: files = %#v, want %#v", name, parsed.Files, want)
-    }
-    rootDir := parsed.CompilerOptions.RootDir
-    for _, file := range parsed.Files {
-      if !strings.HasSuffix(rootDir, "/") || !strings.HasPrefix(file, rootDir) {
-        t.Errorf("%s: rootDir %q does not contain %q", name, rootDir, file)
-      }
+    if !reflect.DeepEqual(parsed, want) {
+      t.Errorf("%s: tsconfig = %v, want %v", name, parsed, want)
     }
   }
 }

@@ -44,17 +44,26 @@ var allowedTsconfigKeys = map[string]struct{}{
   "transform":  {},
 }
 
-// loadStripConfigMapWithReporters validates the tsconfig plugin entry and loads
-// the strip configuration from either an explicit configFile or an
-// auto-discovered strip.config.* file. It returns the raw config map ready for
-// parseStrip, which applies the built-in defaults to an empty one.
+// hostInputReporter receives what the loading of a configuration read. A
+// driver.PluginContext is one, so the plugin hands its whole context over and
+// no single report can be left out or exchanged for another.
+type hostInputReporter interface {
+  ReportHostInput(file string)
+  ReportHostInputHash(file string, hash *string)
+  ReportHostInputRealpath(file string, realpath *string)
+  ReportObservationIncomplete()
+}
+
+// loadStripConfigMap validates the tsconfig plugin entry and loads the strip
+// configuration from either an explicit configFile or an auto-discovered
+// strip.config.* file. It returns the raw config map ready for parseStrip,
+// which applies the built-in defaults to an empty one.
 //
-// The reporters declare the exact known configuration inputs: the evaluated
+// The reporter receives the exact known configuration inputs: the evaluated
 // config and everything its evaluation read, and the discovery candidates that
-// were rejected on the way. Optional incomplete reporters disclose unavailable
-// public resolution observation separately from a moved input's missing proof;
-// the evaluated value remains usable.
-func loadStripConfigMapWithReporters(edge configLoaderEdge, pluginConfig map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter, realpathReporter func(string, *string), incompleteReporters ...func()) (map[string]any, error) {
+// were rejected on the way. An incomplete observation is reported separately
+// from a moved input's missing proof; the evaluated value remains usable.
+func loadStripConfigMap(edge configLoaderEdge, pluginConfig map[string]any, cwd, tsconfigPath string, reporter hostInputReporter) (map[string]any, error) {
   // Reject any key that @ttsc/strip does not recognise. This surfaces
   // stale inline keys (calls, statements) with a clear error so users
   // migrate to a config file instead of silently using defaults.
@@ -87,7 +96,7 @@ func loadStripConfigMapWithReporters(edge configLoaderEdge, pluginConfig map[str
     // defaults path below: a search that ended empty examined them just the
     // same, and falling back to the built-in defaults is exactly the state a
     // config appearing later would change.
-    driver.ReportRejectedConfigCandidates(probed, hashReporter, realpathReporter)
+    driver.ReportRejectedConfigCandidates(probed, reporter.ReportHostInputHash, reporter.ReportHostInputRealpath)
     if err != nil {
       return nil, err
     }
@@ -104,14 +113,7 @@ func loadStripConfigMapWithReporters(edge configLoaderEdge, pluginConfig map[str
   if err != nil {
     return nil, err
   }
-  reportStripConfigInputs(loaded.inputs, loaded.hashes, loaded.realpaths, reporter, hashReporter, realpathReporter)
-  if !loaded.complete {
-    for _, report := range incompleteReporters {
-      if report != nil {
-        report()
-      }
-    }
-  }
+  reportStripConfigInputs(loaded, reporter)
   cfg, ok := loaded.value.(map[string]any)
   if !ok {
     return nil, fmt.Errorf("@ttsc/strip: config file %s must export an object", configFilePath)
@@ -214,24 +216,20 @@ func loadStripConfigFileWithInputs(edge configLoaderEdge, location, resolutionRo
   }
 }
 
-func reportStripConfigInputs(inputs []string, hashes, realpaths map[string]*string, reporter func(string), hashReporter, realpathReporter func(string, *string)) {
-  if reporter == nil && hashReporter == nil && realpathReporter == nil {
-    return
+// reportStripConfigInputs reports every input of one load. An input without a
+// proof is reported by its path alone, which declines its reuse.
+func reportStripConfigInputs(loaded stripLoadedConfig, reporter hostInputReporter) {
+  for _, input := range loaded.inputs {
+    reporter.ReportHostInput(input)
+    if hash, ok := loaded.hashes[input]; ok {
+      reporter.ReportHostInputHash(input, hash)
+    }
+    if realpath, ok := loaded.realpaths[input]; ok {
+      reporter.ReportHostInputRealpath(input, realpath)
+    }
   }
-  for _, input := range inputs {
-    if reporter != nil {
-      reporter(input)
-    }
-    if hashReporter != nil {
-      if hash, ok := hashes[input]; ok {
-        hashReporter(input, hash)
-      }
-    }
-    if realpathReporter != nil {
-      if realpath, ok := realpaths[input]; ok {
-        realpathReporter(input, realpath)
-      }
-    }
+  if !loaded.complete {
+    reporter.ReportObservationIncomplete()
   }
 }
 

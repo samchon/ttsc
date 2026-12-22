@@ -21,10 +21,10 @@ import (
 // 2. Resolve from the config file and the project root.
 // 3. Compare with the compiler the layout places, or with none.
 //
-// @evidence contracts/testing.md#behavioral-verification For nine layouts the resolver returns the exact executable path the fixture wrote, or nothing. It reaches a compiler beside the config, one at the project root only, one beside a linked install's real directory and one whose manifest starts with a byte order mark. It keeps a pinned path verbatim and refuses an install without TypeScript, platform package or executable.
+// @evidence contracts/testing.md#behavioral-verification For ten layouts the resolver returns the exact executable path the fixture wrote, or nothing. It reaches a compiler beside the config, one at the project root only, one beside the real directory of an install linked by an absolute or a relative target and one whose manifest starts with a byte order mark. It keeps a pinned path verbatim and refuses an install without TypeScript, platform package or executable.
 // @evidence contracts/testing.md#independent-expectations The fixture lays out npm's typescript manifest and platform package itself, and pnpm's store places that package beside the real directory, not the link. Node skips a byte order mark in package.json. The platform names have their own literal table.
 // @evidence contracts/testing.md#distinguishing-cases The nested and the pinned row each compete with a usable root install. The marked manifest differs from the plain one by U+FEFF alone. Each incomplete row removes one more part than the next. Native aliases beside a JavaScript compiler have their own case.
-// @evidence contracts/testing.md#execution-ownership The resolver runs in the Go test process over manifests and empty executables. One row links a directory, through a junction on Windows. No compiler is started.
+// @evidence contracts/testing.md#execution-ownership The resolver runs in the Go test process over manifests and empty executables. Two rows link a directory, on Windows through a junction where a symbolic link is refused. No compiler is started.
 func TestResolveConfigTsgoFollowsTheConfigThenTheProject(t *testing.T) {
   platform, arch := shared.BannerNodePlatformPair()
   for _, scenario := range []struct {
@@ -61,6 +61,20 @@ func TestResolveConfigTsgoFollowsTheConfigThenTheProject(t *testing.T) {
         t.Fatal(err)
       }
       linkDirectory(t, filepath.Join(store, "node_modules", "typescript"), link)
+      return want
+    }},
+    {"behind a relative link", "project/banner.config.ts", func(t *testing.T, base string) string {
+      store := filepath.Join(base, ".store", "typescript@5")
+      want := shared.SeedProjectTypeScript(t, store)
+      link := filepath.Join(base, "project", "node_modules", "typescript")
+      if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+        t.Fatal(err)
+      }
+      // A junction holds no relative target, so an account without the
+      // privilege for a symbolic link repeats the row above.
+      if err := os.Symlink(filepath.Join("..", "..", ".store", "typescript@5", "node_modules", "typescript"), link); err != nil {
+        linkDirectory(t, filepath.Join(store, "node_modules", "typescript"), link)
+      }
       return want
     }},
     {"pinned by the environment", "project/banner.config.ts", func(t *testing.T, base string) string {

@@ -83,7 +83,7 @@ func validateBannerConfig(config map[string]any) error {
 // directory stays on the config volume, with Windows junctions used when native
 // symlink creation is unavailable.
 func (plugin) SourcePreamble(ctx driver.PluginContext) (string, error) {
-  preamble, err := parseBannerWithReporters(ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx.ReportHostInput, ctx.ReportHostInputHash, ctx.ReportHostInputRealpath, ctx.ReportObservationIncomplete)
+  preamble, err := parseBanner(ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx)
   if err != nil {
     return "", err
   }
@@ -97,13 +97,21 @@ func (plugin) SourcePreamble(ctx driver.PluginContext) (string, error) {
   return preamble, nil
 }
 
-// parseBannerWithReporters resolves banner text and formats it as a JSDoc block
-// comment, stripping trailing blank lines first, while forwarding exact config
+// hostInputReporter receives what the resolution of a banner read. A
+// driver.PluginContext is one, so the plugin hands its whole context over and
+// no single report can be left out or exchanged for another.
+type hostInputReporter interface {
+  ReportHostInput(file string)
+  ReportHostInputHash(file string, hash *string)
+  ReportHostInputRealpath(file string, realpath *string)
+  ReportObservationIncomplete()
+}
+
+// parseBanner resolves banner text and formats it as a JSDoc block comment,
+// stripping trailing blank lines first, while forwarding exact config
 // witnesses.
-// Optional incomplete reporters disclose unavailable public resolution observation
-// without deleting known witnesses or treating an evaluated value as a failure.
-func parseBannerWithReporters(config map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter func(string, *string), realpathReporter func(string, *string), incompleteReporters ...func()) (string, error) {
-  text, err := resolveBannerTextWithReporters(nativeConfigLoaderEdge(), config, cwd, tsconfigPath, reporter, hashReporter, realpathReporter, incompleteReporters...)
+func parseBanner(config map[string]any, cwd, tsconfigPath string, reporter hostInputReporter) (string, error) {
+  text, err := resolveBannerText(nativeConfigLoaderEdge(), config, cwd, tsconfigPath, reporter)
   if err != nil {
     return "", err
   }
@@ -134,18 +142,18 @@ func sanitizeJSDocLine(line string) string {
   return strings.ReplaceAll(line, "*/", "* /")
 }
 
-// resolveBannerTextWithReporters extracts the banner text from the plugin
-// config. The entry is validated first: only the "configFile" key (plus
-// framework keys) is accepted. When "configFile" is present its value is
-// resolved to an absolute path and loaded; when absent the upward-walk
-// discovery is used. Returns an error when the config is invalid or no banner
-// text can be found.
+// resolveBannerText extracts the banner text from the plugin config. The entry
+// is validated first: only the "configFile" key (plus framework keys) is
+// accepted. When "configFile" is present its value is resolved to an absolute
+// path and loaded; when absent the upward-walk discovery is used. Returns an
+// error when the config is invalid or no banner text can be found.
 //
 // The discovery base directory doubles as the resolution root the config loader
 // anchors its toolchain lookup on; see configToolAnchors. Configuration value
-// loading stays separate from observation capability: incomplete reports cannot
-// restore a missing input proof.
-func resolveBannerTextWithReporters(edge configLoaderEdge, config map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter func(string, *string), realpathReporter func(string, *string), incompleteReporters ...func()) (string, error) {
+// loading stays separate from observation capability: an incomplete observation
+// is reported beside the known witnesses, which it neither deletes nor
+// restores, and the evaluated value stays usable.
+func resolveBannerText(edge configLoaderEdge, config map[string]any, cwd, tsconfigPath string, reporter hostInputReporter) (string, error) {
   if err := validateBannerConfig(config); err != nil {
     return "", err
   }
@@ -164,7 +172,7 @@ func resolveBannerTextWithReporters(edge configLoaderEdge, config map[string]any
     // ambiguous or empty examined them just the same, and a consumer that learns
     // of them can invalidate a generation the next search would answer
     // differently.
-    driver.ReportRejectedConfigCandidates(probed, hashReporter, realpathReporter)
+    driver.ReportRejectedConfigCandidates(probed, reporter.ReportHostInputHash, reporter.ReportHostInputRealpath)
     if err != nil {
       return "", err
     }
@@ -177,14 +185,7 @@ func resolveBannerTextWithReporters(edge configLoaderEdge, config map[string]any
   if err != nil {
     return "", err
   }
-  reportBannerConfigInputs(loaded.inputs, loaded.hashes, loaded.realpaths, reporter, hashReporter, realpathReporter)
-  if !loaded.complete {
-    for _, report := range incompleteReporters {
-      if report != nil {
-        report()
-      }
-    }
-  }
+  reportBannerConfigInputs(loaded, reporter)
   text, ok, err := bannerTextFromConfigValue(loaded.value, filepath.Base(location))
   if err != nil {
     return "", err
@@ -323,24 +324,20 @@ func loadBannerConfigFileWithInputs(edge configLoaderEdge, location, resolutionR
   return loadBannerTypeScriptConfigFileWithInputs(edge, location, resolutionRoot)
 }
 
-func reportBannerConfigInputs(inputs []string, hashes, realpaths map[string]*string, reporter func(string), hashReporter, realpathReporter func(string, *string)) {
-  if reporter == nil && hashReporter == nil && realpathReporter == nil {
-    return
+// reportBannerConfigInputs reports every input of one load. An input without a
+// proof is reported by its path alone, which declines its reuse.
+func reportBannerConfigInputs(loaded bannerLoadedConfig, reporter hostInputReporter) {
+  for _, input := range loaded.inputs {
+    reporter.ReportHostInput(input)
+    if hash, ok := loaded.hashes[input]; ok {
+      reporter.ReportHostInputHash(input, hash)
+    }
+    if realpath, ok := loaded.realpaths[input]; ok {
+      reporter.ReportHostInputRealpath(input, realpath)
+    }
   }
-  for _, input := range inputs {
-    if reporter != nil {
-      reporter(input)
-    }
-    if hashReporter != nil {
-      if hash, ok := hashes[input]; ok {
-        hashReporter(input, hash)
-      }
-    }
-    if realpathReporter != nil {
-      if realpath, ok := realpaths[input]; ok {
-        realpathReporter(input, realpath)
-      }
-    }
+  if !loaded.complete {
+    reporter.ReportObservationIncomplete()
   }
 }
 

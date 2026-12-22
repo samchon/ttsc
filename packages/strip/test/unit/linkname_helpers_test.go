@@ -27,8 +27,63 @@ type configLoaderEdge struct {
 //go:linkname stripNativeConfigLoaderEdge github.com/samchon/ttsc/packages/strip/driver.nativeConfigLoaderEdge
 func stripNativeConfigLoaderEdge() configLoaderEdge
 
-//go:linkname stripLoadStripConfigMapWithReporters github.com/samchon/ttsc/packages/strip/driver.loadStripConfigMapWithReporters
-func stripLoadStripConfigMapWithReporters(edge configLoaderEdge, pluginConfig map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter, realpathReporter func(string, *string), incompleteReporters ...func()) (map[string]any, error)
+// hostInputReporter mirrors the driver's unexported interface method for method.
+type hostInputReporter interface {
+  ReportHostInput(file string)
+  ReportHostInputHash(file string, hash *string)
+  ReportHostInputRealpath(file string, realpath *string)
+  ReportObservationIncomplete()
+}
+
+// hostInputReports is the reporter a case observes. A nil function is a report
+// the case does not look at.
+type hostInputReports struct {
+  input      func(string)
+  hash       func(string, *string)
+  realpath   func(string, *string)
+  incomplete []func()
+}
+
+func (r hostInputReports) ReportHostInput(file string) {
+  if r.input != nil {
+    r.input(file)
+  }
+}
+
+func (r hostInputReports) ReportHostInputHash(file string, hash *string) {
+  if r.hash != nil {
+    r.hash(file, hash)
+  }
+}
+
+func (r hostInputReports) ReportHostInputRealpath(file string, realpath *string) {
+  if r.realpath != nil {
+    r.realpath(file, realpath)
+  }
+}
+
+func (r hostInputReports) ReportObservationIncomplete() {
+  for _, report := range r.incomplete {
+    report()
+  }
+}
+
+//go:linkname stripLoadStripConfigMapReporting github.com/samchon/ttsc/packages/strip/driver.loadStripConfigMap
+func stripLoadStripConfigMapReporting(edge configLoaderEdge, pluginConfig map[string]any, cwd, tsconfigPath string, reporter hostInputReporter) (map[string]any, error)
+
+// stripLoadStripConfigMapWithReporters loads the config and hands every report
+// to the function of its kind.
+func stripLoadStripConfigMapWithReporters(edge configLoaderEdge, pluginConfig map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter, realpathReporter func(string, *string), incompleteReporters ...func()) (map[string]any, error) {
+  return stripLoadStripConfigMapReporting(edge, pluginConfig, cwd, tsconfigPath, hostInputReports{
+    input:      reporter,
+    hash:       hashReporter,
+    realpath:   realpathReporter,
+    incomplete: incompleteReporters,
+  })
+}
+
+//go:linkname stripFindNearestNodeModules github.com/samchon/ttsc/packages/strip/driver.stripFindNearestNodeModules
+func stripFindNearestNodeModules(start string) string
 
 // stripLoadStripConfigMap loads the config without observing its inputs. Its edge
 // is empty, so a config that needs a process or a loader directory fails here.
