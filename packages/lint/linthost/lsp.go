@@ -288,12 +288,12 @@ func runLSPProjectDiagnosticsWithIO(args []string, stdout, stderr io.Writer) int
 // instead of clearing it with a broken evaluation.
 func computeLSPProjectDiagnostics(opts *lspCommandOptions) (*lspProjectDiagnostics, int) {
   stderr := opts.stderrWriter()
-  rules, generation, err := loadEditorRules(opts.pluginsJSON, opts.cwd, opts.tsconfig, "", false)
+  rules, generation, err := loadEditorRules(opts, false)
   if err != nil {
     fmt.Fprintln(stderr, err)
     return nil, 2
   }
-  engine := engineFor(rules, generation, false, opts.cwd)
+  engine := lintEngineFor(rules, generation, opts.cwd)
   if err := engine.ConfigError(); err != nil {
     fmt.Fprintln(stderr, err)
     return nil, 2
@@ -309,7 +309,7 @@ func computeLSPProjectDiagnostics(opts *lspCommandOptions) (*lspProjectDiagnosti
   if prog == nil {
     return nil, 0
   }
-  detach := bindEditorCycle(prog, engine)
+  detach := bindEditorCycle(prog, engine, false)
   defer detach()
   publication := &lspProjectDiagnostics{
     URI:         fileURL(prog.identity.LogicalConfigPath),
@@ -328,7 +328,7 @@ func computeLSPProjectDiagnostics(opts *lspCommandOptions) (*lspProjectDiagnosti
 // from RunLSPDiagnostics so the resident lsp-serve loop can produce the same
 // result against a warm Program without re-parsing per verb.
 func computeLSPDiagnostics(opts *lspCommandOptions) (lspDiagnosticsResult, int) {
-  findings, prog, closeProgram, code := lspFindings(opts, false)
+  found, prog, closeProgram, code := lspFindings(opts, true, false)
   if closeProgram != nil {
     defer closeProgram()
   }
@@ -336,7 +336,7 @@ func computeLSPDiagnostics(opts *lspCommandOptions) (lspDiagnosticsResult, int) 
     return lspDiagnosticsResult{}, code
   }
   result := lspDiagnosticsResult{Document: []lspDiagnostic{}}
-  for _, finding := range filterFindingsForPath(findings, mustFilePathFromURI(opts.uri)) {
+  for _, finding := range filterFindingsForPath(found.lint, mustFilePathFromURI(opts.uri)) {
     result.Document = append(result.Document, findingToLSPDiagnostic(finding))
   }
   if prog != nil && prog.projectCycle != nil && len(prog.projectCycle.results.byName) > 0 {
@@ -358,12 +358,12 @@ func computeLSPDiagnostics(opts *lspCommandOptions) (lspDiagnosticsResult, int) 
 // or outside-project targets yield no actions; evaluation failures return 2.
 //
 // @evidence contracts/common.md#principled-implementation Context kind filters select supported action categories, valid ranges delimit suggestions, and actual fixable findings determine availability. Suggestion commands retain source hashes and exact finding/edit fingerprints so execution can reject stale choices.
-// @evidence contracts/common.md#clear-and-simple-design Shared findings feed separate suggestion, fix-all and format constructors; request filtering occurs before project work when no supported kind can apply.
+// @evidence contracts/common.md#clear-and-simple-design The lint engine's findings feed the suggestion and fix-all constructors, and the format engine's feed the format constructor; request filtering occurs before project work when no supported kind can apply.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Actions are based on current rule findings rather than canned fixes. node_modules and physical project containment preserve the real edit boundary instead of relying on document spelling alone.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish range-limited suggestions from document-wide actions and describe excluded/error outcomes; helper comments explain fingerprint purpose under documentation-skill guidance.
 // @evidence contracts/portability.md#os-neutral-implementation URI decoding and native project containment use filepath and resolved physical anchors; commands retain the editor URI separately for returned edits. No filename is interpolated into shell text.
 // @evidence contracts/performance.md#efficient-algorithms Context/range JSON and native target guards are processed before the irrelevant/excluded early return. Otherwise owning config/Program acquisition, one project cycle, and a document-scoped file walk on the requested target (falling back to the full lint source set only when contributor file rules run alongside an active project rule so sibling live ProjectRuleResult.Report/Fail contributions reach project finalization) precede finding/filter passes, memoized per-SourceFile physical-path resolution and suggestion construction. Each immutable SourceFile content hash is shared within the response, but range endpoints still scan UTF-16 line prefixes and every emitted suggestion hashes its finding/edit payload and serializes URI/selection bytes. Work and temporary space include all source, finding, suggestion/edit and final JSON dimensions; no complete linear-byte or fixed-command bound is claimed.
-// @evidence contracts/performance.md#reuse-equivalent-work Within one response, suggestions from the same immutable SourceFile share its content hash and line map. Rule loading uses acquireRules for dependency- and discovery-validated resident memo reuse, and resident acquisition remains the owning Program reuse boundary; an action's hash does not authorize stale execution.
+// @evidence contracts/performance.md#reuse-equivalent-work Within one response, suggestions from the same immutable SourceFile share its content hash and line map. In the resident daemon, lint findings come from the engine and file cache that diagnostics use, and format findings from an engine kept while its rules and format defaults stand. Rule loading reuses the dependency- and discovery-validated resident memo, and resident acquisition remains the owning Program reuse boundary; an action's hash does not authorize stale execution.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The computation defers the returned acquisition callback; one-shot close drops the standalone checker while resident Program ownership stays with its host. Source-hash maps and action/serialized-selection buffers are response-local. Returned commands carry plain selection data, not AST or compiler lease pointers, although titles/messages can share string backing with findings. The current Program can retain its latest project-cycle memo, and delegated caches retain separate state; no suggestion/output-byte cap, independent response-history cache or caller deadline is introduced.
 func RunLSPCodeActions(args []string) int {
   return runLSPCodeActionsWithIO(args, os.Stdout, os.Stderr)
@@ -401,16 +401,16 @@ func computeLSPCodeActions(opts *lspCommandOptions) ([]lspCodeAction, int) {
   if lspProjectTargetOutsideCwd(opts) {
     return []lspCodeAction{}, 0
   }
-  findings, _, closeProgram, code := lspFindings(opts, acceptsFormat)
+  found, _, closeProgram, code := lspFindings(opts, acceptsLint || acceptsQuickFix, acceptsFormat)
   if closeProgram != nil {
     defer closeProgram()
   }
   if code != 0 {
     return nil, code
   }
-  findings = filterFindingsForPath(findings, mustFilePathFromURI(opts.uri))
-  lintFindings := filterLintFindings(findings)
-  formatFindings := filterFormatFindings(findings)
+  target := mustFilePathFromURI(opts.uri)
+  lintFindings := filterLintFindings(filterFindingsForPath(found.lint, target))
+  formatFindings := filterFormatFindings(filterFindingsForPath(found.format, target))
   var actions []lspCodeAction
   if acceptsQuickFix {
     actions = append(actions, lspSuggestionCodeActions(opts, lintFindings, quickFixRange)...)
@@ -584,74 +584,86 @@ func parseLSPCommandOptionsWithIO(name string, args []string, stderr io.Writer) 
   }, true
 }
 
-func lspFindings(opts *lspCommandOptions, includeFormatDefaults bool) ([]*Finding, *program, func(), int) {
+// lspDocumentFindings are the findings one request collected. Each list can
+// also name other files and rules of the other kind; the caller filters them.
+type lspDocumentFindings struct {
+  lint   []*Finding
+  format []*Finding
+}
+
+// lspFindings runs the rules a document request needs over one Program. lint
+// and format select the engines.
+//
+// The lint findings come from the engine that diagnostics use, so a request
+// about an unchanged document reads what the previous one kept (#2271). A
+// contributor format rule can read project results, and its engine therefore
+// runs the lint rules too. That engine then answers for both lists, because a
+// second evaluation of the project rules would repeat the first.
+func lspFindings(opts *lspCommandOptions, lint bool, format bool) (lspDocumentFindings, *program, func(), int) {
   stderr := opts.stderrWriter()
+  found := lspDocumentFindings{}
   if opts.uri == "" {
     fmt.Fprintln(stderr, "@ttsc/lint: lsp command requires --uri")
-    return nil, nil, nil, 2
+    return found, nil, nil, 2
   }
   target, err := filePathFromURI(opts.uri)
   if err != nil {
     fmt.Fprintln(stderr, err)
-    return nil, nil, nil, 2
+    return found, nil, nil, 2
   }
-  rules, generation, err := loadEditorRules(
-    opts.pluginsJSON,
-    opts.cwd,
-    opts.tsconfig,
-    target,
-    includeFormatDefaults,
-  )
+  rules, generation, err := loadEditorRules(opts, format)
   if err != nil {
     fmt.Fprintln(stderr, err)
-    return nil, nil, nil, 2
+    return found, nil, nil, 2
   }
-  engine := engineFor(rules, generation, includeFormatDefaults, opts.cwd)
-  if err := engine.ConfigError(); err != nil {
-    fmt.Fprintln(stderr, err)
-    return nil, nil, nil, 2
+  var lintEngine, formatEngine *Engine
+  if format {
+    formatEngine, err = formatEngineFor(rules, generation, target, opts.cwd)
+    if err != nil {
+      fmt.Fprintln(stderr, err)
+      return found, nil, nil, 2
+    }
   }
-  engine.resetUnknownDirectives()
-  prog, parseDiags, closeProgram, err := acquireProgram(opts, engine.needsStandalone)
+  formatRunsLint := format && formatEngine.hasContributorFileRules
+  if lint && !formatRunsLint {
+    lintEngine = lintEngineFor(rules, generation, opts.cwd)
+  }
+  needsStandalone := false
+  for _, engine := range []*Engine{lintEngine, formatEngine} {
+    if engine == nil {
+      continue
+    }
+    if err := engine.ConfigError(); err != nil {
+      fmt.Fprintln(stderr, err)
+      return found, nil, nil, 2
+    }
+    engine.resetUnknownDirectives()
+    needsStandalone = needsStandalone || engine.needsStandalone
+  }
+  prog, parseDiags, closeProgram, err := acquireProgram(opts, needsStandalone)
   if err != nil {
     fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
-    return nil, nil, nil, 2
+    return found, nil, nil, 2
   }
   if len(parseDiags) > 0 {
     // tsgo already owns parse diagnostics in the upstream LSP process.
-    return nil, prog, closeProgram, 0
+    return found, prog, closeProgram, 0
   }
-  detach := bindEditorCycle(prog, engine)
-  defer detach()
-  findings := prog.runDocumentLintCycle(engine, target)
-  return findings, prog, closeProgram, 0
-}
-
-// loadLSPCommandRules constructs the resolver shared by every LSP command
-// path. Format requests use the same missing-config fallback, documented
-// defaults, editor overrides, and language precedence as the CLI formatter and
-// in-memory buffer formatter; lint-only requests retain the strict lint loader.
-// formatTarget is the real editor document even when cwd/tsconfig point at the
-// temporary workspace used by the disk execute-command path.
-func loadLSPCommandRules(
-  pluginsJSON string,
-  cwd string,
-  tsconfigPath string,
-  formatTarget string,
-  includeFormatDefaults bool,
-) (RuleResolver, error) {
-  if !includeFormatDefaults {
-    return acquireRules(pluginsJSON, cwd, tsconfigPath)
+  run := func(engine *Engine, format bool) []*Finding {
+    detach := bindEditorCycle(prog, engine, format)
+    defer detach()
+    return prog.runDocumentLintCycle(engine, target)
   }
-  rules, err := loadFormatRules(pluginsJSON, cwd, tsconfigPath)
-  if err != nil {
-    return nil, err
+  if lintEngine != nil {
+    found.lint = run(lintEngine, false)
   }
-  return newFormatCommandResolver(
-    rules,
-    filepath.Dir(formatTarget),
-    vscodeLanguageID(formatTarget),
-  )
+  if formatEngine != nil {
+    found.format = run(formatEngine, true)
+    if formatRunsLint {
+      found.lint = found.format
+    }
+  }
+  return found, prog, closeProgram, 0
 }
 
 func mustFilePathFromURI(uri string) string {
@@ -947,15 +959,14 @@ func lspWorkspaceEditForSuggestion(opts *lspCommandOptions) (*lspWorkspaceEdit, 
   if current, ok := readSourceText(physicalTarget); !ok || lspSourceHash(current) != selection.SourceHash {
     return nil, 0
   }
-  findings, _, closeProgram, code := lspFindings(opts, false)
+  found, _, closeProgram, code := lspFindings(opts, true, false)
   if closeProgram != nil {
     defer closeProgram()
   }
   if code != 0 {
     return nil, code
   }
-  findings = filterFindingsForPath(findings, physicalTarget)
-  for _, finding := range findings {
+  for _, finding := range filterFindingsForPath(found.lint, physicalTarget) {
     if finding == nil || finding.Rule != selection.Rule ||
       finding.Message != selection.Message ||
       finding.Pos != selection.Pos || finding.End != selection.End ||
@@ -1037,11 +1048,18 @@ func lspWorkspaceEditForCommand(opts *lspCommandOptions) (*lspWorkspaceEdit, int
     fmt.Fprintf(stderr, "@ttsc/lint: cannot read %s\n", target)
     return nil, 2
   }
-  return lspWorkspaceEditForSeededCommand(opts, target, original, nil)
+  engine, err := commandEngine(opts, target)
+  if err != nil {
+    fmt.Fprintln(stderr, err)
+    return nil, 2
+  }
+  return lspWorkspaceEditForSeededCommand(opts, target, original, nil, engine)
 }
 
-// lspWorkspaceEditForSeededCommand runs a command in the ordinary temporary
-// project while optionally replacing the target copy with editor-owned text.
+// lspWorkspaceEditForSeededCommand runs a command over the whole project while
+// optionally replacing the target with editor-owned text. An engine whose rules
+// all declare a cache scope runs on an overlay. A rule that declares none can
+// read the document from disk, so it gets a temporary copy of the project.
 // original is always the document against which the returned full-document
 // edit is measured. A non-nil sourceOverlay is written only inside the
 // temporary workspace, so type-aware contributor rules receive a real Program
@@ -1053,10 +1071,11 @@ func lspWorkspaceEditForSeededCommand(
   target string,
   original string,
   sourceOverlay *string,
+  engine *Engine,
 ) (*lspWorkspaceEdit, int) {
   stderr := opts.stderrWriter()
-  if edit, code, handled := lspTryOverlayCommand(opts, target, original, sourceOverlay); handled {
-    return edit, code
+  if !engine.hasUncacheableRules {
+    return lspOverlayCommand(opts, target, original, sourceOverlay, engine)
   }
   // These private transitions observe the existing operations, including
   // cleanup. They do not add a deadline or replace the command's response.
@@ -1095,25 +1114,29 @@ func lspWorkspaceEditForSeededCommand(
 
   pluginsJSON := remapLSPPluginsJSONForTempWorkspace(opts.pluginsJSON, opts.cwd, tempRoot)
   observation.record("lsp-command-rules-started", map[string]any{"tempRoot": tempRoot})
-  rules, err := loadLSPCommandRules(
-    pluginsJSON,
-    tempRoot,
-    tempTsconfig,
-    target,
-    opts.command == commandFormatDocument,
-  )
+  // The copy serves one command. Its rules bypass the daemon's memo, whose one
+  // slot belongs to the real project (#2272).
+  formats := opts.command == commandFormatDocument
+  rules, err := loadRules(pluginsJSON, tempRoot, tempTsconfig)
+  rules, err = orFormatDefaults(rules, err, formats)
   observation.record("lsp-command-rules-returned", map[string]any{"error": fmt.Sprint(err)})
   if err != nil {
     fmt.Fprintln(stderr, err)
     return nil, 2
   }
-  engine := newEngineWithResolver(rules, opts.command == commandFormatDocument)
-  if err := engine.ConfigError(); err != nil {
+  // The seeded command's Program opens in the temporary workspace.
+  if formats {
+    engine, err = formatEngineFor(rules, 0, target, tempRoot)
+  } else {
+    engine = lintEngineFor(rules, 0, tempRoot)
+  }
+  if err == nil {
+    err = engine.ConfigError()
+  }
+  if err != nil {
     fmt.Fprintln(stderr, err)
     return nil, 2
   }
-  // The seeded command's Program opens in the temporary workspace.
-  engine.SetCurrentDirectory(tempRoot)
   needsRuleChecker := engine.needsStandalone
   maxPasses := maxFixPasses
   if opts.command == commandFormatDocument {
@@ -1226,23 +1249,11 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
     return nil, 0
   }
 
-  resolver, err := loadLSPCommandRules(
-    opts.pluginsJSON,
-    opts.cwd,
-    opts.tsconfig,
-    target,
-    true,
-  )
+  engine, err := commandEngine(opts, target)
   if err != nil {
     fmt.Fprintln(stderr, err)
     return nil, 2
   }
-  engine := newEngineWithResolver(resolver, true)
-  if err := engine.ConfigError(); err != nil {
-    fmt.Fprintln(stderr, err)
-    return nil, 2
-  }
-  engine.SetCurrentDirectory(opts.cwd)
   if engine.NeedsTypeChecker() {
     // Contributor format rules conservatively require a checker. Seed the
     // dirty text into the temporary project so the checker, findings, fix
@@ -1257,6 +1268,7 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
       target,
       content,
       &sourceOverlay,
+      engine,
     )
   }
   scriptKind := scriptKindForPath(target)
@@ -1270,8 +1282,16 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
     fmt.Fprintf(stderr, "@ttsc/lint: LSP format target is not a rooted path: %s\n", target)
     return nil, 2
   }
+  parseOptions := shimast.SourceFileParseOptions{
+    FileName: parseName,
+    // No tsconfig is read here, so the buffer is parsed as a module. A script
+    // reads `await (...)` as a call, and a trailing comma in it breaks a module
+    // (#2285). The module reading is safe for both: a script's call to something
+    // named `await` only goes without that comma.
+    ExternalModuleIndicatorOptions: shimast.ExternalModuleIndicatorOptions{Force: true},
+  }
   for pass := 0; pass < maxFormatPasses; pass++ {
-    file := shimparser.ParseSourceFile(shimast.SourceFileParseOptions{FileName: parseName}, text, scriptKind)
+    file := shimparser.ParseSourceFile(parseOptions, text, scriptKind)
     if file == nil || len(file.Diagnostics()) > 0 || len(file.JSDiagnostics()) > 0 {
       // Reject both parser diagnostic arrays before applying AST/source rules.
       // Compiler-option-dependent diagnostics belong to the Program path.

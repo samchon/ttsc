@@ -1,8 +1,12 @@
 package linthost
 
 import (
+  "bytes"
   "context"
+  "encoding/json"
+  "errors"
   "fmt"
+  "maps"
   "path/filepath"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -12,9 +16,13 @@ import (
 )
 
 // editorLintState is the one resident lint state of the lsp-serve process.
-// The daemon serves one project, so one engine, file cache, project-result
-// store, parse cache and overlay are enough. A nil state is every one-shot
-// verb: those builds a fresh engine and reads the operating system.
+// The daemon serves one project, so one parse cache and one overlay are
+// enough. A nil state is every one-shot verb: those build a fresh engine and
+// read the operating system.
+//
+// Linting and formatting run on two engines. A check state belongs to one
+// engine and drops its findings when that engine changes, so each engine has
+// a state of its own (#2271). The embedded one belongs to the lint engine.
 //
 // The overlay is the editor's unsaved text. Fix and format commands borrow the
 // resident Program, write their passes into the overlay, and put the previous
@@ -26,10 +34,22 @@ type editorLintState struct {
   parsed   *shimcompiler.ParsedFileCache
   overlaid map[string]string
 
-  lintEngine   *Engine
-  lintGen      uint64
+  lintEngine *Engine
+  lintGen    uint64
+
+  format       LoadedProgramCheckState
   formatEngine *Engine
   formatGen    uint64
+  // formatOptions are the format defaults formatEngine was built with. They
+  // follow the document's folder, its language and the editor settings, which
+  // the generation of the lint config does not cover.
+  formatOptions RuleOptionsMap
+}
+
+// followChanges applies the reported changes to the states of both engines.
+func (s *editorLintState) followChanges(complete bool, changed []string) {
+  s.LoadedProgramCheckState.followChanges(complete, changed)
+  s.format.followChanges(complete, changed)
 }
 
 // editorLint is installed only by RunLSPServe.
@@ -98,65 +118,109 @@ func applyEditorLoadOptions(options loadProgramOptions) loadProgramOptions {
   return options
 }
 
-// engineFor returns the daemon's engine for this resolver generation, or a
-// fresh engine outside the daemon and whenever the generation cannot be
-// proved. format selects the resolver that includes format defaults.
-func engineFor(rules RuleResolver, generation uint64, format bool, cwd string) *Engine {
+// loadEditorRules loads the project's rules and, inside the daemon, the
+// generation that lets an engine be kept while they stand. A generation of
+// zero proves nothing, so an engine built from it serves one request.
+func loadEditorRules(opts *lspCommandOptions, format bool) (RuleResolver, uint64, error) {
+  var rules RuleResolver
+  var generation uint64
+  var err error
+  if residentRules == nil {
+    rules, err = loadRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
+  } else {
+    rules, generation, err = residentRules.acquire(opts.pluginsJSON, opts.cwd, opts.tsconfig)
+  }
+  rules, err = orFormatDefaults(rules, err, format)
+  return rules, generation, err
+}
+
+// orFormatDefaults lets a format request run without a lint config, because the
+// documented format defaults need none. Every other load error stands.
+func orFormatDefaults(rules RuleResolver, err error, format bool) (RuleResolver, error) {
+  if format && errors.Is(err, errNoLintConfigFile) {
+    return RuleConfig{}, nil
+  }
+  return rules, err
+}
+
+// lintEngineFor returns the daemon's lint engine for this generation of rules,
+// or a fresh engine outside the daemon and without a proved generation.
+func lintEngineFor(rules RuleResolver, generation uint64, cwd string) *Engine {
   if editorLint == nil || generation == 0 {
-    return newDocumentEngine(rules, cwd)
+    return newDocumentEngine(rules, false, cwd)
   }
-  if format {
-    if editorLint.formatEngine != nil && editorLint.formatGen == generation {
-      return editorLint.formatEngine
-    }
-    editorLint.formatEngine = newDocumentEngine(rules, cwd)
-    editorLint.formatGen = generation
-    return editorLint.formatEngine
+  if editorLint.lintEngine == nil || editorLint.lintGen != generation {
+    editorLint.lintEngine = newDocumentEngine(rules, false, cwd)
+    editorLint.lintGen = generation
   }
-  if editorLint.lintEngine != nil && editorLint.lintGen == generation {
-    return editorLint.lintEngine
-  }
-  editorLint.lintEngine = newDocumentEngine(rules, cwd)
-  editorLint.lintGen = generation
   return editorLint.lintEngine
 }
 
-func newDocumentEngine(rules RuleResolver, cwd string) *Engine {
-  engine := NewEngineWithResolver(rules)
+// formatEngineFor returns the engine that formats target. The daemon keeps one
+// while both the rules and the format defaults of the document stand.
+//
+// target is the editor's document even when cwd is a temporary copy, because
+// the defaults follow the settings beside the document.
+func formatEngineFor(rules RuleResolver, generation uint64, target string, cwd string) (*Engine, error) {
+  resolver, err := newFormatCommandResolver(rules, filepath.Dir(target), vscodeLanguageID(target))
+  if err != nil {
+    return nil, err
+  }
+  if editorLint == nil || generation == 0 {
+    return newDocumentEngine(resolver, true, cwd), nil
+  }
+  if editorLint.formatEngine == nil || editorLint.formatGen != generation ||
+    !equalRuleOptions(editorLint.formatOptions, resolver.defaultOptions) {
+    editorLint.formatEngine = newDocumentEngine(resolver, true, cwd)
+    editorLint.formatGen = generation
+    editorLint.formatOptions = resolver.defaultOptions
+  }
+  return editorLint.formatEngine, nil
+}
+
+func equalRuleOptions(left, right RuleOptionsMap) bool {
+  return maps.EqualFunc(left, right, func(a, b json.RawMessage) bool {
+    return bytes.Equal(a, b)
+  })
+}
+
+func newDocumentEngine(rules RuleResolver, format bool, cwd string) *Engine {
+  engine := newEngineWithResolver(rules, format)
   engine.SetCurrentDirectory(cwd)
   return engine
 }
 
-// loadEditorRules loads the command resolver and, inside the daemon, the
-// generation that lets the engine be kept while that resolver stands.
-func loadEditorRules(
-  pluginsJSON string,
-  cwd string,
-  tsconfigPath string,
-  formatTarget string,
-  includeFormatDefaults bool,
-) (RuleResolver, uint64, error) {
-  if residentRules == nil || editorLint == nil {
-    rules, err := loadLSPCommandRules(pluginsJSON, cwd, tsconfigPath, formatTarget, includeFormatDefaults)
-    return rules, 0, err
+// commandEngine returns the engine of a fix or format command on target.
+func commandEngine(opts *lspCommandOptions, target string) (*Engine, error) {
+  format := opts.command == commandFormatDocument
+  rules, generation, err := loadEditorRules(opts, format)
+  if err != nil {
+    return nil, err
   }
-  rules, generation, err := residentRules.acquire(pluginsJSON, cwd, tsconfigPath)
-  if err != nil || !includeFormatDefaults {
-    return rules, generation, err
+  if !format {
+    engine := lintEngineFor(rules, generation, opts.cwd)
+    return engine, engine.ConfigError()
   }
-  wrapped, err := newFormatCommandResolver(rules, filepath.Dir(formatTarget), vscodeLanguageID(formatTarget))
-  return wrapped, generation, err
+  engine, err := formatEngineFor(rules, generation, target, opts.cwd)
+  if err != nil {
+    return nil, err
+  }
+  return engine, engine.ConfigError()
 }
 
-// bindEditorCycle attaches the daemon's file cache, project results and
-// dependency graph for one request. The returned function detaches them.
-// Outside the daemon it is a no-op.
-func bindEditorCycle(prog *program, engine *Engine) func() {
+// bindEditorCycle attaches the file cache, project results and dependency graph
+// the daemon keeps for one of its two engines. The returned function detaches
+// them. Outside the daemon it is a no-op.
+func bindEditorCycle(prog *program, engine *Engine, format bool) func() {
   if editorLint == nil || prog == nil || engine == nil {
     return func() {}
   }
-  editorLint.prepareLintCycle(prog, engine, nil)
-  return func() { editorLint.finishLintCycle(prog) }
+  state := &editorLint.LoadedProgramCheckState
+  if format {
+    state = &editorLint.format
+  }
+  state.prepareLintCycle(prog, engine, nil)
+  return func() { state.finishLintCycle(prog) }
 }
 
 // syncOverlays makes the resident overlay match the editor's dirty buffers.
@@ -239,40 +303,6 @@ func (c *residentProgramCache) applyKnownSources(paths []string) []string {
 // noteCopiedFile records one file the temp-workspace command copied.
 func noteCopiedFile() {
   commandWork.copyFile()
-}
-
-// lspTryOverlayCommand handles a command whose rules all declare a cache
-// scope. handled is false when a rule declares none, so the caller keeps the
-// temporary project those rules can read.
-func lspTryOverlayCommand(
-  opts *lspCommandOptions,
-  target string,
-  original string,
-  sourceOverlay *string,
-) (*lspWorkspaceEdit, int, bool) {
-  stderr := opts.stderrWriter()
-  rules, err := loadLSPCommandRules(
-    opts.pluginsJSON,
-    opts.cwd,
-    opts.tsconfig,
-    target,
-    opts.command == commandFormatDocument,
-  )
-  if err != nil {
-    fmt.Fprintln(stderr, err)
-    return nil, 2, true
-  }
-  engine := newEngineWithResolver(rules, opts.command == commandFormatDocument)
-  if err := engine.ConfigError(); err != nil {
-    fmt.Fprintln(stderr, err)
-    return nil, 2, true
-  }
-  engine.SetCurrentDirectory(opts.cwd)
-  if engine.hasUncacheableRules {
-    return nil, 0, false
-  }
-  edit, code := lspOverlayCommand(opts, target, original, sourceOverlay, engine)
-  return edit, code, true
 }
 
 // lspOverlayCommand runs a fix or format cascade on an overlay over the real

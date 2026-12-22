@@ -41,7 +41,8 @@ func (r editorReuseProjectRule) ReuseProjectState(state any, changes publicrule.
 //
 //  1. Serve two diagnostics requests for main.ts. A cache-scoped rule runs
 //     once, the project rule's Check runs once, and the unscoped rule runs
-//     on all three files both times.
+//     on all three files both times. A code-action request that accepts lint
+//     and format kinds, and a third diagnostics request, run neither again.
 //  2. Edit sibling.ts. The project rule runs again and the document finding
 //     stays main.ts's no-var diagnostic.
 //  3. Create and rewrite the external file the project rule reads, reported as
@@ -53,7 +54,7 @@ func (r editorReuseProjectRule) ReuseProjectState(state any, changes publicrule.
 //
 // @evidence contracts/testing.md#behavioral-verification Drives handleServeLSPLine on a three-file project and counts rule visits, project Checks, and the unsaved overlay against the returned diagnostics.
 // @evidence contracts/testing.md#independent-expectations Visit counters, the authored no-var source, the sibling report string, the external file's text, and the overlay text define the expected counts and diagnostics.
-// @evidence contracts/testing.md#distinguishing-cases Repeats an unchanged request, edits a sibling, moves an external input under both reports, disables the project rule, and repeats an unsaved overlay. Each changes a different count.
+// @evidence contracts/testing.md#distinguishing-cases Repeats an unchanged request, puts code actions between two diagnostics, edits a sibling, moves an external input under both reports, disables the project rule, and repeats an unsaved overlay. Each changes a different count.
 // @evidence contracts/testing.md#execution-ownership Calls the resident request handler in process. No language-server process is started.
 func TestLSPEditorDocumentReusesOneFileAndProjectResults(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
@@ -133,6 +134,19 @@ func TestLSPEditorDocumentReusesOneFileAndProjectResults(t *testing.T) {
   }
   if first.Project == nil || len(first.Project.Diagnostics) != 1 || first.Project.Diagnostics[0].Message != siblingNote {
     t.Fatalf("project diagnostics = %#v, want %q once", first.Project, siblingNote)
+  }
+
+  offered := sendEditorRequest(t, base, serveLSPRequest{Verb: "lsp-code-actions", URI: mainURI})
+  var actions []lspCodeAction
+  if err := json.Unmarshal(offered.Result, &actions); err != nil || offered.Code != 0 {
+    t.Fatalf("code actions: code=%d error=%v", offered.Code, err)
+  }
+  if got := actionCommandsForTest(actions); len(got) != 1 || got[0] != commandLintFixAll {
+    t.Fatalf("code actions = %#v, want the lint fix alone", got)
+  }
+  diag(serveLSPRequest{Verb: "lsp-diagnostics", URI: mainURI})
+  if cachedVisits.Load() != 1 || projectChecks.Load() != 1 {
+    t.Fatalf("around code actions: cached=%d project=%d, want 1 and 1", cachedVisits.Load(), projectChecks.Load())
   }
 
   writeFile(t, siblingFile, "export const sibling = 2;\n")

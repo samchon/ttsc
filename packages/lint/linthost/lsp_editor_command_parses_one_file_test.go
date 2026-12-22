@@ -19,10 +19,12 @@ import (
 //     writing pass. The disk text stays the original var declaration.
 //  3. Run a rule that never stops editing. The command fails and the resident
 //     document is the original text again.
+//  4. Enable a rule without a cache scope, whose command needs a temporary copy
+//     of the project. The daemon loads the project's rules once around it.
 //
-// @evidence contracts/testing.md#behavioral-verification Drives lsp-execute-command through the resident handler and counts copies, loads, and parsed files on the command work record.
+// @evidence contracts/testing.md#behavioral-verification Drives lsp-execute-command through the resident handler and counts copies, loads, and parsed files on the command work record, and rule loads on the resident memo.
 // @evidence contracts/testing.md#independent-expectations The authored const cascade and the original source bytes decide the edit and the restored program text.
-// @evidence contracts/testing.md#distinguishing-cases A converging two-pass fix is followed by a rule that edits on every pass. Twenty untouched files keep the parse count from tracking project size.
+// @evidence contracts/testing.md#distinguishing-cases A converging two-pass fix is followed by a rule that edits on every pass. Twenty untouched files keep the parse count from tracking project size. The unscoped rule takes the copying path the others avoid.
 // @evidence contracts/testing.md#execution-ownership Calls the resident command handler in process. No language-server process is started.
 func TestLSPEditorCommandParsesOneFile(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
@@ -104,6 +106,24 @@ func TestLSPEditorCommandParsesOneFile(t *testing.T) {
   file := acquired.findSourceFile(main)
   if file == nil || shimast.SourceFileInputText(file) != "var legacy = 1;\nexport {};\n" {
     t.Fatalf("resident text = %q, want the original var declaration", sourceText(file))
+  }
+
+  const unscoped = "editor-command/unscoped"
+  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{name: unscoped})
+  seedLintRules(t, root, map[string]string{unscoped: "error"})
+  *work = lspCommandWork{}
+  loads := residentRules.loads
+  for _, req := range []serveLSPRequest{
+    {Verb: "lsp-diagnostics", URI: uri},
+    {Verb: "lsp-execute-command", Command: commandLintFixAll, ArgumentsJSON: string(args)},
+    {Verb: "lsp-diagnostics", URI: uri},
+  } {
+    if resp := sendEditorRequest(t, base, req); resp.Code != 0 {
+      t.Fatalf("%s code %d: %s", req.Verb, resp.Code, resp.Error)
+    }
+  }
+  if work.Copied == 0 || residentRules.loads != loads+1 {
+    t.Fatalf("copied=%d rule loads=%d, want a copied project and 1 load", work.Copied, residentRules.loads-loads)
   }
 }
 
