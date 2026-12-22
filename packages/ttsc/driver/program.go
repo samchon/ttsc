@@ -1809,7 +1809,7 @@ func (p *Program) Diagnostics() []Diagnostic {
   if p.wholeDiagnosticsOf == p.TSProgram {
     // Asking upstream again would skip the semantic stage once its checking
     // found a global diagnostic; the generation's answer has not moved.
-    raw = slices.Clone(p.wholeDiagnostics)
+    raw = p.wholeDiagnostics
     p.checkedFiles = 0
   } else if p.IncrementalDiagnostics() {
     // An updated generation re-checks only what upstream marks affected and
@@ -1831,7 +1831,8 @@ func (p *Program) Diagnostics() []Diagnostic {
     if p.sourceInputs != nil {
       p.inputObserver.mergeFrom(p.sourceInputs)
     }
-    p.wholeDiagnostics, p.wholeDiagnosticsOf = slices.Clone(raw), p.TSProgram
+    // The sort below copies what it orders, so both may hold one slice.
+    p.wholeDiagnostics, p.wholeDiagnosticsOf = raw, p.TSProgram
     // A Program that left the incremental path keeps no wrapper alive.
     if !p.IncrementalDiagnostics() {
       p.incremental = shimcompiler.ResidentDiagnostics{}

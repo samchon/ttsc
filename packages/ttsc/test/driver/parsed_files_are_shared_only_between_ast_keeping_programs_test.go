@@ -19,8 +19,10 @@ func (sharedFilesMutatingProbe) ApplyProgram(*driver.Program, driver.PluginConte
 
 type sharedFilesCheckingProbe struct{ sharedFilesMutatingProbe }
 
-func (sharedFilesCheckingProbe) CheckProgram(*driver.Program, driver.PluginContext) error {
-  return nil
+// CheckProgram asks for the apply pass, as a source access inside a check does.
+// It must not start there: a borrowed or read-only Program would refuse it.
+func (sharedFilesCheckingProbe) CheckProgram(program *driver.Program, _ driver.PluginContext) error {
+  return program.ApplyLinkedPlugins()
 }
 
 // TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms verifies that
@@ -93,7 +95,7 @@ func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
   if err := checked.CheckLinkedPlugins(); err != nil {
     t.Fatalf("read-only linked check: %v", err)
   }
-  if err := checked.ApplyLinkedPlugins(); err == nil {
+  if err := checked.ApplyLinkedPlugins(); err == nil || !strings.Contains(err.Error(), "borrowed ASTs") {
     t.Fatal("the read-only borrower accepted mutating hooks")
   }
 

@@ -46,7 +46,7 @@ func (p *linkedPluginProbe) ApplyProgram(_ *driver.Program, ctx driver.PluginCon
 //  1. Register two probes and load a Program with two manifest entries.
 //  2. Emit it, with the first program hook writing new text to the source, then
 //     reset its projection, which it does not have, and apply again.
-//  3. Require both preambles in registration order, one application each, and
+//  3. Require both preambles behind the host's own, one application each, and
 //     in every hook the Program's cwd, the tsconfig name and its own entry.
 //  4. Require the first text in the output and the second one on disk.
 //  5. Load and emit again without a manifest and require no further hook call.
@@ -72,7 +72,7 @@ func TestDriverLinkedPluginsRegistersAndAppliesProgram(t *testing.T) {
   driver.RegisterPlugin(first)
   driver.RegisterPlugin(second)
 
-  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, SourcePreamble: "// host preamble\n"})
   if err != nil {
     t.Fatal(err)
   }
@@ -80,7 +80,7 @@ func TestDriverLinkedPluginsRegistersAndAppliesProgram(t *testing.T) {
     t.Fatalf("unexpected diagnostics: %#v", diags)
   }
   defer prog.Close()
-  if prog.SourcePreamble != "// linked preamble\n// linked preamble\n" {
+  if prog.SourcePreamble != "// host preamble\n// linked preamble\n// linked preamble\n" {
     t.Fatalf("source preamble mismatch: %q", prog.SourcePreamble)
   }
 

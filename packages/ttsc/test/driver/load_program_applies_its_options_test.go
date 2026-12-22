@@ -52,6 +52,14 @@ func TestLoadProgramAppliesItsOptions(t *testing.T) {
     },
     {name: "no emit", options: driver.LoadProgramOptions{ForceNoEmit: true}, outputs: []string{}},
     {name: "a forced emit wins over no emit", options: driver.LoadProgramOptions{ForceNoEmit: true, ForceEmit: true}, outputs: []string{"bin/index.js"}},
+    {
+      name:    "a forced emit wins over declarations alone",
+      config:  "types.json",
+      options: driver.LoadProgramOptions{ForceEmit: true},
+      check: func(options *shimcore.CompilerOptions) bool {
+        return options.EmitDeclarationOnly.IsFalse() && options.Declaration.IsTrue()
+      },
+    },
     {name: "another output directory", options: driver.LoadProgramOptions{ForceEmit: true, OutDir: "custom/deep"}, outputs: []string{"custom/deep/index.js"}},
     {
       name:   "null clears what the config names",
@@ -76,6 +84,7 @@ func TestLoadProgramAppliesItsOptions(t *testing.T) {
     root := t.TempDir()
     writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"types":[],"module":"commonjs","target":"es2020","outDir":"bin"},"files":["index.ts"]}`)
     writeProjectFile(t, root, "declared.json", `{"extends":"./tsconfig.json","compilerOptions":{"declaration":true,"declarationDir":"types","incremental":true,"tsBuildInfoFile":"build/app.tsbuildinfo"}}`)
+    writeProjectFile(t, root, "types.json", `{"extends":"./tsconfig.json","compilerOptions":{"declaration":true,"emitDeclarationOnly":true}}`)
     writeProjectFile(t, root, "index.ts", "export const value = 1;\n")
     config := row.config
     if config == "" {

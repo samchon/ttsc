@@ -144,6 +144,15 @@ func TestDiagnosticsStandWhereTheAuthorWrote(t *testing.T) {
       if finding.IsError() != (row.severity == driver.SeverityError) {
         t.Errorf("%s lost its severity", row.message)
       }
+      // The severity a rule was configured with outlives a changed field.
+      relabeled := finding
+      relabeled.Severity = driver.SeverityError
+      if row.severity == driver.SeverityError {
+        relabeled.Severity = driver.SeverityWarning
+      }
+      if relabeled.IsError() != finding.IsError() {
+        t.Errorf("%s changed its severity with a field of the copy", row.message)
+      }
       diagnostics = append(diagnostics, finding)
     }
     detached := driver.NewLintDiagnostic(nil, -1, -1, 7001, driver.SeverityWarning, "a detached warning")
