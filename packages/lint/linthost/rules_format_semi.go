@@ -16,9 +16,9 @@ import (
 //     statement kinds.
 //
 // The rule scans only statement kinds where TypeScript inserts an
-// optional semicolon. Body-shaped declarations (functions, classes,
-// namespaces, enums) and control-flow statements (if/for/while/try)
-// are out of scope because they parse correctly without a terminator.
+// optional semicolon. A function, method or module takes one only when its
+// body is missing. Classes, interfaces, enums and control-flow statements
+// (if/for/while/try) are out of scope because they end in their body.
 //
 // Interface, type-literal, and class members do not take the statement
 // path. Both directions route through member-specific code
@@ -89,6 +89,9 @@ func (formatSemi) Visits() []shimast.Kind {
     shimast.KindExportAssignment,
     shimast.KindPropertyDeclaration,
     shimast.KindTypeAliasDeclaration,
+    shimast.KindNamespaceExportDeclaration,
+    shimast.KindFunctionDeclaration,
+    shimast.KindModuleDeclaration,
     // Interface / type-literal members, plus the class-member spellings
     // the accessor and index-signature kinds share. Prettier's `;` here
     // is a separator between two members and a trailing terminator only
@@ -101,6 +104,8 @@ func (formatSemi) Visits() []shimast.Kind {
     shimast.KindConstructSignature,
     shimast.KindGetAccessor,
     shimast.KindSetAccessor,
+    shimast.KindMethodDeclaration,
+    shimast.KindConstructor,
     // A mapped type spells its whole body as one clause instead of a
     // member list, so no member node exists to carry its terminator and
     // the kind itself has to be visited; see mappedTypeSemicolon.
@@ -140,12 +145,15 @@ func (formatSemi) Check(ctx *Context, node *shimast.Node) {
     insertMemberSemicolon(ctx, src, node, end)
     return
   }
+  if node.Body() != nil {
+    return
+  }
   hasSemi := src[end-1] == ';'
   if preferNever {
     if !hasSemi {
       return
     }
-    if nextStatementHasASIHazard(src, end) || exportListTakesFrom(src, node, end) {
+    if nextStatementHasASIHazard(src, end) || statementTakesNext(src, node, end) {
       // Stripping `;` here would let ASI fail. Prettier defends with a
       // leading-`;` on the next statement; this rule conservatively
       // refuses to strip rather than synthesizing an edit on a node
@@ -227,13 +235,19 @@ func nextStatementHasASIHazard(src string, end int) bool {
   return false
 }
 
-// exportListTakesFrom reports whether statement is an export list without a
-// module that would read a `from` behind end as its own. Even one that begins a
-// later line is taken, since the grammar allows it there.
-func exportListTakesFrom(src string, statement *shimast.Node, end int) bool {
-  return statement.Kind == shimast.KindExportDeclaration &&
-    statement.AsExportDeclaration().ModuleSpecifier == nil &&
-    braceContinuationKeywordAt(src, shimscanner.SkipTrivia(src, end), "from")
+// statementTakesNext reports whether statement lacks a part that the text behind
+// end would become without a semicolon, even on a later line: the module of an
+// export list, or the body of a function or module.
+func statementTakesNext(src string, statement *shimast.Node, end int) bool {
+  next := shimscanner.SkipTrivia(src, end)
+  switch statement.Kind {
+  case shimast.KindExportDeclaration:
+    return statement.AsExportDeclaration().ModuleSpecifier == nil &&
+      braceContinuationKeywordAt(src, next, "from")
+  case shimast.KindFunctionDeclaration, shimast.KindModuleDeclaration:
+    return statement.Body() == nil && strings.HasPrefix(src[next:], "{")
+  }
+  return false
 }
 
 // leadingParenthesis returns how a rule has to write the `(` it puts at start,
@@ -288,7 +302,8 @@ func lacksSemicolon(src string, statement *shimast.Node) bool {
       body = singleControlFlowBody(statement)
     }
   }
-  return src[statement.End()-1] != ';' && slices.Contains(formatSemi{}.Visits(), statement.Kind)
+  return src[statement.End()-1] != ';' && statement.Body() == nil &&
+    slices.Contains(formatSemi{}.Visits(), statement.Kind)
 }
 
 // scanPastTrivia advances from `pos` past whitespace and comments,
@@ -319,6 +334,9 @@ func scanPastTrivia(src string, pos int) (next int, sawNewline bool) {
 // accessor, which is not a type member at all; the context test in
 // memberTakesSemicolonTerminator, not this predicate, separates those.
 //
+// MethodDeclaration and Constructor spell a class member, which ends in the
+// same `;` when its body is missing; the same context test separates those.
+//
 // Class fields (KindPropertyDeclaration) are handled separately because
 // their initializer is an expression and so they carry the full
 // expression-ASI hazard set, while type members only risk a
@@ -333,7 +351,9 @@ func isTypeMemberKind(kind shimast.Kind) bool {
     shimast.KindCallSignature,
     shimast.KindConstructSignature,
     shimast.KindGetAccessor,
-    shimast.KindSetAccessor:
+    shimast.KindSetAccessor,
+    shimast.KindMethodDeclaration,
+    shimast.KindConstructor:
     return true
   }
   return false

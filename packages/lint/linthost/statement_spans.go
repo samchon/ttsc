@@ -289,11 +289,8 @@ func canReplaceStatementTail(src string, stmt *shimast.Node, span statementSpan,
   switch stmt.Kind {
   case shimast.KindVariableStatement, shimast.KindTypeAliasDeclaration:
     return !nextStatementHasASIHazard(src, runEnd)
-  case shimast.KindFunctionDeclaration, shimast.KindModuleDeclaration:
-    // One without a body would take the block below as its own.
-    return src[next] != '{' || stmt.Body() != nil
   }
-  return true
+  return !statementTakesNext(src, stmt, runEnd)
 }
 
 // statementRuns groups the indices of consecutive eligible statements into

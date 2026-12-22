@@ -47,6 +47,14 @@ func TestFormatSemiStripsOnlyWhatTheParserRestores(t *testing.T) {
       want: "export { a };\n// c\nfrom(b)\nexport { b }\nfromage(b)\nexport { c } from \"c\"\nfrom(b)\n",
     },
     {
+      name: "missing bodies",
+      src: "declare function a(): void;\ndeclare function a(b: 1): void;\n{ a(); }\ndeclare module \"c\";\ndeclare module \"d\";\n{ a(); }\n" +
+        "declare class E {\n  constructor();\n  f(): void;\n  [\"g\"](): void;\n  h() {};\n}\n",
+      want: "declare function a(): void\ndeclare function a(b: 1): void;\n{ a() }\ndeclare module \"c\"\ndeclare module \"d\";\n{ a() }\n" +
+        "declare class E {\n  constructor()\n  f(): void\n  [\"g\"](): void\n  h() {}\n}\n",
+    },
+    {name: "global of a declaration file", ext: ".d.ts", src: "export as namespace A;\n", want: "export as namespace A\n"},
+    {
       name: "object literal accessor",
       src:  "const holder = {\n  get first(): string {\n    return \"first\";\n  },\n};\n",
       want: "const holder = {\n  get first(): string {\n    return \"first\"\n  },\n}\n",

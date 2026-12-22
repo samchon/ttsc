@@ -29,6 +29,14 @@ func TestFormatSemiTerminatesStatementsAndMembers(t *testing.T) {
         "class Wrap { field = 1; }\nJSON.stringify(a);\nfunction loop() {\n  do {} while (false);\n  for (;;) { break; }\n  for (;;) { continue; }\n  return 1;\n  throw 1;\n}\ndebugger;\n",
     },
     {name: "terminated statements", src: "const value = 1;\nJSON.stringify(value);\n"},
+    {
+      name: "missing bodies",
+      src: "declare function a(): void\ndeclare module \"b\"\nfunction c(d: 1): void\nfunction c() {}\nnamespace E.F {}\n" +
+        "abstract class G {\n  constructor(a: 1)\n  constructor() {}\n  abstract h(): void\n  i?(): void // note\n  j() {}\n}\nconst k = {\n  l() {}\n};\n",
+      want: "declare function a(): void;\ndeclare module \"b\";\nfunction c(d: 1): void;\nfunction c() {}\nnamespace E.F {}\n" +
+        "abstract class G {\n  constructor(a: 1);\n  constructor() {}\n  abstract h(): void;\n  i?(): void; // note\n  j() {}\n}\nconst k = {\n  l() {}\n};\n",
+    },
+    {name: "global of a declaration file", ext: ".d.ts", src: "export as namespace A\n", want: "export as namespace A;\n"},
 
     {
       name: "interface members",

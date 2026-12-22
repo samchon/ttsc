@@ -76,8 +76,8 @@ func TestFormatArrowParensFollowsThePreference(t *testing.T) {
   assertFormatCases(t, map[string]any{}, []formatCase{
     {
       name: "statements gain their semicolons",
-      src:  "a\nx => x\nfunction f() {\n  b\n  c ?? d ? e : f\n}\n",
-      want: "a;\n(x) => x;\nfunction f() {\n  b;\n  (c ?? d) ? e : f;\n}\n",
+      src:  "a\nx => x\nfunction f() {\n  b\n  c ?? d ? e : f\n}\nx => x\n",
+      want: "a;\n(x) => x;\nfunction f() {\n  b;\n  (c ?? d) ? e : f;\n}\n(x) => x;\n",
     },
   })
 
