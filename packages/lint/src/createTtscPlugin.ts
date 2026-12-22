@@ -2074,7 +2074,7 @@ function ttsxThroughNodeIfNeeded(
     });
     if (result.status !== 0) continue;
     try {
-      const actual = JSON.parse(result.stdout) as {
+      const actual = JSON.parse(String(result.stdout)) as {
         bun?: unknown;
         registerHooks?: unknown;
         executable?: unknown;
