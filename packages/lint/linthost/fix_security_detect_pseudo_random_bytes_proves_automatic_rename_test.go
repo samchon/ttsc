@@ -10,24 +10,23 @@ import (
 // Node crypto binding and otherwise leaves it as an opt-in suggestion.
 //
 // The member name has one Node successor, but a source-level object named
-// `crypto` can be an application object. The security binding table identifies
-// imports and requires of `crypto` / `node:crypto`, and the checker keeps a
-// same-named parameter or block local distinct from that file-wide declaration.
+// `crypto` can be an application object. The declaration that the reference
+// reads tells an import or require of `crypto` / `node:crypto` from a parameter
+// or local of the same name.
 //
 //  1. Fix ESM and CommonJS Node crypto bindings, including a value-position
 //     read, by rewriting the member name alone.
 //  2. Leave the unbound corpus shape and a local `crypto` object unchanged
 //     automatically while offering the same explicit suggestion.
 //  3. Keep a same-named function parameter in a file that imports Node crypto
-//     suggestion-only, proving automatic edits follow checker binding identity
-//     rather than a file-wide name table.
+//     suggestion-only, and so a `crypto` that a later write replaces.
 //  4. Assert each suggestion-only message names `crypto.randomBytes`, and keep
 //     `crypto.randomBytes` and the same member on another object silent.
 //
 // @evidence contracts/testing.md#behavioral-verification The crypto rule automatically renames only proven Node bindings and exposes exact opt-in rewrites for unbound/local/shadowed crypto.
 // @evidence contracts/testing.md#independent-expectations Literal ESM/CommonJS automatic results and three full authored suggestion results preserve unrelated source; titles and message suffix name randomBytes independently.
-// @evidence contracts/testing.md#distinguishing-cases Node import/require bindings fix; unbound object, application object and parameter shadow are suggestion-only; canonical API and another object remain silent.
-// @evidence contracts/testing.md#execution-ownership TestFixSecurityDetectPseudoRandomBytesProvesAutomaticRename owns all checker-backed snapshot and applyFindingFixesToText calls, retaining row-specific source failure identities.
+// @evidence contracts/testing.md#distinguishing-cases Node import/require bindings fix; unbound object, application object and parameter shadow are suggestion-only, as is a replaced require; canonical API and another object remain silent.
+// @evidence contracts/testing.md#execution-ownership TestFixSecurityDetectPseudoRandomBytesProvesAutomaticRename owns all snapshot and applyFindingFixesToText calls, retaining row-specific source failure identities.
 func TestFixSecurityDetectPseudoRandomBytesProvesAutomaticRename(t *testing.T) {
   assertFixSnapshot(
     t,
@@ -46,6 +45,7 @@ func TestFixSecurityDetectPseudoRandomBytesProvesAutomaticRename(t *testing.T) {
     "const bytes = crypto.pseudoRandomBytes(16);\nconsole.log(bytes);\n",
     "const crypto = { pseudoRandomBytes: (size: number) => size };\nconst bytes = crypto.pseudoRandomBytes(16);\nconsole.log(bytes);\n",
     "import * as crypto from \"node:crypto\";\ntype LocalCrypto = { pseudoRandomBytes(size: number): number };\nfunction generate(crypto: LocalCrypto) {\n  return crypto.pseudoRandomBytes(16);\n}\nconsole.log(generate);\n",
+    "let crypto = require(\"crypto\");\ncrypto = other;\ncrypto.pseudoRandomBytes(16);\n",
   } {
     _, _, findings := runRuleFindingsSnapshot(t, "security/detect-pseudoRandomBytes", source, nil)
     if len(findings) != 1 {
@@ -73,6 +73,7 @@ func TestFixSecurityDetectPseudoRandomBytesProvesAutomaticRename(t *testing.T) {
       "const bytes = crypto.randomBytes(16);\nconsole.log(bytes);\n",
       "const crypto = { pseudoRandomBytes: (size: number) => size };\nconst bytes = crypto.randomBytes(16);\nconsole.log(bytes);\n",
       "import * as crypto from \"node:crypto\";\ntype LocalCrypto = { pseudoRandomBytes(size: number): number };\nfunction generate(crypto: LocalCrypto) {\n  return crypto.randomBytes(16);\n}\nconsole.log(generate);\n",
+      "let crypto = require(\"crypto\");\ncrypto = other;\ncrypto.randomBytes(16);\n",
     }[index]
     if suggested != exactSuggestion {
       t.Fatalf("suggestion changed unrelated source:\nwant %q\ngot %q", exactSuggestion, suggested)

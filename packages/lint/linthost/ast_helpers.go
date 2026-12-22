@@ -669,22 +669,6 @@ func writeTargetIdentifiers(node *shimast.Node) []*shimast.Node {
   return nil
 }
 
-// assignmentTargetNames is the text-only projection used by rules that do not
-// need binding identity.
-func assignmentTargetNames(node *shimast.Node) []string {
-  identifiers := assignmentTargetIdentifiers(node)
-  if len(identifiers) == 0 {
-    return nil
-  }
-  names := make([]string, 0, len(identifiers))
-  for _, identifier := range identifiers {
-    if name := identifierText(identifier); name != "" {
-      names = append(names, name)
-    }
-  }
-  return names
-}
-
 // isDestructuringAssignmentTarget reports whether node belongs to the left
 // side of a destructuring assignment. TypeScript-Go represents those targets
 // as array/object literal expressions rather than binding-pattern nodes.

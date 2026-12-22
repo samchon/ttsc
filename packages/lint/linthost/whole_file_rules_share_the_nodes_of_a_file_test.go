@@ -106,7 +106,7 @@ func TestWholeFileRulesShareTheNodesOfAFile(t *testing.T) {
     }
   }
 
-  file = parseTSXFile(t, "/virtual/tables.tsx", "import fs from 'fs';\nfs.a = 1;\nclass A {\n  private b = 1;\n  c() { this.b = 2; }\n}\nconst d = <A e=\"f\" />;\n")
+  file = parseTSXFile(t, "/virtual/tables.tsx", "import fs from 'fs';\nfs = 1;\nclass A {\n  private b = 1;\n  c() { this.b = 2; }\n}\nconst d = <A e=\"f\" />;\n")
   tables := func(nodes *fileNodes) [4]int {
     ctx := &Context{
       File:     file,
@@ -117,7 +117,7 @@ func TestWholeFileRulesShareTheNodesOfAFile(t *testing.T) {
     if len(nodes.lists) == 0 {
       writes = len(preferReadonlyWrittenFields(ctx))
     }
-    return [4]int{len(collectSecurityBindings(ctx).Modules), len(ctx.reactDeclaredNames()), len(collectSolidState(&Context{File: file, fileMemo: ctx.fileMemo}).jsxAttrs), writes}
+    return [4]int{len(securityWrittenBindings(ctx)), len(ctx.reactDeclaredNames()), len(collectSolidState(&Context{File: file, fileMemo: ctx.fileMemo}).jsxAttrs), writes}
   }
   if got, want := tables(newFileNodes(file)), [4]int{1, 3, 1, 0}; got != want {
     t.Errorf("the tables of the file hold %v, want %v", got, want)

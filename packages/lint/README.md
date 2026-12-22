@@ -1009,7 +1009,7 @@ Source: [`eslint-plugin-security@4.0.0`](https://github.com/eslint-community/esl
 
 - [`security/detect-bidi-characters`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/security-detect-bidi-characters.ts): detect Trojan Source bidi control characters.
 - [`security/detect-buffer-noassert`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/security-detect-buffer-noassert.ts): detect Buffer reads/writes with `noAssert` set to true.
-- [`security/detect-child-process`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/security-detect-child-process.ts): detect child_process imports and non-literal `exec` commands.
+- [`security/detect-child-process`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/security-detect-child-process.ts): detect unnamed `child_process` requires and non-literal `exec` commands.
 - [`security/detect-disable-mustache-escape`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/security-detect-disable-mustache-escape.ts): detect `escapeMarkup = false` on objects.
 - [`security/detect-eval-with-expression`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/security-detect-eval-with-expression.ts): detect `eval` fed by non-literal expressions.
 - [`security/detect-new-buffer`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/security-detect-new-buffer.ts): detect `new Buffer` with non-literal input.
