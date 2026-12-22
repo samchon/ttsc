@@ -5,6 +5,7 @@ import (
   "context"
   "encoding/json"
   "errors"
+  "fmt"
   "io/fs"
   "os"
   "os/exec"
@@ -647,10 +648,10 @@ func normalizePrismaSet(
     }
     return prismaNormalizationResult{}, errors.New(detail)
   }
-  var result prismaNormalizationResult
-  if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-    trace.result(command, stdout, stderr, start, end, nil, "failed", err, nil, nil)
-    return prismaNormalizationResult{}, errors.New("Prisma schema loader returned invalid JSON: " + err.Error())
+  result, err := decodePrismaAnswer(stdout.Bytes())
+  if err != nil {
+    trace.result(command, stdout, stderr, start, end, nil, "failed", errors.Unwrap(err), nil, nil)
+    return prismaNormalizationResult{}, err
   }
   if trace != nil {
     documents := make([]string, 0, len(result.Documents))
@@ -662,6 +663,15 @@ func normalizePrismaSet(
       problems = append(problems, problem.ID)
     }
     trace.result(command, stdout, stderr, start, end, nil, "succeeded", nil, documents, problems)
+  }
+  return result, nil
+}
+
+// decodePrismaAnswer reads what the schema loader wrote to its standard output.
+func decodePrismaAnswer(output []byte) (prismaNormalizationResult, error) {
+  var result prismaNormalizationResult
+  if err := json.Unmarshal(output, &result); err != nil {
+    return prismaNormalizationResult{}, fmt.Errorf("Prisma schema loader returned invalid JSON: %w", err)
   }
   return result, nil
 }

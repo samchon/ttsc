@@ -1,71 +1,84 @@
 package evidence
 
 import (
+  "crypto/sha256"
+  "encoding/hex"
   "os"
   "path/filepath"
   "testing"
 )
 
 /**
- * Verifies native byte hashing preserves the original bridge readability cases.
+ * Verifies the native digests hash the framing the JavaScript loaders hash.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls prismaContentDigest over the original ordered bridge schema/Extra set, readable invalid-default schema and absent-schema request, and swaggerContentDigest over the original readable, unsupported-version and absent sources. Readable bytes yield nonempty keys regardless of semantic acceptance; absent inputs yield empty keys.
- * @evidence contracts/testing.md#independent-expectations The readable files are authored and the absent paths are never created. Byte identity exists before schema acceptance and does not exist for an unreadable request. These original native-side nonempty/empty expectations do not independently certify the hash framing or Node/native equality; the source-unit framing oracle and actual consumer interoperability own those stronger properties.
- * @evidence contracts/testing.md#distinguishing-cases Six named cases retain the original two-file Prisma request order, exact line-7 invalid-default bytes, unrelated readable Prisma neighbor beside an absent request, successful Swagger bytes, readable 4.0 rejection bytes and absent Swagger file. Digest framing, source edits and parsed operation meaning are covered by their owning source/native tests rather than inferred from nonempty keys.
- * @evidence contracts/testing.md#execution-ownership TestSourceByteDigestsPreserveOriginalBridgeBoundaries is one selectable Go entry with six synchronous named cases. Each owns a t.TempDir byte fixture and calls the native file/hash operation directly. It starts no parser, Node child, built artifact, installation or product host.
+ * The two halves of the parser cache hash in different languages. If they ever
+ * disagree, every lookup misses and every cycle starts Node while each result
+ * stays correct, so nothing else would notice. Both halves are therefore held
+ * to the one framing written out here and in the test-evidence loader cases.
+ *
+ *  1. Hash a two-file Prisma set, a rejected schema and an absent one.
+ *  2. Hash a readable Swagger document, a rejected one and an absent one.
+ *  3. Compare each with the framed SHA-256, or with no digest at all.
+ *
+ * @evidence contracts/testing.md#behavioral-verification prismaContentDigest and swaggerContentDigest return the exact digest of the authored bytes whether or not a parser would accept them, and the empty string for a file that does not exist.
+ * @evidence contracts/testing.md#independent-expectations The expected Prisma framing, path, NUL, hexadecimal file hash and line feed in request order, is assembled here from the authored bytes. test_prisma_source_loader_preserves_original_source_sets and test_swagger_source_loader_preserves_original_mixed_batch assemble the same framing for the JavaScript side.
+ * @evidence contracts/testing.md#distinguishing-cases A two-file set exposes a lost separator, path or order. Rejected bytes differ from absent ones, which have no identity to remember.
+ * @evidence contracts/testing.md#execution-ownership The native hash functions read t.TempDir files in the Go test process. No parser, Node child or product host starts. The evidence boundary of test-e2e proves the join: its watcher answers unchanged inputs after both loaders were removed.
  */
 func TestSourceByteDigestsPreserveOriginalBridgeBoundaries(t *testing.T) {
-  for _, scenario := range []struct {
-    name          string
-    files         map[string]string
-    prismaSources []string
-    swaggerSource string
-    nonempty      bool
-  }{
-    {name: "prisma-readable-two-file-set", files: map[string]string{
-      "prisma/schema.prisma": prismaBridgeSchema,
-      "prisma/seller.prisma": "model Extra {\n  id String @id @db.Uuid\n}\n",
-    }, prismaSources: []string{"prisma/schema.prisma", "prisma/seller.prisma"}, nonempty: true},
-    {name: "prisma-readable-invalid-default", files: map[string]string{"prisma/schema.prisma": `datasource db {
-  provider = "postgresql"
-}
+  type source struct{ name, content string }
+  hash := func(content string) string {
+    sum := sha256.Sum256([]byte(content))
+    return hex.EncodeToString(sum[:])
+  }
+  framed := func(sources []source) string {
+    text := ""
+    for _, file := range sources {
+      text += file.name + "\x00" + hash(file.content) + "\n"
+    }
+    return hash(text)
+  }
+  write := func(t *testing.T, sources []source) (string, []string) {
+    t.Helper()
+    root, names := t.TempDir(), []string{}
+    for _, file := range sources {
+      absolute := filepath.Join(root, filepath.FromSlash(file.name))
+      if err := os.MkdirAll(filepath.Dir(absolute), 0o755); err != nil {
+        t.Fatal(err)
+      }
+      if err := os.WriteFile(absolute, []byte(file.content), 0o644); err != nil {
+        t.Fatal(err)
+      }
+      names = append(names, file.name)
+    }
+    return root, names
+  }
 
-model Sale {
-  id String @id
-  price Int @default(
-    0
-  )
-}
-`}, prismaSources: []string{"prisma/schema.prisma"}, nonempty: true},
-    {name: "prisma-absent-request", files: map[string]string{"prisma/schema.prisma": prismaBridgeSchema}, prismaSources: []string{"prisma/absent.prisma"}},
-    {name: "swagger-readable-document", files: map[string]string{
-      "swagger.json": `{"openapi":"3.1.0","info":{"title":"B","version":"1"},"paths":{"/members":{"post":{"responses":{"200":{"description":"OK"}}}}}}`,
-    }, swaggerSource: "swagger.json", nonempty: true},
-    {name: "swagger-readable-rejected-version", files: map[string]string{
-      "broken.json": `{"openapi":"4.0.0","info":{"title":"B","version":"1"},"paths":{}}`,
-    }, swaggerSource: "broken.json", nonempty: true},
-    {name: "swagger-absent-document", swaggerSource: "absent.json"},
+  for name, sources := range map[string][]source{
+    "readable set": {
+      {"prisma/schema.prisma", prismaBridgeSchema},
+      {"prisma/seller.prisma", "model Extra {\n  id String @id @db.Uuid\n}\n"},
+    },
+    "invalid default": {{"prisma/schema.prisma", "model Sale {\n  id String @id\n  price Int @default(\n    0\n  )\n}\n"}},
   } {
-    t.Run(scenario.name, func(t *testing.T) {
-      root := t.TempDir()
-      for path, content := range scenario.files {
-        absolute := filepath.Join(root, filepath.FromSlash(path))
-        if err := os.MkdirAll(filepath.Dir(absolute), 0o755); err != nil {
-          t.Fatal(err)
-        }
-        if err := os.WriteFile(absolute, []byte(content), 0o644); err != nil {
-          t.Fatal(err)
-        }
-      }
-      digest := ""
-      if scenario.prismaSources != nil {
-        digest = prismaContentDigest(root, scenario.prismaSources)
-      } else {
-        digest = swaggerContentDigest(root, scenario.swaggerSource)
-      }
-      if (digest != "") != scenario.nonempty {
-        t.Fatalf("expected nonempty=%v for the authored readability, got %q", scenario.nonempty, digest)
-      }
-    })
+    root, names := write(t, sources)
+    if got, want := prismaContentDigest(root, names), framed(sources); got != want {
+      t.Errorf("Prisma %s: digest = %q, want %q", name, got, want)
+    }
+    if got := prismaContentDigest(root, append(names, "prisma/absent.prisma")); got != "" {
+      t.Errorf("Prisma %s with an absent file has the digest %q", name, got)
+    }
+  }
+  for name, content := range map[string]string{
+    "readable document": `{"openapi":"3.1.0","info":{"title":"B","version":"1"},"paths":{"/members":{"post":{"responses":{"200":{"description":"OK"}}}}}}`,
+    "rejected version":  `{"openapi":"4.0.0","info":{"title":"B","version":"1"},"paths":{}}`,
+  } {
+    root, _ := write(t, []source{{"swagger.json", content}})
+    if got, want := swaggerContentDigest(root, "swagger.json"), hash(content); got != want {
+      t.Errorf("Swagger %s: digest = %q, want %q", name, got, want)
+    }
+    if got := swaggerContentDigest(root, "absent.json"); got != "" {
+      t.Errorf("an absent Swagger document has the digest %q", got)
+    }
   }
 }

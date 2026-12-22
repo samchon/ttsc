@@ -9,15 +9,16 @@ import "testing"
  *  2. Evaluate the original three claim/reference directions together.
  *  3. Require two Markdown obligations and one Prisma obligation.
  *
- * @evidence contracts/testing.md#behavioral-verification The native graph rule and real Prisma bridge produce exact duplicate Markdown and single Prisma target counts.
+ * @evidence contracts/testing.md#behavioral-verification The native graph rule produces exact duplicate Markdown and single Prisma target counts over a schema whose decoded model is already known.
  * @evidence contracts/testing.md#independent-expectations The callable and model each owe the only reference heading. The claim heading independently owes the only schema model.
  * @evidence contracts/testing.md#distinguishing-cases Two claims targeting the same Markdown address retain both findings. A third, inverse claim retains one Prisma address.
- * @evidence contracts/testing.md#execution-ownership The Go unit drives the actual graph rule in process. Its built Prisma loader is a parser input, with no installation or compiler host.
+ * @evidence contracts/testing.md#execution-ownership The Go unit drives the actual graph rule in process. The model is supplied, so no Prisma loader, installation or compiler host starts.
  */
 func TestGraphActivatesEachSelectedHostKind(t *testing.T) {
   const model = "model contract {\n  id String @id\n}\n"
-  root := prismaBridgeRoot(t, nil)
-  requireColdPrismaSchemaFixture(t, root, "prisma/main.prisma", model)
+  root := t.TempDir()
+  rememberDecodedPrismaSchema(t, root, map[string]string{"prisma/main.prisma": model},
+    prismaModel{Name: "contract", Fields: []prismaField{{Name: "id", Symbol: "column"}}})
 
   findings := runIndexRuleAtRoot(t, root, map[string]string{
     "src/claim.ts":       "export const run = (): void => {};\n",

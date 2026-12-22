@@ -143,9 +143,7 @@ func runIndexRule(
 }
 
 // runIndexRuleAtRoot drives the same project-rule path from a caller-owned
-// root. Loader tests prepare a root whose links let the real Node bridge
-// resolve this package exactly as a consumer does; ordinary cases keep the
-// isolated system temp root above.
+// root, for a case that links, caches or edits files before the rule runs.
 func runIndexRuleAtRoot(
   t *testing.T,
   root string,

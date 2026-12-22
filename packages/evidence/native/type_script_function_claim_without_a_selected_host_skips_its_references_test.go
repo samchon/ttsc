@@ -19,7 +19,7 @@ import (
  *
  * @evidence contracts/testing.md#behavioral-verification The actual graphRule.Check path receives the same claim and src/claim.ts through runIndexRuleAtSeverity; data-only input has no messages and failed=false, while adding a function sets failed=true and names missing-typescript-docs.
  * @evidence contracts/testing.md#independent-expectations A variable with a numeric initializer is not a function; an exported function activates its configured reference. Literal clean and named missing-root expectations distinguish activation from silence rather than copying a previous result.
- * @evidence contracts/testing.md#distinguishing-cases The exact value-only consumer input and its one-function contrast share file selection and reference configuration; both captured failure state and diagnostic content are asserted. Artifact-host activation belongs to the existing real Prisma bridge cases.
+ * @evidence contracts/testing.md#distinguishing-cases The exact value-only consumer input and its one-function contrast share file selection and reference configuration; both captured failure state and diagnostic content are asserted. TestGraphActivatesEachSelectedHostKind owns the activation of artifact hosts.
  * @evidence contracts/testing.md#execution-ownership A selectable native Go unit calls the owning project rule with actual parsed TypeScript and temporary resolver files. No consumer installation, native artifact, Node bridge or product host runs.
  */
 func TestTypeScriptFunctionClaimWithoutASelectedHostSkipsItsReferences(t *testing.T) {

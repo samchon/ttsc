@@ -5,6 +5,7 @@ import (
   "context"
   "encoding/json"
   "errors"
+  "fmt"
   "net/url"
   "os"
   "os/exec"
@@ -138,7 +139,6 @@ func loadSwaggerInventories(
   }
   pending := []string{}
   problems := graphDiagnostics{}
-  severity := artifactSeverity(config, artifactSwagger)
   for _, source := range sources {
     // A remote answer expires with time, which no read shows.
     if isRemoteSwaggerSource(source) {
@@ -203,7 +203,24 @@ func loadSwaggerInventories(
     }
     return inventories, problems.add(pendingSeverity, message)
   }
+  return inventories, append(problems, settleSwaggerAnswer(config, inventories, pending, result)...)
+}
 
+// settleSwaggerAnswer files one normalizer answer under the sources that were
+// asked for, and remembers each settled one under the digest it came with.
+//
+// The answer comes from another process, so it can name a source nobody asked
+// for, name one twice or leave one out. Each of these is a contract drift that
+// names the installation, because a source without an answer must never read
+// like a document without operations.
+func settleSwaggerAnswer(
+  config graphConfig,
+  inventories map[string]*artifactInventory,
+  pending []string,
+  result swaggerNormalizationResult,
+) graphDiagnostics {
+  problems := graphDiagnostics{}
+  severity := artifactSeverity(config, artifactSwagger)
   seen := map[string]bool{}
   for _, document := range result.Documents {
     inventory := inventories[document.Source]
@@ -261,7 +278,7 @@ func loadSwaggerInventories(
     )
     problems = problems.add(swaggerSeverity(config, source), message)
   }
-  return inventories, problems
+  return problems
 }
 
 func configuredSwaggerSources(config graphConfig) []string {
@@ -350,10 +367,10 @@ func normalizeSwaggerSources(
     }
     return swaggerNormalizationResult{}, errors.New(detail)
   }
-  var result swaggerNormalizationResult
-  if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-    trace.result(command, stdout, stderr, start, end, nil, "failed", err, nil, nil)
-    return swaggerNormalizationResult{}, errors.New("Swagger normalizer returned invalid JSON: " + err.Error())
+  result, err := decodeSwaggerAnswer(stdout.Bytes())
+  if err != nil {
+    trace.result(command, stdout, stderr, start, end, nil, "failed", errors.Unwrap(err), nil, nil)
+    return swaggerNormalizationResult{}, err
   }
   if trace != nil {
     documents := make([]string, 0, len(result.Documents))
@@ -365,6 +382,15 @@ func normalizeSwaggerSources(
       problems = append(problems, problem.Source)
     }
     trace.result(command, stdout, stderr, start, end, nil, "succeeded", nil, documents, problems)
+  }
+  return result, nil
+}
+
+// decodeSwaggerAnswer reads what the normalizer wrote to its standard output.
+func decodeSwaggerAnswer(output []byte) (swaggerNormalizationResult, error) {
+  var result swaggerNormalizationResult
+  if err := json.Unmarshal(output, &result); err != nil {
+    return swaggerNormalizationResult{}, fmt.Errorf("Swagger normalizer returned invalid JSON: %w", err)
   }
   return result, nil
 }
