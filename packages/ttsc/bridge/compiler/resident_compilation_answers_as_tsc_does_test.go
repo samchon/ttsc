@@ -20,6 +20,7 @@ import (
   "weak"
 
   "github.com/microsoft/TypeScript/tsc/internal/execute"
+  "github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
   "github.com/microsoft/TypeScript/tsc/internal/tspath"
   innervfs "github.com/microsoft/TypeScript/tsc/internal/vfs"
 )
@@ -204,6 +205,8 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //     reports them, the others are written, and the next compile writes the
 //     refused ones, whether nothing, another source, the host or that source
 //     changed. Where tsc ends the process instead, the answer is stated here.
+//     Emit without a refusal: files, reports, build information and operations
+//     on the disk are those of upstream's own emit.
 //     Refused build information is written by the next compile too.
 //  4. Rename a file in letter case alone on a disk that ignores case: the answer
 //     has the new spelling.
@@ -317,7 +320,8 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
       {`"strict":true,"declaration":false`, text, []string{script}, nil},
       {`"strict":true,"noEmitOnError":true`, text, []string{script}, nil},
       {`"strict":true,"composite":true`, text, []string{declaration}, nil},
-      // No declaration follows the script, since it has an error of its own.
+      // No declaration follows the script, and the error of its own is reported
+      // beside the refusal.
       {`"strict":true,"incremental":true`, residentSources["src/other.ts"][3], []string{script}, nil},
       {`"strict":true,"incremental":true`, text, []string{script}, []string{script}},
       {`"strict":true,"composite":true`, text, []string{script, declaration}, []string{declaration, script}},
@@ -366,32 +370,54 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
               t.Errorf("%s: %s written=%v", options, output, wrote)
             }
           }
-          // It is written once, with the reports.
           if count := writes(project); count != 1 {
             t.Errorf("%s: build information was written %d times", options, count)
+          }
+        }
+        // It would claim an output that is not there.
+        for name, file := range project.disk.files {
+          if strings.HasSuffix(name, ".tsbuildinfo") && file.text != "" {
+            t.Errorf("%s: build information stayed %q", options, file.text)
           }
         }
         // tsc keeps the report and the old output while it has build information.
         project.disk.refused, project.forgets = nil, true
         project.compile(options+", then "+next.name, ResidentChange{Complete: true, Paths: next.move(project)})
         project.compile(options+", settled after "+next.name, ResidentChange{Complete: true})
-        // A report kept after its output was written has every cycle write it.
+        // Starting over ends with the compile that wrote the output.
         if index := slices.IndexFunc(project.disk.asked, func(act string) bool { return strings.HasPrefix(act, "write ") }); index >= 0 {
           t.Errorf("%s, settled after %s: %s again", options, next.name, project.disk.asked[index])
         }
       }
     }
+    // tsc records the refusals it survives. Its next build repeats the report,
+    // and a resident compile writes the output.
+    for _, c := range []struct{ options, refused string }{
+      {`"strict":true,"incremental":true,"declaration":false`, script},
+      {`"strict":true,"composite":true`, declaration},
+    } {
+      project := open(t, nil, c.options)
+      project.tsc(project.disk, project.options.Args)
+      project.disk.refused = []string{c.refused}
+      project.disk.write(source, text)
+      project.tsc(project.disk, project.options.Args)
+      if information := project.disk.files[project.buildInformation()].text; !strings.Contains(information, "emitDiagnosticsPerFile") {
+        t.Fatalf("tsc records no refusal: %q", information)
+      }
+      project.disk.refused, project.forgets = nil, true
+      project.compile(c.options+", recorded by tsc", ResidentChange{})
+      project.compile(c.options+", settled after tsc", ResidentChange{Complete: true})
+    }
     // A host that emits its own Program, as a plugin's build does, takes the
-    // same way. Its config has an error, which build information states only
-    // where it records no report of an emit.
-    project := open(t, nil, `"strict":true,"incremental":true,"noSuchOption":1`)
+    // same way.
+    project := open(t, nil, `"strict":true,"incremental":true`)
     project.compile("first", ResidentChange{})
     project.disk.refused = []string{script}
     result := EmitFreshWithBuildInfo(context.Background(), project.host.program, EmitOptions{}, nil)
     if len(result.Diagnostics) != 1 || result.Diagnostics[0].Code() != 5033 {
       t.Errorf("a fresh emit reports %v", result.Diagnostics)
     }
-    if information := project.disk.files[project.buildInformation()].text; strings.Contains(information, `"errors":true`) || !strings.Contains(information, "emitDiagnosticsPerFile") {
+    if information := project.disk.files[project.buildInformation()].text; information != "" {
       t.Errorf("a fresh emit records %q", information)
     }
     var emitted []string
@@ -399,13 +425,53 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
       emitted = append(emitted, name.AsString())
     }
     slices.Sort(emitted)
-    want := []string{declaration, project.buildInformation()}
+    want := []string{declaration}
     for _, name := range []string{"reader", "value"} {
       want = append(want, "/project/dist/"+name+".js", "/project/dist/"+name+".d.ts")
     }
     slices.Sort(want)
     if !slices.Equal(emitted, want) {
       t.Errorf("a fresh emit names %v, want %v", emitted, want)
+    }
+  })
+  t.Run("ordinary output", func(t *testing.T) {
+    // Without a refusal the emit is upstream's own: the same files, reports and
+    // build information, and the same operations on the disk.
+    upstream := func(program *Program) *EmitResult {
+      return incremental.NewProgram(program, nil, incremental.CreateHost(program.Host()), time.Now, false).Emit(context.Background(), EmitOptions{})
+    }
+    own := func(program *Program) *EmitResult {
+      return EmitFreshWithBuildInfo(context.Background(), program, EmitOptions{}, nil)
+    }
+    for _, options := range []string{
+      `"strict":true,"incremental":true`,
+      `"strict":true,"composite":true`,
+      `"strict":true,"incremental":true,"sourceMap":true,"declarationMap":true`,
+    } {
+      var answers [2][]string
+      for index, emit := range []func(*Program) *EmitResult{upstream, own} {
+        project := open(t, nil, options)
+        // One declaration cannot be written, which the emit reports by itself.
+        project.edit("src/other.ts", 3)
+        project.compile("first", ResidentChange{})
+        project.disk.asked = nil
+        result := emit(project.host.program)
+        answer := project.disk.asked
+        for _, name := range result.EmittedFiles {
+          answer = append(answer, "emitted "+name.AsString())
+        }
+        for _, diagnostic := range result.Diagnostics {
+          answer = append(answer, "reported "+diagnostic.String())
+        }
+        for name, file := range project.disk.files {
+          answer = append(answer, "holds "+name+" "+file.text)
+        }
+        slices.Sort(answer)
+        answers[index] = answer
+      }
+      if !slices.Equal(answers[0], answers[1]) {
+        t.Errorf("%s: the emit did %q, upstream's %q", options, answers[1], answers[0])
+      }
     }
   })
   t.Run("refused build information", func(t *testing.T) {
@@ -876,6 +942,10 @@ func (p *residentProject) compile(name string, change ResidentChange) ResidentCo
   for _, file := range slices.Sorted(maps.Keys(disk.files)) {
     want := disk.files[file].text
     own, ok := p.disk.files[file]
+    if ok && own.text == "" && len(p.disk.refused) != 0 && strings.HasSuffix(file, ".tsbuildinfo") {
+      // ResidentCompilation says that it records nothing after a refusal.
+      continue
+    }
     if ok && strings.HasSuffix(file, ".tsbuildinfo") && own.text != want {
       own.text, want = withoutStatedDifferences(p.t, own.text, want)
     }

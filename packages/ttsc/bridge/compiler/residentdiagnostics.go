@@ -15,7 +15,6 @@ import (
   "iter"
   "reflect"
   "slices"
-  "strings"
   "sync"
   "sync/atomic"
   "time"
@@ -40,7 +39,7 @@ import (
 // and clears it by assigning the zero value.
 //
 // Upstream decides which files an edit affects, from file versions, references
-// and declaration signatures. Eleven of its decisions need help from outside,
+// and declaration signatures. Ten of its decisions need help from outside,
 // because its source stays unmodified:
 //
 //   - A loaded file's recorded signature is its text hash, which never equals
@@ -74,9 +73,6 @@ import (
 //   - Comparing declarations asks the same checkers and may raise such a report
 //     first, which hides it from the check. Checkers of their own check the files
 //     then.
-//   - An output that could not be written counts as written, so its report would
-//     be repeated and the output stay old until its source changes. The next
-//     generation writes it again (samchon/ttsc#2764).
 //
 // Reuse requires that each SourceFile's text is what the compiler parsed: a
 // host whose plugins mutate ASTs before checking must use a zero value for
@@ -85,7 +81,7 @@ import (
 // @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files; the state only completes the signatures it compares, withdraws those of files whose references moved, removes results computed against replaced SourceFiles and withdraws reuse after a global declaration change.
 // @evidence contracts/common.md#clear-and-simple-design One value owns the wrapper, its pending changes and its counters, so every resident host follows the same rules through one method.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No file is skipped by path, project or expected result, and the upstream engine is not modified or re-implemented.
-// @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership, the zero value, the eleven upstream decisions that need completion and the parsed-text premise.
+// @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership, the zero value, the ten upstream decisions that need completion and the parsed-text premise.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The state performs no filesystem or process operation; path keys come from the compiler.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Diagnostics owns the processing strategy.
 // @evidence contracts/performance.md#reuse-equivalent-work Per-file semantic and declaration diagnostics move between generations under upstream's version, reference and signature proof.
@@ -597,12 +593,8 @@ func (s *ResidentDiagnostics) settleUnlocated(program *Program) bool {
 func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program) {
   previous := s.wrapper
   fromBuildInfo := s.fromBuildInfo
-  var refused []tspath.PathKey
-  if previous != nil {
-    refused = snapshotOf(previous).refusedOutputs(program)
-    if !fromBuildInfo && previous.GetProgram() == program && len(refused) == 0 {
-      return
-    }
+  if previous != nil && !fromBuildInfo && previous.GetProgram() == program {
+    return
   }
   if previous == nil {
     s.restart = true
@@ -631,7 +623,6 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program) {
     }
   }
   next.withdrawMovedSignatures(program, old, prior)
-  next.writeAgain(program, refused)
   s.trackGlobals(old, next)
 }
 
@@ -945,12 +936,6 @@ type incrementalSnapshot struct {
   emitDiagnostics      *collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName]
   changedFiles         *collections.SyncSet[tspath.PathKey]
   buildInfoEmitPending *atomic.Bool
-  // hasErrors is what build information says of the Program, unknown until an
-  // emit decides it.
-  hasErrors *innercore.Tristate
-  // emitSignatures is only deleted from, since upstream does not export the
-  // type of its values.
-  emitSignatures *collections.SyncMap[tspath.PathKey, any]
 }
 
 // incrementalLayout holds the offsets of the unexported fields read through
@@ -958,7 +943,7 @@ type incrementalSnapshot struct {
 // this file was not updated for, which stops the first use instead of reading
 // unrelated memory.
 var incrementalLayout = sync.OnceValue(func() (layout struct {
-  snapshot, fileInfos, semanticDiagnostics, emitDiagnostics, changedFiles, references, signature, diagnostics, buildInfoEmitPending, hasErrors, emitSignatures uintptr
+  snapshot, fileInfos, semanticDiagnostics, emitDiagnostics, changedFiles, references, signature, diagnostics, buildInfoEmitPending uintptr
 }) {
   wrapper := reflect.TypeFor[incremental.Program]()
   field := func(owner reflect.Type, name string, want reflect.Type) reflect.StructField {
@@ -978,14 +963,6 @@ var incrementalLayout = sync.OnceValue(func() (layout struct {
   layout.changedFiles = field(snapshot, "changedFilesSet", reflect.TypeFor[collections.SyncSet[tspath.PathKey]]()).Offset
   layout.references = field(snapshot, "referencedMap", nil).Offset
   layout.buildInfoEmitPending = field(snapshot, "buildInfoEmitPending", reflect.TypeFor[atomic.Bool]()).Offset
-  layout.hasErrors = field(snapshot, "hasErrors", reflect.TypeFor[innercore.Tristate]()).Offset
-  // The type of its values is not exported. A field that is no SyncMap at all
-  // stops here like any other mismatch.
-  signatures := field(snapshot, "emitSignatures", nil)
-  if !strings.HasPrefix(signatures.Type.Name(), "SyncMap[") {
-    field(snapshot, "emitSignatures", diagnosticsMap)
-  }
-  layout.emitSignatures = signatures.Offset
   layout.signature = field(reflect.TypeFor[incremental.FileInfo](), "signature", reflect.TypeFor[string]()).Offset
   layout.diagnostics = field(reflect.TypeFor[incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName](), "diagnostics", reflect.TypeFor[[]*innerast.Diagnostic]()).Offset
   return layout
@@ -1001,8 +978,6 @@ func snapshotOf(wrapper *incremental.Program) incrementalSnapshot {
     emitDiagnostics:      (*collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName])(unsafe.Add(pointer, layout.emitDiagnostics)),
     changedFiles:         (*collections.SyncSet[tspath.PathKey])(unsafe.Add(pointer, layout.changedFiles)),
     buildInfoEmitPending: (*atomic.Bool)(unsafe.Add(pointer, layout.buildInfoEmitPending)),
-    hasErrors:            (*innercore.Tristate)(unsafe.Add(pointer, layout.hasErrors)),
-    emitSignatures:       (*collections.SyncMap[tspath.PathKey, any])(unsafe.Add(pointer, layout.emitSignatures)),
   }
 }
 
@@ -1092,34 +1067,6 @@ func (s incrementalSnapshot) dropUnprovenResults(ctx context.Context, program *P
     }
     return true
   })
-}
-
-// refusedOutputs returns the files of program with an output that could not be
-// written. Of the reports an emit stores, only that one has no location.
-func (s incrementalSnapshot) refusedOutputs(program *Program) (refused []tspath.PathKey) {
-  s.emitDiagnostics.Range(func(path tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
-    file := program.GetSourceFileByPath(path)
-    if file != nil && slices.ContainsFunc(incrementalGetDiagnostics(stored, program, file), func(diagnostic *innerast.Diagnostic) bool {
-      return diagnostic.File() == nil
-    }) {
-      refused = append(refused, path)
-    }
-    return true
-  })
-  return refused
-}
-
-// writeAgain has the next emit write every output of the refused files.
-// Upstream recorded the signature of a composite project's declaration before
-// it failed to write it, and would skip an equal one. In a project that emits no
-// declarations it also keeps the stored report, which would have every later
-// cycle write the outputs again.
-func (s incrementalSnapshot) writeAgain(program *Program, refused []tspath.PathKey) {
-  for _, path := range refused {
-    incrementalAddPendingEmit(s.pointer, path, incremental.GetFileEmitKind(program.Options()))
-    s.emitDiagnostics.Delete(path)
-    s.emitSignatures.Delete(path)
-  }
 }
 
 // dropExtensionSuggestions removes the stored results of files with an unresolved

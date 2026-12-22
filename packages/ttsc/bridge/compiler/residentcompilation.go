@@ -115,13 +115,15 @@ type ResidentCompilationResult struct {
 //
 // The incremental state also serves a project that keeps no build information.
 // Only affected files are written then, as with `tsc --watch`: an output that
-// somebody else deleted returns with the next change of its source. One that
-// could not be written is written again by the next compile, while tsc
-// --incremental repeats the report and leaves the output as it is. Where a
-// declaration follows the refused output of its source, tsc --incremental ends
-// with a stack trace, and the answer here is the report a plain tsc prints.
+// somebody else deleted returns with the next change of its source.
 //
-// Build information has the content tsc gives it, with three exceptions:
+// After an output that could not be written, the compile keeps nothing and
+// leaves empty build information, so the next one checks and writes every file.
+// tsc --incremental repeats the report instead and leaves the output as it is.
+// Where a declaration follows the refused output of its source, it ends with a
+// stack trace, and the answer here is the report a plain tsc prints.
+//
+// Other build information has the content tsc gives it, with three exceptions:
 //
 //   - A file can lack the declaration signature tsc records. The state withdraws
 //     every signature after a change of options or of the global scope, and
@@ -220,7 +222,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
 
   started = system.Now()
   if recorded := c.buildInfo(); recorded != c.recorded {
-    c.state.restore(incremental.ReadBuildInfoProgram(c.config, incremental.NewBuildInfoReader(host), host))
+    c.state.restore(incremental.ReadBuildInfoProgram(c.config, buildInfoPastRefusals{incremental.NewBuildInfoReader(host)}, host))
     c.state.plain = true
   }
   read := since()
@@ -232,9 +234,10 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   }
 
   locale := c.command.Locale()
+  view := &residentProgram{incrementalProgram: c.state.wrapper, state: &c.state}
   result, _ := tsc.EmitAndReportStatistics(ctx, tsc.EmitInput{
     Sys:                system,
-    ProgramLike:        &residentProgram{incrementalProgram: c.state.wrapper, state: &c.state},
+    ProgramLike:        view,
     Program:            program,
     Config:             c.config,
     ReportDiagnostic:   tsc.CreateDiagnosticReporter(system, &output, locale, c.command.CompilerOptions()),
@@ -243,6 +246,11 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     CompileTimes:       times,
   })
   c.recorded = c.buildInfo()
+  checked := c.state.Checked()
+  if view.refused {
+    // The state counts the output as written.
+    c.state.restore(nil)
+  }
 
   var names []string
   if loaded {
@@ -258,7 +266,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     ProgramFiles: names,
     Loaded:       loaded,
     Parsed:       int(host.parsed.Load()),
-    Checked:      c.state.Checked(),
+    Checked:      checked,
   }
 }
 
@@ -466,15 +474,18 @@ type incrementalProgram = incremental.Program
 type residentProgram struct {
   *incrementalProgram
   state *ResidentDiagnostics
+  // refused says that the emit left out an output that could not be written.
+  refused bool
 }
 
 func (p *residentProgram) GetSemanticDiagnostics(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
   return p.state.semantic(ctx, file)
 }
 
-func (p *residentProgram) Emit(ctx context.Context, options innercompiler.EmitOptions) *innercompiler.EmitResult {
+func (p *residentProgram) Emit(ctx context.Context, options innercompiler.EmitOptions) (result *innercompiler.EmitResult) {
   p.state.settleChanges(ctx)
-  return emitPastRefusals(ctx, p.incrementalProgram, options)
+  result, p.refused = emitPastRefusals(ctx, p.incrementalProgram, options)
+  return result
 }
 
 // parsingHost counts the files its host parses.
