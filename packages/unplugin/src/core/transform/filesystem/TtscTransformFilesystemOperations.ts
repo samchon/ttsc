@@ -1,5 +1,6 @@
 import type fs from "node:fs";
 import type { FilesystemPathIdentityOperations } from "ttsc/path-identity";
+import type { PluginBuildEnvironmentReadings } from "ttsc/plugin-source";
 
 /**
  * Cache-owned synchronous filesystem reads used by transform validation.
@@ -193,6 +194,15 @@ export interface TtscTransformFilesystemOperations {
 
   /** Override path parsing when the observed filesystem is not the host. */
   platform?: NodeJS.Platform;
+
+  /**
+   * Readings of the environment that plugin builds in the observed filesystem
+   * are keyed on. Omitted, the host reads its own through Go.
+   */
+  buildEnvironments?: Pick<
+    typeof PluginBuildEnvironmentReadings,
+    "cachedAll" | "prepare" | "read"
+  >;
 
   /**
    * Open one directory's change notification, or throw when the observed

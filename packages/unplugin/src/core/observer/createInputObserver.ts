@@ -543,8 +543,7 @@ export function createInputObserver(
         projectRoot ?? first.file,
         contentFilesystem,
       );
-      if (contentFilesystem === DEFAULT_FILESYSTEM_OPERATIONS)
-        referenceMinted = true;
+      referenceMinted = true;
     };
     // Asked only when the answer is used, because asking consumes it.
     if (first !== undefined && clockMoved()) mintContentReference();
@@ -618,14 +617,14 @@ export function createInputObserver(
           if (!referenceMinted) {
             refreshProcessClockReference(
               projectRoot ?? entry.file,
-              DEFAULT_FILESYSTEM_OPERATIONS,
+              contentFilesystem,
             );
             referenceMinted = true;
           }
           changed = !pluginSourceHolds(
             entry.file,
             state.digest,
-            DEFAULT_FILESYSTEM_OPERATIONS,
+            contentFilesystem,
             undefined,
             projectRoot,
           );

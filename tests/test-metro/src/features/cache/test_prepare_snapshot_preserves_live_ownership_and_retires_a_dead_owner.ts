@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -17,14 +16,14 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  * 1. Prepare a bare project and write one version-five worker document.
  * 2. Hold the lock with this process's PID and assert a private token without
  *    changing the epoch or pending worker.
- * 3. Replace the owner with an actually exited Node PID, verify retirement and
+ * 3. Replace the owner with a process the system reports gone, verify retirement and
  *    retained work, then prepare again and verify the unchanged epoch and
  *    merge.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls source fingerprint.prepareSnapshot directly over a real temporary directory. Live ownership produces nonce: plus 32 hex digits without rewriting the main epoch or removing the worker. A proven-dead owner produces the same token grammar, retires the fixed lock to its token-named quarantine and retains the worker; a later preparation keeps the epoch, includes the recorded path and removes every worker document.
- * @evidence contracts/testing.md#independent-expectations The current PID and an owned Node child that exited with status zero and no signal establish native ownership inputs independently of prepareSnapshot. Only ESRCH from a separate signal-zero query establishes the departed PID is absent; success, EPERM and every other error fail that premise. Literal version-five document fields, owner tokens, nonce grammar and the recorded path establish the expected state transitions. Epoch equality checks preservation, not the implementation's epoch-generation algorithm.
- * @evidence contracts/testing.md#distinguishing-cases Live ownership contrasts proven-dead ownership and the subsequent successful merge. The dead-owner discovery itself must not consume the worker. PID reuse or an inconclusive native query fails preparation of this case rather than being treated as death or skipped. Malformed owner records, competing reapers and real concurrent 150-round compaction are not exercised here.
- * @evidence contracts/testing.md#execution-ownership Source unit discovered as this exported test under src/features/cache. It invokes the authored fingerprint operation in-process through TestMetroRuntime; a trivial synchronous Node child supplies only the native PID input and does not run Metro, a compactor protocol, an installed consumer or a compiler. The owned temporary root is removed in finally. This case does not replace the shipped-package or concurrent-process E2E boundaries.
+ * @evidence contracts/testing.md#independent-expectations The current PID and an id above every system's limit establish ownership inputs independently of prepareSnapshot. Only ESRCH from a separate signal-zero query establishes the departed PID is absent; success, EPERM and every other error fail that premise. Literal version-five document fields, owner tokens, nonce grammar and the recorded path establish the expected state transitions. Epoch equality checks preservation, not the implementation's epoch-generation algorithm.
+ * @evidence contracts/testing.md#distinguishing-cases Live ownership contrasts proven-dead ownership and the subsequent successful merge. The dead-owner discovery itself must not consume the worker. An inconclusive native query fails preparation of this case rather than being treated as death or skipped. Malformed owner records, competing reapers and real concurrent 150-round compaction are not exercised here.
+ * @evidence contracts/testing.md#execution-ownership Source unit discovered as this exported test under src/features/cache. It invokes the authored fingerprint operation in-process through TestMetroRuntime. No process runs. The owned temporary root is removed in finally. This case does not replace the shipped-package or concurrent-process E2E boundaries.
  */
 export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_owner =
   async () => {
@@ -84,15 +83,10 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
         fs.rmSync(lock, { force: true, recursive: true });
       }
 
-      const exited = spawnSync(process.execPath, ["-e", ""], {
-        stdio: "ignore",
-      });
-      assert.equal(exited.error, undefined);
-      assert.equal(exited.status, 0);
-      assert.equal(exited.signal, null);
-      assert.ok(Number.isSafeInteger(exited.pid) && exited.pid > 0);
+      // No system gives out an id this large, so its process is gone.
+      const dead = 0x7fffffff;
       assert.throws(
-        () => process.kill(exited.pid, 0),
+        () => process.kill(dead, 0),
         (error: unknown) =>
           error instanceof Error &&
           (error as NodeJS.ErrnoException).code === "ESRCH",
@@ -102,7 +96,7 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
       fs.mkdirSync(lock);
       fs.writeFileSync(
         path.join(lock, "owner.json"),
-        JSON.stringify({ pid: exited.pid, token: staleToken }),
+        JSON.stringify({ pid: dead, token: staleToken }),
         "utf8",
       );
       assert.match(fingerprint.prepareSnapshot(root), /^nonce:[a-f0-9]{32}$/);

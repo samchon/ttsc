@@ -20,7 +20,7 @@ import { createClockRollbackUnitFixture } from "../../internal/transform-project
  *
  * The bytes change while the supported filesystem view holds source metadata. A
  * newly minted probe under the authored rollback must withdraw the old
- * separability premise. Real Go environment inputs are preserved, not mocked.
+ * separability premise.
  *
  * 1. Record real source state and require the unchanged proof's first verdict.
  * 2. Hold real source stamps and edit bytes; require the recorded digest to hold.
@@ -29,7 +29,7 @@ import { createClockRollbackUnitFixture } from "../../internal/transform-project
  * @evidence contracts/testing.md#behavioral-verification Calls actual failedGenerationEnvironmentChanged through its existing recorded-input boundary and requires false/false/true, with each confirmation in a separate event-loop turn. The rollback row detects reuse of a digest whose metadata is no longer separable from the current clock.
  * @evidence contracts/testing.md#independent-expectations Actual appended bytes, held pre-edit BigIntStats and literal -7200000000000n probe offset independently establish the changed validity premise. Literal three-state verdicts follow that premise; the recorded pluginSourceState is setup rather than an independent digest-encoding oracle.
  * @evidence contracts/testing.md#distinguishing-cases Unchanged source contrasts with edited bytes under retained metadata, then the same edit under a current rolled-back probe. The other two direct entries own the other proof consumers. Authored record/generation/tracker fields are supported comparator inputs, not claims that native capture produced them.
- * @evidence contracts/testing.md#execution-ownership This discoverable unit owns its three verdicts using a suite-owned helper and the original package-owned fixture bytes. Real source and Go env/version/GOROOT observations remain owning input capabilities; no compiler/plugin build, native notification backend, installed consumer or host runs. Controlled rollback does not assert an actual host-clock rollback or transported native coverage.
+ * @evidence contracts/testing.md#execution-ownership This discoverable unit owns its three verdicts using a suite-owned helper and the original package-owned fixture bytes. The build environment is supplied and no process runs. Controlled rollback does not assert an actual host-clock rollback or transported native coverage.
  */
 export async function test_failed_generation_replay_reads_a_plugin_source_after_a_clock_rollback(): Promise<void> {
   const fixture = createClockRollbackUnitFixture();
@@ -51,11 +51,13 @@ export async function test_failed_generation_replay_reads_a_plugin_source_after_
   cached.projectDirectories = snapshot.projectDirectories;
   fixture.settle();
   fixture.mintEarlier();
-  const recordedState = pluginSourceState(fixture.source);
-  assert.ok(
-    recordedState,
-    "actual source and native environment must be readable",
+  const recordedState = pluginSourceState(
+    fixture.source,
+    undefined,
+    undefined,
+    fixture.filesystem,
   );
+  assert.ok(recordedState, "the source must be readable");
   const validation: TtscFailedGenerationValidation = {
     cached,
     declaredInputs: undefined,

@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -30,7 +29,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification Calls the production claimSharedCompile publish and adopt over one real store; compiles are counted where a claim returns the compile kind, and the store is measured on disk.
  * @evidence contracts/testing.md#independent-expectations The authored module sizes exceed the injected byte budget; the counts follow from which states were published; the adopted texts are the authored ones.
  * @evidence contracts/testing.md#distinguishing-cases A result over the budget against the old refusal, live against ended sessions, a changed against an unchanged module, an intact against an altered payload, a publication against an adoption of an altered payload, a payload named or removed during the race against an orphan, a small against a large project, and an intact delivered module beside an altered one.
- * @evidence contracts/testing.md#execution-ownership In-process claims over a TestProject store; one exited Node child supplies a gone process id for the ended session.
+ * @evidence contracts/testing.md#execution-ownership In-process claims over a TestProject store; an id above every system's limit names the ended session. No process runs.
  */
 export async function test_shared_compile_store_shares_results_by_content(): Promise<void> {
   const store = TestProject.tmpdir("ttsc-unplugin-shared-content-");
@@ -182,13 +181,13 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
   assert.equal(fs.readFileSync(shared, "utf8"), "export const b = 1;\n");
 
   // 3. The session ends; the next publication brings the store within budget.
-  const exited = spawnSync(process.execPath, ["-e", ""]);
-  assert.equal(exited.status, 0);
+  // No system gives out an id this large, so its process is gone.
+  const dead = 0x7fffffff;
   const uses = path.join(store, "uses");
   for (const marker of files(uses))
     fs.renameSync(
       path.join(uses, marker),
-      path.join(uses, marker.replace(/\.\d+$/, `.${exited.pid}`)),
+      path.join(uses, marker.replace(/\.\d+$/, `.${dead}`)),
     );
   await worker(id("9"), id("1"), publication({ "z.ts": "export {};\n" }));
   const kept = manifests().filter(

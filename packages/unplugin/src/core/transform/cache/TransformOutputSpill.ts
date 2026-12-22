@@ -202,12 +202,7 @@ export namespace TransformOutputSpill {
       return;
     }
 
-    if (!exitHookRegistered) {
-      process.once("exit", () => {
-        for (const entry of live) retire(entry);
-      });
-      exitHookRegistered = true;
-    }
+    registerExitHook();
     live.add(spill);
     generations.set(result, spill);
     files.add(spill);
@@ -319,6 +314,18 @@ export namespace TransformOutputSpill {
   }
 
   let exitHookRegistered = false;
+
+  /**
+   * Close every live file when the process exits. The hook lives as long as the
+   * process, so it is created here, away from the scope of any result.
+   */
+  function registerExitHook(): void {
+    if (exitHookRegistered) return;
+    exitHookRegistered = true;
+    process.once("exit", () => {
+      for (const entry of live) retire(entry);
+    });
+  }
 
   function retire(spill: Spill): void {
     if (!live.delete(spill)) return;

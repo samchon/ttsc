@@ -114,9 +114,7 @@ async function assertSharedFacts(root: string): Promise<void> {
     },
   };
   const wrap = (raw: MemoryStore): MemoryStore =>
-    (
-      wrapCacheStores([raw], root, undefined, filesystem) as MemoryStore[]
-    )[0]!;
+    (wrapCacheStores([raw], root, undefined, filesystem) as MemoryStore[])[0]!;
   const result = (name: string) => ({
     payload: name,
     unstable_ttscMetroEvidence: buildTransformEvidence(
@@ -204,10 +202,7 @@ async function assertSharedFacts(root: string): Promise<void> {
   const restarted = wrap(raw);
   assert.deepEqual((await hits(restarted)).hits, ["m1", "m2", "m3"]);
   const earlier = wrap(createMemoryStore());
-  await earlier.set(
-    Buffer.from("m1"),
-    await restarted.get(Buffer.from("m1")),
-  );
+  await earlier.set(Buffer.from("m1"), await restarted.get(Buffer.from("m1")));
   assert.deepEqual((await hits(earlier)).hits, ["m1"]);
 
   const [packKey, pack] = [...raw.entries].find(([, text]) =>
@@ -440,14 +435,31 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
     const treeRoot = path.join(root, "plugin-tree");
     fs.mkdirSync(treeRoot);
     fs.writeFileSync(path.join(treeRoot, "main.go"), "package main\n", "utf8");
-    const treeBaseline = captureWatchInputBaseline(treeRoot, undefined, {
+    // The environment that keys a plugin build is supplied, so no Go runs.
+    const treeFilesystem: TtscTransformFilesystemOperations = {
+      ...DEFAULT_FILESYSTEM_OPERATIONS,
+      buildEnvironments: {
+        cachedAll: (directories) =>
+          new Map([...directories].map((each) => [each, "environment"])),
+        prepare: async () => "environment",
+        read: () => "environment",
+      },
+    };
+    const [treeStore] = wrapCacheStores(
+      [createMemoryStore()],
+      root,
+      undefined,
+      treeFilesystem,
+    ) as MemoryStore[];
+    assert.ok(treeStore);
+    const treeBaseline = captureWatchInputBaseline(treeRoot, treeFilesystem, {
       projectRoot: root,
       tree: true,
     });
     assert.ok(treeBaseline);
     assert.ok(typeof treeBaseline.tree === "string");
     const treeKey = Buffer.from("tree-key");
-    await wrapped.set(treeKey, {
+    await treeStore.set(treeKey, {
       payload: 10,
       unstable_ttscMetroEvidence: {
         version: 1,
@@ -465,13 +477,13 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
       },
     });
     assert.equal(
-      ((await wrapped.get(treeKey)) as { payload: number }).payload,
+      ((await treeStore.get(treeKey)) as { payload: number }).payload,
       10,
       "plugin-tree evidence validates while sources match",
     );
     fs.writeFileSync(path.join(treeRoot, "main.go"), "package other\n", "utf8");
     assert.equal(
-      await wrapped.get(treeKey),
+      await treeStore.get(treeKey),
       null,
       "editing a plugin source tree invalidates its evidence",
     );

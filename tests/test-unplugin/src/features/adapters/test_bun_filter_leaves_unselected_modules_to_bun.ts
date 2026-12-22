@@ -15,9 +15,8 @@ import { captureBunLoader } from "../../internal/adapter-bun/captureBunLoader";
  * on the first project module, so it may be read only after the in-memory and
  * `node_modules` checks that never reach the transform.
  *
- * 1. Capture bundler and runtime loaders for options whose project file does not
- *    exist, so reaching the transform is an error, with a filter selecting
- *    `selected.ts`.
+ * 1. Capture bundler and runtime loaders for plugin options that throw when the
+ *    transform reads them, with a filter selecting `selected.ts`.
  * 2. Assert the selected module rejects while the unselected one yields
  *    `undefined` in the bundler, without a read, and its exact source and `ts`
  *    loader at runtime.
@@ -32,8 +31,8 @@ import { captureBunLoader } from "../../internal/adapter-bun/captureBunLoader";
  *   counts show no resolution for in-memory and node_modules files and one
  *   memoized resolution for unselected project modules.
  * @evidence contracts/testing.md#independent-expectations
- *   The nonexistent project file makes the transform observable without
- *   computing output, the authored literal source is the runtime byte oracle,
+ *   Options that throw when read make the transform observable without a
+ *   generation, the authored literal source is the runtime byte oracle,
  *   and the provider counters are literal 0 and 1.
  * @evidence contracts/testing.md#distinguishing-cases
  *   Selected versus unselected module, bundler versus runtime response,
@@ -42,9 +41,8 @@ import { captureBunLoader } from "../../internal/adapter-bun/captureBunLoader";
  *   resolve again.
  * @evidence contracts/testing.md#execution-ownership
  *   The unit runner calls the authored source Bun factory through supported
- *   setup/onLoad collaborators and literal temporary files. The missing project
- *   file fails before any plugin evaluation or native producer is needed,
- *   so no built entry, native binary or Bun host runs. Stable-Bun acceptance
+ *   setup/onLoad collaborators and literal temporary files. The options
+ *   throw before a generation starts, so no process runs. Stable-Bun acceptance
  *   of the runtime response remains with test_bun_filter_runs_under_real_bun.
  */
 export async function test_bun_filter_leaves_unselected_modules_to_bun(): Promise<void> {
@@ -62,14 +60,21 @@ export async function test_bun_filter_leaves_unselected_modules_to_bun(): Promis
   const unreadable = path.join(root, "src", "never-written.ts");
   const options = {
     filter: /[\\/]selected\.ts$/,
-    plugins: [{ transform: "./plugin.cjs", name: "probe" }],
-    project: path.join(root, "missing-tsconfig.json"),
+    plugins: [
+      {
+        transform: "./plugin.cjs",
+        toJSON: (): never => {
+          throw new Error("transform reached");
+        },
+      },
+    ],
+    project: path.join(root, "tsconfig.json"),
   };
 
   const bundler = await captureBunLoader(unpluginBun(options), "bundler");
   await assert.rejects(
     bundler.loader({ path: selected }),
-    /tsconfig not found/,
+    /transform reached/,
     "a selected module must reach the transform",
   );
   assert.equal(
@@ -81,7 +86,7 @@ export async function test_bun_filter_leaves_unselected_modules_to_bun(): Promis
   const runtime = await captureBunLoader(unpluginBun(options), "runtime");
   await assert.rejects(
     runtime.loader({ path: selected }),
-    /tsconfig not found/,
+    /transform reached/,
     "a selected module must reach the transform at runtime",
   );
   assert.deepEqual(

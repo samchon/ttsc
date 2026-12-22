@@ -1,7 +1,4 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import fs from "node:fs";
-import { createInterface } from "node:readline";
 
 import { isZombieProcess } from "../../../../packages/unplugin/src/core/transform/utils/isZombieProcess";
 
@@ -14,55 +11,41 @@ import { isZombieProcess } from "../../../../packages/unplugin/src/core/transfor
  * as a container's PID 1 that is not an init (samchon/ttsc#1733).
  *
  * 1. Assert this running process is not a zombie on any platform.
- * 2. On Linux, start a shell that forks a short child and then replaces itself
- *    with `sleep`, which never collects it, and wait until the kernel reports
- *    that child a zombie.
- * 3. Assert the zombie is recognized and its sleeping parent is not.
+ * 2. Supply the status text of an exited process whose last thread is left, and
+ *    assert it is recognized.
+ * 3. Supply a running process, a zombie leader whose other threads run, text
+ *    without a thread count and an unreadable status, and assert none is one.
  *
- * @evidence contracts/testing.md#behavioral-verification isZombieProcess runs against real processes: the current one, a kernel-reported zombie and its live parent.
- * @evidence contracts/testing.md#independent-expectations The kernel's /proc state, read here independently, establishes the zombie before the predicate is asked; the shell's live sleep is the control.
- * @evidence contracts/testing.md#distinguishing-cases A running process and an uncollected zombie are separate rows.
- * @evidence contracts/testing.md#execution-ownership The unit runner discovers this export; it calls the predicate in process and spawns only the shell and sleep it joins.
+ * @evidence contracts/testing.md#behavioral-verification isZombieProcess answers for the current process through the kernel and for supplied status texts.
+ * @evidence contracts/testing.md#independent-expectations The rows are the State and Threads fields proc_pid_status(5) defines, and an exit is proven only by state Z or X on the last thread.
+ * @evidence contracts/testing.md#distinguishing-cases Exited states contrast with a sleeping process, a zombie leader with live threads, an incomplete text and an unreadable one. A process named like a state does not decide.
+ * @evidence contracts/testing.md#execution-ownership One in-process unit. No process runs.
  */
-export async function test_zombie_process_is_reported_only_from_its_kernel_state(): Promise<void> {
+export function test_zombie_process_is_reported_only_from_its_kernel_state(): void {
   assert.equal(isZombieProcess(process.pid), false);
-  if (process.platform !== "linux") return;
 
-  const parent = spawn("sh", ["-c", "true & echo $!; exec sleep 60"], {
-    stdio: ["ignore", "pipe", "inherit"],
-  });
-  const closed = new Promise<void>((resolve) => parent.once("close", resolve));
-  try {
-    const line = await new Promise<string>((resolve, reject) => {
-      const reader = createInterface({ input: parent.stdout! });
-      reader.once("line", (text) => {
-        reader.close();
-        // Keep draining so the pipe can end and the child can close.
-        parent.stdout!.resume();
-        resolve(text);
-      });
-      parent.once("error", reject);
-    });
-    const zombie = Number(line);
-    assert.ok(Number.isSafeInteger(zombie) && zombie > 0, line);
-    const state = (): string => {
-      const stat = fs.readFileSync(`/proc/${zombie}/stat`, "utf8");
-      return stat.charAt(stat.lastIndexOf(")") + 2);
-    };
-    const deadline = Date.now() + 10_000;
-    while (state() !== "Z") {
-      assert.ok(
-        Date.now() < deadline,
-        "the forked child never became a zombie",
-      );
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    process.kill(zombie, 0);
-
-    assert.equal(isZombieProcess(zombie), true);
-    assert.equal(isZombieProcess(parent.pid!), false);
-  } finally {
-    parent.kill("SIGKILL");
-    await closed;
-  }
+  const status = (state: string, threads: string): string =>
+    `Name:\tZ (zombie)\nUmask:\t0022\nState:\t${state}\nPid:\t7\n${threads}SigQ:\t0/1\n`;
+  for (const [name, expected, text] of [
+    ["exited", true, status("Z (zombie)", "Threads:\t1\n")],
+    ["dead", true, status("X (dead)", "Threads:\t1\n")],
+    ["sleeping", false, status("S (sleeping)", "Threads:\t1\n")],
+    ["live threads", false, status("Z (zombie)", "Threads:\t2\n")],
+    ["no thread count", false, status("Z (zombie)", "")],
+  ] as const)
+    assert.equal(
+      isZombieProcess(7, (pid) => {
+        assert.equal(pid, 7);
+        return text;
+      }),
+      expected,
+      name,
+    );
+  assert.equal(
+    isZombieProcess(7, () => {
+      throw new Error("unreadable");
+    }),
+    false,
+    "an unreadable status leaves the caller's answer standing",
+  );
 }

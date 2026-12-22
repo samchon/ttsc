@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,7 +18,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Publish four states, adopt the oldest, then publish the fifth and require the
  *    literal four survivors including the adopted state.
- * 2. Independently establish an exited child PID and live current PID. Publish 33
+ * 2. Name a process the system reports gone, and this live one. Publish 33
  *    other identities and require all kept while this process uses them; end
  *    their session by naming the gone process in their use markers, publish
  *    again, and require the identity's live state plus the newest 32 others,
@@ -31,9 +30,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    marker of the identity.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual claimSharedCompile publish/adopt against one native temporary store. Exact JSON-name sets distinguish per-identity/global LRU retention and live-session protection; native PID inputs distinguish departed lock/partial writes from a live lock and one-hour-old live partial write. Two distinct publications of one identity additionally prove adopt false returns compile despite an existing publication, while adopt true returns the other state's exact consumer payload without confusing state keys. Concurrent adoptions of both states are observed through the store's use markers, of which this process keeps exactly one for the identity.
- * @evidence contracts/testing.md#independent-expectations Literal four/32 limits are the supported store policy, and a use marker naming a gone process is an ended session. Authored monotonic old timestamps and actual adoption fix independent recency; expected survivor names use authored identities/states, not a product sorting result. Child spawn success/status zero plus independent ESRCH and current-PID success establish the liveness contrast before cleanup.
- * @evidence contracts/testing.md#distinguishing-cases Fifth-state and thirty-third-publication boundaries retain the oldest freshly adopted state over unused older states, and the same 33 publications are kept while used and trimmed once their session ends. Dead and live writers differ by observed PID liveness; old age alone cannot erase the live partial write. Sequential adoption replaces a marker after it was written, while concurrent adoption can remove a marker another use has yet to write. Every compile claim releases in finally even after publication/assertion failure; the synchronous child is already exited before its PID is used.
- * @evidence contracts/testing.md#execution-ownership This discoverable direct unit owns the LRU and reclamation rows over literal empty publication data. It uses one exited Node child solely as native PID input, without executing a compiler/plugin build, installed consumer or product host/protocol. TestProject owns the temporary store; no E2E native transport is replaced or certified.
+ * @evidence contracts/testing.md#independent-expectations Literal four/32 limits are the supported store policy, and a use marker naming a gone process is an ended session. Authored monotonic old timestamps and actual adoption fix independent recency; expected survivor names use authored identities/states, not a product sorting result. Independent ESRCH and current-PID success establish the liveness contrast before cleanup.
+ * @evidence contracts/testing.md#distinguishing-cases Fifth-state and thirty-third-publication boundaries retain the oldest freshly adopted state over unused older states, and the same 33 publications are kept while used and trimmed once their session ends. Dead and live writers differ by observed PID liveness; old age alone cannot erase the live partial write. Sequential adoption replaces a marker after it was written, while concurrent adoption can remove a marker another use has yet to write. Every compile claim releases in finally even after publication/assertion failure.
+ * @evidence contracts/testing.md#execution-ownership This discoverable direct unit owns the LRU and reclamation rows over literal empty publication data. No process runs; the gone owner is an id above every system's limit. TestProject owns the temporary store; no E2E native transport is replaced or certified.
  */
 export async function test_shared_compile_store_bounds_itself(): Promise<void> {
   const store = TestProject.tmpdir("ttsc-unplugin-shared-bounds-");
@@ -99,17 +98,13 @@ export async function test_shared_compile_store_bounds_itself(): Promise<void> {
     "the least recently used state of the identity is gone",
   );
 
-  // A gone process, for ended sessions and departed writers.
-  const exited = spawnSync(process.execPath, ["-e", ""], { encoding: "utf8" });
-  assert.equal(exited.error, undefined, "native PID input process starts");
-  assert.equal(exited.status, 0, "native PID input process exits successfully");
-  assert.equal(exited.signal, null);
-  const dead = exited.pid;
-  assert.ok(Number.isInteger(dead) && dead > 0);
+  // A gone process, for ended sessions and departed writers: no system gives
+  // out an id this large.
+  const dead = 0x7fffffff;
   assert.throws(
     () => process.kill(dead, 0),
     (error: unknown) => (error as NodeJS.ErrnoException).code === "ESRCH",
-    "dead PID is independently confirmed absent",
+    "the system reports the process gone",
   );
   assert.doesNotThrow(
     () => process.kill(process.pid, 0),

@@ -14,6 +14,7 @@ import type { TtscHostInputValidation } from "../../../../../packages/unplugin/s
 import { matchesUniversalHostInputs } from "../../../../../packages/unplugin/src/core/transform/validation/matchesUniversalHostInputs";
 import { nativeInputPredicatesHold } from "../../../../../packages/unplugin/src/core/transform/validation/nativeInputPredicatesHold";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { supplyBuildEnvironments } from "../../internal/supplyBuildEnvironments";
 
 /**
  * Verifies one unproven universal source does not force neighboring proven
@@ -32,7 +33,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification Calls actual matchesUniversalHostInputs three times over authored tracker/manifest inputs. Exact touch lists empty/package.json/empty distinguish per-input qualification from an all-or-nothing recheck; existence, lstat, readFile, realpath, stat and statBigInt are counted on the two file spellings. Direct native gate calls distinguish absent graph, empty native predicate array and legacy-only observations without constructing a project derivation for this scoped validator carrier.
  * @evidence contracts/testing.md#independent-expectations Qualified silence belongs to each covered input. Literal touch lists follow that supported policy, independent of validator loop structure or source-provider output. Actual inputMetadataSignature and pluginSourceState supply baseline setup only, not expected scan counts or independent digest encoding.
  * @evidence contracts/testing.md#distinguishing-cases Two proven files beside one unproven tree contrast with a named changed manifest and finally all-proven coverage. Absent, empty and legacy-only native populations contribute no native replay constraints; the owning graph-observation unit separately retains nonempty native mutation/refusal assertions. Actual metadata/state must be available; the changed file remains unchanged on disk so its direct metadata proof succeeds. This case measures only the two file spellings, not tree/toolchain work or event transport.
- * @evidence contracts/testing.md#execution-ownership This discoverable direct unit owns the original four literal fixture files, actual validation operations and native Go environment inputs. Authored tracker fields are supported comparator arguments, not native-watch certification. It builds no compiler/plugin artifact and starts no watcher, installed consumer or host; E2E donor and native broker connection remain preserved.
+ * @evidence contracts/testing.md#execution-ownership This discoverable direct unit owns the original four literal fixture files, actual validation operations and a supplied build environment. Authored tracker fields are supported comparator arguments, not native-watch certification. No process runs.
  */
 export async function test_universal_inputs_their_tracker_proves_are_not_read_beside_one_it_cannot(): Promise<void> {
   const root = fs.realpathSync.native(
@@ -57,6 +58,7 @@ export async function test_universal_inputs_their_tracker_proves_are_not_read_be
     }) as T;
   const filesystem: TtscTransformFilesystemOperations = {
     ...DEFAULT_FILESYSTEM_OPERATIONS,
+    buildEnvironments: supplyBuildEnvironments("environment").readings,
     exists: count(DEFAULT_FILESYSTEM_OPERATIONS.exists),
     lstat: count(DEFAULT_FILESYSTEM_OPERATIONS.lstat),
     readFile: count(DEFAULT_FILESYSTEM_OPERATIONS.readFile),
@@ -119,11 +121,13 @@ export async function test_universal_inputs_their_tracker_proves_are_not_read_be
       strict: true as const,
     };
   };
-  const sourceState = pluginSourceState(source);
-  assert.ok(
-    sourceState,
-    "native source and build environment must be readable",
+  const sourceState = pluginSourceState(
+    source,
+    undefined,
+    undefined,
+    filesystem,
   );
+  assert.ok(sourceState, "the source must be readable");
   const validation: TtscHostInputValidation = {
     covered: new Set([manifest, descriptor, source]),
     entries: new Map([

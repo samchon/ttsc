@@ -5,12 +5,13 @@ import { refreshFilesystemClockReference } from "../../../../../packages/unplugi
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { supplyBuildEnvironments } from "../supplyBuildEnvironments";
 
 /**
  * Create the shared direct-proof corpus with controlled source metadata and an
- * authored two-hour rollback applied only to outside native probe files. Actual
- * source bytes and Go environment inputs remain native observations; this
- * filesystem view does not claim that the execution host rolled back.
+ * authored two-hour rollback applied only to outside native probe files. The
+ * source bytes are the disk's and the build environment is supplied. This view
+ * does not claim that the execution host rolled back.
  */
 export function createClockRollbackUnitFixture() {
   const root = fs.realpathSync.native(
@@ -49,6 +50,7 @@ export function createClockRollbackUnitFixture() {
   };
   const filesystem: TtscTransformFilesystemOperations = {
     ...DEFAULT_FILESYSTEM_OPERATIONS,
+    buildEnvironments: supplyBuildEnvironments("environment").readings,
     lstat: (location) => {
       const resolved = path.resolve(location);
       const kept = held.get(resolved);

@@ -1,5 +1,3 @@
-import { PluginBuildEnvironmentReadings } from "ttsc/plugin-source";
-
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import type { TtscTransformCache } from "../cache/TtscTransformCache";
 import { disposeCachedTransform } from "../cache/disposeCachedTransform";
@@ -8,6 +6,7 @@ import { resultFilesystem } from "../cache/resultFilesystem";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
 import { selectPluginSourceInputs } from "../envelope/selectPluginSourceInputs";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
+import { pluginBuildEnvironments } from "../inputs/pluginBuildEnvironments";
 import {
   preparePluginBuildEnvironments,
   usesPreparedPluginBuildEnvironments,
@@ -143,9 +142,9 @@ export namespace TtscGenerationProof {
       ...(sharesPass(cached, file, epoch)
         ? {}
         : {
-            environments: PluginBuildEnvironmentReadings.cachedAll(
-              selectPluginSourceInputs(cached.result).keys(),
-            ),
+            environments: pluginBuildEnvironments(
+              resultFilesystem(cached.result),
+            ).cachedAll(selectPluginSourceInputs(cached.result).keys()),
           }),
     };
   }

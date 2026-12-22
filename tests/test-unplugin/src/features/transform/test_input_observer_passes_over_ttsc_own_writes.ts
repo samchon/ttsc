@@ -81,6 +81,9 @@ export async function test_input_observer_passes_over_ttsc_own_writes(): Promise
     const inside = path.join(cache, "answers", "input.json");
     fs.mkdirSync(path.dirname(inside), { recursive: true });
     fs.writeFileSync(inside, "1\n");
+    // Answered for the inputs of now, which the next registration changes.
+    emit("change", path.join(cache, "identities", "clock-1-c.probe"));
+    assert.deepEqual(await settled(), []);
     observer.replace(path.join(root, "inside-owner"), [{ file: inside }]);
     assert.deepEqual(await settled(), []);
     fs.writeFileSync(inside, "2\n");

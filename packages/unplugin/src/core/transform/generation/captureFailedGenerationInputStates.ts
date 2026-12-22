@@ -1,10 +1,10 @@
 import path from "node:path";
-import { PluginBuildEnvironmentReadings } from "ttsc/plugin-source";
 
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { resultFilesystem } from "../cache/resultFilesystem";
 import { selectPluginSourceInputs } from "../envelope/selectPluginSourceInputs";
 import { inputMetadataEvidence } from "../inputs/inputMetadataEvidence";
+import { pluginBuildEnvironments } from "../inputs/pluginBuildEnvironments";
 import { pluginSourceState } from "../inputs/pluginSourceState";
 import { usesPreparedPluginBuildEnvironments } from "../inputs/preparePluginBuildEnvironments";
 import { MISSING_INPUT_STATE } from "../validation/MISSING_INPUT_STATE";
@@ -67,10 +67,13 @@ export function captureFailedGenerationInputStates(
                 input,
                 usesPreparedPluginBuildEnvironments(cached.result)
                   ? {
-                      environment: PluginBuildEnvironmentReadings.cached(input),
+                      environment: pluginBuildEnvironments(filesystem)
+                        .cachedAll([input])
+                        .get(input),
                     }
                   : undefined,
                 cached.projectRoot,
+                filesystem,
               ) ?? MISSING_INPUT_STATE,
             tree: true,
           },
