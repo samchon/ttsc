@@ -24,7 +24,8 @@ import { createGraphProject } from "../../internal/transform-project-cache/creat
  * 1. Build once, and again on an unchanged project.
  * 2. Edit a type, a module and a global while nothing runs, and add a module.
  *    Build after each step, once with a watching session.
- * 3. Take away the note of which projects the host uses.
+ * 3. Take away the note of which projects the host uses. Let a second session
+ *    build the first of two changes while the host is off.
  * 4. Let the compile fail, and repair it.
  * 5. Build with a cache that ends with the process.
  *
@@ -107,6 +108,26 @@ export async function test_an_edit_between_builds_runs_only_the_modules_it_reach
       await expectRuns("a host whose projects are unknown", project.modules());
       project.write("types.ts", "export type T = 1 | 4;\n");
       await expectRuns("and known again", ["a.ts", "b.ts"]);
+
+      // Another session of the project builds while this host is off, so the
+      // record states the first change before this host has heard of it.
+      const other = createPersistentHost(framework, project);
+      try {
+        await other.start(false);
+        await expectRuns("beside another session", []);
+        project.write("types.ts", "export type T = 1 | 6;\n");
+        await other.start(false);
+        project.write("leaf.ts", "export const leaf = 23;\n");
+        await expectRuns("two changes, one built elsewhere", [
+          "a.ts",
+          "b.ts",
+          "leaf.ts",
+        ]);
+        await other.start(false);
+        await expectRuns("both built elsewhere", []);
+      } finally {
+        other.close();
+      }
 
       project.write("types.ts", "export type T = 1 | 5;\n");
       project.answerWith(async () => ({

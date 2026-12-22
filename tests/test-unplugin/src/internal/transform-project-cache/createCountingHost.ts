@@ -158,6 +158,14 @@ const HOSTS: Record<CountingHostKind, (session: Session) => Build> = {
  * written later invalidates the module. A build decides it at its own start,
  * before `make`. The watcher drops every file its session ignores, which for
  * Rspack is all of `node_modules` unless the session says otherwise.
+ *
+ * Rspack compares contents only in the first build of a process. Read from
+ * `dist/index.js` of `@rspack/core` 1.7.11: `Watching` sets that default of
+ * `ignored`, collects `modifiedFiles` before it calls `watchRun`, and watches
+ * from the time the last build began. `Compiler` calls the native `build` once,
+ * after `run` or `watchRun`, and then `rebuild(modifiedFiles)`. So a signal
+ * that moves in a later `watchRun`, or with a date before that build, is never
+ * heard.
  */
 function openWebpack(
   framework: "rspack" | "webpack",
@@ -171,7 +179,11 @@ function openWebpack(
     };
     return { tap: register, tapPromise: register };
   };
-  const watching: { watchOptions: { ignored?: RegExp } } = {
+  const watching: {
+    startTime: number;
+    watchOptions: { ignored?: RegExp };
+  } = {
+    startTime: 0,
     watchOptions:
       framework === "rspack"
         ? { ignored: /[\\/](?:\.git|node_modules)[\\/]/ }
@@ -200,24 +212,35 @@ function openWebpack(
       .filter(([file, state]) => read(file) !== state)
       .map(([file]) => file);
   let started = false;
-  return async () => {
-    const changed = new Set(
-      [...new Set([...project.modules(), ...snapshots.keys()])].flatMap(
-        movedOf,
-      ),
+  /** What the watcher reports since the last build began. */
+  const report = (): Set<string> =>
+    new Set(
+      [...new Set([...project.modules(), ...snapshots.keys()])]
+        .flatMap(movedOf)
+        .filter(
+          (file) =>
+            watching.watchOptions.ignored?.test(file.replaceAll("\\", "/")) !==
+              true &&
+            (framework === "webpack" ||
+              !started ||
+              writtenSince(file, watching.startTime)),
+        ),
     );
-    for (const file of changed)
-      if (watching.watchOptions.ignored?.test(file.replaceAll("\\", "/")))
-        changed.delete(file);
+  return async () => {
+    const changed = report();
     if (changed.size === 0) return false;
     if (started) for (const file of changed) hooks.invalid!(file);
+    const modified = framework === "rspack" && started ? report() : undefined;
     started = true;
+    watching.startTime = Date.now();
     await hooks.watchRun!();
 
     const names = project.modules();
     for (const name of [...snapshots.keys()])
       if (!names.includes(name)) snapshots.delete(name);
-    const stale = names.filter((name) => movedOf(name).length !== 0);
+    const stale = names.filter((name) =>
+      movedOf(name).some((file) => modified?.has(file) ?? true),
+    );
     const present = new Map(
       (fs.existsSync(records) ? fs.readdirSync(records) : [])
         .map((name) => path.join(records, name))
@@ -534,6 +557,15 @@ async function transform(
     code: string;
     meta?: unknown;
   };
+}
+
+/**
+ * Whether a file is gone or was written after `start`. The clock of a file
+ * system can stand some 16 ms behind `Date.now()`.
+ */
+function writtenSince(file: string, start: number): boolean {
+  const mtime = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+  return mtime === undefined || mtime >= start - 18;
 }
 
 function read(file: string): string | undefined {
