@@ -28,7 +28,7 @@ import type { RetireLockDirectoryOperations } from "./RetireLockDirectoryOperati
  *
  * @param source The held generation's directory.
  * @param destination Its tombstone, which a successor's retire can never reuse.
- * @param yieldToPeers Waits once, by the protocol's own polling interval.
+ * @param yieldToPeers Waits once before the next attempt (`createLockPause`).
  * @param operations Filesystem, clock and platform primitives; the real ones by
  *   default, injectable so the Windows-only probe branches and the cleanup
  *   grace can be exercised on any host without waiting.

@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { createLockPause } from "../../../internal/createLockPause";
 import { retireLockDirectory } from "../../../internal/retireLockDirectory";
 import type { PluginBuildLockFence } from "./PluginBuildLockFence";
 import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
@@ -55,9 +56,9 @@ function retireLegacyPluginBuildLock(
   if (captured?.fence.generation !== generation) {
     return false;
   }
-  return retireLockDirectory(lockDir, `${lockDir}.retired-${generation}`, () =>
-    PluginBuildLockProtocol.sleepSync(
-      PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_POLL_MS,
-    ),
+  return retireLockDirectory(
+    lockDir,
+    `${lockDir}.retired-${generation}`,
+    createLockPause(),
   );
 }

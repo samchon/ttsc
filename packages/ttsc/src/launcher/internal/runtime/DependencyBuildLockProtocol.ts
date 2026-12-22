@@ -2,10 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { LockHolder } from "../../../internal/LockHolder";
 import { LockRecord } from "../../../internal/LockRecord";
 import { ProcessIdentity } from "../../../internal/ProcessIdentity";
+import { createLockPause } from "../../../internal/createLockPause";
 import { retireLockDirectory } from "../../../internal/retireLockDirectory";
 import { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
@@ -58,13 +58,6 @@ export namespace DependencyBuildLockProtocol {
   export const DEP_BUILD_LOCK_OBSERVERS_DIR = "observers";
 
   /**
-   * How long one wait of the lock protocol yields: a waiter's poll of the
-   * holder, and a retire's wait for a peer's read of the held generation to end
-   * (`retireLockDirectory`).
-   */
-  export const DEP_BUILD_LOCK_POLL_MS = 50;
-
-  /**
    * Elapsed-time policy threshold checked between runtime acquisition attempts;
    * not a native IO or retirement deadline.
    */
@@ -92,7 +85,7 @@ export namespace DependencyBuildLockProtocol {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing layout returns false and unexpected errors propagate; no unconditional deletion bypasses the deterministic destination fence.
    * @evidence contracts/common.md#meaningful-documentation Native prose describes input authority premises, actual false/error branches and sampled Windows retry eligibility instead of certifying current ownership or bounded cleanup.
    * @evidence contracts/portability.md#os-neutral-implementation Node path/fs construct current and destination in the caller's native namespace. The shared helper isolates platform rename errors and sampled Windows retry eligibility; a successful sibling probe does not certify a peer actor or pin the source namespace.
-   * @evidence contracts/performance.md#efficient-algorithms Generation validation and path construction scale with supplied text; mkdir and delegated rename/existence/random sibling probe/removal perform native work. Each eligible retry allocates a four-byte wait view and yields 50 milliseconds, with no attempt cap or explicit retired-history scan; recursive probe removal remains delegated work.
+   * @evidence contracts/performance.md#efficient-algorithms Generation validation and path construction scale with supplied text; mkdir and delegated rename/existence/random sibling probe/removal perform native work. Each eligible retry yields the shared growing pause, from one to 50 milliseconds, with no attempt cap or explicit retired-history scan; recursive probe removal remains delegated work.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Retirement changes generation ownership and cannot reuse a past boolean as authority for a new effect.
    *
@@ -367,13 +360,10 @@ function entomb(lockDir: string, generation: string): boolean {
       }
     }
     if (
-      retireLockDirectory(currentDir, path.join(retiredDir, generation), () =>
-        HeldTerminationSignals.wait(
-          new Int32Array(new SharedArrayBuffer(4)),
-          0,
-          0,
-          DependencyBuildLockProtocol.DEP_BUILD_LOCK_POLL_MS,
-        ),
+      retireLockDirectory(
+        currentDir,
+        path.join(retiredDir, generation),
+        createLockPause(),
       )
     )
       return true;

@@ -1,7 +1,7 @@
 import path from "node:path";
 
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { LockHolder } from "../../../internal/LockHolder";
+import { createLockPause } from "../../../internal/createLockPause";
 import { runHoldingLock } from "../../../internal/runHoldingLock";
 import { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import type { DependencyBuildLockFence } from "./DependencyBuildLockFence";
@@ -121,7 +121,7 @@ export namespace DependencyBuildAdmission {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Elapsed time is never converted into owner-death evidence and wall-clock movement cannot renew the contender budget.
    * @evidence contracts/common.md#meaningful-documentation Native prose states read-before-budget-check ordering and passive observation, without promising a hard native deadline or authenticating holder state.
    * @evidence contracts/portability.md#os-neutral-implementation Native inspection owns peer identity; wall time remains only its ownerless-publication age input, while performance.now owns elapsed waiting.
-   * @evidence contracts/performance.md#efficient-algorithms Each poll delegates marker/provenance/path/walk/identity validation and native generation/owner reads and liveness or age observations. Poll count and native latency are not bounded by fixed coordinates; each sleep allocates a four-byte wait view and uses the smaller polling interval/remaining budget, without scanning lock history.
+   * @evidence contracts/performance.md#efficient-algorithms Each poll delegates marker/provenance/path/walk/identity validation and native generation/owner reads and liveness or age observations. Poll count and native latency are not bounded by fixed coordinates; each sleep uses the smaller of the shared growing pause and the remaining budget, without scanning lock history.
    * @evidence contracts/performance.md#reuse-equivalent-work The shared reader checks publication shape and presence under cooperative generation premises; neither an active observation nor contender elapsed time invents a build result or independently proves caller cache-key equivalence.
    * @evidence contracts/performance.md#bound-retention-and-release-resources This observer owns no lease or filesystem handle and keeps only the current observation and monotonic start time.
    */
@@ -131,9 +131,11 @@ export namespace DependencyBuildAdmission {
     lockDir: string,
     timeoutMs: number,
     canChange?: (directory: string) => boolean,
+    sleep?: (milliseconds: number) => void,
   ): WaitResult {
     assertWaitBudget(timeoutMs);
     const startedAt = performance.now();
+    const pause = createLockPause(sleep);
     for (;;) {
       const reuse = readDependencyCache(cacheDir, metaPath, canChange);
       if (reuse !== null) return { outcome: "built", built: reuse };
@@ -149,12 +151,7 @@ export namespace DependencyBuildAdmission {
         return { outcome: "abandoned", reason: lock.reason, fence: lock.fence };
       const remaining = timeoutMs - (performance.now() - startedAt);
       if (remaining <= 0) throw timeoutError(timeoutMs);
-      HeldTerminationSignals.wait(
-        new Int32Array(new SharedArrayBuffer(4)),
-        0,
-        0,
-        Math.min(DependencyBuildLockProtocol.DEP_BUILD_LOCK_POLL_MS, remaining),
-      );
+      pause(remaining);
     }
   }
 }

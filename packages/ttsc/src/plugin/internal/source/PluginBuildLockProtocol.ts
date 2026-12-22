@@ -5,6 +5,7 @@ import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals
 import { LockHolder } from "../../../internal/LockHolder";
 import { LockRecord } from "../../../internal/LockRecord";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
+import { createLockPause } from "../../../internal/createLockPause";
 import { retireLockDirectory } from "../../../internal/retireLockDirectory";
 import type { PluginBuildLockFence } from "./PluginBuildLockFence";
 
@@ -51,11 +52,7 @@ export namespace PluginBuildLockProtocol {
    */
   export const PLUGIN_BUILD_LOCK_WAIT_MS = 600_000;
 
-  /**
-   * How long one wait of the lock protocol yields: a waiter's poll of the
-   * holder, and a retire's wait for a peer's read of the held generation to end
-   * (`retireLockDirectory`).
-   */
+  /** How long a waiter sleeps between two looks at a running plugin build. */
   export const PLUGIN_BUILD_LOCK_POLL_MS = 50;
 
   /** File inside a generation directory recording the holder's pid and host. */
@@ -190,7 +187,7 @@ export namespace PluginBuildLockProtocol {
       retireLockDirectory(
         path.join(lockDir, PLUGIN_BUILD_LOCK_CURRENT_DIR),
         path.join(retiredDir, generation),
-        () => sleepSync(PLUGIN_BUILD_LOCK_POLL_MS),
+        createLockPause(),
       );
     LockHolder.drop(lockDir, generation);
     return retired;
