@@ -26,7 +26,7 @@ import { CommonJsRuntimeSource } from "../../../../packages/ttsc/src/launcher/in
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual inlineServedSourceMap and CommonJsRuntimeSource.prepare chain, decodes its emitted maps and executes valid code carrying malformed optional metadata.
  * @evidence contracts/testing.md#independent-expectations Literal original line two and adjacent columns zero and one, authored sourcesContent and independent source-file URLs establish location expectations rather than reading expected positions from a second implementation call.
- * @evidence contracts/testing.md#distinguishing-cases Base64, charset and percent-encoded maps, hashbang lines, indexed section offsets and seven malformed or unavailable map shapes distinguish accurate metadata adaptation from rejecting valid JavaScript.
+ * @evidence contracts/testing.md#distinguishing-cases Base64, charset and percent-encoded maps, hashbang lines, indexed section offsets on and before the insertion line and nine malformed, foreign or unavailable map shapes distinguish accurate metadata adaptation from rejecting valid JavaScript.
  * @evidence contracts/testing.md#execution-ownership Executes source-map production and adaptation with Node SourceMap and VM in one source-unit process; compiler emission, Node CLI bootstrap and product hosts are not invoked.
  */
 export function test_commonjs_runtime_source_preserves_served_maps(): void {
@@ -87,6 +87,7 @@ export function test_commonjs_runtime_source_preserves_served_maps(): void {
     `//# sourceMappingURL=${authored}\n/* footer */\n// end`,
     `/*# sourceMappingURL=${authored} */`,
     `/*# sourceMappingURL=${authored} */\n/* footer */`,
+    `//# sourceMappingURL=data:application/json,${encodeURIComponent(JSON.stringify(original))}`,
   ]) {
     const prepared = CommonJsRuntimeSource.prepare(
       `module.exports=42;\n${directive}`,
@@ -96,20 +97,33 @@ export function test_commonjs_runtime_source_preserves_served_maps(): void {
     assert.deepEqual(payload(prepared).sources, original.sources, directive);
   }
 
+  // The insertion behind a hashbang shifts the second line, also of a section
+  // that starts before it.
   const hashbangMap = { ...original, mappings: ";AAEA,CAAC;AACA" };
-  const hashbangSource =
-    "#!/usr/bin/env node\nmodule.exports=42;\n//# sourceMappingURL=data:application/json;charset=utf-8;base64," +
-    encode(hashbangMap);
-  const hashbangPrepared = CommonJsRuntimeSource.prepare(
-    inlineServedSourceMap(hashbangSource, emitted, filename),
-    filename,
-  );
-  const hashbangEntry = new SourceMap(payload(hashbangPrepared)).findEntry(
-    1,
-    hashbangPrepared.split("\n")[1]!.indexOf("module.exports"),
-  );
-  assert.ok("originalLine" in hashbangEntry);
-  assert.equal(hashbangEntry.originalLine, 2);
+  for (const map of [
+    hashbangMap,
+    {
+      version: 3,
+      sections: [{ offset: { line: 0, column: 0 }, map: hashbangMap }],
+    },
+  ]) {
+    const hashbangPrepared = CommonJsRuntimeSource.prepare(
+      inlineServedSourceMap(
+        "#!/usr/bin/env node\nmodule.exports=42;\n//# sourceMappingURL=data:application/json;charset=utf-8;base64," +
+          encode(map),
+        emitted,
+        filename,
+      ),
+      filename,
+    );
+    const hashbangEntry = new SourceMap(payload(hashbangPrepared)).findEntry(
+      1,
+      hashbangPrepared.split("\n")[1]!.indexOf("module.exports"),
+    );
+    assert.ok("originalLine" in hashbangEntry);
+    assert.equal(hashbangEntry.originalLine, 2);
+    assert.equal(hashbangEntry.originalColumn, 0);
+  }
 
   const indexed = {
     version: 3,
@@ -161,7 +175,9 @@ export function test_commonjs_runtime_source_preserves_served_maps(): void {
     [encode([]), own],
     [encode({ version: 3, sections: [] }), undefined],
     [encode({ version: 3, mappings: "!" }), own],
+    [encode({ version: 3, mappings: "g!" }), own],
     [encode({ version: 3, mappings: "DAAA" }), own],
+    [encode({ version: 2, mappings: "AAAA" }), own],
     [
       encode({
         version: 3,

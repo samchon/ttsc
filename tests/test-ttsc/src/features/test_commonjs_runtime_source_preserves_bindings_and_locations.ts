@@ -207,8 +207,9 @@ export function test_commonjs_runtime_source_preserves_bindings_and_locations():
       3,
       lead,
     );
-  // The same text inside a literal or a block comment is no map.
-  const data = marker + "e30=";
+  // The same text inside a literal or a block comment is no map, however well
+  // it decodes.
+  const data = source.slice(source.indexOf(marker));
   for (const [text, value] of [
     [`module.exports="${data}"`, data],
     [`module.exports=\`\n${data}\``, `\n${data}`],

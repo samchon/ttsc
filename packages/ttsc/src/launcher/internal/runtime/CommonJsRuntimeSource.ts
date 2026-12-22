@@ -416,7 +416,6 @@ const moduleFacade = function (this: unknown, ...args: unknown[]): unknown {
     ? Reflect.apply(NativeModule, this, args)
     : Reflect.construct(NativeModule, args, new.target);
 } as unknown as typeof NativeModule;
-Object.setPrototypeOf(moduleFacade, Object.getPrototypeOf(NativeModule));
 for (const key of Reflect.ownKeys(NativeModule))
   Object.defineProperty(
     moduleFacade,

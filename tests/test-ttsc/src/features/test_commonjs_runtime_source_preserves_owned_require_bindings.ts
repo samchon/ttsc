@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import NativeModule, { createRequire } from "node:module";
+import NativeModule, { createRequire, registerHooks } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import vm from "node:vm";
@@ -19,8 +19,8 @@ import { CommonJsRuntimeSource } from "../../../../packages/ttsc/src/launcher/in
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual CommonJsRuntimeSource.prepare and executes its output with vm.compileFunction; distinguishes hoisted filename binding failure and loss of the configured resolver after helper cache removal.
  * @evidence contracts/testing.md#independent-expectations Native vm.compileFunction execution supplies the binding oracle; the resolver alias has a literal caller-owned destination independent of bootstrap construction.
- * @evidence contracts/testing.md#distinguishing-cases Sweeps require, module, exports, __filename, __dirname and globalThis declarations, strict filename shadowing and a nested non-hoisted filename; checks configured resolution before and after helper cache removal. The owned module API retains Node's prototype for existing, constructed and derived modules, shared identity, reflected createRequire, cache identity, string and file-URL anchors, options.paths identity and native missing-module/invalid-anchor errors without changing Node's original export.
- * @evidence contracts/testing.md#execution-ownership The matching named source-unit entry imports the authored namespace directly; no compiler, consumer installation or product host is started. It restores the exact helper cache entry and default policy in finally.
+ * @evidence contracts/testing.md#distinguishing-cases Sweeps require, module, exports, __filename, __dirname and globalThis declarations, strict filename shadowing and a nested non-hoisted filename; checks configured resolution before and after helper cache removal. The owned module API retains Node's prototype for existing, constructed and derived modules, shared identity, reflected createRequire, cache identity, path, file-URL and file-URL string anchors, the answer of a hook that serves the module, options.paths identity and native missing-module/invalid-anchor errors without changing Node's original export.
+ * @evidence contracts/testing.md#execution-ownership The matching named source-unit entry imports the authored namespace directly; no compiler, consumer installation or product host is started. It restores the exact helper cache entry, the default policy and the loader hooks in finally.
  */
 export function test_commonjs_runtime_source_preserves_owned_require_bindings(): void {
   const filename = path.resolve("owned-commonjs-binding.cjs");
@@ -120,7 +120,8 @@ export function test_commonjs_runtime_source_preserves_owned_require_bindings():
       createRequire(filename).resolve.paths("anything"),
     );
     const options = { paths: [path.dirname(filename)] };
-    for (const anchor of [filename, pathToFileURL(filename)]) {
+    const url = pathToFileURL(filename);
+    for (const anchor of [filename, url, url.href]) {
       const scoped = api.createRequire(anchor);
       assert.equal(scoped.resolve("owned-policy", options), destination);
       assert.equal(calls.at(-1)!.filename, filename);
@@ -134,6 +135,26 @@ export function test_commonjs_runtime_source_preserves_owned_require_bindings():
     assert.throws(() => api.createRequire("relative.cjs"), {
       code: "ERR_INVALID_ARG_VALUE",
     });
+    // The runtime's hooks answer the same request with a served module, whose
+    // namespace a program must not get in place of the API.
+    const served = CommonJsRuntimeSource.moduleSource();
+    const hooks = registerHooks({
+      resolve: (specifier, context, next) =>
+        specifier === "module"
+          ? { shortCircuit: true, url: served.url }
+          : next(specifier, context),
+      load: (address, context, next) =>
+        address === served.url
+          ? { shortCircuit: true, format: "module", source: served.source }
+          : next(address, context),
+    });
+    try {
+      assert.equal(native("module").default, api);
+      assert.equal(owned("module"), api);
+    } finally {
+      hooks.deregister();
+      delete native.cache[served.url];
+    }
   } catch (cause) {
     failures.push(
       new Error(

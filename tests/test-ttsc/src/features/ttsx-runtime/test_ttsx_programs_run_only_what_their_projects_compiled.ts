@@ -181,7 +181,7 @@ export const under = COMPILED_UNDER;
     type: "module",
     exports: "./index.ts",
   });
-  // Its own option would withhold its output for the error it holds.
+  // Its own option would withhold its output for the type it cannot find.
   write("node_modules/owned/tsconfig.json", {
     compilerOptions: {
       module: "nodenext",
@@ -191,7 +191,21 @@ export const under = COMPILED_UNDER;
   });
   write(
     "node_modules/owned/index.ts",
-    'export const owned: number = "text";\nexport const under = COMPILED_UNDER;\n',
+    'import type { Absent } from "absent";\nexport const owned: number = "text";\nexport const under = COMPILED_UNDER;\n',
+  );
+  // Its own project does not select it, so it is compiled alone.
+  write("node_modules/aside/package.json", {
+    name: "aside",
+    type: "module",
+    exports: "./index.ts",
+  });
+  write("node_modules/aside/tsconfig.json", {
+    compilerOptions: { module: "nodenext", target: "es2017" },
+    include: ["none"],
+  });
+  write(
+    "node_modules/aside/index.ts",
+    'export const aside: number = "text";\nexport const under = COMPILED_UNDER;\n',
   );
   // No config owns this one, so it is lowered alone.
   write("node_modules/loose/package.json", {
@@ -241,9 +255,14 @@ export const under = COMPILED_UNDER;
     'report("reached");\nmodule.exports = require("../tools/wrong.ts");\n',
   );
   // The authored compiler maps all it writes to the first line of the source,
-  // which holds no code here.
-  const line =
-    "// one\n// two\nexport const line = Number(/:(\\d+):\\d+\\)?$/m.exec(new Error().stack)[1]);\n";
+  // which holds no code here. A map names its source from the folder of the
+  // output, which is not the folder the program runs the module from.
+  const line = `// one
+// two
+const frame = /at (?:.*\\()?(.+):(\\d+):\\d+\\)?$/m.exec(new Error().stack);
+export const file = frame[1];
+export const line = Number(frame[2]);
+`;
   const lines = ["src", "tools", "packages/shared/src", "node_modules/loose"];
   for (const folder of lines) write(`${folder}/line.ts`, line);
   // This project selects nothing, so it has no output of its own.
@@ -291,6 +310,7 @@ export const under = COMPILED_UNDER;
     ["shared"],
     ["raw"],
     ["owned"],
+    ["aside"],
     ["loose"],
     ["bare"],
     ["split"],
@@ -351,6 +371,7 @@ export const under = COMPILED_UNDER;
     ["shared", { shared: 1, under: ["es2021", null] }],
     ["raw", { raw: "text", under: ["es2022", null] }],
     ["owned", { owned: "text", under: ["es2020", null] }],
+    ["aside", { aside: "text", under: ["es2017", null] }],
     ["loose", { loose: "one" }],
     ["bare", { bare: 3 }],
     [
@@ -365,7 +386,10 @@ export const under = COMPILED_UNDER;
     ["./again.cjs", { cached: "object", only: "source" }],
     "reached",
     ["./late.cjs", refused("tools/wrong.ts")],
-    ...lines.map((folder) => [`../${folder}/line.ts`, { line: 1 }]),
+    ...lines.map((folder) => [
+      `../${folder}/line.ts`,
+      { file: at(`${folder}/line.ts`), line: 1 },
+    ]),
     ["../empty/main.ts", { under: ["es2018", null] }],
     ["absent-package", "ERR_MODULE_NOT_FOUND"],
     ["./absent", "ERR_MODULE_NOT_FOUND"],
@@ -452,16 +476,22 @@ export const under = COMPILED_UNDER;
 
   // A run without a cache takes nothing from the store and leaves nothing.
   const stored = fs.readdirSync(store).sort();
-  const uncached = await launch(["--no-cache", "src/main.ts", '[["owned"]]']);
+  const uncached = await launch([
+    "--no-cache",
+    "src/main.ts",
+    '[["owned"],["../solution/lib/part.ts"]]',
+  ]);
   assert.deepEqual(uncached.reports, [
     expected[0],
     ["owned", { owned: "text", under: ["es2020", null] }],
+    ["../solution/lib/part.ts", { under: ["es2023", null] }],
   ]);
   assert.equal(uncached.compiled, 1);
+  assert.notEqual(listed(uncached), 0);
   assert.equal(
     uncached.commands.filter((args) => args.includes("--listEmittedFiles"))
       .length,
-    1,
+    2,
   );
   assert.deepEqual(fs.readdirSync(store).sort(), stored);
 
